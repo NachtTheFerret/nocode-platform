@@ -336,24 +336,26 @@ Contrainte : unicité de (`run_id`, `matched_occurrence_id`) quand la colonne es
 | `created_at`      | timestamptz |                                              |
 | `dispatched_at`   | timestamptz | nul tant que l'émission n'est pas distribuée |
 
-La référence circulaire entre `runs` et `event_occurrences` est voulue.
+La référence circulaire entre `runs` et `event_occurrences` est voulue. Pour permettre la purge, les références nullables vers une émission ou un run (`trigger_occurrence_id`, `matched_occurrence_id`, `source_run_id`) sont en `on delete set null`, et `steps.run_id` en `on delete cascade`.
 
 ### Index
 
-| Table               | Index                                                         | Usage                          |
-| ------------------- | ------------------------------------------------------------- | ------------------------------ |
-| `runs`              | `wake_at`, partiel où `status in ('sleeping', 'waiting')`     | tâche de rattrapage            |
-| `runs`              | `lease_until`, partiel où `status = 'running'`                | baux expirés                   |
-| `runs`              | (`workflow_id`, `created_at desc`)                            | liste des runs dans l'éditeur  |
-| `steps`             | `event_id`, partiel où `kind = 'wait' and status = 'pending'` | attentes ouvertes              |
-| `event_occurrences` | `created_at`, partiel où `dispatched_at is null`              | file du dispatcher             |
-| `event_occurrences` | (`event_id`, `created_at`)                                    | événements arrivés en avance   |
-| `event_occurrences` | GIN sur `payload`                                             | corrélation `payload @> match` |
-| `workflow_versions` | `trigger_event_id`, partiel où `status = 'active'`            | abonnements                    |
+| Table               | Index                                                                | Usage                          |
+| ------------------- | -------------------------------------------------------------------- | ------------------------------ |
+| `runs`              | `wake_at`, partiel où `status in ('pending', 'sleeping', 'waiting')` | tâche de rattrapage            |
+| `runs`              | `lease_until`, partiel où `status = 'running'`                       | baux expirés                   |
+| `runs`              | (`workflow_id`, `created_at desc`)                                   | liste des runs dans l'éditeur  |
+| `steps`             | `event_id`, partiel où `kind = 'wait' and status = 'pending'`        | attentes ouvertes              |
+| `event_occurrences` | `created_at`, partiel où `dispatched_at is null`                     | file du dispatcher             |
+| `event_occurrences` | (`event_id`, `created_at`)                                           | événements arrivés en avance   |
+| `event_occurrences` | GIN sur `payload`                                                    | corrélation `payload @> match` |
+| `workflow_versions` | `trigger_event_id`, partiel où `status = 'active'`                   | abonnements                    |
+
+Un run est créé avec `wake_at = now()` : si son réveil n'atteint jamais Valkey, la tâche de rattrapage le reprend.
 
 ### Garde-fous
 
-- Plafonner la taille des sorties d'étape (quelques centaines de Ko).
+- Plafonner la taille des sorties d'étape (quelques centaines de Ko) : une sortie trop grosse fait échouer l'étape, sans troncature, car le rejeu relit cette valeur.
 - Purger les runs terminés et les émissions anciennes, sinon `steps` et `event_occurrences` grossissent indéfiniment.
 
 ---
@@ -376,7 +378,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 
 **Phase 0 — le moteur (plus gros risque technique)**
 
-1. Schéma Drizzle des six tables et migrations, dans `packages/workflow` (`@repo/workflow`).
+1. Schéma Drizzle des six tables dans `packages/workflow` (`@repo/workflow`), migrations dans `packages/db/migrations` avec celles de l'app (ADR 0005).
 2. Tests de torture (section 4.6), écrits avant le moteur.
 3. Moteur minimal : `step`, `sleep`, `waitFor`, `emit`, runner avec bail et rejeu, dispatcher de l'outbox, tâche de rattrapage, jusqu'à ce que tous les tests passent.
 4. Un workflow `create-order` écrit à la main dans une app Nest du template : déclencheur HTTP en synchrone, puis un workflow déclenché par l'événement qui suit.

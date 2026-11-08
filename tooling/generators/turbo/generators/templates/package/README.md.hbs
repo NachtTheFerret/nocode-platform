@@ -1,0 +1,12 @@
+# @repo/{{ name }}
+
+Package Just-in-Time : son `exports` pointe vers `src/index.ts`, aucune étape de build.
+{{#if (isNode runtime)}}
+Réservé à Node (types `node`).
+{{else}}
+Utilisable dans le navigateur comme dans Node (lib `dom`, pas de types `node`).
+{{/if}}
+
+Pour l'utiliser ailleurs : `"@repo/{{ name }}": "workspace:*"` dans les dépendances. Une app bundlée
+par Rspack doit aussi déclarer les dépendances externes de ce package (voir
+`docs/decisions/0004-dependances-des-apps-bundlees.md`).

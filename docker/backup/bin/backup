@@ -1,0 +1,46 @@
+#!/bin/bash
+# One backup of the data, then the retention and a check of the repository.
+# The result goes to the healthcheck and to BACKUP_PING_URL.
+set -euo pipefail
+
+report() {
+  mkdir -p /var/lib/backup
+  if [ "$1" -eq 0 ]; then
+    date +%s >/var/lib/backup/succeeded
+    rm -f /var/lib/backup/failed
+    suffix=""
+  else
+    date +%s >/var/lib/backup/failed
+    suffix="/fail"
+  fi
+  if [ -n "${BACKUP_PING_URL:-}" ]; then
+    curl --fail --silent --show-error --max-time 10 --retry 3 --output /dev/null \
+      "$BACKUP_PING_URL$suffix" || echo "BACKUP_PING_URL did not answer" >&2
+  fi
+}
+trap 'status=$?; report "$status"; exit "$status"' EXIT
+
+# Exit status 10: there is no repository yet.
+code=0
+restic cat config >/dev/null 2>&1 || code=$?
+if [ "$code" -eq 10 ]; then
+  restic init
+fi
+
+# A dump that fails makes the snapshot fail, instead of saving half a database.
+restic backup --tag database --stdin-filename database.dump --stdin-from-command -- \
+  pg_dump --format=custom
+# feature:files
+# The volume of RustFS, read-only: a file never changes once written. Not mounted, with an S3
+# provider, which keeps its own backups.
+if [ -d /data/rustfs ]; then
+  restic backup --tag files /data/rustfs
+fi
+# end feature:files
+
+# An append-only repository refuses the deletions: its retention runs from elsewhere.
+if [ "$BACKUP_PRUNE" = true ]; then
+  restic forget --prune --keep-daily "$BACKUP_KEEP_DAILY" --keep-weekly "$BACKUP_KEEP_WEEKLY" \
+    --keep-monthly "$BACKUP_KEEP_MONTHLY"
+fi
+restic check

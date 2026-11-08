@@ -1,0 +1,10 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "env": ["SMTP_URL", "EMAIL_FROM"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"]
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "@repo/{{ name }}",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#src/*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "nest build",
+    "dev": "nest start --watch --env-file .env",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nestjs/common": "catalog:",
+    "@nestjs/core": "catalog:",
+    "@nestjs/platform-express": "catalog:",
+    "@nestjs/terminus": "catalog:",
+    "@repo/env": "workspace:*",
+    "@repo/logger": "workspace:*",
+    "@t3-oss/env-core": "catalog:",
+    "nestjs-pino": "catalog:",
+    "pino": "catalog:",
+    "pino-http": "catalog:",
+    "reflect-metadata": "catalog:",
+    "rxjs": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "catalog:",
+    "@nestjs/testing": "catalog:",
+    "@repo/rspack-config": "workspace:*",
+    "@repo/tsconfig": "workspace:*",
+    "@repo/vitest-config": "workspace:*",
+    "@rspack/core": "catalog:",
+    "@types/node": "catalog:",
+    "@types/supertest": "catalog:",
+    "supertest": "catalog:",
+    "tsconfig-paths-webpack-plugin": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "webpack-node-externals": "catalog:"
+  }
+}

@@ -1,0 +1,10 @@
+# @repo/{{ name }}
+
+App NestJS 12 générée par `turbo gen nest-app` : build Rspack via le CLI Nest
+(`@repo/rspack-config`), variables validées par t3-env, logs Pino, `/health` (terminus).
+
+- `pnpm turbo run dev --filter=@repo/{{ name }}` : `pnpm bootstrap` écrit d'abord son `.env`.
+- Port {{ port }} par défaut (`PORT`).
+- Les `@repo/*` sont bundlés : leurs dépendances externes doivent aussi être déclarées ici
+  (voir `docs/decisions/0004-dependances-des-apps-bundlees.md`).
+- Image : `docker build -f apps/{{ name }}/Dockerfile .` depuis la racine.

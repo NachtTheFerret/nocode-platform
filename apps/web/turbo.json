@@ -1,0 +1,29 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "generate": {
+      "dependsOn": ["^openapi"],
+      "outputs": ["src/api/generated/**", "src/routeTree.gen.ts"]
+    },
+    "lint": {
+      "dependsOn": ["transit", "generate"]
+    },
+    "typecheck": {
+      "dependsOn": ["transit", "generate"]
+    },
+    "test": {
+      "dependsOn": ["transit", "generate"],
+      "env": ["VITE_*"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"]
+    },
+    "build": {
+      "dependsOn": ["transit", "generate"],
+      "env": ["VITE_*"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"]
+    },
+    "dev": {
+      "dependsOn": ["generate"]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "ignorePatterns": [
+    "packages/db/migrations",
+    "routeTree.gen.ts",
+    "tooling/generators/turbo/generators/templates"
+  ],
+  "sortImports": true,
+  "sortTailwindcss": {
+    "stylesheet": "apps/web/src/styles.css",
+    "functions": ["cn", "cva"]
+  }
+}

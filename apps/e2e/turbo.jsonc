@@ -1,0 +1,12 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "e2e": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      // The API under test reads its .env, as in dev.
+      "env": ["CI"],
+    },
+  },
+}

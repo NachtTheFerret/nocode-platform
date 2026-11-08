@@ -1,0 +1,13 @@
+{
+  "name": "@repo/generators",
+  "private": true,
+  "scripts": {
+    "lint": "oxlint",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@repo/tsconfig": "workspace:*",
+    "@turbo/gen": "catalog:",
+    "@types/node": "catalog:"
+  }
+}

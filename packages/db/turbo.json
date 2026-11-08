@@ -1,0 +1,19 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "db:migrate": {
+      "cache": false,
+      "env": ["DATABASE_URL"]
+    },
+    "db:migrate:test": {
+      "cache": false,
+      "env": ["DATABASE_URL"]
+    },
+    "test": {
+      "dependsOn": ["transit", "db:migrate:test"],
+      "env": ["DATABASE_URL", "DATABASE_URL_RO"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"]
+    }
+  }
+}

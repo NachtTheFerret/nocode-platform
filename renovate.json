@@ -1,0 +1,48 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
+  "minimumReleaseAge": "1 day",
+  "postUpdateOptions": ["pnpmDedupe"],
+  "packageRules": [
+    {
+      "description": "Toolchain updated together; majors keep their own pull requests",
+      "groupName": "toolchain",
+      "matchPackageNames": [
+        "oxlint",
+        "oxlint-tsgolint",
+        "oxfmt",
+        "typescript",
+        "@typescript/typescript6",
+        "vite",
+        "@vitejs/plugin-react",
+        "vitest",
+        "@vitest/browser-playwright",
+        "turbo",
+        "@turbo/gen"
+      ],
+      "matchUpdateTypes": ["minor", "patch"]
+    },
+    {
+      "description": "A major of Postgres reads no data of the one before: a dump, then a restore, by hand",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Drizzle 1.0 follows the rc channel until the final release",
+      "groupName": "drizzle",
+      "matchPackageNames": ["drizzle-orm", "drizzle-kit"],
+      "followTag": "rc"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "pnpm and turbo versions installed by the Dockerfiles",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["(?<depName>pnpm|turbo)@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "npm"
+    }
+  ]
+}

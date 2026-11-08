@@ -1,0 +1,31 @@
+name: Set up pnpm
+description: pnpm, the Node of devEngines and the packages of the lockfile, with the store cached.
+inputs:
+  directory:
+    description: The folder of the project.
+    default: .
+runs:
+  using: composite
+  steps:
+    # Corepack no longer ships with Node; the version comes from packageManager.
+    - uses: pnpm/action-setup@v6
+      with:
+        package_json_file: ${{ inputs.directory }}/package.json
+
+    - name: Locate the pnpm store
+      id: pnpm-store
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@v6
+      with:
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: pnpm-${{ runner.os }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.directory)) }}
+        restore-keys: pnpm-${{ runner.os }}-
+
+    # Also installs Node 26 from devEngines.runtime.
+    - name: Install
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: pnpm install --frozen-lockfile

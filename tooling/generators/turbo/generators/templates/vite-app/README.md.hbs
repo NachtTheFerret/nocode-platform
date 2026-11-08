@@ -1,0 +1,15 @@
+# @repo/{{ name }}
+
+SPA React générée par `turbo gen vite-app` : Vite 8, routes en fichiers TanStack Router,
+TanStack Query, Tailwind v4, tests Vitest Browser Mode, image Caddy.
+
+- `pnpm turbo run dev --filter=@repo/{{ name }}` : serveur de dev sur le port {{ port }}.
+- `src/routeTree.gen.ts` est généré (tâche `generate`, puis le plugin Vite) : ni versionné ni
+  modifié à la main.
+- shadcn/ui : `pnpm add -D shadcn@catalog:` puis `pnpm exec shadcn init --base base` dans ce
+  dossier (voir `apps/web`) : la version du catalog, pas la dernière publiée.
+- Pour appeler l'API : reprendre de `apps/web` `orval.config.ts`, `src/query-client.ts` et le
+  proxy `/api`, puis, comme dans son `turbo.json` et son `package.json` : `orval` dans le script
+  `generate`, la tâche `generate` qui dépend de `^openapi` avec `src/api/generated/**` en sortie,
+  et `@repo/api` dans les devDependencies.
+- Image : `docker build -f apps/{{ name }}/Dockerfile .` depuis la racine.

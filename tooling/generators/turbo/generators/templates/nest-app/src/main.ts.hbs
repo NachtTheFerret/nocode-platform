@@ -1,0 +1,9 @@
+import { NestFactory } from "@nestjs/core";
+
+import { AppModule } from "#src/app.module";
+import { configureApp } from "#src/app.setup";
+import { type AppEnv, ENV } from "#src/env";
+
+const app = configureApp(await NestFactory.create(AppModule, { bufferLogs: true }));
+app.enableShutdownHooks();
+await app.listen(app.get<AppEnv>(ENV).PORT);

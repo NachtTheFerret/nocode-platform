@@ -1,0 +1,7 @@
+.git
+**/node_modules
+**/dist
+**/.turbo
+# Secrets: .env, .env.prod and the like; no image needs the examples either.
+**/.env
+**/.env.*

@@ -1,0 +1,48 @@
+#!/bin/bash
+# Replaces the database with that of a backup: restore [database snapshot]
+# feature:files
+# And the files: restore [database snapshot] [files snapshot]
+# end feature:files
+# The latest by default; `restic snapshots` lists them. Stop the stack first.
+set -euo pipefail
+
+database=${1:-latest}
+# feature:files
+files=${2:-latest}
+# end feature:files
+
+exists() {
+  [ "$(psql --dbname postgres --tuples-only --no-align --set name="$1" <<<"select 1 from pg_database where datname = :'name'")" = 1 ]
+}
+
+# Restored next to the database, which stays as it is if anything fails.
+restoring="${PGDATABASE}_restoring"
+if ! exists "$PGDATABASE" && exists "$restoring"; then
+  # A restore stopped between the two steps below: its copy is complete, and the only one.
+  echo "Finishing the restore that stopped: $restoring becomes $PGDATABASE"
+else
+  echo "Restoring the database from the snapshot $database"
+  dropdb --if-exists "$restoring"
+  createdb --owner app_rw "$restoring"
+  restic dump --tag database "$database" /database.dump |
+    pg_restore --dbname "$restoring" --exit-on-error
+  dropdb --force --if-exists "$PGDATABASE"
+fi
+psql --dbname postgres --quiet --command "ALTER DATABASE \"$restoring\" RENAME TO \"$PGDATABASE\""
+# feature:auth
+# Signed out, revoked or banned since the snapshot, its sessions would be valid again: everyone
+# signs in again. A snapshot from before the accounts has none.
+if [ "$(psql --tuples-only --no-align --command "select to_regclass('auth.sessions') is not null")" = t ]; then
+  psql --quiet --command "DELETE FROM auth.sessions"
+fi
+# end feature:auth
+
+# feature:files
+# Not mounted, with an S3 provider: its files are not in the backups.
+if [ -d /data/rustfs ]; then
+  echo "Restoring the files from the snapshot $files"
+  restic restore --tag files "$files:/data/rustfs" --target /data/rustfs --delete
+fi
+# end feature:files
+
+echo "Restored: start the stack again."

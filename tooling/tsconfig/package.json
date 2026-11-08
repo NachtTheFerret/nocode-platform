@@ -1,0 +1,10 @@
+{
+  "name": "@repo/tsconfig",
+  "private": true,
+  "exports": {
+    "./base.json": "./base.json",
+    "./library.json": "./library.json",
+    "./nest.json": "./nest.json",
+    "./react-vite.json": "./react-vite.json"
+  }
+}

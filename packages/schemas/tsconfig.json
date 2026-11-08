@@ -1,0 +1,7 @@
+{
+  "extends": "@repo/tsconfig/library.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom"]
+  },
+  "include": ["src"]
+}

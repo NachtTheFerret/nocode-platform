@@ -1,0 +1,24 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "generate": {
+      "outputs": ["src/routeTree.gen.ts"]
+    },
+    "lint": {
+      "dependsOn": ["transit", "generate"]
+    },
+    "typecheck": {
+      "dependsOn": ["transit", "generate"]
+    },
+    "test": {
+      "dependsOn": ["transit", "generate"]
+    },
+    "build": {
+      "dependsOn": ["transit", "generate"]
+    },
+    "dev": {
+      "dependsOn": ["generate"]
+    }
+  }
+}

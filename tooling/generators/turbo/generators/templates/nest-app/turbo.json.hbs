@@ -1,0 +1,10 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "env": ["LOG_LEVEL"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"]
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // `nest start --watch` empties dist/, which build writes and openapi reads: after them.
+    "dev": {
+      "dependsOn": ["openapi"],
+    },
+    "test": {
+      "dependsOn": ["transit", "@repo/db#db:migrate:test"],
+      "env": [
+        // feature:queue
+        "VALKEY_URL",
+        // end feature:queue
+        // feature:files
+        "S3_*",
+        // end feature:files
+        // feature:email
+        "SMTP_URL",
+        "EMAIL_FROM",
+        // end feature:email
+        // feature:auth
+        "APP_NAME",
+        "BETTER_AUTH_*",
+        "AUTH_METHODS",
+        "DISCORD_*",
+        "GOOGLE_*",
+        "GITHUB_*",
+        "SIMPLELOGIN_*",
+        // end feature:auth
+        "DATABASE_URL",
+        "LOG_LEVEL",
+      ],
+      "inputs": ["$TURBO_DEFAULT$", ".env"],
+    },
+  },
+}

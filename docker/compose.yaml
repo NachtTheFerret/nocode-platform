@@ -1,0 +1,101 @@
+name: template-monorepo
+
+services:
+  postgres:
+    build: ./postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_RW_PASSWORD: ${APP_RW_PASSWORD:?}
+      APP_RO_PASSWORD: ${APP_RO_PASSWORD:?}
+      APP_DB: ${APP_DB:-app}
+      # The database of the tests (02-test-database.sh): they write there, not in the dev data.
+      APP_TEST_DB: ${APP_DB:-app}_test
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # TCP on purpose: the entrypoint's init server only listens on the socket.
+      test:
+        ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=${APP_DB:-app}"]
+      interval: 2s
+      retries: 30
+
+  # feature:queue
+  valkey:
+    image: valkey/valkey:9.1.3
+    ports:
+      - 127.0.0.1:6379:6379
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      retries: 30
+  # end feature:queue
+
+  # feature:files
+  # S3-compatible storage of the uploaded files.
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?}
+    ports:
+      - 127.0.0.1:9000:9000
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 2s
+      retries: 30
+  # end feature:files
+
+  # feature:images
+  # Resizes the stored images on request, at the presets of imgproxy.env.
+  imgproxy:
+    image: darthsim/imgproxy:v4.0.21
+    env_file: imgproxy.env
+    environment:
+      IMGPROXY_S3_ENDPOINT: http://rustfs:9000
+      IMGPROXY_S3_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
+      # Only the files bucket, only by key.
+      IMGPROXY_S3_ALLOWED_BUCKETS: ${S3_BUCKET:-files}
+      IMGPROXY_BASE_URL: s3://${S3_BUCKET:-files}/
+      IMGPROXY_ALLOWED_SOURCES: s3://${S3_BUCKET:-files}/
+    ports:
+      - 127.0.0.1:8080:8080
+    healthcheck:
+      test: ["CMD", "imgproxy", "health"]
+      interval: 2s
+      retries: 30
+    depends_on:
+      rustfs:
+        condition: service_healthy
+  # end feature:images
+
+  # feature:email
+  # Catches every email of the apps, shown on http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:v1.33.0
+    environment:
+      MP_DISABLE_VERSION_CHECK: "true"
+    ports:
+      - 127.0.0.1:1025:1025
+      - 127.0.0.1:8025:8025
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      retries: 30
+  # end feature:email
+
+volumes:
+  postgres-data:
+  # feature:queue
+  valkey-data:
+  # end feature:queue
+  # feature:files
+  rustfs-data:
+  # end feature:files

@@ -1,0 +1,29 @@
+# SITE_ADDRESS set to a domain name turns on automatic HTTPS.
+{$SITE_ADDRESS::8080} {
+	encode
+
+	# Built files have hashed names, so they never change: kept for good. One that is gone is
+	# a 404, not the page.
+	handle /assets/* {
+		root * /srv
+		# The files only: a 404 is not kept.
+		@built file
+		header @built Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# The page and its routes: checked again on each visit, so that the page never names built
+	# files that a deployment removed.
+	handle {
+		root * /srv
+		header {
+			Cache-Control "no-cache"
+			# Never in a frame of another site, and no Referer: a reset link holds its token.
+			Content-Security-Policy "frame-ancestors 'none'"
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+		}
+		try_files {path} /index.html
+		file_server
+	}
+}

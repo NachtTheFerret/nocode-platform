@@ -1,0 +1,8 @@
+import { expect, it } from "vitest";
+
+import { renderApp } from "#src/testing";
+
+it("renders the home page", async () => {
+  const screen = await renderApp("/");
+  await expect.element(screen.getByRole("heading", { name: "{{ name }}" })).toBeVisible();
+});

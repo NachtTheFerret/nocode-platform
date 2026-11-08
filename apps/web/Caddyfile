@@ -1,0 +1,54 @@
+# SITE_ADDRESS set to a domain name turns on automatic HTTPS.
+{$SITE_ADDRESS::8080} {
+	encode
+
+	# feature:auth
+	# Better Auth names /api/auth in its links and OAuth callbacks: the path goes on as it is.
+	handle /api/auth/* {
+		reverse_proxy {$API_UPSTREAM:api:3000} {
+			# The address of the client alone, which the rate limit of Better Auth keys on: it
+			# takes no list. Behind a platform, Caddy reads it from the proxy (README).
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	# end feature:auth
+
+	handle_path /api/* {
+		reverse_proxy {$API_UPSTREAM:api:3000} {
+			# As above: /api/api/auth reaches Better Auth too.
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+
+	# feature:images
+	# Resized images; imgproxy sets their Cache-Control and Vary headers.
+	handle_path /img/* {
+		reverse_proxy {$IMGPROXY_UPSTREAM:imgproxy:8080}
+	}
+	# end feature:images
+
+	# Built files have hashed names, so they never change: kept for good. One that is gone is
+	# a 404, not the page.
+	handle /assets/* {
+		root * /srv
+		# The files only: a 404 is not kept.
+		@built file
+		header @built Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# The page and its routes: checked again on each visit, so that the page never names built
+	# files that a deployment removed.
+	handle {
+		root * /srv
+		header {
+			Cache-Control "no-cache"
+			# Never in a frame of another site, and no Referer: a reset link holds its token.
+			Content-Security-Policy "frame-ancestors 'none'"
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+		}
+		try_files {path} /index.html
+		file_server
+	}
+}

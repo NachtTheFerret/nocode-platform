@@ -1,0 +1,41 @@
+{
+  "name": "template-monorepo",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#scripts/*": "./scripts/*.ts"
+  },
+  "scripts": {
+    "bootstrap": "node scripts/bootstrap.ts",
+    "features": "node scripts/features.ts",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "infra:down": "docker compose -f docker/compose.yaml down --remove-orphans",
+    "infra:up": "docker compose -f docker/compose.yaml up -d --wait --build --remove-orphans",
+    "lint": "oxlint oxlint.config.ts scripts",
+    "prepare": "lefthook install",
+    "test": "vitest run --dir scripts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@repo/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
+    "lefthook": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.13.0",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.16.1"
+}

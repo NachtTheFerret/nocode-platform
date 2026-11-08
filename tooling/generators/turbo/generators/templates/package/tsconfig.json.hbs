@@ -1,0 +1,11 @@
+{
+  "extends": "@repo/tsconfig/library.json",
+  "compilerOptions": {
+{{#if (isNode runtime)}}
+    "types": ["node"]
+{{else}}
+    "lib": ["es2025", "dom"]
+{{/if}}
+  },
+  "include": ["src"]
+}

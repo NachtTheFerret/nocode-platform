@@ -1,5 +1,5 @@
 {
-  "name": "template-monorepo",
+  "name": "nocode-platform",
   "private": true,
   "type": "module",
   "imports": {

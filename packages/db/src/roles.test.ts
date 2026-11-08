@@ -33,14 +33,4 @@ describe("database roles", () => {
     `);
     expect(rows[0]).toEqual({ canSelect: true, canInsert: false });
   });
-
-  // feature:auth
-  it("keeps the read-only role out of the accounts: no password hash, session or token", async () => {
-    await expect(ro.execute(sql`select count(*) from auth.users`)).rejects.toThrow();
-    const { rows } = await ro.execute<{ usage: boolean }>(
-      sql`select has_schema_privilege('auth', 'USAGE') as usage`,
-    );
-    expect(rows[0]).toEqual({ usage: false });
-  });
-  // end feature:auth
 });

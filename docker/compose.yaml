@@ -1,4 +1,4 @@
-name: template-monorepo
+name: nocode-platform
 
 services:
   postgres:
@@ -34,68 +34,8 @@ services:
       retries: 30
   # end feature:queue
 
-  # feature:files
-  # S3-compatible storage of the uploaded files.
-  rustfs:
-    image: rustfs/rustfs:1.0.4
-    environment:
-      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?}
-      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?}
-    ports:
-      - 127.0.0.1:9000:9000
-    volumes:
-      - rustfs-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
-      interval: 2s
-      retries: 30
-  # end feature:files
-
-  # feature:images
-  # Resizes the stored images on request, at the presets of imgproxy.env.
-  imgproxy:
-    image: darthsim/imgproxy:v4.0.21
-    env_file: imgproxy.env
-    environment:
-      IMGPROXY_S3_ENDPOINT: http://rustfs:9000
-      IMGPROXY_S3_REGION: us-east-1
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
-      # Only the files bucket, only by key.
-      IMGPROXY_S3_ALLOWED_BUCKETS: ${S3_BUCKET:-files}
-      IMGPROXY_BASE_URL: s3://${S3_BUCKET:-files}/
-      IMGPROXY_ALLOWED_SOURCES: s3://${S3_BUCKET:-files}/
-    ports:
-      - 127.0.0.1:8080:8080
-    healthcheck:
-      test: ["CMD", "imgproxy", "health"]
-      interval: 2s
-      retries: 30
-    depends_on:
-      rustfs:
-        condition: service_healthy
-  # end feature:images
-
-  # feature:email
-  # Catches every email of the apps, shown on http://localhost:8025.
-  mailpit:
-    image: axllent/mailpit:v1.33.0
-    environment:
-      MP_DISABLE_VERSION_CHECK: "true"
-    ports:
-      - 127.0.0.1:1025:1025
-      - 127.0.0.1:8025:8025
-    healthcheck:
-      test: ["CMD", "/mailpit", "readyz"]
-      interval: 2s
-      retries: 30
-  # end feature:email
-
 volumes:
   postgres-data:
   # feature:queue
   valkey-data:
   # end feature:queue
-  # feature:files
-  rustfs-data:
-  # end feature:files

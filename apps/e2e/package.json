@@ -10,7 +10,6 @@
   "devDependencies": {
     "@playwright/test": "catalog:",
     "@repo/api": "workspace:*",
-    "@repo/email": "workspace:*",
     "@repo/tsconfig": "workspace:*",
     "@repo/vitest-config": "workspace:*",
     "@repo/web": "workspace:*",

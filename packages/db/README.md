@@ -14,10 +14,3 @@ Drizzle 1.0 RC (canal `rc`, version exacte) sur node-postgres : schéma, relatio
   demande une migration écrite à la main (`db:generate --custom`) avec
   `GRANT USAGE ON SCHEMA x TO app_ro` et
   `ALTER DEFAULT PRIVILEGES FOR ROLE app_rw IN SCHEMA x GRANT SELECT ON TABLES TO app_ro`.
-
-<!-- feature:files -->
-
-Table `files` : les fichiers téléversés. Leur contenu est dans le stockage S3, sous l'id du
-fichier.
-
-<!-- end feature:files -->

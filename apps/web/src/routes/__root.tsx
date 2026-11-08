@@ -1,10 +1,6 @@
 import { createRootRoute, HeadContent, Outlet, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
-// feature:auth
-import { UserMenu } from "#src/auth/user-menu";
-// end feature:auth
-
 export const Route = createRootRoute({
   head: () => ({ meta: [{ title: "App" }] }),
   component: Layout,
@@ -32,9 +28,6 @@ function Layout() {
   return (
     <div className="mx-auto max-w-xl space-y-6 p-6">
       <HeadContent />
-      {/* feature:auth */}
-      <UserMenu />
-      {/* end feature:auth */}
       <main ref={main} tabIndex={-1} className="space-y-6 outline-none">
         <Outlet />
       </main>

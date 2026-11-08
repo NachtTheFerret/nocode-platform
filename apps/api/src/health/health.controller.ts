@@ -6,20 +6,11 @@ import { type Db, pingDb } from "@repo/db";
 // feature:queue
 import { pingConnection } from "@repo/queue";
 // end feature:queue
-// feature:files
-import { pingStorage, type Storage } from "@repo/storage";
-// end feature:files
 // feature:queue
 import type { Redis } from "ioredis";
 // end feature:queue
 
-// feature:auth
-import { Public } from "#src/auth/decorators";
-// end feature:auth
 import { DB } from "#src/database";
-// feature:files
-import { STORAGE } from "#src/storage";
-// end feature:files
 // feature:queue
 import { VALKEY } from "#src/valkey";
 // end feature:queue
@@ -27,9 +18,6 @@ import { VALKEY } from "#src/valkey";
 const PROBE_TIMEOUT_MS = 3000;
 
 @Controller("health")
-// feature:auth
-@Public()
-// end feature:auth
 export class HealthController {
   private readonly logger = new Logger(HealthController.name);
 
@@ -40,9 +28,6 @@ export class HealthController {
     // feature:queue
     @Inject(VALKEY) private readonly valkey: Redis,
     // end feature:queue
-    // feature:files
-    @Inject(STORAGE) private readonly storage: Storage,
-    // end feature:files
   ) {}
 
   @Get()
@@ -53,9 +38,6 @@ export class HealthController {
       // feature:queue
       () => this.probe("valkey", () => pingConnection(this.valkey)),
       // end feature:queue
-      // feature:files
-      () => this.probe("storage", () => pingStorage(this.storage)),
-      // end feature:files
     ]);
   }
 

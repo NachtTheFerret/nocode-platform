@@ -2,7 +2,7 @@
 #   BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 # (the variable keeps an unchanged image the same, which a deploy then leaves running).
 # Only Caddy is published; it serves the SPA, proxies /api and handles HTTPS.
-name: template-monorepo-prod
+name: nocode-platform-prod
 
 x-node-healthcheck: &node-healthcheck
   interval: 10s
@@ -34,10 +34,6 @@ services:
     depends_on:
       api:
         condition: service_healthy
-      # feature:images
-      imgproxy:
-        condition: service_healthy
-      # end feature:images
 
   api:
     build:
@@ -50,32 +46,6 @@ services:
       # feature:queue
       VALKEY_URL: redis://valkey:6379/0
       # end feature:queue
-      # feature:files
-      S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
-      S3_REGION: ${S3_REGION:-us-east-1}
-      S3_BUCKET: ${S3_BUCKET:-files}
-      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
-      # end feature:files
-      # feature:email
-      SMTP_URL: ${SMTP_URL:?}
-      EMAIL_FROM: ${EMAIL_FROM:?}
-      # end feature:email
-      # feature:auth
-      APP_NAME: ${APP_NAME:?}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
-      BETTER_AUTH_URL: ${SITE_URL:?}/api/auth
-      AUTH_METHODS: ${AUTH_METHODS:?}
-      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
-      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
-      SIMPLELOGIN_CLIENT_ID: ${SIMPLELOGIN_CLIENT_ID:-}
-      SIMPLELOGIN_CLIENT_SECRET: ${SIMPLELOGIN_CLIENT_SECRET:-}
-      # end feature:auth
     healthcheck:
       <<: *node-healthcheck
       test:
@@ -92,36 +62,6 @@ services:
       valkey:
         condition: service_healthy
       # end feature:queue
-      # feature:files
-      rustfs:
-        condition: service_healthy
-      # end feature:files
-
-  # feature:bot
-  bot:
-    build:
-      context: .
-      dockerfile: apps/bot/Dockerfile
-    restart: unless-stopped
-    environment:
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      DATABASE_URL: postgres://app_ro:${APP_RO_PASSWORD:?}@postgres:5432/${APP_DB:-app}
-      VALKEY_URL: redis://valkey:6379/0
-      DISCORD_TOKEN: ${DISCORD_TOKEN:?}
-    healthcheck:
-      <<: *node-healthcheck
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://localhost:3001/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
-        ]
-    depends_on:
-      # The API applies the migrations at startup.
-      api:
-        condition: service_healthy
-  # end feature:bot
 
   postgres:
     build: docker/postgres
@@ -154,105 +94,6 @@ services:
       retries: 30
   # end feature:queue
 
-  # feature:files
-  # With an S3 provider instead, set S3_ENDPOINT, then remove this service, the depends_on
-  # entries naming it and the rustfs-data volume and mounts.
-  rustfs:
-    image: rustfs/rustfs:1.0.4
-    restart: unless-stopped
-    environment:
-      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?}
-      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?}
-    volumes:
-      - rustfs-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
-      interval: 5s
-      retries: 30
-  # end feature:files
-
-  # feature:images
-  # As in docker/compose.yaml; Caddy serves it under /img.
-  imgproxy:
-    image: darthsim/imgproxy:v4.0.21
-    restart: unless-stopped
-    env_file: docker/imgproxy.env
-    environment:
-      IMGPROXY_S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
-      IMGPROXY_S3_REGION: ${S3_REGION:-us-east-1}
-      IMGPROXY_S3_ENDPOINT_USE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
-      IMGPROXY_S3_ALLOWED_BUCKETS: ${S3_BUCKET:-files}
-      IMGPROXY_BASE_URL: s3://${S3_BUCKET:-files}/
-      IMGPROXY_ALLOWED_SOURCES: s3://${S3_BUCKET:-files}/
-    healthcheck:
-      test: ["CMD", "imgproxy", "health"]
-      interval: 10s
-      retries: 5
-    depends_on:
-      rustfs:
-        condition: service_healthy
-  # end feature:images
-
-  # feature:backups
-  # Every night at BACKUP_AT, the data to RESTIC_REPOSITORY (ADR 0015).
-  backup:
-    build: docker/backup
-    restart: unless-stopped
-    init: true
-    # The host name of the snapshots: the retention keeps them together.
-    hostname: backup
-    environment: &backup-environment
-      PGHOST: postgres
-      PGUSER: postgres
-      PGPASSWORD: ${POSTGRES_PASSWORD:?}
-      PGDATABASE: ${APP_DB:-app}
-      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?}
-      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?}
-      # For an S3 repository.
-      AWS_ACCESS_KEY_ID: ${BACKUP_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${BACKUP_SECRET_ACCESS_KEY:-}
-      TZ: ${TZ:-UTC}
-      BACKUP_AT: ${BACKUP_AT:-03:00}
-      BACKUP_PRUNE: ${BACKUP_PRUNE:-true}
-      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
-      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
-      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-12}
-      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
-    volumes:
-      - restic-cache:/root/.cache/restic
-      # The result of the last backup: a new container must not read as healthy.
-      - backup-state:/var/lib/backup
-      # feature:files
-      - rustfs-data:/data/rustfs:ro
-      # end feature:files
-    healthcheck:
-      test: ["CMD", "healthcheck"]
-      interval: 5m
-      start_period: 1m
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  # Never started by `up`; with the stack stopped:
-  #   docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm restore
-  restore:
-    build: docker/backup
-    profiles: [restore]
-    hostname: backup
-    entrypoint: ["restore"]
-    environment: *backup-environment
-    volumes:
-      - restic-cache:/root/.cache/restic
-      # feature:files
-      - rustfs-data:/data/rustfs
-      # end feature:files
-    depends_on:
-      postgres:
-        condition: service_healthy
-  # end feature:backups
-
 volumes:
   caddy-data:
   caddy-config:
@@ -260,10 +101,3 @@ volumes:
   # feature:queue
   valkey-data:
   # end feature:queue
-  # feature:files
-  rustfs-data:
-  # end feature:files
-  # feature:backups
-  restic-cache:
-  backup-state:
-  # end feature:backups

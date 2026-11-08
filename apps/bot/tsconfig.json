@@ -1,4 +1,0 @@
-{
-  "extends": "@repo/tsconfig/nest.json",
-  "include": ["src", "*.ts"]
-}

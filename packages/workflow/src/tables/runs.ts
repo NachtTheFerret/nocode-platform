@@ -1,0 +1,64 @@
+import { sql } from "drizzle-orm";
+import {
+  type AnyPgColumn,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  text,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+import { createdAt, id, instant } from "./columns";
+import { wfEventOccurrences } from "./event-occurrences";
+import { wf } from "./schema";
+import { wfWorkflowVersions } from "./workflow-versions";
+import { wfWorkflows } from "./workflows";
+
+/** The executions. Postgres is their source of truth; BullMQ only wakes them. */
+export const wfRuns = wf.table(
+  "runs",
+  {
+    id: id(),
+    workflowId: uuid()
+      .notNull()
+      .references(() => wfWorkflows.id),
+    version: integer().notNull(),
+    status: text({
+      enum: ["pending", "running", "sleeping", "waiting", "completed", "failed", "cancelled"],
+    }).notNull(),
+    input: jsonb().notNull(),
+    output: jsonb(),
+    error: jsonb(),
+    /** The emission that started the run. Runs and emissions reference each other on purpose. */
+    triggerOccurrenceId: uuid().references((): AnyPgColumn => wfEventOccurrences.id, {
+      onDelete: "set null",
+    }),
+    idempotencyKey: text().unique(),
+    leaseOwner: text(),
+    leaseUntil: instant(),
+    /** When the run is next due: at once for a new run, then a sleep or the end of a wait. */
+    wakeAt: instant(),
+    createdAt: createdAt(),
+    finishedAt: instant(),
+  },
+  (table) => [
+    // Named by hand: the generated name is over the 63 characters of Postgres.
+    foreignKey({
+      name: "runs_workflow_version_fkey",
+      columns: [table.workflowId, table.version],
+      foreignColumns: [wfWorkflowVersions.workflowId, wfWorkflowVersions.version],
+    }),
+    // The catch-up task. A new run is in it too: its wake-up may never have reached Valkey.
+    index()
+      .on(table.wakeAt)
+      .where(sql`${table.status} in ('pending', 'sleeping', 'waiting')`),
+    // Expired leases.
+    index()
+      .on(table.leaseUntil)
+      .where(sql`${table.status} = 'running'`),
+    // The list of the runs in the editor. `nullsFirst`, as a plain `order by ... desc` sorts:
+    // Drizzle's own default, NULLS LAST, would keep Postgres from reading the order off the index.
+    index().on(table.workflowId, table.createdAt.desc().nullsFirst()),
+  ],
+);

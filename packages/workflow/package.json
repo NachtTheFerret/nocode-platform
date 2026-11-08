@@ -1,0 +1,26 @@
+{
+  "name": "@repo/workflow",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tables": "./src/tables/index.ts"
+  },
+  "scripts": {
+    "lint": "oxlint",
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "drizzle-orm": "catalog:",
+    "pg": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@repo/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

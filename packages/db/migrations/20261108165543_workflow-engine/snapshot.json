@@ -1,0 +1,1802 @@
+{
+  "type": "base",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "2ca604a5-b8c4-451a-83c1-2cd7a0d6fc99",
+  "prevIds": [
+    "00000000-0000-0000-0000-000000000000"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_schema",
+      "statementTarget": [
+        "schema",
+        "wf"
+      ],
+      "writes": [
+        "s|sch|wf",
+        "n|sch|wf",
+        "e|sch|wf"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "wf",
+        "event_occurrences"
+      ],
+      "writes": [
+        "s|tbl|wf.event_occurrences",
+        "n|tbl|wf.event_occurrences",
+        "e|tbl|wf.event_occurrences",
+        "n|rel|wf.event_occurrences",
+        "n|type|wf.event_occurrences",
+        "n|rel|wf.event_occurrences_pkey"
+      ],
+      "reads": [
+        "n|sch|wf"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "wf",
+        "events"
+      ],
+      "writes": [
+        "s|tbl|wf.events",
+        "n|tbl|wf.events",
+        "e|tbl|wf.events",
+        "n|rel|wf.events",
+        "n|type|wf.events",
+        "n|rel|wf.events_pkey",
+        "n|rel|wf.events_name_key"
+      ],
+      "reads": [
+        "n|sch|wf"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "wf",
+        "runs"
+      ],
+      "writes": [
+        "s|tbl|wf.runs",
+        "n|tbl|wf.runs",
+        "e|tbl|wf.runs",
+        "n|rel|wf.runs",
+        "n|type|wf.runs",
+        "n|rel|wf.runs_pkey",
+        "n|rel|wf.runs_idempotency_key_key"
+      ],
+      "reads": [
+        "n|sch|wf"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "wf",
+        "steps"
+      ],
+      "writes": [
+        "s|tbl|wf.steps",
+        "n|tbl|wf.steps",
+        "e|tbl|wf.steps",
+        "n|rel|wf.steps",
+        "n|type|wf.steps",
+        "n|rel|wf.steps_pkey"
+      ],
+      "reads": [
+        "n|sch|wf"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "wf",
+        "workflow_versions"
+      ],
+      "writes": [
+        "s|tbl|wf.workflow_versions",
+        "n|tbl|wf.workflow_versions",
+        "e|tbl|wf.workflow_versions",
+        "n|rel|wf.workflow_versions",
+        "n|type|wf.workflow_versions",
+        "n|rel|wf.workflow_versions_pkey"
+      ],
+      "reads": [
+        "n|sch|wf"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "wf",
+        "workflows"
+      ],
+      "writes": [
+        "s|tbl|wf.workflows",
+        "n|tbl|wf.workflows",
+        "e|tbl|wf.workflows",
+        "n|rel|wf.workflows",
+        "n|type|wf.workflows",
+        "n|rel|wf.workflows_pkey",
+        "n|rel|wf.workflows_slug_key"
+      ],
+      "reads": [
+        "n|sch|wf"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "event_occurrences",
+        "event_occurrences_created_at_index"
+      ],
+      "writes": [
+        "s|idx|wf.event_occurrences_created_at_index",
+        "n|idx|wf.event_occurrences_created_at_index",
+        "e|idx|wf.event_occurrences_created_at_index",
+        "n|rel|wf.event_occurrences_created_at_index"
+      ],
+      "reads": [
+        "n|tbl|wf.event_occurrences",
+        "n|sch|wf",
+        "n|col|wf.event_occurrences.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "event_occurrences",
+        "event_occurrences_event_id_created_at_index"
+      ],
+      "writes": [
+        "s|idx|wf.event_occurrences_event_id_created_at_index",
+        "n|idx|wf.event_occurrences_event_id_created_at_index",
+        "e|idx|wf.event_occurrences_event_id_created_at_index",
+        "n|rel|wf.event_occurrences_event_id_created_at_index"
+      ],
+      "reads": [
+        "n|tbl|wf.event_occurrences",
+        "n|sch|wf",
+        "n|col|wf.event_occurrences.event_id",
+        "n|col|wf.event_occurrences.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "event_occurrences",
+        "event_occurrences_payload_index"
+      ],
+      "writes": [
+        "s|idx|wf.event_occurrences_payload_index",
+        "n|idx|wf.event_occurrences_payload_index",
+        "e|idx|wf.event_occurrences_payload_index",
+        "n|rel|wf.event_occurrences_payload_index"
+      ],
+      "reads": [
+        "n|tbl|wf.event_occurrences",
+        "n|sch|wf",
+        "n|col|wf.event_occurrences.payload"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "runs",
+        "runs_wake_at_index"
+      ],
+      "writes": [
+        "s|idx|wf.runs_wake_at_index",
+        "n|idx|wf.runs_wake_at_index",
+        "e|idx|wf.runs_wake_at_index",
+        "n|rel|wf.runs_wake_at_index"
+      ],
+      "reads": [
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|col|wf.runs.wake_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "runs",
+        "runs_lease_until_index"
+      ],
+      "writes": [
+        "s|idx|wf.runs_lease_until_index",
+        "n|idx|wf.runs_lease_until_index",
+        "e|idx|wf.runs_lease_until_index",
+        "n|rel|wf.runs_lease_until_index"
+      ],
+      "reads": [
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|col|wf.runs.lease_until"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "runs",
+        "runs_workflow_id_created_at_index"
+      ],
+      "writes": [
+        "s|idx|wf.runs_workflow_id_created_at_index",
+        "n|idx|wf.runs_workflow_id_created_at_index",
+        "e|idx|wf.runs_workflow_id_created_at_index",
+        "n|rel|wf.runs_workflow_id_created_at_index"
+      ],
+      "reads": [
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|col|wf.runs.workflow_id",
+        "n|col|wf.runs.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "steps",
+        "steps_run_id_matched_occurrence_id_index"
+      ],
+      "writes": [
+        "s|idx|wf.steps_run_id_matched_occurrence_id_index",
+        "n|idx|wf.steps_run_id_matched_occurrence_id_index",
+        "e|idx|wf.steps_run_id_matched_occurrence_id_index",
+        "n|rel|wf.steps_run_id_matched_occurrence_id_index"
+      ],
+      "reads": [
+        "n|tbl|wf.steps",
+        "n|sch|wf",
+        "n|col|wf.steps.run_id",
+        "n|col|wf.steps.matched_occurrence_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "steps",
+        "steps_event_id_index"
+      ],
+      "writes": [
+        "s|idx|wf.steps_event_id_index",
+        "n|idx|wf.steps_event_id_index",
+        "e|idx|wf.steps_event_id_index",
+        "n|rel|wf.steps_event_id_index"
+      ],
+      "reads": [
+        "n|tbl|wf.steps",
+        "n|sch|wf",
+        "n|col|wf.steps.event_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "wf",
+        "workflow_versions",
+        "workflow_versions_trigger_event_id_index"
+      ],
+      "writes": [
+        "s|idx|wf.workflow_versions_trigger_event_id_index",
+        "n|idx|wf.workflow_versions_trigger_event_id_index",
+        "e|idx|wf.workflow_versions_trigger_event_id_index",
+        "n|rel|wf.workflow_versions_trigger_event_id_index"
+      ],
+      "reads": [
+        "n|tbl|wf.workflow_versions",
+        "n|sch|wf",
+        "n|col|wf.workflow_versions.trigger_event_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "event_occurrences"
+      ],
+      "writes": [
+        "s|fk|wf.event_occurrences.event_occurrences_event_id_events_id_fkey",
+        "n|fk|wf.event_occurrences.event_occurrences_event_id_events_id_fkey",
+        "e|fk|wf.event_occurrences.event_occurrences_event_id_events_id_fkey",
+        "n|con|wf.event_occurrences.event_occurrences_event_id_events_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.event_occurrences",
+        "n|sch|wf",
+        "n|tbl|wf.events",
+        "n|sch|wf",
+        "n|col|wf.event_occurrences.event_id",
+        "n|col|wf.events.id",
+        "e|uniqueness|wf.events.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "event_occurrences"
+      ],
+      "writes": [
+        "s|fk|wf.event_occurrences.event_occurrences_source_run_id_runs_id_fkey",
+        "n|fk|wf.event_occurrences.event_occurrences_source_run_id_runs_id_fkey",
+        "e|fk|wf.event_occurrences.event_occurrences_source_run_id_runs_id_fkey",
+        "n|con|wf.event_occurrences.event_occurrences_source_run_id_runs_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.event_occurrences",
+        "n|sch|wf",
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|col|wf.event_occurrences.source_run_id",
+        "n|col|wf.runs.id",
+        "e|uniqueness|wf.runs.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "runs"
+      ],
+      "writes": [
+        "s|fk|wf.runs.runs_workflow_id_workflows_id_fkey",
+        "n|fk|wf.runs.runs_workflow_id_workflows_id_fkey",
+        "e|fk|wf.runs.runs_workflow_id_workflows_id_fkey",
+        "n|con|wf.runs.runs_workflow_id_workflows_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|tbl|wf.workflows",
+        "n|sch|wf",
+        "n|col|wf.runs.workflow_id",
+        "n|col|wf.workflows.id",
+        "e|uniqueness|wf.workflows.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "runs"
+      ],
+      "writes": [
+        "s|fk|wf.runs.runs_trigger_occurrence_id_event_occurrences_id_fkey",
+        "n|fk|wf.runs.runs_trigger_occurrence_id_event_occurrences_id_fkey",
+        "e|fk|wf.runs.runs_trigger_occurrence_id_event_occurrences_id_fkey",
+        "n|con|wf.runs.runs_trigger_occurrence_id_event_occurrences_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|tbl|wf.event_occurrences",
+        "n|sch|wf",
+        "n|col|wf.runs.trigger_occurrence_id",
+        "n|col|wf.event_occurrences.id",
+        "e|uniqueness|wf.event_occurrences.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "runs"
+      ],
+      "writes": [
+        "s|fk|wf.runs.runs_workflow_version_fkey",
+        "n|fk|wf.runs.runs_workflow_version_fkey",
+        "e|fk|wf.runs.runs_workflow_version_fkey",
+        "n|con|wf.runs.runs_workflow_version_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|tbl|wf.workflow_versions",
+        "n|sch|wf",
+        "n|col|wf.runs.workflow_id",
+        "n|col|wf.runs.version",
+        "n|col|wf.workflow_versions.workflow_id",
+        "n|col|wf.workflow_versions.version",
+        "e|uniqueness|wf.workflow_versions.version.workflow_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "steps"
+      ],
+      "writes": [
+        "s|fk|wf.steps.steps_run_id_runs_id_fkey",
+        "n|fk|wf.steps.steps_run_id_runs_id_fkey",
+        "e|fk|wf.steps.steps_run_id_runs_id_fkey",
+        "n|con|wf.steps.steps_run_id_runs_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.steps",
+        "n|sch|wf",
+        "n|tbl|wf.runs",
+        "n|sch|wf",
+        "n|col|wf.steps.run_id",
+        "n|col|wf.runs.id",
+        "e|uniqueness|wf.runs.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "steps"
+      ],
+      "writes": [
+        "s|fk|wf.steps.steps_event_id_events_id_fkey",
+        "n|fk|wf.steps.steps_event_id_events_id_fkey",
+        "e|fk|wf.steps.steps_event_id_events_id_fkey",
+        "n|con|wf.steps.steps_event_id_events_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.steps",
+        "n|sch|wf",
+        "n|tbl|wf.events",
+        "n|sch|wf",
+        "n|col|wf.steps.event_id",
+        "n|col|wf.events.id",
+        "e|uniqueness|wf.events.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "steps"
+      ],
+      "writes": [
+        "s|fk|wf.steps.steps_matched_occurrence_id_event_occurrences_id_fkey",
+        "n|fk|wf.steps.steps_matched_occurrence_id_event_occurrences_id_fkey",
+        "e|fk|wf.steps.steps_matched_occurrence_id_event_occurrences_id_fkey",
+        "n|con|wf.steps.steps_matched_occurrence_id_event_occurrences_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.steps",
+        "n|sch|wf",
+        "n|tbl|wf.event_occurrences",
+        "n|sch|wf",
+        "n|col|wf.steps.matched_occurrence_id",
+        "n|col|wf.event_occurrences.id",
+        "e|uniqueness|wf.event_occurrences.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "workflow_versions"
+      ],
+      "writes": [
+        "s|fk|wf.workflow_versions.workflow_versions_workflow_id_workflows_id_fkey",
+        "n|fk|wf.workflow_versions.workflow_versions_workflow_id_workflows_id_fkey",
+        "e|fk|wf.workflow_versions.workflow_versions_workflow_id_workflows_id_fkey",
+        "n|con|wf.workflow_versions.workflow_versions_workflow_id_workflows_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.workflow_versions",
+        "n|sch|wf",
+        "n|tbl|wf.workflows",
+        "n|sch|wf",
+        "n|col|wf.workflow_versions.workflow_id",
+        "n|col|wf.workflows.id",
+        "e|uniqueness|wf.workflows.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "wf",
+        "workflow_versions"
+      ],
+      "writes": [
+        "s|fk|wf.workflow_versions.workflow_versions_trigger_event_id_events_id_fkey",
+        "n|fk|wf.workflow_versions.workflow_versions_trigger_event_id_events_id_fkey",
+        "e|fk|wf.workflow_versions.workflow_versions_trigger_event_id_events_id_fkey",
+        "n|con|wf.workflow_versions.workflow_versions_trigger_event_id_events_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|wf.workflow_versions",
+        "n|sch|wf",
+        "n|tbl|wf.events",
+        "n|sch|wf",
+        "n|col|wf.workflow_versions.trigger_event_id",
+        "n|col|wf.events.id",
+        "e|uniqueness|wf.events.id"
+      ]
+    }
+  ],
+  "ddl": [
+    {
+      "name": "wf",
+      "entityType": "schemas"
+    },
+    {
+      "schema": "wf",
+      "name": "event_occurrences",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "wf",
+      "name": "events",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "wf",
+      "name": "runs",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "wf",
+      "name": "steps",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "wf",
+      "name": "workflow_versions",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "wf",
+      "name": "workflows",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "uuidv7()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "event_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "payload",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "source_run_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "source_step_key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "dispatched_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "uuidv7()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "name",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "source",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "payload_schema",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "description",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "uuidv7()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "workflow_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "version",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "status",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "input",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "output",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "error",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "trigger_occurrence_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "idempotency_key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "lease_owner",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "lease_until",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "wake_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "finished_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "run_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "step_key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "kind",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "status",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "attempts",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "input",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "output",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "error",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "wake_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "event_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "match",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "matched_occurrence_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "started_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "finished_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "workflow_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "version",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "definition",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "hash",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "trigger_type",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "trigger_event_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "status",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "uuidv7()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "slug",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "name",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "enabled",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "true",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "current_version",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "event_occurrences_created_at_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "created_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"dispatched_at\" is null",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "event_occurrences_event_id_created_at_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "event_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "created_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "event_occurrences_payload_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "payload",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "gin",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_wake_at_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "wake_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"status\" in ('pending', 'sleeping', 'waiting')",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_lease_until_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "lease_until",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"status\" = 'running'",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_workflow_id_created_at_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "workflow_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "created_at",
+          "isExpression": false,
+          "asc": false,
+          "nullsFirst": true,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "steps_run_id_matched_occurrence_id_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "run_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "matched_occurrence_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"matched_occurrence_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "steps_event_id_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "event_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"kind\" = 'wait' and \"status\" = 'pending'",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "workflow_versions_trigger_event_id_index",
+      "nameExplicit": false,
+      "columns": [
+        {
+          "value": "trigger_event_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"status\" = 'active'",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "event_occurrences_event_id_events_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "event_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "events",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "event_occurrences_source_run_id_runs_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "source_run_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "runs",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_workflow_id_workflows_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "workflow_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "workflows",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_trigger_occurrence_id_event_occurrences_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "trigger_occurrence_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "event_occurrences",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_workflow_version_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "workflow_id",
+        "version"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "workflow_versions",
+      "columnsTo": [
+        "workflow_id",
+        "version"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "steps_run_id_runs_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "run_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "runs",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "steps_event_id_events_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "event_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "events",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "steps_matched_occurrence_id_event_occurrences_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "matched_occurrence_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "event_occurrences",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "workflow_versions_workflow_id_workflows_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "workflow_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "workflows",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "workflow_versions_trigger_event_id_events_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "trigger_event_id"
+      ],
+      "schemaTo": "wf",
+      "tableTo": "events",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "wf",
+      "table": "steps",
+      "name": "steps_pkey",
+      "columns": [
+        "run_id",
+        "step_key"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "wf",
+      "table": "workflow_versions",
+      "name": "workflow_versions_pkey",
+      "columns": [
+        "workflow_id",
+        "version"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "wf",
+      "table": "event_occurrences",
+      "name": "event_occurrences_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "events_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "workflows_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "wf",
+      "table": "events",
+      "name": "events_name_key",
+      "nameExplicit": false,
+      "columns": [
+        "name"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "wf",
+      "table": "runs",
+      "name": "runs_idempotency_key_key",
+      "nameExplicit": false,
+      "columns": [
+        "idempotency_key"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "wf",
+      "table": "workflows",
+      "name": "workflows_slug_key",
+      "nameExplicit": false,
+      "columns": [
+        "slug"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    }
+  ]
+}

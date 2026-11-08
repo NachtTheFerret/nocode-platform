@@ -27,15 +27,7 @@ export default defineConfig({
   server: {
     // Same paths as behind Caddy in production; `vite preview` uses them too.
     proxy: {
-      // feature:auth
-      // Ahead of /api, as the first match wins. Better Auth names /api/auth in its links and
-      // OAuth callbacks: the path goes on as it is.
-      "/api/auth": { target: "http://localhost:3000" },
-      // end feature:auth
       "/api": { target: "http://localhost:3000", rewrite: (path) => path.replace(/^\/api/, "") },
-      // feature:images
-      "/img": { target: "http://localhost:8080", rewrite: (path) => path.replace(/^\/img/, "") },
-      // end feature:images
     },
   },
   test: {

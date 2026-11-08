@@ -8,15 +8,6 @@ décisions prises pendant la construction dans les ADR suivants.
 
 ## Démarrage
 
-<!-- feature:template -->
-
-Pour un nouveau projet : sur GitHub, « Use this template », puis cloner le nouveau dépôt en
-entier (pas de `--depth`) et suivre les étapes ci-dessous. Le premier `pnpm bootstrap`, lancé
-dans un terminal avant tout commit, demande les fonctionnalités à garder ; sans terminal, il les
-garde toutes.
-
-<!-- end feature:template -->
-
 Prérequis : Git, Docker (avec Compose), pnpm 12. Node 26 n'a pas besoin d'être installé :
 pnpm le télécharge (`devEngines.runtime`). Corepack n'étant plus livré avec Node, pnpm
 s'installe à part (installeur autonome ou `npm install --global pnpm@12`).
@@ -67,60 +58,12 @@ conflits. Quand le template cesse de versionner un fichier parce qu'il le génè
 liste des routes du front), `update` le retire aussi de l'index git, que le projet l'ait changé
 ou non : la vérification le régénère.
 
-<!-- feature:files -->
-
-**Fichiers** (`files`) : stockage S3 (RustFS en Docker sur http://localhost:9000, ou un
-fournisseur), `POST /files` et `GET /files/:id/content`, avec les packages `@repo/storage` et
-`@repo/files` ([ADR 0011](docs/decisions/0011-fichiers-et-images.md)).
-
-<!-- end feature:files -->
-
-<!-- feature:images -->
-
-**Images** (`images`, avec `files`) : imgproxy (http://localhost:8080) redimensionne les images
-stockées, que le front et Caddy servent sous `/img`.
-
-<!-- end feature:images -->
-
 <!-- feature:queue -->
 
 **Bus** (`queue`) : Valkey et BullMQ, par lesquels les apps se passent des jobs
 (`@repo/queue`).
 
 <!-- end feature:queue -->
-
-<!-- feature:email -->
-
-**E-mails** (`email`) : envoi en texte brut par SMTP (`@repo/email`). En dev, Mailpit reçoit tout
-et l'affiche sur http://localhost:8025 ([ADR 0013](docs/decisions/0013-envoi-d-e-mails.md)).
-
-<!-- end feature:email -->
-
-<!-- feature:auth -->
-
-**Comptes** (`auth`) : inscription et connexion par Better Auth, avec les méthodes listées dans
-`AUTH_METHODS` (e-mail, nom d'utilisateur, passkey, Discord, Google, GitHub, SimpleLogin pour
-Proton), les rôles `user` et `admin` de `@repo/auth`, et les pages du front : connexion,
-inscription, compte, admin. Toute route de l'API demande une session, sauf celles marquées
-`@Public()` ([ADR 0014](docs/decisions/0014-authentification.md)). Avec `email`, l'adresse est
-confirmée par un lien, et « mot de passe oublié » en envoie un.
-
-<!-- end feature:auth -->
-
-<!-- feature:backups -->
-
-**Sauvegardes** (`backups`) : chaque nuit, en production, la base, et les fichiers avec
-`files`, chiffrés vers un dépôt restic hors du serveur (voir [Sauvegardes](#sauvegardes)).
-
-<!-- end feature:backups -->
-
-<!-- feature:bot -->
-
-**Bot Discord** (`bot`, avec `queue`) : `apps/bot`, sur Necord. Il lit la base avec le rôle
-`app_ro` et demande ses écritures à l'API par des jobs. Renseigner `DISCORD_TOKEN` (et
-`DISCORD_DEV_GUILD_ID`) dans `apps/bot/.env` ; sa santé est sur http://localhost:3001/health.
-
-<!-- end feature:bot -->
 
 ## Structure
 
@@ -179,12 +122,6 @@ telle que vous la remplissez.
 - **Langues** : code, commits et commentaires en anglais ; README et ADR en français.
   Commits au format Conventional Commits. lefthook formate et lint les fichiers indexés.
 
-<!-- feature:files -->
-
-Les fichiers sont typés d'après leur contenu par `@repo/storage`, jamais d'après le client.
-
-<!-- end feature:files -->
-
 ## Livraison
 
 Un Dockerfile par app, à construire depuis la racine (`docker build -f apps/api/Dockerfile .`).
@@ -202,76 +139,8 @@ demande alors ses ports par un fichier d'override). Docker ne fait pas
 tourner les logs des conteneurs par défaut : sur le serveur, `"log-driver": "local"` dans
 `/etc/docker/daemon.json` les limite.
 
-<!-- feature:files -->
-
-Les fichiers vont dans RustFS, ou dans un fournisseur S3 avec `S3_ENDPOINT`.
-
-<!-- end feature:files -->
-
-<!-- feature:images -->
-
-Caddy relaie aussi `/img` vers imgproxy.
-
-<!-- end feature:images -->
-
-<!-- feature:auth -->
-
-Caddy relaie `/api/auth` à l'API sans retirer `/api`, car Better Auth nomme ce chemin dans ses
-liens. Renseigner `SITE_URL`, l'adresse du site (`https://example.com`), `BETTER_AUTH_SECRET`
-(`openssl rand -hex 32`) et `AUTH_METHODS`, avec le client OAuth de chaque fournisseur listé.
-Le premier admin se nomme en SQL (voir le README de l'API).
-
-Derrière une plateforme, Caddy ne voit que l'adresse de son proxy : la limite de débit de Better
-Auth compterait alors tous les visiteurs ensemble. Lui faire lire celle du client, en tête du
-Caddyfile :
-
-```
-{
-	servers {
-		trusted_proxies static private_ranges
-		trusted_proxies_strict
-	}
-}
-```
-
-`trusted_proxies_strict` lit `X-Forwarded-For` depuis la fin, où la plateforme écrit : sans lui,
-un client choisirait l'adresse comptée, et changerait de compteur à chaque essai. Pas sans
-plateforme : un client y donnerait lui-même l'adresse qu'il veut, si Docker lui prête celle de
-son réseau (IPv6 sans `ip6tables`).
-
-<!-- end feature:auth -->
-
 La CI (`.github/workflows/ci.yml`) lance toutes ses vérifications sur chaque push sur `main` et
 chaque pull request.
-
-<!-- feature:backups -->
-
-### Sauvegardes
-
-Le service `backup` sauvegarde chaque nuit à `BACKUP_AT` la base, et les fichiers avec `files`,
-chiffrés par restic, vers `RESTIC_REPOSITORY` : S3, SFTP ou tout dépôt restic, hors du serveur
-([ADR 0015](docs/decisions/0015-sauvegardes.md)). Renseigner aussi `RESTIC_PASSWORD`, à garder
-ailleurs que sur le serveur (sans lui, les sauvegardes sont illisibles), et les clés d'un dépôt
-S3 (`BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY`). Pour un dépôt SFTP, monter une clé SSH
-et son `known_hosts` dans `/root/.ssh` des services `backup` et `restore`, par un fichier
-compose d'override (`-f docker-compose.sftp.yml`), à ajouter alors à toutes les commandes
-compose du serveur, `up -d --build` de chaque livraison compris : sans lui, `backup` repart sans
-sa clé. Avec un dépôt en ajout seul, `BACKUP_PRUNE=false` : la rétention se lance d'ailleurs.
-
-Avec `compose="docker compose -f docker-compose.prod.yml --env-file .env.prod"` :
-
-| Commande                                                       | Rôle                             |
-| -------------------------------------------------------------- | -------------------------------- |
-| `$compose exec backup backup`                                  | Sauvegarder tout de suite        |
-| `$compose exec backup restic snapshots`                        | Lister les sauvegardes           |
-| `$compose stop`, `$compose run --rm restore`, `$compose up -d` | Restaurer la dernière sauvegarde |
-
-`restore` prend aussi l'identifiant de la sauvegarde de la base (puis, avec `files`, celui de
-la sauvegarde des fichiers). Le
-conteneur `backup` devient `unhealthy` quand une sauvegarde échoue ou manque ; pour être
-prévenu, renseigner `BACKUP_PING_URL` (Healthchecks.io ou équivalent).
-
-<!-- end feature:backups -->
 
 ## Brancher un cache Turbo distant auto-hébergé
 
@@ -303,19 +172,6 @@ actions GitHub. Il faut installer l'application GitHub Renovate sur le dépôt.
 - PostgreSQL 19 : une version majeure ne lit pas les données de la précédente (Renovate ne la
   propose pas). Sauvegarder, changer le tag, puis restaurer sur un volume neuf.
 - Vite+ : reconsidérer l'approche tout-en-un quand il aura mûri.
-
-<!-- feature:bot -->
-
-Necord : retirer la règle sur `discord-api-types` dès qu'il accepte la 0.38
-([ADR 0006](docs/decisions/0006-necord-discord-api-types.md)).
-
-<!-- end feature:bot -->
-
-<!-- feature:files -->
-
-RustFS : jeune (1.0 en octobre 2026), à surveiller ; tout S3 peut le remplacer.
-
-<!-- end feature:files -->
 
 ## Windows
 

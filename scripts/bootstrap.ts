@@ -214,23 +214,11 @@ async function bootstrap() {
   const rw = known.APP_RW_PASSWORD ?? secret();
   const ro = known.APP_RO_PASSWORD ?? secret();
   const postgres = known.POSTGRES_PASSWORD ?? secret();
-  // feature:files
-  const s3Key = known.S3_ACCESS_KEY_ID ?? `${name}-${randomBytes(4).toString("hex")}`;
-  const s3Secret = known.S3_SECRET_ACCESS_KEY ?? secret();
-  // end feature:files
   const generated: [RegExp, string][] = [
     [/^POSTGRES_PASSWORD=.*$/m, `POSTGRES_PASSWORD=${postgres}`],
     [/^APP_RW_PASSWORD=.*$/m, `APP_RW_PASSWORD=${rw}`],
     [/^APP_RO_PASSWORD=.*$/m, `APP_RO_PASSWORD=${ro}`],
     [/^APP_DB=.*$/m, `APP_DB=${db}`],
-    // feature:files
-    [/^S3_ACCESS_KEY_ID=.*$/m, `S3_ACCESS_KEY_ID=${s3Key}`],
-    [/^S3_SECRET_ACCESS_KEY=.*$/m, `S3_SECRET_ACCESS_KEY=${s3Secret}`],
-    // end feature:files
-    // feature:auth
-    [/^APP_NAME=.*$/m, `APP_NAME=${name}`],
-    [/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET=${secret()}`],
-    // end feature:auth
     [/\/\/app_rw:[^@]*@([^/]+)\/app$/gm, `//app_rw:${rw}@$1/${db}`],
     [/\/\/app_ro:[^@]*@([^/]+)\/app$/gm, `//app_ro:${ro}@$1/${db}`],
   ];
@@ -284,12 +272,6 @@ async function bootstrap() {
   run("pnpm --filter @repo/db db:migrate:test");
 
   console.log(`\n${name} is ready: pnpm turbo run dev.`);
-  // feature:bot
-  // Checked at run time: the bootstrap that removes the bot runs this line too.
-  if (existsSync(join(root, "apps", "bot"))) {
-    console.log("For the bot, set DISCORD_TOKEN in apps/bot/.env.");
-  }
-  // end feature:bot
 }
 
 // Imported by its tests, it does nothing.

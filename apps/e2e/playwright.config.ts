@@ -31,10 +31,6 @@ export default defineConfig({
       url: "http://localhost:3000/health",
       env: {
         ...testDatabase(),
-        // feature:auth
-        // The site of the tests: Better Auth names it in its links and refuses other origins.
-        BETTER_AUTH_URL: "http://localhost:4173/api/auth",
-        // end feature:auth
       },
       // The built API, never one running in dev, whose settings differ; the same for the SPA.
       reuseExistingServer: false,

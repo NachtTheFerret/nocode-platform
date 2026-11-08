@@ -18,59 +18,12 @@ own, and the template version they come from, in `template.json`. Stack decision
 - `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,
   merges).
 
-<!-- feature:files -->
-
-`files`: S3 storage on RustFS, `POST /files` and `GET /files/:id/content` in `apps/api/src/files`;
-`packages/storage` (S3, content checks) and `packages/files` (accepted types, limits;
-browser-safe).
-
-<!-- end feature:files -->
-
-<!-- feature:images -->
-
-`images`: imgproxy under `/img`; `imageUrl`/`imageSrcSet` of `@repo/files`.
-
-<!-- end feature:images -->
-
 <!-- feature:queue -->
 
 `queue`: Valkey and BullMQ; `packages/queue` (`defineJob`, connection helpers),
 `apps/api/src/valkey.ts`.
 
 <!-- end feature:queue -->
-
-<!-- feature:email -->
-
-`email`: `packages/email` (`createMailer`, plain text over SMTP; `waitForEmail` of
-`@repo/email/testing` reads Mailpit in tests), `EmailModule` of the API (`MAILER`).
-
-<!-- end feature:email -->
-
-<!-- feature:auth -->
-
-`auth`: Better Auth in `apps/api/src/auth`, mounted at `/api/auth` ahead of Nest (Caddy and Vite
-pass that path on unstripped). A global guard asks a session on every route: `@Public()` opens
-one (`@Public({ viewer: true })` still reads the session of a signed-in visitor, `@Viewer()`),
-`@RequirePermissions()` asks a permission of the roles of `packages/auth` (browser-safe, shared
-with the SPA). API tests get a signed-in client from `apiClient` of `src/testing.ts`.
-Tables in the Postgres schema `auth`, which the read-only role cannot read. SPA: `authClient`
-and `can` in `apps/web/src/auth`, private pages under `src/routes/_signed-in/`.
-
-<!-- end feature:auth -->
-
-<!-- feature:backups -->
-
-`backups`: `docker/backup`, a restic image and its scripts (`backup`, `restore`, `schedule`),
-the `backup` and `restore` services of `docker-compose.prod.yml`. Production only.
-
-<!-- end feature:backups -->
-
-<!-- feature:bot -->
-
-`bot`: `apps/bot`, Necord 7 on discord.js 14. It reads the database with the read-only role and
-asks the API for writes through jobs.
-
-<!-- end feature:bot -->
 
 ## Commands
 
@@ -124,25 +77,6 @@ asks the API for writes through jobs.
 - Code, identifiers, comments and commits in English (Conventional Commits). READMEs and ADRs
   in French.
 
-<!-- feature:bot -->
-
-The bot never writes to the database; writes go through `@repo/queue` jobs handled by the API.
-
-<!-- end feature:bot -->
-
-<!-- feature:files -->
-
-Files: the type comes from the content (`storeFile` of `@repo/storage`), never from the client.
-
-<!-- end feature:files -->
-
-<!-- feature:images -->
-
-Images are displayed through imgproxy (`imageUrl`/`imageSrcSet`), whose presets
-(`IMGPROXY_PRESETS` of `docker/imgproxy.env`) must match `IMAGE_WIDTHS` of `@repo/files`.
-
-<!-- end feature:images -->
-
 ## Library specifics
 
 - Drizzle 1.0 RC: column casing is set on the table (`snakeCase.table(...)` from
@@ -156,14 +90,6 @@ Images are displayed through imgproxy (`imageUrl`/`imageSrcSet`), whose presets
   it up through `turbo run generate`.
 - t3-env: build blocks as functions of `runtimeEnv` so tests can pass their own values.
 - MSW 3: `worker.start({ onUnhandledFrame })` replaces `onUnhandledRequest`.
-
-<!-- feature:bot -->
-
-Discord refuses a reply over 2000 characters, and the command fails: build lists with
-`fitLines`/`shorten` of `apps/bot/src/reply.ts`. `ClientErrors` logs a failing command;
-without an `error` listener, discord.js would stop the process.
-
-<!-- end feature:bot -->
 
 <!-- feature:queue -->
 

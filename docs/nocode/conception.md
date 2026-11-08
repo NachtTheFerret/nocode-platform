@@ -1,0 +1,452 @@
+# Plateforme no-code générateur — conception
+
+> Notes issues de la session de cadrage du 8 novembre 2026.
+> Statut : brouillon validé sur les grandes lignes, à transformer en ADR dans `docs/decisions/`.
+
+---
+
+## 1. Vision
+
+Une plateforme no-code qui **génère du vrai code** dans le template monorepo, pour créer des applications de tout type : base de données, API, workflows, site web, bot Discord, app mobile.
+
+- **Générateur, pas interpréteur.** L'utilisateur repart avec un projet TypeScript lisible et autonome. C'est le principal différenciateur face à Xano, Appsmith ou Windmill, qui exécutent les apps sur leur propre runtime sans export du code.
+- **Brique de base : les événements et les workflows.** Tout est soit une source d'événements (requête HTTP, ligne créée en base, commande Discord, cron, bouton dans l'app), soit une réaction à un événement. Les cibles (API, web, bot, mobile) sont des « surfaces » qui émettent des événements et affichent des données.
+- **En une phrase :** un Xano dont on peut partir avec le code.
+
+### Références
+
+| Produit     | Ce qu'on reprend                                                                                                                                                                                    | Ce qu'on ne reprend pas                   |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| FlutterFlow | Le modèle générateur. Code généré écrasé à chaque export, code custom rangé dans des dossiers dédiés jamais régénérés.                                                                              | Une seule cible (Flutter).                |
+| Xano        | Endpoint = entrées + pile d'étapes + réponse. Triggers de table déclenchés quelle que soit l'origine de la modification. Représentation texte (XanoScript) synchronisée avec le visuel.             | Aucun export de la logique métier.        |
+| Windmill    | Flow stocké comme liste structurée et affiché comme graphe. Entrées d'étape statiques ou expressions JS. Formulaire généré depuis la signature d'un script. Retries, suspension, réponse anticipée. | Runtime propriétaire, multi-langages.     |
+| Appsmith    | —                                                                                                                                                                                                   | Interpréteur : export en JSON uniquement. |
+
+---
+
+## 2. Architecture
+
+```
+Éditeur visuel (SPA React)
+        │
+        ▼
+Définition de l'app (JSON versionné, validé par Zod)
+  ├─ données (tables, relations)
+  ├─ événements (catalogue)
+  └─ workflows (déclencheur + pile d'étapes)
+        │
+        ▼
+Générateurs, un par cible
+  Base (Drizzle) · API (Nest) · Workers · Web (Vite) · Bot (Necord) · Mobile (Expo)
+        │
+        ▼
+Projet dans le template monorepo
+  ├─ generated/  → écrasé à chaque génération, jamais modifié à la main
+  └─ custom/     → code écrit à la main, jamais touché par l'outil
+```
+
+- **Règle d'or :** un fichier généré ne se modifie jamais à la main. Le code custom se branche par l'injection de dépendances de Nest et par les blocs custom.
+- **Blocs custom :** une fonction écrite à la main devient un bloc réutilisable dans l'éditeur, avec un formulaire généré depuis son schéma Zod (`z.toJSONSchema`), et non depuis l'analyse des types TypeScript.
+
+```ts
+// custom/blocks/send-invoice.ts
+export default defineBlock({
+  name: "Envoyer une facture",
+  input: z.object({ orderId: z.uuid(), email: z.email() }),
+  output: z.object({ invoiceUrl: z.url() }),
+  async run(ctx, input) {
+    // ...
+  },
+});
+```
+
+- **Deux bases distinctes :** la base de la plateforme stocke les brouillons édités dans l'éditeur ; chaque app générée a sa propre base, avec un registre de ce qui est déployé.
+- **Aperçu en direct (à concevoir) :** générer puis lancer le projet dans un conteneur de dev par projet (HMR Vite pour le front, mode watch de Nest pour l'API), affiché dans l'éditeur via une iframe.
+
+### Ordre des cibles
+
+1. Données, événements, workflows et API : le noyau, sans lequel aucune autre cible n'a de sens.
+2. Bot Discord : petite surface d'interface, et le meilleur test du modèle d'événements avec une source externe.
+3. Web : l'éditeur de pages (canevas, mise en page, responsive) est le morceau le plus cher du projet.
+4. Mobile : cible absente du template pour l'instant ; Expo réutiliserait le savoir-faire React.
+
+---
+
+## 3. Modèle de workflow
+
+- Un workflow = **un déclencheur** (HTTP, événement, cron, table, Discord…) + **des entrées** (schéma Zod) + **une pile d'étapes** avec blocs imbriqués (condition, boucle) + **une réponse** éventuelle.
+- **Une pile dans chaque workflow, un graphe entre les workflows.** La pile se traduit presque ligne à ligne en TypeScript lisible. Le graphe sert seulement à visualiser quel événement déclenche quel workflow.
+- **Un endpoint d'API est un workflow déclenché par HTTP.** Ses entrées Zod alimentent la spec OpenAPI et le client orval du template.
+- **L'étape `emit`** fait le pont entre le synchrone (la requête HTTP) et l'asynchrone (les workflows qui réagissent ensuite).
+- **Entrées d'étape :** une valeur statique ou une expression. Décision par défaut : de vraies expressions TypeScript, injectées telles quelles dans le code généré et vérifiées par `tsc` à la génération, avec un sélecteur dans l'éditeur pour les non-codeurs.
+
+### Exemple
+
+Définition :
+
+```json
+{
+  "id": "create-order",
+  "trigger": { "type": "http", "method": "POST", "path": "/orders" },
+  "input": {
+    "productId": { "type": "uuid" },
+    "quantity": { "type": "int", "min": 1 }
+  },
+  "steps": [
+    {
+      "id": "product",
+      "op": "db.get",
+      "table": "products",
+      "where": { "id": "{{input.productId}}" },
+      "orFail": 404
+    },
+    {
+      "op": "if",
+      "cond": "{{product.stock < input.quantity}}",
+      "then": [{ "op": "fail", "status": 409, "message": "Stock insuffisant" }]
+    },
+    {
+      "id": "order",
+      "op": "db.insert",
+      "table": "orders",
+      "values": { "productId": "{{product.id}}", "quantity": "{{input.quantity}}" }
+    },
+    { "op": "emit", "event": "order.created", "payload": "{{order}}" }
+  ],
+  "response": "{{order}}"
+}
+```
+
+Code généré (esquisse) :
+
+```ts
+// generated/workflows/create-order.ts : ne pas modifier
+export const createOrderInput = z.object({
+  productId: z.uuid(),
+  quantity: z.int().min(1),
+});
+
+export async function createOrder(ctx: WorkflowContext, input: z.infer<typeof createOrderInput>) {
+  const product = await ctx.step("product", async () => {
+    const [row] = await ctx.db.select().from(products).where(eq(products.id, input.productId));
+    if (!row) throw new WorkflowError(404);
+    return row;
+  });
+  if (product.stock < input.quantity) throw new WorkflowError(409, "Stock insuffisant");
+  const order = await ctx.step("order", async () => {
+    const [row] = await ctx.db
+      .insert(orders)
+      .values({ productId: product.id, quantity: input.quantity })
+      .returning();
+    return row;
+  });
+  await ctx.emit("order.created", order);
+  return order;
+}
+```
+
+Autour de cette fonction, le générateur produit un contrôleur Nest pour le déclencheur HTTP. Un workflow déclenché par `order.created` devient un workflow durable exécuté par le moteur.
+
+### Versioning des workflows
+
+- Les identifiants d'étapes viennent de la définition : ils sont stables.
+- Le générateur compare deux versions d'une définition étape par étape. Ajouter une étape en fin de workflow est compatible. Supprimer ou réordonner des étapes est cassant.
+- Un changement cassant crée une nouvelle version (`createOrder_v2`). La v1 reste dans le code tant que des runs l'utilisent (statut `draining`), puis est supprimée à la génération suivante (statut `retired`).
+- L'éditeur prévient l'utilisateur : « 3 exécutions en cours, cette modification crée une v2 ».
+- Il n'y a pas de version d'application globale : le versioning se fait au niveau de chaque workflow.
+
+---
+
+## 4. Moteur d'exécution durable
+
+### 4.1 Décision : un moteur maison
+
+Pour ce produit, l'exécution fait partie de la valeur : inspecter un run étape par étape dans l'éditeur, relancer depuis une étape, figer un résultat pour tester la suite, versionner à notre façon. n8n et Windmill ont chacun leur propre moteur pour cette raison.
+
+Alternatives étudiées :
+
+- **DBOS Transact** : librairie MIT, Postgres seul, mature. Écartée pour garder la maîtrise du modèle de runs et de l'observabilité.
+- **TanStack Workflow** : API très proche de la nôtre (`ctx.step`, `ctx.sleep`, `ctx.waitForEvent`), stockage au choix, mais encore en v0.
+- **Temporal, Hatchet, Restate, Inngest, Trigger.dev** : exigent un serveur séparé, trop lourd pour chaque app générée.
+
+Le code généré ne dépend que de l'interface de `@repo/workflow`. Un adaptateur vers un moteur existant reste donc possible plus tard.
+
+### 4.2 Modèle d'exécution
+
+- **Rejeu avec mémorisation.** À chaque reprise, la fonction du workflow est réexécutée depuis le début. Les étapes déjà terminées renvoient leur résultat stocké au lieu d'être exécutées à nouveau.
+- **Postgres est la source de vérité.** BullMQ (sur Valkey) sert uniquement à réveiller les runs et ne porte aucun état.
+- **Le déterminisme est garanti par construction.** Le générateur contrôle tout le code entre les étapes. Les expressions et les blocs custom s'exécutent dans un `ctx.step`. La date et l'aléatoire passent par `ctx`.
+- **Les clés d'étape sont des chemins** (`notify[3].send-mail`, `check.then.fail`), grâce à un `ctx` propre à chaque itération et à chaque branche.
+
+### 4.3 Interface
+
+```ts
+export interface WorkflowContext {
+  step<T>(id: string, fn: () => Promise<T>, opts?: StepOptions): Promise<T>;
+  sleep(id: string, duration: Duration): Promise<void>;
+  waitFor<T>(
+    id: string,
+    event: string,
+    opts: { match?: Record<string, unknown>; timeout: Duration },
+  ): Promise<T | null>;
+  emit(event: string, payload: unknown): Promise<void>;
+}
+```
+
+- `StepOptions` : nombre de tentatives, backoff, exécution dans la transaction du checkpoint.
+- Le même code généré tourne avec deux implémentations de `ctx` : synchrone (HTTP, `step` exécute simplement la fonction) ou durable (chaque étape est enregistrée).
+- `sleep` et `waitFor` arrêtent proprement l'exécution (exception interne `Suspend`). Le run est repris plus tard par le réveil, et rien ne reste en mémoire.
+
+Esquisse du cœur :
+
+```ts
+async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const done = this.completed.get(id);        // chargé au démarrage du run
+  if (done) return done.output as T;          // déjà exécutée : on renvoie le résultat stocké
+  const output = await fn();
+  await this.store.saveStep(this.runId, id, output);
+  this.completed.set(id, { output });
+  return output;
+}
+```
+
+### 4.4 Garanties et mécanismes
+
+- **Au moins une fois** pour les effets externes. Chaque étape reçoit une clé d'idempotence (`runId` + clé d'étape) à transmettre aux appels externes.
+- **Exactement une fois** pour les étapes en base. L'écriture métier, le checkpoint et les événements émis partent dans la même transaction.
+- **Bail par run** (`lease_owner`, `lease_until`), prolongé régulièrement par le worker.
+- **Garde anti-zombie.** Chaque checkpoint vérifie dans sa transaction que le bail appartient toujours au worker ; sinon, l'écriture est abandonnée.
+- **Une seule horloge.** Les décisions temporelles (bail, réveil, délais) se comparent à `now()` côté Postgres, jamais à l'horloge du worker.
+- **Dispatcher de l'outbox.** Réveillé par LISTEN/NOTIFY, avec un balayage périodique de secours, car une notification peut se perdre.
+- **Tâche de rattrapage.** Réenfile les runs dont l'échéance est passée (`wake_at`) ou dont le bail a expiré. Si Valkey perd ses jobs, tout est repris depuis Postgres.
+
+### 4.5 Périmètre de la v1
+
+**Inclus :** étapes mémorisées, retries par étape avec backoff, `sleep`, `waitFor` avec délai, `emit`, journal du run (entrées, sorties, durée et erreur de chaque étape).
+
+**Repoussé :** branches parallèles, sous-workflows, limites de concurrence, annulation, workflow de gestion d'erreurs, cron (BullMQ le gère déjà), outillage de versioning.
+
+### 4.6 Tests de torture (écrits avant le moteur)
+
+1. Crash après l'exécution d'une étape mais avant son checkpoint : l'étape est rejouée avec la même clé d'idempotence, et une étape en base exécutée dans la transaction du checkpoint n'est jamais appliquée deux fois.
+2. Crash pendant un `sleep` : le run se réveille à l'heure prévue après redémarrage.
+3. Deux workers reprennent le même run en même temps : chaque étape n'est exécutée qu'une seule fois.
+4. Worker zombie, dont le bail expire pendant une étape longue : ses écritures sont rejetées, et le run se termine correctement sur un autre worker.
+5. Valkey vidé en pleine exécution : la tâche de rattrapage reprend tous les runs dus depuis Postgres.
+6. Événement émis avant que le workflow n'atteigne `waitFor` : l'attente le consomme.
+7. Deux `waitFor` successifs sur le même événement et une seule émission : seule la première attente est débloquée.
+8. Dispatcher interrompu puis relancé : aucun run n'est créé en double.
+9. `waitFor` qui expire : il renvoie `null` et le workflow continue.
+10. Étape qui échoue deux fois puis réussit, avec trois tentatives autorisées : le run réussit. Tentatives épuisées : le run passe en échec.
+
+---
+
+## 5. Schéma des tables
+
+Schéma Postgres `wf`, dans la même base que les données de l'app : c'est ce qui permet de faire passer une étape en base et son checkpoint dans la même transaction. Identifiants en UUIDv7 (`uuidv7()` natif de Postgres 18), triés dans le temps.
+
+### `workflows` — identité
+
+| Colonne           | Type        | Contraintes / rôle                                  |
+| ----------------- | ----------- | --------------------------------------------------- |
+| `id`              | uuid        | PK, défaut `uuidv7()`                               |
+| `slug`            | text        | unique                                              |
+| `name`            | text        |                                                     |
+| `enabled`         | boolean     | défaut `true` ; coupe un workflow sans le supprimer |
+| `current_version` | int         | version qui reçoit les nouveaux runs                |
+| `created_at`      | timestamptz | défaut `now()`                                      |
+| `updated_at`      | timestamptz |                                                     |
+
+### `workflow_versions` — versions déployées
+
+| Colonne            | Type        | Contraintes / rôle                          |
+| ------------------ | ----------- | ------------------------------------------- |
+| `workflow_id`      | uuid        | PK (avec `version`), FK → `workflows.id`    |
+| `version`          | int         | PK (avec `workflow_id`)                     |
+| `definition`       | jsonb       | copie de la définition déployée             |
+| `hash`             | text        | hash de la définition                       |
+| `trigger_type`     | text        | `http`, `event`, `cron`, `table`, `discord` |
+| `trigger_event_id` | uuid        | FK → `events.id`, nullable                  |
+| `status`           | text        | `active`, `draining`, `retired`             |
+| `created_at`       | timestamptz |                                             |
+
+Dans l'app générée, cette table est un **miroir du code** : au démarrage, l'app enregistre ses workflows et crée une version quand le hash d'une définition est nouveau. Personne n'y écrit à la main.
+
+### `runs` — exécutions
+
+| Colonne                 | Type        | Contraintes / rôle                                                              |
+| ----------------------- | ----------- | ------------------------------------------------------------------------------- |
+| `id`                    | uuid        | PK                                                                              |
+| `workflow_id`           | uuid        | FK → `workflows.id`                                                             |
+| `version`               | int         |                                                                                 |
+| —                       | —           | FK composite (`workflow_id`, `version`) → `workflow_versions`                   |
+| `status`                | text        | `pending`, `running`, `sleeping`, `waiting`, `completed`, `failed`, `cancelled` |
+| `input`                 | jsonb       |                                                                                 |
+| `output`                | jsonb       |                                                                                 |
+| `error`                 | jsonb       |                                                                                 |
+| `trigger_occurrence_id` | uuid        | FK → `event_occurrences.id`, nullable ; l'émission qui a démarré le run         |
+| `idempotency_key`       | text        | unique, nullable                                                                |
+| `lease_owner`           | text        | nullable                                                                        |
+| `lease_until`           | timestamptz | nullable                                                                        |
+| `wake_at`               | timestamptz | prochaine échéance (sleep ou délai d'attente)                                   |
+| `created_at`            | timestamptz |                                                                                 |
+| `finished_at`           | timestamptz | nullable                                                                        |
+
+### `steps` — journal
+
+| Colonne                 | Type        | Contraintes / rôle                                              |
+| ----------------------- | ----------- | --------------------------------------------------------------- |
+| `run_id`                | uuid        | PK (avec `step_key`), FK → `runs.id`                            |
+| `step_key`              | text        | PK ; chemin de l'étape (`notify[3].send-mail`)                  |
+| `kind`                  | text        | `step`, `sleep`, `wait`                                         |
+| `status`                | text        | `pending`, `running`, `completed`, `failed`                     |
+| `attempts`              | int         | défaut 0                                                        |
+| `input`                 | jsonb       | entrées résolues, pour l'affichage                              |
+| `output`                | jsonb       | taille plafonnée                                                |
+| `error`                 | jsonb       |                                                                 |
+| `wake_at`               | timestamptz | `sleep` : heure de réveil ; `wait` : délai                      |
+| `event_id`              | uuid        | FK → `events.id` ; événement attendu (`wait`)                   |
+| `match`                 | jsonb       | critère de corrélation (`wait`)                                 |
+| `matched_occurrence_id` | uuid        | FK → `event_occurrences.id` ; émission qui a débloqué l'attente |
+| `started_at`            | timestamptz |                                                                 |
+| `finished_at`           | timestamptz |                                                                 |
+
+Contrainte : unicité de (`run_id`, `matched_occurrence_id`) quand la colonne est renseignée. Une même émission ne peut débloquer qu'une seule attente d'un run.
+
+### `events` — catalogue
+
+| Colonne          | Type        | Contraintes / rôle                   |
+| ---------------- | ----------- | ------------------------------------ |
+| `id`             | uuid        | PK                                   |
+| `name`           | text        | unique (`orders.created`)            |
+| `source`         | text        | `table`, `http`, `discord`, `custom` |
+| `payload_schema` | jsonb       | JSON Schema du payload               |
+| `description`    | text        |                                      |
+| `created_at`     | timestamptz |                                      |
+
+### `event_occurrences` — émissions (outbox et historique)
+
+| Colonne           | Type        | Contraintes / rôle                           |
+| ----------------- | ----------- | -------------------------------------------- |
+| `id`              | uuid        | PK                                           |
+| `event_id`        | uuid        | FK → `events.id`                             |
+| `payload`         | jsonb       |                                              |
+| `source_run_id`   | uuid        | FK → `runs.id`, nullable                     |
+| `source_step_key` | text        | nullable                                     |
+| `created_at`      | timestamptz |                                              |
+| `dispatched_at`   | timestamptz | nul tant que l'émission n'est pas distribuée |
+
+La référence circulaire entre `runs` et `event_occurrences` est voulue.
+
+### Index
+
+| Table               | Index                                                         | Usage                          |
+| ------------------- | ------------------------------------------------------------- | ------------------------------ |
+| `runs`              | `wake_at`, partiel où `status in ('sleeping', 'waiting')`     | tâche de rattrapage            |
+| `runs`              | `lease_until`, partiel où `status = 'running'`                | baux expirés                   |
+| `runs`              | (`workflow_id`, `created_at desc`)                            | liste des runs dans l'éditeur  |
+| `steps`             | `event_id`, partiel où `kind = 'wait' and status = 'pending'` | attentes ouvertes              |
+| `event_occurrences` | `created_at`, partiel où `dispatched_at is null`              | file du dispatcher             |
+| `event_occurrences` | (`event_id`, `created_at`)                                    | événements arrivés en avance   |
+| `event_occurrences` | GIN sur `payload`                                             | corrélation `payload @> match` |
+| `workflow_versions` | `trigger_event_id`, partiel où `status = 'active'`            | abonnements                    |
+
+### Garde-fous
+
+- Plafonner la taille des sorties d'étape (quelques centaines de Ko).
+- Purger les runs terminés et les émissions anciennes, sinon `steps` et `event_occurrences` grossissent indéfiniment.
+
+---
+
+## 6. Événements
+
+- **Catalogue.** Le générateur déclare automatiquement les événements de chaque table (`orders.created`, `orders.updated`, `orders.deleted`) ; l'utilisateur déclare ses événements custom dans l'éditeur. Le catalogue est synchronisé au démarrage de l'app.
+- **Validation.** Chaque émission est validée contre son schéma (Zod côté code, copie JSON Schema stockée pour l'éditeur).
+- **Triggers de table.** Un trigger Postgres écrit l'émission dans `event_occurrences` : même une modification faite à la main en SQL produit l'événement.
+- **Dispatch.** Dans une même transaction, le dispatcher crée les runs des workflows abonnés (`idempotency_key` = identifiant de l'émission + workflow), complète les attentes correspondantes et renseigne `dispatched_at`.
+- **Corrélation des attentes.** Filtre sur `event_id`, puis vérification que le payload contient le critère : `payload @> match`.
+- **Événement arrivé en avance (décision par défaut).** `waitFor` consomme aussi les émissions correspondantes arrivées depuis le début du run. Chaque émission ne débloque qu'une seule attente par run.
+- **Évolution des schémas de payload (v1).** Seul l'ajout de champs optionnels est autorisé, et le générateur le vérifie. Le vrai versioning des événements viendra plus tard.
+
+---
+
+## 7. Feuille de route
+
+On construit de bas en haut : chaque couche sert de cible à celle du dessus.
+
+**Phase 0 — le moteur (plus gros risque technique)**
+
+1. Schéma Drizzle des six tables et migrations, dans `packages/workflow` (`@repo/workflow`).
+2. Tests de torture (section 4.6), écrits avant le moteur.
+3. Moteur minimal : `step`, `sleep`, `waitFor`, `emit`, runner avec bail et rejeu, dispatcher de l'outbox, tâche de rattrapage, jusqu'à ce que tous les tests passent.
+4. Un workflow `create-order` écrit à la main dans une app Nest du template : déclencheur HTTP en synchrone, puis un workflow déclenché par l'événement qui suit.
+5. Un visualiseur de runs simple (chronologie de la table `steps`) : outil de debug du moteur et première brique de l'éditeur.
+
+**Phase 1 — le format de définition.** Spec Zod du workflow : déclencheur, entrées, catalogue d'opérations court (`db.get`, `db.insert`, `db.update`, `if`, boucle, `emit`, `sleep`, `waitFor`, `http.request`, bloc de code). `create-order` réécrit en JSON doit passer la validation.
+
+**Phase 2 — le générateur, backend uniquement.** Définition en entrée ; fonctions de workflow, schéma Drizzle des tables utilisateur et contrôleurs Nest en sortie. Critère : le code généré pour `create-order` est équivalent à celui écrit à la main en phase 0. Ensuite, la comparaison de versions (compatible ou cassant).
+
+**Phase 3 — l'éditeur.** Éditeur de pile d'étapes et visualiseur de runs enrichi. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après.
+
+---
+
+## 8. Décisions ouvertes
+
+- **Expressions :** TypeScript vérifié par `tsc`, avec un sélecteur dans l'éditeur (décision par défaut, à confirmer avant la phase 1).
+- **Événement arrivé en avance :** comportement de la section 6 (décision par défaut, à confirmer).
+- **Nom de la table** `event_occurrences`.
+- **Aperçu en direct :** infrastructure à concevoir.
+- **Cible mobile :** à ajouter au template.
+- **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1.
+
+---
+
+## 9. Prompt pour Claude Code
+
+Avant de l'utiliser : copier ce document dans le repo de la plateforme, à l'emplacement `docs/nocode/conception.md`, puis coller le prompt ci-dessous dans Claude Code.
+
+```text
+Tu travailles dans le repo de ma plateforme no-code, créé à partir de mon template monorepo (pnpm, Turborepo, TypeScript, NestJS, Drizzle, PostgreSQL, Valkey/BullMQ, Vitest, oxlint/oxfmt).
+
+Avant tout :
+- Lis AGENTS.md, le README, docs/decisions/ et la structure de apps/, packages/ et tooling/, pour respecter les conventions existantes (packages @repo/*, presets tsconfig partagés, imports #src/*, versions déclarées dans le catalog pnpm).
+- Lis ensuite docs/nocode/conception.md : c'est la source de vérité des décisions. S'il est absent, arrête-toi et demande-le-moi.
+- Ne remets pas en cause les décisions du document (moteur maison, Postgres source de vérité, BullMQ uniquement pour le réveil, schéma des tables). Si tu vois un vrai problème, signale-le avant de coder au lieu de dévier.
+- Ne change aucune version de dépendance sans me demander. Pour Drizzle et BullMQ, vérifie la syntaxe exacte de la version installée au lieu de la supposer.
+
+Objectif : la phase 0 de la feuille de route (section 7), étapes 1 à 3. Il s'agit du moteur d'exécution durable, dans un nouveau package packages/workflow (@repo/workflow). Travaille en quatre étapes et arrête-toi pour revue à la fin de chacune.
+
+Étape A — Plan
+Explore le repo, puis propose-moi un plan court : arborescence du package, découpage en modules (store, runner, ctx, dispatcher, tâche de rattrapage, réveil via BullMQ), stratégie de test (base Postgres et Valkey de test, isolation entre tests, injection de pannes). Attends ma validation avant de coder.
+
+Étape B — Schéma
+Implémente en Drizzle les six tables de la section 5 dans le schéma Postgres `wf`, avec toutes les contraintes et tous les index listés :
+- clés primaires composites ;
+- sur runs, les deux clés étrangères qui se chevauchent (workflow_id seul, et la paire workflow_id + version) ;
+- la référence circulaire voulue entre runs et event_occurrences ;
+- les index partiels, le GIN sur event_occurrences.payload, l'unicité partielle de (run_id, matched_occurrence_id).
+Identifiants avec uuidv7() natif de Postgres 18. Génère la migration et vérifie qu'elle s'applique sur une base vide.
+
+Étape C — Tests de torture, avant le moteur
+Écris avec Vitest, contre un vrai Postgres et un vrai Valkey, les dix scénarios de la section 4.6.
+- Pour la plupart, utilise des points d'injection de pannes dans le runner : des hooks de test qui interrompent l'exécution à un endroit précis, par exemple juste avant l'écriture d'un checkpoint.
+- Ajoute au moins un test qui lance des workers dans des processus enfants et les tue avec SIGKILL.
+- Utilise des durées courtes (quelques centaines de millisecondes) plutôt qu'une horloge simulée, puisque les décisions temporelles se font avec now() côté Postgres.
+À la fin de cette étape, les tests compilent et échouent.
+
+Étape D — Moteur
+Implémente le moteur selon la section 4 jusqu'à ce que tous les tests passent. Règles non négociables :
+- Rejeu avec mémorisation : les clés d'étape sont des chemins, et un ctx est propre à chaque itération et à chaque branche.
+- Toutes les décisions temporelles (bail, réveil, délais) se comparent à now() côté Postgres, jamais à l'horloge du worker.
+- Chaque écriture de checkpoint vérifie dans sa transaction que le bail appartient toujours au worker ; sinon elle est abandonnée.
+- Une étape peut s'exécuter dans la transaction de son checkpoint, avec les émissions qu'elle produit.
+- BullMQ ne porte aucun état : si Valkey est vidé, la tâche de rattrapage reprend tout depuis Postgres.
+- waitFor consomme aussi les émissions correspondantes arrivées depuis le début du run, et chaque émission ne débloque qu'une seule attente par run.
+- Le dispatcher crée les runs, complète les attentes et renseigne dispatched_at dans une même transaction ; il est réveillé par LISTEN/NOTIFY, avec un balayage périodique de secours.
+- Aucune dépendance à un moteur de workflow externe.
+- Hors périmètre : branches parallèles, sous-workflows, limites de concurrence, annulation, gestionnaire d'erreurs, cron, outillage de versioning.
+
+Les vérifications du repo (lint, format, typecheck) doivent passer à la fin de chaque étape.
+
+Livrable final : un résumé de ce qui a été fait, les écarts éventuels par rapport au document de conception avec leur justification, et la liste des tests avec leur statut.
+```

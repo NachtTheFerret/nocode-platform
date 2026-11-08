@@ -2,30 +2,12 @@
 {$SITE_ADDRESS::8080} {
 	encode
 
-	# feature:auth
-	# Better Auth names /api/auth in its links and OAuth callbacks: the path goes on as it is.
-	handle /api/auth/* {
-		reverse_proxy {$API_UPSTREAM:api:3000} {
-			# The address of the client alone, which the rate limit of Better Auth keys on: it
-			# takes no list. Behind a platform, Caddy reads it from the proxy (README).
-			header_up X-Forwarded-For {client_ip}
-		}
-	}
-	# end feature:auth
-
 	handle_path /api/* {
 		reverse_proxy {$API_UPSTREAM:api:3000} {
 			# As above: /api/api/auth reaches Better Auth too.
 			header_up X-Forwarded-For {client_ip}
 		}
 	}
-
-	# feature:images
-	# Resized images; imgproxy sets their Cache-Control and Vary headers.
-	handle_path /img/* {
-		reverse_proxy {$IMGPROXY_UPSTREAM:imgproxy:8080}
-	}
-	# end feature:images
 
 	# Built files have hashed names, so they never change: kept for good. One that is gone is
 	# a 404, not the page.

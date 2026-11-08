@@ -8,16 +8,19 @@
   },
   "scripts": {
     "lint": "oxlint",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@repo/queue": "workspace:*",
     "drizzle-orm": "catalog:",
+    "ioredis": "catalog:",
     "pg": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@repo/tsconfig": "workspace:*",
+    "@repo/vitest-config": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "vite": "catalog:",

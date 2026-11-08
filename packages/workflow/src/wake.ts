@@ -1,0 +1,41 @@
+import { setTimeout as delay } from "node:timers/promises";
+
+import { assertConnected, defineJob } from "@repo/queue";
+import type { Redis } from "ioredis";
+import { z } from "zod";
+
+const VALKEY_TIMEOUT_MS = 3000;
+
+/** A wake-up carries a run id and nothing else: all that matters is in Postgres. */
+export const wakeJob = defineJob("wf-wake", z.object({ runId: z.uuid() }));
+
+/**
+ * A command sent as Valkey goes away would wait for its return, and hold up the loop that sent
+ * it, then its shutdown. Giving up costs nothing: the run is still due in Postgres.
+ */
+async function answersInTime<T>(command: Promise<T>): Promise<T> {
+  const giveUp = new AbortController();
+  try {
+    return await Promise.race([
+      command,
+      delay(VALKEY_TIMEOUT_MS, undefined, { signal: giveUp.signal }).then(() => {
+        throw new Error("Valkey did not answer");
+      }),
+    ]);
+  } finally {
+    giveUp.abort();
+  }
+}
+
+export function createWakeQueue(connection: Redis) {
+  const wakeUps = wakeJob.createQueue(connection);
+  return {
+    queue: wakeUps.queue,
+    wake: (runId: string) => answersInTime(wakeUps.add({ runId })),
+    /** How many wake-ups no worker has taken yet. Fails at once while Valkey is unreachable. */
+    backlog: () => {
+      assertConnected(connection);
+      return answersInTime(wakeUps.queue.getWaitingCount());
+    },
+  };
+}

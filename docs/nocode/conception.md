@@ -182,7 +182,8 @@ Le code généré ne dépend que de l'interface de `@repo/workflow`. Un adaptate
 
 ```ts
 export interface WorkflowContext {
-  step<T>(id: string, fn: () => Promise<T>, opts?: StepOptions): Promise<T>;
+  readonly db: WorkflowDb;
+  step<T>(id: string, fn: (info: StepInfo) => Promise<T>, opts?: StepOptions): Promise<T>;
   sleep(id: string, duration: Duration): Promise<void>;
   waitFor<T>(
     id: string,
@@ -190,10 +191,16 @@ export interface WorkflowContext {
     opts: { match?: Record<string, unknown>; timeout: Duration },
   ): Promise<T | null>;
   emit(event: string, payload: unknown): Promise<void>;
+  scope(path: string): WorkflowContext;
 }
 ```
 
 - `StepOptions` : nombre de tentatives, backoff, exécution dans la transaction du checkpoint.
+- `StepInfo` : la clé d'idempotence de l'étape, à transmettre aux appels externes, et le numéro de la tentative.
+- `db` : la base, ou la transaction du checkpoint à l'intérieur d'une étape transactionnelle.
+- `scope(path)` : un `ctx` dont les clés sont sous `path`, un par itération et par branche.
+- `emit` est une étape mémorisée implicite, de clé `emit:<événement>#<rang>` : un rejeu n'émet pas deux fois. Le rang compte les émissions du même `ctx` ; dans une étape, il compte celles de l'étape et la clé est sous la sienne. Dans une étape transactionnelle, l'émission part avec le checkpoint et n'a rien à mémoriser.
+- Une valeur passe par un codec avant le journal : le JSON reste tel quel, `Date`, `BigInt` et `undefined` sont balisés. `step` rend toujours la valeur décodée, y compris la première fois, pour que l'exécution initiale et le rejeu voient la même chose.
 - Le même code généré tourne avec deux implémentations de `ctx` : synchrone (HTTP, `step` exécute simplement la fonction) ou durable (chaque étape est enregistrée).
 - `sleep` et `waitFor` arrêtent proprement l'exécution (exception interne `Suspend`). Le run est repris plus tard par le réveil, et rien ne reste en mémoire.
 

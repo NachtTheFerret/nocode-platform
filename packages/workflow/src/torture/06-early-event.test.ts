@@ -102,6 +102,23 @@ describe("4.6 #6: an emission before the workflow reaches its waitFor", () => {
     expect((await t.waitForRun(runId, "completed")).output).toEqual(payload);
   });
 
+  it("does not release a suspended wait with an emission that does not match", async () => {
+    const workflow = testWorkflow("wait", (ctx) =>
+      ctx.waitFor("paid", "order.paid", { match: { orderId: 1 }, timeout: "30s" }),
+    );
+    const engine = await t.engine({ workflows: [workflow], events: [paid] });
+    const runId = await engine.trigger(workflow.slug, {});
+    await t.waitForRun(runId, "waiting");
+
+    await t.waitForDispatch(await engine.emit("order.paid", { orderId: 2 }));
+
+    expect((await t.runOf(runId)).status).toBe("waiting");
+    expect((await t.stepOf(runId, "paid")).status).toBe("pending");
+
+    await engine.emit("order.paid", { orderId: 1 });
+    expect((await t.waitForRun(runId, "completed")).output).toEqual({ orderId: 1 });
+  });
+
   it("releases a wait already suspended, the usual case", async () => {
     const workflow = testWorkflow("wait", (ctx) =>
       ctx.waitFor("paid", "order.paid", { timeout: "30s" }),

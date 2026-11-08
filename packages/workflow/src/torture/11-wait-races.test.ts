@@ -38,4 +38,30 @@ describe("an emission that arrives while a waitFor is being set up", () => {
     expect((await t.waitForRun(runId, "completed")).output).toEqual({ n: 1 });
     expect(plan.fired.map((fault) => fault.point)).toEqual([point]);
   });
+
+  // The foreign key of the wait takes a lock on the emission: if the dispatcher's excludes it,
+  // the worker waits for the dispatcher while the dispatcher waits for the row of the run.
+  it("can be consumed while the dispatcher is still holding it", async () => {
+    const workflow = testWorkflow("wait", (ctx) =>
+      ctx.waitFor("paid", "order.paid", { timeout: "60s" }),
+    );
+    const options = { workflows: [workflow], events: [paid], roles: false } as const;
+    const worker = await t.engine(options);
+    const plan = new FaultPlan();
+    const dispatcher = await t.engine({ ...options, faults: plan });
+    const runId = await worker.trigger(workflow.slug, {});
+    const occurrence = await worker.emit("order.paid", { n: 1 });
+
+    let outcome: string | undefined;
+    plan.arm({
+      point: "dispatcher-before-commit",
+      action: async () => {
+        outcome = await Promise.race([worker.execute(runId), delay(3000, "blocked")]);
+      },
+    });
+    await dispatcher.dispatchOnce();
+
+    expect(outcome).toBe("completed");
+    expect((await t.stepOf(runId, "paid")).matchedOccurrenceId).toBe(occurrence);
+  });
 });

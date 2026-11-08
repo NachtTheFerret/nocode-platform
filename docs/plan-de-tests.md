@@ -122,6 +122,38 @@ suit ; `scripts/` est à la racine.
 
 <!-- end feature:queue -->
 
+## Exécuter un workflow durable
+
+Les tests de torture de `docs/nocode/conception.md` (section 4.6), écrits avant le moteur, contre
+un vrai Postgres et un vrai Valkey. Tant que le moteur n'est pas là, ils échouent : leur statut
+reste « manquant ».
+
+| Cond. | Attendu                                                                                                                        | Statut et test                                                                                    |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| X     | Crash après une étape, avant son checkpoint : elle est rejouée avec la même clé d'idempotence, le bail reste jusqu'à expirer   | manquant : `workflow/torture/01-crash-before-checkpoint.test.ts`                                  |
+| X     | Une étape dans la transaction de son checkpoint, avec ses émissions, n'est jamais appliquée deux fois                          | manquant : `workflow/torture/01-crash-before-checkpoint.test.ts`                                  |
+| X     | Un worker tué par SIGKILL, dans un processus enfant : un autre reprend le run                                                  | manquant : `workflow/torture/01-crash-before-checkpoint.test.ts`, `02-crash-during-sleep.test.ts` |
+| X     | Crash pendant un `sleep` : réveil à l'heure prévue, pas avant, sans recommencer l'attente                                      | manquant : `workflow/torture/02-crash-during-sleep.test.ts`                                       |
+| C     | Deux workers sur le même run : un seul le prend, chaque étape s'exécute une fois                                               | manquant : `workflow/torture/03-concurrent-workers.test.ts`                                       |
+| C     | Worker zombie, bail expiré : ses écritures et sa suspension sont rejetées, le run finit ailleurs                               | manquant : `workflow/torture/04-zombie-worker.test.ts`                                            |
+| C     | Un worker qui prolonge son bail garde le run pendant une étape longue                                                          | manquant : `workflow/torture/04-zombie-worker.test.ts`                                            |
+| P     | Valkey vidé en pleine exécution, ou réveil jamais envoyé : le rattrapage reprend tout depuis Postgres                          | manquant : `workflow/torture/05-valkey-flushed.test.ts`                                           |
+| N     | Une émission arrivée avant `waitFor`, depuis le début du run, est consommée ; `payload @> match`                               | manquant : `workflow/torture/06-early-event.test.ts`                                              |
+| B     | Une émission plus ancienne que le run, ou dont le payload ne correspond pas, n'est pas consommée                               | manquant : `workflow/torture/06-early-event.test.ts`                                              |
+| B     | Deux `waitFor` successifs, une émission : seule la première attente est débloquée ; la limite est par run                      | manquant : `workflow/torture/07-two-waits-one-emission.test.ts`                                   |
+| X     | Dispatcher interrompu avant ou après son commit, puis relancé : aucun run en double, les attentes restent cohérentes           | manquant : `workflow/torture/08-dispatcher-restart.test.ts`                                       |
+| C     | Deux dispatchers en même temps : chaque run est créé une fois                                                                  | manquant : `workflow/torture/08-dispatcher-restart.test.ts`                                       |
+| P     | Une notification perdue : le balayage retrouve l'émission                                                                      | manquant : `workflow/torture/08-dispatcher-restart.test.ts`                                       |
+| B     | `waitFor` qui expire : `null`, pas avant l'heure, et le workflow continue                                                      | manquant : `workflow/torture/09-wait-timeout.test.ts`                                             |
+| B     | Étape en échec : réussit à la dernière tentative ; tentatives épuisées, le run échoue ; le worker est libre pendant le backoff | manquant : `workflow/torture/10-retries.test.ts`                                                  |
+| C     | Une émission qui arrive pendant la mise en place d'un `waitFor` n'est pas perdue                                               | manquant : `workflow/torture/11-wait-races.test.ts`                                               |
+| X     | Un rejeu n'émet pas deux fois, rend la même valeur que la première exécution, et relance l'échec d'une étape sans la rejouer   | manquant : `workflow/torture/12-replay.test.ts`                                                   |
+| N     | Les clés d'étape sont des chemins, avec un `ctx` par itération et par branche                                                  | manquant : `workflow/torture/12-replay.test.ts`                                                   |
+| B     | Une sortie au plafond passe, une sortie au-delà fait échouer l'étape, sans troncature ; le plafond se compte en octets         | manquant : `workflow/torture/12-replay.test.ts`                                                   |
+| E     | Un worker dont l'horloge est fausse, en avance ou en retard : les délais et les baux suivent celle de Postgres                 | manquant : `workflow/torture/13-one-clock.test.ts`                                                |
+| E     | Les tests n'écrivent ni dans une base hors `_test`, ni dans la base logique 0 de Valkey, qu'ils vident                         | par construction : `workflow/testing/harness.ts` refuse de démarrer                               |
+| C     | Deux lancements des tests à la fois ne se vident pas leurs tables                                                              | par construction : verrou consultatif de `workflow/testing/global-setup.ts`                       |
+
 ## Droits et données
 
 | Cond. | Attendu                                                                                                            | Statut et test                                                                                                                             |

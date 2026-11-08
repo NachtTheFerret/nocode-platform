@@ -1,28 +1,45 @@
+import { randomUUID } from "node:crypto";
+
+import type { AnyRelations } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 
+import { BackgroundLoop } from "./background-loop";
+import { encode } from "./codec";
+import { Dispatcher } from "./dispatcher";
 import type { Faults } from "./faults";
-import type { EventDefinition, WorkflowDefinition } from "./registry";
+import { createRegistry, type EventDefinition, type WorkflowDefinition } from "./registry";
+import { executeRun, type RunnerDeps } from "./runner";
+import { Store } from "./store";
+import { createWakeQueue, wakeJob } from "./wake";
+
+/** Nest's Logger and pino have this shape. */
+export interface EngineLogger {
+  warn(context: object, message: string): void;
+}
 
 export interface EngineOptions {
   /** The engine takes its connection for LISTEN from its pool. */
-  db: NodePgDatabase & { $client: Pool };
+  db: NodePgDatabase<AnyRelations> & { $client: Pool };
   connection: Redis;
   workflows: readonly WorkflowDefinition[];
   events?: readonly EventDefinition[];
   /** Who holds the leases. A new identifier by default. */
   workerId?: string;
-  /** How many runs the worker executes at once. */
+  /** How many runs the worker executes at once. 5 by default. */
   concurrency?: number;
+  /** 30 s by default. */
   leaseMs?: number;
+  /** A third of the lease by default. */
   heartbeatMs?: number;
-  /** How often the catch-up task looks for due runs and expired leases. */
+  /** How often the catch-up task looks for due runs and expired leases. 1 s by default. */
   catchUpIntervalMs?: number;
-  /** How often the dispatcher looks for emissions, without being notified. */
+  /** How often the dispatcher looks for emissions, without being notified. 5 s by default. */
   sweepIntervalMs?: number;
-  /** The largest output of a step, encoded, in bytes. */
+  /** The largest output of a step, encoded, in bytes. 256 KiB by default. */
   maxOutputBytes?: number;
+  logger?: EngineLogger;
   /** Interruptions injected by the tests. */
   faults?: Faults;
 }
@@ -43,7 +60,7 @@ export type ExecutionOutcome =
   | "suspended"
   /** The lease was lost during the execution: its writes were rejected. */
   | "lease-lost"
-  /** A simulated crash stopped it: the lease stays until it expires. */
+  /** A crash, simulated, or the database gone: the lease stays until it expires. */
   | "crashed";
 
 export interface Engine {
@@ -64,6 +81,129 @@ export interface Engine {
   catchUpOnce(): Promise<number>;
 }
 
-export function createEngine(_options: EngineOptions): Engine {
-  throw new Error("not implemented");
+/**
+ * How many wake-ups the catch-up task sends at once, and how many may wait in the queue before
+ * it sends more: with the workers down, the queue must not grow by a job per run per pass.
+ */
+const CATCH_UP_BATCH = 500;
+
+const consoleLogger: EngineLogger = {
+  warn: (context, message) => console.warn(message, context),
+};
+
+export function createEngine(options: EngineOptions): Engine {
+  const { db, connection, workflows, events = [], faults, logger = consoleLogger } = options;
+  const workerId = options.workerId ?? `worker-${randomUUID()}`;
+  const leaseMs = options.leaseMs ?? 30_000;
+
+  const store = new Store(db, workerId, leaseMs);
+  const registry = createRegistry(workflows, events);
+  const wakeQueue = createWakeQueue(connection);
+  wakeQueue.queue.on("error", (error) => logger.warn({ err: error }, "The wake-up queue failed"));
+
+  /** A wake-up that is not sent is not lost: the run is due in Postgres. */
+  async function wake(runIds: string[]) {
+    let sent = 0;
+    for (const runId of runIds) {
+      try {
+        await wakeQueue.wake(runId);
+        sent += 1;
+      } catch (error) {
+        logger.warn({ err: error, runId }, "A wake-up could not be sent: catch-up will send it");
+      }
+    }
+    return sent;
+  }
+
+  const runnerDeps: RunnerDeps = {
+    store,
+    registry,
+    faults,
+    logger,
+    workerId,
+    heartbeatMs: options.heartbeatMs ?? Math.floor(leaseMs / 3),
+    maxOutputBytes: options.maxOutputBytes ?? 256 * 1024,
+  };
+
+  const dispatcher = new Dispatcher({
+    store,
+    pool: db.$client,
+    faults,
+    logger,
+    workerId,
+    sweepIntervalMs: options.sweepIntervalMs ?? 5000,
+    wake: async (runIds) => {
+      await wake(runIds);
+    },
+  });
+
+  async function catchUpOnce() {
+    if ((await wakeQueue.backlog()) >= CATCH_UP_BATCH) {
+      return 0;
+    }
+    return wake(await store.dueRuns(CATCH_UP_BATCH));
+  }
+
+  const catchUp = new BackgroundLoop(
+    options.catchUpIntervalMs ?? 1000,
+    async () => {
+      await catchUpOnce();
+    },
+    (error) => logger.warn({ err: error }, "A pass of the catch-up task failed"),
+  );
+
+  let worker: ReturnType<typeof wakeJob.createWorker> | undefined;
+
+  return {
+    workerId,
+
+    sync: () => store.sync(workflows, events),
+
+    async start(roles = {}) {
+      if (roles.worker ?? true) {
+        worker = wakeJob.createWorker(
+          connection,
+          async ({ runId }) => {
+            await executeRun(runnerDeps, runId);
+          },
+          { concurrency: options.concurrency ?? 5 },
+        );
+        // Without a listener, an error of the worker would end the process.
+        worker.on("error", (error) => logger.warn({ err: error }, "The wake-up worker failed"));
+        worker.on("failed", (job, error) => {
+          logger.warn({ err: error, runId: job?.data.runId }, "A wake-up failed");
+        });
+      }
+      if (roles.dispatcher ?? true) {
+        await dispatcher.start();
+      }
+      if (roles.catchUp ?? true) {
+        catchUp.start();
+      }
+    },
+
+    async stop() {
+      await Promise.all([catchUp.stop(), dispatcher.stop()]);
+      // Without Valkey, the loop of the worker is waiting for it, and would never end.
+      await worker?.close(connection.status !== "ready");
+      await wakeQueue.queue.close();
+    },
+
+    async trigger(slug, input, triggerOptions = {}) {
+      registry.latest(slug).input.parse(input);
+      const runId = await store.createRun(slug, encode(input), triggerOptions.idempotencyKey);
+      await faults?.at({ point: "before-enqueue", workerId, runId });
+      await wake([runId]);
+      return runId;
+    },
+
+    async emit(event, payload) {
+      const encoded = encode(registry.parsePayload(event, payload));
+      return store.transaction((tx) => store.insertOccurrence(tx, event, encoded, undefined));
+    },
+
+    execute: (runId) => executeRun(runnerDeps, runId),
+    dispatchOnce: () => dispatcher.dispatchOnce(),
+    catchUpOnce,
+  };
 }

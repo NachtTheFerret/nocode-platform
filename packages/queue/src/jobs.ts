@@ -49,7 +49,11 @@ export function defineJob<Schema extends z.ZodType>(name: string, schema: Schema
       };
     },
 
-    createWorker(connection: Redis, handle: (data: Data) => Promise<unknown>) {
+    createWorker(
+      connection: Redis,
+      handle: (data: Data) => Promise<unknown>,
+      options: { concurrency?: number } = {},
+    ) {
       return new Worker<Payload>(
         name,
         async (job) => {
@@ -60,7 +64,7 @@ export function defineJob<Schema extends z.ZodType>(name: string, schema: Schema
           }
           await handle(parsed.data);
         },
-        { connection },
+        { connection, ...options },
       );
     },
   };

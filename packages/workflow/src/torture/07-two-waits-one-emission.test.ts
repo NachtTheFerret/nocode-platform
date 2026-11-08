@@ -86,6 +86,23 @@ describe("4.6 #7: two successive waitFor on the same event, a single emission", 
     });
   });
 
+  it("does not release the second when the dispatcher comes after the first took it", async () => {
+    const workflow = twoWaits();
+    const engine = await t.engine({ workflows: [workflow], events: [ping], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+    const occurrence = await engine.emit("ping", { n: 1 });
+
+    // Its waitFor finds the emission by itself, then the run suspends on the second wait.
+    expect(await engine.execute(runId)).toBe("suspended");
+    expect((await t.stepOf(runId, "first")).matchedOccurrenceId).toBe(occurrence);
+
+    expect(await engine.dispatchOnce()).toBe(1);
+
+    const second = await t.stepOf(runId, "second");
+    expect(second.status).toBe("pending");
+    expect(second.matchedOccurrenceId).toBeNull();
+  });
+
   it("releases a wait of each run: the limit is per run", async () => {
     const workflow = testWorkflow("one-wait", (ctx) =>
       ctx.waitFor("only", "ping", { timeout: "30s" }),

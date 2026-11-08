@@ -34,6 +34,39 @@ export interface WorkflowDefinition {
   run: (ctx: WorkflowContext, input: never) => Promise<unknown>;
 }
 
+/** The workflows and the events of the code, as the engine looks them up. */
+export function createRegistry(
+  workflows: readonly WorkflowDefinition[],
+  events: readonly EventDefinition[],
+) {
+  const byKey = new Map(
+    workflows.map((workflow) => [`${workflow.slug}@${workflow.version}`, workflow]),
+  );
+  const eventsByName = new Map(events.map((event) => [event.name, event]));
+  return {
+    workflow: (slug: string, version: number) => byKey.get(`${slug}@${version}`),
+    /** The version that gets the new runs. */
+    latest(slug: string) {
+      const versions = workflows.filter((workflow) => workflow.slug === slug);
+      const latest = versions.toSorted((a, b) => b.version - a.version)[0];
+      if (!latest) {
+        throw new Error(`Unknown workflow: ${slug}`);
+      }
+      return latest;
+    },
+    /** An emission is checked against the schema of its event before it is recorded. */
+    parsePayload(event: string, payload: unknown): unknown {
+      const definition = eventsByName.get(event);
+      if (!definition) {
+        throw new Error(`Unknown event: ${event}`);
+      }
+      return definition.schema.parse(payload);
+    },
+  };
+}
+
+export type Registry = ReturnType<typeof createRegistry>;
+
 export function defineWorkflow<Schema extends z.ZodType>(workflow: {
   slug: string;
   name?: string;

@@ -126,11 +126,14 @@ export class ChildWorker {
   }
 }
 
-export interface TestEngineOptions extends Partial<Omit<EngineOptions, "db" | "connection">> {
+export interface TestEngineOptions extends Partial<Omit<EngineOptions, "db">> {
   workflows: EngineOptions["workflows"];
   /** Which roles run, or `false` for an engine the test drives by hand. All of them by default. */
   roles?: EngineRoles | false;
 }
+
+/** What an engine reports goes unseen, unless WF_TEST_LOGS is set: it is expected, here. */
+const logger = process.env.WF_TEST_LOGS ? undefined : { warn() {} };
 
 /** Everything a test needs, reset before each test and closed after. Call it once per file. */
 export function useHarness() {
@@ -191,9 +194,9 @@ export function useHarness() {
 
     /** An engine of the test, synced with the database, and started unless `roles` is false. */
     async engine({ roles, ...options }: TestEngineOptions): Promise<Engine> {
-      const connection = createConnection(valkeyUrl);
+      const connection = options.connection ?? createConnection(valkeyUrl);
       connections.push(connection);
-      const engine = createEngine({ ...TIMINGS, ...options, db, connection });
+      const engine = createEngine({ ...TIMINGS, logger, ...options, db, connection });
       engines.push(engine);
       await engine.sync();
       if (roles !== false) {

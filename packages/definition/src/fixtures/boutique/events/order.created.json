@@ -1,0 +1,16 @@
+{
+  "id": "order.created",
+  "version": 1,
+  "label": "Commande créée",
+  "payload": {
+    "order_id": {
+      "type": "uuid"
+    },
+    "product_id": {
+      "type": "uuid"
+    },
+    "quantity": {
+      "type": "int"
+    }
+  }
+}

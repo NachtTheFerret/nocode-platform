@@ -1,0 +1,20 @@
+{
+  "id": "orders",
+  "version": 1,
+  "label": "Commandes",
+  "columns": {
+    "product_id": {
+      "type": "uuid",
+      "references": "products"
+    },
+    "quantity": {
+      "type": "int",
+      "min": 1
+    },
+    "status": {
+      "type": "enum",
+      "values": ["pending", "confirmed", "rejected"],
+      "default": "pending"
+    }
+  }
+}

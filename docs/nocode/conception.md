@@ -78,18 +78,44 @@ export default defineBlock({
 - **Une pile dans chaque workflow, un graphe entre les workflows.** La pile se traduit presque ligne à ligne en TypeScript lisible. Le graphe sert seulement à visualiser quel événement déclenche quel workflow.
 - **Un endpoint d'API est un workflow déclenché par HTTP.** Ses entrées Zod alimentent la spec OpenAPI et le client orval du template.
 - **L'étape `emit`** fait le pont entre le synchrone (la requête HTTP) et l'asynchrone (les workflows qui réagissent ensuite).
-- **Entrées d'étape :** une valeur statique ou une expression. Décision par défaut : de vraies expressions TypeScript, injectées telles quelles dans le code généré et vérifiées par `tsc` à la génération, avec un sélecteur dans l'éditeur pour les non-codeurs.
+- **Entrées d'étape :** un littéral, une référence (`{ "ref": "order.id" }`) choisie au sélecteur de l'éditeur, ou une expression TypeScript (`{ "expr": "…" }`), injectée telle quelle dans le code généré et vérifiée par `tsc` à la génération.
+- **Synchrone ou durable se déduit du déclencheur :** un workflow HTTP s'exécute dans la requête, tous les autres sont durables. `sleep` et `waitFor` sont refusés dès la validation dans un workflow HTTP.
+
+### Format de la définition
+
+Le format est défini par le package `packages/definition` : des schémas Zod et une validation de l'ensemble, partagés par l'éditeur et le générateur. L'exemple complet est dans `packages/definition/src/fixtures/boutique`.
+
+Un document par élément, à la manière d'une table par fichier. Dans l'éditeur, c'est une ligne par élément dans la base de la plateforme ; ces fichiers servent à la génération et à l'export.
+
+```
+definition/
+  app.json                      nom de l'app, format_version, version
+  data/orders.json              une table par document
+  events/order.created.json     un événement par document
+  workflows/create-order.json   un workflow par document, avec sa pile d'étapes
+  blocks/send-invoice.json      généré depuis le code d'un bloc custom, jamais écrit à la main
+```
+
+- **Noms en snake_case.** Clés, colonnes et étapes gardent leur nom dans le code généré et ses expressions : `input.product_id`. Le code écrit à la main reste en camelCase.
+- **Identifiants stables.** Chaque bloc a un `id` qui ne change jamais, et un `label` pour l'affichage : renommer ne touche à rien d'autre.
+- **Deux versions.** `format_version`, dans `app.json`, est la forme du JSON ; `version`, sur chaque document, compte ses publications.
+- **Bloc `transaction`.** Ce qu'il contient part en une seule transaction : une commande et son événement, par exemple.
+- **Les conditions en base ne sont pas des expressions.** `gte`, `increment` ou `decrement` sont exécutés par Postgres dans la requête : c'est ce qui départage deux écritures simultanées.
+- **Les opérations déclarent leur sortie.** C'est ce qui permet au sélecteur de proposer `product.stock`.
+- **Blocs custom.** Leur signature vient de `defineBlock` dans le code : `blocks/` en est une copie générée, pour que l'éditeur construise le formulaire sans exécuter le code du projet.
+- **Validation en deux temps.** Zod vérifie chaque document seul, puis un contrôle sur l'ensemble vérifie les références, les `id` et la place de chaque opération.
 
 ### Exemple
 
-Définition :
+Définition (`workflows/create-order.json`) :
 
 ```json
 {
   "id": "create-order",
+  "version": 1,
   "trigger": { "type": "http", "method": "POST", "path": "/orders" },
   "input": {
-    "productId": { "type": "uuid" },
+    "product_id": { "type": "uuid" },
     "quantity": { "type": "int", "min": 1 }
   },
   "steps": [
@@ -97,51 +123,77 @@ Définition :
       "id": "product",
       "op": "db.get",
       "table": "products",
-      "where": { "id": "{{input.productId}}" },
-      "orFail": 404
+      "where": { "id": { "ref": "input.product_id" } },
+      "or_fail": { "status": 404, "message": "Unknown product" }
     },
     {
+      "id": "check_stock",
       "op": "if",
-      "cond": "{{product.stock < input.quantity}}",
-      "then": [{ "op": "fail", "status": 409, "message": "Stock insuffisant" }]
+      "cond": { "expr": "product.stock < input.quantity" },
+      "then": [{ "id": "refuse", "op": "fail", "status": 409, "message": "Not enough stock" }]
     },
     {
-      "id": "order",
-      "op": "db.insert",
-      "table": "orders",
-      "values": { "productId": "{{product.id}}", "quantity": "{{input.quantity}}" }
-    },
-    { "op": "emit", "event": "order.created", "payload": "{{order}}" }
+      "id": "save",
+      "op": "transaction",
+      "steps": [
+        {
+          "id": "order",
+          "op": "db.insert",
+          "table": "orders",
+          "values": {
+            "product_id": { "ref": "product.id" },
+            "quantity": { "ref": "input.quantity" }
+          }
+        },
+        {
+          "id": "announce",
+          "op": "emit",
+          "event": "order.created",
+          "payload": {
+            "order_id": { "ref": "order.id" },
+            "product_id": { "ref": "order.product_id" },
+            "quantity": { "ref": "order.quantity" }
+          }
+        }
+      ]
+    }
   ],
-  "response": "{{order}}"
+  "response": { "ref": "order" }
 }
 ```
 
-Code généré (esquisse) :
+Code généré (esquisse) ; la version écrite à la main, sa cible, est dans `apps/api/src/orders/orders.workflows.ts` :
 
 ```ts
 // generated/workflows/create-order.ts : ne pas modifier
 export const createOrderInput = z.object({
-  productId: z.uuid(),
+  product_id: z.uuid(),
   quantity: z.int().min(1),
 });
 
 export async function createOrder(ctx: WorkflowContext, input: z.infer<typeof createOrderInput>) {
   const product = await ctx.step("product", async () => {
-    const [row] = await ctx.db.select().from(products).where(eq(products.id, input.productId));
-    if (!row) throw new WorkflowError(404);
+    const [row] = await ctx.db.select().from(products).where(eq(products.id, input.product_id));
+    if (!row) throw new WorkflowError(404, "Unknown product");
     return row;
   });
-  if (product.stock < input.quantity) throw new WorkflowError(409, "Stock insuffisant");
-  const order = await ctx.step("order", async () => {
-    const [row] = await ctx.db
-      .insert(orders)
-      .values({ productId: product.id, quantity: input.quantity })
-      .returning();
-    return row;
-  });
-  await ctx.emit("order.created", order);
-  return order;
+  if (product.stock < input.quantity) throw new WorkflowError(409, "Not enough stock");
+  return ctx.step(
+    "save",
+    async () => {
+      const [order] = await ctx.db
+        .insert(orders)
+        .values({ product_id: product.id, quantity: input.quantity })
+        .returning();
+      await ctx.emit("order.created", {
+        order_id: order.id,
+        product_id: order.product_id,
+        quantity: order.quantity,
+      });
+      return order;
+    },
+    { transactional: true },
+  );
 }
 ```
 
@@ -153,7 +205,7 @@ Autour de cette fonction, le générateur produit un contrôleur Nest pour le d�
 - Le générateur compare deux versions d'une définition étape par étape. Ajouter une étape en fin de workflow est compatible. Supprimer ou réordonner des étapes est cassant.
 - Un changement cassant crée une nouvelle version (`createOrder_v2`). La v1 reste dans le code tant que des runs l'utilisent (statut `draining`), puis est supprimée à la génération suivante (statut `retired`).
 - L'éditeur prévient l'utilisateur : « 3 exécutions en cours, cette modification crée une v2 ».
-- Il n'y a pas de version d'application globale : le versioning se fait au niveau de chaque workflow.
+- La `version` de l'app numérote ses publications et reste informative : le versioning qui compte pour les runs se fait au niveau de chaque workflow.
 
 ---
 
@@ -461,7 +513,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 4. Un workflow `create-order` écrit à la main dans une app Nest du template : déclencheur HTTP en synchrone, puis un workflow déclenché par l'événement qui suit.
 5. Un visualiseur de runs simple (chronologie de la table `steps`) : outil de debug du moteur et première brique de l'éditeur.
 
-**Phase 1 — le format de définition.** Spec Zod du workflow : déclencheur, entrées, catalogue d'opérations court (`db.get`, `db.insert`, `db.update`, `if`, boucle, `emit`, `sleep`, `waitFor`, `http.request`, `try`, `rollback`, bloc de code), réglages d'échec de chaque étape (section 4.7). `create-order` réécrit en JSON doit passer la validation.
+**Phase 1 — le format de définition.** Spec Zod des documents dans `packages/definition` : app, tables, événements, workflows et blocs custom. Déclencheurs HTTP et événement pour commencer. Catalogue d'opérations court : `db.get`, `db.insert`, `db.update`, `if`, `loop`, `transaction`, `try`, `rollback`, `fail`, `emit`, `sleep`, `wait_for`, `http.request`, `code`, `custom`, avec les réglages d'échec de la section 4.7. `create-order` et `fulfill-order` en JSON doivent passer la validation.
 
 **Phase 2 — le générateur, backend uniquement.** Définition en entrée ; fonctions de workflow, schéma Drizzle des tables utilisateur et contrôleurs Nest en sortie. Critère : le code généré pour `create-order` est équivalent à celui écrit à la main en phase 0. Ensuite, la comparaison de versions (compatible ou cassant).
 
@@ -471,7 +523,6 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 
 ## 8. Décisions ouvertes
 
-- **Expressions :** TypeScript vérifié par `tsc`, avec un sélecteur dans l'éditeur (décision par défaut, à confirmer avant la phase 1).
 - **Événement arrivé en avance :** comportement de la section 6 (décision par défaut, à confirmer).
 - **Nom de la table** `event_occurrences`.
 - **Aperçu en direct :** infrastructure à concevoir.

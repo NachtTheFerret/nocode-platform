@@ -249,6 +249,21 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 | X     | Une commande et son événement partent ensemble : sans événement, pas de commande                        | couvert : `api/orders/orders.test.ts` |
 | X     | Un worker mort avant le commit : le stock n'est pris qu'une fois                                        | couvert : `api/orders/orders.test.ts` |
 
+## Valider une définition
+
+`packages/definition`, le format de la définition no-code (`docs/nocode/conception.md`, section 3).
+
+| Cond. | Attendu                                                                                                                                                              | Statut et test                            |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| N     | `create-order`, `fulfill-order` et toutes les opérations passent la validation                                                                                       | couvert : `definition/definition.test.ts` |
+| I     | Un document mal formé est refusé, avec son nom et l'endroit : clé en camelCase, opération inconnue, identifiant invalide, version absente, durée ou statut incorrect | couvert : `definition/definition.test.ts` |
+| I     | Deux documents ou deux étapes avec le même `id`, ou un nom réservé, sont refusés                                                                                     | couvert : `definition/definition.test.ts` |
+| I     | Une table, une colonne, un événement ou un bloc qui n'existe pas est refusé, et un champ requis oublié aussi                                                         | couvert : `definition/definition.test.ts` |
+| B     | Une référence n'accède qu'à ce qui est disponible à cet endroit : pas une étape future, une branche, une boucle ou un `try` depuis l'extérieur                       | couvert : `definition/definition.test.ts` |
+| B     | Une référence ne vise que ce que l'opération rend ; un champ `json` accepte tout chemin, et une expression est laissée à `tsc`                                       | couvert : `definition/definition.test.ts` |
+| I     | `sleep` et `wait_for` sont refusés dans un workflow HTTP, `rollback` hors d'un `catch`, et ce qui ne peut pas être dans une transaction                              | couvert : `definition/definition.test.ts` |
+| I     | `retry`, `on_failure` et `undo` sont refusés à l'intérieur d'une transaction ; `response` hors HTTP et `input` sur un événement aussi                                | couvert : `definition/definition.test.ts` |
+
 ## Droits et données
 
 | Cond. | Attendu                                                                                                            | Statut et test                                                                                                                             |

@@ -1,0 +1,14 @@
+{
+  "id": "products",
+  "version": 1,
+  "label": "Produits",
+  "columns": {
+    "name": {
+      "type": "string"
+    },
+    "stock": {
+      "type": "int",
+      "min": 0
+    }
+  }
+}

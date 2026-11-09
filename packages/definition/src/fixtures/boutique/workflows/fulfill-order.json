@@ -1,0 +1,55 @@
+{
+  "id": "fulfill-order",
+  "version": 1,
+  "label": "Traiter une commande",
+  "trigger": {
+    "type": "event",
+    "event": "order.created"
+  },
+  "steps": [
+    {
+      "id": "fulfil",
+      "label": "Réserver le stock",
+      "op": "transaction",
+      "steps": [
+        {
+          "id": "reserve",
+          "op": "db.update",
+          "table": "products",
+          "where": {
+            "id": {
+              "ref": "input.product_id"
+            },
+            "stock": {
+              "gte": {
+                "ref": "input.quantity"
+              }
+            }
+          },
+          "set": {
+            "stock": {
+              "decrement": {
+                "ref": "input.quantity"
+              }
+            }
+          }
+        },
+        {
+          "id": "set_status",
+          "op": "db.update",
+          "table": "orders",
+          "where": {
+            "id": {
+              "ref": "input.order_id"
+            }
+          },
+          "set": {
+            "status": {
+              "expr": "reserve.count > 0 ? 'confirmed' : 'rejected'"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

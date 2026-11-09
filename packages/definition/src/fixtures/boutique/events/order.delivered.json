@@ -1,0 +1,9 @@
+{
+  "id": "order.delivered",
+  "version": 1,
+  "payload": {
+    "order_id": {
+      "type": "uuid"
+    }
+  }
+}

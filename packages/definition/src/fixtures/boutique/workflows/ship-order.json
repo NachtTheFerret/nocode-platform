@@ -1,0 +1,147 @@
+{
+  "id": "ship-order",
+  "version": 1,
+  "label": "Expédier une commande",
+  "trigger": {
+    "type": "event",
+    "event": "order.created"
+  },
+  "rollback_on_failure": false,
+  "steps": [
+    {
+      "id": "invoice",
+      "op": "custom",
+      "block": "send-invoice",
+      "input": {
+        "order_id": {
+          "ref": "input.order_id"
+        },
+        "email": {
+          "expr": "`client-${input.order_id}@example.com`"
+        }
+      }
+    },
+    {
+      "id": "shipping",
+      "op": "try",
+      "steps": [
+        {
+          "id": "label",
+          "op": "http.request",
+          "method": "POST",
+          "url": "https://carrier.example/labels",
+          "body": {
+            "order_id": {
+              "ref": "input.order_id"
+            },
+            "invoice": {
+              "ref": "invoice.invoice_url"
+            }
+          },
+          "retry": {
+            "attempts": 3,
+            "backoff": "1s"
+          },
+          "undo": {
+            "steps": [
+              {
+                "id": "cancel_label",
+                "op": "http.request",
+                "method": "DELETE",
+                "url": {
+                  "expr": "`https://carrier.example/labels/${label.body.id}`"
+                }
+              }
+            ],
+            "attempts": 5
+          }
+        },
+        {
+          "id": "cool_down",
+          "op": "sleep",
+          "duration": "1h"
+        },
+        {
+          "id": "delivered",
+          "op": "wait_for",
+          "event": "order.delivered",
+          "match": {
+            "order_id": {
+              "ref": "input.order_id"
+            }
+          },
+          "timeout": "7d"
+        },
+        {
+          "id": "late",
+          "op": "if",
+          "cond": {
+            "expr": "delivered === null"
+          },
+          "then": [
+            {
+              "id": "give_up",
+              "op": "fail",
+              "status": 504,
+              "message": "Never delivered"
+            }
+          ]
+        }
+      ],
+      "catch": [
+        {
+          "id": "cancel",
+          "op": "rollback",
+          "scope": "block"
+        },
+        {
+          "id": "warn",
+          "op": "emit",
+          "event": "shipping.failed",
+          "payload": {
+            "order_id": {
+              "ref": "input.order_id"
+            }
+          }
+        }
+      ],
+      "finally": [
+        {
+          "id": "report",
+          "op": "code",
+          "code": "return { done: true };",
+          "output": {
+            "done": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "survey",
+      "op": "loop",
+      "items": {
+        "expr": "[1, 2, 3]"
+      },
+      "as": "round",
+      "steps": [
+        {
+          "id": "ask",
+          "op": "http.request",
+          "method": "POST",
+          "url": "https://survey.example",
+          "body": {
+            "round": {
+              "ref": "round"
+            }
+          },
+          "on_failure": {
+            "action": "skip",
+            "value": null
+          }
+        }
+      ]
+    }
+  ]
+}

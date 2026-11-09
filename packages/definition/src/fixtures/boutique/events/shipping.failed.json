@@ -1,0 +1,9 @@
+{
+  "id": "shipping.failed",
+  "version": 1,
+  "payload": {
+    "order_id": {
+      "type": "uuid"
+    }
+  }
+}

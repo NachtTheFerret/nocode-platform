@@ -129,7 +129,7 @@ suit ; `scripts/` est à la racine.
 
 Les tests de torture du moteur (ADR 0016), écrits avant lui, contre un vrai Postgres et un vrai
 Valkey. Les garanties ont été vérifiées en cassant le moteur à chaque
-endroit, après son remaniement (manuel : 65 mutations du code, toutes détectées). Une mutation
+endroit, après son remaniement (manuel : 91 mutations du code, toutes détectées). Une mutation
 qu'aucun test ne détectait a donné un test, qui figure ici.
 
 | Cond. | Attendu                                                                                                                                                           | Statut et test                                                                                                   |
@@ -206,6 +206,20 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 | C     | Une attente peut consommer une émission que le dispatcher tient encore, sans interblocage                                                                         | couvert : `workflow/torture/11-wait-races.test.ts` (corrigé : le worker et le dispatcher s'attendaient)          |
 | E     | Les tests n'écrivent ni dans une base hors `_test`, ni dans la base logique 0 de Valkey, qu'ils vident                                                            | par construction : `workflow/testing/harness.ts` refuse de démarrer                                              |
 | C     | Deux lancements des tests à la fois ne se vident pas leurs tables                                                                                                 | par construction : verrou consultatif de `workflow/testing/global-setup.ts`                                      |
+| N     | Un run en échec défait ses étapes terminées, de la plus récente à la plus ancienne, avec leur sortie ; sans `undo`, rien n'est défait                             | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| B     | Une étape qui a échoué n'est pas défaite ; un workflow peut désactiver le rollback automatique                                                                    | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| X     | Un crash ne déclenche jamais de rollback : le run reprend                                                                                                         | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| P     | Un `undo` qui échoue n'arrête pas les suivants, et reste visible dans le journal                                                                                  | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| B     | Un `undo` a les essais de ses propres étapes, et met le run en pause entre eux                                                                                    | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| X     | Un crash au milieu d'un rollback, ou un rollback suivi d'un échec du run, ne défait rien deux fois                                                                | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| N     | `ctx.try` : `catch` reçoit l'échec et le run continue avec sa valeur, sans rien défaire ; sans `catch`, l'échec continue                                          | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| N     | `finally` s'exécute après `steps` et `catch`, réussis ou non, et avant le rollback automatique ; son échec remplace le précédent                                  | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| X     | `finally` ne s'exécute jamais pour une pause ou un crash, même si le workflow attrape la pause ; un rejeu ne refait pas `catch` ni `finally`                      | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| N     | `ctx.rollback` défait les étapes de son bloc, blocs imbriqués compris, ou tout le run                                                                             | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| I     | `ctx.rollback` est refusé hors d'un `catch` et dans une étape ; `ctx.try` aussi dans une étape, ou avec un identifiant déjà utilisé                               | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| N     | Une étape ignorée continue avec sa valeur après ses essais, au statut `skipped`, avec son erreur, et n'est jamais défaite                                         | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| X     | Une étape ignorée n'est pas rejouée, et rend la même valeur ; une étape transactionnelle ignorée ne laisse rien                                                   | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| I     | Une valeur de repli que le codec refuse, ou au-delà du plafond, fait échouer le run                                                                               | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
 
 <!-- end feature:workflow -->
 

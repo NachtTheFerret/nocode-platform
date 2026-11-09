@@ -17,7 +17,7 @@ export const wfSteps = wf.table(
     /** The path of the step: `notify[3].send-mail`. */
     stepKey: text().notNull(),
     kind: text({ enum: ["step", "sleep", "wait"] }).notNull(),
-    status: text({ enum: ["pending", "running", "completed", "failed"] }).notNull(),
+    status: text({ enum: ["pending", "running", "completed", "failed", "skipped"] }).notNull(),
     attempts: integer().notNull().default(0),
     /** The resolved inputs, for display. */
     input: jsonb(),

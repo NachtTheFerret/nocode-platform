@@ -29,7 +29,8 @@ own, and the template version they come from, in `template.json`. Stack decision
 
 `workflow`: the durable workflow engine in `packages/workflow` (usage in its README, decisions
 in ADR 0016). Its tables, in the Postgres schema `wf`, are exported by `@repo/db` and share its
-migrations.
+migrations. `apps/api/src/workflows` gives the API its `ENGINE`: workflows and events are
+declared in `definitions.ts`, `engine.runSync` runs one in a request.
 
 <!-- end feature:workflow -->
 

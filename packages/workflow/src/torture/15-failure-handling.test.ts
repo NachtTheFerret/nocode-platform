@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import type { WorkflowContext } from "../context";
+import { WorkflowError } from "../errors";
 import { FaultPlan } from "../faults";
 import { defineWorkflow } from "../registry";
 import { recordEffect, testWorkflow } from "../testing/fixtures";
@@ -226,6 +227,33 @@ describe("ctx.try", () => {
     expect(seen).toEqual(["carrier down"]);
     expect((await t.stepOf(run.id, "ship.try.send")).status).toBe("failed");
     expect((await t.stepOf(run.id, "ship.catch.fallback")).status).toBe("completed");
+  });
+
+  it("hands catch a refusal with its status, as in a request, on a replay too", async () => {
+    const seen: unknown[] = [];
+    const workflow = testWorkflow("find", async (ctx) => {
+      await ctx.try("find", {
+        steps: (block) =>
+          block.step("product", async () => {
+            throw new WorkflowError(404, "Unknown product");
+          }),
+        catch: async (_block, error) => {
+          seen.push(error);
+        },
+      });
+      return ctx.step("after", async () => "done");
+    });
+    const plan = new FaultPlan({ point: "after-checkpoint", stepKey: "after" });
+    const engine = await t.engine({ workflows: [workflow], faults: plan });
+
+    await t.waitForRun(await engine.trigger(workflow.slug, {}), "completed");
+
+    expect(plan.fired).toHaveLength(1);
+    expect(seen).toHaveLength(2);
+    for (const error of seen) {
+      expect(error).toBeInstanceOf(WorkflowError);
+      expect(error).toMatchObject({ status: 404, message: "Unknown product" });
+    }
   });
 
   it("undoes nothing by itself when catch handles the failure", async () => {

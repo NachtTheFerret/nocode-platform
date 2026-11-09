@@ -24,6 +24,7 @@
     "@repo/logger": "workspace:*",
     "@repo/queue": "workspace:*",
     "@repo/schemas": "workspace:*",
+    "@repo/workflow": "workspace:*",
     "@t3-oss/env-core": "catalog:",
     "bullmq": "catalog:",
     "drizzle-orm": "catalog:",

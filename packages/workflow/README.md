@@ -57,6 +57,31 @@ depuis l'application : `engine.emit("order.paid", { orderId: 1 })`.
 
 À l'arrêt, appelez `engine.stop()`, puis fermez vous-même `db` et `connection`.
 
+## Dans l'API Nest
+
+La fonctionnalité branche le moteur dans `apps/api/src/workflows` : l'API le démarre après ses
+migrations et l'arrête proprement. Déclarez vos workflows et vos événements dans `definitions.ts`,
+et injectez `ENGINE` là où vous en avez besoin.
+
+Un même workflow s'exécute de deux façons :
+
+|                       | Durable (`engine.trigger`, un événement) | Dans la requête (`engine.runSync`)           |
+| --------------------- | ---------------------------------------- | -------------------------------------------- |
+| Enregistré dans `wf`  | Oui, chaque étape                        | Non                                          |
+| Si le processus meurt | Le run reprend                           | Il s'arrête là, un `undo` en cours est perdu |
+| `sleep` et `waitFor`  | Oui                                      | Refusés : une requête ne peut pas attendre   |
+| Résultat              | Dans le run                              | Rendu à l'appelant                           |
+
+```ts
+@Post()
+createOrder(@Body({ schema: createOrderInput }) body: CreateOrderInput) {
+  return this.engine.runSync(createOrder, body);
+}
+```
+
+Pour refuser une requête, lancez `new WorkflowError(404, "Produit inconnu")` : l'API répond avec ce
+statut et ce message.
+
 ## Ce qu'un workflow peut faire
 
 | Appel                                 | Effet                                                                      |
@@ -317,20 +342,22 @@ sequenceDiagram
 
 ## Où trouver quoi
 
-| Fichier dans `src/`  | Rôle                                     |
-| -------------------- | ---------------------------------------- |
-| `engine.ts`          | `createEngine`, le point d'entrée        |
-| `context.ts`         | L'interface de `ctx`                     |
-| `registry.ts`        | `defineWorkflow` et `defineEvent`        |
-| `runner.ts`          | L'exécution et le rejeu d'un run         |
-| `store.ts`           | Toutes les requêtes SQL                  |
-| `dispatcher.ts`      | La distribution des événements           |
-| `wake.ts`            | La file de réveil BullMQ                 |
-| `background-loop.ts` | Les tâches qui tournent en fond          |
-| `codec.ts`           | La conversion des valeurs pour la base   |
-| `duration.ts`        | La conversion des durées                 |
-| `faults.ts`          | Les pannes simulées par les tests        |
-| `tables/`            | Les tables Postgres, dans le schéma `wf` |
+| Fichier dans `src/`  | Rôle                                          |
+| -------------------- | --------------------------------------------- |
+| `engine.ts`          | `createEngine`, le point d'entrée             |
+| `context.ts`         | L'interface de `ctx`                          |
+| `sync-context.ts`    | Le `ctx` d'un workflow lancé dans une requête |
+| `errors.ts`          | `WorkflowError`, un refus avec un statut      |
+| `registry.ts`        | `defineWorkflow` et `defineEvent`             |
+| `runner.ts`          | L'exécution et le rejeu d'un run              |
+| `store.ts`           | Toutes les requêtes SQL                       |
+| `dispatcher.ts`      | La distribution des événements                |
+| `wake.ts`            | La file de réveil BullMQ                      |
+| `background-loop.ts` | Les tâches qui tournent en fond               |
+| `codec.ts`           | La conversion des valeurs pour la base        |
+| `duration.ts`        | La conversion des durées                      |
+| `faults.ts`          | Les pannes simulées par les tests             |
+| `tables/`            | Les tables Postgres, dans le schéma `wf`      |
 
 Les tables s'importent depuis `@repo/workflow/tables`. Leurs migrations sont dans
 `packages/db/migrations`.

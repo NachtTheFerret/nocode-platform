@@ -13,6 +13,7 @@ import type {
 } from "./context";
 import { toMilliseconds } from "./duration";
 import type { ExecutionOutcome, EngineLogger } from "./engine";
+import { swallowedStatement, WorkflowError } from "./errors";
 import { type FaultPoint, type Faults, SimulatedCrash } from "./faults";
 import type { Registry } from "./registry";
 import { type ClaimedRun, LeaseLost, type StepRow, type Store } from "./store";
@@ -45,17 +46,15 @@ function isHalt(error: unknown) {
   );
 }
 
-/**
- * Once a statement failed, Postgres refuses the rest of the transaction, the checkpoint included:
- * what the function of a step caught is no longer a failure the engine can tell from its own.
- */
-function isAbortedTransaction(error: unknown) {
-  return (error as { cause?: { code?: string } }).cause?.code === "25P02";
-}
-
 /** A failure must always be writable: the codec refuses these characters, this replaces them. */
 function storableText(text: string) {
   return text.replaceAll("\0", "�").toWellFormed();
+}
+
+/** What the workflow gets for a step that failed for good: a refusal stays one, as in a request. */
+function stepFailure(stored: unknown): Error {
+  const { status, message } = stored as { status?: number; message?: string };
+  return status === undefined ? new StepFailedError(stored) : new WorkflowError(status, message);
 }
 
 function serializeError(error: unknown): Json {
@@ -64,6 +63,7 @@ function serializeError(error: unknown): Json {
         name: storableText(error.name),
         message: storableText(error.message),
         stack: error.stack === undefined ? null : storableText(error.stack),
+        ...(error instanceof WorkflowError && { status: error.status }),
       }
     : { name: "Error", message: storableText(String(error)) };
 }
@@ -92,12 +92,12 @@ interface Execution {
   halt?: Error;
 }
 
-interface PendingUndo {
+export interface PendingUndo {
   key: string;
   run: (ctx: WorkflowContext) => Promise<unknown>;
 }
 
-interface Block {
+export interface Block {
   /** Where the undos of this block start, in `Execution.undos`. */
   undosFrom: number;
   /** Whether it is in its `catch`, the only place for a rollback. */
@@ -290,7 +290,7 @@ class DurableContext implements WorkflowContext {
       return decode(known.output) as T;
     }
     if (known?.status === "failed") {
-      throw new StepFailedError(known.error);
+      throw stepFailure(known.error);
     }
     const info = {
       idempotencyKey: `${this.runId}:${key}`,
@@ -365,11 +365,9 @@ class DurableContext implements WorkflowContext {
       if (failure) {
         return failure;
       }
-      if (isAbortedTransaction(error)) {
-        return {
-          failed: true,
-          error: new Error("The step swallowed a failed statement: its transaction is aborted"),
-        };
+      const swallowed = swallowedStatement(error);
+      if (swallowed) {
+        return { failed: true, error: swallowed };
       }
       throw haltOn(this.execution, error);
     }
@@ -418,7 +416,7 @@ class DurableContext implements WorkflowContext {
       this.store.writeStep(tx, this.runId, key, { status: "failed", attempts, error }),
     );
     this.execution.steps.set(key, row);
-    throw new StepFailedError(error);
+    throw stepFailure(error);
   }
 
   /** Lets only a failure of the workflow through as a value: a pause or a crash stays a throw. */

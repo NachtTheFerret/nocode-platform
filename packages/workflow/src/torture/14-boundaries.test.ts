@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { createConnection } from "@repo/queue";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -337,6 +339,21 @@ describe("a dependency that fails", () => {
     });
 
     await engine.stop();
+  });
+
+  it("says once that Valkey is down, not at each attempt to reconnect", async () => {
+    const warnings: string[] = [];
+    await t.engine({
+      workflows: [plain],
+      connection: createConnection("redis://localhost:1"),
+      roles: { worker: false, dispatcher: false, catchUp: false },
+      logger: { warn: (_context, message) => warnings.push(message) },
+    });
+
+    // Long enough for several attempts: too short, it could only let a mistake through.
+    await delay(600);
+
+    expect(warnings.filter((message) => message.includes("queue failed"))).toHaveLength(1);
   });
 });
 

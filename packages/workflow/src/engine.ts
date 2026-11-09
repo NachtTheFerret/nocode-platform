@@ -12,6 +12,7 @@ import type { Faults } from "./faults";
 import { createRegistry, type EventDefinition, type WorkflowDefinition } from "./registry";
 import { executeRun, type RunnerDeps } from "./runner";
 import { Store } from "./store";
+import { runSync } from "./sync-context";
 import { createWakeQueue, wakeJob } from "./wake";
 
 /** Nest's Logger and pino have this shape. */
@@ -75,6 +76,8 @@ export interface Engine {
   emit(event: string, payload: unknown): Promise<string>;
   /** Claims a run and executes it as far as it can go: what a wake-up does. */
   execute(runId: string): Promise<ExecutionOutcome>;
+  /** Runs a workflow in the request: not recorded, and not resumed if the process dies. */
+  runSync<Output>(workflow: WorkflowDefinition<Output>, input: unknown): Promise<Output>;
   /** Distributes the emissions not yet dispatched, and returns how many. */
   dispatchOnce(): Promise<number>;
   /** Wakes the due runs and those whose lease has expired, and returns how many. */
@@ -92,6 +95,25 @@ const consoleLogger: EngineLogger = {
   warn: (context, message) => console.warn(message, context),
 };
 
+/** During an outage, BullMQ reports each attempt to reconnect: what is reported once is enough. */
+function createOutageReporter(connection: Redis, logger: EngineLogger) {
+  let reported = false;
+  const onReady = () => {
+    reported = false;
+  };
+  connection.on("ready", onReady);
+  return {
+    failure: (message: string) => (error: Error) => {
+      const down = connection.status !== "ready";
+      if (!down || !reported) {
+        logger.warn({ err: error }, message);
+      }
+      reported = down;
+    },
+    dispose: () => connection.off("ready", onReady),
+  };
+}
+
 export function createEngine(options: EngineOptions): Engine {
   const { db, connection, workflows, events = [], faults, logger = consoleLogger } = options;
   const workerId = options.workerId ?? `worker-${randomUUID()}`;
@@ -100,7 +122,8 @@ export function createEngine(options: EngineOptions): Engine {
   const store = new Store(db, workerId, leaseMs);
   const registry = createRegistry(workflows, events);
   const wakeQueue = createWakeQueue(connection);
-  wakeQueue.queue.on("error", (error) => logger.warn({ err: error }, "The wake-up queue failed"));
+  const outages = createOutageReporter(connection, logger);
+  wakeQueue.queue.on("error", outages.failure("The wake-up queue failed"));
 
   /**
    * A wake-up that is not sent is not lost: the run is due in Postgres. Sent together, as the
@@ -168,7 +191,7 @@ export function createEngine(options: EngineOptions): Engine {
           { concurrency: options.concurrency ?? 5 },
         );
         // Without a listener, an error of the worker would end the process.
-        worker.on("error", (error) => logger.warn({ err: error }, "The wake-up worker failed"));
+        worker.on("error", outages.failure("The wake-up worker failed"));
         worker.on("failed", (job, error) => {
           logger.warn({ err: error, runId: job?.data.runId }, "A wake-up failed");
         });
@@ -186,6 +209,7 @@ export function createEngine(options: EngineOptions): Engine {
       // Without Valkey, the loop of the worker is waiting for it, and would never end.
       await worker?.close(connection.status !== "ready");
       await wakeQueue.queue.close();
+      outages.dispose();
     },
 
     async trigger(slug, input, triggerOptions = {}) {
@@ -202,6 +226,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
 
     execute: (runId) => executeRun(runnerDeps, runId),
+    runSync: (workflow, input) => runSync({ store, registry, logger }, workflow, input),
     dispatchOnce: () => dispatcher.dispatchOnce(),
     catchUpOnce,
   };

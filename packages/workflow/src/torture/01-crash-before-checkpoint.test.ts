@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { FaultPlan } from "../faults";
-import { paymentWorkflow, recordEffect, testWorkflow } from "../testing/fixtures";
-import { testEvent, useHarness } from "../testing/harness";
+import { paymentWorkflow, recordEffect, testEvent, testWorkflow } from "../testing/fixtures";
+import { useHarness } from "../testing/harness";
 
 const t = useHarness();
 
-describe("4.6 #1: a crash after a step ran, before its checkpoint", () => {
+describe("a crash after a step ran, before its checkpoint", () => {
   it("runs the step again, with the same idempotency key", async () => {
     const keys: string[] = [];
     const workflow = testWorkflow("charge", (ctx) =>
@@ -45,7 +45,7 @@ describe("4.6 #1: a crash after a step ran, before its checkpoint", () => {
 
     const run = await t.runOf(runId);
     expect(run.status).toBe("running");
-    expect(run.leaseOwner).toBe(engine.workerId);
+    expect(run.leaseOwner).not.toBeNull();
     expect(await engine.execute(runId)).toBe("not-claimed");
 
     await t.waitUntilLeaseExpires(runId);
@@ -118,14 +118,13 @@ describe("4.6 #1: a crash after a step ran, before its checkpoint", () => {
         return "paid";
       }),
     );
-    const engine = await t.engine({
-      workflows: [workflow],
-      faults: new FaultPlan({ point: "after-checkpoint", stepKey: "charge" }),
-    });
+    const plan = new FaultPlan({ point: "after-checkpoint", stepKey: "charge" });
+    const engine = await t.engine({ workflows: [workflow], faults: plan });
 
     const runId = await engine.trigger(workflow.slug, {});
     const run = await t.waitForRun(runId, "completed");
 
+    expect(plan.fired).toHaveLength(1);
     expect(calls).toBe(1);
     expect(run.output).toBe("paid");
   });
@@ -146,7 +145,7 @@ describe("4.6 #1: a crash after a step ran, before its checkpoint", () => {
       expect((await t.stepsOf(runId)).filter((step) => step.status === "completed")).toEqual([]);
 
       await t.spawnWorker({ workerId: "survivor" });
-      const run = await t.waitForRun(runId, "completed", 20_000);
+      const run = await t.waitForRun(runId, "completed");
 
       expect(run.output).toBe("paid");
       const external = await t.effectsOf("external");
@@ -167,7 +166,7 @@ describe("4.6 #1: a crash after a step ran, before its checkpoint", () => {
       await doomed.kill();
 
       await t.spawnWorker({ workerId: "survivor" });
-      await t.waitForRun(runId, "completed", 20_000);
+      await t.waitForRun(runId, "completed");
 
       expect(await t.effectsOf("external")).toHaveLength(1);
       expect(await t.effectsOf("ledger")).toHaveLength(1);

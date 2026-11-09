@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { FaultPlan } from "../faults";
-import { testWorkflow } from "../testing/fixtures";
-import { testEvent, useHarness } from "../testing/harness";
+import { testEvent, testWorkflow } from "../testing/fixtures";
+import { useHarness } from "../testing/harness";
 
 const t = useHarness();
 
@@ -18,7 +18,7 @@ function twoWaits() {
   });
 }
 
-describe("4.6 #7: two successive waitFor on the same event, a single emission", () => {
+describe("two successive waitFor on the same event, a single emission", () => {
   it("releases only the first", async () => {
     const workflow = twoWaits();
     const engine = await t.engine({ workflows: [workflow], events: [ping] });
@@ -34,12 +34,10 @@ describe("4.6 #7: two successive waitFor on the same event, a single emission", 
   });
 
   it("releases only the first when the emission came before both", async () => {
-    const reached = t.latch();
-    const gate = t.latch();
+    const gate = t.gate();
     const workflow = testWorkflow("two-waits", async (ctx) => {
       await ctx.step("gate", async () => {
-        reached.open();
-        await gate.opened;
+        await gate.hold();
         return 1;
       });
       const first = await ctx.waitFor("first", "ping", { timeout: "30s" });
@@ -48,10 +46,10 @@ describe("4.6 #7: two successive waitFor on the same event, a single emission", 
     });
     const engine = await t.engine({ workflows: [workflow], events: [ping] });
     const runId = await engine.trigger(workflow.slug, {});
-    await reached.opened;
+    await gate.reached;
 
     await t.waitForDispatch(await engine.emit("ping", { n: 1 }));
-    gate.open();
+    gate.release();
 
     expect((await t.waitForRun(runId, "completed")).output).toEqual({
       first: { n: 1 },
@@ -60,12 +58,10 @@ describe("4.6 #7: two successive waitFor on the same event, a single emission", 
   });
 
   it("gives two early emissions to the two waits, oldest first", async () => {
-    const reached = t.latch();
-    const gate = t.latch();
+    const gate = t.gate();
     const workflow = testWorkflow("two-waits", async (ctx) => {
       await ctx.step("gate", async () => {
-        reached.open();
-        await gate.opened;
+        await gate.hold();
         return 1;
       });
       const first = await ctx.waitFor("first", "ping", { timeout: "30s" });
@@ -74,11 +70,11 @@ describe("4.6 #7: two successive waitFor on the same event, a single emission", 
     });
     const engine = await t.engine({ workflows: [workflow], events: [ping] });
     const runId = await engine.trigger(workflow.slug, {});
-    await reached.opened;
+    await gate.reached;
 
     await t.waitForDispatch(await engine.emit("ping", { n: 1 }));
     await t.waitForDispatch(await engine.emit("ping", { n: 2 }));
-    gate.open();
+    gate.release();
 
     expect((await t.waitForRun(runId, "completed")).output).toEqual({
       first: { n: 1 },
@@ -117,13 +113,43 @@ describe("4.6 #7: two successive waitFor on the same event, a single emission", 
     expect(runs.map((run) => run.output)).toEqual([{ n: 1 }, { n: 1 }]);
   });
 
+  it("gives an early emission to a wait of each run, one run after the other", async () => {
+    const workflow = testWorkflow("one-wait", (ctx) =>
+      ctx.waitFor("only", "ping", { timeout: "30s" }),
+    );
+    const engine = await t.engine({ workflows: [workflow], events: [ping], roles: false });
+    const first = await engine.trigger(workflow.slug, {});
+    const second = await engine.trigger(workflow.slug, {});
+    const occurrence = await engine.emit("ping", { n: 1 });
+
+    expect(await engine.execute(first)).toBe("completed");
+    expect(await engine.execute(second)).toBe("completed");
+
+    expect((await t.stepOf(first, "only")).matchedOccurrenceId).toBe(occurrence);
+    expect((await t.stepOf(second, "only")).matchedOccurrenceId).toBe(occurrence);
+  });
+
+  it("releases the wait of a run after another run has taken the emission by itself", async () => {
+    const workflow = testWorkflow("one-wait", (ctx) =>
+      ctx.waitFor("only", "ping", { timeout: "30s" }),
+    );
+    const engine = await t.engine({ workflows: [workflow], events: [ping], roles: false });
+    const finder = await engine.trigger(workflow.slug, {});
+    const waiter = await engine.trigger(workflow.slug, {});
+    expect(await engine.execute(waiter)).toBe("suspended");
+    const occurrence = await engine.emit("ping", { n: 1 });
+    expect(await engine.execute(finder)).toBe("completed");
+
+    expect(await engine.dispatchOnce()).toBe(1);
+
+    expect((await t.stepOf(waiter, "only")).matchedOccurrenceId).toBe(occurrence);
+    expect(await engine.execute(waiter)).toBe("completed");
+  });
+
   it("does not give the emission again to the second wait after a crash", async () => {
     const workflow = twoWaits();
-    const engine = await t.engine({
-      workflows: [workflow],
-      events: [ping],
-      faults: new FaultPlan({ point: "before-checkpoint", stepKey: "between" }),
-    });
+    const plan = new FaultPlan({ point: "before-checkpoint", stepKey: "between" });
+    const engine = await t.engine({ workflows: [workflow], events: [ping], faults: plan });
     const runId = await engine.trigger(workflow.slug, {});
     await t.waitForRun(runId, "waiting");
 
@@ -133,5 +159,6 @@ describe("4.6 #7: two successive waitFor on the same event, a single emission", 
       first: { n: 1 },
       second: null,
     });
+    expect(plan.fired).toHaveLength(1);
   });
 });

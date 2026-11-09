@@ -22,7 +22,7 @@ function twoSteps() {
   return { workflow, calls };
 }
 
-describe("4.6 #3: two workers take the same run at the same time", () => {
+describe("two workers take the same run at the same time", () => {
   it("lets one of them have it, and runs each step once", async () => {
     const { workflow, calls } = twoSteps();
     const a = await t.engine({ workflows: [workflow], roles: false });
@@ -66,8 +66,10 @@ describe("4.6 #3: two workers take the same run at the same time", () => {
 
   it("runs each step once when many runs are delivered several times to two workers", async () => {
     const { workflow, calls } = twoSteps();
-    const a = await t.engine({ workflows: [workflow], concurrency: 4 });
-    const b = await t.engine({ workflows: [workflow], concurrency: 4 });
+    // This is not about expiry: on a loaded machine, the short lease of the tests would expire.
+    const options = { workflows: [workflow], concurrency: 4, leaseMs: 10_000 };
+    const a = await t.engine(options);
+    const b = await t.engine(options);
 
     const runIds = await Promise.all(
       Array.from({ length: 20 }, () => a.trigger(workflow.slug, {})),

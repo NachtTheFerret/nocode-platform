@@ -82,8 +82,9 @@ export interface Engine {
 }
 
 /**
- * How many wake-ups the catch-up task sends at once, and how many may wait in the queue before
- * it sends more: with the workers down, the queue must not grow by a job per run per pass.
+ * What one pass of the catch-up task sends: at most this many due runs, and this many expired
+ * leases. Also how many wake-ups may wait in the queue before it sends more: with the workers
+ * down, the queue must not grow by a job per run per pass.
  */
 const CATCH_UP_BATCH = 500;
 
@@ -101,18 +102,21 @@ export function createEngine(options: EngineOptions): Engine {
   const wakeQueue = createWakeQueue(connection);
   wakeQueue.queue.on("error", (error) => logger.warn({ err: error }, "The wake-up queue failed"));
 
-  /** A wake-up that is not sent is not lost: the run is due in Postgres. */
+  /**
+   * A wake-up that is not sent is not lost: the run is due in Postgres. Sent together, as the
+   * timeouts then expire together: a Valkey that stops answering costs one, not one per run.
+   */
   async function wake(runIds: string[]) {
-    let sent = 0;
-    for (const runId of runIds) {
-      try {
-        await wakeQueue.wake(runId);
-        sent += 1;
-      } catch (error) {
-        logger.warn({ err: error, runId }, "A wake-up could not be sent: catch-up will send it");
-      }
+    const results = await Promise.allSettled(runIds.map((runId) => wakeQueue.wake(runId)));
+    const failures = results.filter((result) => result.status === "rejected");
+    const [firstFailure] = failures;
+    if (firstFailure) {
+      logger.warn(
+        { err: firstFailure.reason, failures: failures.length },
+        "Wake-ups could not be sent: catch-up will send them",
+      );
     }
-    return sent;
+    return results.length - failures.length;
   }
 
   const runnerDeps: RunnerDeps = {
@@ -120,7 +124,6 @@ export function createEngine(options: EngineOptions): Engine {
     registry,
     faults,
     logger,
-    workerId,
     heartbeatMs: options.heartbeatMs ?? Math.floor(leaseMs / 3),
     maxOutputBytes: options.maxOutputBytes ?? 256 * 1024,
   };
@@ -130,11 +133,8 @@ export function createEngine(options: EngineOptions): Engine {
     pool: db.$client,
     faults,
     logger,
-    workerId,
     sweepIntervalMs: options.sweepIntervalMs ?? 5000,
-    wake: async (runIds) => {
-      await wake(runIds);
-    },
+    wake,
   });
 
   async function catchUpOnce() {
@@ -146,10 +146,9 @@ export function createEngine(options: EngineOptions): Engine {
 
   const catchUp = new BackgroundLoop(
     options.catchUpIntervalMs ?? 1000,
-    async () => {
-      await catchUpOnce();
-    },
-    (error) => logger.warn({ err: error }, "A pass of the catch-up task failed"),
+    catchUpOnce,
+    (error) => logger.warn({ err: error }, "The catch-up task is failing, and keeps trying"),
+    () => logger.warn({}, "The catch-up task has recovered"),
   );
 
   let worker: ReturnType<typeof wakeJob.createWorker> | undefined;
@@ -192,14 +191,14 @@ export function createEngine(options: EngineOptions): Engine {
     async trigger(slug, input, triggerOptions = {}) {
       registry.latest(slug).input.parse(input);
       const runId = await store.createRun(slug, encode(input), triggerOptions.idempotencyKey);
-      await faults?.at({ point: "before-enqueue", workerId, runId });
+      await faults?.at({ point: "before-enqueue", runId });
       await wake([runId]);
       return runId;
     },
 
+    // Async: a payload the schema refuses must reject, not throw at the call.
     async emit(event, payload) {
-      const encoded = encode(registry.parsePayload(event, payload));
-      return store.transaction((tx) => store.insertOccurrence(tx, event, encoded, undefined));
+      return store.insertOccurrence(store.db, event, registry.encodePayload(event, payload));
     },
 
     execute: (runId) => executeRun(runnerDeps, runId),

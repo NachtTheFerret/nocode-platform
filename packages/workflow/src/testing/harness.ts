@@ -4,32 +4,31 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { closeConnection, createConnection } from "@repo/queue";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, type SQL, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Redis } from "ioredis";
 import { afterAll, afterEach, beforeEach } from "vitest";
-import { z } from "zod";
 
 import { createEngine, type Engine, type EngineOptions, type EngineRoles } from "../engine";
-import { defineEvent, type EventDefinition } from "../registry";
+import type { RunRow, StepRow } from "../store";
 import { wfEventOccurrences, wfEvents, wfRuns, wfSteps } from "../tables";
 import type { ChildWorkerConfig, ChildWorkerMessage } from "./child-worker";
 import { effects, TIMINGS } from "./fixtures";
 
-export type RunRow = typeof wfRuns.$inferSelect;
-export type StepRow = typeof wfSteps.$inferSelect;
-export type RunStatus = RunRow["status"];
+type RunStatus = RunRow["status"];
 
 const FINAL_STATUSES: readonly RunStatus[] = ["completed", "failed", "cancelled"];
+
+/** Long enough for a worker in a child process to start, on a busy machine. */
+const WAIT_TIMEOUT_MS = 20_000;
 
 /** Polls until `probe` gives something. Never a fixed delay: the machine may be busy. */
 export async function waitUntil<T>(
   label: string,
   probe: () => Promise<T | undefined | null | false>,
-  timeoutMs = 10_000,
 ): Promise<T> {
   // Not Date: a test may give the process a wrong clock.
-  const deadline = performance.now() + timeoutMs;
+  const deadline = performance.now() + WAIT_TIMEOUT_MS;
   for (;;) {
     const value = await probe();
     if (value) {
@@ -42,21 +41,25 @@ export async function waitUntil<T>(
   }
 }
 
-export function testEvent(name: string): EventDefinition {
-  return defineEvent(name, z.looseObject({}));
+/** Where a test stops a step, knowing when it got there. */
+export interface Gate {
+  /** For the step: opens `reached`, then waits for `release`. */
+  hold(): Promise<void>;
+  readonly reached: Promise<void>;
+  release(): void;
 }
 
-export interface Latch {
-  open(): void;
-  readonly opened: Promise<void>;
-}
-
-function createLatch(): Latch {
-  let open = () => {};
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { open, opened };
+function createGate(): Gate {
+  const reached = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  return {
+    hold() {
+      reached.resolve();
+      return released.promise;
+    },
+    reached: reached.promise,
+    release: released.resolve,
+  };
 }
 
 function requiredEnv(name: string) {
@@ -82,7 +85,7 @@ function testUrls() {
   return { databaseUrl, valkeyUrl };
 }
 
-export class ChildWorker {
+class ChildWorker {
   private readonly child: ChildProcess;
   private readonly closed: Promise<unknown>;
   private readonly messages = new Set<ChildWorkerMessage["type"]>();
@@ -105,16 +108,12 @@ export class ChildWorker {
 
   /** Resolves once the worker has sent `type`; fails, with what it wrote, if it died first. */
   async received(type: ChildWorkerMessage["type"]) {
-    await waitUntil(
-      `the worker to send "${type}"`,
-      async () => {
-        if (this.isClosed && !this.messages.has(type)) {
-          throw new Error(`The worker exited before "${type}":\n${this.stderr}`);
-        }
-        return this.messages.has(type);
-      },
-      20_000,
-    );
+    await waitUntil(`the worker to send "${type}"`, async () => {
+      if (this.isClosed && !this.messages.has(type)) {
+        throw new Error(`The worker exited before "${type}":\n${this.stderr}`);
+      }
+      return this.messages.has(type);
+    });
   }
 
   /** The death of a process: no handler runs, nothing is cleaned up. */
@@ -144,7 +143,7 @@ export function useHarness() {
   let engines: Engine[] = [];
   let connections: Redis[] = [];
   let workers: ChildWorker[] = [];
-  let latches: Latch[] = [];
+  let gates: Gate[] = [];
 
   beforeEach(async () => {
     await db.execute(
@@ -155,8 +154,8 @@ export function useHarness() {
 
   afterEach(async () => {
     // What a test left blocked must end before its engine can stop.
-    for (const latch of latches) {
-      latch.open();
+    for (const gate of gates) {
+      gate.release();
     }
     await Promise.all(workers.map((worker) => worker.kill()));
     await Promise.allSettled(engines.map((engine) => engine.stop()));
@@ -164,7 +163,7 @@ export function useHarness() {
     engines = [];
     connections = [];
     workers = [];
-    latches = [];
+    gates = [];
   });
 
   afterAll(async () => {
@@ -181,7 +180,7 @@ export function useHarness() {
   }
 
   /** Whether a condition on a run holds now, by the clock of Postgres. */
-  async function holds(runId: string, condition: ReturnType<typeof sql>) {
+  async function holds(runId: string, condition: SQL) {
     const { rows } = await db.execute<{ holds: boolean }>(
       sql`select coalesce(${condition}, false) as holds from wf.runs where id = ${runId}`,
     );
@@ -220,11 +219,11 @@ export function useHarness() {
       return worker;
     },
 
-    /** A gate for a test to hold a step at. Opened at the end of the test, at the latest. */
-    latch(): Latch {
-      const latch = createLatch();
-      latches.push(latch);
-      return latch;
+    /** A gate for a test to hold a step at. Released at the end of the test, at the latest. */
+    gate(): Gate {
+      const gate = createGate();
+      gates.push(gate);
+      return gate;
     },
 
     runOf,
@@ -290,21 +289,17 @@ export function useHarness() {
     },
 
     /** Waits for a run to reach `status`, and gives up at once if it ends in another. */
-    async waitForRun(id: string, status: RunStatus, timeoutMs?: number): Promise<RunRow> {
-      return waitUntil(
-        `run ${id} to be ${status}`,
-        async () => {
-          const run = await runOf(id);
-          if (run.status === status) {
-            return run;
-          }
-          if (FINAL_STATUSES.includes(run.status)) {
-            throw new Error(`Run ${id} ended ${run.status}: ${JSON.stringify(run.error)}`);
-          }
-          return undefined;
-        },
-        timeoutMs,
-      );
+    async waitForRun(id: string, status: RunStatus): Promise<RunRow> {
+      return waitUntil(`run ${id} to be ${status}`, async () => {
+        const run = await runOf(id);
+        if (run.status === status) {
+          return run;
+        }
+        if (FINAL_STATUSES.includes(run.status)) {
+          throw new Error(`Run ${id} ended ${run.status}: ${JSON.stringify(run.error)}`);
+        }
+        return undefined;
+      });
     },
 
     async waitUntilLeaseExpires(runId: string) {

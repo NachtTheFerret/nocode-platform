@@ -10,10 +10,9 @@ export interface DispatcherDeps {
   pool: Pool;
   faults: Faults | undefined;
   logger: EngineLogger;
-  workerId: string;
   sweepIntervalMs: number;
-  /** Sends the wake-ups, which is safe to fail: the catch-up task would send them again. */
-  wake: (runIds: string[]) => Promise<void>;
+  /** Never rejects: a wake-up that cannot be sent is left to the catch-up task. */
+  wake: (runIds: string[]) => Promise<unknown>;
 }
 
 /** Empties the outbox: woken by NOTIFY, and by a sweep, as a notification can be lost. */
@@ -21,7 +20,7 @@ export class Dispatcher {
   private readonly deps: DispatcherDeps;
   private readonly loop: BackgroundLoop;
   private listener: PoolClient | undefined;
-  private listening = false;
+  private started = false;
 
   constructor(deps: DispatcherDeps) {
     this.deps = deps;
@@ -30,15 +29,22 @@ export class Dispatcher {
       async () => {
         // The connection may have been lost since the last pass.
         await this.listen();
-        await this.dispatchOnce();
+        // A stop does not wait for the whole outbox: what is left stays due in Postgres.
+        await this.drain(() => this.started);
       },
-      (error) => deps.logger.warn({ err: error }, "A pass of the dispatcher failed"),
+      (error) => deps.logger.warn({ err: error }, "The dispatcher is failing, and keeps trying"),
+      () => deps.logger.warn({}, "The dispatcher has recovered"),
     );
   }
 
-  async dispatchOnce(): Promise<number> {
+  /** Also called on a dispatcher that was never started, which has no stop to heed. */
+  dispatchOnce(): Promise<number> {
+    return this.drain(() => true);
+  }
+
+  private async drain(keepGoing: () => boolean): Promise<number> {
     let count = 0;
-    while (await this.dispatchNext()) {
+    while (keepGoing() && (await this.dispatchNext())) {
       count += 1;
     }
     return count;
@@ -46,7 +52,7 @@ export class Dispatcher {
 
   /** One emission, in one transaction: its runs, its waits and `dispatched_at` go together. */
   private async dispatchNext(): Promise<boolean> {
-    const { store, faults, workerId, wake } = this.deps;
+    const { store, faults, wake } = this.deps;
     const result = await store.transaction(async (tx) => {
       const occurrenceId = await store.lockNextOccurrence(tx);
       if (!occurrenceId) {
@@ -57,31 +63,31 @@ export class Dispatcher {
         ...(await store.releaseWaits(tx, occurrenceId)),
       ];
       await store.markDispatched(tx, occurrenceId);
-      await faults?.at({ point: "dispatcher-before-commit", workerId });
+      await faults?.at({ point: "dispatcher-before-commit" });
       return toWake;
     });
     if (!result) {
       return false;
     }
-    await faults?.at({ point: "dispatcher-after-commit", workerId });
+    await faults?.at({ point: "dispatcher-after-commit" });
     await wake(result);
     return true;
   }
 
   async start() {
-    this.listening = true;
+    this.started = true;
     await this.listen();
     this.loop.start();
   }
 
   async stop() {
-    this.listening = false;
+    this.started = false;
     await this.loop.stop();
     this.dropListener();
   }
 
   private async listen() {
-    if (this.listener || !this.listening) {
+    if (this.listener || !this.started) {
       return;
     }
     const client = await this.deps.pool.connect();

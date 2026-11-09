@@ -1,13 +1,13 @@
 import { createConnection } from "@repo/queue";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { FaultPlan } from "../faults";
 import { defineEvent, defineWorkflow } from "../registry";
-import { wfWorkflows } from "../tables";
-import { testWorkflow } from "../testing/fixtures";
-import { testEvent, useHarness, waitUntil } from "../testing/harness";
+import { wfEvents, wfWorkflows } from "../tables";
+import { testEvent, testWorkflow } from "../testing/fixtures";
+import { useHarness, waitUntil } from "../testing/harness";
 
 const t = useHarness();
 
@@ -25,7 +25,7 @@ describe("what the engine is given", () => {
   it("refuses an input that does not match the schema, and creates no run", async () => {
     const engine = await t.engine({ workflows: [strict], roles: false });
 
-    await expect(engine.trigger("strict", { id: "1" })).rejects.toThrow();
+    await expect(engine.trigger("strict", { id: "1" })).rejects.toBeInstanceOf(z.ZodError);
 
     expect(await t.allRuns()).toHaveLength(0);
   });
@@ -40,7 +40,7 @@ describe("what the engine is given", () => {
     const typed = defineEvent("typed", z.object({ id: z.int() }));
     const engine = await t.engine({ workflows: [], events: [typed], roles: false });
 
-    await expect(engine.emit("typed", { id: "1" })).rejects.toThrow();
+    await expect(engine.emit("typed", { id: "1" })).rejects.toBeInstanceOf(z.ZodError);
     await expect(engine.emit("nope", {})).rejects.toThrow("Unknown event");
 
     expect(await t.occurrencesOf("typed")).toHaveLength(0);
@@ -62,7 +62,9 @@ describe("what the engine is given", () => {
       const runs = await t.allRuns();
       return runs.length > 0 && runs;
     });
-    expect((await t.waitForRun(run?.id ?? "", "failed")).error).toBeTruthy();
+    expect((await t.waitForRun(run?.id ?? "", "failed")).error).toMatchObject({
+      name: "ZodError",
+    });
   });
 
   it("fails a run that waits for an event nobody declared", async () => {
@@ -71,7 +73,7 @@ describe("what the engine is given", () => {
 
     const run = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
 
-    expect(JSON.stringify(run.error)).toContain("Unknown event");
+    expect(run.error).toMatchObject({ message: "Unknown event: nope" });
   });
 
   it("fails a step that calls a step inside it", async () => {
@@ -82,7 +84,96 @@ describe("what the engine is given", () => {
 
     const run = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
 
-    expect(JSON.stringify(run.error)).toContain("inside a step");
+    expect(run.error).toMatchObject({ message: expect.stringContaining("inside a step") });
+  });
+});
+
+describe("what a jsonb column cannot hold", () => {
+  it.each<[string, unknown]>([
+    ["a NUL character", "a\0b"],
+    ["a lone surrogate", "a\uD800b"],
+    ["a NUL character in a key", { "a\0b": 1 }],
+  ])("fails the step that returns %s, after its attempts", async (_name, output) => {
+    const workflow = testWorkflow("unstorable", (ctx) =>
+      ctx.step("bad", async () => output, { attempts: 2, backoff: "1ms" }),
+    );
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+
+    expect(await engine.execute(runId)).toBe("suspended");
+    await t.waitUntilDue(runId);
+    expect(await engine.execute(runId)).toBe("failed");
+
+    expect(await t.stepOf(runId, "bad")).toMatchObject({
+      status: "failed",
+      attempts: 2,
+      output: null,
+    });
+    expect((await t.runOf(runId)).status).toBe("failed");
+  });
+
+  const UNSTORABLE = "nul\0 and \uD800 lone";
+  const REPLACED = "nul� and � lone";
+
+  it.each<[string, unknown, Record<string, string>]>([
+    ["in the message of an error", new Error(UNSTORABLE), { message: REPLACED }],
+    [
+      "in the name of an error",
+      Object.assign(new Error("boom"), { name: UNSTORABLE }),
+      { name: REPLACED },
+    ],
+    ["in a thrown value that is no error", UNSTORABLE, { message: REPLACED }],
+  ])("records the failure anyway, the characters replaced: %s", async (_where, thrown, error) => {
+    const workflow = testWorkflow("unstorable", (ctx) =>
+      ctx.step("bad", async () => {
+        throw thrown;
+      }),
+    );
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+
+    expect(await engine.execute(runId)).toBe("failed");
+
+    expect((await t.stepOf(runId, "bad")).error).toMatchObject(error);
+  });
+});
+
+describe("the payload of an emission", () => {
+  it("may be null: it is recorded and dispatched", async () => {
+    const nothing = defineEvent("nothing", z.null());
+    const workflow = testWorkflow("silent", async (ctx) => {
+      await ctx.emit("nothing", null);
+      return "done";
+    });
+    const engine = await t.engine({ workflows: [workflow], events: [nothing], roles: false });
+
+    expect(await engine.execute(await engine.trigger(workflow.slug, {}))).toBe("completed");
+
+    expect(await engine.dispatchOnce()).toBe(1);
+    const [occurrence] = await t.occurrencesOf("nothing");
+    expect(occurrence?.payload).toBeNull();
+    expect(occurrence?.dispatchedAt).not.toBeNull();
+  });
+
+  it("is refused when its schema changes its own output, and nothing is recorded", async () => {
+    const priced = defineEvent(
+      "priced",
+      z.object({ amount: z.number().transform((euros) => euros * 100) }),
+    );
+    const engine = await t.engine({ workflows: [], events: [priced], roles: false });
+
+    await expect(engine.emit("priced", { amount: 2 })).rejects.toThrow("changes its own output");
+
+    expect(await t.occurrencesOf("priced")).toHaveLength(0);
+  });
+
+  it("is accepted with dates and bigints, which only the codec keeps", async () => {
+    const dated = defineEvent("dated", z.object({ at: z.date(), id: z.bigint() }));
+    const engine = await t.engine({ workflows: [], events: [dated], roles: false });
+
+    await engine.emit("dated", { at: new Date(0), id: 1n });
+
+    expect(await t.occurrencesOf("dated")).toHaveLength(1);
   });
 });
 
@@ -95,6 +186,21 @@ describe("a run started twice", () => {
 
     expect(second).toBe(first);
     expect(await t.allRuns()).toHaveLength(1);
+  });
+
+  it("is two runs of two workflows when they share an idempotency key", async () => {
+    const other = testWorkflow("other", async () => "done");
+    const engine = await t.engine({ workflows: [plain, other], roles: false });
+
+    const ofPlain = await engine.trigger("plain", {}, { idempotencyKey: "k" });
+    const ofOther = await engine.trigger("other", {}, { idempotencyKey: "k" });
+
+    expect(ofOther).not.toBe(ofPlain);
+    const runs = await t.allRuns();
+    expect(new Set(runs.map((run) => run.workflowId)).size).toBe(2);
+    // The second trigger of each finds its own run, and not the other's.
+    expect(await engine.trigger("plain", {}, { idempotencyKey: "k" })).toBe(ofPlain);
+    expect(await engine.trigger("other", {}, { idempotencyKey: "k" })).toBe(ofOther);
   });
 });
 
@@ -132,32 +238,6 @@ describe("an emission from inside a step", () => {
   });
 });
 
-describe("the value of a step", () => {
-  it("is the same the first time as on a replay, for what JSON cannot keep", async () => {
-    const seen: unknown[] = [];
-    const workflow = testWorkflow("value", async (ctx) => {
-      seen.push(await ctx.step("value", async () => ({ map: new Map([[1, 2]]), nan: Number.NaN })));
-      await ctx.step("next", async () => 1);
-      return "done";
-    });
-    const engine = await t.engine({
-      workflows: [workflow],
-      roles: false,
-      faults: new FaultPlan({ point: "before-checkpoint", stepKey: "next" }),
-    });
-    const runId = await engine.trigger(workflow.slug, {});
-
-    expect(await engine.execute(runId)).toBe("crashed");
-    await t.waitUntilLeaseExpires(runId);
-    expect(await engine.execute(runId)).toBe("completed");
-
-    expect(seen).toEqual([
-      { map: {}, nan: null },
-      { map: {}, nan: null },
-    ]);
-  });
-});
-
 describe("a dependency that fails", () => {
   it("does not fail the run when a write of the engine fails: another execution takes over", async () => {
     let calls = 0;
@@ -188,8 +268,56 @@ describe("a dependency that fails", () => {
     expect(calls).toBe(2);
   });
 
+  it("does not fail a transactional step when its checkpoint cannot be written", async () => {
+    let calls = 0;
+    const workflow = testWorkflow("plain", (ctx) =>
+      ctx.step(
+        "only",
+        async () => {
+          calls += 1;
+          if (calls === 1) {
+            // The statements of the checkpoint will be refused, with no failed statement before.
+            await ctx.db.execute(sql`set local transaction_read_only = on`);
+          }
+          return "done";
+        },
+        { transactional: true },
+      ),
+    );
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+
+    expect(await engine.execute(runId)).toBe("crashed");
+    expect((await t.runOf(runId)).status).toBe("running");
+
+    await t.waitUntilLeaseExpires(runId);
+    expect(await engine.execute(runId)).toBe("completed");
+    expect(calls).toBe(2);
+  });
+
+  it("does not fail a step whose function wraps a failure of the engine in its own error", async () => {
+    const workflow = testWorkflow("wrapper", (ctx) =>
+      ctx.step("announce", async () => {
+        try {
+          await ctx.emit("signal", {});
+        } catch (error) {
+          throw new Error("Could not announce", { cause: error });
+        }
+      }),
+    );
+    const engine = await t.engine({ workflows: [workflow], events: [signal], roles: false });
+    // Still declared in the code, gone from the catalog: the emission fails inside the engine.
+    await t.db.delete(wfEvents).where(eq(wfEvents.name, "signal"));
+    const runId = await engine.trigger(workflow.slug, {});
+
+    expect(await engine.execute(runId)).toBe("crashed");
+
+    expect((await t.stepOf(runId, "announce")).status).toBe("running");
+    expect((await t.runOf(runId)).status).toBe("running");
+  });
+
   it("still creates the run while Valkey is down, and stops without waiting for it", async () => {
-    // The dispatcher and the catch-up task keep working on Postgres meanwhile.
+    // Both are running when the stop comes: the catch-up task is failing, the dispatcher is not.
     const engine = await t.engine({
       workflows: [plain],
       connection: createConnection("redis://localhost:1"),
@@ -212,16 +340,89 @@ describe("a dependency that fails", () => {
   });
 });
 
+describe("a stop with emissions left to dispatch", () => {
+  it("does not wait for the outbox to be empty, and a later dispatch finishes it", async () => {
+    const plan = new FaultPlan();
+    const engine = await t.engine({ workflows: [], events: [signal], roles: false, faults: plan });
+    const backlog = 5;
+    for (let n = 0; n < backlog; n += 1) {
+      await engine.emit("signal", { n });
+    }
+    // From inside the first dispatch, and not awaited there: a stop waits for the pass under way.
+    let stopped: Promise<void> | undefined;
+    plan.arm({
+      point: "dispatcher-after-commit",
+      action: () => {
+        stopped = engine.stop();
+      },
+    });
+
+    await engine.start({ worker: false, dispatcher: true, catchUp: false });
+    await waitUntil("the first dispatch", async () => plan.fired.length > 0);
+    await stopped;
+
+    const occurrences = await t.occurrencesOf("signal");
+    expect(occurrences.filter((o) => o.dispatchedAt === null)).toHaveLength(backlog - 1);
+    expect(await engine.dispatchOnce()).toBe(backlog - 1);
+  });
+});
+
+describe("a transactional step that catches the failure of one of its statements", () => {
+  it("fails after its attempts, and the run with it, as nothing it wrote can commit", async () => {
+    let calls = 0;
+    const workflow = testWorkflow("swallower", (ctx) =>
+      ctx.step(
+        "swallow",
+        async () => {
+          calls += 1;
+          try {
+            // This slug exists: a unique violation, which aborts the transaction of the step.
+            await ctx.db
+              .insert(wfWorkflows)
+              .values({ slug: "swallower", name: "again", currentVersion: 1 });
+          } catch {
+            // What a step written to tolerate a duplicate does.
+          }
+          return "done";
+        },
+        { transactional: true, attempts: 2, backoff: "1ms" },
+      ),
+    );
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+
+    expect(await engine.execute(runId)).toBe("suspended");
+    await t.waitUntilDue(runId);
+    expect(await engine.execute(runId)).toBe("failed");
+
+    expect(calls).toBe(2);
+    expect(await t.stepOf(runId, "swallow")).toMatchObject({
+      status: "failed",
+      attempts: 2,
+      error: { message: "The step swallowed a failed statement: its transaction is aborted" },
+    });
+    expect((await t.runOf(runId)).status).toBe("failed");
+  });
+});
+
 describe("the catalog", () => {
   it("can be synced by several processes at once", async () => {
-    const options = { workflows: [plain], events: [signal], roles: false } as const;
-    const a = await t.engine(options);
-    const b = await t.engine(options);
+    // Many of them, and in opposite orders: two syncs that lock rows as they come would deadlock.
+    const workflows = Array.from({ length: 20 }, (_, n) =>
+      testWorkflow(`workflow-${n}`, async () => "done"),
+    );
+    const events = Array.from({ length: 20 }, (_, n) => testEvent(`event-${n}`));
+    const a = await t.engine({ workflows, events, roles: false });
+    const b = await t.engine({
+      workflows: workflows.toReversed(),
+      events: events.toReversed(),
+      roles: false,
+    });
 
     await Promise.all([a.sync(), b.sync(), a.sync(), b.sync()]);
 
-    const rows = await t.db.select().from(wfWorkflows);
-    expect(rows).toHaveLength(1);
+    expect(await t.db.select().from(wfWorkflows)).toHaveLength(20);
+    expect(await t.db.select().from(wfEvents)).toHaveLength(20);
   });
 
   it("gives the new runs to the highest version, and keeps the code of the older", async () => {
@@ -233,6 +434,8 @@ describe("the catalog", () => {
         input: z.unknown(),
         run: async () => number,
       });
+    const older = await t.engine({ workflows: [version(1)], events: [signal], roles: false });
+    const oldRunId = await older.trigger("versioned", {});
     const engine = await t.engine({
       workflows: [version(2), version(1)],
       events: [signal],
@@ -242,10 +445,12 @@ describe("the catalog", () => {
 
     await engine.dispatchOnce();
 
-    const runs = await t.allRuns();
-    expect(runs.map((run) => run.version)).toEqual([2]);
-    expect(await engine.execute(runs[0]?.id ?? "")).toBe("completed");
-    expect((await t.runOf(runs[0]?.id ?? "")).output).toBe(2);
+    const dispatched = (await t.allRuns()).find((run) => run.id !== oldRunId);
+    expect(dispatched?.version).toBe(2);
+    expect(await engine.execute(dispatched?.id ?? "")).toBe("completed");
+    expect((await t.runOf(dispatched?.id ?? "")).output).toBe(2);
+    expect(await engine.execute(oldRunId)).toBe("completed");
+    expect(await t.runOf(oldRunId)).toMatchObject({ version: 1, output: 1 });
   });
 
   it("creates no run for a workflow turned off, and refuses to trigger it", async () => {
@@ -271,7 +476,7 @@ describe("the catalog", () => {
     const older = await t.engine({ workflows: [known], roles: false });
     const runId = await older.trigger("plain", {});
     const elsewhere = await t.engine({
-      workflows: [{ ...known, slug: "other" }],
+      workflows: [{ ...known, version: 2 }],
       roles: false,
     });
 

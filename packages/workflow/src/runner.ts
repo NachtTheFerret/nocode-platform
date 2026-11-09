@@ -13,7 +13,7 @@ import { toMilliseconds } from "./duration";
 import type { ExecutionOutcome, EngineLogger } from "./engine";
 import { type FaultPoint, type Faults, SimulatedCrash } from "./faults";
 import type { Registry } from "./registry";
-import { LeaseLost, type RunRow, type StepRow, type Store, UnknownEvent } from "./store";
+import { type ClaimedRun, LeaseLost, type StepRow, type Store } from "./store";
 
 /** Stops a replay at a sleep or a wait: nothing stays in memory, a wake-up starts over. */
 class Suspend extends Error {}
@@ -30,6 +30,10 @@ export class StepFailedError extends Error {
   }
 }
 
+/**
+ * A halt ends the replay and says nothing of the workflow: never a step or run failure. It is
+ * also kept on the Execution, as workflow code may catch it.
+ */
 function isHalt(error: unknown) {
   return (
     error instanceof Suspend ||
@@ -39,10 +43,27 @@ function isHalt(error: unknown) {
   );
 }
 
+/**
+ * Once a statement failed, Postgres refuses the rest of the transaction, the checkpoint included:
+ * what the function of a step caught is no longer a failure the engine can tell from its own.
+ */
+function isAbortedTransaction(error: unknown) {
+  return (error as { cause?: { code?: string } }).cause?.code === "25P02";
+}
+
+/** A failure must always be writable: the codec refuses these characters, this replaces them. */
+function storableText(text: string) {
+  return text.replaceAll("\0", "�").toWellFormed();
+}
+
 function serializeError(error: unknown): Json {
   return error instanceof Error
-    ? { name: error.name, message: error.message, stack: error.stack ?? null }
-    : { name: "Error", message: String(error) };
+    ? {
+        name: storableText(error.name),
+        message: storableText(error.message),
+        stack: error.stack === undefined ? null : storableText(error.stack),
+      }
+    : { name: "Error", message: storableText(String(error)) };
 }
 
 export interface RunnerDeps {
@@ -50,7 +71,6 @@ export interface RunnerDeps {
   registry: Registry;
   faults: Faults | undefined;
   logger: EngineLogger;
-  workerId: string;
   heartbeatMs: number;
   maxOutputBytes: number;
 }
@@ -58,22 +78,31 @@ export interface RunnerDeps {
 /** What one execution of a run shares between its contexts. */
 interface Execution {
   deps: RunnerDeps;
-  run: RunRow;
+  run: ClaimedRun;
   steps: Map<string, StepRow>;
+  /** The keys this execution went through: unlike `steps`, it starts empty on a replay. */
+  seen: Set<string>;
   /** Once set, the replay is over: whatever the workflow caught, nothing more gets written. */
   halt?: Error;
-  leaseLost?: boolean;
 }
 
 /** What is known while the function of a step runs. */
-interface StepScope {
+interface RunningStep {
   key: string;
   /** The transaction of its checkpoint, for a transactional step. */
   tx?: WorkflowDb;
-  emissions: Map<string, number>;
+  /** What numbers its emissions. A transactional step has none: they roll back with it. */
+  emissions?: Map<string, number>;
 }
 
-const stepScope = new AsyncLocalStorage<StepScope>();
+type Failure = { failed: true; error: unknown };
+
+type CallResult = { failed: false; encoded: Json } | Failure;
+
+/** `output` is what Postgres stored: a first execution sees what its replays will. */
+type AttemptResult = { failed: false; output: unknown } | Failure;
+
+const runningStep = new AsyncLocalStorage<RunningStep>();
 
 /** Ends the replay on a failure of the engine, which says nothing of the workflow. */
 function haltOn(execution: Execution, error: unknown): Error {
@@ -94,6 +123,9 @@ async function engineCall<T>(execution: Execution, work: () => Promise<T>): Prom
 
 class DurableContext implements WorkflowContext {
   private readonly execution: Execution;
+  private readonly store: Store;
+  private readonly runId: string;
+  private readonly leaseOwner: string;
   private readonly prefix: string;
   /** How many times each event was emitted from this context: what numbers the emissions. */
   private readonly emissions = new Map<string, number>();
@@ -101,11 +133,14 @@ class DurableContext implements WorkflowContext {
 
   constructor(execution: Execution, prefix: string) {
     this.execution = execution;
+    this.store = execution.deps.store;
+    this.runId = execution.run.id;
+    this.leaseOwner = execution.run.leaseOwner;
     this.prefix = prefix;
   }
 
   get db(): WorkflowDb {
-    return stepScope.getStore()?.tx ?? this.execution.deps.store.db;
+    return runningStep.getStore()?.tx ?? this.store.db;
   }
 
   /** The same context for the same path: it keeps counting the emissions. */
@@ -124,73 +159,53 @@ class DurableContext implements WorkflowContext {
   }
 
   private assertRunning() {
-    const { execution } = this;
-    if (!execution.halt && execution.leaseLost) {
-      execution.halt = new LeaseLost();
-    }
-    if (execution.halt) {
-      throw execution.halt;
+    if (this.execution.halt) {
+      throw this.execution.halt;
     }
   }
 
   /** `step`, `sleep` and `waitFor` belong to the workflow, not to the function of a step. */
   private assertOutsideStep(method: string) {
-    if (stepScope.getStore()) {
+    if (runningStep.getStore()) {
       throw new Error(`ctx.${method} cannot be called inside a step`);
     }
   }
 
-  private async fault(point: FaultPoint, stepKey: string) {
-    const { faults, workerId } = this.execution.deps;
-    await faults?.at({ point, workerId, runId: this.execution.run.id, stepKey });
+  /**
+   * The start of `step`, `sleep` and `waitFor`. A key met twice would silently give back the
+   * result of the first: the journal cannot tell a repeated id from a replay, this execution can.
+   */
+  private enter(method: string, id: string): { key: string; known: StepRow | undefined } {
+    this.assertRunning();
+    this.assertOutsideStep(method);
+    const key = this.key(id);
+    const { seen, steps } = this.execution;
+    if (seen.has(key)) {
+      throw new Error(`The id ${key} is used twice in this run: use ctx.scope in a loop`);
+    }
+    seen.add(key);
+    return { key, known: steps.get(key) };
   }
 
-  private call<T>(work: () => Promise<T>) {
-    return engineCall(this.execution, work);
+  private fault(point: FaultPoint, stepKey: string) {
+    return engineCall(this.execution, async () => {
+      await this.execution.deps.faults?.at({ point, runId: this.runId, stepKey });
+    });
   }
 
   /** A write of the run: in a transaction that first checks the lease. */
   private guarded<T>(work: (tx: WorkflowDb) => Promise<T>) {
-    const { store } = this.execution.deps;
-    return store.transaction(async (tx) => {
-      await store.guard(tx, this.execution.run.id);
-      return work(tx);
-    });
+    return engineCall(this.execution, () =>
+      this.store.transaction(async (tx) => {
+        await this.store.guard(tx, this.runId, this.leaseOwner);
+        return work(tx);
+      }),
+    );
   }
 
-  private suspended(): never {
+  private throwSuspend(): never {
     this.execution.halt = new Suspend();
     throw this.execution.halt;
-  }
-
-  async step<T>(
-    id: string,
-    fn: (info: StepInfo) => Promise<T>,
-    options: StepOptions = {},
-  ): Promise<T> {
-    this.assertRunning();
-    this.assertOutsideStep("step");
-    const key = this.key(id);
-    const known = this.execution.steps.get(key);
-    if (known?.status === "completed") {
-      return decode(known.output) as T;
-    }
-    if (known?.status === "failed") {
-      throw new StepFailedError(known.error);
-    }
-    const attemptsSoFar = known?.attempts ?? 0;
-    const info = {
-      idempotencyKey: `${this.execution.run.id}:${key}`,
-      attempt: attemptsSoFar + 1,
-    };
-    const attempt = options.transactional
-      ? this.attemptInTransaction(key, attemptsSoFar, info, fn)
-      : this.attempt(key, attemptsSoFar, info, fn);
-    const result = await attempt;
-    if (result.failed) {
-      return this.handleFailure(key, attemptsSoFar + 1, options, result.error);
-    }
-    return decode(result.encoded) as T;
   }
 
   private checkedOutput(value: unknown): Json {
@@ -205,95 +220,130 @@ class DurableContext implements WorkflowContext {
     return encoded;
   }
 
-  /** At least once: the function runs outside of any transaction, then its result is recorded. */
-  private async attempt<T>(
-    key: string,
-    attemptsSoFar: number,
+  /** Runs the function of a step and checks its output. Only a halt is thrown from here. */
+  private async callFunction(
+    step: RunningStep,
     info: StepInfo,
-    fn: (info: StepInfo) => Promise<T>,
-  ): Promise<AttemptResult> {
-    const { store } = this.execution.deps;
-    const runId = this.execution.run.id;
-    await this.call(() =>
-      this.guarded((tx) => store.writeStep(tx, runId, key, { status: "running" })),
-    );
-
-    let encoded: Json;
+    fn: (info: StepInfo) => Promise<unknown>,
+  ): Promise<CallResult> {
     try {
-      const value = await stepScope.run({ key, emissions: new Map() }, () => fn(info));
+      const value = await runningStep.run(step, () => fn(info));
       this.assertRunning();
-      encoded = this.checkedOutput(value);
+      return { failed: false, encoded: this.checkedOutput(value) };
     } catch (error) {
       if (isHalt(error)) {
         throw error;
       }
       return { failed: true, error };
     }
+  }
 
-    await this.call(async () => {
-      await this.fault("before-checkpoint", key);
-      const row = await this.guarded(async (tx) => {
-        const written = await store.writeStep(tx, runId, key, {
-          status: "completed",
-          attempts: attemptsSoFar + 1,
-          output: encoded,
-          error: null,
-          finishedAt: store.now,
-        });
-        await this.fault("before-commit", key);
-        return written;
-      });
-      this.execution.steps.set(key, row);
-      await this.fault("after-checkpoint", key);
+  /** Leaves `execution.steps` to the caller: this transaction can still roll back. */
+  private async writeCheckpoint(
+    tx: WorkflowDb,
+    key: string,
+    attempts: number,
+    encoded: Json,
+    { startedWithTransaction = false } = {},
+  ) {
+    const row = await this.store.writeStep(tx, this.runId, key, {
+      status: "completed",
+      attempts,
+      output: encoded,
+      error: null,
+      startedWithTransaction,
     });
-    return { failed: false, encoded };
+    await this.fault("before-commit", key);
+    return row;
+  }
+
+  async step<T>(
+    id: string,
+    fn: (info: StepInfo) => Promise<T>,
+    options: StepOptions = {},
+  ): Promise<T> {
+    const { key, known } = this.enter("step", id);
+    if (known?.status === "completed") {
+      return decode(known.output) as T;
+    }
+    if (known?.status === "failed") {
+      throw new StepFailedError(known.error);
+    }
+    const info = {
+      idempotencyKey: `${this.runId}:${key}`,
+      attempt: (known?.attempts ?? 0) + 1,
+    };
+    const result = await (options.transactional
+      ? this.attemptInTransaction(key, info, fn)
+      : this.attempt(key, info, fn));
+    if (result.failed) {
+      return this.handleFailure(key, info.attempt, options, result.error);
+    }
+    return decode(result.output) as T;
+  }
+
+  /** At least once: the function runs outside of any transaction, then its result is recorded. */
+  private async attempt(
+    key: string,
+    info: StepInfo,
+    fn: (info: StepInfo) => Promise<unknown>,
+  ): Promise<AttemptResult> {
+    // For the journal, and to check the lease before the effect: the transactional variant has
+    // nothing to show before its commit.
+    await this.guarded((tx) => this.store.writeStep(tx, this.runId, key, { status: "running" }));
+
+    const result = await this.callFunction({ key, emissions: new Map() }, info, fn);
+    if (result.failed) {
+      return result;
+    }
+
+    await this.fault("before-checkpoint", key);
+    const row = await this.guarded((tx) =>
+      this.writeCheckpoint(tx, key, info.attempt, result.encoded),
+    );
+    this.execution.steps.set(key, row);
+    await this.fault("after-checkpoint", key);
+    return { failed: false, output: row.output };
   }
 
   /** Exactly once: the function, its writes, its emissions and the checkpoint commit together. */
-  private async attemptInTransaction<T>(
+  private async attemptInTransaction(
     key: string,
-    attemptsSoFar: number,
     info: StepInfo,
-    fn: (info: StepInfo) => Promise<T>,
+    fn: (info: StepInfo) => Promise<unknown>,
   ): Promise<AttemptResult> {
-    const { store } = this.execution.deps;
-    const runId = this.execution.run.id;
     // What the function threw, told apart from a failure of the checkpoint or of the commit.
-    const attempt: { failure?: { error: unknown } } = {};
-    let encoded: Json = null;
+    let failure: Failure | undefined;
+    let row: StepRow;
     try {
-      const row = await store.transaction(async (tx) => {
-        try {
-          const value = await stepScope.run({ key, tx, emissions: new Map() }, () => fn(info));
-          this.assertRunning();
-          encoded = this.checkedOutput(value);
-        } catch (error) {
-          if (!isHalt(error)) {
-            attempt.failure = { error };
-          }
-          throw error;
+      row = await this.store.transaction(async (tx) => {
+        const result = await this.callFunction({ key, tx }, info, fn);
+        if (result.failed) {
+          failure = result;
+          throw result.error;
         }
         await this.fault("before-checkpoint", key);
-        await store.guard(tx, runId);
-        const written = await store.writeStep(tx, runId, key, {
-          status: "completed",
-          attempts: attemptsSoFar + 1,
-          output: encoded,
-          error: null,
-          finishedAt: store.now,
+        // Only now: held during the function, its lock would stop the heartbeat (see Store.guard).
+        await this.store.guard(tx, this.runId, this.leaseOwner);
+        return this.writeCheckpoint(tx, key, info.attempt, result.encoded, {
+          startedWithTransaction: true,
         });
-        await this.fault("before-commit", key);
-        return written;
       });
-      this.execution.steps.set(key, row);
     } catch (error) {
-      if (attempt.failure) {
-        return { failed: true, error: attempt.failure.error };
+      if (failure) {
+        return failure;
+      }
+      if (isAbortedTransaction(error)) {
+        return {
+          failed: true,
+          error: new Error("The step swallowed a failed statement: its transaction is aborted"),
+        };
       }
       throw haltOn(this.execution, error);
     }
-    await this.call(() => this.fault("after-checkpoint", key));
-    return { failed: false, encoded };
+    this.execution.steps.set(key, row);
+    await this.fault("after-checkpoint", key);
+    return { failed: false, output: row.output };
   }
 
   private async handleFailure(
@@ -302,140 +352,111 @@ class DurableContext implements WorkflowContext {
     options: StepOptions,
     thrown: unknown,
   ): Promise<never> {
-    const { store } = this.execution.deps;
-    const runId = this.execution.run.id;
+    // The function of a step may have wrapped a halt in an error of its own, and hidden it.
+    this.assertRunning();
     const error = serializeError(thrown);
 
     if (attempts < (options.attempts ?? 1)) {
-      const delayMs = toMilliseconds(options.backoff ?? "1s") * 2 ** (attempts - 1);
-      await this.call(() =>
-        this.guarded(async (tx) => {
-          await store.writeStep(tx, runId, key, {
-            status: "pending",
-            attempts,
-            error,
-            wakeAt: store.delay(delayMs),
-          });
-          await store.suspend(tx, runId, "sleeping", key);
-        }),
-      );
-      return this.suspended();
-    }
-
-    const row = await this.call(() =>
-      this.guarded((tx) =>
-        store.writeStep(tx, runId, key, {
-          status: "failed",
+      // A retry is a sleep: the run is only claimed again when this is due, which is what spaces
+      // the attempts.
+      const wakeInMs = toMilliseconds(options.backoff ?? "1s") * 2 ** (attempts - 1);
+      await this.guarded(async (tx) => {
+        await this.store.writeStep(tx, this.runId, key, {
+          status: "pending",
           attempts,
           error,
-          finishedAt: store.now,
-        }),
-      ),
+          wakeInMs,
+        });
+        await this.store.suspend(tx, this.runId, "sleeping", key);
+      });
+      return this.throwSuspend();
+    }
+
+    const row = await this.guarded((tx) =>
+      this.store.writeStep(tx, this.runId, key, { status: "failed", attempts, error }),
     );
     this.execution.steps.set(key, row);
     throw new StepFailedError(error);
   }
 
   async sleep(id: string, duration: Duration): Promise<void> {
-    this.assertRunning();
-    this.assertOutsideStep("sleep");
-    const key = this.key(id);
-    const known = this.execution.steps.get(key);
+    const { key, known } = this.enter("sleep", id);
     if (known?.status === "completed") {
       return;
     }
-    const { store } = this.execution.deps;
-    const runId = this.execution.run.id;
     if (known) {
-      const finished = await this.call(() =>
-        this.guarded((tx) => store.finishSleepIfDue(tx, runId, key)),
-      );
+      // The run was only claimed once this was due, so this normally ends the sleep. Postgres has
+      // the last word: if it says no, the run goes back to sleep until the same time.
+      const finished = await this.guarded((tx) => this.store.finishIfDue(tx, this.runId, key));
       if (finished) {
         this.execution.steps.set(key, finished);
         return;
       }
     }
-    const delayMs = toMilliseconds(duration);
-    await this.call(async () => {
-      await this.fault("before-suspend", key);
-      await this.guarded(async (tx) => {
-        if (!known) {
-          await store.writeStep(tx, runId, key, {
-            kind: "sleep",
-            status: "pending",
-            wakeAt: store.delay(delayMs),
-          });
-        }
-        await store.suspend(tx, runId, "sleeping", key);
-      });
+    // Outside `guarded`: an invalid duration is a failure of the workflow, not of the engine.
+    const wakeInMs = toMilliseconds(duration);
+    await this.fault("before-suspend", key);
+    await this.guarded(async (tx) => {
+      if (!known) {
+        await this.store.writeStep(tx, this.runId, key, {
+          kind: "sleep",
+          status: "pending",
+          wakeInMs,
+        });
+      }
+      await this.store.suspend(tx, this.runId, "sleeping", key);
     });
-    this.suspended();
+    return this.throwSuspend();
   }
 
   async waitFor<T>(id: string, event: string, options: WaitOptions): Promise<T | null> {
-    this.assertRunning();
-    this.assertOutsideStep("waitFor");
-    const key = this.key(id);
-    const known = this.execution.steps.get(key);
+    const { key, known } = this.enter("waitFor", id);
     if (known?.status === "completed") {
       return decode(known.output) as T | null;
     }
-    const { store } = this.execution.deps;
-    const runId = this.execution.run.id;
 
     if (!known) {
+      // Before any guarded write: what throws inside one halts the run. An undeclared event or a
+      // match the codec refuses must fail the workflow instead.
+      this.execution.deps.registry.requireEvent(event);
       const timeoutMs = toMilliseconds(options.timeout);
-      const eventId = await this.eventIdOf(event);
+      // Encoded as the payloads are, since `@>` compares what is stored.
+      const match = options.match && encode(options.match);
       // Committed before looking for an emission: one that comes after the look finds the wait.
-      await this.call(async () => {
-        await this.guarded((tx) =>
-          store.registerWait(tx, runId, key, { eventId, match: options.match, timeoutMs }),
-        );
-        await this.fault("wait-registering", key);
-      });
+      await this.guarded((tx) =>
+        this.store.registerWait(tx, this.runId, key, { event, match, timeoutMs }),
+      );
+      await this.fault("wait-registered", key);
     }
 
-    const settled = await this.call(() => this.guarded((tx) => store.settleWait(tx, runId, key)));
-    if (settled && settled.status === "completed") {
-      this.execution.steps.set(key, settled);
-      return decode(settled.output) as T | null;
-    }
-
-    const released = await this.call(async () => {
-      await this.fault("before-suspend", key);
-      return this.guarded((tx) => store.suspendOnWait(tx, runId, key));
-    });
-    if (released) {
-      this.execution.steps.set(key, released);
-      return decode(released.output) as T | null;
-    }
-    return this.suspended();
-  }
-
-  /** An event that does not exist is the fault of the workflow; a failed query is not. */
-  private async eventIdOf(event: string) {
-    const { store } = this.execution.deps;
-    try {
-      return await store.eventId(store.db, event);
-    } catch (error) {
-      if (error instanceof UnknownEvent) {
-        throw error;
+    // One transaction: a release between the look and the suspension would find the run still
+    // `running`, not wake it, and leave it suspended until the timeout.
+    const settled = await this.guarded(async (tx) => {
+      const row = await this.store.settleWait(tx, this.runId, key);
+      if (!row) {
+        await this.fault("before-suspend", key);
+        await this.store.suspend(tx, this.runId, "waiting", key);
       }
-      throw haltOn(this.execution, error);
+      return row;
+    });
+    if (!settled) {
+      return this.throwSuspend();
     }
+    this.execution.steps.set(key, settled);
+    return decode(settled.output) as T | null;
   }
 
   async emit(event: string, payload: unknown): Promise<void> {
     this.assertRunning();
-    const { store, registry } = this.execution.deps;
-    const encoded = encode(registry.parsePayload(event, payload));
-    const runId = this.execution.run.id;
-    const step = stepScope.getStore();
+    const encoded = this.execution.deps.registry.encodePayload(event, payload);
+    const step = runningStep.getStore();
 
     if (step?.tx) {
       // It commits, or rolls back, with its step: nothing to remember.
-      const { tx } = step;
-      await store.insertOccurrence(tx, event, encoded, { runId, stepKey: step.key });
+      await this.store.insertOccurrence(step.tx, event, encoded, {
+        runId: this.runId,
+        stepKey: step.key,
+      });
       return;
     }
 
@@ -448,23 +469,15 @@ class DurableContext implements WorkflowContext {
     if (this.execution.steps.get(key)?.status === "completed") {
       return;
     }
-    const row = await this.call(() =>
-      this.guarded(async (tx) => {
-        await store.insertOccurrence(tx, event, encoded, { runId, stepKey: key });
-        return store.writeStep(tx, runId, key, {
-          status: "completed",
-          attempts: 1,
-          finishedAt: store.now,
-        });
-      }),
-    );
+    const row = await this.guarded(async (tx) => {
+      await this.store.insertOccurrence(tx, event, encoded, { runId: this.runId, stepKey: key });
+      return this.store.writeStep(tx, this.runId, key, { status: "completed", attempts: 1 });
+    });
     this.execution.steps.set(key, row);
   }
 }
 
-type AttemptResult = { failed: false; encoded: Json } | { failed: true; error: unknown };
-
-function outcomeOf(halt: unknown, deps: RunnerDeps, runId: string): ExecutionOutcome {
+function outcomeOf(execution: Execution, halt: Error): ExecutionOutcome {
   if (halt instanceof Suspend) {
     return "suspended";
   }
@@ -472,34 +485,39 @@ function outcomeOf(halt: unknown, deps: RunnerDeps, runId: string): ExecutionOut
     return "lease-lost";
   }
   if (halt instanceof Interrupted) {
-    deps.logger.warn({ err: halt.cause, runId }, "The execution of a run was interrupted");
+    execution.deps.logger.warn(
+      { err: halt.cause, runId: execution.run.id },
+      "The execution of a run was interrupted",
+    );
   }
   return "crashed";
 }
 
-async function settle(
+async function recordEnd(
   execution: Execution,
   write: () => Promise<boolean>,
   outcome: ExecutionOutcome,
 ): Promise<ExecutionOutcome> {
   try {
-    return (await engineCall(execution, write)) ? outcome : "lease-lost";
+    return (await write()) ? outcome : "lease-lost";
   } catch (error) {
-    return outcomeOf(error, execution.deps, execution.run.id);
+    return outcomeOf(execution, haltOn(execution, error));
   }
 }
 
 /** Claims a run and replays it as far as it can go. Never throws for what the workflow does. */
 export async function executeRun(deps: RunnerDeps, runId: string): Promise<ExecutionOutcome> {
-  const { store, registry, logger, faults, workerId, heartbeatMs } = deps;
+  const { store, registry, logger, faults, heartbeatMs } = deps;
 
-  const owner = await store.workflowOf(runId);
-  if (!owner) {
+  // Before the claim: a worker without this version's code must leave the run due for another
+  // one.
+  const identity = await store.workflowOf(runId);
+  if (!identity) {
     return "not-claimed";
   }
-  const workflow = registry.workflow(owner.slug, owner.version);
+  const workflow = registry.workflow(identity.slug, identity.version);
   if (!workflow) {
-    logger.warn({ runId, ...owner }, "No code for this version of the workflow here");
+    logger.warn({ runId, ...identity }, "No code for this version of the workflow here");
     return "not-claimed";
   }
   const run = await store.claim(runId);
@@ -507,12 +525,12 @@ export async function executeRun(deps: RunnerDeps, runId: string): Promise<Execu
     return "not-claimed";
   }
 
-  const execution: Execution = { deps, run, steps: new Map() };
+  const execution: Execution = { deps, run, steps: new Map(), seen: new Set() };
   const heartbeat = setInterval(() => {
-    store.renewLease(runId).then(
+    store.renewLease(runId, run.leaseOwner).then(
       (held) => {
         if (!held) {
-          execution.leaseLost = true;
+          execution.halt ??= new LeaseLost();
         }
       },
       (error: unknown) => logger.warn({ err: error, runId }, "A lease could not be renewed"),
@@ -521,7 +539,7 @@ export async function executeRun(deps: RunnerDeps, runId: string): Promise<Execu
 
   try {
     await engineCall(execution, async () => {
-      await faults?.at({ point: "after-claim", workerId, runId });
+      await faults?.at({ point: "after-claim", runId });
       for (const step of await store.loadSteps(runId)) {
         execution.steps.set(step.stepKey, step);
       }
@@ -529,15 +547,22 @@ export async function executeRun(deps: RunnerDeps, runId: string): Promise<Execu
     const input = workflow.input.parse(decode(run.input));
     const output = encode(await workflow.run(new DurableContext(execution, ""), input as never));
     if (execution.halt) {
-      throw execution.halt;
+      return outcomeOf(execution, execution.halt);
     }
-    return await settle(execution, () => store.completeRun(runId, output), "completed");
+    return await recordEnd(
+      execution,
+      () => store.completeRun(runId, run.leaseOwner, output),
+      "completed",
+    );
   } catch (error) {
-    const halt = execution.halt ?? (isHalt(error) ? error : undefined);
-    if (halt) {
-      return outcomeOf(halt, deps, runId);
+    if (execution.halt) {
+      return outcomeOf(execution, execution.halt);
     }
-    return settle(execution, () => store.failRun(runId, serializeError(error)), "failed");
+    return await recordEnd(
+      execution,
+      () => store.failRun(runId, run.leaseOwner, serializeError(error)),
+      "failed",
+    );
   } finally {
     clearInterval(heartbeat);
   }

@@ -1,46 +1,73 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 
 import type { Documents } from "@repo/definition";
 
-import { API_DIRECTORY, DB_DIRECTORY, generate, type Versions } from "./generate";
-import { wireProject } from "./wire";
+import { type GeneratedFile, generate, type Versions } from "./generate";
 
-const WIRED = [
-  "packages/db/src/schema.ts",
-  "apps/api/src/app.module.ts",
-  "apps/api/src/workflows/definitions.ts",
-];
-
-/** What the last generation left in a project, to compare the next one with. */
-export function readVersions(project: string): Versions | undefined {
-  const path = join(project, API_DIRECTORY, "versions.json");
-  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Versions) : undefined;
+/** What a generation leaves for the next one: kept by the platform, not in the project. */
+export interface GenerationState {
+  versions: Versions;
+  /** The files it wrote, so that the next one removes those it no longer writes. */
+  files: string[];
 }
 
 /**
- * Generates a definition into a project made from the template: the generated folders are
- * written anew, connected to the project once, and formatted by the project's own formatter.
- * Throws a `DefinitionError` before writing anything if the definition cannot be generated.
+ * Writes the files of a generation, and removes those the previous one wrote and this one does
+ * not: a workflow removed from the definition leaves no file behind. Other files are left alone.
  */
-export function generateInto(project: string, documents: Documents) {
-  const { files } = generate(documents, readVersions(project));
-  for (const directory of [API_DIRECTORY, DB_DIRECTORY]) {
-    rmSync(join(project, directory), { recursive: true, force: true });
+export function writeGeneration(project: string, files: GeneratedFile[], previous: string[] = []) {
+  const written = new Set(files.map((file) => file.path));
+  for (const path of previous) {
+    if (!written.has(path) && existsSync(join(project, path))) {
+      rmSync(join(project, path));
+    }
   }
   for (const file of files) {
     const path = join(project, file.path);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, file.content);
   }
-  wireProject({
-    read: (path) => readFileSync(join(project, path), "utf8"),
-    write: (path, content) => writeFileSync(join(project, path), content),
-  });
-  execSync(`pnpm exec oxfmt ${[API_DIRECTORY, DB_DIRECTORY, ...WIRED].join(" ")}`, {
+}
+
+/** Every `blocks/` folder under `directory`, with the module of its folder: none at the root. */
+export function blockFolders(directory: string): { path: string; module: string | undefined }[] {
+  const found: { path: string; module: string | undefined }[] = [];
+  const visit = (path: string) => {
+    for (const name of readdirSync(path).toSorted()) {
+      const child = join(path, name);
+      if (!statSync(child).isDirectory()) {
+        continue;
+      }
+      if (name === "blocks") {
+        const module = relative(directory, path).replaceAll("\\", "/");
+        found.push({ path: child, module: module || undefined });
+      } else {
+        visit(child);
+      }
+    }
+  };
+  visit(directory);
+  return found;
+}
+
+/**
+ * Generates a definition into a project, and formats what it wrote with the project's own
+ * formatter. Throws a `DefinitionError` before writing anything if the definition cannot be
+ * generated.
+ */
+export function generateInto(
+  project: string,
+  documents: Documents,
+  previous?: GenerationState,
+): GenerationState {
+  const { files, versions } = generate(documents, previous?.versions);
+  writeGeneration(project, files, previous?.files);
+  const paths = files.map((file) => file.path);
+  execSync(`pnpm exec oxfmt ${paths.map((path) => `"${path}"`).join(" ")}`, {
     cwd: project,
     stdio: "inherit",
   });
-  return files.length;
+  return { versions, files: paths };
 }

@@ -1,6 +1,7 @@
 {
   "id": "order.delivered",
   "version": 1,
+  "module": "orders",
   "payload": {
     "order_id": {
       "type": "uuid"

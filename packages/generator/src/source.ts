@@ -3,9 +3,6 @@ import type { Value } from "@repo/definition";
 // The pieces of generated code are not indented: the formatter of the project does it, and a
 // line of the user's code must not move, in case it is inside a template string.
 
-// The blank line keeps it at the top when the formatter sorts the imports.
-export const HEADER = (source: string) => `// Generated from ${source}: do not edit.\n`;
-
 export const json = (value: unknown) => JSON.stringify(value);
 
 const IDENTIFIER = /^[a-zA-Z_$][\w$]*$/;

@@ -1,15 +1,15 @@
 import type { Retry, Step, Value, Workflow } from "@repo/definition";
 
 import { objectSchema } from "./fields";
-import {
-  blockVariable,
-  eventVariable,
-  local,
-  tableVariable,
-  workflowFile,
-  workflowVariable,
-} from "./names";
-import { containsExpr, HEADER, Imports, isExpr, isRef, json, valueSource } from "./source";
+import { RUNTIME_IMPORT } from "./layout";
+import { blockVariable, eventVariable, local, tableVariable, workflowVariable } from "./names";
+import { containsExpr, Imports, isExpr, isRef, json, valueSource } from "./source";
+
+/** Where the code of a workflow finds what it uses from other modules. */
+export interface CodePaths {
+  event(id: string): string;
+  block(id: string): string;
+}
 
 const DB = "@repo/db";
 const DRIZZLE = "drizzle-orm";
@@ -109,7 +109,12 @@ function usesContext(step: Step): boolean {
 }
 
 /** The `.ts` of one workflow. `keptVersion`: an old version, kept for the runs under way. */
-export function workflowSource(workflow: Workflow, version: number, keptVersion?: number): string {
+export function workflowSource(
+  workflow: Workflow,
+  version: number,
+  paths: CodePaths,
+  keptVersion?: number,
+): string {
   const durable = workflow.trigger.type !== "http";
   /** Whether the value of a step is read, other than by its own undo. */
   const isRead = (step: Step) =>
@@ -204,7 +209,7 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
         };
       }
       case "http.request": {
-        const http = imports.add("../runtime", "httpRequest");
+        const http = imports.add(RUNTIME_IMPORT, "httpRequest");
         const parts = [`method: ${json(step.method)}`, `url: ${value(step.url)}`];
         if (step.headers) {
           parts.push(`headers: ${object(step.headers)}`);
@@ -220,10 +225,7 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
         };
       }
       case "custom": {
-        const block = imports.addDefault(
-          `../../custom/blocks/${step.block}`,
-          blockVariable(step.block),
-        );
+        const block = imports.addDefault(paths.block(step.block), blockVariable(step.block));
         return {
           statements: [],
           result: `${block}.run({ db: ${db}, ...stepInfo }, ${object(step.input)})`,
@@ -439,7 +441,7 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
 
   function waitFor(step: StepOf<"wait_for">, place: Place) {
     const declared = isRead(step) ? `const ${step.id} = ` : "";
-    const event = imports.add("../events", eventVariable(step.event));
+    const event = imports.add(paths.event(step.event), eventVariable(step.event));
     imports.add("zod", "z");
     const match = step.match ? `match: ${object(step.match)}, ` : "";
     return `${declared}await ${place.ctx}.waitFor<z.output<typeof ${event}.schema>>(${json(step.id)}, ${json(step.event)}, { ${match}timeout: ${json(step.timeout)} });`;
@@ -501,15 +503,12 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
   const returned = workflow.response === undefined ? "" : `\nreturn ${value(workflow.response)};`;
 
   imports.add(ENGINE, "defineWorkflow");
-  const file = workflowFile(workflow.id, keptVersion);
   const variable = workflowVariable(workflow.id, keptVersion);
-  const copy = imports.addDefault(`./${file}.json`, "workflowDefinition");
 
   const properties = [
     `slug: ${json(workflow.id)},`,
     ...(workflow.label ? [`name: ${json(workflow.label)},`] : []),
     `version: ${version},`,
-    `definition: ${copy},`,
   ];
   let inputDeclaration = "";
   if (workflow.trigger.type === "http") {
@@ -518,7 +517,10 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
     inputDeclaration = `export const ${name} = ${objectSchema(workflow.input ?? {}, "workflow")};\n`;
     properties.push(`trigger: { type: "http" },`, `input: ${name},`);
   } else {
-    const event = imports.add("../events", eventVariable(workflow.trigger.event));
+    const event = imports.add(
+      paths.event(workflow.trigger.event),
+      eventVariable(workflow.trigger.event),
+    );
     properties.push(
       `trigger: { type: "event", event: ${json(workflow.trigger.event)} },`,
       `input: ${event}.schema,`,
@@ -541,7 +543,6 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
   properties.push(`run: async (${runParameters}) => {\n${runBody}\n},`);
 
   return [
-    HEADER(`workflows/${workflow.id}.json`),
     imports.toString(),
     "",
     `${inputDeclaration}export const ${variable} = defineWorkflow({`,

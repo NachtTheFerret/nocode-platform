@@ -1,6 +1,7 @@
 {
   "id": "orders",
   "version": 1,
+  "module": "orders",
   "label": "Commandes",
   "columns": {
     "product_id": {

@@ -255,6 +255,7 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 | I     | `sleep` et `wait_for` sont refusés dans un workflow HTTP, `rollback` hors d'un `catch`, et ce qui ne peut pas être dans une transaction                                                       | couvert : `definition/definition.test.ts` |
 | I     | `retry`, `on_failure` et `undo` sont refusés à l'intérieur d'une transaction ; `response` hors HTTP et `input` sur un événement aussi                                                         | couvert : `definition/definition.test.ts` |
 | I     | Une étape nommée comme ce que le code généré appelle (`eq`, `sql`, `z`…), une référence depuis une colonne non `uuid`, un paramètre de chemin absent de `input` et un `set` vide sont refusés | couvert : `definition/definition.test.ts` |
+| I     | Un module qui n'est pas un chemin en kebab-case (`Orders`, `/orders`, `a//b`) est refusé ; un module imbriqué, ou aucun, est accepté                                                          | couvert : `definition/definition.test.ts` |
 
 ## Générer un projet
 
@@ -276,6 +277,9 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 | I     | Une définition invalide, deux `id` qui donnent une même variable, un fichier illisible ou mal nommé, un événement modifié de façon incompatible sont refusés avec leur document                     | couvert : `generator/generator.test.ts`                                        |
 | E     | Le branchement au projet s'applique une fois, et s'arrête en disant quel fichier n'a plus la forme attendue                                                                                         | couvert : `generator/generator.test.ts`                                        |
 | E     | Le projet témoin tourne sur ses propres conteneurs et ports : l'infrastructure de la plateforme continue de tourner                                                                                 | couvert : `generator/check-project.ts`                                         |
+| N     | Le code est rangé par module et sous-module, ce qui n'a pas de module à la racine ; un module n'a un module Nest que s'il a des routes, lui ou en dessous                                           | couvert : `generator/generator.test.ts`, `generator/check-project.ts`          |
+| I     | Un module qui tomberait sur un dossier déjà utilisé, deux modules qui donneraient la même classe, un workflow de la racine qui écraserait un fichier du moteur sont refusés                         | couvert : `generator/generator.test.ts`                                        |
+| N     | Une génération retire les fichiers que la précédente avait écrits et qu'elle n'écrit plus, et ne touche à rien d'autre                                                                              | couvert : `generator/generator.test.ts`                                        |
 
 ## Droits et données
 

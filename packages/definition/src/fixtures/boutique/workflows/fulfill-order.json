@@ -1,6 +1,7 @@
 {
   "id": "fulfill-order",
   "version": 1,
+  "module": "orders",
   "label": "Traiter une commande",
   "trigger": {
     "type": "event",

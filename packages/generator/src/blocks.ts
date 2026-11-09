@@ -9,16 +9,21 @@ interface DefinedBlock {
 interface BlockDocument {
   id: string;
   version: number;
+  module?: string;
   label: string;
   input: unknown;
   output: unknown;
 }
 
-/** The copy of a block the editor reads, so that it never has to run the code of a project. */
+/**
+ * The copy of a block the editor reads, so that it never has to run the code of a project.
+ * `module`: that of the folder the block is in, none at the root.
+ */
 export function blockDocument(
   id: string,
   block: DefinedBlock,
   previous?: BlockDocument,
+  module?: string,
 ): BlockDocument {
   const input = z.toJSONSchema(block.input);
   const output = z.toJSONSchema(block.output);
@@ -30,6 +35,7 @@ export function blockDocument(
   return {
     id,
     version: previous ? previous.version + (unchanged ? 0 : 1) : 1,
+    ...(module === undefined ? {} : { module }),
     label: block.name,
     input,
     output,

@@ -1,5 +1,5 @@
 /** What every generated project gets next to its code: it depends on nothing of the platform. */
-export const RUNTIME_SOURCE = `// Generated: do not edit.
+export const RUNTIME_SOURCE = `// What the code of the workflows uses: custom blocks, the calls of a step, the responses.
 import type { StepInfo, WorkflowDb } from "@repo/workflow";
 import type { z } from "zod";
 

@@ -1,6 +1,7 @@
 {
   "id": "products",
   "version": 1,
+  "module": "catalog",
   "label": "Produits",
   "columns": {
     "name": {

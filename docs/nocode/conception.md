@@ -109,7 +109,7 @@ definition/
 - **Les opérations déclarent leur sortie.** C'est ce qui permet au sélecteur de proposer `product.stock`.
 - **Blocs custom.** Leur signature vient de `defineBlock` dans le code : `blocks/` en est une copie générée, pour que l'éditeur construise le formulaire sans exécuter le code du projet.
 - **Validation en deux temps.** Zod vérifie chaque document seul, puis un contrôle sur l'ensemble vérifie les références, les `id` et la place de chaque opération.
-- **À venir (phase 2b) :** un `module` facultatif sur chaque document, un chemin comme `boutique/commandes`, et un document par application du projet.
+- **Modules.** Chaque document a un `module` facultatif, un chemin en kebab-case comme `boutique/commandes` ; sans module, il est à la racine. À venir (phase 2b) : un document par application du projet.
 
 ### Exemple
 
@@ -525,7 +525,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 
 **Phase 2b — le monorepo complet.** Dans cet ordre :
 
-1. Les modules dans le format, et le code rangé par module comme un projet écrit à la main ; `app.module.ts` et `schema.ts` sont générés.
+1. Les modules dans le format, et le code rangé par module comme un projet écrit à la main ; `app.module.ts` et `schema.ts` sont générés. Fait.
 2. Le template des monorepos générés et nos générateurs : le monorepo entier, sans `template-monorepo`.
 3. Plusieurs applications par projet, et les packages partagés.
 4. La régénération par fusion à trois.

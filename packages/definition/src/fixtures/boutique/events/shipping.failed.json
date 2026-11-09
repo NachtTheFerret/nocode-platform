@@ -1,6 +1,7 @@
 {
   "id": "shipping.failed",
   "version": 1,
+  "module": "orders/shipping",
   "payload": {
     "order_id": {
       "type": "uuid"

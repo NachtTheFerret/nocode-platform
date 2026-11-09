@@ -85,6 +85,18 @@ describe("a valid definition", () => {
     expect(issues).toEqual([]);
   });
 
+  it("puts every kind of document in a module, nested or not, or at the root", () => {
+    const issues = issuesAfter((d) => {
+      createOrder(d).module = "shop/orders-desk";
+      delete shipOrder(d).module;
+      byId(d.tables, "orders").module = "shop";
+      byId(d.events, "order.created").module = "shop/orders-desk";
+      byId(d.blocks, "send-invoice").module = "billing";
+    });
+
+    expect(issues).toEqual([]);
+  });
+
   it("lets a column have a name the generated code uses for variables", () => {
     const issues = issuesAfter((d) => {
       byId(d.tables, "orders").columns.z = { type: "int", optional: true };
@@ -113,6 +125,12 @@ describe("the shape of a document", () => {
     ["a step id that is not an identifier", (d) => (stepOf(createOrder(d), "product").id = "a-b")],
     ["a table id that is not an identifier", (d) => (byId(d.tables, "orders").id = "Orders")],
     ["a workflow id that is not a slug", (d) => (createOrder(d).id = "create order")],
+    ...["Orders", "/orders", "orders/", "orders//shipping", "orders/Shipping", "orders_list"].map(
+      (module): [string, (docs: Docs) => void] => [
+        `a module that is not a path: ${module}`,
+        (d) => (createOrder(d).module = module),
+      ],
+    ),
     ["a column of an unknown type", (d) => (byId(d.tables, "orders").columns.quantity.type = "x")],
     ["an enum without values", (d) => (byId(d.tables, "orders").columns.status.values = [])],
     ["a duration that is not one", (d) => (stepOf(shipOrder(d), "cool_down").duration = "soon")],

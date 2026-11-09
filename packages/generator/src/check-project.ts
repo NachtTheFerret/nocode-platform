@@ -5,21 +5,22 @@
 // generator writes, compiled, linted and run as a user would run it. Nothing of it touches the
 // platform: the project has its own containers, on ports of its own.
 import { execSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { Documents } from "@repo/definition";
 
 import { blockDocument } from "./blocks";
-import { API_DIRECTORY, DB_DIRECTORY } from "./generate";
-import { generateInto } from "./project";
+import { generateInto, type GenerationState } from "./project";
 import { readDefinition } from "./read";
 
 const PLATFORM = resolve(import.meta.dirname, "../../..");
 const FIXTURES = resolve(import.meta.dirname, "../fixtures");
 const BOUTIQUE = resolve(PLATFORM, "packages/definition/src/fixtures/boutique");
 const PROJECT = resolve(PLATFORM, "..", "nocode-check-project");
+/** Where the user writes the block by hand: in the folder of its module. */
+const BLOCK = "apps/api/src/billing/blocks/send-invoice.ts";
 
 /** Its own ports: the infrastructure of the platform keeps running. */
 const PORTS: [number, number][] = [
@@ -89,24 +90,13 @@ function readFixtures(versioned: "before" | "after"): Documents {
   };
 }
 
-/** Every file the generation writes or connects, with its content. */
-function snapshot() {
-  const files = new Map<string, string>();
-  const visit = (path: string) => {
-    if (statSync(path).isDirectory()) {
-      readdirSync(path).forEach((name) => visit(join(path, name)));
-    } else {
-      files.set(relative(PROJECT, path), readFileSync(path, "utf8"));
-    }
-  };
-  for (const path of [API_DIRECTORY, DB_DIRECTORY, "packages/db/src/schema.ts"]) {
-    visit(join(PROJECT, path));
-  }
-  return files;
+/** The files a generation wrote, with their content. */
+function snapshot(state: GenerationState) {
+  return new Map(state.files.map((path) => [path, readFileSync(join(PROJECT, path), "utf8")]));
 }
 
 async function checkBlock() {
-  const block = join(PROJECT, "apps/api/src/custom/blocks/send-invoice.ts");
+  const block = join(PROJECT, BLOCK);
   const module = (await import(pathToFileURL(block).href)) as {
     default: Parameters<typeof blockDocument>[1];
   };
@@ -142,17 +132,14 @@ async function main() {
   );
 
   // What the user writes by hand, then two generations: the second breaks job-versioned.
-  cpSync(
-    join(FIXTURES, "send-invoice.ts"),
-    join(PROJECT, "apps/api/src/custom/blocks/send-invoice.ts"),
-  );
-  generateInto(PROJECT, readFixtures("before"));
-  generateInto(PROJECT, readFixtures("after"));
+  mkdirSync(dirname(join(PROJECT, BLOCK)), { recursive: true });
+  cpSync(join(FIXTURES, "send-invoice.ts"), join(PROJECT, BLOCK));
+  const before = generateInto(PROJECT, readFixtures("before"));
+  const state = generateInto(PROJECT, readFixtures("after"), before);
   cpSync(join(FIXTURES, "boutique.test.ts"), join(PROJECT, "apps/api/src/boutique.test.ts"));
 
-  const generated = snapshot();
-  generateInto(PROJECT, readFixtures("after"));
-  const again = snapshot();
+  const generated = snapshot(state);
+  const again = snapshot(generateInto(PROJECT, readFixtures("after"), state));
   const changed = [...again].filter(([path, content]) => generated.get(path) !== content);
   if (changed.length > 0 || again.size !== generated.size) {
     const paths = changed.map(([path]) => path).join(", ");

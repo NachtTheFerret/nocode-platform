@@ -1,6 +1,6 @@
 // oxlint-disable unicorn/no-thenable -- `then` is a key of the format, holding an array
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,17 +10,18 @@ import { z } from "zod";
 
 import {
   blockDocument,
+  blockFolders,
   compareEvents,
   compareWorkflows,
   DefinitionError,
   generate,
   type GeneratedFile,
   readDefinition,
-  wireProject,
+  writeGeneration,
 } from "./index";
 
-// What the generated code does is tested by running it: apps/api/src/generated.test.ts. Here,
-// what surrounds it: the files, the versions, the documents and the connection to the template.
+// What the generated code does is tested by running it in a project apart: check-project.ts.
+// Here, what surrounds it: the files, the versions and the documents.
 
 // The documents are edited as loose JSON, to break them.
 type Json = any;
@@ -39,7 +40,8 @@ function contentOf(files: GeneratedFile[], path: string) {
   return file.content;
 }
 
-const API = "apps/api/src/generated";
+const SRC = "apps/api/src";
+const ORDERS = `${SRC}/orders`;
 const step = (id: string, op = "sleep") => ({ id, op, duration: "1s" }) as Json;
 const durable = (steps: Json[], extra: object = {}): Workflow => ({
   id: "w",
@@ -48,6 +50,22 @@ const durable = (steps: Json[], extra: object = {}): Workflow => ({
   steps,
   ...extra,
 });
+const httpWorkflow = (id: string, module?: string): Json => ({
+  id,
+  version: 1,
+  ...(module === undefined ? {} : { module }),
+  trigger: { type: "http", method: "POST", path: `/${id}` },
+  steps: [],
+});
+
+function issuesOf(documents: Json) {
+  try {
+    generate(documents);
+  } catch (error) {
+    return (error as DefinitionError).issues;
+  }
+  return [];
+}
 
 describe("generate", () => {
   it("writes the files of the project, in the same order every time", () => {
@@ -57,29 +75,96 @@ describe("generate", () => {
     documents.tables.reverse();
 
     expect(generate(documents).files.map((file) => file.path)).toEqual(first);
-    expect(first).toEqual(
-      expect.arrayContaining([
-        "packages/db/src/generated/index.ts",
-        "packages/db/src/generated/orders.ts",
-        `${API}/runtime.ts`,
-        `${API}/events.ts`,
-        `${API}/index.ts`,
-        `${API}/module.ts`,
-        `${API}/versions.json`,
-        `${API}/workflows/create-order.ts`,
-        `${API}/workflows/create-order.json`,
-        `${API}/controllers/create-order.ts`,
-      ]),
-    );
   });
 
-  it("gives the engine only the durable workflows, and a controller only to the others", () => {
-    const { files } = generate(boutique());
-    const index = contentOf(files, `${API}/index.ts`);
+  it("files the code by module, as a project written by hand", () => {
+    const paths = generate(boutique()).files.map((file) => file.path);
 
-    expect(index).toContain("fulfillOrderWorkflow");
-    expect(index).not.toContain("createOrderWorkflow");
-    expect(files.map((file) => file.path)).not.toContain(`${API}/controllers/fulfill-order.ts`);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "packages/db/src/schema.ts",
+        "packages/db/src/tables/orders.ts",
+        "packages/db/src/tables/products.ts",
+        `${SRC}/app.module.ts`,
+        `${SRC}/workflows/definitions.ts`,
+        `${SRC}/workflows/runtime.ts`,
+        `${ORDERS}/orders.module.ts`,
+        `${ORDERS}/orders.controller.ts`,
+        `${ORDERS}/orders.events.ts`,
+        `${ORDERS}/workflows/create-order.ts`,
+        `${ORDERS}/workflows/fulfill-order.ts`,
+        `${ORDERS}/shipping/shipping.events.ts`,
+        `${ORDERS}/shipping/workflows/ship-order.ts`,
+      ]),
+    );
+    expect(contentOf(generate(boutique()).files, "packages/db/src/schema.ts")).toContain(
+      `export * from "./tables/orders";`,
+    );
+    // Nothing that only the platform would read: no copy of the definition, no state.
+    expect(paths.filter((path) => path.endsWith(".json"))).toEqual([]);
+    expect(paths.some((path) => path.includes("generated"))).toBe(false);
+  });
+
+  it("gives a module a Nest module only when it has routes, itself or below", () => {
+    const paths = generate(boutique()).files.map((file) => file.path);
+
+    // orders/shipping has a durable workflow and events, and no route.
+    expect(paths).not.toContain(`${ORDERS}/shipping/shipping.module.ts`);
+    expect(paths).not.toContain(`${ORDERS}/shipping/shipping.controller.ts`);
+  });
+
+  it("nests a module in its parent, which the app imports", () => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("list-items", "shop/items"));
+
+    const { files } = generate(documents);
+
+    const shop = contentOf(files, `${SRC}/shop/shop.module.ts`);
+    expect(shop).toContain(`import { ShopItemsModule } from "#src/shop/items/items.module";`);
+    expect(shop).toContain("imports: [ShopItemsModule]");
+    // shop has no route of its own: no controller, and no empty list.
+    expect(shop).not.toContain("controllers");
+    expect(contentOf(files, `${SRC}/shop/items/items.module.ts`)).toContain(
+      "controllers: [ShopItemsController]",
+    );
+    const app = contentOf(files, `${SRC}/app.module.ts`);
+    expect(app).toContain("ShopModule");
+    expect(app).not.toContain("ShopItemsModule");
+  });
+
+  it("puts what has no module at the root of the app", () => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("ping"));
+
+    const { files } = generate(documents);
+
+    expect(contentOf(files, `${SRC}/app.controller.ts`)).toContain("export class AppController");
+    expect(contentOf(files, `${SRC}/app.module.ts`)).toContain("controllers: [AppController]");
+    expect(files.map((file) => file.path)).toContain(`${SRC}/workflows/ping.ts`);
+  });
+
+  it("gives the engine its durable workflows and every event", () => {
+    const { files } = generate(boutique());
+    const definitions = contentOf(files, `${SRC}/workflows/definitions.ts`);
+
+    expect(definitions).toContain("fulfillOrderWorkflow");
+    expect(definitions).toContain("shipOrderWorkflow");
+    expect(definitions).not.toContain("createOrderWorkflow");
+    expect(definitions).toContain("shippingFailedEvent");
+    // One line per file, as one would write it.
+    expect(definitions).toContain(
+      `import { orderCreatedEvent, orderDeliveredEvent } from "#src/orders/orders.events";`,
+    );
+    expect(contentOf(files, `${ORDERS}/orders.controller.ts`)).toContain("createOrder(");
+  });
+
+  it("imports the events and the blocks of other modules", () => {
+    const { files } = generate(boutique());
+    const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.ts`);
+
+    expect(ship).toContain(`from "#src/orders/orders.events"`);
+    expect(ship).toContain(`import sendInvoiceBlock from "#src/billing/blocks/send-invoice"`);
+    expect(ship).toContain(`from "#src/workflows/runtime"`);
   });
 
   it("documents the parameters of the path and of the query, which OpenAPI asks for", () => {
@@ -96,7 +181,7 @@ describe("generate", () => {
       steps: [],
     });
 
-    const source = contentOf(generate(documents).files, `${API}/controllers/find-orders.ts`);
+    const source = contentOf(generate(documents).files, `${SRC}/app.controller.ts`);
 
     expect(source).toContain(
       `@ApiParam({ name: "product_id", required: true, schema: {"type":"string","format":"uuid"} })`,
@@ -109,16 +194,6 @@ describe("generate", () => {
     );
   });
 
-  it("keeps the definition next to its workflow", () => {
-    const { files } = generate(boutique());
-    const copy = JSON.parse(contentOf(files, `${API}/workflows/create-order.json`));
-
-    expect(copy.id).toBe("create-order");
-    expect(contentOf(files, `${API}/workflows/create-order.ts`)).toContain(
-      "definition: workflowDefinition",
-    );
-  });
-
   it("stays valid without tables, events or workflows", () => {
     const { files } = generate({
       app: boutique().app,
@@ -128,8 +203,13 @@ describe("generate", () => {
       blocks: [],
     });
 
-    expect(contentOf(files, "packages/db/src/generated/index.ts")).toBe("export {};");
-    expect(contentOf(files, `${API}/events.ts`)).toContain("export {};");
+    expect(contentOf(files, "packages/db/src/schema.ts")).toContain(
+      `export * from "@repo/workflow/tables";`,
+    );
+    expect(contentOf(files, `${SRC}/workflows/definitions.ts`)).toContain(
+      "WorkflowDefinition[] = [];",
+    );
+    expect(contentOf(files, `${SRC}/app.module.ts`)).not.toContain("controllers");
   });
 
   it("refuses a definition that is not valid, with its issues", () => {
@@ -146,25 +226,103 @@ describe("generate", () => {
       { id: "or__ders", version: 1, columns: {} },
     );
 
-    try {
-      generate(documents);
-      expect.unreachable();
-    } catch (error) {
-      expect((error as DefinitionError).issues[0]).toMatchObject({
-        document: "data/or_ders",
-        code: "same_variable",
-      });
-    }
+    expect(issuesOf(documents)[0]).toMatchObject({
+      document: "data/or_ders",
+      code: "same_variable",
+    });
   });
+
+  it.each([
+    ["two modules", "shop-items", "shop/items"],
+    ["a module and the parent of another", "shop-items/list", "shop/items"],
+  ])("refuses %s that would be one class", (_name, first, second) => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("a", first), httpWorkflow("b", second));
+
+    expect(issuesOf(documents).map((issue) => issue.code)).toContain("same_variable");
+  });
+
+  it.each([
+    ["health", "the folder of the health checks"],
+    ["workflows", "the folder of the engine"],
+    ["app", "the module of the app"],
+    ["shop/workflows", "the folder of the workflows of a module"],
+    ["shop/blocks", "the folder of the blocks of a module"],
+  ])("refuses the module %s: it is %s", (module) => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("x", module));
+
+    expect(issuesOf(documents)[0]).toMatchObject({ code: "reserved_module", path: "module" });
+  });
+
+  it.each(["definitions", "runtime"])(
+    "refuses a workflow named %s at the root, where the engine has that file",
+    (id) => {
+      const documents = boutique();
+      documents.workflows.push(httpWorkflow(id));
+
+      expect(issuesOf(documents)[0]).toMatchObject({ code: "reserved_name" });
+    },
+  );
 
   it("does not expose a step that nothing reads", () => {
     const { files } = generate(boutique());
-    const source = contentOf(files, `${API}/workflows/fulfill-order.ts`);
+    const source = contentOf(files, `${ORDERS}/workflows/fulfill-order.ts`);
 
     // Read by the next step of its transaction, and by nothing after it.
     expect(source).toContain("const reserve =");
     expect(source).not.toContain("{ reserve }");
     expect(source).not.toContain("setStatusRows");
+  });
+});
+
+describe("blockFolders", () => {
+  let directory: string;
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("finds the blocks written by hand, with the module of their folder", () => {
+    directory = mkdtempSync(join(tmpdir(), "api-"));
+    for (const folder of ["blocks", "billing/blocks", "shop/items/blocks", "shop/workflows"]) {
+      mkdirSync(join(directory, folder), { recursive: true });
+    }
+
+    const found = blockFolders(directory).map((folder) => folder.module);
+
+    // In the order of the folders, whatever the disk gives.
+    expect(found).toEqual(["billing", undefined, "shop/items"]);
+  });
+});
+
+describe("writeGeneration", () => {
+  let directory: string;
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("writes the new files, and removes those the last generation wrote and this one does not", () => {
+    directory = mkdtempSync(join(tmpdir(), "project-"));
+    mkdirSync(join(directory, "src"));
+    writeFileSync(join(directory, "src/gone.ts"), "old");
+    writeFileSync(join(directory, "src/kept.ts"), "old");
+    writeFileSync(join(directory, "src/mine.ts"), "written by hand");
+
+    writeGeneration(
+      directory,
+      [
+        { path: "src/kept.ts", content: "new" },
+        { path: "src/deep/added.ts", content: "added" },
+      ],
+      ["src/gone.ts", "src/kept.ts"],
+    );
+
+    expect(existsSync(join(directory, "src/gone.ts"))).toBe(false);
+    expect(readFileSync(join(directory, "src/kept.ts"), "utf8")).toBe("new");
+    expect(readFileSync(join(directory, "src/deep/added.ts"), "utf8")).toBe("added");
+    expect(readFileSync(join(directory, "src/mine.ts"), "utf8")).toBe("written by hand");
   });
 });
 
@@ -185,7 +343,7 @@ describe("the versions of a workflow", () => {
 
     expect(next.versions.workflows["fulfill-order"]).toMatchObject({ version: 1, kept: [] });
     expect(next.files.map((file) => file.path)).not.toContain(
-      `${API}/workflows/fulfill-order.v1.ts`,
+      `${ORDERS}/workflows/fulfill-order.v1.ts`,
     );
   });
 
@@ -197,11 +355,13 @@ describe("the versions of a workflow", () => {
     const next = generate(documents, versions);
 
     expect(next.versions.workflows["fulfill-order"]?.version).toBe(2);
-    expect(contentOf(next.files, `${API}/workflows/fulfill-order.ts`)).toContain("version: 2");
-    const kept = contentOf(next.files, `${API}/workflows/fulfill-order.v1.ts`);
+    expect(contentOf(next.files, `${ORDERS}/workflows/fulfill-order.ts`)).toContain("version: 2");
+    const kept = contentOf(next.files, `${ORDERS}/workflows/fulfill-order.v1.ts`);
     expect(kept).toContain("version: 1");
     expect(kept).toContain("fulfillOrderV1Workflow");
-    expect(contentOf(next.files, `${API}/index.ts`)).toContain("fulfillOrderV1Workflow");
+    expect(contentOf(next.files, `${SRC}/workflows/definitions.ts`)).toContain(
+      "fulfillOrderV1Workflow",
+    );
   });
 
   it("keeps every old version, through several generations", () => {
@@ -230,7 +390,9 @@ describe("the versions of a workflow", () => {
     const third = generate(compatible, second);
 
     expect(third.versions.workflows["fulfill-order"]?.kept.map((old) => old.version)).toEqual([1]);
-    expect(third.files.map((file) => file.path)).toContain(`${API}/workflows/fulfill-order.v1.ts`);
+    expect(third.files.map((file) => file.path)).toContain(
+      `${ORDERS}/workflows/fulfill-order.v1.ts`,
+    );
   });
 
   it("never versions a workflow run in a request: no run outlives it", () => {
@@ -458,72 +620,6 @@ describe("readDefinition", () => {
   });
 });
 
-describe("wireProject", () => {
-  const TEMPLATE = {
-    "packages/db/src/schema.ts": `export {};\n`,
-    "apps/api/src/app.module.ts": `import { HealthModule } from "#src/health/health.module";\n\n@Module({\n  imports: [\n    HealthModule,\n  ],\n})\nexport class AppModule {}\n`,
-    "apps/api/src/workflows/definitions.ts": `export const workflows: readonly WorkflowDefinition[] = [];\n\nexport const events: readonly EventDefinition[] = [one];\n`,
-  };
-
-  function project(files: Record<string, string> = TEMPLATE) {
-    const content = new Map(Object.entries(files));
-    return {
-      content,
-      files: {
-        read: (path: string) => content.get(path) as string,
-        write: (path: string, text: string) => void content.set(path, text),
-      },
-    };
-  }
-
-  it("connects the generated folders to the files of the template", () => {
-    const { content, files } = project();
-
-    wireProject(files);
-
-    expect(content.get("packages/db/src/schema.ts")).toContain(`export * from "./generated";`);
-    const appModule = content.get("apps/api/src/app.module.ts");
-    // At its sorted place: the formatter would move it, with the feature marker above it.
-    expect(appModule).toContain(
-      `import { GeneratedModule } from "#src/generated/module";\nimport { HealthModule }`,
-    );
-    expect(appModule).toContain("    HealthModule,\n    GeneratedModule,\n");
-    const definitions = content.get("apps/api/src/workflows/definitions.ts");
-    // `#src/*` maps to `./src/*.ts`: a folder is not resolved.
-    expect(definitions).toContain(`from "#src/generated/index";`);
-    expect(definitions).toContain("WorkflowDefinition[] = [...generatedWorkflows, ]");
-    expect(definitions).toContain("EventDefinition[] = [...generatedEvents, one]");
-  });
-
-  it("does nothing the second time", () => {
-    const { content, files } = project();
-    wireProject(files);
-    const once = new Map(content);
-
-    wireProject(files);
-
-    expect(content).toEqual(once);
-  });
-
-  it.each([
-    ["apps/api/src/app.module.ts", `import { HealthModule } from "#src/health/health.module";\n`],
-    ["apps/api/src/app.module.ts", "@Module({\n    HealthModule,\n})"],
-    ["apps/api/src/workflows/definitions.ts", "export const workflows = [];"],
-    [
-      "apps/api/src/workflows/definitions.ts",
-      "export const events: readonly EventDefinition[] = [];",
-    ],
-    [
-      "apps/api/src/workflows/definitions.ts",
-      "export const workflows: readonly WorkflowDefinition[] = [];",
-    ],
-  ])("says what it cannot find in %s, instead of half connecting it", (path, content) => {
-    const { files } = project({ ...TEMPLATE, [path]: content });
-
-    expect(() => wireProject(files)).toThrow(/Cannot connect/);
-  });
-});
-
 describe("blockDocument", () => {
   const block = {
     name: "Envoyer",
@@ -541,6 +637,11 @@ describe("blockDocument", () => {
       input: { type: "object", required: ["email"] },
       output: { type: "object", required: ["url"] },
     });
+  });
+
+  it("files the block in the module of its folder, or at the root", () => {
+    expect(blockDocument("send", block, undefined, "billing").module).toBe("billing");
+    expect(blockDocument("send", block)).not.toHaveProperty("module");
   });
 
   it("keeps its version while nothing changes", () => {

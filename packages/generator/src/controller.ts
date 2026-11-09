@@ -1,8 +1,9 @@
 import type { Block, Event, Field, Fields, Step, Table, Value, Workflow } from "@repo/definition";
 
 import { fieldSchema, objectSchema } from "./fields";
+import { type Place, placeOf, RUNTIME_IMPORT, workflowFile } from "./layout";
 import { camelCase, eventVariable, pascalCase, workflowVariable } from "./names";
-import { HEADER, Imports, isExpr, isRef, json, propertyName } from "./source";
+import { Imports, isExpr, isRef, json, propertyName } from "./source";
 
 export interface Catalog {
   tables: Map<string, Table>;
@@ -159,133 +160,134 @@ function urlSchema(field: Field): Record<string, unknown> {
   }
 }
 
-/** The controller of a workflow run in a request. */
-export function controllerSource(workflow: Workflow, catalog: Catalog) {
-  if (workflow.trigger.type !== "http") {
-    throw new Error(`${workflow.id} is not triggered by HTTP`);
-  }
-  const { method, path } = workflow.trigger;
-  const name = pascalCase(workflow.id);
-  const camel = camelCase(workflow.id);
+/** The controller of a module: one route per workflow run in a request. */
+export function controllerSource(place: Place, workflows: Workflow[], catalog: Catalog) {
   const imports = new Imports();
   const nest = (item: string) => imports.add("@nestjs/common", item);
   const swagger = (item: string) => imports.add("@nestjs/swagger", item);
   nest("Controller");
   nest("Inject");
-
   imports.add("@repo/workflow", "type Engine");
   imports.add("#src/workflows/workflows.module", "ENGINE");
-  const workflowName = imports.add(`../workflows/${workflow.id}`, workflowVariable(workflow.id));
-
-  const fields = workflow.input ?? {};
-  const inPath = new Set([...path.matchAll(/:(\w+)/g)].map(([, param]) => param!));
-  const pathFields = pick(fields, (field) => inPath.has(field));
-  const restFields = pick(fields, (field) => !inPath.has(field));
 
   const schemas: string[] = [];
-  const parameters: string[] = [];
-  const merged: string[] = [];
-  const decorators: string[] = [];
+  const methods = workflows.map((workflow) => {
+    if (workflow.trigger.type !== "http") {
+      throw new Error(`${workflow.id} is not triggered by HTTP`);
+    }
+    const { method, path } = workflow.trigger;
+    const name = pascalCase(workflow.id);
+    const camel = camelCase(workflow.id);
+    const workflowName = imports.add(
+      workflowFile(placeOf(workflow.module), workflow.id).alias,
+      workflowVariable(workflow.id),
+    );
 
-  function parameter(decorator: string, variable: string, suffix: string, schema: string) {
-    const id = `${camel}${suffix}`;
-    const metaId = json(`${name}${suffix}`);
-    schemas.push(`const ${id} = ${schema}.meta({ id: ${metaId} });`);
-    parameters.push(`@${nest(decorator)}({ schema: ${id} }) ${variable}: z.infer<typeof ${id}>`);
-    merged.push(`...${variable}`);
-  }
+    const fields = workflow.input ?? {};
+    const inPath = new Set([...path.matchAll(/:(\w+)/g)].map(([, param]) => param!));
+    const pathFields = pick(fields, (field) => inPath.has(field));
+    const restFields = pick(fields, (field) => !inPath.has(field));
 
-  // Swagger reads a body from its schema, but neither the path nor the query: OpenAPI wants each.
-  function documented(decorator: "ApiParam" | "ApiQuery", documentedFields: Fields) {
-    for (const [field, definition] of Object.entries(documentedFields)) {
-      const required =
-        decorator === "ApiParam" || (!definition.optional && definition.default === undefined);
-      const schema = json(urlSchema(definition));
+    const parameters: string[] = [];
+    const merged: string[] = [];
+    const decorators: string[] = [];
+
+    function parameter(decorator: string, variable: string, suffix: string, schema: string) {
+      const id = `${camel}${suffix}`;
+      const metaId = json(`${name}${suffix}`);
+      schemas.push(`const ${id} = ${schema}.meta({ id: ${metaId} });`);
+      parameters.push(`@${nest(decorator)}({ schema: ${id} }) ${variable}: z.infer<typeof ${id}>`);
+      merged.push(`...${variable}`);
+    }
+
+    // Swagger reads a body from its schema, but neither the path nor the query: OpenAPI wants each.
+    function documented(decorator: "ApiParam" | "ApiQuery", documentedFields: Fields) {
+      for (const [field, definition] of Object.entries(documentedFields)) {
+        const required =
+          decorator === "ApiParam" || (!definition.optional && definition.default === undefined);
+        const schema = json(urlSchema(definition));
+        decorators.push(
+          `@${swagger(decorator)}({ name: ${json(field)}, required: ${required}, schema: ${schema} })`,
+        );
+      }
+    }
+
+    if (Object.keys(pathFields).length > 0) {
+      parameter("Param", "params", "Params", objectSchema(pathFields, "url"));
+      documented("ApiParam", pathFields);
+    }
+    if (Object.keys(restFields).length > 0) {
+      if (HAS_BODY.has(method)) {
+        parameter("Body", "body", "Body", objectSchema(restFields, "body"));
+      } else {
+        parameter("Query", "query", "Query", objectSchema(restFields, "url"));
+        documented("ApiQuery", restFields);
+      }
+    }
+
+    const response = workflow.response;
+    const schema =
+      response === undefined ? "z.any()" : responseSchema(response, outputsOf(workflow, catalog));
+    if (schema.startsWith("z.object(")) {
+      const id = `${camel}Response`;
+      schemas.push(`const ${id} = ${schema}.meta({ id: ${json(`${name}Response`)} });`);
       decorators.push(
-        `@${swagger(decorator)}({ name: ${json(field)}, required: ${required}, schema: ${schema} })`,
+        `@${nest("SerializeOptions")}({ schema: ${id} })`,
+        `@${swagger(SUCCESS_DECORATOR(method))}({ standardSchema: ${id} })`,
       );
     }
-  }
-
-  if (Object.keys(pathFields).length > 0) {
-    parameter("Param", "params", "Params", objectSchema(pathFields, "url"));
-    documented("ApiParam", pathFields);
-  }
-  if (Object.keys(restFields).length > 0) {
-    if (HAS_BODY.has(method)) {
-      parameter("Body", "body", "Body", objectSchema(restFields, "body"));
-    } else {
-      parameter("Query", "query", "Query", objectSchema(restFields, "url"));
-      documented("ApiQuery", restFields);
+    if (Object.keys(fields).length > 0) {
+      decorators.push(
+        `@${swagger("ApiBadRequestResponse")}({ description: "An input that is not valid" })`,
+      );
     }
-  }
+    for (const [status, description] of [...refusals(workflow)].toSorted(([a], [b]) => a - b)) {
+      decorators.push(
+        `@${swagger("ApiResponse")}({ status: ${status}, description: ${json(description)} })`,
+      );
+    }
+    if (response !== undefined) {
+      imports.add(RUNTIME_IMPORT, "toResponse");
+    }
 
-  const response = workflow.response;
-  const schema =
-    response === undefined ? "z.any()" : responseSchema(response, outputsOf(workflow, catalog));
-  if (schema.startsWith("z.object(")) {
-    const id = `${camel}Response`;
-    schemas.push(`const ${id} = ${schema}.meta({ id: ${json(`${name}Response`)} });`);
-    decorators.push(
-      `@${nest("SerializeOptions")}({ schema: ${id} })`,
-      `@${swagger(SUCCESS_DECORATOR(method))}({ standardSchema: ${id} })`,
-    );
-  }
-  if (Object.keys(fields).length > 0) {
-    decorators.push(
-      `@${swagger("ApiBadRequestResponse")}({ description: "An input that is not valid" })`,
-    );
-  }
-  for (const [status, description] of [...refusals(workflow)].toSorted(([a], [b]) => a - b)) {
-    decorators.push(
-      `@${swagger("ApiResponse")}({ status: ${status}, description: ${json(description)} })`,
-    );
-  }
+    const verb = nest(pascalCase(method.toLowerCase()));
+    const input = merged.length > 1 ? `{ ${merged.join(", ")} }` : (merged[0]?.slice(3) ?? "{}");
+    const call = `await this.engine.runSync(${workflowName}, ${input})`;
+    const result = response === undefined ? `${call};` : `return toResponse(${call});`;
+    return [
+      "",
+      `@${verb}(${json(path)})`,
+      ...decorators,
+      `async ${camel}(${parameters.join(", ")}) {`,
+      result,
+      "}",
+    ].join("\n");
+  });
 
   if (schemas.length > 0) {
     imports.add("zod", "z");
   }
-  if (response !== undefined) {
-    imports.add("../runtime", "toResponse");
-  }
-  const verb = nest(pascalCase(method.toLowerCase()));
-  const input = merged.length > 1 ? `{ ${merged.join(", ")} }` : (merged[0]?.slice(3) ?? "{}");
-  const call = `await this.engine.runSync(${workflowName}, ${input})`;
-  const result = response === undefined ? `${call};` : `return toResponse(${call});`;
-
   return [
-    HEADER(`workflows/${workflow.id}.json`),
     imports.toString(),
     "",
     ...schemas,
     "",
     "@Controller()",
-    `export class ${name}Controller {`,
+    `export class ${place.className}Controller {`,
     "constructor(@Inject(ENGINE) private readonly engine: Engine) {}",
-    "",
-    `@${verb}(${json(path)})`,
-    ...decorators,
-    `async ${camel}(${parameters.join(", ")}) {`,
-    result,
-    "}",
+    ...methods,
     "}",
   ].join("\n");
 }
 
+/** The events of a module. */
 export function eventsSource(events: Event[]) {
   const imports = new Imports();
-  if (events.length > 0) {
-    imports.add("@repo/workflow", "defineEvent");
-    imports.add("zod", "z");
-  }
+  imports.add("@repo/workflow", "defineEvent");
+  imports.add("zod", "z");
   const declarations = events.map((event) => {
     const options = event.label ? `, { description: ${json(event.label)} }` : "";
     return `export const ${eventVariable(event.id)} = defineEvent(${json(event.id)}, ${objectSchema(event.payload, "payload")}${options});`;
   });
-  return [
-    HEADER("events/*.json"),
-    imports.toString(),
-    "",
-    ...(declarations.length > 0 ? declarations : ["export {};"]),
-  ].join("\n");
+  return [imports.toString(), "", ...declarations].join("\n");
 }

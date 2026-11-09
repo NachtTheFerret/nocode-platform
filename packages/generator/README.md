@@ -50,6 +50,12 @@ flowchart LR
 - **Les noms choisis par le générateur ont une majuscule** (`productsTable`, `stepInfo`) : les `id` de
   la définition sont en snake_case, ils ne peuvent donc pas les masquer.
 
+**Le journal montre ce sur quoi chaque étape travaille** (`steps.input`) : les filtres d'un
+`db.get`, les valeurs d'un `db.insert` ou d'un `db.update`, la méthode, l'URL et le corps d'un
+`http.request`, les entrées d'un bloc. Jamais les `headers`, qui portent souvent un jeton. Ces
+valeurs sont recalculées pour le journal : une expression qui n'est pas pure (un tirage aléatoire,
+l'heure) peut y montrer une autre valeur que celle utilisée.
+
 Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps (`POST`, `PUT`,
 `PATCH`) ou de la query (`GET`, `DELETE`), où les nombres et les booléens sont convertis.
 

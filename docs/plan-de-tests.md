@@ -253,16 +253,36 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 
 `packages/definition`, le format de la définition no-code (`docs/nocode/conception.md`, section 3).
 
-| Cond. | Attendu                                                                                                                                                              | Statut et test                            |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| N     | `create-order`, `fulfill-order` et toutes les opérations passent la validation                                                                                       | couvert : `definition/definition.test.ts` |
-| I     | Un document mal formé est refusé, avec son nom et l'endroit : clé en camelCase, opération inconnue, identifiant invalide, version absente, durée ou statut incorrect | couvert : `definition/definition.test.ts` |
-| I     | Deux documents ou deux étapes avec le même `id`, ou un nom réservé, sont refusés                                                                                     | couvert : `definition/definition.test.ts` |
-| I     | Une table, une colonne, un événement ou un bloc qui n'existe pas est refusé, et un champ requis oublié aussi                                                         | couvert : `definition/definition.test.ts` |
-| B     | Une référence n'accède qu'à ce qui est disponible à cet endroit : pas une étape future, une branche, une boucle ou un `try` depuis l'extérieur                       | couvert : `definition/definition.test.ts` |
-| B     | Une référence ne vise que ce que l'opération rend ; un champ `json` accepte tout chemin, et une expression est laissée à `tsc`                                       | couvert : `definition/definition.test.ts` |
-| I     | `sleep` et `wait_for` sont refusés dans un workflow HTTP, `rollback` hors d'un `catch`, et ce qui ne peut pas être dans une transaction                              | couvert : `definition/definition.test.ts` |
-| I     | `retry`, `on_failure` et `undo` sont refusés à l'intérieur d'une transaction ; `response` hors HTTP et `input` sur un événement aussi                                | couvert : `definition/definition.test.ts` |
+| Cond. | Attendu                                                                                                                                                                                       | Statut et test                            |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| N     | `create-order`, `fulfill-order` et toutes les opérations passent la validation                                                                                                                | couvert : `definition/definition.test.ts` |
+| I     | Un document mal formé est refusé, avec son nom et l'endroit : clé en camelCase, opération inconnue, identifiant invalide, version absente, durée ou statut incorrect                          | couvert : `definition/definition.test.ts` |
+| I     | Deux documents ou deux étapes avec le même `id`, ou un nom réservé, sont refusés                                                                                                              | couvert : `definition/definition.test.ts` |
+| I     | Une table, une colonne, un événement ou un bloc qui n'existe pas est refusé, et un champ requis oublié aussi                                                                                  | couvert : `definition/definition.test.ts` |
+| B     | Une référence n'accède qu'à ce qui est disponible à cet endroit : pas une étape future, une branche, une boucle ou un `try` depuis l'extérieur                                                | couvert : `definition/definition.test.ts` |
+| B     | Une référence ne vise que ce que l'opération rend ; un champ `json` accepte tout chemin, et une expression est laissée à `tsc`                                                                | couvert : `definition/definition.test.ts` |
+| I     | `sleep` et `wait_for` sont refusés dans un workflow HTTP, `rollback` hors d'un `catch`, et ce qui ne peut pas être dans une transaction                                                       | couvert : `definition/definition.test.ts` |
+| I     | `retry`, `on_failure` et `undo` sont refusés à l'intérieur d'une transaction ; `response` hors HTTP et `input` sur un événement aussi                                                         | couvert : `definition/definition.test.ts` |
+| I     | Une étape nommée comme ce que le code généré appelle (`eq`, `sql`, `z`…), une référence depuis une colonne non `uuid`, un paramètre de chemin absent de `input` et un `set` vide sont refusés | couvert : `definition/definition.test.ts` |
+
+## Générer un projet
+
+`packages/generator`, le générateur de code (`docs/nocode/conception.md`, section 7, phase 2). Le code généré est compilé et exécuté contre Postgres, Valkey et le moteur.
+
+| Cond. | Attendu                                                                                                                                                                                             | Statut et test                                                   |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| N     | `create-order` généré se comporte comme celui écrit à la main : 201, puis commande confirmée et stock pris                                                                                          | couvert : `api/generated.test.ts`                                |
+| N     | Le code généré compile avec les options strictes du projet, et les tables générées sont celles écrites à la main                                                                                    | couvert : `api/generated.test.ts`                                |
+| N     | Chaque opération fait ce que dit la définition : `if`, `loop`, `try`, `rollback`, `undo`, `retry`, `on_failure`, `transaction`, `sleep`, `wait_for`, `code`, `custom`, `http.request`, comparaisons | couvert : `api/generated.test.ts`                                |
+| I     | 404 et 409 de la définition, 400 pour une entrée invalide (corps, chemin, query), et rien n'est créé                                                                                                | couvert : `api/generated.test.ts`                                |
+| B     | Une valeur absente (`db.get` sans ligne, étape ignorée, attente expirée) donne `null` et une réponse valide, pas une erreur                                                                         | couvert : `api/generated.test.ts`                                |
+| X     | Un worker qui meurt avant le commit ne prend le stock qu'une fois ; une condition n'est évaluée qu'une fois malgré le rejeu                                                                         | couvert : `api/generated.test.ts`                                |
+| C     | Deux commandes simultanées pour la dernière unité : une seule est confirmée                                                                                                                         | couvert : `api/generated.test.ts`                                |
+| P     | Une commande dont l'événement ne peut pas être enregistré n'est pas créée ; un appel HTTP qui échoue est réessayé avec la même clé d'idempotence                                                    | couvert : `api/generated.test.ts`                                |
+| N     | Générer deux fois donne les mêmes fichiers, dans le même ordre, quel que soit l'ordre des documents                                                                                                 | couvert : `generator/generator.test.ts`                          |
+| B     | Ajouter une étape à la fin garde la version ; retirer, déplacer ou ajouter dans un bloc crée une version, et l'ancienne reste pour les runs en cours                                                | couvert : `generator/generator.test.ts`, `api/generated.test.ts` |
+| I     | Une définition invalide, deux `id` qui donnent une même variable, un fichier illisible ou mal nommé, un événement modifié de façon incompatible sont refusés avec leur document                     | couvert : `generator/generator.test.ts`                          |
+| E     | Le branchement au projet s'applique une fois, et s'arrête en disant quel fichier n'a plus la forme attendue                                                                                         | couvert : `generator/generator.test.ts`                          |
 
 ## Droits et données
 

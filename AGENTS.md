@@ -16,6 +16,8 @@ own, and the template version they come from, in `template.json`. Stack decision
   browser-safe), `env` (t3-env), `logger` (pino), `db` (Drizzle, one file per table).
 - `packages/definition` the format of a no-code definition, in Zod, and its validation
   (`docs/nocode/conception.md`, section 3). Browser-safe.
+- `packages/generator` turns a definition into the code of a project made from the template
+  (usage in its README). What it writes is run for real by `apps/api/src/generated.test.ts`.
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
 - `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,
   merges).

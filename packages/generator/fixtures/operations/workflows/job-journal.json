@@ -1,0 +1,76 @@
+{
+  "id": "job-journal",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "found",
+      "op": "db.get",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        },
+        "stock": {
+          "gte": 0
+        }
+      }
+    },
+    {
+      "id": "call",
+      "op": "http.request",
+      "method": "POST",
+      "url": {
+        "ref": "input.url"
+      },
+      "headers": {
+        "Authorization": "Bearer a-secret"
+      },
+      "body": {
+        "for": {
+          "ref": "input.product_id"
+        }
+      }
+    },
+    {
+      "id": "bump",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "increment": 1
+        }
+      }
+    },
+    {
+      "id": "added",
+      "op": "db.insert",
+      "table": "orders",
+      "values": {
+        "product_id": {
+          "ref": "input.product_id"
+        },
+        "quantity": 1
+      }
+    },
+    {
+      "id": "invoice",
+      "op": "custom",
+      "block": "send-invoice",
+      "input": {
+        "order_id": {
+          "ref": "added.id"
+        },
+        "email": "a@example.com"
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "id": "job-no-undo",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "call",
+      "op": "http.request",
+      "method": "POST",
+      "url": {
+        "ref": "input.url"
+      },
+      "undo": {
+        "steps": [
+          {
+            "id": "revert",
+            "op": "http.request",
+            "method": "DELETE",
+            "url": {
+              "expr": "`${input.url}/${call.body.id}`"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "boom",
+      "op": "fail",
+      "status": 500,
+      "message": "Boom"
+    }
+  ],
+  "rollback_on_failure": false
+}

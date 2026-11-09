@@ -1,0 +1,44 @@
+{
+  "id": "job-skip-transaction",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "save",
+      "op": "transaction",
+      "on_failure": {
+        "action": "skip",
+        "value": null
+      },
+      "steps": [
+        {
+          "id": "written",
+          "op": "db.insert",
+          "table": "orders",
+          "values": {
+            "product_id": "00000000-0000-7000-8000-000000000000",
+            "quantity": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "expr": "written === undefined ? 3 : 4"
+        }
+      }
+    }
+  ]
+}

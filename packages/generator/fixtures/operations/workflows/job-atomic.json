@@ -1,0 +1,35 @@
+{
+  "id": "job-atomic",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "all_or_nothing",
+      "op": "transaction",
+      "steps": [
+        {
+          "id": "change",
+          "op": "db.update",
+          "table": "products",
+          "where": {
+            "id": {
+              "ref": "input.product_id"
+            }
+          },
+          "set": {
+            "stock": 99
+          }
+        },
+        {
+          "id": "boom",
+          "op": "fail",
+          "status": 500,
+          "message": "Boom"
+        }
+      ]
+    }
+  ]
+}

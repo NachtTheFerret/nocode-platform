@@ -1,0 +1,47 @@
+{
+  "id": "job-retry",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "call",
+      "op": "http.request",
+      "method": "POST",
+      "url": {
+        "ref": "input.url"
+      },
+      "retry": {
+        "attempts": 3,
+        "backoff": "5ms"
+      },
+      "headers": {
+        "X-Shop": {
+          "ref": "input.product_id"
+        }
+      },
+      "body": {
+        "sent_for": {
+          "ref": "input.product_id"
+        }
+      }
+    },
+    {
+      "id": "done",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "expr": "call.status"
+        }
+      }
+    }
+  ]
+}

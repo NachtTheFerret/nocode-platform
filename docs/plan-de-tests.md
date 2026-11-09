@@ -240,19 +240,6 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 
 <!-- end feature:workflow -->
 
-## Créer une commande
-
-`create-order`, écrit à la main : la cible du générateur (`docs/nocode/conception.md`, section 7).
-
-| Cond. | Attendu                                                                                                 | Statut et test                        |
-| ----- | ------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| N     | `POST /orders` crée une commande `pending`, puis le workflow la confirme et prend le stock              | couvert : `api/orders/orders.test.ts` |
-| I     | Un produit inconnu répond 404, un stock insuffisant 409, et rien n'est créé                             | couvert : `api/orders/orders.test.ts` |
-| I     | Une quantité nulle ou non entière, un identifiant invalide ou absent répondent 400                      | couvert : `api/orders/orders.test.ts` |
-| C     | Deux commandes pour le dernier exemplaire : une seule est confirmée, le stock ne passe jamais sous zéro | couvert : `api/orders/orders.test.ts` |
-| X     | Une commande et son événement partent ensemble : sans événement, pas de commande                        | couvert : `api/orders/orders.test.ts` |
-| X     | Un worker mort avant le commit : le stock n'est pris qu'une fois                                        | couvert : `api/orders/orders.test.ts` |
-
 ## Valider une définition
 
 `packages/definition`, le format de la définition no-code (`docs/nocode/conception.md`, section 3).
@@ -271,23 +258,24 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 
 ## Générer un projet
 
-`packages/generator`, le générateur de code (`docs/nocode/conception.md`, section 7, phase 2). Le code généré est compilé et exécuté contre Postgres, Valkey et le moteur.
+`packages/generator`, le générateur de code (`docs/nocode/conception.md`, section 7, phase 2). Le code généré n'est jamais exécuté dans la plateforme : `pnpm --filter @repo/generator check-project` crée un vrai projet depuis le template, à côté, y génère les définitions de test (`packages/generator/fixtures`) et lance son check complet avec `fixtures/boutique.test.ts`. Cette commande prend quelques minutes : elle n'est pas dans le check de la plateforme, et se lance avant de fusionner un changement du générateur.
 
-| Cond. | Attendu                                                                                                                                                                                             | Statut et test                                                   |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| N     | `create-order` généré se comporte comme celui écrit à la main : 201, puis commande confirmée et stock pris                                                                                          | couvert : `api/generated.test.ts`                                |
-| N     | Le code généré compile avec les options strictes du projet, et les tables générées sont celles écrites à la main                                                                                    | couvert : `api/generated.test.ts`                                |
-| N     | Chaque opération fait ce que dit la définition : `if`, `loop`, `try`, `rollback`, `undo`, `retry`, `on_failure`, `transaction`, `sleep`, `wait_for`, `code`, `custom`, `http.request`, comparaisons | couvert : `api/generated.test.ts`                                |
-| I     | 404 et 409 de la définition, 400 pour une entrée invalide (corps, chemin, query), et rien n'est créé                                                                                                | couvert : `api/generated.test.ts`                                |
-| B     | Une valeur absente (`db.get` sans ligne, étape ignorée, attente expirée) donne `null` et une réponse valide, pas une erreur                                                                         | couvert : `api/generated.test.ts`                                |
-| S     | Le journal montre ce sur quoi chaque opération travaille, mais jamais les `headers` d'un appel                                                                                                      | couvert : `api/generated.test.ts`                                |
-| X     | Un worker qui meurt avant le commit ne prend le stock qu'une fois ; une condition n'est évaluée qu'une fois malgré le rejeu                                                                         | couvert : `api/generated.test.ts`                                |
-| C     | Deux commandes simultanées pour la dernière unité : une seule est confirmée                                                                                                                         | couvert : `api/generated.test.ts`                                |
-| P     | Une commande dont l'événement ne peut pas être enregistré n'est pas créée ; un appel HTTP qui échoue est réessayé avec la même clé d'idempotence                                                    | couvert : `api/generated.test.ts`                                |
-| N     | Générer deux fois donne les mêmes fichiers, dans le même ordre, quel que soit l'ordre des documents                                                                                                 | couvert : `generator/generator.test.ts`                          |
-| B     | Ajouter une étape à la fin garde la version ; retirer, déplacer ou ajouter dans un bloc crée une version, et l'ancienne reste pour les runs en cours                                                | couvert : `generator/generator.test.ts`, `api/generated.test.ts` |
-| I     | Une définition invalide, deux `id` qui donnent une même variable, un fichier illisible ou mal nommé, un événement modifié de façon incompatible sont refusés avec leur document                     | couvert : `generator/generator.test.ts`                          |
-| E     | Le branchement au projet s'applique une fois, et s'arrête en disant quel fichier n'a plus la forme attendue                                                                                         | couvert : `generator/generator.test.ts`                          |
+| Cond. | Attendu                                                                                                                                                                                             | Statut et test                                                                 |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| N     | `create-order` généré se comporte comme celui écrit à la main avant lui : 201, puis commande confirmée et stock pris                                                                                | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| N     | Le projet généré passe son check complet (lint, typecheck, tests, build) et son formatage, migrations comprises                                                                                     | couvert : `generator/check-project.ts`                                         |
+| N     | Chaque opération fait ce que dit la définition : `if`, `loop`, `try`, `rollback`, `undo`, `retry`, `on_failure`, `transaction`, `sleep`, `wait_for`, `code`, `custom`, `http.request`, comparaisons | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| I     | 404 et 409 de la définition, 400 pour une entrée invalide (corps, chemin, query), et rien n'est créé                                                                                                | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| B     | Une valeur absente (`db.get` sans ligne, étape ignorée, attente expirée) donne `null` et une réponse valide, pas une erreur                                                                         | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| S     | Le journal montre ce sur quoi chaque opération travaille, mais jamais les `headers` d'un appel                                                                                                      | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| X     | Un worker qui meurt avant le commit ne prend le stock qu'une fois ; une condition n'est évaluée qu'une fois malgré le rejeu                                                                         | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| C     | Deux commandes simultanées pour la dernière unité : une seule est confirmée                                                                                                                         | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| P     | Une commande dont l'événement ne peut pas être enregistré n'est pas créée ; un appel HTTP qui échoue est réessayé avec la même clé d'idempotence                                                    | couvert : `generator/fixtures/boutique.test.ts` (check-project)                |
+| N     | Générer deux fois donne les mêmes fichiers, dans le même ordre, quel que soit l'ordre des documents                                                                                                 | couvert : `generator/generator.test.ts`, `generator/check-project.ts`          |
+| B     | Ajouter une étape à la fin garde la version ; retirer, déplacer ou ajouter dans un bloc crée une version, et l'ancienne reste pour les runs en cours                                                | couvert : `generator/generator.test.ts`, `generator/fixtures/boutique.test.ts` |
+| I     | Une définition invalide, deux `id` qui donnent une même variable, un fichier illisible ou mal nommé, un événement modifié de façon incompatible sont refusés avec leur document                     | couvert : `generator/generator.test.ts`                                        |
+| E     | Le branchement au projet s'applique une fois, et s'arrête en disant quel fichier n'a plus la forme attendue                                                                                         | couvert : `generator/generator.test.ts`                                        |
+| E     | Le projet témoin tourne sur ses propres conteneurs et ports : l'infrastructure de la plateforme continue de tourner                                                                                 | couvert : `generator/check-project.ts`                                         |
 
 ## Droits et données
 

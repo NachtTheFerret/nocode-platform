@@ -1,0 +1,141 @@
+{
+  "id": "compare-stock",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "POST",
+    "path": "/generated-compare"
+  },
+  "input": {
+    "product_id": {
+      "type": "uuid"
+    },
+    "n": {
+      "type": "int"
+    }
+  },
+  "steps": [
+    {
+      "id": "test_gte",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        },
+        "stock": {
+          "gte": {
+            "ref": "input.n"
+          }
+        }
+      },
+      "set": {
+        "name": "Compared"
+      }
+    },
+    {
+      "id": "test_gt",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        },
+        "stock": {
+          "gt": {
+            "ref": "input.n"
+          }
+        }
+      },
+      "set": {
+        "name": "Compared"
+      }
+    },
+    {
+      "id": "test_lte",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        },
+        "stock": {
+          "lte": {
+            "ref": "input.n"
+          }
+        }
+      },
+      "set": {
+        "name": "Compared"
+      }
+    },
+    {
+      "id": "test_lt",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        },
+        "stock": {
+          "lt": {
+            "ref": "input.n"
+          }
+        }
+      },
+      "set": {
+        "name": "Compared"
+      }
+    },
+    {
+      "id": "test_ne",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        },
+        "stock": {
+          "ne": {
+            "ref": "input.n"
+          }
+        }
+      },
+      "set": {
+        "name": "Compared"
+      }
+    },
+    {
+      "id": "test_null",
+      "op": "db.update",
+      "table": "gadgets",
+      "where": {
+        "parent_id": null
+      },
+      "set": {
+        "title": "Absent"
+      },
+      "on_failure": {
+        "action": "skip",
+        "value": null
+      }
+    }
+  ],
+  "response": {
+    "gte": {
+      "ref": "test_gte.count"
+    },
+    "gt": {
+      "ref": "test_gt.count"
+    },
+    "lte": {
+      "ref": "test_lte.count"
+    },
+    "lt": {
+      "ref": "test_lt.count"
+    },
+    "ne": {
+      "ref": "test_ne.count"
+    }
+  }
+}

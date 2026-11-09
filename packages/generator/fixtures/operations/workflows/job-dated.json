@@ -1,0 +1,25 @@
+{
+  "id": "job-dated",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.dated"
+  },
+  "steps": [
+    {
+      "id": "done",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "expr": "input.at.getUTCFullYear()"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "id": "echo-date",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "PUT",
+    "path": "/generated-date"
+  },
+  "input": {
+    "when": {
+      "type": "datetime"
+    },
+    "note": {
+      "type": "string",
+      "max": 3,
+      "optional": true
+    },
+    "extra": {
+      "type": "json"
+    }
+  },
+  "steps": [
+    {
+      "id": "year",
+      "op": "code",
+      "code": "return { value: input.when.getUTCFullYear() };",
+      "output": {
+        "value": {
+          "type": "int"
+        }
+      }
+    }
+  ],
+  "response": {
+    "when": {
+      "ref": "input.when"
+    },
+    "year": {
+      "ref": "year.value"
+    }
+  }
+}

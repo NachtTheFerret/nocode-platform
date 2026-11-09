@@ -1,0 +1,33 @@
+{
+  "id": "get-order",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "GET",
+    "path": "/generated-orders/:id"
+  },
+  "input": {
+    "id": {
+      "type": "uuid"
+    }
+  },
+  "steps": [
+    {
+      "id": "order",
+      "op": "db.get",
+      "table": "orders",
+      "where": {
+        "id": {
+          "ref": "input.id"
+        }
+      },
+      "or_fail": {
+        "status": 404,
+        "message": "Unknown order"
+      }
+    }
+  ],
+  "response": {
+    "ref": "order"
+  }
+}

@@ -17,7 +17,9 @@ own, and the template version they come from, in `template.json`. Stack decision
 - `packages/definition` the format of a no-code definition, in Zod, and its validation
   (`docs/nocode/conception.md`, section 3). Browser-safe.
 - `packages/generator` turns a definition into the code of a project made from the template
-  (usage in its README). What it writes is run for real by `apps/api/src/generated.test.ts`.
+  (usage in its README). The platform holds no app of a user: what the generator writes is
+  checked in a project made from the template, apart (`pnpm --filter @repo/generator
+  check-project`, minutes long, before merging a change of the generator).
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
 - `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,
   merges).

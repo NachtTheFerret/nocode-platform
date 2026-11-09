@@ -82,6 +82,33 @@ describe("generate", () => {
     expect(files.map((file) => file.path)).not.toContain(`${API}/controllers/fulfill-order.ts`);
   });
 
+  it("documents the parameters of the path and of the query, which OpenAPI asks for", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      id: "find-orders",
+      version: 1,
+      trigger: { type: "http", method: "GET", path: "/products/:product_id/orders" },
+      input: {
+        product_id: { type: "uuid" },
+        limit: { type: "int", optional: true },
+        status: { type: "enum", values: ["pending", "confirmed"] },
+      },
+      steps: [],
+    });
+
+    const source = contentOf(generate(documents).files, `${API}/controllers/find-orders.ts`);
+
+    expect(source).toContain(
+      `@ApiParam({ name: "product_id", required: true, schema: {"type":"string","format":"uuid"} })`,
+    );
+    expect(source).toContain(
+      `@ApiQuery({ name: "limit", required: false, schema: {"type":"integer"} })`,
+    );
+    expect(source).toContain(
+      `@ApiQuery({ name: "status", required: true, schema: {"type":"string","enum":["pending","confirmed"]} })`,
+    );
+  });
+
   it("keeps the definition next to its workflow", () => {
     const { files } = generate(boutique());
     const copy = JSON.parse(contentOf(files, `${API}/workflows/create-order.json`));

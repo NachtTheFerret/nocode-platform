@@ -1,27 +1,21 @@
 // pnpm --filter @repo/generator generate <definition folder> <project folder>
 // pnpm --filter @repo/generator blocks <project folder> <definition folder>
-import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { Issue } from "@repo/definition";
 
 import { blockDocument } from "./blocks";
-import { API_DIRECTORY, DB_DIRECTORY, DefinitionError, generate, type Versions } from "./generate";
+import { DefinitionError } from "./generate";
+import { generateInto } from "./project";
 import { readDefinition } from "./read";
-import { wireProject } from "./wire";
 
 function printIssues(issues: Issue[]) {
   for (const issue of issues) {
     console.error(`${issue.document} ${issue.path}: ${issue.message} (${issue.code})`);
   }
   process.exitCode = 1;
-}
-
-function readVersions(project: string): Versions | undefined {
-  const path = join(project, API_DIRECTORY, "versions.json");
-  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Versions) : undefined;
 }
 
 function runGenerate(definition: string, project: string) {
@@ -31,27 +25,8 @@ function runGenerate(definition: string, project: string) {
     return;
   }
   try {
-    const { files } = generate(documents, readVersions(project));
-    for (const directory of [API_DIRECTORY, DB_DIRECTORY]) {
-      rmSync(join(project, directory), { recursive: true, force: true });
-    }
-    for (const file of files) {
-      const path = join(project, file.path);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, file.content);
-    }
-    wireProject({
-      read: (path) => readFileSync(join(project, path), "utf8"),
-      write: (path, content) => writeFileSync(join(project, path), content),
-    });
-    execSync(
-      `pnpm exec oxfmt ${API_DIRECTORY} ${DB_DIRECTORY} packages/db/src/schema.ts apps/api/src/app.module.ts apps/api/src/workflows/definitions.ts`,
-      {
-        cwd: project,
-        stdio: "inherit",
-      },
-    );
-    console.log(`${files.length} files written. Next: pnpm --filter @repo/db db:generate`);
+    const count = generateInto(project, documents);
+    console.log(`${count} files written. Next: pnpm --filter @repo/db db:generate`);
   } catch (error) {
     if (error instanceof DefinitionError) {
       printIssues(error.issues);

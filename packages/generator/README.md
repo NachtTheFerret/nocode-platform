@@ -71,6 +71,19 @@ Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps 
 | Workflow HTTP                                            | Jamais de version : aucun run ne dure                           |
 | Événement : autre chose qu'ajouter un champ optionnel    | Refusé                                                          |
 
+## Vérifier le code généré
+
+```bash
+pnpm --filter @repo/generator check-project [--keep]
+```
+
+Crée un vrai projet depuis le template, dans `../nocode-check-project`, y génère la boutique et
+les définitions de `fixtures/operations` (un document par élément), migre, puis lance son check
+complet avec `fixtures/boutique.test.ts`. Le projet a ses propres conteneurs, sur les ports 55432
+et 56379 : l'infrastructure de la plateforme continue de tourner. Comptez quelques minutes ; à
+lancer avant de fusionner un changement du générateur. Le dossier est supprimé à la fin, sauf avec
+`--keep` ou en cas d'échec ; la commande suivante le supprime de toute façon.
+
 ## Blocs custom
 
 ```bash

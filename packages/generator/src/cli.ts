@@ -8,8 +8,12 @@ import type { Issue } from "@repo/definition";
 
 import { blockDocument } from "./blocks";
 import { DefinitionError } from "./generate";
-import { generateInto } from "./project";
+import { SRC } from "./layout";
+import { blockFolders, generateInto, type GenerationState } from "./project";
 import { readDefinition } from "./read";
+
+/** Kept next to the definition, on the side of the platform: never in the project. */
+const STATE = "generation.json";
 
 function printIssues(issues: Issue[]) {
   for (const issue of issues) {
@@ -24,9 +28,14 @@ function runGenerate(definition: string, project: string) {
     printIssues(issues);
     return;
   }
+  const statePath = join(definition, STATE);
+  const previous = existsSync(statePath)
+    ? (JSON.parse(readFileSync(statePath, "utf8")) as GenerationState)
+    : undefined;
   try {
-    const count = generateInto(project, documents);
-    console.log(`${count} files written. Next: pnpm --filter @repo/db db:generate`);
+    const state = generateInto(project, documents, previous);
+    writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
+    console.log(`${state.files.length} files written. Next: pnpm --filter @repo/db db:generate`);
   } catch (error) {
     if (error instanceof DefinitionError) {
       printIssues(error.issues);
@@ -37,26 +46,26 @@ function runGenerate(definition: string, project: string) {
 }
 
 async function runBlocks(project: string, definition: string) {
-  const source = join(project, "apps/api/src/custom/blocks");
   const target = join(definition, "blocks");
   mkdirSync(target, { recursive: true });
-  for (const file of existsSync(source) ? readdirSync(source).toSorted() : []) {
-    if (!file.endsWith(".ts")) {
-      continue;
+  const source = join(project, SRC);
+  for (const folder of existsSync(source) ? blockFolders(source) : []) {
+    for (const file of readdirSync(folder.path).toSorted()) {
+      if (!file.endsWith(".ts")) {
+        continue;
+      }
+      const id = file.slice(0, -".ts".length);
+      const module = (await import(pathToFileURL(join(folder.path, file)).href)) as {
+        default: Parameters<typeof blockDocument>[1];
+      };
+      const path = join(target, `${id}.json`);
+      const previous = existsSync(path)
+        ? (JSON.parse(readFileSync(path, "utf8")) as Parameters<typeof blockDocument>[2])
+        : undefined;
+      const document = blockDocument(id, module.default, previous, folder.module);
+      writeFileSync(path, `${JSON.stringify(document, null, 2)}\n`);
+      console.log(`blocks/${id}.json`);
     }
-    const id = file.slice(0, -".ts".length);
-    const module = (await import(pathToFileURL(join(source, file)).href)) as {
-      default: Parameters<typeof blockDocument>[1];
-    };
-    const path = join(target, `${id}.json`);
-    const previous = existsSync(path)
-      ? (JSON.parse(readFileSync(path, "utf8")) as Parameters<typeof blockDocument>[2])
-      : undefined;
-    writeFileSync(
-      path,
-      `${JSON.stringify(blockDocument(id, module.default, previous), null, 2)}\n`,
-    );
-    console.log(`blocks/${id}.json`);
   }
 }
 

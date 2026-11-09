@@ -13,6 +13,14 @@ export const eventName = z
   .string()
   .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/, "Expected words separated by dots");
 
+/**
+ * Where a document is filed: `orders`, `shop/orders`. It becomes a folder of the generated code.
+ * Without one, the document is at the root.
+ */
+export const modulePath = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]*(\/[a-z][a-z0-9-]*)*$/, "Expected names in kebab-case separated by /");
+
 /** How many times a document has been published. */
 export const version = z.int().min(1);
 

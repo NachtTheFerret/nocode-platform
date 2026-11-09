@@ -1,7 +1,7 @@
 import type { Column, Field, Fields } from "@repo/definition";
 
 import { tableVariable } from "./names";
-import { HEADER, Imports, json, propertyName } from "./source";
+import { Imports, json, propertyName } from "./source";
 
 /**
  * Where a field is read. A date is a `Date` in the workflow and a string on the wire; what comes
@@ -145,12 +145,5 @@ export function tableSource(table: {
     `created_at: ${pg("timestamp")}({ withTimezone: true }).notNull().defaultNow(),`,
     "});",
   ];
-  return [HEADER(`data/${table.id}.json`), imports.toString(), ...declaration].join("\n");
-}
-
-export function tablesIndexSource(ids: string[]) {
-  if (ids.length === 0) {
-    return "export {};";
-  }
-  return ids.map((id) => `export * from ${json(`./${id}`)};`).join("\n");
+  return [imports.toString(), "", ...declaration].join("\n");
 }

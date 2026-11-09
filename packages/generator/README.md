@@ -1,34 +1,51 @@
 # @repo/generator
 
 Transforme une définition no-code (`packages/definition`) en code TypeScript dans un projet créé
-depuis le template : un code lisible, qui ne dépend plus de la plateforme.
+depuis le template, rangé comme un projet écrit à la main, et qui ne dépend pas de la plateforme.
 
 ```bash
 pnpm --filter @repo/generator generate <dossier de la définition> <dossier du projet>
 pnpm --filter @repo/db db:generate
 ```
 
-La commande valide la définition, écrit les fichiers, les branche au projet et les formate. Elle
-ne touche ni à la base, ni à git.
+La commande valide la définition, écrit les fichiers et les formate. Elle ne touche ni à la base,
+ni à git. Ce qu'elle doit savoir de la génération précédente (les versions des workflows, les
+fichiers écrits) reste à côté de la définition, dans `generation.json` : jamais dans le projet.
 
 ## Ce qui est écrit
 
-| Dans le projet                                 | Contenu                                                      |
-| ---------------------------------------------- | ------------------------------------------------------------ |
-| `packages/db/src/generated/<table>.ts`         | Une table Drizzle par document de `data/`                    |
-| `apps/api/src/generated/workflows/<id>.ts`     | Une fonction de workflow, et sa définition dans `<id>.json`  |
-| `apps/api/src/generated/controllers/<id>.ts`   | Un contrôleur Nest par workflow HTTP                         |
-| `apps/api/src/generated/events.ts`             | Le catalogue des événements                                  |
-| `apps/api/src/generated/index.ts`, `module.ts` | Ce que le moteur et Nest doivent connaître                   |
-| `apps/api/src/generated/runtime.ts`            | `defineBlock`, les appels HTTP et la réponse JSON            |
-| `apps/api/src/generated/versions.json`         | Ce qui a été généré, pour comparer à la prochaine génération |
+Le code est rangé par module : un module est un dossier, et un sous-module un dossier dans un
+dossier. Ce qui n'a pas de module est à la racine de l'API.
 
-Ces deux dossiers `generated/` sont effacés à chaque génération : on ne les modifie jamais à la
-main. Le code écrit à la main va dans `apps/api/src/custom/`, que l'outil ne touche pas.
+```
+apps/api/src/
+├─ app.module.ts                 importe les modules du projet
+├─ app.controller.ts             les routes de la racine
+├─ app.events.ts                 les événements de la racine
+├─ workflows/
+│  ├─ definitions.ts             ce que le moteur exécute : workflows durables, événements
+│  ├─ runtime.ts                 defineBlock, les appels HTTP d'une étape, les réponses JSON
+│  └─ <id>.ts                    les workflows de la racine
+├─ orders/                       le module orders
+│  ├─ orders.module.ts           s'il a des routes, ou un sous-module qui en a
+│  ├─ orders.controller.ts       une route par workflow HTTP du module
+│  ├─ orders.events.ts           ses événements
+│  ├─ workflows/create-order.ts  un workflow par fichier, et ses anciennes versions (.v1.ts)
+│  ├─ blocks/                    ses blocs custom, écrits à la main
+│  └─ shipping/…                 un sous-module, rangé de la même façon
+└─ …
+packages/db/src/
+├─ schema.ts                     les tables, et celles du moteur
+└─ tables/<table>.ts             une table Drizzle par document, à plat : la base est commune
+```
 
-La commande branche aussi le projet, une seule fois : `packages/db/src/schema.ts`,
-`apps/api/src/app.module.ts` et `apps/api/src/workflows/definitions.ts`. Si l'un de ces fichiers
-n'a plus la forme attendue, elle s'arrête et dit lequel.
+Une génération réécrit ce qu'elle produit et retire ce que la précédente avait écrit et qu'elle
+n'écrit plus : un workflow supprimé ne laisse pas de fichier. Le reste du projet n'est pas touché.
+La fusion à trois avec ce que l'utilisateur a modifié viendra ensuite (conception, phase 2b).
+
+Quelques noms sont pris : un module ne s'appelle pas `app` ou `health` à la racine, ni `workflows`
+ou `blocks` à aucun niveau, et un workflow de la racine ne s'appelle pas `definitions` ou
+`runtime`. Deux modules qui donneraient la même classe (`shop-items` et `shop/items`) sont refusés.
 
 ## Comment une définition devient du code
 
@@ -61,7 +78,7 @@ Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps 
 
 ## Les versions
 
-À chaque génération, chaque workflow est comparé à celui de `versions.json`.
+À chaque génération, chaque workflow est comparé à celui de la génération précédente.
 
 | Changement                                               | Résultat                                                        |
 | -------------------------------------------------------- | --------------------------------------------------------------- |
@@ -90,8 +107,8 @@ lancer avant de fusionner un changement du générateur. Le dossier est supprim�
 pnpm --filter @repo/generator blocks <dossier du projet> <dossier de la définition>
 ```
 
-Importe chaque fichier de `apps/api/src/custom/blocks` et écrit `blocks/<id>.json` : l'éditeur
-construit son formulaire sans exécuter le code du projet.
+Importe chaque fichier des dossiers `blocks/` de l'API et écrit `blocks/<id>.json`, avec le module
+de son dossier : l'éditeur construit son formulaire sans exécuter le code du projet.
 
 ## Limites
 
@@ -103,11 +120,14 @@ construit son formulaire sans exécuter le code du projet.
 | Fichier dans `src/` | Rôle                                             |
 | ------------------- | ------------------------------------------------ |
 | `generate.ts`       | L'ensemble : valide, compare, liste les fichiers |
+| `layout.ts`         | Où va chaque chose, et les noms déjà pris        |
+| `assembly.ts`       | Les modules, `app.module.ts`, `schema.ts`…       |
 | `workflow.ts`       | Une fonction de workflow                         |
-| `controller.ts`     | Un contrôleur et le catalogue des événements     |
+| `controller.ts`     | Le contrôleur et les événements d'un module      |
 | `fields.ts`         | Les tables Drizzle et les schémas Zod            |
 | `compare.ts`        | Ce qui casse les runs en cours                   |
 | `read.ts`           | La lecture des documents                         |
-| `wire.ts`           | Le branchement au projet                         |
 | `runtime.ts`        | Le fichier copié dans chaque projet              |
+| `project.ts`        | L'écriture dans un projet                        |
+| `check-project.ts`  | La vérification dans un vrai projet              |
 | `cli.ts`            | Les commandes                                    |

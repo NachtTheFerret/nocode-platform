@@ -11,11 +11,14 @@ import type { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DB } from "#src/database";
-import { generatedEvents, generatedWorkflows } from "#src/generated/index";
-import { createOrderWorkflow } from "#src/generated/workflows/create-order";
-import { fulfillOrderWorkflow } from "#src/generated/workflows/fulfill-order";
+import { createOrderWorkflow } from "#src/orders/workflows/create-order";
+import { fulfillOrderWorkflow } from "#src/orders/workflows/fulfill-order";
 import { apiClient, startApp } from "#src/testing";
 import { VALKEY } from "#src/valkey";
+import {
+  events as generatedEvents,
+  workflows as generatedWorkflows,
+} from "#src/workflows/definitions";
 import { ENGINE } from "#src/workflows/workflows.module";
 
 // Copied into the project that `pnpm --filter @repo/generator check-project` creates from the

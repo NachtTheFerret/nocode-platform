@@ -1,6 +1,7 @@
 {
   "id": "order.created",
   "version": 1,
+  "module": "orders",
   "label": "Commande créée",
   "payload": {
     "order_id": {

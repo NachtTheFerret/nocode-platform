@@ -1,10 +1,19 @@
 import { z } from "zod";
 
-import { columnSchema, eventName, fieldsSchema, identifier, slug, version } from "./fields";
+import {
+  columnSchema,
+  eventName,
+  fieldsSchema,
+  identifier,
+  modulePath,
+  slug,
+  version,
+} from "./fields";
 import { stepsSchema } from "./steps";
 import { valueSchema } from "./values";
 
 const label = z.string().optional();
+const module = modulePath.optional();
 
 /** `app.json`. `format_version` is the shape of these documents; `version`, their publications. */
 export const appSchema = z.strictObject({
@@ -18,6 +27,7 @@ export const tableSchema = z.strictObject({
   id: identifier,
   version,
   label,
+  module,
   columns: z.record(identifier, columnSchema),
 });
 
@@ -26,6 +36,7 @@ export const eventSchema = z.strictObject({
   id: eventName,
   version,
   label,
+  module,
   payload: fieldsSchema,
 });
 
@@ -43,6 +54,7 @@ export const workflowSchema = z.strictObject({
   id: slug,
   version,
   label,
+  module,
   trigger: triggerSchema,
   input: fieldsSchema.optional(),
   rollback_on_failure: z.boolean().optional(),
@@ -61,6 +73,7 @@ export const blockSchema = z.strictObject({
   id: slug,
   version,
   label,
+  module,
   input: jsonSchemaObject,
   output: jsonSchemaObject,
 });

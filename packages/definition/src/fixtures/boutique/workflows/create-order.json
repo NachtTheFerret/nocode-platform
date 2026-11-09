@@ -1,6 +1,7 @@
 {
   "id": "create-order",
   "version": 1,
+  "module": "orders",
   "label": "Créer une commande",
   "trigger": {
     "type": "http",

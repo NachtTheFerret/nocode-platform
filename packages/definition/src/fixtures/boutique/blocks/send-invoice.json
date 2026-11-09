@@ -1,6 +1,7 @@
 {
   "id": "send-invoice",
   "version": 1,
+  "module": "billing",
   "label": "Envoyer une facture",
   "input": {
     "type": "object",

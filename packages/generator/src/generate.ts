@@ -11,16 +11,32 @@ import {
   workflowSchema,
 } from "@repo/definition";
 
+import {
+  appModuleSource,
+  definitionsSource,
+  type Import,
+  moduleSource,
+  schemaSource,
+} from "./assembly";
 import { compareEvents, compareWorkflows } from "./compare";
 import { type Catalog, controllerSource, eventsSource } from "./controller";
-import { tablesIndexSource, tableSource } from "./fields";
-import { camelCase, eventVariable, pascalCase, workflowFile, workflowVariable } from "./names";
+import { tableSource } from "./fields";
+import {
+  APP_MODULE,
+  blockImport,
+  DEFINITIONS,
+  moduleFile,
+  parentOf,
+  placeOf,
+  refusePlaces,
+  RUNTIME,
+  SCHEMA,
+  TABLES,
+  workflowFile,
+} from "./layout";
+import { camelCase, eventVariable, workflowFile as fileName, workflowVariable } from "./names";
 import { RUNTIME_SOURCE } from "./runtime";
-import { HEADER, json } from "./source";
-import { workflowSource } from "./workflow";
-
-export const API_DIRECTORY = "apps/api/src/generated";
-export const DB_DIRECTORY = "packages/db/src/generated";
+import { type CodePaths, workflowSource } from "./workflow";
 
 export interface GeneratedFile {
   /** From the root of the project, with `/`. */
@@ -77,18 +93,19 @@ function refuseSameVariable(ids: string[], folder: string): Issue[] {
   return issues;
 }
 
-function indexSource(workflows: string[], events: string[]) {
-  const imports = [
-    `import type { EventDefinition, WorkflowDefinition } from "@repo/workflow";`,
-    ...(events.length > 0 ? [`import { ${events.join(", ")} } from "./events";`] : []),
-    ...workflows,
-  ];
-  return imports;
+/** Groups by module path; the root is the empty string. */
+function byModule<T extends { module?: string | undefined }>(items: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = item.module ?? "";
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return groups;
 }
 
 /**
- * Turns a definition into the files of a project. `previous` is what the last generation left:
- * a version a run may still be replaying is kept next to the new one.
+ * Turns a definition into the files of a project, filed by module. `previous` is what the last
+ * generation left: a version a run may still be replaying is kept next to the new one.
  */
 export function generate(
   documents: Documents,
@@ -103,7 +120,7 @@ export function generate(
   const workflows: Workflow[] = documents.workflows
     .map((d) => workflowSchema.parse(d))
     .toSorted(byId);
-  const blocks = documents.blocks.map((d) => blockSchema.parse(d));
+  const blocks = documents.blocks.map((d) => blockSchema.parse(d)).toSorted(byId);
 
   const refused = [
     ...refuseSameVariable(
@@ -122,6 +139,11 @@ export function generate(
       blocks.map((b) => b.id),
       "blocks",
     ),
+    ...refusePlaces([
+      { folder: "events", items: events },
+      { folder: "workflows", items: workflows },
+      { folder: "blocks", items: blocks },
+    ]),
   ];
   for (const event of events) {
     const before = previous.events[event.id];
@@ -143,39 +165,39 @@ export function generate(
     events: new Map(events.map((e) => [e.id, e])),
     blocks: new Map(blocks.map((b) => [b.id, b])),
   };
+  const eventImport = (id: string): Import => ({
+    name: eventVariable(id),
+    from: moduleFile(placeOf(catalog.events.get(id)?.module), "events").alias,
+  });
+  const paths: CodePaths = {
+    event: (id) => eventImport(id).from,
+    block: (id) => blockImport(placeOf(catalog.blocks.get(id)?.module), id),
+  };
 
   const files: GeneratedFile[] = [
-    { path: `${DB_DIRECTORY}/index.ts`, content: tablesIndexSource(tables.map((t) => t.id)) },
-    ...tables.map((table) => ({
-      path: `${DB_DIRECTORY}/${table.id}.ts`,
-      content: tableSource(table),
-    })),
-    { path: `${API_DIRECTORY}/runtime.ts`, content: RUNTIME_SOURCE },
-    { path: `${API_DIRECTORY}/events.ts`, content: eventsSource(events) },
+    ...tables.map((table) => ({ path: `${TABLES}/${table.id}.ts`, content: tableSource(table) })),
+    { path: SCHEMA, content: schemaSource(tables.map((table) => table.id)) },
+    { path: RUNTIME, content: RUNTIME_SOURCE },
   ];
+  for (const [module, list] of byModule(events)) {
+    files.push({
+      path: moduleFile(placeOf(module || undefined), "events").path,
+      content: eventsSource(list),
+    });
+  }
 
   const versions: Versions = {
     workflows: {},
     events: Object.fromEntries(events.map((event) => [event.id, event])),
   };
-  /** The durable workflows the engine must know, with the import of each. */
-  const durable: { variable: string; line: string }[] = [];
+  /** The durable workflows the engine must know. */
+  const durable: Import[] = [];
 
   function addWorkflow(workflow: Workflow, version: number, kept?: number) {
-    const file = workflowFile(workflow.id, kept);
-    files.push(
-      {
-        path: `${API_DIRECTORY}/workflows/${file}.ts`,
-        content: workflowSource(workflow, version, kept),
-      },
-      {
-        path: `${API_DIRECTORY}/workflows/${file}.json`,
-        content: `${JSON.stringify(workflow, null, 2)}\n`,
-      },
-    );
+    const file = workflowFile(placeOf(workflow.module), fileName(workflow.id, kept));
+    files.push({ path: file.path, content: workflowSource(workflow, version, paths, kept) });
     if (workflow.trigger.type !== "http") {
-      const variable = workflowVariable(workflow.id, kept);
-      durable.push({ variable, line: `import { ${variable} } from "./workflows/${file}";` });
+      durable.push({ name: workflowVariable(workflow.id, kept), from: file.alias });
     }
   }
 
@@ -194,43 +216,54 @@ export function generate(
     }
   }
 
-  const http = workflows.filter((workflow) => workflow.trigger.type === "http");
-  for (const workflow of http) {
+  // A module has a Nest module when it has routes, itself or in a module under it.
+  const routes = byModule(workflows.filter((workflow) => workflow.trigger.type === "http"));
+  const withModule = new Set<string>();
+  for (const module of routes.keys()) {
+    for (let path: string | undefined = module || undefined; path; path = parentOf(path)) {
+      withModule.add(path);
+    }
+  }
+  const controllers = new Map<string, Import>();
+  for (const [module, list] of routes) {
+    const place = placeOf(module || undefined);
     files.push({
-      path: `${API_DIRECTORY}/controllers/${workflow.id}.ts`,
-      content: controllerSource(workflow, catalog),
+      path: moduleFile(place, "controller").path,
+      content: controllerSource(place, list, catalog),
+    });
+    controllers.set(module, {
+      name: `${place.className}Controller`,
+      from: moduleFile(place, "controller").alias,
+    });
+  }
+  const moduleImport = (path: string): Import => {
+    const place = placeOf(path);
+    return { name: `${place.className}Module`, from: moduleFile(place, "module").alias };
+  };
+  const sorted = [...withModule].toSorted();
+  for (const path of sorted) {
+    const children = sorted.filter((other) => parentOf(other) === path).map(moduleImport);
+    files.push({
+      path: moduleFile(placeOf(path), "module").path,
+      content: moduleSource(placeOf(path).className, controllers.get(path), children),
     });
   }
 
-  const eventNames = events.map((event) => eventVariable(event.id));
   files.push(
     {
-      path: `${API_DIRECTORY}/index.ts`,
-      content: [
-        HEADER("the definition"),
-        ...indexSource(
-          durable.map((d) => d.line),
-          eventNames,
-        ),
-        "",
-        `export const generatedWorkflows: readonly WorkflowDefinition[] = [${durable.map((d) => d.variable).join(", ")}];`,
-        `export const generatedEvents: readonly EventDefinition[] = [${eventNames.join(", ")}];`,
-      ].join("\n"),
+      path: APP_MODULE,
+      content: appModuleSource(
+        controllers.get(""),
+        sorted.filter((path) => parentOf(path) === undefined).map(moduleImport),
+      ),
     },
     {
-      path: `${API_DIRECTORY}/module.ts`,
-      content: [
-        HEADER("the definition"),
-        `import { Module } from "@nestjs/common";`,
-        ...http.map(
-          (w) => `import { ${pascalCase(w.id)}Controller } from ${json(`./controllers/${w.id}`)};`,
-        ),
-        "",
-        `@Module({ controllers: [${http.map((w) => `${pascalCase(w.id)}Controller`).join(", ")}] })`,
-        "export class GeneratedModule {}",
-      ].join("\n"),
+      path: DEFINITIONS,
+      content: definitionsSource(
+        durable,
+        events.map((event) => eventImport(event.id)),
+      ),
     },
-    { path: `${API_DIRECTORY}/versions.json`, content: `${JSON.stringify(versions, null, 2)}\n` },
   );
   return { files, versions };
 }

@@ -1,6 +1,7 @@
 {
   "id": "ship-order",
   "version": 1,
+  "module": "orders/shipping",
   "label": "Expédier une commande",
   "trigger": {
     "type": "event",

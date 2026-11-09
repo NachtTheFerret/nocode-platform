@@ -38,6 +38,7 @@ ensemble forment une seule fonctionnalité ; si l'une a un sens sans l'autre, on
 | `email`        | `@repo/email`, Mailpit en dev (ADR 0013)                           | rien      |
 | `auth`         | Better Auth, rôles, pages du front (ADR 0014)                      | rien      |
 | `backups`      | restic en production (ADR 0015)                                    | rien      |
+| `workflow`     | moteur de workflows durables, `@repo/workflow` (ADR 0016)          | `queue`   |
 
 Le bus est une fonctionnalité dont le bot dépend, comme pourront en dépendre d'autres.
 `defineJob` (validation à l'envoi et à la réception, cinq tentatives, refus immédiat quand
@@ -210,6 +211,6 @@ Trois jobs, marqués `template` ([ADR 0007](0007-infra-en-ci.md)) :
 
 ## Suite
 
-`email`, `auth` et `backups` ont été créées directement comme fonctionnalités, chacune avec son
-ADR. `auth` sans `email` existe : l'adresse n'y est pas vérifiée, et les pages de mot de passe
+`email`, `auth`, `backups` et `workflow` ont été créées directement comme fonctionnalités,
+chacune avec son ADR. `auth` sans `email` existe : l'adresse n'y est pas vérifiée, et les pages de mot de passe
 oublié, qui appartiennent aux deux, partent.

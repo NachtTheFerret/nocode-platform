@@ -12,6 +12,8 @@ export interface Feature {
   paths: string[];
   /** What it adds to package.json files (JSON takes no comments, so no markers), by folder. */
   dependencies: Record<string, string[]>;
+  /** Its tables live in its own package, not in packages/db/src/tables. */
+  ownsTables?: boolean;
 }
 
 export const FEATURES: Record<string, Feature> = {
@@ -62,6 +64,15 @@ export const FEATURES: Record<string, Feature> = {
     requires: ["queue"],
     paths: ["apps/bot", "docs/decisions/0006-necord-discord-api-types.md"],
     dependencies: {},
+  },
+  workflow: {
+    description: "Durable workflows: steps, sleeps and events that survive crashes",
+    requires: ["queue"],
+    paths: ["docs/decisions/0016-workflows-durables.md", "packages/workflow"],
+    dependencies: {
+      "packages/db": ["@repo/workflow"],
+    },
+    ownsTables: true,
   },
   email: {
     description: "Plain text emails over SMTP (Mailpit in dev)",

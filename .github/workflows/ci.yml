@@ -110,6 +110,9 @@ jobs:
           # feature:queue
           filters="$filters --filter=@repo/queue"
           # end feature:queue
+          # feature:workflow
+          filters="$filters --filter=@repo/workflow"
+          # end feature:workflow
           pnpm turbo run test $filters
 
   # The stack of docker-compose.prod.yml, built from this commit: the images build, start and

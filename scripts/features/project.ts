@@ -67,6 +67,14 @@ export function dependents(
   return [...installed].filter((other) => features[other]?.requires.includes(name));
 }
 
+/** Whether deleting the feature drops tables of the project, and their data. */
+export function hasTables(feature: Feature) {
+  return (
+    feature.ownsTables === true ||
+    feature.paths.some((path) => path.startsWith("packages/db/src/tables/"))
+  );
+}
+
 const NAME_WIDTH = Math.max(...Object.keys(FEATURES).map((name) => name.length));
 
 /** A line of `pnpm features list` and of the question of the bootstrap. */

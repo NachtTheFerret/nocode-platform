@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type Feature, FEATURES } from "#scripts/features/manifest";
 import {
   dependents,
+  hasTables,
   mergeFile,
   mergeIntoProject,
   removeFeatures,
@@ -37,6 +38,14 @@ function repository(files: Record<string, string>) {
   }
   return root;
 }
+
+describe("hasTables", () => {
+  it("sees the tables in packages/db and those that live with a package", () => {
+    expect(hasTables(FEATURES.files!)).toBe(true);
+    expect(hasTables(FEATURES.workflow!)).toBe(true);
+    expect(hasTables(FEATURES.queue!)).toBe(false);
+  });
+});
 
 describe("removeFeatures", () => {
   const migration = "packages/db/migrations/20261105000000_init/migration.sql";

@@ -13,9 +13,13 @@ import {
  * This file is loaded by the tests and by the workers in child processes: nothing of Vitest here.
  */
 
-/** Short enough for the tests, long enough for a busy machine. */
+/**
+ * Short enough for the tests, long enough for a busy machine: a heartbeat may come late by most of
+ * the lease. With 300 ms, a pause of the CI was enough to lose the lease of a test about something
+ * else.
+ */
 export const TIMINGS = {
-  leaseMs: 300,
+  leaseMs: 1000,
   heartbeatMs: 100,
   catchUpIntervalMs: 50,
   sweepIntervalMs: 100,

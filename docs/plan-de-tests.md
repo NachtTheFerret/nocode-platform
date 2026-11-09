@@ -129,7 +129,7 @@ suit ; `scripts/` est à la racine.
 
 Les tests de torture du moteur (ADR 0016), écrits avant lui, contre un vrai Postgres et un vrai
 Valkey. Les garanties ont été vérifiées en cassant le moteur à chaque
-endroit, après son remaniement (manuel : 91 mutations du code, toutes détectées). Une mutation
+endroit, après son remaniement (manuel : 116 mutations du code, toutes détectées). Une mutation
 qu'aucun test ne détectait a donné un test, qui figure ici.
 
 | Cond. | Attendu                                                                                                                                                           | Statut et test                                                                                                   |
@@ -220,8 +220,34 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 | N     | Une étape ignorée continue avec sa valeur après ses essais, au statut `skipped`, avec son erreur, et n'est jamais défaite                                         | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
 | X     | Une étape ignorée n'est pas rejouée, et rend la même valeur ; une étape transactionnelle ignorée ne laisse rien                                                   | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
 | I     | Une valeur de repli que le codec refuse, ou au-delà du plafond, fait échouer le run                                                                               | couvert : `workflow/torture/15-failure-handling.test.ts`                                                         |
+| N     | Un workflow lancé dans la requête rend sa valeur, sans rien enregistrer dans `wf`                                                                                 | couvert : `workflow/torture/16-synchronous.test.ts`                                                              |
+| I     | Dans la requête : entrée invalide, identifiant déjà utilisé, étape dans une étape, événement inconnu et `sleep` ou `waitFor` sont refusés                         | couvert : `workflow/torture/16-synchronous.test.ts`                                                              |
+| B     | Dans la requête : une étape fait ses essais avec la même clé d'idempotence, puis lance sa dernière erreur ou continue avec sa valeur de repli                     | couvert : `workflow/torture/16-synchronous.test.ts`                                                              |
+| X     | Dans la requête : une étape transactionnelle valide ou annule ses écritures et ses émissions ensemble                                                             | couvert : `workflow/torture/16-synchronous.test.ts`                                                              |
+| N     | Une émission dans la requête déclenche le workflow durable qui y est abonné                                                                                       | couvert : `workflow/torture/16-synchronous.test.ts`                                                              |
+| P     | Dans la requête : `undo`, `try`, `catch`, `finally` et `rollback` suivent les mêmes règles que dans un run durable                                                | couvert : `workflow/torture/16-synchronous.test.ts`                                                              |
+| N     | L'API exécute un workflow dans une requête, et démarre le moteur                                                                                                  | couvert : `api/workflows/workflows.test.ts`                                                                      |
+| I     | Un `WorkflowError` répond avec son statut et son message                                                                                                          | couvert : `api/workflows/workflows.test.ts`                                                                      |
+| P     | Valkey en panne : l'API s'arrête sans l'attendre                                                                                                                  | couvert : `api/workflows/workflows.test.ts`                                                                      |
+| P     | Valkey en panne : le moteur le signale une fois, pas à chaque tentative de reconnexion                                                                            | couvert : `workflow/torture/14-boundaries.test.ts` (corrigé : plusieurs avertissements par seconde)              |
+| X     | Dans la requête : une étape retentée n'émet pas deux fois                                                                                                         | couvert : `workflow/torture/16-synchronous.test.ts` (corrigé : un événement par essai)                           |
+| I     | Dans la requête : une étape transactionnelle qui avale une requête en échec échoue, au lieu de répondre un succès sans rien écrire                                | couvert : `workflow/torture/16-synchronous.test.ts` (corrigé : le commit d'une transaction annulée ne lève rien) |
+| N     | Un `WorkflowError` garde son statut dans un `catch` durable, au rejeu aussi                                                                                       | couvert : `workflow/torture/15-failure-handling.test.ts` (corrigé : il devenait un `StepFailedError`)            |
 
 <!-- end feature:workflow -->
+
+## Créer une commande
+
+`create-order`, écrit à la main : la cible du générateur (`docs/nocode/conception.md`, section 7).
+
+| Cond. | Attendu                                                                                                 | Statut et test                        |
+| ----- | ------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| N     | `POST /orders` crée une commande `pending`, puis le workflow la confirme et prend le stock              | couvert : `api/orders/orders.test.ts` |
+| I     | Un produit inconnu répond 404, un stock insuffisant 409, et rien n'est créé                             | couvert : `api/orders/orders.test.ts` |
+| I     | Une quantité nulle ou non entière, un identifiant invalide ou absent répondent 400                      | couvert : `api/orders/orders.test.ts` |
+| C     | Deux commandes pour le dernier exemplaire : une seule est confirmée, le stock ne passe jamais sous zéro | couvert : `api/orders/orders.test.ts` |
+| X     | Une commande et son événement partent ensemble : sans événement, pas de commande                        | couvert : `api/orders/orders.test.ts` |
+| X     | Un worker mort avant le commit : le stock n'est pris qu'une fois                                        | couvert : `api/orders/orders.test.ts` |
 
 ## Droits et données
 

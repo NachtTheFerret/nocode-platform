@@ -68,8 +68,13 @@ export const FEATURES: Record<string, Feature> = {
   workflow: {
     description: "Durable workflows: steps, sleeps and events that survive crashes",
     requires: ["queue"],
-    paths: ["docs/decisions/0016-workflows-durables.md", "packages/workflow"],
+    paths: [
+      "apps/api/src/workflows",
+      "docs/decisions/0016-workflows-durables.md",
+      "packages/workflow",
+    ],
     dependencies: {
+      "apps/api": ["@repo/workflow"],
       "packages/db": ["@repo/workflow"],
     },
     ownsTables: true,

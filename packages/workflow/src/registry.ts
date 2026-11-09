@@ -24,7 +24,7 @@ export type WorkflowTrigger =
   | { type: "event"; event: string }
   | { type: "http" | "cron" | "table" | "discord" };
 
-export interface WorkflowDefinition {
+export interface WorkflowDefinition<Output = unknown> {
   slug: string;
   name: string;
   version: number;
@@ -37,10 +37,10 @@ export interface WorkflowDefinition {
   input: z.ZodType;
   /** Whether the undos of its steps run when the run fails. */
   rollbackOnFailure: boolean;
-  run: (ctx: WorkflowContext, input: never) => Promise<unknown>;
+  run: (ctx: WorkflowContext, input: never) => Promise<Output>;
 }
 
-export function defineWorkflow<Schema extends z.ZodType>(workflow: {
+export function defineWorkflow<Schema extends z.ZodType, Output>(workflow: {
   slug: string;
   name?: string;
   version?: number;
@@ -49,8 +49,8 @@ export function defineWorkflow<Schema extends z.ZodType>(workflow: {
   input: Schema;
   /** True by default. */
   rollbackOnFailure?: boolean;
-  run: (ctx: WorkflowContext, input: z.output<Schema>) => Promise<unknown>;
-}): WorkflowDefinition {
+  run: (ctx: WorkflowContext, input: z.output<Schema>) => Promise<Output>;
+}): WorkflowDefinition<Output> {
   return {
     ...workflow,
     name: workflow.name ?? workflow.slug,

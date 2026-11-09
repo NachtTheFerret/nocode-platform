@@ -69,6 +69,17 @@ Un `try`/`finally` JavaScript ne convient pas : l'arrêt interne d'une pause le 
 `finally` s'exécuterait à chaque `sleep`. `ctx.try` distingue une pause d'un échec. Un crash ne
 déclenche jamais de rollback : le run reprend.
 
+### Dans l'API
+
+Le même code tourne de deux façons. Déclenché par un événement ou par `engine.trigger`, il est
+durable. Lancé par `engine.runSync`, il s'exécute dans la requête, sans rien enregistrer :
+`sleep` et `waitFor` y sont refusés, et un `undo` en cours est perdu si le processus meurt.
+`WorkflowError` porte le statut HTTP d'un refus.
+
+`apps/api/src/workflows` fournit le moteur à l'API. `main.ts` démarre ses rôles après les
+migrations, et un filtre traduit `WorkflowError` en réponse HTTP. Les tests de l'API passent
+après ceux du moteur, qui vident les tables `wf`.
+
 ### Hors périmètre
 
 Branches parallèles, sous-workflows, limites de concurrence, annulation, gestionnaire d'erreurs, cron

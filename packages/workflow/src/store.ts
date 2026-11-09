@@ -100,6 +100,8 @@ export interface StepWrite {
   attempts?: number;
   output?: Json;
   error?: Json;
+  /** What the journal shows of what the step works on. */
+  input?: Json | undefined;
   /** The step is due in that long, counted by Postgres from this write. */
   wakeInMs?: number;
   /** The function of the step ran in the transaction of this write. */

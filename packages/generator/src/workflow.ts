@@ -254,7 +254,36 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
     if (step.undo) {
       entries.push(`undo: ${undo(step, place)}`);
     }
+    const shown = journalInput(step);
+    if (shown) {
+      entries.push(`input: () => (${shown})`);
+    }
     return entries.length > 0 ? `, { ${entries.join(", ")} }` : "";
+  }
+
+  /**
+   * What the journal shows of the settings of a step, resolved. Never the headers of a call:
+   * they often hold a token, and the journal is read by whoever looks at the runs.
+   */
+  function journalInput(step: StepOf<EffectOp>) {
+    const record = (item: object) => object(item as Record<string, Value>);
+    switch (step.op) {
+      case "db.get":
+        return `{ where: ${record(step.where)} }`;
+      case "db.insert":
+        return `{ values: ${record(step.values)} }`;
+      case "db.update":
+        return `{ where: ${record(step.where)}, set: ${record(step.set)} }`;
+      case "http.request": {
+        const body = step.body === undefined ? "" : `, body: ${value(step.body)}`;
+        return `{ method: ${json(step.method)}, url: ${value(step.url)}${body} }`;
+      }
+      case "custom":
+        return record(step.input);
+      default:
+        // What a transaction or a piece of code works on is computed inside it.
+        return undefined;
+    }
   }
 
   function undo(step: StepOf<EffectOp>, place: Place) {
@@ -499,7 +528,8 @@ export function workflowSource(workflow: Workflow, version: number, keptVersion?
     properties.push("rollbackOnFailure: false,");
   }
   const runBody = `${body}${returned}`;
-  const readsInput = /\binput\b/.test(runBody);
+  // Not the option of the journal, which only has the name.
+  const readsInput = /\binput\b(?!: \(\) => \()/.test(runBody);
   const readsContext = /\bctx\b/.test(runBody);
   const runParameters = readsInput
     ? readsContext

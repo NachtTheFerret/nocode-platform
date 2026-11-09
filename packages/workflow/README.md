@@ -105,6 +105,10 @@ Options de `ctx.step` :
 - `onFailure` : que faire quand tous les essais ont échoué. Par défaut, l'erreur remonte dans le
   workflow ; `{ action: "skip", value }` continue avec `value`.
 - `undo` : comment défaire l'étape si quelque chose échoue plus tard.
+- `input` : une fonction qui donne ce sur quoi l'étape travaille, pour le journal (`steps.input`).
+  Elle n'est appelée que quand l'étape s'exécute, jamais au rejeu ni dans une requête. Le moteur ne
+  fait que l'afficher : si elle échoue ou si le résultat est trop gros, l'étape continue. Ce qu'elle
+  rend reste en base : n'y mets pas de secret.
 
 Options de `ctx.waitFor` :
 

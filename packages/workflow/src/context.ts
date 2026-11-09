@@ -32,6 +32,11 @@ export interface StepOptions<T = unknown> {
    * so its effects must be idempotent; its steps have their keys under `undo:<key of this step>`.
    */
   undo?: (ctx: WorkflowContext, output: T) => Promise<unknown>;
+  /**
+   * What the step works on, for the journal: the engine only shows it. A function, so that a replay
+   * computes nothing. Nor does a run in a request, which records nothing.
+   */
+  input?: () => unknown;
 }
 
 export interface TryBlock<T> {

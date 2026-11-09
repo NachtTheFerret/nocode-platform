@@ -240,6 +240,20 @@ class DurableContext implements WorkflowContext {
     return encoded;
   }
 
+  /** What the journal shows of the input of a step. Only shown: it never makes the step fail. */
+  private journalInput({ input }: { input?: () => unknown }): Json | undefined {
+    if (!input) {
+      return undefined;
+    }
+    try {
+      const encoded = encode(input());
+      const size = encodedSize(encoded);
+      return size > this.execution.deps.maxOutputBytes ? { tooLarge: size } : encoded;
+    } catch (error) {
+      return { unavailable: error instanceof Error ? storableText(error.message) : "Unknown" };
+    }
+  }
+
   /** Runs the function of a step and checks its output. Only a halt is thrown from here. */
   private async callFunction(
     step: RunningStep,
@@ -264,7 +278,10 @@ class DurableContext implements WorkflowContext {
     key: string,
     attempts: number,
     encoded: Json,
-    { startedWithTransaction = false } = {},
+    {
+      startedWithTransaction = false,
+      input,
+    }: { startedWithTransaction?: boolean; input?: Json } = {},
   ) {
     const row = await this.store.writeStep(tx, this.runId, key, {
       status: "completed",
@@ -272,6 +289,7 @@ class DurableContext implements WorkflowContext {
       output: encoded,
       error: null,
       startedWithTransaction,
+      input,
     });
     await this.fault("before-commit", key);
     return row;
@@ -296,11 +314,12 @@ class DurableContext implements WorkflowContext {
       idempotencyKey: `${this.runId}:${key}`,
       attempt: (known?.attempts ?? 0) + 1,
     };
+    const input = this.journalInput(options);
     const result = await (options.transactional
-      ? this.attemptInTransaction(key, info, fn)
-      : this.attempt(key, info, fn));
+      ? this.attemptInTransaction(key, info, fn, input)
+      : this.attempt(key, info, fn, input));
     if (result.failed) {
-      return this.handleFailure(key, info.attempt, options, result.error);
+      return this.handleFailure(key, info.attempt, options, result.error, input);
     }
     return this.completed(key, result.output, options);
   }
@@ -319,10 +338,13 @@ class DurableContext implements WorkflowContext {
     key: string,
     info: StepInfo,
     fn: (info: StepInfo) => Promise<unknown>,
+    input: Json | undefined,
   ): Promise<AttemptResult> {
     // For the journal, and to check the lease before the effect: the transactional variant has
     // nothing to show before its commit.
-    await this.guarded((tx) => this.store.writeStep(tx, this.runId, key, { status: "running" }));
+    await this.guarded((tx) =>
+      this.store.writeStep(tx, this.runId, key, { status: "running", input }),
+    );
 
     const result = await this.callFunction({ key, emissions: new Map() }, info, fn);
     if (result.failed) {
@@ -343,6 +365,7 @@ class DurableContext implements WorkflowContext {
     key: string,
     info: StepInfo,
     fn: (info: StepInfo) => Promise<unknown>,
+    input: Json | undefined,
   ): Promise<AttemptResult> {
     // What the function threw, told apart from a failure of the checkpoint or of the commit.
     let failure: Failure | undefined;
@@ -359,6 +382,7 @@ class DurableContext implements WorkflowContext {
         await this.store.guard(tx, this.runId, this.leaseOwner);
         return this.writeCheckpoint(tx, key, info.attempt, result.encoded, {
           startedWithTransaction: true,
+          input,
         });
       });
     } catch (error) {
@@ -381,6 +405,7 @@ class DurableContext implements WorkflowContext {
     attempts: number,
     options: StepOptions<T>,
     thrown: unknown,
+    input: Json | undefined,
   ): Promise<T> {
     // The function of a step may have wrapped a halt in an error of its own, and hidden it.
     this.assertRunning();
@@ -396,6 +421,7 @@ class DurableContext implements WorkflowContext {
           attempts,
           error,
           wakeInMs,
+          input,
         });
         await this.store.suspend(tx, this.runId, "sleeping", key);
       });
@@ -406,14 +432,20 @@ class DurableContext implements WorkflowContext {
       // Outside `guarded`: a value the codec refuses is a failure of the workflow.
       const output = this.checkedOutput(options.onFailure.value);
       const row = await this.guarded((tx) =>
-        this.store.writeStep(tx, this.runId, key, { status: "skipped", attempts, output, error }),
+        this.store.writeStep(tx, this.runId, key, {
+          status: "skipped",
+          attempts,
+          output,
+          error,
+          input,
+        }),
       );
       this.execution.steps.set(key, row);
       return decode(row.output) as T;
     }
 
     const row = await this.guarded((tx) =>
-      this.store.writeStep(tx, this.runId, key, { status: "failed", attempts, error }),
+      this.store.writeStep(tx, this.runId, key, { status: "failed", attempts, error, input }),
     );
     this.execution.steps.set(key, row);
     throw stepFailure(error);

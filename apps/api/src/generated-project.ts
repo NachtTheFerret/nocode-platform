@@ -290,6 +290,31 @@ const JOBS = [
     }),
     setStock("done", { expr: "call.status" }),
   ]),
+  job("job-journal", [
+    {
+      id: "found",
+      op: "db.get",
+      table: "products",
+      where: { id: { ref: "input.product_id" }, stock: { gte: 0 } },
+    },
+    call("call", {
+      headers: { Authorization: "Bearer a-secret" },
+      body: { for: { ref: "input.product_id" } },
+    }),
+    setStock("bump", { increment: 1 }),
+    {
+      id: "added",
+      op: "db.insert",
+      table: "orders",
+      values: { product_id: { ref: "input.product_id" }, quantity: 1 },
+    },
+    {
+      id: "invoice",
+      op: "custom",
+      block: "send-invoice",
+      input: { order_id: { ref: "added.id" }, email: "a@example.com" },
+    },
+  ]),
   job("job-rollback-run", [
     call("first", { undo: cancelFirst }),
     {

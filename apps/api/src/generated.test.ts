@@ -515,6 +515,27 @@ describe("the project generated from the definition", () => {
       expect(await stockOf(db, book.id)).toBe(200);
     });
 
+    it("shows in the journal what each step works on, and never a header", async () => {
+      const book = await createProduct(db, 5);
+
+      const { status, runId, path } = await runJob("job-journal", book.id);
+
+      expect(status).toBe("completed");
+      const rows = await db.select().from(wfSteps).where(eq(wfSteps.runId, runId));
+      const input = (key: string) => rows.find((row) => row.stepKey === key)?.input;
+      const [order] = await ordersOf(db, book.id);
+      expect(input("found")).toEqual({ where: { id: book.id, stock: { gte: 0 } } });
+      expect(input("call")).toEqual({
+        method: "POST",
+        url: `${serviceUrl}/${path}`,
+        body: { for: book.id },
+      });
+      expect(JSON.stringify(rows)).not.toContain("a-secret");
+      expect(input("bump")).toEqual({ where: { id: book.id }, set: { stock: { increment: 1 } } });
+      expect(input("added")).toEqual({ values: { product_id: book.id, quantity: 1 } });
+      expect(input("invoice")).toEqual({ order_id: order?.id, email: "a@example.com" });
+    });
+
     it("rolls back the whole run from a catch, when asked", async () => {
       const book = await createProduct(db, 5);
 

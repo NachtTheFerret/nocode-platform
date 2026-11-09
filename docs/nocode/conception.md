@@ -74,7 +74,7 @@ export default defineBlock({
 
 ## 3. Modèle de workflow
 
-- Un workflow = **un déclencheur** (HTTP, événement, cron, table, Discord…) + **des entrées** (schéma Zod) + **une pile d'étapes** avec blocs imbriqués (condition, boucle) + **une réponse** éventuelle.
+- Un workflow = **un déclencheur** (HTTP, événement, cron, table, Discord…) + **des entrées** (schéma Zod) + **une pile d'étapes** avec blocs imbriqués (condition, boucle, `try`) + **une réponse** éventuelle.
 - **Une pile dans chaque workflow, un graphe entre les workflows.** La pile se traduit presque ligne à ligne en TypeScript lisible. Le graphe sert seulement à visualiser quel événement déclenche quel workflow.
 - **Un endpoint d'API est un workflow déclenché par HTTP.** Ses entrées Zod alimentent la spec OpenAPI et le client orval du template.
 - **L'étape `emit`** fait le pont entre le synchrone (la requête HTTP) et l'asynchrone (les workflows qui réagissent ensuite).
@@ -200,7 +200,7 @@ export interface WorkflowContext {
 - `db` : la base, ou la transaction du checkpoint à l'intérieur d'une étape transactionnelle.
 - `scope(path)` : un `ctx` dont les clés sont sous `path`, un par itération et par branche.
 - `emit` est une étape mémorisée implicite, de clé `emit:<événement>#<rang>` : un rejeu n'émet pas deux fois. Le rang compte les émissions du même `ctx` ; dans une étape, il compte celles de l'étape et la clé est sous la sienne. Dans une étape transactionnelle, l'émission part avec le checkpoint et n'a rien à mémoriser.
-- Une valeur passe par un codec avant le journal : le JSON reste tel quel, `Date`, `BigInt` et `undefined` sont balisés. `step` rend toujours la valeur décodée, y compris la première fois, pour que l'exécution initiale et le rejeu voient la même chose.
+- Une valeur passe par un codec avant le journal : le JSON reste tel quel, `Date`, `BigInt` et `undefined` sont balisés. `step` rend toujours la valeur telle que Postgres l'a stockée, décodée, y compris la première fois, pour que l'exécution initiale et le rejeu voient la même chose.
 - Le même code généré tourne avec deux implémentations de `ctx` : synchrone (HTTP, `step` exécute simplement la fonction) ou durable (chaque étape est enregistrée).
 - `sleep` et `waitFor` arrêtent proprement l'exécution (exception interne `Suspend`). Le run est repris plus tard par le réveil, et rien ne reste en mémoire.
 
@@ -223,7 +223,7 @@ async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
 - **Exactement une fois** pour les étapes en base. L'écriture métier, le checkpoint et les événements émis partent dans la même transaction.
 - **Bail par run** (`lease_owner`, `lease_until`), prolongé régulièrement par le worker.
 - **Garde anti-zombie.** Chaque checkpoint vérifie dans sa transaction que le bail appartient toujours au worker ; sinon, l'écriture est abandonnée.
-- **Une seule horloge.** Les décisions temporelles (bail, réveil, délais) se comparent à `now()` côté Postgres, jamais à l'horloge du worker.
+- **Une seule horloge.** Les décisions temporelles (bail, réveil, délais) se comparent à `clock_timestamp()` côté Postgres (`now()` reste figé au début de la transaction, plus vieux qu'un bail pour une étape longue), jamais à l'horloge du worker.
 - **Dispatcher de l'outbox.** Réveillé par LISTEN/NOTIFY, avec un balayage périodique de secours, car une notification peut se perdre.
 - **Tâche de rattrapage.** Réenfile les runs dont l'échéance est passée (`wake_at`) ou dont le bail a expiré. Si Valkey perd ses jobs, tout est repris depuis Postgres.
 
@@ -231,7 +231,7 @@ async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
 
 **Inclus :** étapes mémorisées, retries par étape avec backoff, `sleep`, `waitFor` avec délai, `emit`, journal du run (entrées, sorties, durée et erreur de chaque étape).
 
-**Repoussé :** branches parallèles, sous-workflows, limites de concurrence, annulation, workflow de gestion d'erreurs, cron (BullMQ le gère déjà), outillage de versioning.
+**Repoussé :** branches parallèles, sous-workflows, limites de concurrence, annulation, workflow de gestion d'erreurs, cron (BullMQ le gère déjà), outillage de versioning, purge des runs terminés et des émissions anciennes (section 5). La gestion des échecs par étape et par bloc est décrite en section 4.7.
 
 ### 4.6 Tests de torture (écrits avant le moteur)
 
@@ -245,6 +245,74 @@ async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
 8. Dispatcher interrompu puis relancé : aucun run n'est créé en double.
 9. `waitFor` qui expire : il renvoie `null` et le workflow continue.
 10. Étape qui échoue deux fois puis réussit, avec trois tentatives autorisées : le run réussit. Tentatives épuisées : le run passe en échec.
+
+### 4.7 Gestion des échecs (décidée, pas encore implémentée)
+
+Tout est optionnel et se règle dans l'éditeur : l'utilisateur garde le contrôle complet. Sans réglage, le comportement ne change pas : une étape en échec définitif arrête le run, et rien n'est défait.
+
+**Réglages d'une étape :**
+
+| Réglage     | Choix                                                                                                    | Par défaut |
+| ----------- | -------------------------------------------------------------------------------------------------------- | ---------- |
+| `retry`     | Nombre d'essais et délai                                                                                 | 1 essai    |
+| `onFailure` | `fail` (arrêter le run), `skip` (continuer avec une valeur de repli), `steps` (exécuter d'autres étapes) | `fail`     |
+| `undo`      | Aucun, ou des étapes qui défont celle-ci, avec leurs propres essais                                      | Aucun      |
+
+`onFailure` concerne l'étape qui vient d'échouer : que fait-on maintenant ? `undo` concerne une étape qui a réussi : comment la défaire si quelque chose échoue plus tard ?
+
+**Réglage du workflow :** si le run échoue, annuler automatiquement (par défaut) ou ne rien annuler. Cela ne concerne que les étapes qui ont un `undo`.
+
+**Deux blocs de plus**, au même niveau que `if` et la boucle :
+
+- `try`, avec ses `steps`, son `catch` et son `finally`. `onFailure` n'en est qu'un raccourci pour une seule étape.
+- `rollback`, dans un `catch`. Il défait par défaut les étapes de son bloc (`scope: "block"`), ou tout le run (`scope: "run"`).
+
+```json
+[
+  {
+    "id": "charge",
+    "op": "http.request",
+    "retry": { "attempts": 3, "backoff": "1s" },
+    "undo": { "steps": [{ "op": "http.request" }], "attempts": 5 }
+  },
+  {
+    "id": "notify",
+    "op": "http.request",
+    "onFailure": { "action": "skip", "value": null }
+  },
+  {
+    "id": "shipping",
+    "op": "try",
+    "steps": [{ "op": "http.request" }],
+    "catch": [
+      { "op": "rollback", "scope": "block" },
+      { "op": "emit", "event": "shipping.failed" }
+    ],
+    "finally": [{ "op": "emit", "event": "shipping.done" }]
+  }
+]
+```
+
+**Règles du moteur :**
+
+- Un crash ne déclenche jamais de rollback : le run reprend simplement. Seul un vrai échec compte.
+- Les `undo` s'exécutent du plus récent au plus ancien, uniquement pour les étapes terminées.
+- Un `undo` en échec après ses essais n'arrête pas les suivants. Le run finit en `failed`, et le journal montre l'`undo` raté.
+- Un `undo` est une étape mémorisée : un `rollback` dans un `catch` suivi d'un échec du run ne défait rien deux fois.
+- Si un `catch` gère l'échec, le run continue et rien n'est annulé automatiquement.
+- `finally` s'exécute après le `try` et le `catch`, qu'ils aient réussi ou échoué, mais jamais lors d'une mise en pause ou d'un crash. Il passe avant le rollback automatique du run. S'il échoue, son erreur remplace la précédente, comme en JavaScript.
+- Une étape ignorée prend le statut `skipped`, et sa valeur de repli est mémorisée pour que le rejeu voie la même.
+
+**Dans le moteur :** `StepOptions` gagne `undo` et `onFailure`, et `ctx` gagne `try` et `rollback`. Un `try`/`finally` TypeScript généré tel quel ne convient pas : l'arrêt interne d'un `sleep` le traverserait, et `finally` s'exécuterait à chaque pause. `ctx.try` distingue une pause d'un échec, et délimite le bloc pour `rollback`. Les étapes de `undo`, de `catch` et de `finally` sont des étapes mémorisées ordinaires, avec leurs propres clés. Il n'y a ni nouvelle table ni migration : `status` est un `text` sans contrainte SQL.
+
+**Limites :**
+
+- Un `undo` peut s'exécuter plusieurs fois : il doit être idempotent.
+- Une étape morte en plein travail a un effet inconnu : elle n'est pas défaite par défaut.
+- Un événement déjà émis ne se rattrape pas, mais un `undo` peut en émettre un autre qui le compense.
+- Un workflow HTTP tourne sans durabilité : un `undo` en cours est perdu si le processus meurt. L'éditeur l'autorise, avec un avertissement.
+
+**Plus tard :** « relancer depuis une étape » et le skip manuel d'un opérateur (section 4.1) viendront avec l'inspection des runs, car ils doivent rouvrir un run terminé. Le gestionnaire d'erreurs au niveau du workflow et les notifications restent après la v1.
 
 ---
 
@@ -391,7 +459,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 4. Un workflow `create-order` écrit à la main dans une app Nest du template : déclencheur HTTP en synchrone, puis un workflow déclenché par l'événement qui suit.
 5. Un visualiseur de runs simple (chronologie de la table `steps`) : outil de debug du moteur et première brique de l'éditeur.
 
-**Phase 1 — le format de définition.** Spec Zod du workflow : déclencheur, entrées, catalogue d'opérations court (`db.get`, `db.insert`, `db.update`, `if`, boucle, `emit`, `sleep`, `waitFor`, `http.request`, bloc de code). `create-order` réécrit en JSON doit passer la validation.
+**Phase 1 — le format de définition.** Spec Zod du workflow : déclencheur, entrées, catalogue d'opérations court (`db.get`, `db.insert`, `db.update`, `if`, boucle, `emit`, `sleep`, `waitFor`, `http.request`, `try`, `rollback`, bloc de code), réglages d'échec de chaque étape (section 4.7). `create-order` réécrit en JSON doit passer la validation.
 
 **Phase 2 — le générateur, backend uniquement.** Définition en entrée ; fonctions de workflow, schéma Drizzle des tables utilisateur et contrôleurs Nest en sortie. Critère : le code généré pour `create-order` est équivalent à celui écrit à la main en phase 0. Ensuite, la comparaison de versions (compatible ou cassant).
 
@@ -406,7 +474,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 - **Nom de la table** `event_occurrences`.
 - **Aperçu en direct :** infrastructure à concevoir.
 - **Cible mobile :** à ajouter au template.
-- **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1.
+- **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1. La gestion des échecs par étape et par bloc est décidée en section 4.7.
 
 ---
 

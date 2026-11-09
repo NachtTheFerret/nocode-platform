@@ -2,7 +2,12 @@ import { bigint, pgSchema, text } from "drizzle-orm/pg-core";
 import { z } from "zod";
 
 import type { WorkflowContext, WorkflowDb } from "../context";
-import { defineWorkflow, type WorkflowTrigger } from "../registry";
+import {
+  defineEvent,
+  defineWorkflow,
+  type EventDefinition,
+  type WorkflowTrigger,
+} from "../registry";
 
 /**
  * This file is loaded by the tests and by the workers in child processes: nothing of Vitest here.
@@ -35,6 +40,10 @@ export function testWorkflow(
   return defineWorkflow({ slug, trigger, input: z.unknown(), run });
 }
 
+export function testEvent(name: string): EventDefinition {
+  return defineEvent(name, z.looseObject({}));
+}
+
 /** An external call, then a write in the transaction of its checkpoint. */
 export const paymentWorkflow = testWorkflow("torture-payment", async (ctx) => {
   const paid = await ctx.step("external", async ({ idempotencyKey }) => {
@@ -52,7 +61,7 @@ export const paymentWorkflow = testWorkflow("torture-payment", async (ctx) => {
   return paid;
 });
 
-export const NAP = "800ms";
+const NAP = "800ms";
 
 /** A step, a sleep, a step. */
 export const napWorkflow = testWorkflow("torture-nap", async (ctx) => {

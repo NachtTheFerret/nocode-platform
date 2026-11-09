@@ -11,9 +11,9 @@ export type FaultPoint =
   | "before-commit"
   /** The checkpoint is committed. */
   | "after-checkpoint"
-  /** In `waitFor`, between looking for an emission already there and registering the wait. */
-  | "wait-registering"
-  /** A sleep or a wait is about to suspend the run. */
+  /** In `waitFor`: the wait is committed, nothing has looked for an emission yet. */
+  | "wait-registered"
+  /** A sleep or a wait is about to suspend the run; for a wait, inside the transaction that holds the run row. */
   | "before-suspend"
   /** The dispatcher has done all of its writes, and has not committed them. */
   | "dispatcher-before-commit"
@@ -24,7 +24,6 @@ export type FaultPoint =
 
 export interface FaultContext {
   point: FaultPoint;
-  workerId: string;
   runId?: string;
   stepKey?: string;
 }
@@ -50,42 +49,37 @@ export interface FaultRule {
   runId?: string;
   /** What happens at that point: a simulated crash, unless told otherwise. */
   action?: (fault: FaultContext) => void | Promise<void>;
-  /** How many times the rule applies. Once by default. */
-  times?: number;
 }
 
-/** The faults of a test: each rule fires at the first points it matches, then is spent. */
+/** The faults of a test: each rule fires once, at the first point it matches. */
 export class FaultPlan implements Faults {
-  private readonly rules: { rule: FaultRule; left: number }[] = [];
+  private readonly rules: FaultRule[];
   /** The faults that fired, in order. */
   readonly fired: FaultContext[] = [];
 
   constructor(...rules: FaultRule[]) {
-    for (const rule of rules) {
-      this.arm(rule);
-    }
+    this.rules = rules;
   }
 
   arm(rule: FaultRule) {
-    this.rules.push({ rule, left: rule.times ?? 1 });
+    this.rules.push(rule);
   }
 
   async at(fault: FaultContext) {
-    const armed = this.rules.find(
-      ({ rule, left }) =>
-        left > 0 &&
-        rule.point === fault.point &&
-        (rule.stepKey === undefined || rule.stepKey === fault.stepKey) &&
-        (rule.runId === undefined || rule.runId === fault.runId),
+    const rule = this.rules.find(
+      (candidate) =>
+        candidate.point === fault.point &&
+        (candidate.stepKey === undefined || candidate.stepKey === fault.stepKey) &&
+        (candidate.runId === undefined || candidate.runId === fault.runId),
     );
-    if (!armed) {
+    if (!rule) {
       return;
     }
-    armed.left -= 1;
+    this.rules.splice(this.rules.indexOf(rule), 1);
     this.fired.push(fault);
-    if (!armed.rule.action) {
+    if (!rule.action) {
       throw new SimulatedCrash(fault.point);
     }
-    await armed.rule.action(fault);
+    await rule.action(fault);
   }
 }

@@ -30,7 +30,7 @@ function flaky(failures: number, attempts?: number) {
   return { workflow, calls };
 }
 
-describe("4.6 #10: a step that fails", () => {
+describe("a step that fails", () => {
   it("succeeds on the third of three attempts, and so does the run", async () => {
     const { workflow, calls } = flaky(2, 3);
     const engine = await t.engine({ workflows: [workflow] });
@@ -54,13 +54,13 @@ describe("4.6 #10: a step that fails", () => {
     const run = await t.waitForRun(runId, "failed");
 
     expect(calls).toEqual({ flaky: 3, after: 0 });
-    expect(JSON.stringify(run.error)).toContain("boom 3");
+    expect(run.error).toMatchObject({ message: "boom 3" });
     expect(run.finishedAt).toBeInstanceOf(Date);
     expect(run.leaseOwner).toBeNull();
     const step = await t.stepOf(runId, "flaky");
     expect(step.status).toBe("failed");
     expect(step.attempts).toBe(3);
-    expect(JSON.stringify(step.error)).toContain("boom 3");
+    expect(step.error).toMatchObject({ message: "boom 3" });
   });
 
   it("makes one attempt by default", async () => {
@@ -97,7 +97,7 @@ describe("4.6 #10: a step that fails", () => {
     expect(run.leaseOwner).toBeNull();
     const step = await t.stepOf(runId, "flaky");
     expect(step.attempts).toBe(1);
-    expect(JSON.stringify(step.error)).toContain("boom");
+    expect(step.error).toMatchObject({ message: "boom" });
     expect(await engine.execute(runId)).toBe("not-claimed");
 
     await t.waitUntilDue(runId);
@@ -115,6 +115,6 @@ describe("4.6 #10: a step that fails", () => {
 
     const run = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
 
-    expect(JSON.stringify(run.error)).toContain("not in a step");
+    expect(run.error).toMatchObject({ message: "not in a step" });
   });
 });

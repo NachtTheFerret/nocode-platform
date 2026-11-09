@@ -1,12 +1,20 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { describe, expect, it } from "vitest";
 
 import { FaultPlan, SimulatedCrash } from "../faults";
-import { testWorkflow } from "../testing/fixtures";
-import { testEvent, useHarness, waitUntil } from "../testing/harness";
+import { testEvent, testWorkflow } from "../testing/fixtures";
+import { useHarness, waitUntil } from "../testing/harness";
 
 const t = useHarness();
 
 const created = testEvent("order.created");
+
+/**
+ * The pass the start kicks is still opening its transaction when `start` returns: it would find
+ * the emission itself. Too short a delay can only weaken a test, not make it fail wrongly.
+ */
+const PASS_OF_THE_START_MS = 200;
 
 function subscriber(slug = "on-created") {
   return testWorkflow(slug, (ctx, input) => ctx.step("only", async () => input), {
@@ -15,7 +23,7 @@ function subscriber(slug = "on-created") {
   });
 }
 
-describe("4.6 #8: a dispatcher interrupted, then started again", () => {
+describe("a dispatcher interrupted, then started again", () => {
   it("has done nothing when it dies before its commit, and creates the run once after", async () => {
     const workflow = subscriber();
     const options = { workflows: [workflow], events: [created], roles: false } as const;
@@ -120,6 +128,7 @@ describe("4.6 #8: a dispatcher interrupted, then started again", () => {
       roles: { dispatcher: true, worker: false, catchUp: false },
       sweepIntervalMs: 3_600_000,
     });
+    await delay(PASS_OF_THE_START_MS);
 
     await t.waitForDispatch(await engine.emit("order.created", { id: 1 }));
 
@@ -132,6 +141,7 @@ describe("4.6 #8: a dispatcher interrupted, then started again", () => {
       events: [created],
       roles: { dispatcher: true, worker: false, catchUp: false },
     });
+    await delay(PASS_OF_THE_START_MS);
 
     await t.insertSilently("order.created", { id: 1 });
 

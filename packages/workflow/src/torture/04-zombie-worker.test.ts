@@ -4,25 +4,23 @@ import { describe, expect, it } from "vitest";
 
 import { FaultPlan } from "../faults";
 import { recordEffect, testWorkflow } from "../testing/fixtures";
-import { useHarness, waitUntil } from "../testing/harness";
+import { useHarness } from "../testing/harness";
 
 const t = useHarness();
 
 /** A worker that stops renewing its lease, as one whose event loop is stuck. */
 const ZOMBIE = { heartbeatMs: 3_600_000, roles: false } as const;
 
-describe("4.6 #4: a zombie worker, whose lease expires during a long step", () => {
+describe("a zombie worker, whose lease expires during a long step", () => {
   it("has its writes rejected, and the run ends on another worker", async () => {
-    const entered = t.latch();
-    const resume = t.latch();
+    const gate = t.gate();
     let calls = 0;
     let afterCalls = 0;
     const workflow = testWorkflow("long", async (ctx) => {
       const who = await ctx.step("long", async () => {
         calls += 1;
         if (calls === 1) {
-          entered.open();
-          await resume.opened;
+          await gate.hold();
           return "zombie";
         }
         return "survivor";
@@ -38,11 +36,11 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
     const runId = await zombie.trigger(workflow.slug, {});
 
     const stuck = zombie.execute(runId);
-    await entered.opened;
+    await gate.reached;
     await t.waitUntilLeaseExpires(runId);
     expect(await survivor.execute(runId)).toBe("completed");
 
-    resume.open();
+    gate.release();
     expect(await stuck).toBe("lease-lost");
 
     const run = await t.runOf(runId);
@@ -53,21 +51,17 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
   });
 
   it("has its writes rejected while the new owner is still at work", async () => {
-    const entered = t.latch();
-    const resume = t.latch();
-    const takenOver = t.latch();
-    const finish = t.latch();
+    const firstExecution = t.gate();
+    const secondExecution = t.gate();
     let calls = 0;
     const workflow = testWorkflow("long", (ctx) =>
       ctx.step("long", async () => {
         calls += 1;
         if (calls === 1) {
-          entered.open();
-          await resume.opened;
+          await firstExecution.hold();
           return "zombie";
         }
-        takenOver.open();
-        await finish.opened;
+        await secondExecution.hold();
         return "survivor";
       }),
     );
@@ -76,24 +70,24 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
     const runId = await zombie.trigger(workflow.slug, {});
 
     const stuck = zombie.execute(runId);
-    await entered.opened;
+    await firstExecution.reached;
     await t.waitUntilLeaseExpires(runId);
     const running = survivor.execute(runId);
-    await takenOver.opened;
+    await secondExecution.reached;
+    const owner = (await t.runOf(runId)).leaseOwner;
 
-    resume.open();
+    firstExecution.release();
     expect(await stuck).toBe("lease-lost");
     expect((await t.stepOf(runId, "long")).status).toBe("running");
-    expect((await t.runOf(runId)).leaseOwner).toBe(survivor.workerId);
+    expect((await t.runOf(runId)).leaseOwner).toBe(owner);
 
-    finish.open();
+    secondExecution.release();
     expect(await running).toBe("completed");
     expect((await t.runOf(runId)).output).toBe("survivor");
   });
 
   it("has a step in the transaction of its checkpoint rolled back", async () => {
-    const entered = t.latch();
-    const resume = t.latch();
+    const gate = t.gate();
     let calls = 0;
     const workflow = testWorkflow("long", (ctx) =>
       ctx.step(
@@ -103,8 +97,7 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
           const name = calls === 1 ? "zombie" : "survivor";
           await recordEffect(ctx.db, name);
           if (calls === 1) {
-            entered.open();
-            await resume.opened;
+            await gate.hold();
           }
           return name;
         },
@@ -116,16 +109,57 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
     const runId = await zombie.trigger(workflow.slug, {});
 
     const stuck = zombie.execute(runId);
-    await entered.opened;
+    await gate.reached;
     await t.waitUntilLeaseExpires(runId);
     expect(await survivor.execute(runId)).toBe("completed");
 
-    resume.open();
+    gate.release();
     expect(await stuck).toBe("lease-lost");
 
     expect(await t.effectsOf("zombie")).toHaveLength(0);
     expect(await t.effectsOf("survivor")).toHaveLength(1);
     expect((await t.runOf(runId)).output).toBe("survivor");
+  });
+
+  it("has its writes rejected when the new owner is another execution of the same process", async () => {
+    const firstExecution = t.gate();
+    const secondExecution = t.gate();
+    let calls = 0;
+    const workflow = testWorkflow("long", (ctx) =>
+      ctx.step(
+        "write",
+        async () => {
+          calls += 1;
+          if (calls === 1) {
+            await recordEffect(ctx.db, "first");
+            await firstExecution.hold();
+            return "first";
+          }
+          await recordEffect(ctx.db, "second");
+          await secondExecution.hold();
+          return "second";
+        },
+        { transactional: true },
+      ),
+    );
+    // Nothing renews the lease of the second execution either: it must outlast the end of the test.
+    const engine = await t.engine({ workflows: [workflow], ...ZOMBIE, leaseMs: 1500 });
+    const runId = await engine.trigger(workflow.slug, {});
+
+    const first = engine.execute(runId);
+    await firstExecution.reached;
+    await t.waitUntilLeaseExpires(runId);
+    const second = engine.execute(runId);
+    await secondExecution.reached;
+
+    firstExecution.release();
+    expect(await first).toBe("lease-lost");
+
+    secondExecution.release();
+    expect(await second).toBe("completed");
+    expect((await t.runOf(runId)).output).toBe("second");
+    expect(await t.effectsOf("first")).toHaveLength(0);
+    expect(await t.effectsOf("second")).toHaveLength(1);
   });
 
   // A transaction opened before the lease expired: `now()` would still say it is valid.
@@ -135,8 +169,7 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
   ])(
     "has its checkpoint rejected once its lease expired, even with no taker: %s",
     async (_kind, transactional) => {
-      const entered = t.latch();
-      const resume = t.latch();
+      const gate = t.gate();
       let calls = 0;
       const workflow = testWorkflow("long", (ctx) =>
         ctx.step(
@@ -145,8 +178,7 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
             calls += 1;
             await recordEffect(ctx.db, "written");
             if (calls === 1) {
-              entered.open();
-              await resume.opened;
+              await gate.hold();
             }
             return calls;
           },
@@ -157,22 +189,22 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
       const runId = await zombie.trigger(workflow.slug, {});
 
       const stuck = zombie.execute(runId);
-      await entered.opened;
+      await gate.reached;
       await t.waitUntilLeaseExpires(runId);
-      resume.open();
+      gate.release();
 
       expect(await stuck).toBe("lease-lost");
       expect((await t.runOf(runId)).status).toBe("running");
       expect((await t.stepsOf(runId)).filter((step) => step.status === "completed")).toEqual([]);
 
       expect(await zombie.execute(runId)).toBe("completed");
+      expect(await t.effectsOf("written")).toHaveLength(transactional ? 1 : 2);
       expect((await t.runOf(runId)).output).toBe(2);
     },
   );
 
   it("cannot suspend a run that another worker has taken over", async () => {
-    const entered = t.latch();
-    const resume = t.latch();
+    const gate = t.gate();
     const workflow = testWorkflow("sleeper", async (ctx) => {
       await ctx.sleep("nap", "1s");
       return "rested";
@@ -183,22 +215,19 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
       faults: new FaultPlan({
         point: "before-suspend",
         stepKey: "nap",
-        action: async () => {
-          entered.open();
-          await resume.opened;
-        },
+        action: () => gate.hold(),
       }),
     });
     const survivor = await t.engine({ workflows: [workflow], roles: false });
     const runId = await zombie.trigger(workflow.slug, {});
 
     const stuck = zombie.execute(runId);
-    await entered.opened;
+    await gate.reached;
     await t.waitUntilLeaseExpires(runId);
     expect(await survivor.execute(runId)).toBe("suspended");
     const suspended = await t.runOf(runId);
 
-    resume.open();
+    gate.release();
     expect(await stuck).toBe("lease-lost");
 
     const run = await t.runOf(runId);
@@ -207,12 +236,12 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
   });
 
   it("does not happen to a worker that renews its lease during a long step", async () => {
-    const release = t.latch();
+    const gate = t.gate();
     let calls = 0;
     const workflow = testWorkflow("long", (ctx) =>
       ctx.step("long", async () => {
         calls += 1;
-        await release.opened;
+        await gate.hold();
         return "done";
       }),
     );
@@ -222,7 +251,7 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
     const runId = await worker.trigger(workflow.slug, {});
 
     const running = worker.execute(runId);
-    await waitUntil("the step to start", async () => calls === 1);
+    await gate.reached;
 
     // Three times the lease.
     const end = performance.now() + 1800;
@@ -231,7 +260,7 @@ describe("4.6 #4: a zombie worker, whose lease expires during a long step", () =
       await delay(50);
     }
 
-    release.open();
+    gate.release();
     expect(await running).toBe("completed");
     expect(calls).toBe(1);
   });

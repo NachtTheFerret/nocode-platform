@@ -5,6 +5,9 @@ import { createEngine } from "../engine";
 import { FaultPlan, type FaultPoint } from "../faults";
 import { childWorkflows, TIMINGS } from "./fixtures";
 
+// A launch that is killed never kills its workers: they would take the runs of the next one.
+process.once("disconnect", () => process.exit(1));
+
 /** What the test that spawns this worker asks of it. */
 export interface ChildWorkerConfig {
   workerId: string;

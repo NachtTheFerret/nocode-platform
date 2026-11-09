@@ -23,18 +23,18 @@ function countingNap(duration: "300ms" | "1s" = "300ms") {
   return { workflow, calls };
 }
 
-describe("4.6 #2: a crash during a sleep", () => {
+describe("a crash during a sleep", () => {
   it("wakes the run at its time, after the worker was killed and another started", async () => {
     const doomed = await t.spawnWorker({ workerId: "doomed" });
     const producer = await t.engine({ workflows: [napWorkflow], roles: false });
     const runId = await producer.trigger(napWorkflow.slug, {});
 
-    await t.waitForRun(runId, "sleeping", 20_000);
+    await t.waitForRun(runId, "sleeping");
     await doomed.kill();
     const nap = await t.stepOf(runId, "nap");
 
     await t.spawnWorker({ workerId: "survivor" });
-    const run = await t.waitForRun(runId, "completed", 20_000);
+    const run = await t.waitForRun(runId, "completed");
 
     expect(run.output).toBe("rested");
     const after = await t.stepOf(runId, "after");

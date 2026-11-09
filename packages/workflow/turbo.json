@@ -4,7 +4,7 @@
   "tasks": {
     "test": {
       "dependsOn": ["transit", "@repo/db#db:migrate:test"],
-      "env": ["DATABASE_URL", "VALKEY_URL"],
+      "env": ["DATABASE_URL", "VALKEY_URL", "WF_TEST_LOGS"],
       "inputs": ["$TURBO_DEFAULT$", ".env"]
     }
   }

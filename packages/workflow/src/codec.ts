@@ -3,8 +3,14 @@ export type Json = string | number | boolean | null | Json[] | { [key: string]: 
 
 const TAG = "$wf";
 
-function isRecord(value: object): value is Record<string, unknown> {
-  return !Array.isArray(value);
+/**
+ * Refused here rather than by Postgres: there it would look like a failure of the engine, and
+ * replay for ever, when it is a failure of the code that produced the value.
+ */
+function assertStorable(text: string) {
+  if (text.includes("\0") || !text.isWellFormed()) {
+    throw new Error("A text holds a NUL character or a lone surrogate: jsonb cannot store it");
+  }
 }
 
 function encodeObject(value: Record<string, unknown>) {
@@ -12,6 +18,7 @@ function encodeObject(value: Record<string, unknown>) {
   for (const [key, item] of Object.entries(value)) {
     // As JSON does.
     if (item !== undefined && typeof item !== "function" && typeof item !== "symbol") {
+      assertStorable(key);
       entries[key] = encode(item);
     }
   }
@@ -34,6 +41,8 @@ export function encode(value: unknown): Json {
     case "number":
       return Number.isFinite(value) ? value : null;
     case "string":
+      assertStorable(value);
+      return value;
     case "boolean":
       return value;
     default:
@@ -67,20 +76,18 @@ export function decode(stored: unknown): unknown {
   if (Array.isArray(stored)) {
     return stored.map((item) => decode(item));
   }
-  if (!isRecord(stored)) {
-    return stored;
-  }
-  switch (stored[TAG]) {
+  const record = stored as Record<string, unknown>;
+  switch (record[TAG]) {
     case "undefined":
       return undefined;
     case "bigint":
-      return BigInt(stored.value as string);
+      return BigInt(record.value as string);
     case "date":
-      return new Date((stored.value as string | null) ?? Number.NaN);
+      return new Date((record.value as string | null) ?? Number.NaN);
     case "object":
-      return decodeEntries(stored.value as Record<string, unknown>);
+      return decodeEntries(record.value as Record<string, unknown>);
     default:
-      return decodeEntries(stored);
+      return decodeEntries(record);
   }
 }
 

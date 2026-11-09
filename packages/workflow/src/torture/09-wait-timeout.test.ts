@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { testWorkflow } from "../testing/fixtures";
-import { testEvent, useHarness } from "../testing/harness";
+import { testEvent, testWorkflow } from "../testing/fixtures";
+import { useHarness } from "../testing/harness";
 
 const t = useHarness();
 
 const ping = testEvent("ping");
 
-describe("4.6 #9: a waitFor that expires", () => {
+describe("a waitFor that expires", () => {
   it("returns null, and the workflow goes on", async () => {
     let after = 0;
     const workflow = testWorkflow("wait", async (ctx) => {
@@ -48,13 +48,11 @@ describe("4.6 #9: a waitFor that expires", () => {
   });
 
   it("leaves a late emission to the next wait", async () => {
-    const reached = t.latch();
-    const gate = t.latch();
+    const gate = t.gate();
     const workflow = testWorkflow("wait", async (ctx) => {
       const first = await ctx.waitFor("first", "ping", { timeout: "300ms" });
       await ctx.step("gate", async () => {
-        reached.open();
-        await gate.opened;
+        await gate.hold();
         return 1;
       });
       const second = await ctx.waitFor("second", "ping", { timeout: "30s" });
@@ -62,11 +60,11 @@ describe("4.6 #9: a waitFor that expires", () => {
     });
     const engine = await t.engine({ workflows: [workflow], events: [ping] });
     const runId = await engine.trigger(workflow.slug, {});
-    await reached.opened;
+    await gate.reached;
 
     const occurrence = await engine.emit("ping", { n: 1 });
     await t.waitForDispatch(occurrence);
-    gate.open();
+    gate.release();
 
     expect((await t.waitForRun(runId, "completed")).output).toEqual({
       first: null,
@@ -74,6 +72,29 @@ describe("4.6 #9: a waitFor that expires", () => {
     });
     expect((await t.stepOf(runId, "first")).matchedOccurrenceId).toBeNull();
     expect((await t.stepOf(runId, "second")).matchedOccurrenceId).toBe(occurrence);
+  });
+
+  // Out of time, and its worker is not back yet: the step is still pending, only the rule decides.
+  it.each([
+    ["the worker that comes back", false],
+    ["the dispatcher, before that worker", true],
+  ])("is not released by an emission after its timeout: %s", async (_by, dispatched) => {
+    const workflow = testWorkflow("wait", (ctx) =>
+      ctx.waitFor("ping", "ping", { timeout: "300ms" }),
+    );
+    const engine = await t.engine({ workflows: [workflow], events: [ping], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+    expect(await engine.execute(runId)).toBe("suspended");
+    await t.waitUntilDue(runId);
+
+    await engine.emit("ping", { n: 1 });
+    if (dispatched) {
+      expect(await engine.dispatchOnce()).toBe(1);
+    }
+
+    expect(await engine.execute(runId)).toBe("completed");
+    expect((await t.runOf(runId)).output).toBeNull();
+    expect((await t.stepOf(runId, "ping")).matchedOccurrenceId).toBeNull();
   });
 
   it("changes nothing for an emission after the end of the run", async () => {

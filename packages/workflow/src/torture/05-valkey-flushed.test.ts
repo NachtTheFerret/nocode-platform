@@ -6,7 +6,7 @@ import { useHarness, waitUntil } from "../testing/harness";
 
 const t = useHarness();
 
-describe("4.6 #5: Valkey flushed in the middle of the execution", () => {
+describe("Valkey flushed in the middle of the execution", () => {
   it("resumes from Postgres every run that is due", async () => {
     const calls = { plain: 0, sleeper: 0, crashing: 0 };
     const plain = testWorkflow("plain", (ctx) =>
@@ -57,13 +57,13 @@ describe("4.6 #5: Valkey flushed in the middle of the execution", () => {
   });
 
   it("loses nothing when flushed under a worker that is running", async () => {
-    const gate = t.latch();
+    const gate = t.gate();
     let held = 0;
     let last = 0;
     const workflow = testWorkflow("gated", async (ctx) => {
       await ctx.step("held", async () => {
         held += 1;
-        await gate.opened;
+        await gate.hold();
         return 1;
       });
       await ctx.sleep("nap", "200ms");
@@ -77,7 +77,7 @@ describe("4.6 #5: Valkey flushed in the middle of the execution", () => {
     await waitUntil("the runs to reach the held step", async () => held === 3);
 
     await t.redis.flushdb();
-    gate.open();
+    gate.release();
     await Promise.all(runIds.map((id) => t.waitForRun(id, "completed")));
 
     expect(held).toBe(3);

@@ -7,7 +7,7 @@
 
 ## 1. Vision
 
-Une plateforme no-code qui **génère du vrai code** dans le template monorepo, pour créer des applications de tout type : base de données, API, workflows, site web, bot Discord, app mobile.
+Une plateforme no-code qui **génère du vrai code** : un monorepo entier par projet, avec des applications de tout type (base de données, API, workflows, site web, bot Discord, app mobile).
 
 - **Générateur, pas interpréteur.** L'utilisateur repart avec un projet TypeScript lisible et autonome. C'est le principal différenciateur face à Xano, Appsmith ou Windmill, qui exécutent les apps sur leur propre runtime sans export du code.
 - **Brique de base : les événements et les workflows.** Tout est soit une source d'événements (requête HTTP, ligne créée en base, commande Discord, cron, bouton dans l'app), soit une réaction à un événement. Les cibles (API, web, bot, mobile) sont des « surfaces » qui émettent des événements et affichent des données.
@@ -15,12 +15,12 @@ Une plateforme no-code qui **génère du vrai code** dans le template monorepo, 
 
 ### Références
 
-| Produit     | Ce qu'on reprend                                                                                                                                                                                    | Ce qu'on ne reprend pas                   |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| FlutterFlow | Le modèle générateur. Code généré écrasé à chaque export, code custom rangé dans des dossiers dédiés jamais régénérés.                                                                              | Une seule cible (Flutter).                |
-| Xano        | Endpoint = entrées + pile d'étapes + réponse. Triggers de table déclenchés quelle que soit l'origine de la modification. Représentation texte (XanoScript) synchronisée avec le visuel.             | Aucun export de la logique métier.        |
-| Windmill    | Flow stocké comme liste structurée et affiché comme graphe. Entrées d'étape statiques ou expressions JS. Formulaire généré depuis la signature d'un script. Retries, suspension, réponse anticipée. | Runtime propriétaire, multi-langages.     |
-| Appsmith    | —                                                                                                                                                                                                   | Interpréteur : export en JSON uniquement. |
+| Produit     | Ce qu'on reprend                                                                                                                                                                                    | Ce qu'on ne reprend pas                                                                                        |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| FlutterFlow | Le modèle générateur.                                                                                                                                                                               | Une seule cible (Flutter), et un code custom confiné dans des dossiers à part : ici, la régénération fusionne. |
+| Xano        | Endpoint = entrées + pile d'étapes + réponse. Triggers de table déclenchés quelle que soit l'origine de la modification. Représentation texte (XanoScript) synchronisée avec le visuel.             | Aucun export de la logique métier.                                                                             |
+| Windmill    | Flow stocké comme liste structurée et affiché comme graphe. Entrées d'étape statiques ou expressions JS. Formulaire généré depuis la signature d'un script. Retries, suspension, réponse anticipée. | Runtime propriétaire, multi-langages.                                                                          |
+| Appsmith    | —                                                                                                                                                                                                   | Interpréteur : export en JSON uniquement.                                                                      |
 
 ---
 
@@ -30,26 +30,31 @@ Une plateforme no-code qui **génère du vrai code** dans le template monorepo, 
 Éditeur visuel (SPA React)
         │
         ▼
-Définition de l'app (JSON versionné, validé par Zod)
-  ├─ données (tables, relations)
-  ├─ événements (catalogue)
-  └─ workflows (déclencheur + pile d'étapes)
+Projet de l'utilisateur (définition JSON versionnée, validée par Zod)
+  ├─ modules, imbriqués à volonté : données, événements, workflows
+  └─ applications : API, web, bot… plusieurs du même type si besoin
         │
         ▼
-Générateurs, un par cible
-  Base (Drizzle) · API (Nest) · Workers · Web (Vite) · Bot (Necord) · Mobile (Expo)
+Générateurs de la plateforme : un par type d'application, et les packages
         │
         ▼
-Projet dans le template monorepo
-  ├─ generated/  → écrasé à chaque génération, jamais modifié à la main
-  └─ custom/     → code écrit à la main, jamais touché par l'outil
+Monorepo de l'utilisateur, autonome
+  ├─ apps/<application>/   rangée par module, comme écrite à la main
+  └─ packages/             ce que plusieurs applications partagent
 ```
 
-- **Règle d'or :** un fichier généré ne se modifie jamais à la main. Le code custom se branche par l'injection de dépendances de Nest et par les blocs custom.
+- **Un projet, un monorepo.** Un projet de l'éditeur contient plusieurs applications, de types différents ou non : deux API, un front, un bot. Elles sont générées ensemble, dans le même monorepo.
+- **Comme écrit à la main.** Pas de dossier `generated/` : le code est rangé par module (`apps/api/src/orders/`, `packages/db/src/tables/orders.ts`), et les fichiers d'assemblage (`app.module.ts`, `schema.ts`) sont générés eux aussi. Rien ne dépend de la plateforme : l'utilisateur télécharge le monorepo ou le pousse sur GitHub, et il vit sans elle.
+- **Régénérer, c'est fusionner à trois.** La base est la dernière génération ; d'un côté la nouvelle, de l'autre le monorepo tel que l'utilisateur l'a laissé. Ce qu'il a modifié à la main est gardé, et un conflit s'affiche dans l'éditeur. C'est le mécanisme de `pnpm features update` du template.
+- **Un template à part pour les monorepos générés.** `template-monorepo` est celui des applications du propriétaire, pas de celles des utilisateurs : la plateforme a son propre template, qu'elle maîtrise entièrement.
+- **Nos propres générateurs.** Un par type d'application (API Nest, web Vite, bot Necord, mobile Expo), plus les packages ; pas de `turbo gen`, pour contrôler exactement ce qui est écrit.
+- **Packages partagés.** Ce qu'une seule application utilise reste chez elle ; ce que deux applications ou plus utilisent devient un package : les tables dans `packages/db`, les schémas qu'une API échange avec son front…
+- **Modules simples à utiliser.** Les éléments se rangent en modules et sous-modules (`boutique/commandes`), et un module devient un dossier du code. Un élément sans module est à la racine : l'utilisateur n'a jamais à en créer pour avancer, l'éditeur range dans le module ouvert.
+- **La plateforme ne contient aucune application d'utilisateur :** ni ses tables, ni son code, ni ses tests. Le code généré se vérifie dans un projet à part (`pnpm --filter @repo/generator check-project`).
 - **Blocs custom :** une fonction écrite à la main devient un bloc réutilisable dans l'éditeur, avec un formulaire généré depuis son schéma Zod (`z.toJSONSchema`), et non depuis l'analyse des types TypeScript.
 
 ```ts
-// custom/blocks/send-invoice.ts
+// apps/api/src/billing/send-invoice.ts, écrit à la main
 export default defineBlock({
   name: "Envoyer une facture",
   input: z.object({ orderId: z.uuid(), email: z.email() }),
@@ -68,7 +73,7 @@ export default defineBlock({
 1. Données, événements, workflows et API : le noyau, sans lequel aucune autre cible n'a de sens.
 2. Bot Discord : petite surface d'interface, et le meilleur test du modèle d'événements avec une source externe.
 3. Web : l'éditeur de pages (canevas, mise en page, responsive) est le morceau le plus cher du projet.
-4. Mobile : cible absente du template pour l'instant ; Expo réutiliserait le savoir-faire React.
+4. Mobile : Expo réutiliserait le savoir-faire React.
 
 ---
 
@@ -104,6 +109,7 @@ definition/
 - **Les opérations déclarent leur sortie.** C'est ce qui permet au sélecteur de proposer `product.stock`.
 - **Blocs custom.** Leur signature vient de `defineBlock` dans le code : `blocks/` en est une copie générée, pour que l'éditeur construise le formulaire sans exécuter le code du projet.
 - **Validation en deux temps.** Zod vérifie chaque document seul, puis un contrôle sur l'ensemble vérifie les références, les `id` et la place de chaque opération.
+- **À venir (phase 2b) :** un `module` facultatif sur chaque document, un chemin comme `boutique/commandes`, et un document par application du projet.
 
 ### Exemple
 
@@ -162,10 +168,10 @@ Définition (`workflows/create-order.json`) :
 }
 ```
 
-Code généré (esquisse) ; la version écrite à la main, sa cible, est dans `apps/api/src/orders/orders.workflows.ts` :
+Code généré (esquisse) ; la version écrite à la main, sa cible, est restée dans la plateforme jusqu'à ce que le générateur l'égale, et se trouve dans son historique git :
 
 ```ts
-// generated/workflows/create-order.ts : ne pas modifier
+// apps/api/src/orders/workflows/create-order.ts, généré
 export const createOrderInput = z.object({
   product_id: z.uuid(),
   quantity: z.int().min(1),
@@ -517,6 +523,13 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 
 **Phase 2 — le générateur, backend uniquement.** Définition en entrée ; fonctions de workflow, schéma Drizzle des tables utilisateur et contrôleurs Nest en sortie, dans `packages/generator`. Critère : le code généré pour `create-order` est équivalent à celui écrit à la main en phase 0. Ensuite, la comparaison de versions (compatible ou cassant).
 
+**Phase 2b — le monorepo complet.** Dans cet ordre :
+
+1. Les modules dans le format, et le code rangé par module comme un projet écrit à la main ; `app.module.ts` et `schema.ts` sont générés.
+2. Le template des monorepos générés et nos générateurs : le monorepo entier, sans `template-monorepo`.
+3. Plusieurs applications par projet, et les packages partagés.
+4. La régénération par fusion à trois.
+
 **Phase 3 — l'éditeur.** Le visualiseur de runs de la phase 0 (étape 5) devient son premier écran, puis l'éditeur de pile d'étapes. Il n'a besoin que du format : il peut avancer en parallèle du générateur. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après.
 
 ---
@@ -526,7 +539,10 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 - **Événement arrivé en avance :** comportement de la section 6 (décision par défaut, à confirmer).
 - **Nom de la table** `event_occurrences`.
 - **Aperçu en direct :** infrastructure à concevoir.
-- **Cible mobile :** à ajouter au template.
+- **Cible mobile :** à ajouter au template des monorepos générés.
+- **Ce que le monorepo reçoit de nos briques :** le moteur de workflows et les petites fonctions du code généré (`defineBlock`, les appels HTTP d'une étape) doivent y être sans dépendre de la plateforme : copiés dans le template des monorepos générés, ou générés comme un package. À voir.
+- **La base de la fusion à trois :** la plateforme garde la dernière génération de chaque projet ; pour un monorepo sur GitHub, une branche qui ne reçoit que le code généré est une autre option.
+- **Applications et modules :** comment une application choisit les modules qu'elle sert, quand le projet a plusieurs API.
 - **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1. La gestion des échecs par étape et par bloc est décidée en section 4.7.
 
 ---

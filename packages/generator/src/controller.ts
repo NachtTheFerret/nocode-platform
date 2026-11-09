@@ -1,0 +1,255 @@
+import type { Block, Event, Fields, Step, Table, Value, Workflow } from "@repo/definition";
+
+import { fieldSchema, objectSchema } from "./fields";
+import { camelCase, eventVariable, pascalCase, workflowVariable } from "./names";
+import { HEADER, Imports, isExpr, isRef, json, propertyName } from "./source";
+
+export interface Catalog {
+  tables: Map<string, Table>;
+  events: Map<string, Event>;
+  blocks: Map<string, Block>;
+}
+
+const AUTOMATIC: Fields = { id: { type: "uuid" }, created_at: { type: "datetime" } };
+
+function rowFields(table: Table | undefined): Fields | undefined {
+  return table && { ...AUTOMATIC, ...table.columns };
+}
+
+/** Calls `visit` on every step of a list, however deep. */
+function walk(list: Step[], visit: (step: Step) => void) {
+  for (const step of list) {
+    visit(step);
+    if ("steps" in step) {
+      walk(step.steps, visit);
+    }
+    if (step.op === "if") {
+      walk(step.then, visit);
+      walk(step.else ?? [], visit);
+    }
+    if (step.op === "try") {
+      walk(step.catch ?? [], visit);
+      walk(step.finally ?? [], visit);
+    }
+  }
+}
+
+interface Output {
+  fields: Fields;
+  nullable: boolean;
+}
+
+/** The named values a response may be built from, when their fields are known. */
+function outputsOf(workflow: Workflow, catalog: Catalog) {
+  const outputs = new Map<string, Output>([
+    ["input", { fields: workflow.input ?? {}, nullable: false }],
+  ]);
+  const skipped = new Set<string>();
+  walk(workflow.steps, (step) => {
+    if ("on_failure" in step && step.on_failure?.action === "skip") {
+      skipped.add(step.id);
+      if (step.op === "transaction") {
+        step.steps.forEach((inner) => skipped.add(inner.id));
+      }
+    }
+    const add = (fields: Fields | undefined, nullable = false) => {
+      if (fields) {
+        outputs.set(step.id, { fields, nullable: nullable || skipped.has(step.id) });
+      }
+    };
+    switch (step.op) {
+      case "db.get":
+        add(rowFields(catalog.tables.get(step.table)), !step.or_fail);
+        break;
+      case "db.insert":
+        add(rowFields(catalog.tables.get(step.table)));
+        break;
+      case "db.update":
+        add({ count: { type: "int" } });
+        break;
+      case "code":
+        add(step.output);
+        break;
+      default:
+        break;
+    }
+  });
+  return outputs;
+}
+
+function responseSchema(value: Value, outputs: Map<string, Output>): string {
+  if (isRef(value)) {
+    const [name, field, ...rest] = value.ref.split(".") as [string, string?, ...string[]];
+    const output = outputs.get(name);
+    if (!output) {
+      return "z.any()";
+    }
+    if (field === undefined) {
+      const whole = objectSchema(output.fields, "response");
+      return output.nullable ? `${whole}.nullable()` : whole;
+    }
+    const known = output.fields[field];
+    if (!known || rest.length > 0) {
+      return "z.any()";
+    }
+    const schema = fieldSchema(known, "response");
+    // `row?.field` gives undefined, and the key is gone from the JSON.
+    return output.nullable ? `${schema}.nullish()` : schema;
+  }
+  if (isExpr(value)) {
+    return "z.any()";
+  }
+  if (Array.isArray(value)) {
+    return "z.array(z.any())";
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value).map(
+      ([key, item]) => `${propertyName(key)}: ${responseSchema(item, outputs)}`,
+    );
+    return `z.object({ ${entries.join(", ")} })`;
+  }
+  if (value === null) {
+    return "z.null()";
+  }
+  return `z.${typeof value}()`;
+}
+
+/** The refusals of a workflow, for its documentation. */
+function refusals(workflow: Workflow) {
+  const found = new Map<number, string>();
+  walk(workflow.steps, (step) => {
+    if (step.op === "fail") {
+      found.set(step.status, typeof step.message === "string" ? step.message : "Refused");
+    }
+    if (step.op === "db.get" && step.or_fail) {
+      found.set(step.or_fail.status, step.or_fail.message ?? "Refused");
+    }
+  });
+  return found;
+}
+
+const SUCCESS_DECORATOR = (method: string) =>
+  method === "POST" ? "ApiCreatedResponse" : "ApiOkResponse";
+
+const HAS_BODY = new Set(["POST", "PUT", "PATCH"]);
+
+function pick(fields: Fields, names: (name: string) => boolean) {
+  return Object.fromEntries(Object.entries(fields).filter(([name]) => names(name)));
+}
+
+/** The controller of a workflow run in a request. */
+export function controllerSource(workflow: Workflow, catalog: Catalog) {
+  if (workflow.trigger.type !== "http") {
+    throw new Error(`${workflow.id} is not triggered by HTTP`);
+  }
+  const { method, path } = workflow.trigger;
+  const name = pascalCase(workflow.id);
+  const camel = camelCase(workflow.id);
+  const imports = new Imports();
+  const nest = (item: string) => imports.add("@nestjs/common", item);
+  const swagger = (item: string) => imports.add("@nestjs/swagger", item);
+  nest("Controller");
+  nest("Inject");
+
+  imports.add("@repo/workflow", "type Engine");
+  imports.add("#src/workflows/workflows.module", "ENGINE");
+  const workflowName = imports.add(`../workflows/${workflow.id}`, workflowVariable(workflow.id));
+
+  const fields = workflow.input ?? {};
+  const inPath = new Set([...path.matchAll(/:(\w+)/g)].map(([, param]) => param!));
+  const pathFields = pick(fields, (field) => inPath.has(field));
+  const restFields = pick(fields, (field) => !inPath.has(field));
+
+  const schemas: string[] = [];
+  const parameters: string[] = [];
+  const merged: string[] = [];
+
+  function parameter(decorator: string, variable: string, suffix: string, schema: string) {
+    const id = `${camel}${suffix}`;
+    const metaId = json(`${name}${suffix}`);
+    schemas.push(`const ${id} = ${schema}.meta({ id: ${metaId} });`);
+    parameters.push(`@${nest(decorator)}({ schema: ${id} }) ${variable}: z.infer<typeof ${id}>`);
+    merged.push(`...${variable}`);
+  }
+
+  if (Object.keys(pathFields).length > 0) {
+    parameter("Param", "params", "Params", objectSchema(pathFields, "url"));
+  }
+  if (Object.keys(restFields).length > 0) {
+    if (HAS_BODY.has(method)) {
+      parameter("Body", "body", "Body", objectSchema(restFields, "body"));
+    } else {
+      parameter("Query", "query", "Query", objectSchema(restFields, "url"));
+    }
+  }
+
+  const decorators: string[] = [];
+  const response = workflow.response;
+  const schema =
+    response === undefined ? "z.any()" : responseSchema(response, outputsOf(workflow, catalog));
+  if (schema.startsWith("z.object(")) {
+    const id = `${camel}Response`;
+    schemas.push(`const ${id} = ${schema}.meta({ id: ${json(`${name}Response`)} });`);
+    decorators.push(
+      `@${nest("SerializeOptions")}({ schema: ${id} })`,
+      `@${swagger(SUCCESS_DECORATOR(method))}({ standardSchema: ${id} })`,
+    );
+  }
+  if (Object.keys(fields).length > 0) {
+    decorators.push(
+      `@${swagger("ApiBadRequestResponse")}({ description: "An input that is not valid" })`,
+    );
+  }
+  for (const [status, description] of [...refusals(workflow)].toSorted(([a], [b]) => a - b)) {
+    decorators.push(
+      `@${swagger("ApiResponse")}({ status: ${status}, description: ${json(description)} })`,
+    );
+  }
+
+  if (schemas.length > 0) {
+    imports.add("zod", "z");
+  }
+  if (response !== undefined) {
+    imports.add("../runtime", "toResponse");
+  }
+  const verb = nest(pascalCase(method.toLowerCase()));
+  const input = merged.length > 1 ? `{ ${merged.join(", ")} }` : (merged[0]?.slice(3) ?? "{}");
+  const call = `await this.engine.runSync(${workflowName}, ${input})`;
+  const result = response === undefined ? `${call};` : `return toResponse(${call});`;
+
+  return [
+    HEADER(`workflows/${workflow.id}.json`),
+    imports.toString(),
+    "",
+    ...schemas,
+    "",
+    "@Controller()",
+    `export class ${name}Controller {`,
+    "constructor(@Inject(ENGINE) private readonly engine: Engine) {}",
+    "",
+    `@${verb}(${json(path)})`,
+    ...decorators,
+    `async ${camel}(${parameters.join(", ")}) {`,
+    result,
+    "}",
+    "}",
+  ].join("\n");
+}
+
+export function eventsSource(events: Event[]) {
+  const imports = new Imports();
+  if (events.length > 0) {
+    imports.add("@repo/workflow", "defineEvent");
+    imports.add("zod", "z");
+  }
+  const declarations = events.map((event) => {
+    const options = event.label ? `, { description: ${json(event.label)} }` : "";
+    return `export const ${eventVariable(event.id)} = defineEvent(${json(event.id)}, ${objectSchema(event.payload, "payload")}${options});`;
+  });
+  return [
+    HEADER("events/*.json"),
+    imports.toString(),
+    "",
+    ...(declarations.length > 0 ? declarations : ["export {};"]),
+  ].join("\n");
+}

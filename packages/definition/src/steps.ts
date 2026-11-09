@@ -88,7 +88,9 @@ export const stepSchema: z.ZodType<Step> = z.lazy(() =>
       op: z.literal("db.update"),
       table: identifier,
       where,
-      set: z.record(identifier, assignment),
+      set: z
+        .record(identifier, assignment)
+        .refine((set) => Object.keys(set).length > 0, "Expected something to set"),
     }),
     z.strictObject({
       ...effect,

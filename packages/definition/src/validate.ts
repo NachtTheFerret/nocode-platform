@@ -112,6 +112,13 @@ export function validateDefinition(documents: Documents): Issue[] {
           `Unknown table: ${column.references}`,
         );
       }
+      if (column.references && column.type !== "uuid") {
+        report(
+          `columns.${name}.references`,
+          "reference_not_uuid",
+          "A reference holds the id of a row: it is a uuid",
+        );
+      }
     }
   }
 

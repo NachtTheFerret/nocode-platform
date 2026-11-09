@@ -515,9 +515,9 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 
 **Phase 1 — le format de définition.** Spec Zod des documents dans `packages/definition` : app, tables, événements, workflows et blocs custom. Déclencheurs HTTP et événement pour commencer. Catalogue d'opérations court : `db.get`, `db.insert`, `db.update`, `if`, `loop`, `transaction`, `try`, `rollback`, `fail`, `emit`, `sleep`, `wait_for`, `http.request`, `code`, `custom`, avec les réglages d'échec de la section 4.7. `create-order` et `fulfill-order` en JSON doivent passer la validation.
 
-**Phase 2 — le générateur, backend uniquement.** Définition en entrée ; fonctions de workflow, schéma Drizzle des tables utilisateur et contrôleurs Nest en sortie. Critère : le code généré pour `create-order` est équivalent à celui écrit à la main en phase 0. Ensuite, la comparaison de versions (compatible ou cassant).
+**Phase 2 — le générateur, backend uniquement.** Définition en entrée ; fonctions de workflow, schéma Drizzle des tables utilisateur et contrôleurs Nest en sortie, dans `packages/generator`. Critère : le code généré pour `create-order` est équivalent à celui écrit à la main en phase 0. Ensuite, la comparaison de versions (compatible ou cassant).
 
-**Phase 3 — l'éditeur.** Éditeur de pile d'étapes et visualiseur de runs enrichi. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après.
+**Phase 3 — l'éditeur.** Le visualiseur de runs de la phase 0 (étape 5) devient son premier écran, puis l'éditeur de pile d'étapes. Il n'a besoin que du format : il peut avancer en parallèle du générateur. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après.
 
 ---
 

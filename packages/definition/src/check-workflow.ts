@@ -35,6 +35,14 @@ export function isReserved(name: string) {
   return RESERVED.has(name);
 }
 
+/** What the generated code calls by these names: a variable would hide it. */
+const USED_BY_GENERATED_CODE = new Set("and eq gt gte lt lte ne sql z undefined".split(" "));
+
+/** Steps and loop variables become variables of the generated code. */
+function isReservedVariable(name: string) {
+  return isReserved(name) || USED_BY_GENERATED_CODE.has(name);
+}
+
 /** The column rows have without declaring them. */
 export const AUTOMATIC_COLUMNS = ["id", "created_at"];
 
@@ -153,7 +161,7 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
       report(`${path}.id`, "duplicate_id", `The id ${item.id} is used twice in this workflow`);
     }
     seen.add(item.id);
-    if (isReserved(item.id)) {
+    if (isReservedVariable(item.id)) {
       report(`${path}.id`, "reserved_name", `${item.id} cannot name a step`);
     }
   }
@@ -278,7 +286,7 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
         break;
       case "loop": {
         references(item.items, scope, `${path}.items`);
-        if (isReserved(item.as)) {
+        if (isReservedVariable(item.as)) {
           report(`${path}.as`, "reserved_name", `${item.as} cannot name a loop variable`);
         }
         const inner = new Map(scope).set(item.as, "open");
@@ -314,6 +322,11 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
 
   const inputFields = () => {
     if (workflow.trigger.type === "http") {
+      for (const [, name] of workflow.trigger.path.matchAll(/:(\w+)/g)) {
+        if (!workflow.input || !(name! in workflow.input)) {
+          report("trigger.path", "unknown_path_param", `The input has no field ${name}`);
+        }
+      }
       return workflow.input ?? {};
     }
     if (workflow.input) {

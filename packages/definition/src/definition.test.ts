@@ -84,6 +84,22 @@ describe("a valid definition", () => {
 
     expect(issues).toEqual([]);
   });
+
+  it("lets a column have a name the generated code uses for variables", () => {
+    const issues = issuesAfter((d) => {
+      byId(d.tables, "orders").columns.z = { type: "int", optional: true };
+    });
+
+    expect(issues).toEqual([]);
+  });
+
+  it("accepts a path parameter that is an input", () => {
+    const issues = issuesAfter((d) => {
+      createOrder(d).trigger.path = "/products/:product_id/orders";
+    });
+
+    expect(issues).toEqual([]);
+  });
 });
 
 describe("the shape of a document", () => {
@@ -106,6 +122,7 @@ describe("the shape of a document", () => {
     ["a ref to a malformed path", (d) => (createOrder(d).response = { ref: "order..id" })],
     ["a ref next to another key", (d) => (createOrder(d).response = { ref: "order", x: 1 })],
     ["a ref that is not text", (d) => (createOrder(d).response = { ref: 1 })],
+    ["an update that sets nothing", (d) => (stepOf(fulfillOrder(d), "reserve").set = {})],
     [
       "a retry on what has no effect",
       (d) => (stepOf(createOrder(d), "refuse").retry = { attempts: 2 }),
@@ -155,6 +172,28 @@ describe("what a definition refers to", () => {
       "a loop variable named ctx",
       (d) => (stepOf(shipOrder(d), "survey").as = "ctx"),
       "reserved_name",
+    ],
+    ...["and", "eq", "gt", "gte", "lt", "lte", "ne", "sql", "z"].map(
+      (name): [string, (docs: Docs) => void, string] => [
+        `a step named ${name}, which the generated code calls`,
+        (d) => (stepOf(createOrder(d), "refuse").id = name),
+        "reserved_name",
+      ],
+    ),
+    [
+      "a loop variable named eq",
+      (d) => (stepOf(shipOrder(d), "survey").as = "eq"),
+      "reserved_name",
+    ],
+    [
+      "a reference from a column that is not a uuid",
+      (d) => (byId(d.tables, "orders").columns.quantity.references = "products"),
+      "reference_not_uuid",
+    ],
+    [
+      "a path parameter the input does not declare",
+      (d) => (createOrder(d).trigger.path = "/orders/:shop"),
+      "unknown_path_param",
     ],
     [
       "a column named id",

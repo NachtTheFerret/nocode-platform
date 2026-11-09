@@ -14,8 +14,6 @@ own, and the template version they come from, in `template.json`. Stack decision
 - `apps/e2e` Playwright smoke test against the built API and SPA.
 - `packages/*` Just-in-Time packages (`exports` → `src/*.ts`, no build): `schemas` (zod,
   browser-safe), `env` (t3-env), `logger` (pino), `db` (Drizzle, one file per table).
-- `packages/workflow` the durable workflow engine (`docs/nocode/conception.md`, French): its
-  tables, in the Postgres schema `wf`, are exported by `@repo/db` and share its migrations.
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
 - `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,
   merges).
@@ -26,6 +24,14 @@ own, and the template version they come from, in `template.json`. Stack decision
 `apps/api/src/valkey.ts`.
 
 <!-- end feature:queue -->
+
+<!-- feature:workflow -->
+
+`workflow`: the durable workflow engine in `packages/workflow` (usage in its README, decisions
+in ADR 0016). Its tables, in the Postgres schema `wf`, are exported by `@repo/db` and share its
+migrations.
+
+<!-- end feature:workflow -->
 
 ## Commands
 

@@ -67,6 +67,7 @@ suit ; `scripts/` est à la racine.
 | I     | Un marqueur jamais fermé, fermé par un autre ou qui nomme une fonctionnalité inconnue est refusé, avec sa place                           | couvert : `scripts/features/render.test.ts`                                                                                                                   |
 | I     | `pnpm features add` n'accepte que les fonctionnalités, pas ce qui n'appartient qu'au template                                             | couvert : `scripts/features/project.test.ts` › withRequirements (corrigé : `template` accepté)                                                                |
 | I     | Les marqueurs du dépôt sont bien formés ; le manifeste ne possède que des chemins qui existent                                            | couvert : `scripts/features/render.test.ts` › this repository                                                                                                 |
+| S     | Retirer une fonctionnalité dont les tables vivent dans son propre package demande aussi confirmation                                      | couvert : `scripts/features/project.test.ts` › hasTables                                                                                                      |
 | I     | Retirer une fonctionnalité dont une autre dépend est refusé                                                                               | couvert : `scripts/features/project.test.ts` › dependents                                                                                                     |
 | X     | Là où le projet et le template ont changé les mêmes lignes, des marqueurs de conflit restent, et la commande les liste                    | couvert : `scripts/features/project.test.ts` › mergeFile ; manuel : projet jetable                                                                            |
 | S     | Retirer une fonctionnalité garde les migrations du projet, et génère celle qui supprime ses tables, après confirmation                    | couvert : `scripts/features/project.test.ts` (corrigé : le dossier des migrations partait) ; confirmation : manuel                                            |
@@ -122,10 +123,12 @@ suit ; `scripts/` est à la racine.
 
 <!-- end feature:queue -->
 
+<!-- feature:workflow -->
+
 ## Exécuter un workflow durable
 
-Les tests de torture de `docs/nocode/conception.md` (section 4.6), écrits avant le moteur, contre
-un vrai Postgres et un vrai Valkey. Les garanties ont été vérifiées en cassant le moteur à chaque
+Les tests de torture du moteur (ADR 0016), écrits avant lui, contre un vrai Postgres et un vrai
+Valkey. Les garanties ont été vérifiées en cassant le moteur à chaque
 endroit, après son remaniement (manuel : 65 mutations du code, toutes détectées). Une mutation
 qu'aucun test ne détectait a donné un test, qui figure ici.
 
@@ -203,6 +206,8 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 | C     | Une attente peut consommer une émission que le dispatcher tient encore, sans interblocage                                                                         | couvert : `workflow/torture/11-wait-races.test.ts` (corrigé : le worker et le dispatcher s'attendaient)          |
 | E     | Les tests n'écrivent ni dans une base hors `_test`, ni dans la base logique 0 de Valkey, qu'ils vident                                                            | par construction : `workflow/testing/harness.ts` refuse de démarrer                                              |
 | C     | Deux lancements des tests à la fois ne se vident pas leurs tables                                                                                                 | par construction : verrou consultatif de `workflow/testing/global-setup.ts`                                      |
+
+<!-- end feature:workflow -->
 
 ## Droits et données
 

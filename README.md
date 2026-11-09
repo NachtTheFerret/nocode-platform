@@ -65,6 +65,13 @@ ou non : la vérification le régénère.
 
 <!-- end feature:queue -->
 
+<!-- feature:workflow -->
+
+**Workflows durables** (`workflow`, avec `queue`) : des suites d'étapes qui survivent aux crashs
+et aux redémarrages (`@repo/workflow`, voir son README).
+
+<!-- end feature:workflow -->
+
 ## Structure
 
 ```

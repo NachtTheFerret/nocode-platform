@@ -20,6 +20,7 @@ import { FEATURES } from "#scripts/features/manifest";
 import {
   dependents,
   describeFeature,
+  hasTables,
   loadManifest,
   type MergeResult,
   mergeIntoProject,
@@ -168,9 +169,8 @@ async function remove(name: string, yes: boolean) {
     );
   }
   const feature = FEATURES[name]!;
-  const tables = feature.paths.some((path) => path.startsWith("packages/db/src/tables/"));
   if (
-    tables &&
+    hasTables(feature) &&
     !yes &&
     !(await confirm(
       `The migration generated next drops the tables of ${name}, data included. Go on?`,

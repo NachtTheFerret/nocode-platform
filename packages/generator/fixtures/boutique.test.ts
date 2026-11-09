@@ -1,126 +1,34 @@
-import { execSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
-import {
-  type INestApplication,
-  Module,
-  StandardSchemaSerializerInterceptor,
-  StandardSchemaValidationPipe,
-} from "@nestjs/common";
-import { APP_INTERCEPTOR, APP_PIPE } from "@nestjs/core";
-import { Test } from "@nestjs/testing";
-import { type Db, orders, products, wfRuns, wfSteps } from "@repo/db";
-import { createEngine, type Engine, type WorkflowDefinition } from "@repo/workflow";
+import type { INestApplication } from "@nestjs/common";
+import { type Db, gadgetsTable, ordersTable, productsTable, wfRuns, wfSteps } from "@repo/db";
+import { createEngine, type Engine } from "@repo/workflow";
 import { and, eq, sql } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import type { Redis } from "ioredis";
-import { LoggerModule } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { configureApp } from "#src/app.setup";
-import { DB, DatabaseModule } from "#src/database";
-import { apiEnv, ENV, EnvModule } from "#src/env";
-import { PROJECT } from "#src/generated-project";
-import { apiClient } from "#src/testing";
-import { VALKEY, ValkeyModule } from "#src/valkey";
-import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
+import { DB } from "#src/database";
+import { generatedEvents, generatedWorkflows } from "#src/generated/index";
+import { createOrderWorkflow } from "#src/generated/workflows/create-order";
+import { fulfillOrderWorkflow } from "#src/generated/workflows/fulfill-order";
+import { apiClient, startApp } from "#src/testing";
+import { VALKEY } from "#src/valkey";
+import { ENGINE } from "#src/workflows/workflows.module";
 
-// The code the generator writes, run against Postgres and the engine. The first describe repeats
-// orders.test.ts, which tests `create-order` written by hand: that is what "equivalent" means.
+// Copied into the project that `pnpm --filter @repo/generator check-project` creates from the
+// template: the generated code, run against the Postgres and the engine of that project, as a
+// user runs it. The first describe repeats the tests of `create-order` written by hand, which the
+// platform kept until the generator matched it (PR #2): that is what "equivalent" means.
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 30_000 });
 
-vi.mock("@repo/db", async (importOriginal) => {
-  const { writeGeneratedProject, PROJECT: root } = await import("#src/generated-project");
-  writeGeneratedProject();
-  const { join: joinPath } = await import("node:path");
-  const { pathToFileURL: toUrl } = await import("node:url");
-  const tables = joinPath(root, "packages/db/src/generated/index.ts");
-  return { ...(await importOriginal<object>()), ...(await import(toUrl(tables).href)) };
-});
-
 const quiet = { warn() {} };
 
-interface Generated {
-  module: new () => unknown;
-  workflows: readonly WorkflowDefinition[];
-  events: Parameters<typeof createEngine>[0]["events"];
-  createOrder: WorkflowDefinition;
-  fulfillOrder: WorkflowDefinition;
-}
-
-function importProject<T>(path: string): Promise<T> {
-  return import(pathToFileURL(join(PROJECT, path)).href) as Promise<T>;
-}
-
-async function loadGenerated(): Promise<Generated> {
-  const api = "apps/api/src/generated";
-  const [{ GeneratedModule }, index, create, fulfill] = await Promise.all([
-    importProject<{ GeneratedModule: new () => unknown }>(`${api}/module.ts`),
-    importProject<{
-      generatedWorkflows: readonly WorkflowDefinition[];
-      generatedEvents: Generated["events"];
-    }>(`${api}/index.ts`),
-    importProject<{ createOrderWorkflow: WorkflowDefinition }>(`${api}/workflows/create-order.ts`),
-    importProject<{ fulfillOrderWorkflow: WorkflowDefinition }>(
-      `${api}/workflows/fulfill-order.ts`,
-    ),
-  ]);
-  return {
-    module: GeneratedModule,
-    workflows: index.generatedWorkflows,
-    events: index.generatedEvents,
-    createOrder: create.createOrderWorkflow,
-    fulfillOrder: fulfill.fulfillOrderWorkflow,
-  };
-}
-
-async function startGenerated(generated: Generated) {
-  @Module({
-    imports: [
-      EnvModule,
-      LoggerModule.forRoot({ pinoHttp: { level: "silent" } }),
-      DatabaseModule,
-      ValkeyModule,
-      WorkflowsModule,
-      generated.module,
-    ],
-    providers: [
-      { provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() },
-      { provide: APP_INTERCEPTOR, useClass: StandardSchemaSerializerInterceptor },
-    ],
-  })
-  class ProjectModule {}
-
-  const moduleRef = await Test.createTestingModule({ imports: [ProjectModule] })
-    .overrideProvider(ENV)
-    .useValue(apiEnv({ ...process.env }))
-    .overrideProvider(ENGINE)
-    .useFactory({
-      factory: (db: Db, connection: Redis) =>
-        createEngine({
-          db,
-          connection,
-          workflows: generated.workflows,
-          events: generated.events,
-          logger: quiet,
-          sweepIntervalMs: 200,
-        }),
-      inject: [DB, VALKEY],
-    })
-    .compile();
-  const app = configureApp(moduleRef.createNestApplication({ bufferLogs: true }));
-  await app.init();
-  return app;
-}
-
 async function createProduct(db: Db, stock: number) {
-  const [row] = await db.insert(products).values({ name: "A book", stock }).returning();
+  const [row] = await db.insert(productsTable).values({ name: "A book", stock }).returning();
   if (!row) {
     throw new Error("The product was not created");
   }
@@ -128,87 +36,29 @@ async function createProduct(db: Db, stock: number) {
 }
 
 async function stockOf(db: Db, productId: string) {
-  const [row] = await db.select().from(products).where(eq(products.id, productId));
+  const [row] = await db.select().from(productsTable).where(eq(productsTable.id, productId));
   return row?.stock;
 }
 
 function ordersOf(db: Db, productId: string) {
-  return db.select().from(orders).where(eq(orders.productId, productId));
+  return db.select().from(ordersTable).where(eq(ordersTable.product_id, productId));
 }
 
-let generated: Generated;
+it("gives every type of column its column", () => {
+  const config = getTableConfig(gadgetsTable);
+  const column = (name: string) => config.columns.find((item) => item.name === name)!;
 
-beforeAll(async () => {
-  generated = await loadGenerated();
-});
-
-it("compiles, with the strict options of the project", () => {
-  // Throws, with the errors of tsc, if it does not.
-  execSync(`pnpm exec tsc -p ${join(PROJECT, "tsconfig.json")}`, { stdio: "pipe" });
-}, 120_000);
-
-it("passes the lint of the project", () => {
-  // Linted as a copy: oxlint skips what git ignores, and a project commits its generated code.
-  const copy = join(PROJECT, "..", "generated-lint");
-  cpSync(PROJECT, copy, { recursive: true });
-  try {
-    execSync("pnpm exec oxlint generated-lint/apps generated-lint/packages", {
-      stdio: "pipe",
-      cwd: join(PROJECT, ".."),
-    });
-  } finally {
-    rmSync(copy, { recursive: true, force: true });
-  }
-}, 60_000);
-
-describe("the tables", () => {
-  function shape(table: Parameters<typeof getTableConfig>[0]) {
-    const config = getTableConfig(table);
-    return {
-      name: config.name,
-      columns: config.columns
-        .map((column) => ({
-          name: column.name,
-          type: column.getSQLType(),
-          notNull: column.notNull,
-          hasDefault: column.hasDefault,
-          primary: column.primary,
-        }))
-        .toSorted((a, b) => a.name.localeCompare(b.name)),
-      references: config.foreignKeys.map((key) => key.getName()),
-    };
-  }
-
-  it("are those written by hand: no migration is needed", async () => {
-    const db = (await import("@repo/db")) as unknown as Record<
-      string,
-      Parameters<typeof getTableConfig>[0]
-    >;
-
-    expect(shape(db.ordersTable!)).toEqual(shape(orders));
-    expect(shape(db.productsTable!)).toEqual(shape(products));
-  });
-
-  it("give every type of column its column", async () => {
-    const db = (await import("@repo/db")) as unknown as Record<
-      string,
-      Parameters<typeof getTableConfig>[0]
-    >;
-    const config = getTableConfig(db.gadgetsTable!);
-    const column = (name: string) => config.columns.find((item) => item.name === name)!;
-
-    expect(column("title").getSQLType()).toBe("text");
-    expect(column("title").notNull).toBe(true);
-    expect(column("title").isUnique).toBe(true);
-    expect(column("weight").getSQLType()).toBe("double precision");
-    expect(column("weight").notNull).toBe(false);
-    expect(column("active").getSQLType()).toBe("boolean");
-    expect(column("active").default).toBe(true);
-    expect(column("released").getSQLType()).toBe("timestamp with time zone");
-    expect(column("released").default).toEqual(new Date("2030-01-01T00:00:00.000Z"));
-    expect(column("spec").getSQLType()).toBe("jsonb");
-    expect(config.foreignKeys).toHaveLength(1);
-  });
+  expect(column("title").getSQLType()).toBe("text");
+  expect(column("title").notNull).toBe(true);
+  expect(column("title").isUnique).toBe(true);
+  expect(column("weight").getSQLType()).toBe("double precision");
+  expect(column("weight").notNull).toBe(false);
+  expect(column("active").getSQLType()).toBe("boolean");
+  expect(column("active").default).toBe(true);
+  expect(column("released").getSQLType()).toBe("timestamp with time zone");
+  expect(column("released").default).toEqual(new Date("2030-01-01T00:00:00.000Z"));
+  expect(column("spec").getSQLType()).toBe("jsonb");
+  expect(config.foreignKeys).toHaveLength(1);
 });
 
 describe("the project generated from the definition", () => {
@@ -227,7 +77,7 @@ describe("the project generated from the definition", () => {
   const failures = new Map<string, number>();
 
   beforeAll(async () => {
-    app = await startGenerated(generated);
+    app = await startApp();
     db = app.get<Db>(DB);
     engine = app.get<Engine>(ENGINE);
     await engine.sync();
@@ -371,7 +221,7 @@ describe("the project generated from the definition", () => {
       });
 
       await expect(
-        knowsNothing.runSync(generated.createOrder, { product_id: book.id, quantity: 1 }),
+        knowsNothing.runSync(createOrderWorkflow, { product_id: book.id, quantity: 1 }),
       ).rejects.toThrow("Unknown event");
 
       expect(await ordersOf(db, book.id)).toEqual([]);
@@ -383,8 +233,8 @@ describe("the project generated from the definition", () => {
     it("reads a path parameter, and gives dates as ISO strings", async () => {
       const book = await createProduct(db, 5);
       const [order] = await db
-        .insert(orders)
-        .values({ productId: book.id, quantity: 1 })
+        .insert(ordersTable)
+        .values({ product_id: book.id, quantity: 1 })
         .returning();
 
       const { status, body } = await (await client()).get(`/generated-orders/${order?.id}`);
@@ -395,7 +245,7 @@ describe("the project generated from the definition", () => {
         product_id: book.id,
         quantity: 1,
         status: "pending",
-        created_at: order?.createdAt.toISOString(),
+        created_at: order?.created_at.toISOString(),
       });
     });
 
@@ -717,7 +567,7 @@ describe("the project generated from the definition", () => {
     });
 
     it("keeps a version that breaks for the runs under way, and starts new runs on the last", async () => {
-      const versions = generated.workflows
+      const versions = generatedWorkflows
         .filter((workflow) => workflow.slug === "job-versioned")
         .map((workflow) => workflow.version)
         .toSorted((a, b) => a - b);
@@ -747,16 +597,19 @@ describe("the project generated from the definition", () => {
 // After the describe above, whose engine would take the run: nothing else runs workflows here.
 describe("the generated workflow that fulfils an order", () => {
   it("takes the stock once when its worker dies before the commit", async () => {
-    const app = await startGenerated(generated);
+    const app = await startApp();
     const db = app.get<Db>(DB);
     const book = await createProduct(db, 5);
-    const [order] = await db.insert(orders).values({ productId: book.id, quantity: 2 }).returning();
+    const [order] = await db
+      .insert(ordersTable)
+      .values({ product_id: book.id, quantity: 2 })
+      .returning();
     let crashed = false;
     const engine = createEngine({
       db,
       connection: app.get<Redis>(VALKEY),
-      workflows: generated.workflows,
-      events: generated.events,
+      workflows: generatedWorkflows,
+      events: generatedEvents,
       leaseMs: 300,
       logger: quiet,
       faults: {
@@ -769,7 +622,7 @@ describe("the generated workflow that fulfils an order", () => {
       },
     });
     await engine.sync();
-    const runId = await engine.trigger(generated.fulfillOrder.slug, {
+    const runId = await engine.trigger(fulfillOrderWorkflow.slug, {
       order_id: order?.id,
       product_id: book.id,
       quantity: 2,

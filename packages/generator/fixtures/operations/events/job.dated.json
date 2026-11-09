@@ -1,0 +1,12 @@
+{
+  "id": "job.dated",
+  "version": 1,
+  "payload": {
+    "product_id": {
+      "type": "uuid"
+    },
+    "at": {
+      "type": "datetime"
+    }
+  }
+}

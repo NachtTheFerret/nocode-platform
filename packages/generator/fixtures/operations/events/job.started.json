@@ -1,0 +1,12 @@
+{
+  "id": "job.started",
+  "version": 1,
+  "payload": {
+    "product_id": {
+      "type": "uuid"
+    },
+    "url": {
+      "type": "string"
+    }
+  }
+}

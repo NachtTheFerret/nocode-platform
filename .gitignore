@@ -6,7 +6,6 @@ dist/
 .vitest/
 .tanstack/
 apps/api/openapi.json
-apps/api/generated-check/
 apps/web/src/api/generated/
 apps/*/src/routeTree.gen.ts
 apps/e2e/test-results/

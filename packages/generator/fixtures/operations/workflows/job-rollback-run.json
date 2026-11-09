@@ -1,0 +1,49 @@
+{
+  "id": "job-rollback-run",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "first",
+      "op": "http.request",
+      "method": "POST",
+      "url": {
+        "ref": "input.url"
+      },
+      "undo": {
+        "steps": [
+          {
+            "id": "revert_first",
+            "op": "http.request",
+            "method": "DELETE",
+            "url": {
+              "expr": "`${input.url}/${first.body.id}`"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "guarded",
+      "op": "try",
+      "steps": [
+        {
+          "id": "boom",
+          "op": "fail",
+          "status": 500,
+          "message": "Boom"
+        }
+      ],
+      "catch": [
+        {
+          "id": "cancel_all",
+          "op": "rollback",
+          "scope": "run"
+        }
+      ]
+    }
+  ]
+}

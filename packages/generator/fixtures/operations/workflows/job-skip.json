@@ -1,0 +1,37 @@
+{
+  "id": "job-skip",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "call",
+      "op": "http.request",
+      "method": "POST",
+      "url": {
+        "ref": "input.url"
+      },
+      "on_failure": {
+        "action": "skip",
+        "value": null
+      }
+    },
+    {
+      "id": "done",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "expr": "call === null ? 1 : 2"
+        }
+      }
+    }
+  ]
+}

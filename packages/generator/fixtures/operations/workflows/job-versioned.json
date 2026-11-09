@@ -1,0 +1,36 @@
+{
+  "id": "job-versioned",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "second",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": 20
+      }
+    },
+    {
+      "id": "first",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": 10
+      }
+    }
+  ]
+}

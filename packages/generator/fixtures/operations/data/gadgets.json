@@ -1,0 +1,31 @@
+{
+  "id": "gadgets",
+  "version": 1,
+  "columns": {
+    "title": {
+      "type": "string",
+      "unique": true
+    },
+    "weight": {
+      "type": "number",
+      "optional": true
+    },
+    "active": {
+      "type": "boolean",
+      "default": true
+    },
+    "released": {
+      "type": "datetime",
+      "default": "2030-01-01T00:00:00.000Z"
+    },
+    "spec": {
+      "type": "json",
+      "optional": true
+    },
+    "parent_id": {
+      "type": "uuid",
+      "optional": true,
+      "references": "gadgets"
+    }
+  }
+}

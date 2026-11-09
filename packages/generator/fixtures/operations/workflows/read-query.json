@@ -1,0 +1,42 @@
+{
+  "id": "read-query",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "GET",
+    "path": "/generated-query"
+  },
+  "input": {
+    "count": {
+      "type": "int",
+      "min": 1,
+      "max": 1000
+    },
+    "ratio": {
+      "type": "number",
+      "optional": true
+    },
+    "active": {
+      "type": "boolean"
+    },
+    "limit": {
+      "type": "int",
+      "default": 10
+    }
+  },
+  "steps": [],
+  "response": {
+    "count": {
+      "ref": "input.count"
+    },
+    "ratio": {
+      "expr": "input.ratio ?? null"
+    },
+    "active": {
+      "ref": "input.active"
+    },
+    "limit": {
+      "ref": "input.limit"
+    }
+  }
+}

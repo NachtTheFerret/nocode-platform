@@ -1,0 +1,51 @@
+{
+  "id": "insert-or-skip",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "POST",
+    "path": "/generated-skip"
+  },
+  "steps": [
+    {
+      "id": "written",
+      "op": "db.insert",
+      "table": "orders",
+      "values": {
+        "product_id": "00000000-0000-7000-8000-000000000000",
+        "quantity": 1
+      },
+      "on_failure": {
+        "action": "skip",
+        "value": null
+      }
+    },
+    {
+      "id": "saved",
+      "op": "transaction",
+      "on_failure": {
+        "action": "skip",
+        "value": null
+      },
+      "steps": [
+        {
+          "id": "again",
+          "op": "db.insert",
+          "table": "orders",
+          "values": {
+            "product_id": "00000000-0000-7000-8000-000000000000",
+            "quantity": 1
+          }
+        }
+      ]
+    }
+  ],
+  "response": {
+    "first": {
+      "ref": "written.id"
+    },
+    "second": {
+      "ref": "again.id"
+    }
+  }
+}

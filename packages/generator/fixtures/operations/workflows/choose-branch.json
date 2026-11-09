@@ -1,0 +1,56 @@
+{
+  "id": "choose-branch",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "POST",
+    "path": "/generated-branch"
+  },
+  "input": {
+    "product_id": {
+      "type": "uuid"
+    },
+    "big": {
+      "type": "boolean"
+    }
+  },
+  "steps": [
+    {
+      "id": "size",
+      "op": "if",
+      "cond": {
+        "ref": "input.big"
+      },
+      "then": [
+        {
+          "id": "set_big",
+          "op": "db.update",
+          "table": "products",
+          "where": {
+            "id": {
+              "ref": "input.product_id"
+            }
+          },
+          "set": {
+            "stock": 100
+          }
+        }
+      ],
+      "else": [
+        {
+          "id": "set_small",
+          "op": "db.update",
+          "table": "products",
+          "where": {
+            "id": {
+              "ref": "input.product_id"
+            }
+          },
+          "set": {
+            "stock": 1
+          }
+        }
+      ]
+    }
+  ]
+}

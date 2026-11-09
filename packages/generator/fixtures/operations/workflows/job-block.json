@@ -1,0 +1,61 @@
+{
+  "id": "job-block",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "invoice",
+      "op": "custom",
+      "block": "send-invoice",
+      "input": {
+        "order_id": {
+          "ref": "input.product_id"
+        },
+        "email": "a@example.com"
+      }
+    },
+    {
+      "id": "apply",
+      "op": "transaction",
+      "steps": [
+        {
+          "id": "compute",
+          "op": "code",
+          "code": "return { n: invoice.invoice_url.endsWith(\"/1\") ? 7 : 0 };",
+          "output": {
+            "n": {
+              "type": "int"
+            }
+          }
+        },
+        {
+          "id": "maybe",
+          "op": "if",
+          "cond": {
+            "expr": "compute.n > 0"
+          },
+          "then": [
+            {
+              "id": "write",
+              "op": "db.update",
+              "table": "products",
+              "where": {
+                "id": {
+                  "ref": "input.product_id"
+                }
+              },
+              "set": {
+                "stock": {
+                  "ref": "compute.n"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

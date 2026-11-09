@@ -1,0 +1,94 @@
+{
+  "id": "job-try",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "guarded",
+      "op": "try",
+      "steps": [
+        {
+          "id": "call",
+          "op": "http.request",
+          "method": "POST",
+          "url": {
+            "ref": "input.url"
+          },
+          "undo": {
+            "steps": [
+              {
+                "id": "revert",
+                "op": "http.request",
+                "method": "DELETE",
+                "url": {
+                  "expr": "`${input.url}/${call.body.id}`"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "boom",
+          "op": "fail",
+          "status": 500,
+          "message": "Boom"
+        }
+      ],
+      "catch": [
+        {
+          "id": "cancel_all",
+          "op": "rollback",
+          "scope": "block"
+        },
+        {
+          "id": "recovered",
+          "op": "db.update",
+          "table": "products",
+          "where": {
+            "id": {
+              "ref": "input.product_id"
+            }
+          },
+          "set": {
+            "stock": 11
+          }
+        }
+      ],
+      "finally": [
+        {
+          "id": "always",
+          "op": "db.update",
+          "table": "products",
+          "where": {
+            "id": {
+              "ref": "input.product_id"
+            }
+          },
+          "set": {
+            "stock": {
+              "increment": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "after",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "increment": 100
+        }
+      }
+    }
+  ]
+}

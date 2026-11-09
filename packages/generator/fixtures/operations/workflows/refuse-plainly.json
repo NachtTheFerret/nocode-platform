@@ -1,0 +1,16 @@
+{
+  "id": "refuse-plainly",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "DELETE",
+    "path": "/generated-refuse"
+  },
+  "steps": [
+    {
+      "id": "no",
+      "op": "fail",
+      "status": 418
+    }
+  ]
+}

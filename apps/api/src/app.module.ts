@@ -10,7 +10,6 @@ import { LoggerModule } from "nestjs-pino";
 import { DatabaseModule } from "#src/database";
 import { type ApiEnv, ENV, EnvModule } from "#src/env";
 import { HealthModule } from "#src/health/health.module";
-import { OrdersModule } from "#src/orders/orders.module";
 // feature:queue
 import { ValkeyModule } from "#src/valkey";
 // end feature:queue
@@ -33,7 +32,6 @@ import { WorkflowsModule } from "#src/workflows/workflows.module";
     WorkflowsModule,
     // end feature:workflow
     HealthModule,
-    OrdersModule,
   ],
   providers: [
     { provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() },

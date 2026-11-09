@@ -1,0 +1,51 @@
+{
+  "id": "job-timeout",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "signal",
+      "op": "wait_for",
+      "event": "job.signal",
+      "match": {
+        "product_id": {
+          "ref": "input.product_id"
+        }
+      },
+      "timeout": "20ms"
+    },
+    {
+      "id": "known",
+      "op": "if",
+      "cond": {
+        "ref": "signal.amount"
+      },
+      "then": [
+        {
+          "id": "boom",
+          "op": "fail",
+          "status": 500,
+          "message": "Boom"
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "expr": "signal === null ? 77 : 1"
+        }
+      }
+    }
+  ]
+}

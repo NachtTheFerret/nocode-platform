@@ -1,0 +1,36 @@
+{
+  "id": "job-wait",
+  "version": 1,
+  "trigger": {
+    "type": "event",
+    "event": "job.started"
+  },
+  "steps": [
+    {
+      "id": "signal",
+      "op": "wait_for",
+      "event": "job.signal",
+      "match": {
+        "product_id": {
+          "ref": "input.product_id"
+        }
+      },
+      "timeout": "30s"
+    },
+    {
+      "id": "done",
+      "op": "db.update",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "set": {
+        "stock": {
+          "expr": "signal === null ? 0 : signal.amount"
+        }
+      }
+    }
+  ]
+}

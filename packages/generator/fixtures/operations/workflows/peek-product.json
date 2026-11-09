@@ -1,0 +1,34 @@
+{
+  "id": "peek-product",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "GET",
+    "path": "/generated-products/:id"
+  },
+  "input": {
+    "id": {
+      "type": "uuid"
+    }
+  },
+  "steps": [
+    {
+      "id": "item",
+      "op": "db.get",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.id"
+        }
+      }
+    }
+  ],
+  "response": {
+    "found": {
+      "expr": "item !== null"
+    },
+    "stock": {
+      "ref": "item.stock"
+    }
+  }
+}

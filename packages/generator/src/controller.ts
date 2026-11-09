@@ -1,4 +1,4 @@
-import type { Block, Event, Fields, Step, Table, Value, Workflow } from "@repo/definition";
+import type { Block, Event, Field, Fields, Step, Table, Value, Workflow } from "@repo/definition";
 
 import { fieldSchema, objectSchema } from "./fields";
 import { camelCase, eventVariable, pascalCase, workflowVariable } from "./names";
@@ -137,6 +137,28 @@ function pick(fields: Fields, names: (name: string) => boolean) {
   return Object.fromEntries(Object.entries(fields).filter(([name]) => names(name)));
 }
 
+/** What OpenAPI says of a field of the path or of the query. */
+function urlSchema(field: Field): Record<string, unknown> {
+  switch (field.type) {
+    case "uuid":
+      return { type: "string", format: "uuid" };
+    case "string":
+      return { type: "string" };
+    case "int":
+      return { type: "integer" };
+    case "number":
+      return { type: "number" };
+    case "boolean":
+      return { type: "boolean" };
+    case "datetime":
+      return { type: "string", format: "date-time" };
+    case "enum":
+      return { type: "string", enum: field.values };
+    case "json":
+      return {};
+  }
+}
+
 /** The controller of a workflow run in a request. */
 export function controllerSource(workflow: Workflow, catalog: Catalog) {
   if (workflow.trigger.type !== "http") {
@@ -163,6 +185,7 @@ export function controllerSource(workflow: Workflow, catalog: Catalog) {
   const schemas: string[] = [];
   const parameters: string[] = [];
   const merged: string[] = [];
+  const decorators: string[] = [];
 
   function parameter(decorator: string, variable: string, suffix: string, schema: string) {
     const id = `${camel}${suffix}`;
@@ -172,18 +195,31 @@ export function controllerSource(workflow: Workflow, catalog: Catalog) {
     merged.push(`...${variable}`);
   }
 
+  // Swagger reads a body from its schema, but neither the path nor the query: OpenAPI wants each.
+  function documented(decorator: "ApiParam" | "ApiQuery", documentedFields: Fields) {
+    for (const [field, definition] of Object.entries(documentedFields)) {
+      const required =
+        decorator === "ApiParam" || (!definition.optional && definition.default === undefined);
+      const schema = json(urlSchema(definition));
+      decorators.push(
+        `@${swagger(decorator)}({ name: ${json(field)}, required: ${required}, schema: ${schema} })`,
+      );
+    }
+  }
+
   if (Object.keys(pathFields).length > 0) {
     parameter("Param", "params", "Params", objectSchema(pathFields, "url"));
+    documented("ApiParam", pathFields);
   }
   if (Object.keys(restFields).length > 0) {
     if (HAS_BODY.has(method)) {
       parameter("Body", "body", "Body", objectSchema(restFields, "body"));
     } else {
       parameter("Query", "query", "Query", objectSchema(restFields, "url"));
+      documented("ApiQuery", restFields);
     }
   }
 
-  const decorators: string[] = [];
   const response = workflow.response;
   const schema =
     response === undefined ? "z.any()" : responseSchema(response, outputsOf(workflow, catalog));

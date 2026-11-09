@@ -1,0 +1,12 @@
+{
+  "id": "job.signal",
+  "version": 1,
+  "payload": {
+    "product_id": {
+      "type": "uuid"
+    },
+    "amount": {
+      "type": "int"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "refuse-with-value",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "POST",
+    "path": "/generated-refuse"
+  },
+  "input": {
+    "reason": {
+      "type": "string"
+    }
+  },
+  "steps": [
+    {
+      "id": "no",
+      "op": "fail",
+      "status": 422,
+      "message": {
+        "ref": "input.reason"
+      }
+    }
+  ]
+}

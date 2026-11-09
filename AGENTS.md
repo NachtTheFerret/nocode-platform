@@ -14,6 +14,8 @@ own, and the template version they come from, in `template.json`. Stack decision
 - `apps/e2e` Playwright smoke test against the built API and SPA.
 - `packages/*` Just-in-Time packages (`exports` → `src/*.ts`, no build): `schemas` (zod,
   browser-safe), `env` (t3-env), `logger` (pino), `db` (Drizzle, one file per table).
+- `packages/definition` the format of a no-code definition, in Zod, and its validation
+  (`docs/nocode/conception.md`, section 3). Browser-safe.
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
 - `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,
   merges).

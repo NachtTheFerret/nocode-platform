@@ -1,0 +1,488 @@
+// oxlint-disable unicorn/no-thenable -- `then` is a key of the format, holding an array
+
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { type Documents, validateDefinition } from "./index";
+
+// The documents are edited as loose JSON, to break them.
+type Json = any;
+type Docs = { app: Json; tables: Json[]; events: Json[]; workflows: Json[]; blocks: Json[] };
+
+const FIXTURES = join(import.meta.dirname, "fixtures", "boutique");
+
+function readFolder(folder: string): Json[] {
+  return readdirSync(join(FIXTURES, folder)).map((file) =>
+    JSON.parse(readFileSync(join(FIXTURES, folder, file), "utf8")),
+  );
+}
+
+/** A definition that is valid: `create-order`, `fulfill-order` and all the other operations. */
+function boutique(): Docs {
+  return {
+    app: JSON.parse(readFileSync(join(FIXTURES, "app.json"), "utf8")),
+    tables: readFolder("data"),
+    events: readFolder("events"),
+    workflows: readFolder("workflows"),
+    blocks: readFolder("blocks"),
+  };
+}
+
+function byId(documents: Json[], id: string) {
+  return documents.find((document) => document.id === id);
+}
+
+/** Finds a step anywhere in a workflow. */
+function stepOf(workflow: Json, id: string): Json {
+  const search = (value: Json): Json => {
+    if (value === null || typeof value !== "object") {
+      return undefined;
+    }
+    if (value.op && value.id === id) {
+      return value;
+    }
+    for (const item of Object.values(value)) {
+      const found = search(item);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  };
+  return search(workflow);
+}
+
+function createOrder(docs: Docs) {
+  return byId(docs.workflows, "create-order");
+}
+
+function shipOrder(docs: Docs) {
+  return byId(docs.workflows, "ship-order");
+}
+
+function fulfillOrder(docs: Docs) {
+  return byId(docs.workflows, "fulfill-order");
+}
+
+function issuesAfter(change: (docs: Docs) => void) {
+  const docs = boutique();
+  change(docs);
+  return validateDefinition(docs as Documents);
+}
+
+describe("a valid definition", () => {
+  it("passes: create-order, fulfill-order and every operation", () => {
+    expect(validateDefinition(boutique() as Documents)).toEqual([]);
+  });
+
+  it("does not ask for an optional column, nor for one with a default", () => {
+    const issues = issuesAfter((d) => {
+      byId(d.tables, "orders").columns.note = { type: "string", optional: true };
+    });
+
+    expect(issues).toEqual([]);
+  });
+});
+
+describe("the shape of a document", () => {
+  it.each<[string, (docs: Docs) => void]>([
+    ["an unknown format version", (d) => (d.app.format_version = 2)],
+    ["an app without a version", (d) => delete d.app.version],
+    ["a version that is not a positive integer", (d) => (byId(d.tables, "orders").version = 0)],
+    ["a key in camelCase", (d) => (stepOf(createOrder(d), "product").orFail = { status: 404 })],
+    ["an unknown operation", (d) => (stepOf(createOrder(d), "product").op = "db.drop")],
+    ["a step without an id", (d) => delete stepOf(createOrder(d), "product").id],
+    ["a step id that is not an identifier", (d) => (stepOf(createOrder(d), "product").id = "a-b")],
+    ["a table id that is not an identifier", (d) => (byId(d.tables, "orders").id = "Orders")],
+    ["a workflow id that is not a slug", (d) => (createOrder(d).id = "create order")],
+    ["a column of an unknown type", (d) => (byId(d.tables, "orders").columns.quantity.type = "x")],
+    ["an enum without values", (d) => (byId(d.tables, "orders").columns.status.values = [])],
+    ["a duration that is not one", (d) => (stepOf(shipOrder(d), "cool_down").duration = "soon")],
+    ["a retry with no attempt", (d) => (stepOf(shipOrder(d), "label").retry.attempts = 0)],
+    ["a status that is no failure", (d) => (stepOf(createOrder(d), "refuse").status = 200)],
+    ["a path that is not one", (d) => (createOrder(d).trigger.path = "orders")],
+    ["a ref to a malformed path", (d) => (createOrder(d).response = { ref: "order..id" })],
+    ["a ref next to another key", (d) => (createOrder(d).response = { ref: "order", x: 1 })],
+    ["a ref that is not text", (d) => (createOrder(d).response = { ref: 1 })],
+    [
+      "a retry on what has no effect",
+      (d) => (stepOf(createOrder(d), "refuse").retry = { attempts: 2 }),
+    ],
+  ])("refuses %s", (_name, change) => {
+    expect(issuesAfter(change).map((issue) => issue.code)).toContain("invalid_document");
+  });
+
+  it("says which document and where", () => {
+    const [issue] = issuesAfter((d) => (byId(d.tables, "orders").columns.quantity.type = "x"));
+
+    expect(issue?.document).toBe("data/orders");
+    expect(issue?.path).toContain("columns.quantity");
+  });
+});
+
+describe("what a definition refers to", () => {
+  it.each<[string, (docs: Docs) => void, string]>([
+    [
+      "two tables with one id",
+      (d) => d.tables.push({ ...byId(d.tables, "orders") }),
+      "duplicate_id",
+    ],
+    ["two workflows with one id", (d) => d.workflows.push({ ...createOrder(d) }), "duplicate_id"],
+    [
+      "two events with one id",
+      (d) => d.events.push({ ...byId(d.events, "order.created") }),
+      "duplicate_id",
+    ],
+    [
+      "two blocks with one id",
+      (d) => d.blocks.push({ ...byId(d.blocks, "send-invoice") }),
+      "duplicate_id",
+    ],
+    [
+      "two steps with one id",
+      (d) => (stepOf(createOrder(d), "refuse").id = "product"),
+      "duplicate_id",
+    ],
+    [
+      "a step named after a keyword",
+      (d) => (stepOf(createOrder(d), "product").id = "class"),
+      "reserved_name",
+    ],
+    ["a step named input", (d) => (stepOf(createOrder(d), "refuse").id = "input"), "reserved_name"],
+    [
+      "a loop variable named ctx",
+      (d) => (stepOf(shipOrder(d), "survey").as = "ctx"),
+      "reserved_name",
+    ],
+    [
+      "a column named id",
+      (d) => (byId(d.tables, "orders").columns.id = { type: "uuid" }),
+      "reserved_name",
+    ],
+    [
+      "a column named created_at",
+      (d) => (byId(d.tables, "orders").columns.created_at = { type: "datetime" }),
+      "reserved_name",
+    ],
+    [
+      "an update of no table",
+      (d) => (stepOf(fulfillOrder(d), "reserve").table = "nope"),
+      "unknown_table",
+    ],
+    [
+      "a table used and not defined",
+      (d) => (stepOf(createOrder(d), "product").table = "nope"),
+      "unknown_table",
+    ],
+    [
+      "a reference to no table",
+      (d) => (byId(d.tables, "orders").columns.product_id.references = "nope"),
+      "unknown_table",
+    ],
+    [
+      "an unknown column in where",
+      (d) => (stepOf(createOrder(d), "product").where = { nope: 1 }),
+      "unknown_column",
+    ],
+    [
+      "an unknown column in values",
+      (d) => (stepOf(createOrder(d), "order").values.nope = 1),
+      "unknown_column",
+    ],
+    [
+      "an unknown column in set",
+      (d) => (stepOf(fulfillOrder(d), "reserve").set.nope = 1),
+      "unknown_column",
+    ],
+    [
+      "setting the id of a row",
+      (d) => (stepOf(fulfillOrder(d), "reserve").set.id = "x"),
+      "unknown_column",
+    ],
+    [
+      "a required column left out",
+      (d) => delete stepOf(createOrder(d), "order").values.quantity,
+      "missing_field",
+    ],
+    ["a trigger on no event", (d) => (fulfillOrder(d).trigger.event = "nope"), "unknown_event"],
+    [
+      "an emission of no event",
+      (d) => (stepOf(createOrder(d), "announce").event = "nope"),
+      "unknown_event",
+    ],
+    [
+      "a wait for no event",
+      (d) => (stepOf(shipOrder(d), "delivered").event = "nope"),
+      "unknown_event",
+    ],
+    [
+      "a payload with an unknown field",
+      (d) => (stepOf(createOrder(d), "announce").payload.nope = 1),
+      "unknown_field",
+    ],
+    [
+      "a payload without a field",
+      (d) => delete stepOf(createOrder(d), "announce").payload.quantity,
+      "missing_field",
+    ],
+    [
+      "a block that does not exist",
+      (d) => (stepOf(shipOrder(d), "invoice").block = "nope"),
+      "unknown_block",
+    ],
+    [
+      "a block input with an unknown field",
+      (d) => (stepOf(shipOrder(d), "invoice").input.nope = 1),
+      "unknown_field",
+    ],
+    [
+      "a block input without a field",
+      (d) => delete stepOf(shipOrder(d), "invoice").input.email,
+      "missing_field",
+    ],
+  ])("refuses %s", (_name, change, code) => {
+    expect(issuesAfter(change).map((issue) => issue.code)).toContain(code);
+  });
+});
+
+describe("a reference to a value", () => {
+  it.each<[string, (docs: Docs) => void]>([
+    ["to a step that does not exist", (d) => (createOrder(d).response = { ref: "nope.id" })],
+    ["inside an undo", (d) => (stepOf(shipOrder(d), "cancel_label").url = { ref: "nope.id" })],
+    [
+      "inside a column that holds no json",
+      (d) => (createOrder(d).response = { ref: "order.quantity.deep" }),
+    ],
+    [
+      "in the value of a skip",
+      (d) => (stepOf(shipOrder(d), "ask").on_failure.value = { ref: "nope" }),
+    ],
+    ["in the response", (d) => (createOrder(d).response = { ref: "nope" })],
+    [
+      "to a step that comes later",
+      (d) => (stepOf(createOrder(d), "product").where.id = { ref: "order.id" }),
+    ],
+    ["to itself", (d) => (stepOf(createOrder(d), "product").where.id = { ref: "product.id" })],
+    ["to a step in the branch of an if", (d) => (createOrder(d).response = { ref: "refuse" })],
+    [
+      "to a step of a loop, after it",
+      (d) =>
+        shipOrder(d).steps.push({
+          id: "after",
+          op: "fail",
+          status: 500,
+          message: { ref: "ask.status" },
+        }),
+    ],
+    [
+      "to a loop variable, after the loop",
+      (d) =>
+        shipOrder(d).steps.push({
+          id: "after",
+          op: "fail",
+          status: 500,
+          message: { ref: "round" },
+        }),
+    ],
+    [
+      "in the set of an update",
+      (d) => (stepOf(fulfillOrder(d), "reserve").set.stock = { decrement: { ref: "nope" } }),
+    ],
+    [
+      "in the values of an insert",
+      (d) => (stepOf(createOrder(d), "order").values.quantity = { ref: "nope" }),
+    ],
+    [
+      "in the match of a wait",
+      (d) => (stepOf(shipOrder(d), "delivered").match.order_id = { ref: "nope" }),
+    ],
+    [
+      "in the message of a failure",
+      (d) => (stepOf(createOrder(d), "refuse").message = { ref: "nope" }),
+    ],
+    [
+      "to a step of a try, from its catch",
+      (d) => (stepOf(shipOrder(d), "warn").payload.order_id = { ref: "label.status" }),
+    ],
+    [
+      "to an undo of another step",
+      (d) => (shipOrder(d).steps[0].input.email = { ref: "cancel_label.status" }),
+    ],
+    ["to a step with no output", (d) => (createOrder(d).response = { ref: "check_stock" })],
+    [
+      "to an input field that does not exist",
+      (d) => (createOrder(d).response = { ref: "input.nope" }),
+    ],
+    ["to a column that does not exist", (d) => (createOrder(d).response = { ref: "order.nope" })],
+    [
+      "to a payload field that does not exist",
+      (d) => (stepOf(fulfillOrder(d), "set_status").where.id = { ref: "input.nope" }),
+    ],
+    [
+      "to a field a block does not return",
+      (d) => (stepOf(shipOrder(d), "label").body.invoice = { ref: "invoice.nope" }),
+    ],
+    [
+      "to a field an update does not return",
+      (d) => (stepOf(fulfillOrder(d), "set_status").where.id = { ref: "reserve.nope" }),
+    ],
+    [
+      "to a field a wait does not give",
+      (d) => (stepOf(shipOrder(d), "late").cond = { ref: "delivered.nope" }),
+    ],
+    [
+      "to a field of a code block that it does not declare",
+      (d) => (stepOf(shipOrder(d), "survey").items = { ref: "invoice.nope" }),
+    ],
+    [
+      "nested in an object",
+      (d) => (stepOf(shipOrder(d), "label").body.nested = { deep: [{ ref: "nope" }] }),
+    ],
+  ])("is refused %s", (_name, change) => {
+    expect(issuesAfter(change).map((issue) => issue.code)).toContain("unknown_reference");
+  });
+
+  it.each<[string, (docs: Docs) => void]>([
+    ["to the id of a row", (d) => (createOrder(d).response = { ref: "order.id" })],
+    ["to the date of a row", (d) => (createOrder(d).response = { ref: "order.created_at" })],
+    [
+      "inside a json field",
+      (d) => (stepOf(shipOrder(d), "cancel_label").url = { ref: "label.body.deep.id" }),
+    ],
+    [
+      "inside a json column",
+      (d) => {
+        byId(d.tables, "products").columns.meta = { type: "json", optional: true };
+        createOrder(d).response = { ref: "product.meta.deep.id" };
+      },
+    ],
+    ["inside an expression, left to tsc", (d) => (createOrder(d).response = { expr: "nope.id" })],
+    [
+      "to a step of a transaction, after it",
+      (d) => (createOrder(d).response = { ref: "order.quantity" }),
+    ],
+    [
+      "to what a step before its try gave, from its catch",
+      (d) => (stepOf(shipOrder(d), "warn").payload.order_id = { ref: "invoice.invoice_url" }),
+    ],
+    [
+      "to its own step, from an undo",
+      (d) => (stepOf(shipOrder(d), "cancel_label").url = { ref: "label.body.url" }),
+    ],
+    [
+      "to a step, from a nested branch",
+      (d) => (stepOf(createOrder(d), "refuse").message = { ref: "product.name" }),
+    ],
+    [
+      "to a loop variable, in the loop",
+      (d) => (stepOf(shipOrder(d), "ask").body.round = { ref: "round" }),
+    ],
+  ])("is accepted %s", (_name, change) => {
+    expect(issuesAfter(change)).toEqual([]);
+  });
+});
+
+describe("where an operation may go", () => {
+  const sleep = { id: "nap", op: "sleep", duration: "1s" };
+  const wait = { id: "pause", op: "wait_for", event: "order.delivered", timeout: "1s" };
+
+  it.each<[string, (docs: Docs) => void, string]>([
+    ["a sleep in a request", (d) => createOrder(d).steps.push(sleep), "needs_durable"],
+    ["a wait in a request", (d) => createOrder(d).steps.push(wait), "needs_durable"],
+    [
+      "a sleep nested in a request",
+      (d) => stepOf(createOrder(d), "check_stock").then.push(sleep),
+      "needs_durable",
+    ],
+    [
+      "a rollback outside a catch",
+      (d) => createOrder(d).steps.push({ id: "undo_all", op: "rollback" }),
+      "rollback_outside_catch",
+    ],
+    [
+      "a rollback in the steps of a try",
+      (d) => stepOf(shipOrder(d), "shipping").steps.push({ id: "undo_all", op: "rollback" }),
+      "rollback_outside_catch",
+    ],
+    [
+      "a rollback in a finally",
+      (d) => stepOf(shipOrder(d), "shipping").finally.push({ id: "undo_all", op: "rollback" }),
+      "rollback_outside_catch",
+    ],
+    [
+      "a call out of a transaction",
+      (d) =>
+        stepOf(createOrder(d), "save").steps.push({
+          id: "call",
+          op: "http.request",
+          method: "GET",
+          url: "https://x.example",
+        }),
+      "not_in_transaction",
+    ],
+    [
+      "a sleep in a transaction",
+      (d) => stepOf(fulfillOrder(d), "fulfil").steps.push(sleep),
+      "not_in_transaction",
+    ],
+    [
+      "a transaction in a transaction",
+      (d) =>
+        stepOf(createOrder(d), "save").steps.push({ id: "inner", op: "transaction", steps: [] }),
+      "not_in_transaction",
+    ],
+    [
+      "a retry inside a transaction",
+      (d) => (stepOf(createOrder(d), "order").retry = { attempts: 2 }),
+      "options_in_transaction",
+    ],
+    [
+      "an undo inside a transaction",
+      (d) => (stepOf(createOrder(d), "order").undo = { steps: [] }),
+      "options_in_transaction",
+    ],
+    [
+      "a skip inside a transaction",
+      (d) => (stepOf(createOrder(d), "order").on_failure = { action: "skip", value: null }),
+      "options_in_transaction",
+    ],
+    [
+      "a response of a durable workflow",
+      (d) => (fulfillOrder(d).response = { ref: "input" }),
+      "response_not_http",
+    ],
+    [
+      "an input on an event trigger",
+      (d) => (fulfillOrder(d).input = { n: { type: "int" } }),
+      "input_on_event",
+    ],
+  ])("refuses %s", (_name, change, code) => {
+    expect(issuesAfter(change).map((issue) => issue.code)).toContain(code);
+  });
+
+  it("accepts a rollback in an if of a catch", () => {
+    const issues = issuesAfter((d) => {
+      stepOf(shipOrder(d), "shipping").catch = [
+        { id: "maybe", op: "if", cond: true, then: [{ id: "undo_all", op: "rollback" }] },
+      ];
+    });
+
+    expect(issues).toEqual([]);
+  });
+
+  it("accepts a sleep in a durable workflow, and an if in a transaction", () => {
+    const issues = issuesAfter((d) => {
+      fulfillOrder(d).steps.push({ ...sleep });
+      stepOf(fulfillOrder(d), "fulfil").steps.push({
+        id: "guard",
+        op: "if",
+        cond: true,
+        then: [{ id: "stop", op: "fail", status: 409 }],
+      });
+    });
+
+    expect(issues).toEqual([]);
+  });
+});

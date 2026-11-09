@@ -1,0 +1,91 @@
+{
+  "id": "create-order",
+  "version": 1,
+  "label": "Créer une commande",
+  "trigger": {
+    "type": "http",
+    "method": "POST",
+    "path": "/orders"
+  },
+  "input": {
+    "product_id": {
+      "type": "uuid"
+    },
+    "quantity": {
+      "type": "int",
+      "min": 1
+    }
+  },
+  "steps": [
+    {
+      "id": "product",
+      "label": "Trouver le produit",
+      "op": "db.get",
+      "table": "products",
+      "where": {
+        "id": {
+          "ref": "input.product_id"
+        }
+      },
+      "or_fail": {
+        "status": 404,
+        "message": "Unknown product"
+      }
+    },
+    {
+      "id": "check_stock",
+      "label": "Vérifier le stock",
+      "op": "if",
+      "cond": {
+        "expr": "product.stock < input.quantity"
+      },
+      "then": [
+        {
+          "id": "refuse",
+          "op": "fail",
+          "status": 409,
+          "message": "Not enough stock"
+        }
+      ]
+    },
+    {
+      "id": "save",
+      "label": "Enregistrer la commande",
+      "op": "transaction",
+      "steps": [
+        {
+          "id": "order",
+          "op": "db.insert",
+          "table": "orders",
+          "values": {
+            "product_id": {
+              "ref": "product.id"
+            },
+            "quantity": {
+              "ref": "input.quantity"
+            }
+          }
+        },
+        {
+          "id": "announce",
+          "op": "emit",
+          "event": "order.created",
+          "payload": {
+            "order_id": {
+              "ref": "order.id"
+            },
+            "product_id": {
+              "ref": "order.product_id"
+            },
+            "quantity": {
+              "ref": "order.quantity"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "response": {
+    "ref": "order"
+  }
+}

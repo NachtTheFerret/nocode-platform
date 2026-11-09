@@ -1,0 +1,29 @@
+{
+  "id": "send-invoice",
+  "version": 1,
+  "label": "Envoyer une facture",
+  "input": {
+    "type": "object",
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "email": {
+        "type": "string",
+        "format": "email"
+      }
+    },
+    "required": ["order_id", "email"]
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "invoice_url": {
+        "type": "string",
+        "format": "uri"
+      }
+    },
+    "required": ["invoice_url"]
+  }
+}

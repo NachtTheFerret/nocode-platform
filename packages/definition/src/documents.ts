@@ -1,0 +1,72 @@
+import { z } from "zod";
+
+import { columnSchema, eventName, fieldsSchema, identifier, slug, version } from "./fields";
+import { stepsSchema } from "./steps";
+import { valueSchema } from "./values";
+
+const label = z.string().optional();
+
+/** `app.json`. `format_version` is the shape of these documents; `version`, their publications. */
+export const appSchema = z.strictObject({
+  format_version: z.literal(1),
+  version,
+  name: z.string().min(1),
+});
+
+/** `data/<id>.json`. An `id` and a `created_at` are added to every table. */
+export const tableSchema = z.strictObject({
+  id: identifier,
+  version,
+  label,
+  columns: z.record(identifier, columnSchema),
+});
+
+/** `events/<id>.json`. */
+export const eventSchema = z.strictObject({
+  id: eventName,
+  version,
+  label,
+  payload: fieldsSchema,
+});
+
+const triggerSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("http"),
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+    path: z.string().regex(/^\//, "Expected a path that starts with /"),
+  }),
+  z.strictObject({ type: z.literal("event"), event: eventName }),
+]);
+
+/** `workflows/<id>.json`. An HTTP trigger runs it in the request; any other, durably. */
+export const workflowSchema = z.strictObject({
+  id: slug,
+  version,
+  label,
+  trigger: triggerSchema,
+  input: fieldsSchema.optional(),
+  rollback_on_failure: z.boolean().optional(),
+  steps: stepsSchema,
+  response: valueSchema.optional(),
+});
+
+const jsonSchemaObject = z.looseObject({
+  type: z.literal("object"),
+  properties: z.record(z.string(), z.unknown()),
+  required: z.array(z.string()).optional(),
+});
+
+/** `blocks/<id>.json`: generated from the code of a custom block, never written by hand. */
+export const blockSchema = z.strictObject({
+  id: slug,
+  version,
+  label,
+  input: jsonSchemaObject,
+  output: jsonSchemaObject,
+});
+
+export type App = z.infer<typeof appSchema>;
+export type Table = z.infer<typeof tableSchema>;
+export type Event = z.infer<typeof eventSchema>;
+export type Workflow = z.infer<typeof workflowSchema>;
+export type Block = z.infer<typeof blockSchema>;

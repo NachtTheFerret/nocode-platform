@@ -192,10 +192,12 @@ export interface WorkflowContext {
   ): Promise<T | null>;
   emit(event: string, payload: unknown): Promise<void>;
   scope(path: string): WorkflowContext;
+  try<T>(id: string, block: TryBlock<T>): Promise<T>;
+  rollback(options?: RollbackOptions): Promise<void>;
 }
 ```
 
-- `StepOptions` : nombre de tentatives, backoff, exécution dans la transaction du checkpoint.
+- `StepOptions` : nombre de tentatives, backoff, exécution dans la transaction du checkpoint, `onFailure` et `undo` (section 4.7).
 - `StepInfo` : la clé d'idempotence de l'étape, à transmettre aux appels externes, et le numéro de la tentative.
 - `db` : la base, ou la transaction du checkpoint à l'intérieur d'une étape transactionnelle.
 - `scope(path)` : un `ctx` dont les clés sont sous `path`, un par itération et par branche.
@@ -246,7 +248,7 @@ async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
 9. `waitFor` qui expire : il renvoie `null` et le workflow continue.
 10. Étape qui échoue deux fois puis réussit, avec trois tentatives autorisées : le run réussit. Tentatives épuisées : le run passe en échec.
 
-### 4.7 Gestion des échecs (décidée, pas encore implémentée)
+### 4.7 Gestion des échecs
 
 Tout est optionnel et se règle dans l'éditeur : l'utilisateur garde le contrôle complet. Sans réglage, le comportement ne change pas : une étape en échec définitif arrête le run, et rien n'est défait.
 
@@ -303,7 +305,7 @@ Tout est optionnel et se règle dans l'éditeur : l'utilisateur garde le contrô
 - `finally` s'exécute après le `try` et le `catch`, qu'ils aient réussi ou échoué, mais jamais lors d'une mise en pause ou d'un crash. Il passe avant le rollback automatique du run. S'il échoue, son erreur remplace la précédente, comme en JavaScript.
 - Une étape ignorée prend le statut `skipped`, et sa valeur de repli est mémorisée pour que le rejeu voie la même.
 
-**Dans le moteur :** `StepOptions` gagne `undo` et `onFailure`, et `ctx` gagne `try` et `rollback`. Un `try`/`finally` TypeScript généré tel quel ne convient pas : l'arrêt interne d'un `sleep` le traverserait, et `finally` s'exécuterait à chaque pause. `ctx.try` distingue une pause d'un échec, et délimite le bloc pour `rollback`. Les étapes de `undo`, de `catch` et de `finally` sont des étapes mémorisées ordinaires, avec leurs propres clés. Il n'y a ni nouvelle table ni migration : `status` est un `text` sans contrainte SQL.
+**Dans le moteur :** `StepOptions` a `undo` et `onFailure`, `ctx` a `try` et `rollback`, et `defineWorkflow` a `rollbackOnFailure`. Le moteur est implémenté, avec `undo` comme fonction qui reçoit un `ctx` et la sortie de l'étape ; le format JSON et l'éditeur viendront avec les phases 1 et 3. Un `try`/`finally` TypeScript généré tel quel ne convient pas : l'arrêt interne d'un `sleep` le traverserait, et `finally` s'exécuterait à chaque pause. `ctx.try` distingue une pause d'un échec, et délimite le bloc pour `rollback`. Les étapes de `undo`, de `catch` et de `finally` sont des étapes mémorisées ordinaires, avec leurs propres clés. Il n'y a ni nouvelle table ni migration : `status` est un `text` sans contrainte SQL.
 
 **Limites :**
 

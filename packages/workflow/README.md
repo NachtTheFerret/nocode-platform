@@ -66,6 +66,8 @@ depuis l'application : `engine.emit("order.paid", { orderId: 1 })`.
 | `ctx.waitFor(id, événement, options)` | Attend un événement et rend son contenu, ou `null` si le délai est dépassé |
 | `ctx.emit(événement, contenu)`        | Émet un événement                                                          |
 | `ctx.scope(chemin)`                   | Donne un `ctx` séparé, pour chaque tour d'une boucle                       |
+| `ctx.try(id, bloc)`                   | Exécute des étapes avec un `catch` et un `finally`                         |
+| `ctx.rollback(options)`               | Dans un `catch` : défait les étapes déjà faites                            |
 | `ctx.db`                              | Accède à la base de données                                                |
 
 Les durées s'écrivent `300ms`, `5s`, `10m`, `2h` ou `7d`.
@@ -75,6 +77,9 @@ Options de `ctx.step` :
 - `attempts` : nombre d'essais, 1 par défaut.
 - `backoff` : délai avant le deuxième essai, 1 s par défaut. Il double à chaque essai suivant.
 - `transactional` : exécute l'étape dans une transaction (voir la règle 3).
+- `onFailure` : que faire quand tous les essais ont échoué. Par défaut, l'erreur remonte dans le
+  workflow ; `{ action: "skip", value }` continue avec `value`.
+- `undo` : comment défaire l'étape si quelque chose échoue plus tard.
 
 Options de `ctx.waitFor` :
 
@@ -176,6 +181,79 @@ flowchart LR
   D -- non --> F(["Rien n'est enregistré,<br/>l'étape recommence"])
 ```
 
+## Gérer les échecs
+
+Tout est optionnel. Sans réglage, une étape en échec arrête le run, et rien n'est défait.
+
+`onFailure` et `undo` ne répondent pas à la même question : `onFailure` dit quoi faire de l'étape qui
+vient d'échouer, `undo` dit comment défaire une étape qui a réussi.
+
+### Ignorer une étape qui échoue
+
+```ts
+const sent = await ctx.step("mail", () => sendMail(user), {
+  attempts: 3,
+  onFailure: { action: "skip", value: null },
+});
+```
+
+Après ses essais, l'étape prend le statut `skipped` et le workflow continue avec `null`.
+
+### Défaire ce qui a réussi
+
+```ts
+await ctx.step("charge", ({ idempotencyKey }) => bank.charge(amount, idempotencyKey), {
+  undo: (undo, charge) =>
+    undo.step("refund", ({ idempotencyKey }) => bank.refund(charge.id, idempotencyKey), {
+      attempts: 5,
+    }),
+});
+```
+
+```mermaid
+flowchart LR
+  A["charge<br/>réussit"] --> B["stock<br/>réussit"] --> C["ship<br/>échoue"]
+  C --> D["Défait stock"] --> E["Défait charge"] --> F(["Le run échoue"])
+```
+
+- Seules les étapes terminées sont défaites, de la plus récente à la plus ancienne.
+- Un crash ne défait rien : le run reprend simplement.
+- Un `undo` qui échoue n'arrête pas les suivants. Il reste visible dans le journal, sous la clé
+  `undo:<clé de l'étape>`.
+- Un `undo` peut s'exécuter plusieurs fois : son effet doit être idempotent.
+- Avec `rollbackOnFailure: false` dans `defineWorkflow`, un run en échec ne défait rien.
+
+### Choisir quoi faire avec `try`, `catch` et `finally`
+
+```ts
+await ctx.try("shipping", {
+  steps: async (block) => {
+    await block.step("reserve", reserve, { undo: (undo) => undo.step("release", release) });
+    await block.step("ship", ship);
+  },
+  catch: async (block) => {
+    await block.rollback();
+    await block.emit("shipping.failed", { orderId: input.orderId });
+  },
+  finally: (block) => block.step("report", report),
+});
+```
+
+```mermaid
+flowchart TD
+  S["steps"] -- réussit --> F["finally"]
+  S -- échoue --> C["catch"]
+  C --> F
+  F --> N(["Suite du workflow"])
+```
+
+- Si `catch` gère l'échec, le run continue et rien n'est défait automatiquement.
+- Sans `catch`, l'échec continue après `finally`.
+- `finally` ne s'exécute jamais lors d'une mise en pause ou d'un crash. Il passe avant le rollback
+  automatique du run. S'il échoue, son erreur remplace la précédente.
+- `block.rollback()` défait les étapes de ce bloc, et `block.rollback({ scope: "run" })` tout le run.
+  Il ne s'utilise que dans un `catch`.
+
 ## Les règles à respecter
 
 1. **Tout effet va dans une étape.** À chaque reprise, la fonction du workflow repart du début. Les
@@ -187,7 +265,7 @@ flowchart LR
    - Pour un service externe, transmettez-lui `idempotencyKey`, qui reste la même à chaque essai.
    - Pour une écriture en base, utilisez `transactional: true` et écrivez avec `ctx.db` : l'écriture
      et l'enregistrement de l'étape partent ensemble, donc une seule fois.
-4. **Pas de `step`, `sleep` ou `waitFor` à l'intérieur d'une étape.**
+4. **Pas de `step`, `sleep`, `waitFor`, `try` ou `rollback` à l'intérieur d'une étape.**
 5. **Déclarez chaque événement** dans `events`. Sinon, le run échoue en arrivant à cet appel.
 6. **Une étape rend des valeurs simples** : du JSON, `Date`, `BigInt` ou `undefined`, 256 Kio au
    maximum par défaut.

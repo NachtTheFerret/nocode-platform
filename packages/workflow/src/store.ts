@@ -92,6 +92,8 @@ export class LeaseLost extends Error {
   }
 }
 
+const FINAL_STEP_STATUSES = new Set<StepRow["status"]>(["completed", "failed", "skipped"]);
+
 export interface StepWrite {
   status: StepRow["status"];
   kind?: StepRow["kind"];
@@ -341,9 +343,7 @@ export class Store {
     const values = {
       ...columns,
       ...(wakeInMs !== undefined && { wakeAt: clockPlus(wakeInMs) }),
-      ...((columns.status === "completed" || columns.status === "failed") && {
-        finishedAt: CLOCK,
-      }),
+      ...(FINAL_STEP_STATUSES.has(columns.status) && { finishedAt: CLOCK }),
       // Display data, not a temporal decision: BEGIN is the moment the function started.
       ...(startedWithTransaction && { startedAt: sql`now()` }),
     };

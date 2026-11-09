@@ -54,6 +54,21 @@ et non dans `packages/db/src/tables`. `@repo/db` les exporte pour drizzle-kit : 
 migrations du projet, et `@repo/db` dépend du moteur, jamais l'inverse. Le manifeste le signale
 (`ownsTables`), pour que `pnpm features delete workflow` demande confirmation avant de les supprimer.
 
+### Gestion des échecs
+
+Tout est optionnel : sans réglage, une étape en échec définitif arrête le run, et rien n'est défait.
+
+- `onFailure` dit quoi faire d'une étape qui vient d'échouer : arrêter, ou continuer avec une valeur
+  de repli, mémorisée, sous le statut `skipped`.
+- `undo` dit comment défaire une étape qui a réussi. Les `undo` sont des étapes mémorisées : un crash
+  au milieu d'un rollback reprend sans rien défaire deux fois. Un `undo` en échec n'arrête pas les
+  suivants, et reste visible dans le journal.
+- `ctx.try` apporte `catch` et `finally`, et `ctx.rollback` s'utilise dans un `catch`.
+
+Un `try`/`finally` JavaScript ne convient pas : l'arrêt interne d'une pause le traverserait, et
+`finally` s'exécuterait à chaque `sleep`. `ctx.try` distingue une pause d'un échec. Un crash ne
+déclenche jamais de rollback : le run reprend.
+
 ### Hors périmètre
 
 Branches parallèles, sous-workflows, limites de concurrence, annulation, gestionnaire d'erreurs, cron

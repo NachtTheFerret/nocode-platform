@@ -3,8 +3,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { decode, encode, encodedSize, type Json } from "./codec";
 import type {
   Duration,
+  RollbackOptions,
   StepInfo,
   StepOptions,
+  TryBlock,
   WaitOptions,
   WorkflowContext,
   WorkflowDb,
@@ -82,8 +84,24 @@ interface Execution {
   steps: Map<string, StepRow>;
   /** The keys this execution went through: unlike `steps`, it starts empty on a replay. */
   seen: Set<string>;
+  /** The undos of the steps done so far, the latest last. A replay builds the list again. */
+  undos: PendingUndo[];
+  /** The `ctx.try` blocks the replay is in, the innermost last. */
+  blocks: Block[];
   /** Once set, the replay is over: whatever the workflow caught, nothing more gets written. */
   halt?: Error;
+}
+
+interface PendingUndo {
+  key: string;
+  run: (ctx: WorkflowContext) => Promise<unknown>;
+}
+
+interface Block {
+  /** Where the undos of this block start, in `Execution.undos`. */
+  undosFrom: number;
+  /** Whether it is in its `catch`, the only place for a rollback. */
+  catching: boolean;
 }
 
 /** What is known while the function of a step runs. */
@@ -101,6 +119,8 @@ type CallResult = { failed: false; encoded: Json } | Failure;
 
 /** `output` is what Postgres stored: a first execution sees what its replays will. */
 type AttemptResult = { failed: false; output: unknown } | Failure;
+
+type Settled<T> = { failed: false; value: T } | Failure;
 
 const runningStep = new AsyncLocalStorage<RunningStep>();
 
@@ -172,7 +192,7 @@ class DurableContext implements WorkflowContext {
   }
 
   /**
-   * The start of `step`, `sleep` and `waitFor`. A key met twice would silently give back the
+   * The start of `step`, `sleep`, `waitFor` and `try`. A key met twice would silently give back the
    * result of the first: the journal cannot tell a repeated id from a replay, this execution can.
    */
   private enter(method: string, id: string): { key: string; known: StepRow | undefined } {
@@ -260,10 +280,13 @@ class DurableContext implements WorkflowContext {
   async step<T>(
     id: string,
     fn: (info: StepInfo) => Promise<T>,
-    options: StepOptions = {},
+    options: StepOptions<T> = {},
   ): Promise<T> {
     const { key, known } = this.enter("step", id);
     if (known?.status === "completed") {
+      return this.completed(key, known.output, options);
+    }
+    if (known?.status === "skipped") {
       return decode(known.output) as T;
     }
     if (known?.status === "failed") {
@@ -279,7 +302,16 @@ class DurableContext implements WorkflowContext {
     if (result.failed) {
       return this.handleFailure(key, info.attempt, options, result.error);
     }
-    return decode(result.output) as T;
+    return this.completed(key, result.output, options);
+  }
+
+  /** What a completed step gives. On a replay too, it puts its undo back on the list. */
+  private completed<T>(key: string, stored: unknown, { undo }: StepOptions<T>): T {
+    const output = decode(stored) as T;
+    if (undo) {
+      this.execution.undos.push({ key, run: (ctx) => undo(ctx, output) });
+    }
+    return output;
   }
 
   /** At least once: the function runs outside of any transaction, then its result is recorded. */
@@ -346,12 +378,12 @@ class DurableContext implements WorkflowContext {
     return { failed: false, output: row.output };
   }
 
-  private async handleFailure(
+  private async handleFailure<T>(
     key: string,
     attempts: number,
-    options: StepOptions,
+    options: StepOptions<T>,
     thrown: unknown,
-  ): Promise<never> {
+  ): Promise<T> {
     // The function of a step may have wrapped a halt in an error of its own, and hidden it.
     this.assertRunning();
     const error = serializeError(thrown);
@@ -372,11 +404,102 @@ class DurableContext implements WorkflowContext {
       return this.throwSuspend();
     }
 
+    if (options.onFailure?.action === "skip") {
+      // Outside `guarded`: a value the codec refuses is a failure of the workflow.
+      const output = this.checkedOutput(options.onFailure.value);
+      const row = await this.guarded((tx) =>
+        this.store.writeStep(tx, this.runId, key, { status: "skipped", attempts, output, error }),
+      );
+      this.execution.steps.set(key, row);
+      return decode(row.output) as T;
+    }
+
     const row = await this.guarded((tx) =>
       this.store.writeStep(tx, this.runId, key, { status: "failed", attempts, error }),
     );
     this.execution.steps.set(key, row);
     throw new StepFailedError(error);
+  }
+
+  /** Lets only a failure of the workflow through as a value: a pause or a crash stays a throw. */
+  private async settle<T>(work: () => Promise<T>): Promise<Settled<T>> {
+    try {
+      const value = await work();
+      this.assertRunning();
+      return { failed: false, value };
+    } catch (error) {
+      this.assertRunning();
+      return { failed: true, error };
+    }
+  }
+
+  /**
+   * Not a JavaScript `finally`: the halt of a pause would go through it, and the block would run
+   * at each pause. A replay comes back here, and finds what `catch` and `finally` did memoized.
+   */
+  async try<T>(id: string, block: TryBlock<T>): Promise<T> {
+    this.enter("try", id);
+    const { blocks, undos } = this.execution;
+    const current: Block = { undosFrom: undos.length, catching: false };
+    blocks.push(current);
+    const { catch: handle } = block;
+    let result: Settled<T>;
+    try {
+      result = await this.settle(() => block.steps(this.scope(`${id}.try`)));
+      if (result.failed && handle) {
+        const { error } = result;
+        current.catching = true;
+        result = await this.settle(() => handle(this.scope(`${id}.catch`), error));
+      }
+    } finally {
+      blocks.pop();
+    }
+    await block.finally?.(this.scope(`${id}.finally`));
+    if (result.failed) {
+      throw result.error;
+    }
+    return result.value;
+  }
+
+  async rollback({ scope = "block" }: RollbackOptions = {}): Promise<void> {
+    this.assertRunning();
+    this.assertOutsideStep("rollback");
+    const block = this.execution.blocks.at(-1);
+    if (!block?.catching) {
+      throw new Error("ctx.rollback belongs in the catch of a ctx.try");
+    }
+    await this.undoFrom(scope === "run" ? 0 : block.undosFrom);
+  }
+
+  /** The latest first. An undo that fails stops nothing: only a halt comes out of here. */
+  async undoFrom(index: number) {
+    const { undos } = this.execution;
+    while (undos.length > index) {
+      await this.undo(undos.pop() as PendingUndo);
+    }
+  }
+
+  /** Its row says that it is over: a rollback, or a replay of one, does not come back to it. */
+  private async undo({ key, run }: PendingUndo) {
+    const undoKey = `undo:${key}`;
+    if (this.execution.steps.has(undoKey)) {
+      return;
+    }
+    const result = await this.settle(() => run(new DurableContext(this.execution, undoKey)));
+    if (result.failed) {
+      this.execution.deps.logger.warn(
+        { err: result.error, runId: this.runId, stepKey: key },
+        "A step could not be undone",
+      );
+    }
+    await this.guarded((tx) =>
+      this.store.writeStep(tx, this.runId, undoKey, {
+        attempts: 1,
+        ...(result.failed
+          ? { status: "failed" as const, error: serializeError(result.error) }
+          : { status: "completed" as const }),
+      }),
+    );
   }
 
   async sleep(id: string, duration: Duration): Promise<void> {
@@ -525,7 +648,15 @@ export async function executeRun(deps: RunnerDeps, runId: string): Promise<Execu
     return "not-claimed";
   }
 
-  const execution: Execution = { deps, run, steps: new Map(), seen: new Set() };
+  const execution: Execution = {
+    deps,
+    run,
+    steps: new Map(),
+    seen: new Set(),
+    undos: [],
+    blocks: [],
+  };
+  const context = new DurableContext(execution, "");
   const heartbeat = setInterval(() => {
     store.renewLease(runId, run.leaseOwner).then(
       (held) => {
@@ -545,7 +676,7 @@ export async function executeRun(deps: RunnerDeps, runId: string): Promise<Execu
       }
     });
     const input = workflow.input.parse(decode(run.input));
-    const output = encode(await workflow.run(new DurableContext(execution, ""), input as never));
+    const output = encode(await workflow.run(context, input as never));
     if (execution.halt) {
       return outcomeOf(execution, execution.halt);
     }
@@ -555,6 +686,11 @@ export async function executeRun(deps: RunnerDeps, runId: string): Promise<Execu
       "completed",
     );
   } catch (error) {
+    // Only a failure undoes anything: after a pause or a crash, the run resumes.
+    if (!execution.halt && workflow.rollbackOnFailure) {
+      // Only a halt can come out of this, and the execution has kept it.
+      await context.undoFrom(0).catch(() => undefined);
+    }
     if (execution.halt) {
       return outcomeOf(execution, execution.halt);
     }

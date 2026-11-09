@@ -35,6 +35,8 @@ export interface WorkflowDefinition {
    */
   definition: unknown;
   input: z.ZodType;
+  /** Whether the undos of its steps run when the run fails. */
+  rollbackOnFailure: boolean;
   run: (ctx: WorkflowContext, input: never) => Promise<unknown>;
 }
 
@@ -45,6 +47,8 @@ export function defineWorkflow<Schema extends z.ZodType>(workflow: {
   trigger: WorkflowTrigger;
   definition?: unknown;
   input: Schema;
+  /** True by default. */
+  rollbackOnFailure?: boolean;
   run: (ctx: WorkflowContext, input: z.output<Schema>) => Promise<unknown>;
 }): WorkflowDefinition {
   return {
@@ -52,6 +56,7 @@ export function defineWorkflow<Schema extends z.ZodType>(workflow: {
     name: workflow.name ?? workflow.slug,
     version: workflow.version ?? 1,
     definition: workflow.definition ?? {},
+    rollbackOnFailure: workflow.rollbackOnFailure ?? true,
   };
 }
 

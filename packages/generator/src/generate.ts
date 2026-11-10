@@ -13,18 +13,18 @@ import {
 
 import {
   appModuleSource,
-  definitionsSource,
   type Import,
+  type ModuleParts,
   moduleSource,
   schemaSource,
 } from "./assembly";
 import { compareEvents, compareWorkflows } from "./compare";
-import { type Catalog, controllerSource, eventsSource } from "./controller";
+import { type Catalog, controllerSource, eventSource } from "./controller";
 import { tableSource } from "./fields";
 import {
   APP_MODULE,
   blockImport,
-  DEFINITIONS,
+  eventFile,
   moduleFile,
   parentOf,
   placeOf,
@@ -34,7 +34,7 @@ import {
   TABLES,
   workflowFile,
 } from "./layout";
-import { camelCase, eventVariable, workflowFile as fileName, workflowVariable } from "./names";
+import { camelCase, eventVariable, workflowClass, workflowFile as fileName } from "./names";
 import { RUNTIME_SOURCE } from "./runtime";
 import { type CodePaths, workflowSource } from "./workflow";
 
@@ -167,7 +167,7 @@ export function generate(
   };
   const eventImport = (id: string): Import => ({
     name: eventVariable(id),
-    from: moduleFile(placeOf(catalog.events.get(id)?.module), "events").alias,
+    from: eventFile(placeOf(catalog.events.get(id)?.module), id).alias,
   });
   const paths: CodePaths = {
     event: (id) => eventImport(id).from,
@@ -178,27 +178,27 @@ export function generate(
     ...tables.map((table) => ({ path: `${TABLES}/${table.id}.ts`, content: tableSource(table) })),
     { path: SCHEMA, content: schemaSource(tables.map((table) => table.id)) },
     { path: RUNTIME, content: RUNTIME_SOURCE },
+    ...events.map((event) => ({
+      path: eventFile(placeOf(event.module), event.id).path,
+      content: eventSource(event),
+    })),
   ];
-  for (const [module, list] of byModule(events)) {
-    files.push({
-      path: moduleFile(placeOf(module || undefined), "events").path,
-      content: eventsSource(list),
-    });
-  }
 
   const versions: Versions = {
     workflows: {},
     events: Object.fromEntries(events.map((event) => [event.id, event])),
   };
-  /** The durable workflows the engine must know. */
-  const durable: Import[] = [];
+  /** The workflow classes of each module, old versions included: its providers. */
+  const providers = new Map<string, Import[]>();
 
   function addWorkflow(workflow: Workflow, version: number, kept?: number) {
     const file = workflowFile(placeOf(workflow.module), fileName(workflow.id, kept));
     files.push({ path: file.path, content: workflowSource(workflow, version, paths, kept) });
-    if (workflow.trigger.type !== "http") {
-      durable.push({ name: workflowVariable(workflow.id, kept), from: file.alias });
-    }
+    const module = workflow.module ?? "";
+    providers.set(module, [
+      ...(providers.get(module) ?? []),
+      { name: workflowClass(workflow.id, kept), from: file.alias },
+    ]);
   }
 
   for (const workflow of workflows) {
@@ -216,16 +216,10 @@ export function generate(
     }
   }
 
-  // A module has a Nest module when it has routes, itself or in a module under it.
-  const routes = byModule(workflows.filter((workflow) => workflow.trigger.type === "http"));
-  const withModule = new Set<string>();
-  for (const module of routes.keys()) {
-    for (let path: string | undefined = module || undefined; path; path = parentOf(path)) {
-      withModule.add(path);
-    }
-  }
   const controllers = new Map<string, Import>();
-  for (const [module, list] of routes) {
+  for (const [module, list] of byModule(
+    workflows.filter((workflow) => workflow.trigger.type === "http"),
+  )) {
     const place = placeOf(module || undefined);
     files.push({
       path: moduleFile(place, "controller").path,
@@ -236,34 +230,32 @@ export function generate(
       from: moduleFile(place, "controller").alias,
     });
   }
+  const eventsOf = byModule(events);
+
+  // A module has a Nest module when it holds anything, itself or in a module under it.
+  const withModule = new Set<string>();
+  for (const module of [...providers.keys(), ...eventsOf.keys(), ...controllers.keys()]) {
+    for (let path: string | undefined = module || undefined; path; path = parentOf(path)) {
+      withModule.add(path);
+    }
+  }
   const moduleImport = (path: string): Import => {
     const place = placeOf(path);
     return { name: `${place.className}Module`, from: moduleFile(place, "module").alias };
   };
   const sorted = [...withModule].toSorted();
+  const partsOf = (module: string): ModuleParts => ({
+    controller: controllers.get(module),
+    workflows: providers.get(module) ?? [],
+    events: (eventsOf.get(module) ?? []).map((event) => eventImport(event.id)),
+    children: sorted.filter((other) => parentOf(other) === (module || undefined)).map(moduleImport),
+  });
   for (const path of sorted) {
-    const children = sorted.filter((other) => parentOf(other) === path).map(moduleImport);
     files.push({
       path: moduleFile(placeOf(path), "module").path,
-      content: moduleSource(placeOf(path).className, controllers.get(path), children),
+      content: moduleSource(placeOf(path).className, partsOf(path)),
     });
   }
-
-  files.push(
-    {
-      path: APP_MODULE,
-      content: appModuleSource(
-        controllers.get(""),
-        sorted.filter((path) => parentOf(path) === undefined).map(moduleImport),
-      ),
-    },
-    {
-      path: DEFINITIONS,
-      content: definitionsSource(
-        durable,
-        events.map((event) => eventImport(event.id)),
-      ),
-    },
-  );
+  files.push({ path: APP_MODULE, content: appModuleSource(partsOf("")) });
   return { files, versions };
 }

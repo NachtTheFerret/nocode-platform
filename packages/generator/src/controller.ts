@@ -2,7 +2,7 @@ import type { Block, Event, Field, Fields, Step, Table, Value, Workflow } from "
 
 import { fieldSchema, objectSchema } from "./fields";
 import { type Place, placeOf, RUNTIME_IMPORT, workflowFile } from "./layout";
-import { camelCase, eventVariable, pascalCase, workflowVariable } from "./names";
+import { camelCase, eventVariable, pascalCase, workflowClass } from "./names";
 import { Imports, isExpr, isRef, json, propertyName } from "./source";
 
 export interface Catalog {
@@ -167,8 +167,7 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
   const swagger = (item: string) => imports.add("@nestjs/swagger", item);
   nest("Controller");
   nest("Inject");
-  imports.add("@repo/workflow", "type Engine");
-  imports.add("#src/workflows/workflows.module", "ENGINE");
+  imports.add("#src/workflows/workflows.module", "Workflows");
 
   const schemas: string[] = [];
   const methods = workflows.map((workflow) => {
@@ -180,7 +179,7 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
     const camel = camelCase(workflow.id);
     const workflowName = imports.add(
       workflowFile(placeOf(workflow.module), workflow.id).alias,
-      workflowVariable(workflow.id),
+      workflowClass(workflow.id),
     );
 
     const fields = workflow.input ?? {};
@@ -252,7 +251,7 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
 
     const verb = nest(pascalCase(method.toLowerCase()));
     const input = merged.length > 1 ? `{ ${merged.join(", ")} }` : (merged[0]?.slice(3) ?? "{}");
-    const call = `await this.engine.runSync(${workflowName}, ${input})`;
+    const call = `await this.workflows.run(${workflowName}, ${input})`;
     const result = response === undefined ? `${call};` : `return toResponse(${call});`;
     return [
       "",
@@ -274,20 +273,22 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
     "",
     "@Controller()",
     `export class ${place.className}Controller {`,
-    "constructor(@Inject(ENGINE) private readonly engine: Engine) {}",
+    "constructor(@Inject(Workflows) private readonly workflows: Workflows) {}",
     ...methods,
     "}",
   ].join("\n");
 }
 
 /** The events of a module. */
-export function eventsSource(events: Event[]) {
+/** One event: its name and the schema of its payload. */
+export function eventSource(event: Event) {
   const imports = new Imports();
   imports.add("@repo/workflow", "defineEvent");
   imports.add("zod", "z");
-  const declarations = events.map((event) => {
-    const options = event.label ? `, { description: ${json(event.label)} }` : "";
-    return `export const ${eventVariable(event.id)} = defineEvent(${json(event.id)}, ${objectSchema(event.payload, "payload")}${options});`;
-  });
-  return [imports.toString(), "", ...declarations].join("\n");
+  const options = event.label ? `, { description: ${json(event.label)} }` : "";
+  return [
+    imports.toString(),
+    "",
+    `export const ${eventVariable(event.id)} = defineEvent(${json(event.id)}, ${objectSchema(event.payload, "payload")}${options});`,
+  ].join("\n");
 }

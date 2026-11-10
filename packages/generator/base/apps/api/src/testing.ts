@@ -11,19 +11,21 @@ import { apiEnv, ENV } from "#src/env";
 export const nowhere = "127.0.0.1:1";
 
 /**
- * The app as the tests run it: `env` over that of the .env, `controllers` added for the test,
- * and what `override` replaces, typically a dependency pointed at `nowhere`.
+ * The app as the tests run it: `env` over that of the .env, `controllers` and `imports` added for
+ * the test, and what `override` replaces, typically a dependency pointed at `nowhere`.
  */
 export async function startApp({
   env = {},
   controllers = [],
+  imports = [],
   override = (builder) => builder,
 }: {
   env?: Record<string, string>;
   controllers?: Type<unknown>[];
+  imports?: Type<unknown>[];
   override?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 } = {}) {
-  const builder = Test.createTestingModule({ imports: [AppModule], controllers })
+  const builder = Test.createTestingModule({ imports: [AppModule, ...imports], controllers })
     .overrideProvider(ENV)
     .useValue(
       apiEnv({

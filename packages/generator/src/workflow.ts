@@ -2,7 +2,7 @@ import type { Retry, Step, Value, Workflow } from "@repo/definition";
 
 import { objectSchema } from "./fields";
 import { RUNTIME_IMPORT } from "./layout";
-import { blockVariable, eventVariable, local, tableVariable, workflowVariable } from "./names";
+import { blockVariable, eventVariable, local, tableVariable, workflowClass } from "./names";
 import { containsExpr, Imports, isExpr, isRef, json, valueSource } from "./source";
 
 /** Where the code of a workflow finds what it uses from other modules. */
@@ -14,6 +14,7 @@ export interface CodePaths {
 const DB = "@repo/db";
 const DRIZZLE = "drizzle-orm";
 const ENGINE = "@repo/workflow";
+const DECORATOR = "#src/workflows/workflow.decorator";
 
 const COMPARISONS = new Set(["gte", "gt", "lte", "lt", "ne"]);
 
@@ -502,8 +503,10 @@ export function workflowSource(
   const body = steps(workflow.steps, { ctx: "ctx", inTransaction: false });
   const returned = workflow.response === undefined ? "" : `\nreturn ${value(workflow.response)};`;
 
-  imports.add(ENGINE, "defineWorkflow");
-  const variable = workflowVariable(workflow.id, keptVersion);
+  const className = workflowClass(workflow.id, keptVersion);
+  imports.add(DECORATOR, "Workflow");
+  imports.add(DECORATOR, "type WorkflowRun");
+  imports.add("zod", "z");
 
   const properties = [
     `slug: ${json(workflow.id)},`,
@@ -511,20 +514,19 @@ export function workflowSource(
     `version: ${version},`,
   ];
   let inputDeclaration = "";
+  let inputType: string;
   if (workflow.trigger.type === "http") {
-    imports.add("zod", "z");
     const name = local(workflow.id, "Input");
-    inputDeclaration = `export const ${name} = ${objectSchema(workflow.input ?? {}, "workflow")};\n`;
+    inputDeclaration = `export const ${name} = ${objectSchema(workflow.input ?? {}, "workflow")};\n\n`;
+    inputType = `z.output<typeof ${name}>`;
     properties.push(`trigger: { type: "http" },`, `input: ${name},`);
   } else {
     const event = imports.add(
       paths.event(workflow.trigger.event),
       eventVariable(workflow.trigger.event),
     );
-    properties.push(
-      `trigger: { type: "event", event: ${json(workflow.trigger.event)} },`,
-      `input: ${event}.schema,`,
-    );
+    inputType = `z.output<typeof ${event}.schema>`;
+    properties.push(`trigger: { type: "event", event: ${event}.name },`, `input: ${event}.schema,`);
   }
   if (workflow.rollback_on_failure === false) {
     properties.push("rollbackOnFailure: false,");
@@ -533,21 +535,25 @@ export function workflowSource(
   // Not the option of the journal, which only has the name.
   const readsInput = /\binput\b(?!: \(\) => \()/.test(runBody);
   const readsContext = /\bctx\b/.test(runBody);
+  const context = readsContext ? "ctx: WorkflowContext" : "_ctx: WorkflowContext";
   const runParameters = readsInput
-    ? readsContext
-      ? "ctx, input"
-      : "_ctx, input"
+    ? `${context}, input: ${inputType}`
     : readsContext
-      ? "ctx"
+      ? context
       : "";
-  properties.push(`run: async (${runParameters}) => {\n${runBody}\n},`);
+  if (runParameters) {
+    imports.add(ENGINE, "type WorkflowContext");
+  }
 
   return [
     imports.toString(),
     "",
-    `${inputDeclaration}export const ${variable} = defineWorkflow({`,
+    `${inputDeclaration}@Workflow({`,
     ...properties,
-    "});",
+    "})",
+    `export class ${className} implements WorkflowRun<${inputType}> {`,
+    `async run(${runParameters}) {\n${runBody}\n}`,
+    "}",
   ].join("\n");
 }
 

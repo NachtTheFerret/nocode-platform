@@ -8,6 +8,17 @@ export interface Import {
   from: string;
 }
 
+/** What a Nest module of the project holds. */
+export interface ModuleParts {
+  controller: Import | undefined;
+  /** Its workflows, old versions included. */
+  workflows: Import[];
+  /** The events it emits or waits for, which it declares to the engine. */
+  events: Import[];
+  /** The modules under it. */
+  children: Import[];
+}
+
 /** One line per file, with all that is taken from it. */
 function importLines(imports: Import[]) {
   const byFile = new Map<string, string[]>();
@@ -17,32 +28,51 @@ function importLines(imports: Import[]) {
   return [...byFile].map(([from, names]) => `import { ${names.join(", ")} } from ${json(from)};`);
 }
 
-function moduleDecorator(entries: [string, string[]][]) {
-  const filled = entries.filter(([, items]) => items.length > 0);
-  return `@Module({ ${filled.map(([key, items]) => `${key}: [${items.join(", ")}]`).join(", ")} })`;
+const WORKFLOWS_MODULE: Import = {
+  name: "WorkflowsModule",
+  from: "#src/workflows/workflows.module",
+};
+
+/** The entries of `@Module({ … })`, the empty ones left out, and what they import. */
+function moduleEntries({ controller, workflows, events, children }: ModuleParts) {
+  const imports = [
+    ...(events.length > 0
+      ? [`WorkflowsModule.forFeature({ events: [${events.map((e) => e.name).join(", ")}] })`]
+      : []),
+    ...children.map((child) => child.name),
+  ];
+  const entries: [string, string[]][] = [
+    ["imports", imports],
+    ["controllers", controller ? [controller.name] : []],
+    ["providers", workflows.map((workflow) => workflow.name)],
+  ];
+  const used = [
+    ...(events.length > 0 ? [WORKFLOWS_MODULE] : []),
+    ...events,
+    ...children,
+    ...(controller ? [controller] : []),
+    ...workflows,
+  ];
+  return { entries: entries.filter(([, items]) => items.length > 0), used };
 }
 
-/** A module of the project: its controller, and the modules under it. */
-export function moduleSource(
-  className: string,
-  controller: Import | undefined,
-  children: Import[],
-) {
+/** A module of the project: its controller, its workflows, its events, the modules under it. */
+export function moduleSource(className: string, parts: ModuleParts) {
+  const { entries, used } = moduleEntries(parts);
   return [
     `import { Module } from "@nestjs/common";`,
     "",
-    ...importLines([...children, ...(controller ? [controller] : [])]),
+    ...importLines(used),
     "",
-    moduleDecorator([
-      ["imports", children.map((child) => child.name)],
-      ["controllers", controller ? [controller.name] : []],
-    ]),
+    `@Module({ ${entries.map(([key, items]) => `${key}: [${items.join(", ")}]`).join(", ")} })`,
     `export class ${className}Module {}`,
   ].join("\n");
 }
 
-/** The module of the app: the infrastructure, then the modules of the project. */
-export function appModuleSource(controller: Import | undefined, modules: Import[]) {
+/** The module of the app: the infrastructure, then the modules of the project and its root. */
+export function appModuleSource(parts: ModuleParts) {
+  const { entries, used } = moduleEntries(parts);
+  const own = new Map(entries);
   const imports = [
     "EnvModule",
     "LoggerModule.forRootAsync({ inject: [ENV], useFactory: (env: ApiEnv) => ({ pinoHttp: createLoggerOptions(env.LOG_LEVEL) }) })",
@@ -50,9 +80,12 @@ export function appModuleSource(controller: Import | undefined, modules: Import[
     "ValkeyModule",
     "WorkflowsModule",
     "HealthModule",
-    ...modules.map((module) => module.name),
+    ...(own.get("imports") ?? []),
   ];
-  const controllers = controller ? [`controllers: [${controller.name}],`] : [];
+  const lists = (key: string) => {
+    const items = own.get(key);
+    return items ? [`${key}: [${items.join(", ")}],`] : [];
+  };
   return [
     `import { Module, StandardSchemaSerializerInterceptor, StandardSchemaValidationPipe } from "@nestjs/common";`,
     `import { APP_INTERCEPTOR, APP_PIPE } from "@nestjs/core";`,
@@ -63,15 +96,15 @@ export function appModuleSource(controller: Import | undefined, modules: Import[
     `import { type ApiEnv, ENV, EnvModule } from "#src/env";`,
     `import { HealthModule } from "#src/health/health.module";`,
     `import { ValkeyModule } from "#src/valkey";`,
-    `import { WorkflowsModule } from "#src/workflows/workflows.module";`,
-    ...importLines([...modules, ...(controller ? [controller] : [])]),
+    ...importLines([WORKFLOWS_MODULE, ...used.filter((item) => item !== WORKFLOWS_MODULE)]),
     "",
     "@Module({",
     `imports: [${imports.join(", ")}],`,
-    ...controllers,
+    ...lists("controllers"),
     "providers: [",
     "{ provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() },",
     "{ provide: APP_INTERCEPTOR, useClass: StandardSchemaSerializerInterceptor },",
+    ...(own.get("providers") ?? []).map((name) => `${name},`),
     "],",
     "})",
     "export class AppModule {}",
@@ -85,19 +118,5 @@ export function schemaSource(tables: string[]) {
     ...tables.map((id) => `export * from ${json(`./tables/${id}`)};`),
     "// Those of the workflow engine, which share these migrations.",
     `export * from "@repo/workflow/tables";`,
-  ].join("\n");
-}
-
-/** What the engine knows: the durable workflows, the old versions still running, every event. */
-export function definitionsSource(workflows: Import[], events: Import[]) {
-  return [
-    `import type { EventDefinition, WorkflowDefinition } from "@repo/workflow";`,
-    "",
-    ...importLines([...events, ...workflows]),
-    "",
-    "// A workflow run in a request has no entry here: the engine only needs those it runs itself.",
-    `export const workflows: readonly WorkflowDefinition[] = [${workflows.map((w) => w.name).join(", ")}];`,
-    "",
-    `export const events: readonly EventDefinition[] = [${events.map((e) => e.name).join(", ")}];`,
   ].join("\n");
 }

@@ -1,6 +1,6 @@
 import type { Issue } from "@repo/definition";
 
-import { pascalCase } from "./names";
+import { eventFile as eventFileName, pascalCase } from "./names";
 
 // Where everything goes in the project, as one would file it by hand: a folder per module, the
 // tables of every app in packages/db.
@@ -9,7 +9,6 @@ export const SRC = "apps/api/src";
 export const TABLES = "packages/db/src/tables";
 export const SCHEMA = "packages/db/src/schema.ts";
 export const APP_MODULE = `${SRC}/app.module.ts`;
-export const DEFINITIONS = `${SRC}/workflows/definitions.ts`;
 export const RUNTIME = `${SRC}/workflows/runtime.ts`;
 export const RUNTIME_IMPORT = "#src/workflows/runtime";
 
@@ -48,18 +47,24 @@ export const workflowFile = (place: Place, file: string) => ({
   alias: `${place.alias}/workflows/${file}`,
 });
 
-export const moduleFile = (place: Place, kind: "module" | "controller" | "events") => ({
+export const moduleFile = (place: Place, kind: "module" | "controller") => ({
   path: `${place.dir}/${place.name}.${kind}.ts`,
   alias: `${place.alias}/${place.name}.${kind}`,
 });
 
 export const blockImport = (place: Place, id: string) => `${place.alias}/blocks/${id}`;
 
+/** One file per event, in the `events/` folder of its module. */
+export const eventFile = (place: Place, id: string) => ({
+  path: `${place.dir}/events/${eventFileName(id)}.ts`,
+  alias: `${place.alias}/events/${eventFileName(id)}`,
+});
+
 /** Folders of the template, and folders a module has for itself: the root has them too. */
 const TAKEN_AT_THE_TOP = new Set(["app", "health"]);
-const TAKEN_IN_A_MODULE = new Set(["blocks", "workflows"]);
+const TAKEN_IN_A_MODULE = new Set(["blocks", "events", "workflows"]);
 /** Files the engine has in the folder of the workflows of the root. */
-const TAKEN_AT_THE_ROOT = new Set(["definitions", "runtime"]);
+const TAKEN_AT_THE_ROOT = new Set(["runtime"]);
 
 interface Filed {
   id: string;

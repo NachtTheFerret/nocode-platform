@@ -37,18 +37,19 @@ dossier. Ce qui n'a pas de module est à la racine de l'API.
 
 ```
 apps/api/src/
-├─ app.module.ts                 importe les modules du projet
+├─ app.module.ts                 importe les modules du projet, avec ce qu'a la racine
 ├─ app.controller.ts             les routes de la racine
-├─ app.events.ts                 les événements de la racine
+├─ events/<event>.ts             les événements de la racine
 ├─ workflows/
-│  ├─ definitions.ts             ce que le moteur exécute : workflows durables, événements
+│  ├─ workflows.module.ts        le moteur, qui découvre les workflows des modules (base)
+│  ├─ workflow.decorator.ts      @Workflow et WorkflowRun (base)
 │  ├─ runtime.ts                 defineBlock, les appels HTTP d'une étape, les réponses JSON
 │  └─ <id>.ts                    les workflows de la racine
 ├─ orders/                       le module orders
-│  ├─ orders.module.ts           s'il a des routes, ou un sous-module qui en a
+│  ├─ orders.module.ts           ses workflows en providers, ses événements par forFeature
 │  ├─ orders.controller.ts       une route par workflow HTTP du module
-│  ├─ orders.events.ts           ses événements
-│  ├─ workflows/create-order.ts  un workflow par fichier, et ses anciennes versions (.v1.ts)
+│  ├─ events/order-created.ts    un événement par fichier
+│  ├─ workflows/create-order.ts  une classe @Workflow par fichier, et ses anciennes versions
 │  ├─ blocks/                    ses blocs custom, écrits à la main
 │  └─ shipping/…                 un sous-module, rangé de la même façon
 └─ …
@@ -61,9 +62,16 @@ Une génération réécrit ce qu'elle produit et retire ce que la précédente a
 n'écrit plus : un workflow supprimé ne laisse pas de fichier. Le reste du projet n'est pas touché.
 La fusion à trois avec ce que l'utilisateur a modifié viendra ensuite (conception, phase 2b).
 
-Quelques noms sont pris : un module ne s'appelle pas `app` ou `health` à la racine, ni `workflows`
-ou `blocks` à aucun niveau, et un workflow de la racine ne s'appelle pas `definitions` ou
-`runtime`. Deux modules qui donneraient la même classe (`shop-items` et `shop/items`) sont refusés.
+**Les workflows sont des classes Nest.** Chacune est décorée `@Workflow({ slug, trigger, input })`
+et implémente `run(ctx, input)` ; son module la déclare dans ses `providers`, et elle peut recevoir
+des services par injection (`@Inject`). Au démarrage, le moteur découvre les classes `@Workflow` des
+modules que l'application importe, et les événements qu'ils déclarent avec
+`WorkflowsModule.forFeature({ events })` : il n'y a pas de liste à tenir. Un contrôleur lance un
+workflow par `this.workflows.run(CreateOrderWorkflow, body)`. Les événements restent des constantes
+(`defineEvent`), un fichier chacun.
+
+Quelques noms sont pris : un module ne s'appelle pas `app` ou `health` à la racine, ni `workflows`,
+`events` ou `blocks` à aucun niveau, et un workflow de la racine ne s'appelle pas `runtime`. Deux modules qui donneraient la même classe (`shop-items` et `shop/items`) sont refusés.
 
 ## Comment une définition devient du code
 

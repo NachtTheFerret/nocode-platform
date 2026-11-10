@@ -20,6 +20,11 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
     ],
     server: {
       PORT: z.coerce.number().int().default(3000),
+      // Seals the admin keys of the environments of the projects: 32 bytes, in hex.
+      ENVIRONMENT_KEYS_SECRET: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/, "32 bytes in hex: run pnpm bootstrap")
+        .optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

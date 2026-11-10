@@ -21,6 +21,7 @@
         // end feature:queue
         "DATABASE_URL",
         "LOG_LEVEL",
+        "ENVIRONMENT_KEYS_SECRET",
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env"],
     },

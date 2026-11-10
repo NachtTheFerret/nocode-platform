@@ -219,6 +219,8 @@ async function bootstrap() {
     [/^APP_RW_PASSWORD=.*$/m, `APP_RW_PASSWORD=${rw}`],
     [/^APP_RO_PASSWORD=.*$/m, `APP_RO_PASSWORD=${ro}`],
     [/^APP_DB=.*$/m, `APP_DB=${db}`],
+    // The platform's own: the key that seals the admin keys of the projects' environments.
+    [/^ENVIRONMENT_KEYS_SECRET=.*$/m, `ENVIRONMENT_KEYS_SECRET=${randomBytes(32).toString("hex")}`],
     [/\/\/app_rw:[^@]*@([^/]+)\/app$/gm, `//app_rw:${rw}@$1/${db}`],
     [/\/\/app_ro:[^@]*@([^/]+)\/app$/gm, `//app_ro:${ro}@$1/${db}`],
   ];

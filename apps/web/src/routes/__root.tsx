@@ -2,7 +2,7 @@ import { createRootRoute, HeadContent, Outlet, useRouterState } from "@tanstack/
 import { useEffect, useRef } from "react";
 
 export const Route = createRootRoute({
-  head: () => ({ meta: [{ title: "App" }] }),
+  head: () => ({ meta: [{ title: "Outil no-code" }] }),
   component: Layout,
 });
 
@@ -26,7 +26,7 @@ function Layout() {
   }, [page]);
 
   return (
-    <div className="mx-auto max-w-xl space-y-6 p-6">
+    <div className="mx-auto max-w-4xl space-y-6 p-6">
       <HeadContent />
       <main ref={main} tabIndex={-1} className="space-y-6 outline-none">
         <Outlet />

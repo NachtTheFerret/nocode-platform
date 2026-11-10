@@ -23,7 +23,7 @@ function RefusedForm({ info }: { info?: unknown }) {
 describe("errorMessage", () => {
   it("says a failed fetch as the forms do, not as the browser does", () => {
     expect(errorMessage(new TypeError("Failed to fetch"))).toBe(
-      "The server could not be reached: try again.",
+      "Le serveur ne répond pas : réessayez.",
     );
   });
 });
@@ -32,7 +32,7 @@ describe("a form", () => {
   it("says the status of a refusal that has no message", async () => {
     const screen = await render(<RefusedForm />);
     await screen.getByRole("button", { name: "Send" }).click();
-    await expect.element(screen.getByRole("alert")).toHaveTextContent("The server answered 415.");
+    await expect.element(screen.getByRole("alert")).toHaveTextContent("Le serveur a répondu 415.");
   });
 
   it("says the message of the API, which the generated client keeps aside", async () => {

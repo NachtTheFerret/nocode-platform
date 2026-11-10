@@ -35,7 +35,7 @@ export function LoadError({ children, onRetry }: { children: ReactNode; onRetry:
           void Promise.resolve(onRetry()).finally(() => setBusy(false));
         }}
       >
-        {busy ? "Trying again…" : "Try again"}
+        {busy ? "Nouvel essai…" : "Réessayer"}
       </Button>
     </div>
   );
@@ -44,19 +44,21 @@ export function LoadError({ children, onRetry }: { children: ReactNode; onRetry:
 /** In place of a page that fails as it loads or renders: the default of the router. */
 export function RouteError() {
   const router = useRouter();
-  return <LoadError onRetry={() => router.invalidate()}>This page could not be loaded.</LoadError>;
+  return (
+    <LoadError onRetry={() => router.invalidate()}>Cette page n'a pas pu se charger.</LoadError>
+  );
 }
 
 /** An address that names no page: an old link, a typo. */
 export function NotFound() {
   return (
     <>
-      <title>Page not found</title>
-      <h1 tabIndex={-1}>Page not found</h1>
+      <title>Page introuvable</title>
+      <h1 tabIndex={-1}>Page introuvable</h1>
       <p>
-        No page here.{" "}
+        Il n'y a pas de page ici.{" "}
         <Link to="/" className="underline underline-offset-4">
-          Back to the home page
+          Revenir à l'accueil
         </Link>
       </p>
     </>
@@ -64,7 +66,7 @@ export function NotFound() {
 }
 
 /** While data loads. */
-export function Loading({ children = "Loading…" }: { children?: ReactNode }) {
+export function Loading({ children = "Chargement…" }: { children?: ReactNode }) {
   return (
     <p role="status" className="text-muted-foreground">
       {children}

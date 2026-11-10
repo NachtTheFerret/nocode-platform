@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-test("the page loads and shows that the API is up", async ({ page }) => {
-  const health = page.waitForResponse((response) => response.url().endsWith("/api/health"));
+test("the home page loads the projects from the API", async ({ page }) => {
+  const projects = page.waitForResponse((response) => response.url().endsWith("/api/projects"));
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
-  expect((await health).status()).toBe(200);
-  await expect(page.getByText(/^The API is up/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Projets" })).toBeVisible();
+  expect((await projects).status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Nouveau projet" })).toBeVisible();
 });

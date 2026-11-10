@@ -41,7 +41,7 @@ function TextField({
 }
 
 /** What a form says when the server cannot be reached. */
-export const UNREACHABLE = "The server could not be reached: try again.";
+export const UNREACHABLE = "Le serveur ne répond pas : réessayez.";
 
 /** The message of an error of the API, which the generated client keeps as `info`. */
 function apiMessage(info: unknown) {
@@ -60,7 +60,7 @@ export function errorMessage(error: Error & { status?: number; info?: unknown })
   if (error.status === undefined) {
     return UNREACHABLE;
   }
-  return error.message || apiMessage(error.info) || `The server answered ${error.status}.`;
+  return error.message || apiMessage(error.info) || `Le serveur a répondu ${error.status}.`;
 }
 
 /**

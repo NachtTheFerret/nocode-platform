@@ -1,4 +1,3 @@
-// Shared by the browser and Node, one file per subject, each exported here. The empty export
-// keeps this file a module while it exports nothing else.
-// oxlint-disable-next-line typescript/no-useless-empty-export
-export {};
+// Shared by the browser and Node, one file per subject, each exported here.
+export * from "./admin";
+export * from "./projects";

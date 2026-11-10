@@ -11,6 +11,8 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
     extends: [nodeEnv(runtimeEnv), loggerEnv(runtimeEnv), dbEnv(runtimeEnv), queueEnv(runtimeEnv)],
     server: {
       PORT: z.coerce.number().int().default(3000),
+      // The key of the admin API (/admin/v1). None: the admin API is closed.
+      ADMIN_API_KEY: z.string().min(32).optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

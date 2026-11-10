@@ -14,7 +14,7 @@ export const wfSteps = wf.table(
     runId: uuid()
       .notNull()
       .references(() => wfRuns.id, { onDelete: "cascade" }),
-    /** The path of the step: `notify[3].send-mail`. */
+    /** The path of the step: `notify.3.send_mail`, a turn of a loop then the id of the step. */
     stepKey: text().notNull(),
     kind: text({ enum: ["step", "sleep", "wait"] }).notNull(),
     status: text({ enum: ["pending", "running", "completed", "failed", "skipped"] }).notNull(),

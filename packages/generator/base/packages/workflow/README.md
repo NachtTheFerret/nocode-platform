@@ -388,6 +388,7 @@ sequenceDiagram
 | `dispatcher.ts`      | La distribution des événements                |
 | `wake.ts`            | La file de réveil BullMQ, une par application |
 | `runtime.ts`         | Les blocs, les appels HTTP, les réponses      |
+| `admin.ts`           | Les lectures de l'API d'administration        |
 | `background-loop.ts` | Les tâches qui tournent en fond               |
 | `codec.ts`           | La conversion des valeurs pour la base        |
 | `duration.ts`        | La conversion des durées                      |
@@ -396,6 +397,12 @@ sequenceDiagram
 
 Les tables s'importent depuis `@repo/workflow/tables`. Leurs migrations sont dans
 `packages/db/migrations`.
+
+`admin.ts` (`@repo/workflow/admin`) porte les lectures de l'API d'administration :
+`createAdmin(db)` donne les workflows et leurs runs par statut, les runs par pages, un run et ses
+étapes, une étape et ses valeurs. Elle ne lit que ce que le moteur écrit, sur ses index, et rend
+les valeurs en JSON simple (`readable` : une date en ISO, un `bigint` en chiffres), jamais dans
+l'encodage d'un rejeu.
 
 `runtime.ts` (`@repo/workflow/runtime`) porte ce qu'utilisent les workflows et les blocs :
 `defineBlock` pour un bloc custom, `httpRequest` pour un appel d'étape (avec sa clé d'idempotence),

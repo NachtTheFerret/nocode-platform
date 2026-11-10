@@ -26,7 +26,7 @@ export const TIMINGS = {
 };
 
 /** What the workflows of the tests leave behind, outside of the tables of the engine. */
-export const effects = pgSchema("wf_torture").table("effects", {
+export const effects = pgSchema("wf_robustness").table("effects", {
   id: bigint({ mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
   name: text().notNull(),
   idempotencyKey: text("idempotency_key"),
@@ -49,7 +49,7 @@ export function testEvent(name: string): EventDefinition {
 }
 
 /** An external call, then a write in the transaction of its checkpoint. */
-export const paymentWorkflow = testWorkflow("torture-payment", async (ctx) => {
+export const paymentWorkflow = testWorkflow("robustness-payment", async (ctx) => {
   const paid = await ctx.step("external", async ({ idempotencyKey }) => {
     await recordEffect(ctx.db, "external", idempotencyKey);
     return "paid";
@@ -68,7 +68,7 @@ export const paymentWorkflow = testWorkflow("torture-payment", async (ctx) => {
 const NAP = "800ms";
 
 /** A step, a sleep, a step. */
-export const napWorkflow = testWorkflow("torture-nap", async (ctx) => {
+export const napWorkflow = testWorkflow("robustness-nap", async (ctx) => {
   await ctx.step("before", async () => {
     await recordEffect(ctx.db, "before");
     return 1;

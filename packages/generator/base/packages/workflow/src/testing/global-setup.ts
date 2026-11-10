@@ -16,9 +16,9 @@ export default async function setup(project: TestProject) {
   const client = new Client({ connectionString });
   await client.connect();
   await client.query("select pg_advisory_lock($1)", [TESTS_LOCK]);
-  await client.query("create schema if not exists wf_torture");
+  await client.query("create schema if not exists wf_robustness");
   await client.query(`
-    create table if not exists wf_torture.effects (
+    create table if not exists wf_robustness.effects (
       id bigint generated always as identity primary key,
       name text not null,
       idempotency_key text

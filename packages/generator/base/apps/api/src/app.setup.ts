@@ -13,7 +13,8 @@ export function configureApp(app: INestApplication) {
 }
 
 export function createOpenApiDocument(app: INestApplication) {
-  const config = new DocumentBuilder().setTitle("API").setVersion("1.0.0").build();
+  // The admin API asks a key, given as a bearer token.
+  const config = new DocumentBuilder().setTitle("API").setVersion("1.0.0").addBearerAuth().build();
   return SwaggerModule.createDocument(app, config, {
     // Method names are unique across controllers and name the generated client functions.
     operationIdFactory: (_controllerKey, methodKey) => methodKey,

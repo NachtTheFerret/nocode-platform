@@ -309,7 +309,7 @@ async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
 
 **Repoussé :** branches parallèles, sous-workflows, limites de concurrence, annulation, workflow de gestion d'erreurs, cron (BullMQ le gère déjà), outillage de versioning, purge des runs terminés et des émissions anciennes (section 5). La gestion des échecs par étape et par bloc est décrite en section 4.7.
 
-### 4.6 Tests de torture (écrits avant le moteur)
+### 4.6 Tests de robustesse (écrits avant le moteur)
 
 1. Crash après l'exécution d'une étape mais avant son checkpoint : l'étape est rejouée avec la même clé d'idempotence, et une étape en base exécutée dans la transaction du checkpoint n'est jamais appliquée deux fois.
 2. Crash pendant un `sleep` : le run se réveille à l'heure prévue après redémarrage.
@@ -425,23 +425,23 @@ Dans l'app générée, cette table est un **miroir du code** : au démarrage, ch
 
 ### `runs` — exécutions
 
-| Colonne                 | Type        | Contraintes / rôle                                                              |
-| ----------------------- | ----------- | ------------------------------------------------------------------------------- |
-| `id`                    | uuid        | PK                                                                              |
-| `workflow_id`           | uuid        | FK → `workflows.id`                                                             |
-| `version`               | int         |                                                                                 |
-| —                       | —           | FK composite (`workflow_id`, `version`) → `workflow_versions`                   |
-| `status`                | text        | `pending`, `running`, `sleeping`, `waiting`, `completed`, `failed`, `cancelled` |
-| `input`                 | jsonb       |                                                                                 |
-| `output`                | jsonb       |                                                                                 |
-| `error`                 | jsonb       |                                                                                 |
-| `trigger_occurrence_id` | uuid        | FK → `event_occurrences.id`, nullable ; l'émission qui a démarré le run         |
-| `idempotency_key`       | text        | unique, nullable                                                                |
-| `lease_owner`           | text        | nullable                                                                        |
-| `lease_until`           | timestamptz | nullable                                                                        |
-| `wake_at`               | timestamptz | prochaine échéance (sleep ou délai d'attente)                                   |
-| `created_at`            | timestamptz |                                                                                 |
-| `finished_at`           | timestamptz | nullable                                                                        |
+| Colonne                 | Type        | Contraintes / rôle                                                                        |
+| ----------------------- | ----------- | ----------------------------------------------------------------------------------------- |
+| `id`                    | uuid        | PK                                                                                        |
+| `workflow_id`           | uuid        | FK → `workflows.id`                                                                       |
+| `version`               | int         |                                                                                           |
+| —                       | —           | FK composite (`workflow_id`, `version`) → `workflow_versions`                             |
+| `status`                | text        | `pending`, `running`, `sleeping`, `waiting`, `paused`, `completed`, `failed`, `cancelled` |
+| `input`                 | jsonb       |                                                                                           |
+| `output`                | jsonb       |                                                                                           |
+| `error`                 | jsonb       |                                                                                           |
+| `trigger_occurrence_id` | uuid        | FK → `event_occurrences.id`, nullable ; l'émission qui a démarré le run                   |
+| `idempotency_key`       | text        | unique, nullable                                                                          |
+| `lease_owner`           | text        | nullable                                                                                  |
+| `lease_until`           | timestamptz | nullable                                                                                  |
+| `wake_at`               | timestamptz | prochaine échéance (sleep ou délai d'attente)                                             |
+| `created_at`            | timestamptz |                                                                                           |
+| `finished_at`           | timestamptz | nullable                                                                                  |
 
 ### `steps` — journal
 
@@ -530,7 +530,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 **Phase 0 — le moteur (plus gros risque technique)**
 
 1. Schéma Drizzle des six tables dans `packages/workflow` (`@repo/workflow`), migrations dans `packages/db/migrations` avec celles de l'app (ADR 0005).
-2. Tests de torture (section 4.6), écrits avant le moteur.
+2. Tests de robustesse (section 4.6), écrits avant le moteur.
 3. Moteur minimal : `step`, `sleep`, `waitFor`, `emit`, runner avec bail et rejeu, dispatcher de l'outbox, tâche de rattrapage, jusqu'à ce que tous les tests passent.
 4. Un workflow `create-order` écrit à la main dans une app Nest du template : déclencheur HTTP en synchrone, puis un workflow déclenché par l'événement qui suit.
 5. Un visualiseur de runs simple (chronologie de la table `steps`) : outil de debug du moteur et première brique de l'éditeur.
@@ -546,7 +546,18 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 3. Plusieurs applications par projet, et les packages partagés. Fait : un document par application, le modèle d'API de la base copié pour chacune, un package par module dont plusieurs applications utilisent les événements ou les blocs. Le moteur de chaque application a sa file de réveil et ne prend que les runs de ses workflows ; les événements passent d'une application à l'autre par l'outbox.
 4. La régénération par fusion à trois. Fait, en local (`generate`) : la plateforme garde la base, et fusionne fichier par fichier par `git merge-file`. À venir avec l'éditeur : afficher les conflits, et livrer une génération par une PR sur GitHub, la base avançant à sa fusion.
 
-**Phase 3 — l'éditeur.** Le visualiseur de runs de la phase 0 (étape 5) devient son premier écran, puis l'éditeur de pile d'étapes. Il n'a besoin que du format : il peut avancer en parallèle du générateur. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après.
+**Phase 3 — l'éditeur.** Le visualiseur de runs de la phase 0 (étape 5) devient son premier écran, puis l'éditeur de pile d'étapes. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après. Décidé avec le propriétaire : l'outil centralise les runs de tous les projets, qu'ils tournent en local ou sur un serveur. Chaque projet généré a une API d'administration (`/admin/v1`, une clé par API, décrite dans son OpenAPI), que le serveur de l'outil appelle pour chaque environnement du projet (son URL et sa clé, gardée chiffrée) ; un utilisateur qui quitte l'outil la garde pour ses propres outils. Pas de comptes tant que l'outil ne tourne que sur la machine du propriétaire ; l'éditeur parle français. Dans cet ordre :
+
+1. L'API d'administration en lecture, dans les projets générés : les workflows, les runs, un run et ses étapes, une étape et ses valeurs. Fait.
+2. Les projets et leurs environnements dans l'outil, puis le visualiseur centralisé.
+3. Les actions : annuler, mettre en pause et reprendre, réessayer un run échoué depuis l'étape en échec, relancer avec la même entrée, activer et couper un workflow. Annuler ne défait rien ; une pause prend le statut `paused` (accepté par le propriétaire : `status` est un `text` sans contrainte, il n'y a pas de migration). Un run en cours s'arrête à sa prochaine étape, puisque chaque écriture d'un worker vérifie son bail et le statut `running`.
+4. Les runs posés sur la pile de leur définition.
+5. Générer depuis l'outil, en local, par la CLI.
+6. Le cœur de l'éditeur dans le format : ce qu'une étape peut référencer, les opérations permises à une place.
+7. L'éditeur de pile.
+8. Les modifications sûres : l'avertissement d'une nouvelle version, et les refus restés ouverts (une route à paramètre qui en capte une autre, une colonne retirée qu'une ancienne version utilise).
+9. L'ouverture aux utilisateurs : comptes, génération sur le serveur, zip.
+10. La mise à jour par une PR GitHub, et les conflits dans l'éditeur.
 
 ---
 
@@ -586,7 +597,7 @@ Implémente en Drizzle les six tables de la section 5 dans le schéma Postgres `
 - les index partiels, le GIN sur event_occurrences.payload, l'unicité partielle de (run_id, matched_occurrence_id).
 Identifiants avec uuidv7() natif de Postgres 18. Génère la migration et vérifie qu'elle s'applique sur une base vide.
 
-Étape C — Tests de torture, avant le moteur
+Étape C — Tests de robustesse, avant le moteur
 Écris avec Vitest, contre un vrai Postgres et un vrai Valkey, les dix scénarios de la section 4.6.
 - Pour la plupart, utilise des points d'injection de pannes dans le runner : des hooks de test qui interrompent l'exécution à un endroit précis, par exemple juste avant l'écriture d'un checkpoint.
 - Ajoute au moins un test qui lance des workers dans des processus enfants et les tue avec SIGKILL.

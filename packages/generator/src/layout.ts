@@ -1,6 +1,6 @@
-import type { Issue } from "@repo/definition";
+import type { Issue, Workflow } from "@repo/definition";
 
-import { eventFile as eventFileName, pascalCase } from "./names";
+import { camelCase, eventFile as eventFileName, pascalCase } from "./names";
 
 // Where everything goes in the project, as one would file it by hand: an app per folder of
 // apps/, a folder per module in it, the tables of every app in packages/db, and what several
@@ -12,7 +12,7 @@ export const SCHEMA = "packages/db/src/schema.ts";
 export const RUNTIME_IMPORT = "@repo/workflow/runtime";
 
 /** The code of an app. */
-export const srcOf = (app: string) => `apps/${app}/src`;
+const srcOf = (app: string) => `apps/${app}/src`;
 
 /** Where files go, and how code imports them. */
 export interface Folder {
@@ -90,8 +90,11 @@ export const eventFile = (folder: Folder, id: string) => ({
   alias: `${folder.alias}/events/${eventFileName(id)}`,
 });
 
-/** Folders of the template, and folders a module has for itself: the root has them too. */
-const TAKEN_AT_THE_TOP = new Set(["app", "health"]);
+/**
+ * At the top of an app, the modules app.module.ts has already: the root's own (`AppModule`) and
+ * those of the base. In any module, the folders a module has for itself.
+ */
+const TAKEN_AT_THE_TOP = new Set(["app", "database", "env", "health", "logger", "valkey"]);
 const TAKEN_IN_A_MODULE = new Set(["blocks", "events", "workflows"]);
 
 interface Filed {
@@ -102,15 +105,15 @@ interface Filed {
 /** What would land on a folder or a file that already has a use. */
 export function refusePlaces(documents: { folder: string; items: Filed[] }[]): Issue[] {
   const issues: Issue[] = [];
-  const classes = new Map<string, string>([["App", "the root"]]);
+  const classes = new Map<string, string>();
   for (const { folder, items } of documents) {
     for (const item of items) {
       if (!item.module) {
         continue;
       }
       const document = `${folder}/${item.id}`;
-      const [top, ...rest] = item.module.split("/");
-      if (TAKEN_AT_THE_TOP.has(top!) || [top!, ...rest].some((s) => TAKEN_IN_A_MODULE.has(s))) {
+      const segments = item.module.split("/");
+      if (TAKEN_AT_THE_TOP.has(segments[0]!) || segments.some((s) => TAKEN_IN_A_MODULE.has(s))) {
         issues.push({
           document,
           path: "module",
@@ -120,7 +123,6 @@ export function refusePlaces(documents: { folder: string; items: Filed[] }[]): I
         continue;
       }
       // Every module up the path becomes a class too.
-      const segments = item.module.split("/");
       for (let depth = 1; depth <= segments.length; depth += 1) {
         const path = segments.slice(0, depth).join("/");
         const name = placeOf(path, "").className;
@@ -138,6 +140,59 @@ export function refusePlaces(documents: { folder: string; items: Filed[] }[]): I
     }
   }
   return issues;
+}
+
+/**
+ * What the model of an API answers itself, before any workflow: its health checks, and its OpenAPI
+ * documentation, which `SwaggerModule.setup("docs")` serves in JSON and YAML too.
+ */
+const BASE_ROUTES = new Map([
+  ["GET /health", "its health checks"],
+  ["GET /docs", "its documentation"],
+  ["GET /docs-json", "its documentation"],
+  ["GET /docs-yaml", "its documentation"],
+]);
+
+/**
+ * The method names of the base's controllers: each is the operationId of its route, which must be
+ * unique in the API.
+ */
+const BASE_OPERATIONS = new Map([["checkHealth", "its health checks"]]);
+
+/**
+ * A workflow on a route of the base would never answer, and one named as a method of the base would
+ * give the API a second operation of that name: every app has these. Express ignores the case and
+ * a final slash.
+ */
+export function refuseBaseRoutes(workflows: Workflow[]): Issue[] {
+  return workflows.flatMap((workflow) => {
+    if (workflow.trigger.type !== "http") {
+      return [];
+    }
+    const { method, path } = workflow.trigger;
+    const shape = path.replace(/(.)\/$/, "$1").toLowerCase();
+    const issues: Issue[] = [];
+    const taken = BASE_ROUTES.get(`${method} ${shape}`);
+    if (taken !== undefined) {
+      issues.push({
+        document: `workflows/${workflow.id}`,
+        path: "trigger.path",
+        code: "same_route",
+        message: `The app answers ${method} ${path} already, with ${taken}`,
+      });
+    }
+    const operation = camelCase(workflow.id);
+    const owner = BASE_OPERATIONS.get(operation);
+    if (owner !== undefined) {
+      issues.push({
+        document: `workflows/${workflow.id}`,
+        path: "id",
+        code: "same_operation",
+        message: `The app has an operation ${operation} already, for ${owner}`,
+      });
+    }
+    return issues;
+  });
 }
 
 /**

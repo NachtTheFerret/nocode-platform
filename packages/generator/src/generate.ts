@@ -1,17 +1,13 @@
 import {
   type App,
-  appSchema,
-  blockSchema,
+  type Catalog,
   type Documents,
   type Event,
-  eventSchema,
   type Issue,
+  parseDefinition,
   servingApp,
-  type Table,
-  tableSchema,
-  validateDefinition,
+  type Step,
   type Workflow,
-  workflowSchema,
 } from "@repo/definition";
 
 import {
@@ -23,7 +19,7 @@ import {
   schemaSource,
 } from "./assembly";
 import { compareEvents, compareWorkflows } from "./compare";
-import { type Catalog, controllerSource, eventSource } from "./controller";
+import { controllerSource, eventSource } from "./controller";
 import { tableSource } from "./fields";
 import {
   blockFile,
@@ -34,6 +30,7 @@ import {
   packageName,
   parentOf,
   placeOf,
+  refuseBaseRoutes,
   refusePackages,
   refusePlaces,
   SCHEMA,
@@ -49,14 +46,15 @@ export interface GeneratedFile {
   content: string;
 }
 
-interface KeptVersion {
+/** A version of a workflow, and the definition it was generated from. */
+interface WorkflowVersion {
   version: number;
   definition: Workflow;
 }
 
 /** What was generated last: the point of comparison of the next generation. */
 export interface Versions {
-  workflows: Record<string, KeptVersion & { kept: KeptVersion[] }>;
+  workflows: Record<string, WorkflowVersion & { kept: WorkflowVersion[] }>;
   events: Record<string, Event>;
 }
 
@@ -116,32 +114,44 @@ function byModule<T extends { module?: string | undefined }>(items: T[]) {
   return groups;
 }
 
-/** The events and the blocks a workflow uses: its trigger, and its steps, however deep. */
+/** The events, blocks and tables a workflow uses: its trigger, and its steps, however deep. */
 function usesOf(workflow: Workflow) {
   const events = new Set<string>();
   const blocks = new Set<string>();
+  const tables = new Set<string>();
   if (workflow.trigger.type === "event") {
     events.add(workflow.trigger.event);
   }
-  const visit = (value: unknown) => {
-    if (Array.isArray(value)) {
-      value.forEach(visit);
-      return;
+  // Steps only: a value may be an object with an `op`.
+  const visit = (list: Step[]) => {
+    for (const step of list) {
+      if (step.op === "emit" || step.op === "wait_for") {
+        events.add(step.event);
+      }
+      if (step.op === "custom") {
+        blocks.add(step.block);
+      }
+      if (step.op === "db.get" || step.op === "db.insert" || step.op === "db.update") {
+        tables.add(step.table);
+      }
+      if ("steps" in step) {
+        visit(step.steps);
+      }
+      if (step.op === "if") {
+        visit(step.then);
+        visit(step.else ?? []);
+      }
+      if (step.op === "try") {
+        visit(step.catch ?? []);
+        visit(step.finally ?? []);
+      }
+      if ("undo" in step && step.undo) {
+        visit(step.undo.steps);
+      }
     }
-    if (value === null || typeof value !== "object") {
-      return;
-    }
-    const step = value as { op?: unknown; event?: unknown; block?: unknown };
-    if ((step.op === "emit" || step.op === "wait_for") && typeof step.event === "string") {
-      events.add(step.event);
-    }
-    if (step.op === "custom" && typeof step.block === "string") {
-      blocks.add(step.block);
-    }
-    Object.values(value).forEach(visit);
   };
   visit(workflow.steps);
-  return { events, blocks };
+  return { events, blocks, tables };
 }
 
 /** One workflow to write: its last version, or one kept for the runs that may replay it. */
@@ -161,17 +171,15 @@ export function generate(
   documents: Documents,
   previous: Versions = { workflows: {}, events: {} },
 ): Generation {
-  const invalid = validateDefinition(documents);
-  if (invalid.length > 0) {
-    throw new DefinitionError(invalid);
+  const { issues, definition: parsed } = parseDefinition(documents);
+  if (!parsed) {
+    throw new DefinitionError(issues);
   }
-  const apps: App[] = documents.apps.map((d) => appSchema.parse(d)).toSorted(byId);
-  const tables: Table[] = documents.tables.map((d) => tableSchema.parse(d)).toSorted(byId);
-  const events: Event[] = documents.events.map((d) => eventSchema.parse(d)).toSorted(byId);
-  const workflows: Workflow[] = documents.workflows
-    .map((d) => workflowSchema.parse(d))
-    .toSorted(byId);
-  const blocks = documents.blocks.map((d) => blockSchema.parse(d)).toSorted(byId);
+  const apps = parsed.apps.toSorted(byId);
+  const tables = parsed.tables.toSorted(byId);
+  const events = parsed.events.toSorted(byId);
+  const workflows = parsed.workflows.toSorted(byId);
+  const blocks = parsed.blocks.toSorted(byId);
 
   const refused = [
     ...refuseSameVariable(
@@ -195,6 +203,7 @@ export function generate(
       { folder: "workflows", items: workflows },
       { folder: "blocks", items: blocks },
     ]),
+    ...refuseBaseRoutes(workflows),
   ];
   for (const event of events) {
     const before = previous.events[event.id];
@@ -207,13 +216,15 @@ export function generate(
       });
     }
   }
-  if (refused.length > 0) {
-    throw new DefinitionError(refused);
-  }
 
+  const catalog: Catalog = {
+    tables: new Map(tables.map((t) => [t.id, t])),
+    events: new Map(events.map((e) => [e.id, e])),
+    blocks: new Map(blocks.map((b) => [b.id, b])),
+  };
   const appOf = (module: string | undefined) => servingApp(apps, module).id;
 
-  // The versions first: a kept version is code too, which uses events and blocks.
+  // The versions first: a kept version is code too, which uses events, blocks and tables.
   const versions: Versions = {
     workflows: {},
     events: Object.fromEntries(events.map((event) => [event.id, event])),
@@ -232,17 +243,32 @@ export function generate(
     const app = appOf(workflow.module);
     toWrite.push({ workflow, version, app });
     for (const old of kept) {
-      const { module: _before, ...definition } = old.definition;
       toWrite.push({
-        workflow: {
-          ...definition,
-          ...(workflow.module === undefined ? {} : { module: workflow.module }),
-        },
+        workflow: { ...old.definition, module: workflow.module },
         version: old.version,
         kept: old.version,
         app,
       });
+      // What it uses must still be in the definition, or its code would not compile: nothing
+      // retires a kept version yet.
+      const uses = usesOf(old.definition);
+      const removed = [
+        ...[...uses.events].filter((id) => !catalog.events.has(id)).map((id) => `events/${id}`),
+        ...[...uses.blocks].filter((id) => !catalog.blocks.has(id)).map((id) => `blocks/${id}`),
+        ...[...uses.tables].filter((id) => !catalog.tables.has(id)).map((id) => `data/${id}`),
+      ];
+      for (const document of removed) {
+        refused.push({
+          document,
+          path: "id",
+          code: "used_by_kept_version",
+          message: `Version ${old.version} of ${workflow.id}, kept for the runs under way, still uses it`,
+        });
+      }
     }
+  }
+  if (refused.length > 0) {
+    throw new DefinitionError(refused);
   }
 
   // Who uses each event and block: the app of its module, and the apps of the workflows that
@@ -262,7 +288,7 @@ export function generate(
     uses.events.forEach((id) => use(`events/${id}`, app));
     uses.blocks.forEach((id) => {
       use(`blocks/${id}`, app);
-      callers.set(id, (callers.get(id) ?? new Set()).add(app));
+      callers.set(`blocks/${id}`, (callers.get(`blocks/${id}`) ?? new Set()).add(app));
     });
   }
   const isShared = (document: string) => (users.get(document)?.size ?? 0) > 1;
@@ -278,11 +304,6 @@ export function generate(
     throw new DefinitionError(packageRefusals);
   }
 
-  const catalog: Catalog = {
-    tables: new Map(tables.map((t) => [t.id, t])),
-    events: new Map(events.map((e) => [e.id, e])),
-    blocks: new Map(blocks.map((b) => [b.id, b])),
-  };
   const eventImport = (id: string): Import => ({
     name: eventVariable(id),
     from: eventFile(folderOf(`events/${id}`, catalog.events.get(id)?.module), id).alias,
@@ -320,9 +341,7 @@ export function generate(
     // It imports from a package the events it declares or uses, and the blocks it calls.
     const imported = shared
       .filter(({ document }) =>
-        document.startsWith("events/")
-          ? users.get(document)?.has(app.id)
-          : callers.get(document.slice("blocks/".length))?.has(app.id),
+        (document.startsWith("events/") ? users : callers).get(document)?.has(app.id),
       )
       .map(({ module }) => packageName(module));
     return { app, packages: [...new Set(imported)].toSorted() };

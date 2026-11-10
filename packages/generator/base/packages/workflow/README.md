@@ -4,8 +4,7 @@ Ce package exécute des **workflows durables** : des suites d'étapes qui surviv
 redémarrages. Si un worker meurt au milieu d'un workflow, un autre reprend là où il s'était arrêté,
 sans refaire ce qui est déjà terminé.
 
-Il fonctionne uniquement sous Node. Les choix de conception sont expliqués dans
-`docs/decisions/0016-workflows-durables.md`.
+Il fonctionne uniquement sous Node.
 
 ## Exemple
 
@@ -59,7 +58,7 @@ depuis l'application : `engine.emit("order.paid", { orderId: 1 })`.
 
 ## Dans l'API Nest
 
-Le moteur est branché dans `apps/api/src/workflows` : l'API le démarre après ses
+Chaque application branche son moteur dans `apps/<id>/src/workflows` : elle le démarre après les
 migrations et l'arrête proprement. Un workflow y est une classe décorée `@Workflow`, que son module
 déclare dans ses `providers`, et un module déclare ses événements avec
 `WorkflowsModule.forFeature({ events })`. Le moteur les découvre au démarrage. Un contrôleur lance
@@ -82,17 +81,17 @@ export class ShipOrderWorkflow implements WorkflowRun<z.output<typeof orderPaid.
 
 Un même workflow s'exécute de deux façons :
 
-|                       | Durable (`engine.trigger`, un événement) | Dans la requête (`engine.runSync`)           |
-| --------------------- | ---------------------------------------- | -------------------------------------------- |
-| Enregistré dans `wf`  | Oui, chaque étape                        | Non                                          |
-| Si le processus meurt | Le run reprend                           | Il s'arrête là, un `undo` en cours est perdu |
-| `sleep` et `waitFor`  | Oui                                      | Refusés : une requête ne peut pas attendre   |
-| Résultat              | Dans le run                              | Rendu à l'appelant                           |
+|                       | Durable (`engine.trigger`, un événement) | Dans la requête (`workflows.run`, `engine.runSync`) |
+| --------------------- | ---------------------------------------- | --------------------------------------------------- |
+| Enregistré dans `wf`  | Oui, chaque étape                        | Non                                                 |
+| Si le processus meurt | Le run reprend                           | Il s'arrête là, un `undo` en cours est perdu        |
+| `sleep` et `waitFor`  | Oui                                      | Refusés : une requête ne peut pas attendre          |
+| Résultat              | Dans le run                              | Rendu à l'appelant                                  |
 
 ```ts
-@Post()
+@Post("orders")
 createOrder(@Body({ schema: createOrderInput }) body: CreateOrderInput) {
-  return this.engine.runSync(createOrder, body);
+  return this.workflows.run(CreateOrderWorkflow, body);
 }
 ```
 
@@ -108,7 +107,9 @@ ne prend que les runs de ses workflows : une application n'exécute jamais le co
 Un événement émis par une application démarre les workflows abonnés des autres, et débloque leurs
 attentes. Le dispatcher qui le distribue, quelle que soit son application, crée tous les runs et
 réveille ceux de la sienne ; la tâche de rattrapage des autres réveille les leurs dans la seconde.
-Chaque application déclare les événements qu'elle émet ou attend, même ceux d'une autre.
+Chaque application déclare les événements qu'elle émet, qu'elle attend ou qui démarrent ses
+workflows, même ceux d'une autre. Un slug de workflow est unique dans tout le projet : le moteur
+reconnaît les runs de son application à leur slug.
 
 ## Ce qu'un workflow peut faire
 
@@ -323,7 +324,8 @@ flowchart TD
    - Pour une écriture en base, utilisez `transactional: true` et écrivez avec `ctx.db` : l'écriture
      et l'enregistrement de l'étape partent ensemble, donc une seule fois.
 4. **Pas de `step`, `sleep`, `waitFor`, `try` ou `rollback` à l'intérieur d'une étape.**
-5. **Déclarez chaque événement** dans `events`. Sinon, le run échoue en arrivant à cet appel.
+5. **Déclarez chaque événement** dans `events`. Sinon, le run échoue en arrivant à cet appel ; pour
+   l'événement qui démarre un workflow, c'est `createEngine` qui refuse.
 6. **Une étape rend des valeurs simples** : du JSON, `Date`, `BigInt` ou `undefined`, 256 Kio au
    maximum par défaut.
 
@@ -352,8 +354,8 @@ faire tourner en même temps.
 - **Le worker** exécute les workflows. Il prend un run pour un temps limité (un _bail_) et le
   prolonge tant qu'il travaille. S'il meurt, le bail expire et un autre worker reprend le run.
 - **Le dispatcher** distribue les événements émis : il crée les runs abonnés et débloque les attentes.
-- **La tâche de rattrapage** vérifie chaque seconde dans Postgres ce qui doit repartir : pauses
-  terminées, délais dépassés, workers morts, réveils perdus.
+- **La tâche de rattrapage** vérifie chaque seconde dans Postgres ce qui doit repartir parmi les
+  runs de son application : pauses terminées, délais dépassés, workers morts, réveils perdus.
 
 Voici ce qui se passe quand un worker meurt :
 

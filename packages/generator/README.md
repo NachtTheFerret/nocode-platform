@@ -5,14 +5,17 @@ rangé comme un projet écrit à la main, et qui ne dépend pas de la plateforme
 
 ```bash
 pnpm --filter @repo/generator generate <dossier de la définition> <dossier du projet>
-pnpm --filter @repo/db db:generate
 ```
+
+Pnpm lance les commandes dans `packages/generator` : donnez des chemins absolus.
 
 La commande valide la définition, génère le monorepo, formaté, et le fusionne dans le dossier du
 projet (créé s'il n'existe pas) avec ce que l'utilisateur y a modifié. Elle ne touche ni à la base,
-ni à git ; le projet démarre ensuite avec `pnpm install` puis `pnpm bootstrap`. Ce qu'elle doit
-savoir de la génération précédente (les versions des workflows, le contenu de chaque fichier
-généré) reste à côté de la définition, dans `generation.json` : jamais dans le projet.
+ni à git. Dans le dossier du projet, la première fois : `pnpm install` puis `pnpm bootstrap`, qui
+crée la première migration ; après une régénération : `pnpm install`, puis
+`pnpm --filter @repo/db db:generate` si une table a changé. Ce qu'elle doit savoir de la génération
+précédente (les versions des workflows, le contenu de chaque fichier généré) reste à côté de la
+définition, dans `generation.json` : jamais dans le projet.
 
 ## La base des monorepos
 
@@ -27,10 +30,11 @@ applications du propriétaire, et on la modifie directement ici.
   son package) et `{{APP_PORT}}` (son `port`, 3000 par défaut). Son `package.json` reçoit les
   packages des modules partagés qu'elle importe.
 - **Le moteur des applications générées est une copie à elles,** dans `base/packages/workflow`,
-  avec ses tests de torture. Le générateur les retire des projets des utilisateurs ;
-  `check-project` les garde et les fait tourner. Ce moteur évolue indépendamment de celui de la
-  plateforme. Il porte aussi ce que le code généré utilise : `defineBlock`, `httpRequest` et
-  `toResponse` (`@repo/workflow/runtime`).
+  avec ses tests de torture. Le générateur retire des projets des utilisateurs ces tests et ce
+  qu'eux seuls lisent (leur configuration, `.env.example`) : `pnpm bootstrap` n'y écrit donc pas de
+  `packages/workflow/.env`. `check-project` les garde et les fait tourner. Ce moteur évolue
+  indépendamment de celui de la plateforme. Il porte aussi ce que le code généré utilise :
+  `defineBlock`, `httpRequest` et `toResponse` (`@repo/workflow/runtime`).
 - **Deux fichiers changent de nom en sortant :** `gitignore` et `oxlint-config.ts`, qui
   s'appliqueraient sinon à la plateforme.
 - **`{{PROJECT_NAME}}` et `{{PROJECT_TITLE}}`** reçoivent le nom du projet (`name` de
@@ -77,39 +81,16 @@ dans le package de son module** (`@repo/orders`, `@repo/orders-shipping` pour un
 celles dont un workflow le déclenche, l'émet ou l'attend ; un bloc, par l'application de son module
 et par celles qui l'appellent. Les tables restent toutes dans `packages/db`. Chaque module déclare
 au moteur de son application ses propres événements, et ceux des modules d'autres applications que
-ses workflows utilisent.
+ses workflows émettent, attendent ou qui les démarrent : `createEngine` refuse un workflow dont
+l'application ne déclare pas l'événement qui le démarre.
 
 **Chaque application a son moteur, qui ne prend que les runs de ses workflows**, réveillés par sa
-propre file (`wf-wake-<id>`). Un événement passe d'une application à l'autre par la base : le
-dispatcher qui le traite crée les runs de toutes les applications, réveille ceux de la sienne, et
-le rattrapage des autres réveille les leurs (en une seconde). Les migrations s'appliquent au
-démarrage d'une seule application à la fois, sous un verrou Postgres. Les tests des applications
-passent l'un après l'autre : ils partagent la base de test.
-
-## Régénérer : la fusion à trois
-
-L'utilisateur peut modifier le code généré : la génération suivante garde ses modifications. Pour
-chaque fichier, elle compare trois versions : la base, ce que la génération précédente avait écrit
-(gardé par la plateforme dans `generation.json`), le fichier tel que le projet l'a laissé, et la
-nouvelle génération. C'est la fusion de `pnpm features update` du template, par
-`git merge-file`.
-
-| Le projet…                                  | La génération…          | Résultat                                     |
-| ------------------------------------------- | ----------------------- | -------------------------------------------- |
-| n'a pas touché au fichier                   | le change               | Nouvelle version                             |
-| l'a modifié                                 | ne le change pas        | Rien ne bouge                                |
-| l'a modifié                                 | le change ailleurs      | Les deux modifications                       |
-| l'a modifié                                 | change les mêmes lignes | Marqueurs de conflit, fichier signalé        |
-| l'a supprimé                                | ne le change pas        | Il reste supprimé                            |
-| l'a supprimé                                | le change               | Il reste supprimé, et c'est signalé          |
-| n'a pas touché au fichier                   | ne l'écrit plus         | Supprimé : un workflow retiré ne laisse rien |
-| l'a modifié                                 | ne l'écrit plus         | Gardé, et signalé                            |
-| a un fichier écrit à la main au même chemin | en écrit un nouveau     | Fusionné comme deux ajouts : conflit signalé |
-
-Ce que la génération n'a jamais écrit (les blocs, les tests écrits à la main) n'est pas touché. La
-commande donne la liste de ce qui est à regarder et sort en erreur ; `generation.json` avance
-quand même : le projet a le résultat, marqueurs compris, et la génération suivante part de
-celle-ci. Les correctifs de la base, comme une évolution du moteur, arrivent par la même voie.
+propre file (`wf-wake-<id>`). Le slug d'un workflow est unique dans le projet : le moteur reconnaît
+les runs de son application à leur slug. Un événement passe d'une application à l'autre par la
+base : le dispatcher qui le traite crée les runs de toutes les applications, réveille ceux de la
+sienne, et le rattrapage des autres réveille les leurs (en une seconde). Les migrations
+s'appliquent au démarrage d'une seule application à la fois, sous un verrou Postgres. Les tests des
+applications passent l'un après l'autre : ils partagent la base de test.
 
 **Les workflows sont des classes Nest.** Chacune est décorée `@Workflow({ slug, trigger, input })`
 et implémente `run(ctx, input)` ; son module la déclare dans ses `providers`, et elle peut recevoir
@@ -119,10 +100,46 @@ modules que l'application importe, et les événements qu'ils déclarent avec
 workflow par `this.workflows.run(CreateOrderWorkflow, body)`. Les événements restent des constantes
 (`defineEvent`), un fichier chacun.
 
-Quelques noms sont pris : un module ne s'appelle pas `app` ou `health` à la racine, ni `workflows`,
-`events` ou `blocks` à aucun niveau. Deux modules qui donneraient la même classe (`shop-items` et
-`shop/items`) sont refusés, comme un module partagé dont le package aurait le nom d'un package du
-projet (`db`, `queue`, `workflow`…) et une application qui aurait le nom du projet.
+Quelques noms sont pris : un module ne s'appelle pas `app`, `database`, `env`, `health`, `logger`
+ou `valkey` à la racine (`app.module.ts` importe déjà ces modules), ni `workflows`, `events` ou
+`blocks` à aucun niveau. Deux modules qui donneraient la même classe (`shop-items` et `shop/items`)
+sont refusés, comme un module partagé dont le package aurait le nom d'un package du projet (`db`,
+`queue`, `workflow`…) et une application qui aurait le nom du projet. Un workflow ne répond pas à
+une route de la base : `GET /health`, `/docs`, `/docs-json` ou `/docs-yaml`, quelles que soient la
+casse et une barre finale ; une autre méthode sur ces chemins est acceptée. Un workflow HTTP ne
+porte pas non plus le nom d'une méthode de la base (`check-health` donnerait `checkHealth`, déjà
+l'opération de `/health`). Ces refus arrivent ensemble, chacun avec son document ; ceux des
+packages partagés viennent une fois les autres levés.
+
+## Régénérer : la fusion à trois
+
+L'utilisateur peut modifier le code généré : la génération suivante garde ses modifications. Pour
+chaque fichier, elle compare trois versions : la base (ce que la génération précédente avait écrit,
+gardé par la plateforme dans `generation.json`), le fichier tel que le projet l'a laissé, et la
+nouvelle génération. C'est la fusion de `pnpm features update` du template, par `git merge-file`.
+
+| Le projet…                                                  | La génération…          | Résultat                                     |
+| ----------------------------------------------------------- | ----------------------- | -------------------------------------------- |
+| n'a pas touché au fichier                                   | le change               | Nouvelle version                             |
+| l'a modifié                                                 | ne le change pas        | Rien ne bouge                                |
+| l'a modifié                                                 | le change ailleurs      | Les deux modifications                       |
+| l'a modifié                                                 | change les mêmes lignes | Marqueurs de conflit, fichier signalé        |
+| l'a supprimé                                                | ne le change pas        | Il reste supprimé                            |
+| l'a supprimé                                                | le change               | Il reste supprimé, et c'est signalé          |
+| n'a pas touché au fichier                                   | ne l'écrit plus         | Supprimé : un workflow retiré ne laisse rien |
+| l'a modifié                                                 | ne l'écrit plus         | Gardé, et signalé                            |
+| a un fichier écrit à la main au même chemin                 | en écrit un nouveau     | Fusionné comme deux ajouts : conflit signalé |
+| a un dossier là où la génération a un fichier, ou l'inverse | y écrit                 | Rien n'est écrasé, c'est signalé             |
+
+Ce que la génération n'a jamais écrit (les blocs, les tests écrits à la main) n'est pas touché. La
+commande donne la liste de ce qui est à regarder et sort en erreur ; `generation.json` avance
+quand même : le projet a le résultat, marqueurs compris, et la génération suivante part de
+celle-ci. Un fichier qu'elle n'a pas pu écrire, parce que le projet a un dossier à sa place ou un
+fichier à la place de son dossier, garde sa base précédente, ou aucune : un nouveau fichier est
+écrit par la génération suivante une fois la place libre, et un fichier que le projet a remplacé
+reste retiré (signalé si la génération le change). Un dossier de projet absent ou vide reçoit tout,
+comme à la première génération ; les versions des workflows restent, pour les runs en cours. Les
+correctifs de la base, comme une évolution du moteur, arrivent par la même voie.
 
 ## Comment une définition devient du code
 
@@ -140,9 +157,18 @@ flowchart LR
 - **Dans un workflow durable, une expression qui décide d'un `if` ou d'une boucle est journalisée.**
   Au rejeu, elle garde sa valeur.
 - **Ce qui peut être `null` est lu avec `?.`** : un `db.get` sans `or_fail`, un `wait_for` expiré, une
-  étape ignorée avec `null`.
-- **Les noms choisis par le générateur ont une majuscule** (`productsTable`, `stepInfo`) : les `id` de
-  la définition sont en snake_case, ils ne peuvent donc pas les masquer.
+  étape ignorée avec `null`, et ce qu'une transaction ignorée aurait écrit, qui vaut `null`.
+- **Une référence devient un accès :** sous le premier segment, un index (`0`, `12`) lit un élément
+  de tableau, et toute autre clé, même commençant par un chiffre (`3ds`, `01`), une propriété :
+  `label.body.3ds.0` donne `label.body["3ds"][0]`.
+- **Une condition sur `null` devient `isNull` ou `isNotNull`** : `{ "col": null }` et
+  `{ "col": { "ne": null } }`, car `= NULL` et `<> NULL` ne sont jamais vrais en SQL.
+- **Les noms que le générateur choisit ont une majuscule** (`productsTable`, `stepInfo`) : les `id`
+  des étapes et les variables de boucle, en snake_case, ne peuvent pas les masquer. Ces noms ne se
+  masquent pas entre eux : le contexte d'une boucle est `<id>LoopCtx`, distinct de ceux des
+  branches, des `try` et des `undo` (`ThenCtx`, `ElseCtx`, `TryCtx`, `CatchCtx`, `FinallyCtx`,
+  `UndoCtx`). Les noms sans majuscule qu'il importe ou reçoit (`ctx`, `input`, `z`, `eq`, `sql`…)
+  sont refusés par la validation comme nom d'étape ou de variable de boucle.
 
 **Le journal montre ce sur quoi chaque étape travaille** (`steps.input`) : les filtres d'un
 `db.get`, les valeurs d'un `db.insert` ou d'un `db.update`, la méthode, l'URL et le corps d'un
@@ -151,19 +177,29 @@ valeurs sont recalculées pour le journal : une expression qui n'est pas pure (u
 l'heure) peut y montrer une autre valeur que celle utilisée.
 
 Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps (`POST`, `PUT`,
-`PATCH`) ou de la query (`GET`, `DELETE`), où les nombres et les booléens sont convertis.
+`PATCH`) ou de la query (`GET`, `DELETE`), où les nombres et les booléens sont convertis. Dans une
+réponse, un champ facultatif (une colonne ou une entrée facultative, un champ qui vaut `null` par
+défaut, une sortie qu'une étape `code` peut omettre) peut être `null` ou absent : une requête qui
+omet une entrée facultative que la réponse renvoie reçoit une réponse valide, pas une 500.
 
 ## Les versions
 
 À chaque génération, chaque workflow est comparé à celui de la génération précédente.
 
-| Changement                                               | Résultat                                                        |
-| -------------------------------------------------------- | --------------------------------------------------------------- |
-| Ajouter une étape à la fin, modifier un réglage          | Même version : un run en cours peut continuer                   |
-| Retirer, déplacer, remplacer une étape, changer son `op` | Nouvelle version, l'ancienne reste dans le code                 |
-| Ajouter une étape dans un bloc                           | Nouvelle version : au rejeu, elle passerait avant les suivantes |
-| Workflow HTTP                                            | Jamais de version : aucun run ne dure                           |
-| Événement : autre chose qu'ajouter un champ optionnel    | Refusé                                                          |
+| Changement                                                                                        | Résultat                                                                |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Ajouter une étape à la fin, modifier une durée, des valeurs, `retry`…                             | Même version : un run en cours peut continuer                           |
+| Retirer, déplacer, remplacer une étape ; changer son `op`, sa `table`, son `block` ou son `event` | Nouvelle version, l'ancienne reste dans le code                         |
+| Ajouter une étape dans un bloc                                                                    | Nouvelle version : au rejeu, elle passerait avant les suivantes         |
+| Lire après une transaction une valeur qu'elle ne rendait pas                                      | Nouvelle version : ses runs en cours ne l'ont pas gardée                |
+| Changer le déclencheur d'un workflow durable, même vers HTTP                                      | Nouvelle version : ses runs en cours gardent l'ancienne                 |
+| Workflow HTTP à la génération précédente, même devenu durable                                     | Jamais de version : aucun run ne dure                                   |
+| Événement : autre chose qu'ajouter un champ optionnel                                             | Refusé                                                                  |
+| Retirer un événement, un bloc ou une table qu'une ancienne version utilise                        | Refusé, sur le document retiré : l'ancienne version ne compilerait plus |
+
+L'ancienne version reste dans le même module, comme une classe à part : `FulfillOrderWorkflowV1`,
+dans `fulfill-order.v1.ts`. Un workflow dont l'`id` finit comme elle (`fulfill-order-v1`) garde sa
+propre classe, `FulfillOrderV1Workflow`.
 
 ## Vérifier le code généré
 
@@ -175,10 +211,17 @@ Génère le monorepo entier de la boutique et des définitions de `fixtures/oper
 par élément) dans `../nocode-check-project`, avec une deuxième API (`fixtures/shipping.json`) qui
 sert `orders/shipping`, puis le lance comme son utilisateur : `pnpm install`, `pnpm bootstrap`, et
 le check complet avec les tests du moteur, `fixtures/boutique.test.ts` et
-`fixtures/shipping.test.ts`. Le projet a ses propres conteneurs, sur les ports 55432 et 56379 :
-l'infrastructure de la plateforme continue de tourner. Comptez quelques minutes ; à
-lancer avant de fusionner un changement du générateur. Le dossier est supprimé à la fin, sauf avec
-`--keep` ou en cas d'échec ; la commande suivante le supprime de toute façon.
+`fixtures/shipping.test.ts`. Il génère trois fois, comme un utilisateur qui régénère : d'abord avec
+l'ancienne version de `job-versioned` (`fixtures/job-versioned.before.json`) ; puis, après des
+modifications à la main, avec la version qui casse, et la fusion doit les garder sans conflit ;
+enfin de la même définition, qui ne doit rien changer. Il ajoute ensuite ce que l'utilisateur écrit
+à la main : le bloc `fixtures/send-invoice.ts` dans `packages/billing`, que `blocks` doit trouver
+avec son module et décrire comme la définition, et les tests.
+
+Le projet a ses propres conteneurs, sur les ports 55432 et 56379 : l'infrastructure de la
+plateforme continue de tourner. Comptez quelques minutes ; à lancer avant de fusionner un
+changement du générateur. Le dossier est supprimé à la fin, sauf avec `--keep` ou en cas d'échec ;
+la commande suivante le supprime de toute façon.
 
 ## Blocs custom
 
@@ -186,32 +229,46 @@ lancer avant de fusionner un changement du générateur. Le dossier est supprim�
 pnpm --filter @repo/generator blocks <dossier du projet> <dossier de la définition>
 ```
 
-Importe chaque fichier des dossiers `blocks/` des applications et des packages des modules
-partagés, et écrit `blocks/<id>.json`, avec le module de son dossier (ou de son package) :
-l'éditeur construit son formulaire sans exécuter le code du projet.
+Importe chaque fichier `.ts` des dossiers `blocks/` des applications et des packages des modules
+partagés, sauf leurs tests (`*.test.ts`), et écrit `blocks/<id>.json`, avec le module de son
+dossier (ou de son package) : l'éditeur construit son formulaire sans exécuter le code du projet.
+L'entrée y est décrite comme une étape la donne : un champ qui a une valeur par défaut n'est pas
+requis. La version d'un document monte quand le nom, l'entrée ou la sortie du bloc change. Le
+projet doit être installé (`pnpm install`) : un bloc importe `zod` et `@repo/workflow/runtime` du
+projet.
 
 ## Limites
 
 - Une ancienne version reste dans le code pour toujours : la retirer quand plus aucun run ne
   l'utilise (`draining`, `retired`) demande de lire la base du projet déployé.
+- Retirer une colonne qu'une ancienne version écrit ou filtre, ou changer les entrées d'un bloc
+  qu'elle appelle, n'est pas refusé : l'erreur n'apparaît qu'au `typecheck` du projet. Seuls un
+  événement, un bloc ou une table retirés le sont.
 - Les événements automatiques des tables (`orders.created`…) ne sont pas générés.
-- Une erreur dans une expression TypeScript apparaît au `typecheck` du projet, dans le code généré.
+- Une expression qui n'est pas du TypeScript arrête la génération, au formatage, avec le fichier
+  généré où elle est ; une erreur de type apparaît au `typecheck` du projet, dans le code généré.
 - Un bloc écrit à la main ne change pas de place tout seul : quand une deuxième application
   l'appelle, il faut le déplacer dans le package de son module.
 - La base de test d'un développeur garde les runs qu'une application crée pour une autre : ils
   s'exécutent aux tests suivants de celle-ci.
 
-| Fichier dans `src/` | Rôle                                             |
-| ------------------- | ------------------------------------------------ |
-| `generate.ts`       | L'ensemble : valide, compare, liste les fichiers |
-| `layout.ts`         | Où va chaque chose, et les noms déjà pris        |
-| `monorepo.ts`       | La base, et le modèle copié pour chaque app      |
-| `assembly.ts`       | Les modules, `app.module.ts`, `schema.ts`…       |
-| `workflow.ts`       | Une fonction de workflow                         |
-| `controller.ts`     | Le contrôleur et les événements d'un module      |
-| `fields.ts`         | Les tables Drizzle et les schémas Zod            |
-| `compare.ts`        | Ce qui casse les runs en cours                   |
-| `read.ts`           | La lecture des documents                         |
-| `project.ts`        | L'écriture dans un projet                        |
-| `check-project.ts`  | La vérification dans un vrai projet              |
-| `cli.ts`            | Les commandes                                    |
+## Les fichiers
+
+| Fichier dans `src/` | Rôle                                                                  |
+| ------------------- | --------------------------------------------------------------------- |
+| `generate.ts`       | L'ensemble : valide, compare, liste les fichiers                      |
+| `layout.ts`         | Où va chaque chose, et les noms déjà pris                             |
+| `monorepo.ts`       | La base, et le modèle copié pour chaque app                           |
+| `assembly.ts`       | Les modules, `app.module.ts`, `schema.ts`…                            |
+| `workflow.ts`       | La classe `@Workflow` d'un workflow, ou d'une ancienne version gardée |
+| `controller.ts`     | Le contrôleur d'un module, et le fichier d'un événement               |
+| `fields.ts`         | Les tables Drizzle et les schémas Zod                                 |
+| `source.ts`         | Les valeurs de la définition écrites en code, et les imports          |
+| `names.ts`          | Les noms des variables, des classes et des fichiers                   |
+| `compare.ts`        | Ce qui casse les runs en cours                                        |
+| `read.ts`           | La lecture des documents                                              |
+| `project.ts`        | La fusion à trois dans un projet, et le formatage                     |
+| `blocks.ts`         | Les blocs custom : leurs dossiers, leurs fichiers, leur document      |
+| `check-project.ts`  | La vérification dans un vrai projet                                   |
+| `cli.ts`            | Les commandes                                                         |
+| `loader.ts`         | Les imports sans extension, pour les commandes                        |

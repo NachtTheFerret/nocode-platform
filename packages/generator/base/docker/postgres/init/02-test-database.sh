@@ -1,7 +1,7 @@
 #!/bin/sh
 # The database of the tests, next to that of the app, when APP_TEST_DB names it: in dev only,
 # where docker/compose.yaml sets it. Runs once on an empty volume, and again from
-# `pnpm bootstrap`, which a volume made before it needs: each step leaves what exists.
+# `pnpm bootstrap`, which brings it back if it was dropped: each step leaves what exists.
 set -eu
 
 if [ -z "${APP_TEST_DB:-}" ]; then

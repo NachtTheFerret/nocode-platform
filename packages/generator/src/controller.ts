@@ -1,15 +1,9 @@
-import type { Block, Event, Field, Fields, Step, Table, Value, Workflow } from "@repo/definition";
+import type { Catalog, Event, Field, Fields, Step, Table, Value, Workflow } from "@repo/definition";
 
 import { fieldSchema, objectSchema } from "./fields";
 import { type Place, RUNTIME_IMPORT, workflowFile } from "./layout";
 import { camelCase, eventVariable, pascalCase, workflowClass } from "./names";
 import { Imports, isExpr, isRef, json, propertyName } from "./source";
-
-export interface Catalog {
-  tables: Map<string, Table>;
-  events: Map<string, Event>;
-  blocks: Map<string, Block>;
-}
 
 const AUTOMATIC: Fields = { id: { type: "uuid" }, created_at: { type: "datetime" } };
 
@@ -17,7 +11,10 @@ function rowFields(table: Table | undefined): Fields | undefined {
   return table && { ...AUTOMATIC, ...table.columns };
 }
 
-/** Calls `visit` on every step of a list, however deep. */
+/**
+ * Calls `visit` on every step of a list, however deep, but not in an undo: an undo that fails is
+ * only logged, so its refusals never answer the request, and its values are not the response's.
+ */
 function walk(list: Step[], visit: (step: Step) => void) {
   for (const step of list) {
     visit(step);
@@ -279,7 +276,6 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
   ].join("\n");
 }
 
-/** The events of a module. */
 /** One event: its name and the schema of its payload. */
 export function eventSource(event: Event) {
   const imports = new Imports();

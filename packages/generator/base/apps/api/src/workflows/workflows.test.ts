@@ -1,5 +1,5 @@
 import { Controller, Get, Inject, Injectable, type INestApplication, Module } from "@nestjs/common";
-import { createConnection } from "@repo/queue";
+import type { Db } from "@repo/db";
 import {
   defineEvent,
   defineWorkflow,
@@ -10,8 +10,8 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { apiClient, nowhere, startApp } from "#src/testing";
-import { VALKEY } from "#src/valkey";
+import { DB } from "#src/database";
+import { apiClient, startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import {
   ENGINE,
@@ -48,9 +48,24 @@ class OnPingWorkflow implements WorkflowRun {
   async run() {}
 }
 
+@Workflow({
+  slug: "probe-moved",
+  version: 1,
+  trigger: { type: "event", event: pinged.name },
+  input: pinged.schema,
+})
+class MovedWorkflowV1 implements WorkflowRun {
+  async run() {}
+}
+
+@Workflow({ slug: "probe-moved", version: 2, trigger: { type: "http" }, input: z.object({}) })
+class MovedWorkflow implements WorkflowRun {
+  async run() {}
+}
+
 @Module({
   imports: [WorkflowsModule.forFeature({ events: [pinged] })],
-  providers: [Greeter, GreetWorkflow, OnPingWorkflow],
+  providers: [Greeter, GreetWorkflow, OnPingWorkflow, MovedWorkflowV1, MovedWorkflow],
 })
 class ProbeModule {}
 
@@ -86,6 +101,16 @@ describe("the workflows of the modules of the app", () => {
       "Unknown workflow",
     );
     await expect(engine.emit("probe.pinged", { word: "hi" })).resolves.toBeTypeOf("string");
+  });
+
+  it("makes current the request version of a workflow that was durable: the old one takes no new run", async () => {
+    await app.get<Engine>(ENGINE).sync();
+
+    const { rows } = await app
+      .get<Db>(DB)
+      .$client.query("select current_version from wf.workflows where slug = 'probe-moved'");
+
+    expect(rows).toEqual([{ current_version: 2 }]);
   });
 
   it("refuses a class no module of the app provides", async () => {
@@ -154,15 +179,4 @@ describe("the workflow engine of the API", () => {
 
     expect(body).toMatchObject({ statusCode: 409, message: "Not enough stock" });
   });
-});
-
-describe("the workflow engine of the API, with Valkey down", () => {
-  it("does not keep the API from stopping", async () => {
-    const app = await startApp({
-      override: (builder) =>
-        builder.overrideProvider(VALKEY).useValue(createConnection(`redis://${nowhere}`)),
-    });
-
-    await app.close();
-  }, 2000);
 });

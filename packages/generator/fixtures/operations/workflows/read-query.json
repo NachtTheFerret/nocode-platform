@@ -22,6 +22,10 @@
     "limit": {
       "type": "int",
       "default": 10
+    },
+    "note": {
+      "type": "string",
+      "default": null
     }
   },
   "steps": [],
@@ -30,13 +34,16 @@
       "ref": "input.count"
     },
     "ratio": {
-      "expr": "input.ratio ?? null"
+      "ref": "input.ratio"
     },
     "active": {
       "ref": "input.active"
     },
     "limit": {
       "ref": "input.limit"
+    },
+    "note": {
+      "ref": "input.note"
     }
   }
 }

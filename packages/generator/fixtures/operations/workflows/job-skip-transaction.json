@@ -36,7 +36,7 @@
       },
       "set": {
         "stock": {
-          "expr": "written === undefined ? 3 : 4"
+          "expr": "written === null ? 3 : 4"
         }
       }
     }

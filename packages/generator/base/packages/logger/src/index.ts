@@ -34,7 +34,7 @@ export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
     redact: {
       // The headers: dropped by the serializers above, which run first.
       paths: [
-        // An error of Discord names the token of the interaction in its URL, and holds the reply.
+        // An HTTP client may put on its errors the URL it called, a token in it, and the body sent.
         "err.url",
         "err.requestBody",
         // pg-pool puts its client on an error: the user, the host, the secret key of its backend.

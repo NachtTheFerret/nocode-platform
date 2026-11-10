@@ -34,10 +34,12 @@ function refSource(path: string, nullable: ReadonlySet<string>) {
   const [name, ...rest] = path.split(".") as [string, ...string[]];
   const access = (segment: string, index: number) => {
     const optional = index === 0 && nullable.has(name);
-    if (/^\d/.test(segment)) {
-      return `${optional ? "?." : ""}[${segment}]`;
+    if (IDENTIFIER.test(segment)) {
+      return `${optional ? "?." : "."}${segment}`;
     }
-    return `${optional ? "?." : "."}${segment}`;
+    // An index stays a number; another key, such as `3ds` or `01`, is a string.
+    const key = /^(0|[1-9]\d*)$/.test(segment) ? segment : json(segment);
+    return `${optional ? "?." : ""}[${key}]`;
   };
   return name + rest.map(access).join("");
 }

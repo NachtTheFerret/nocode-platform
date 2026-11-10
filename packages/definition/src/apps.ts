@@ -1,4 +1,4 @@
-import { type App, DEFAULT_PORT } from "./documents";
+import { type App, DEFAULT_PORT, type Workflow } from "./documents";
 import type { Issue } from "./validate";
 
 /** Whether `module` is `path` or one of its sub-modules. */
@@ -77,6 +77,38 @@ export function checkApps(apps: readonly App[], modules: ReadonlySet<string>): I
       ports.set(port, app.id);
     } else {
       report(app, "port", "same_port", `${other} listens on ${port} too`);
+    }
+  }
+  return issues;
+}
+
+/**
+ * Two workflows of one app on one route: the first registered would answer for both. Express
+ * ignores the case, a final slash and the names of the parameters.
+ */
+export function checkRoutes(apps: readonly App[], workflows: readonly Workflow[]): Issue[] {
+  const issues: Issue[] = [];
+  const routes = new Map<string, string>();
+  for (const workflow of workflows) {
+    if (workflow.trigger.type !== "http") {
+      continue;
+    }
+    const { method, path } = workflow.trigger;
+    const shape = path
+      .replaceAll(/:\w+/g, ":")
+      .replace(/(.)\/$/, "$1")
+      .toLowerCase();
+    const route = `${servingApp(apps, workflow.module).id} ${method} ${shape}`;
+    const other = routes.get(route);
+    if (other === undefined) {
+      routes.set(route, workflow.id);
+    } else {
+      issues.push({
+        document: `workflows/${workflow.id}`,
+        path: "trigger.path",
+        code: "same_route",
+        message: `${other} answers ${method} ${path} already`,
+      });
     }
   }
   return issues;

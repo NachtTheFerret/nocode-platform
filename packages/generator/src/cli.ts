@@ -1,14 +1,13 @@
 // pnpm --filter @repo/generator generate <definition folder> <project folder>
 // pnpm --filter @repo/generator blocks <project folder> <definition folder>
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import type { Issue } from "@repo/definition";
 
-import { blockDocument } from "./blocks";
+import { blockDocument, type BlockDocument, blockFoldersOf, blockIds, importBlock } from "./blocks";
 import { DefinitionError } from "./generate";
-import { blockFoldersOf, generateInto, type GenerationState } from "./project";
+import { generateInto, type GenerationState } from "./project";
 import { readDefinition } from "./read";
 
 /** Kept next to the definition, on the side of the platform: never in the project. */
@@ -45,7 +44,9 @@ async function runGenerate(definition: string, project: string) {
       process.exitCode = 1;
       return;
     }
-    console.log("Next: pnpm --filter @repo/db db:generate");
+    console.log(
+      `Next, in ${project}: pnpm install, then pnpm bootstrap the first time, or pnpm --filter @repo/db db:generate if a table changed.`,
+    );
   } catch (error) {
     if (error instanceof DefinitionError) {
       printIssues(error.issues);
@@ -60,19 +61,13 @@ async function runBlocks(project: string, definition: string) {
   mkdirSync(target, { recursive: true });
   const { documents } = readDefinition(definition);
   for (const folder of blockFoldersOf(project, documents)) {
-    for (const file of readdirSync(folder.path).toSorted()) {
-      if (!file.endsWith(".ts")) {
-        continue;
-      }
-      const id = file.slice(0, -".ts".length);
-      const module = (await import(pathToFileURL(join(folder.path, file)).href)) as {
-        default: Parameters<typeof blockDocument>[1];
-      };
+    for (const id of blockIds(folder.path)) {
+      const block = await importBlock(join(folder.path, `${id}.ts`));
       const path = join(target, `${id}.json`);
       const previous = existsSync(path)
-        ? (JSON.parse(readFileSync(path, "utf8")) as Parameters<typeof blockDocument>[2])
+        ? (JSON.parse(readFileSync(path, "utf8")) as BlockDocument)
         : undefined;
-      const document = blockDocument(id, module.default, previous, folder.module);
+      const document = blockDocument(id, block, previous, folder.module);
       writeFileSync(path, `${JSON.stringify(document, null, 2)}\n`);
       console.log(`blocks/${id}.json`);
     }

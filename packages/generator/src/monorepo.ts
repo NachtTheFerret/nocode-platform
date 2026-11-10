@@ -11,8 +11,8 @@ import {
   type Versions,
 } from "./generate";
 
-/** The files every monorepo starts from: the project's own base, not the owner's template. */
-export const BASE = join(import.meta.dirname, "..", "base");
+/** The files every monorepo starts from: the platform's base, not the owner's template. */
+const BASE = join(import.meta.dirname, "..", "base");
 
 /** Renamed when written: in the base, they would apply to the platform itself. */
 const RENAMED: Record<string, string> = {
@@ -33,19 +33,37 @@ export function projectName(title: string) {
     .replace(/^-+|-+$/g, "");
 }
 
-function baseFiles(directory = BASE): string[] {
+/**
+ * What base/gitignore keeps out of git: a run or an install in base/ leaves them there, and a
+ * project must not get them, a local .env least of all.
+ */
+const IGNORED = new Set([
+  "node_modules",
+  ".turbo",
+  "dist",
+  ".vitest",
+  ".env",
+  ".env.prod",
+  "openapi.json",
+]);
+
+export function baseFiles(directory = BASE): string[] {
   return readdirSync(directory).flatMap((name) => {
+    if (IGNORED.has(name)) {
+      return [];
+    }
     const path = join(directory, name);
     return statSync(path).isDirectory() ? baseFiles(path) : [path];
   });
 }
 
 /**
- * The tests of the engine: they guard the copy the base holds, so check-project runs them, but a
- * project of a user leaves them out, as it leaves out the engine's design.
+ * The tests of the engine, and what only they use (their config, their .env.example): they guard
+ * the copy the base holds, so check-project runs them, but a project of a user leaves them out,
+ * as it leaves out the engine's design.
  */
 const ENGINE_TESTS =
-  /^packages\/workflow\/(src\/(testing|torture)\/|src\/[^/]+\.test\.ts$|vitest\.config\.ts$|turbo\.json$)/;
+  /^packages\/workflow\/(src\/(testing|torture)\/|src\/[^/]+\.test\.ts$|vitest\.config\.ts$|turbo\.json$|\.env\.example$)/;
 const ENGINE_PACKAGE = "packages/workflow/package.json";
 
 type Manifest = Record<string, Record<string, string>>;
@@ -79,7 +97,7 @@ const MIGRATED = `"@repo/db#db:migrate:test"`;
  * What the tests of an app wait for, besides the migrations: those of the engine empty its
  * tables, and those of the other apps run workflows of the same names on the same database.
  */
-function testsAfter(file: string, content: string, tasks: [task: string, why: string][]) {
+export function testsAfter(file: string, content: string, tasks: [task: string, why: string][]) {
   if (tasks.length === 0) {
     return content;
   }
@@ -103,14 +121,14 @@ export interface BaseOptions {
 }
 
 /**
- * The files of an app, from the model of its type. `previous`: the app whose tests run before
- * its own.
+ * The files of an app, from the model of its type. `testedBefore`: the app whose tests run just
+ * before its own.
  */
 function appFiles(
   model: string,
   content: string,
   { app, packages }: GeneratedApp,
-  previous: string | undefined,
+  testedBefore: string | undefined,
   engineTests: boolean,
 ) {
   const filled = content
@@ -121,26 +139,23 @@ function appFiles(
     return { path, content: withPackages(filled, packages) };
   }
   if (model === "turbo.jsonc") {
-    const tasks: [string, string][] = [
-      ...(engineTests
-        ? [["@repo/workflow#test", "The tests of the engine empty its tables."] as [string, string]]
-        : []),
-      ...(previous
-        ? [
-            [
-              `${previous}#test`,
-              "The apps share the database of the tests: one after the other.",
-            ] as [string, string],
-          ]
-        : []),
-    ];
+    const tasks: [task: string, why: string][] = [];
+    if (engineTests) {
+      tasks.push(["@repo/workflow#test", "The tests of the engine empty its tables."]);
+    }
+    if (testedBefore) {
+      tasks.push([
+        `${testedBefore}#test`,
+        "The apps share the database of the tests: one after the other.",
+      ]);
+    }
     return { path, content: testsAfter(path, filled, tasks) };
   }
   return { path, content: filled };
 }
 
 /** The base, with the names of the project put in, and the model of an app copied for each. */
-export function baseOf(
+function baseOf(
   title: string,
   apps: GeneratedApp[],
   { engineTests = false }: BaseOptions = {},

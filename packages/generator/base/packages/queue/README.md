@@ -1,7 +1,7 @@
 # @repo/queue
 
-Bus BullMQ sur Valkey, par lequel les apps se passent du travail : avec `bot`, le bot y demande
-ses écritures à l'API.
+Files BullMQ sur Valkey. Le moteur de workflows y réveille ses runs, une file par application
+(`wf-wake-<id>`) ; les runs eux-mêmes sont dans Postgres.
 
 - `createConnection(url, logger)` : connexion ioredis adaptée à BullMQ, qui dit au `logger`
   quand Valkey tombe et quand il revient (une ligne chaque fois, pas une par reconnexion).

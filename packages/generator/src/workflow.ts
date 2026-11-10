@@ -3,7 +3,7 @@ import type { Retry, Step, Value, Workflow } from "@repo/definition";
 import { objectSchema } from "./fields";
 import { RUNTIME_IMPORT } from "./layout";
 import { blockVariable, eventVariable, local, tableVariable, workflowClass } from "./names";
-import { containsExpr, Imports, isExpr, isRef, json, valueSource } from "./source";
+import { containsExpr, Imports, isExpr, isRef, json, objectSource, valueSource } from "./source";
 
 /** Where the code of a workflow finds what it uses from other modules. */
 export interface CodePaths {
@@ -17,6 +17,12 @@ const ENGINE = "@repo/workflow";
 const DECORATOR = "#src/workflows/workflow.decorator";
 
 const COMPARISONS = new Set(["gte", "gt", "lte", "lt", "ne"]);
+
+/** The keys of a step that hold settings: records whose keys name columns or fields. */
+const SETTINGS = new Set(["where", "set", "values", "headers", "payload", "match", "input"]);
+
+/** The keys of a step, an undo or a workflow that hold steps; every other key holds values. */
+const STEP_LISTS = new Set(["steps", "then", "else", "catch", "finally", "undo"]);
 
 type Comparison = Record<string, Value>;
 
@@ -58,23 +64,35 @@ function mentionedNames(root: unknown, ...ignored: unknown[]) {
       names.add(word);
     }
   };
-  const visit = (value: unknown) => {
+  const visit = (value: unknown, inValue = false) => {
     if (ignored.includes(value)) {
       return;
     }
     if (Array.isArray(value)) {
-      value.forEach(visit);
+      value.forEach((item) => visit(item, inValue));
     } else if (value !== null && typeof value === "object") {
       if (isRef(value)) {
         names.add(value.ref.split(".")[0]!);
       } else if (isExpr(value)) {
         words(value.expr);
+      } else if (inValue) {
+        // In a value, an object with an `op` is data, not a step: its keys are not settings.
+        Object.values(value).forEach((item) => visit(item, true));
       } else {
         const { op, code } = value as { op?: unknown; code?: unknown };
         if (op === "code" && typeof code === "string") {
           words(code);
         }
-        Object.values(value).forEach(visit);
+        for (const [key, item] of Object.entries(value)) {
+          if (STEP_LISTS.has(key)) {
+            visit(item);
+          } else if (typeof op === "string" && SETTINGS.has(key)) {
+            // A field or a column may be named `ref` or `expr`: settings are read value by value.
+            Object.values(item ?? {}).forEach((setting) => visit(setting, true));
+          } else {
+            visit(item, true);
+          }
+        }
       }
     }
   };
@@ -96,6 +114,14 @@ function givesValue(step: Step) {
     default:
       return false;
   }
+}
+
+/** What a transaction gives: the values of its steps read outside it, after it or by its undo. */
+export function transactionOutputs(workflow: Workflow, step: StepOf<"transaction">) {
+  const outside = mentionedNames(workflow, step.steps);
+  return step.steps
+    .filter((inner) => givesValue(inner) && outside.has(inner.id))
+    .map((inner) => inner.id);
 }
 
 function usesContext(step: Step): boolean {
@@ -124,7 +150,8 @@ export function workflowSource(
   const imports = new Imports();
 
   const value = (item: Value) => valueSource(item, nullable);
-  const object = (item: Record<string, Value>) => value(item);
+  // Settings: their keys name columns or fields, which may be `ref` or `expr`.
+  const object = (item: Record<string, Value>) => objectSource(item, nullable);
   const table = (id: string) => imports.add(DB, tableVariable(id));
 
   function conditions(tableId: string, where: Record<string, unknown>) {
@@ -133,6 +160,10 @@ export function workflowSource(
       const target = `${variable}.${column}`;
       if (isComparison(test)) {
         const [operator, operand] = Object.entries(test)[0] as [string, Value];
+        if (operator === "ne" && operand === null) {
+          // `<> null` is never true in SQL.
+          return `${imports.add(DRIZZLE, "isNotNull")}(${target})`;
+        }
         return `${imports.add(DRIZZLE, operator)}(${target}, ${value(operand)})`;
       }
       if (test === null) {
@@ -297,7 +328,7 @@ export function workflowSource(
     const inUndo = mentionedNames(step.undo);
     let output = "";
     if (step.op === "transaction") {
-      const names = outputs(step).filter((id) => inUndo.has(id));
+      const names = transactionOutputs(workflow, step).filter((id) => inUndo.has(id));
       output = names.length > 0 ? `{ ${names.join(", ")} }` : "";
     } else if (givesValue(step) && inUndo.has(step.id)) {
       output = step.id;
@@ -312,14 +343,6 @@ export function workflowSource(
     return [...(uses ? [context] : rest.length > 0 ? [`_${context}`] : []), ...rest].join(", ");
   }
 
-  /** What a transaction hands over: to the steps after it, and to its undo. */
-  function outputs(step: StepOf<"transaction">) {
-    const outside = mentionedNames(workflow, step.steps);
-    return step.steps
-      .filter((inner) => givesValue(inner) && outside.has(inner.id))
-      .map((inner) => inner.id);
-  }
-
   const infoParameter = (body: string) => (/\bstepInfo\b/.test(body) ? "stepInfo" : "");
 
   function skipsToNull(step: StepOf<EffectOp>) {
@@ -327,7 +350,7 @@ export function workflowSource(
   }
 
   function transaction(step: StepOf<"transaction">, place: Place) {
-    const handed = outputs(step);
+    const handed = transactionOutputs(workflow, step);
     const afterwards = mentionedNames(workflow, step.steps, step.undo);
     const names = handed.filter((id) => afterwards.has(id));
     const inner = steps(step.steps, { ...place, inTransaction: true, retry: undefined });
@@ -344,7 +367,7 @@ export function workflowSource(
     for (const name of names) {
       nullable.add(name);
     }
-    const reads = names.map((name) => `const ${name} = ${result}?.${name};`);
+    const reads = names.map((name) => `const ${name} = ${result}?.${name} ?? null;`);
     return [`const ${result} = ${call}`, ...reads].join("\n");
   }
 
@@ -411,7 +434,7 @@ export function workflowSource(
   function loop(step: StepOf<"loop">, place: Place) {
     const items = local(step.id, "Items");
     const index = local(step.as, "Index");
-    const name = local(step.id, "Ctx");
+    const name = local(step.id, "LoopCtx");
     const scope = `const ${name} = ${place.ctx}.scope(\`${step.id}.\${${index}}\`);`;
     const inner = steps(step.steps, { ...place, ctx: name });
     return [
@@ -443,7 +466,6 @@ export function workflowSource(
   function waitFor(step: StepOf<"wait_for">, place: Place) {
     const declared = isRead(step) ? `const ${step.id} = ` : "";
     const event = imports.add(paths.event(step.event), eventVariable(step.event));
-    imports.add("zod", "z");
     const match = step.match ? `match: ${object(step.match)}, ` : "";
     return `${declared}await ${place.ctx}.waitFor<z.output<typeof ${event}.schema>>(${json(step.id)}, ${json(step.event)}, { ${match}timeout: ${json(step.timeout)} });`;
   }
@@ -532,9 +554,24 @@ export function workflowSource(
     properties.push("rollbackOnFailure: false,");
   }
   const runBody = `${body}${returned}`;
-  // Not the option of the journal, which only has the name.
-  const readsInput = /\binput\b(?!: \(\) => \()/.test(runBody);
-  const readsContext = /\bctx\b/.test(runBody);
+  // From the definition, not the text: a message or a column may say input, or ctx.
+  const mentioned = mentionedNames(workflow);
+  const readsInput = mentioned.has("input");
+  /**
+   * Whether steps use the context they are written with. A fail never does; an if does when its
+   * condition may differ on replay, which makes it a step, or when its branches do: they scope
+   * that context or use it as it is.
+   */
+  const writesContext = (list: Step[]): boolean =>
+    list.some(
+      (step) =>
+        step.op !== "fail" &&
+        (step.op !== "if" ||
+          (durable && containsExpr(step.cond)) ||
+          writesContext([...step.then, ...(step.else ?? [])])),
+    );
+  // An expression is code: it may use the context where no step does.
+  const readsContext = writesContext(workflow.steps) || mentioned.has("ctx");
   const context = readsContext ? "ctx: WorkflowContext" : "_ctx: WorkflowContext";
   const runParameters = readsInput
     ? `${context}, input: ${inputType}`

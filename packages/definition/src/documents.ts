@@ -62,7 +62,11 @@ const triggerSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("http"),
     method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
-    path: z.string().regex(/^\//, "Expected a path that starts with /"),
+    // Whole segments, each a literal or a :parameter. Express throws on much else (`?`, `+`, `(`,
+    // a lone `:`), and the generated API would then not start.
+    path: z
+      .string()
+      .regex(/^\/((?:[\w.~-]+|:[a-z][a-z0-9_]*)(?:\/|$))*$/, "Expected a path such as /orders/:id"),
   }),
   z.strictObject({ type: z.literal("event"), event: eventName }),
 ]);

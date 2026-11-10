@@ -16,8 +16,8 @@ import { apiClient, startApp } from "#src/testing";
 import { VALKEY } from "#src/valkey";
 import { ENGINE, WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";
 
-// Copied into the project that `pnpm --filter @repo/generator check-project` creates from the
-// template: the generated code, run against the Postgres and the engine of that project, as a
+// Copied into the project that `pnpm --filter @repo/generator check-project` generates from the
+// fixtures: the generated code, run against the Postgres and the engine of that project, as a
 // user runs it. The first describe repeats the tests of `create-order` written by hand, which the
 // platform kept until the generator matched it (PR #2): that is what "equivalent" means.
 
@@ -266,7 +266,14 @@ describe("the project generated from the definition", () => {
       ).get("/generated-query?count=3&ratio=0.5&active=true");
 
       expect(status).toBe(200);
-      expect(body).toEqual({ count: 3, ratio: 0.5, active: true, limit: 10 });
+      expect(body).toEqual({ count: 3, ratio: 0.5, active: true, limit: 10, note: null });
+    });
+
+    it("answers without an optional input the request left out", async () => {
+      const { status, body } = await (await client()).get("/generated-query?count=3&active=true");
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ count: 3, active: true, limit: 10, note: null });
     });
 
     it("reads a date as a Date in the workflow, and gives it back as ISO", async () => {

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { testEvent, testWorkflow } from "../testing/fixtures";
-import { useHarness, waitUntil } from "../testing/harness";
+import { type TestEngineOptions, useHarness, waitUntil } from "../testing/harness";
 
 const t = useHarness();
 
@@ -40,7 +40,7 @@ async function connected() {
 
 /** Two apps on one database, each with its own workflows. */
 async function apps(
-  roles: { shop?: Parameters<typeof t.engine>[0]["roles"]; billing?: typeof roles.shop } = {},
+  roles: { shop?: TestEngineOptions["roles"]; billing?: TestEngineOptions["roles"] } = {},
 ) {
   const shop = await t.engine({
     app: "shop",
@@ -147,5 +147,26 @@ describe("several apps on one database", () => {
     const [run] = await t.allRuns();
 
     expect((await t.waitForRun(run?.id ?? "", "completed")).output).toBe("written");
+  });
+
+  it("wake at once a wait of the app whose dispatcher handles the emission", async () => {
+    // No catch-up anywhere: only the dispatcher can wake the run.
+    const { billing } = await apps({
+      billing: { worker: true, catchUp: false, dispatcher: true },
+    });
+    const runId = await billing.trigger(awaitPayment.slug, {});
+    await t.waitForRun(runId, "waiting");
+
+    await billing.emit("order.paid", { orderId: 4 });
+
+    expect((await t.waitForRun(runId, "completed")).output).toEqual({ orderId: 4 });
+  });
+
+  it("refuse a workflow started by an event its app does not declare, even one another app synced", async () => {
+    await apps();
+
+    await expect(t.engine({ app: "late", workflows: [invoice], roles: false })).rejects.toThrow(
+      "Unknown event: order.paid",
+    );
   });
 });

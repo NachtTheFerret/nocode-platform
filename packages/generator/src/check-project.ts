@@ -217,6 +217,15 @@ async function main() {
   cpSync(join(FIXTURES, "send-invoice.ts"), join(PROJECT, BLOCK));
   cpSync(join(FIXTURES, "boutique.test.ts"), join(PROJECT, "apps/api/src/boutique.test.ts"));
   cpSync(join(FIXTURES, "shipping.test.ts"), join(PROJECT, "apps/shipping/src/shipping.test.ts"));
+  // The contract of the admin API as the platform reads it, against the real answers.
+  cpSync(
+    join(PLATFORM, "packages/schemas/src/admin.ts"),
+    join(PROJECT, "apps/api/src/admin/contract.ts"),
+  );
+  cpSync(
+    join(FIXTURES, "admin-contract.test.ts"),
+    join(PROJECT, "apps/api/src/admin/contract.test.ts"),
+  );
   moveToOwnPorts();
 
   // As the README of the project says.

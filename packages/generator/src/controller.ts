@@ -1,7 +1,7 @@
 import type { Block, Event, Field, Fields, Step, Table, Value, Workflow } from "@repo/definition";
 
 import { fieldSchema, objectSchema } from "./fields";
-import { type Place, placeOf, RUNTIME_IMPORT, workflowFile } from "./layout";
+import { type Place, RUNTIME_IMPORT, workflowFile } from "./layout";
 import { camelCase, eventVariable, pascalCase, workflowClass } from "./names";
 import { Imports, isExpr, isRef, json, propertyName } from "./source";
 
@@ -178,7 +178,7 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
     const name = pascalCase(workflow.id);
     const camel = camelCase(workflow.id);
     const workflowName = imports.add(
-      workflowFile(placeOf(workflow.module), workflow.id).alias,
+      workflowFile(place, workflow.id).alias,
       workflowClass(workflow.id),
     );
 

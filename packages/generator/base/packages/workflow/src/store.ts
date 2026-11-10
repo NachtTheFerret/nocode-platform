@@ -118,11 +118,17 @@ export class Store {
   readonly db: WorkflowDb;
   private readonly workerId: string;
   private readonly leaseMs: number;
+  /**
+   * The runs of the workflows of this engine. Another app may share the database: what it runs
+   * is due in Postgres all the same, and its own catch-up wakes it.
+   */
+  private readonly own: SQL;
 
-  constructor(db: WorkflowDb, workerId: string, leaseMs: number) {
+  constructor(db: WorkflowDb, workerId: string, leaseMs: number, slugs: readonly string[]) {
     this.db = db;
     this.workerId = workerId;
     this.leaseMs = leaseMs;
+    this.own = sql`workflow_id in (select id from wf.workflows where slug = any(${sql.param(slugs)}::text[]))`;
   }
 
   transaction<T>(work: (tx: WorkflowDb) => Promise<T>): Promise<T> {
@@ -318,14 +324,14 @@ export class Store {
   }
 
   /**
-   * What the catch-up task has to wake: runs that are due, and runs left by a dead worker.
-   * A union, not an `or`: each branch reads its own partial index.
+   * What the catch-up task has to wake: runs that are due, and runs left by a dead worker, of
+   * this engine's workflows. A union, not an `or`: each branch reads its own partial index.
    */
   async dueRuns(limit: number): Promise<string[]> {
     const { rows } = await this.db.execute<{ id: string }>(sql`
-      (select id from wf.runs where ${DUE} order by wake_at limit ${limit})
+      (select id from wf.runs where ${DUE} and ${this.own} order by wake_at limit ${limit})
       union all
-      (select id from wf.runs where ${LEASE_EXPIRED} order by lease_until limit ${limit})
+      (select id from wf.runs where ${LEASE_EXPIRED} and ${this.own} order by lease_until limit ${limit})
     `);
     return rows.map((row) => row.id);
   }
@@ -474,9 +480,12 @@ export class Store {
     return occurrence?.id;
   }
 
-  /** The runs of the workflows subscribed to an emission, once each whatever happens. */
+  /**
+   * The runs of the workflows subscribed to an emission, once each whatever happens. Gives those
+   * of this engine to wake: the others are due, for the catch-up of their app.
+   */
   async createSubscribedRuns(tx: WorkflowDb, occurrenceId: string): Promise<string[]> {
-    const { rows } = await tx.execute<{ id: string }>(sql`
+    const { rows } = await tx.execute<{ id: string; own: boolean }>(sql`
       insert into wf.runs
         (workflow_id, version, status, input, trigger_occurrence_id, idempotency_key, wake_at, created_at)
       select w.id, w.current_version, 'pending', o.payload, o.id, o.id::text || ':' || w.id::text, ${CLOCK}, ${CLOCK}
@@ -485,14 +494,15 @@ export class Store {
       join wf.workflows w on w.id = v.workflow_id and w.current_version = v.version and w.enabled
       where o.id = ${occurrenceId}
       on conflict (idempotency_key) do nothing
-      returning id
+      returning id, ${this.own} as own
     `);
-    return rows.map((row) => row.id);
+    return rows.filter((row) => row.own).map((row) => row.id);
   }
 
   /**
    * Releases the waits an emission answers, one per run. The runs are locked first, in order, as
-   * a worker does in its guard, so that the two cannot deadlock. Gives the runs to wake.
+   * a worker does in its guard, so that the two cannot deadlock. Gives the runs to wake, those of
+   * this engine: the others are due, for the catch-up of their app.
    */
   async releaseWaits(tx: WorkflowDb, occurrenceId: string): Promise<string[]> {
     const { rows: waits } = await tx.execute<{ run_id: string; step_key: string }>(sql`
@@ -548,8 +558,8 @@ export class Store {
           eq(wfRuns.status, "waiting"),
         ),
       )
-      .returning({ id: wfRuns.id });
-    return woken.map((run) => run.id);
+      .returning({ id: wfRuns.id, own: sql<boolean>`${this.own}` });
+    return woken.filter((run) => run.own).map((run) => run.id);
   }
 
   async markDispatched(tx: WorkflowDb, occurrenceId: string) {

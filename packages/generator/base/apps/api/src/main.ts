@@ -3,9 +3,8 @@ import { join } from "node:path";
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { SwaggerModule } from "@nestjs/swagger";
-import type { Db } from "@repo/db";
+import { type Db, migrateExclusively } from "@repo/db";
 import type { Engine } from "@repo/workflow";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
 
 import { AppModule } from "#src/app.module";
 import { configureApp, createOpenApiDocument } from "#src/app.setup";
@@ -29,7 +28,9 @@ async function step(check: string, run: () => Promise<unknown>) {
 
 // The build copies the migrations of @repo/db next to the bundle.
 await step("that Postgres is up and DATABASE_URL", () =>
-  migrate(app.get<Db>(DB), { migrationsFolder: join(import.meta.dirname, "migrations") }),
+  migrateExclusively(app.get<Db>(DB), {
+    migrationsFolder: join(import.meta.dirname, "migrations"),
+  }),
 );
 
 await step("that Postgres is up", async () => {

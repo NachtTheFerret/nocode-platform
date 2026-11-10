@@ -28,7 +28,8 @@ La CI de GitHub fait la même chose à chaque push.
 
 | Dossier                  | Contenu                                                                   |
 | ------------------------ | ------------------------------------------------------------------------- |
-| `apps/api`               | L'API : un dossier par module, avec son contrôleur et ses workflows       |
+| `apps/<app>`             | Les API : un dossier par module, avec son contrôleur et ses workflows     |
+| `packages/<module>`      | Ce que plusieurs API utilisent d'un module : événements, blocs            |
 | `packages/db`            | Les tables (`src/tables`), leurs migrations et le client de la base       |
 | `packages/workflow`      | Le moteur des workflows durables : étapes, reprises, attentes, événements |
 | `packages/queue`         | La connexion à Valkey, qui réveille les workflows                         |

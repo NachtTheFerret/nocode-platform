@@ -1,21 +1,25 @@
 import type { z } from "zod";
 
+import { checkApps } from "./apps";
 import { AUTOMATIC_COLUMNS, type Catalog, checkWorkflow, isReserved } from "./check-workflow";
 import {
+  type App,
   appSchema,
   type Block,
   blockSchema,
   type Event,
   eventSchema,
+  projectSchema,
   type Table,
   tableSchema,
   type Workflow,
   workflowSchema,
 } from "./documents";
 
-/** The documents of an app, as read from the files or from the database of the platform. */
+/** The documents of a project, as read from the files or from the database of the platform. */
 export interface Documents {
-  app: unknown;
+  project: unknown;
+  apps: unknown[];
   tables: unknown[];
   events: unknown[];
   workflows: unknown[];
@@ -23,7 +27,7 @@ export interface Documents {
 }
 
 export interface Issue {
-  /** `app`, `data/orders`, `workflows/create-order`… */
+  /** `project`, `apps/api`, `data/orders`, `workflows/create-order`… */
   document: string;
   path: string;
   code: string;
@@ -65,7 +69,8 @@ export function validateDefinition(documents: Documents): Issue[] {
     });
   }
 
-  parse(appSchema, documents.app, "app");
+  parse(projectSchema, documents.project, "project");
+  const apps: App[] = parseAll(appSchema, documents.apps, "apps");
   const tables: Table[] = parseAll(tableSchema, documents.tables, "data");
   const events: Event[] = parseAll(eventSchema, documents.events, "events");
   const workflows: Workflow[] = parseAll(workflowSchema, documents.workflows, "workflows");
@@ -97,6 +102,14 @@ export function validateDefinition(documents: Documents): Issue[] {
     blocks: index(blocks, "blocks"),
   };
   index(workflows, "workflows");
+  index(apps, "apps");
+
+  const modules = new Set(
+    [...tables, ...events, ...workflows, ...blocks].flatMap((document) =>
+      document.module === undefined ? [] : [document.module],
+    ),
+  );
+  issues.push(...checkApps(apps, modules));
 
   for (const table of tables) {
     const report = (path: string, code: string, message: string) =>

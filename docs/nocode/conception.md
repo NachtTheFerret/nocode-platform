@@ -94,7 +94,8 @@ Un document par élément, à la manière d'une table par fichier. Dans l'édite
 
 ```
 definition/
-  app.json                      nom de l'app, format_version, version
+  project.json                  nom du projet, format_version, version
+  apps/api.json                 une application par document : son type, ses modules, son port
   data/orders.json              une table par document
   events/order.created.json     un événement par document
   workflows/create-order.json   un workflow par document, avec sa pile d'étapes
@@ -103,13 +104,14 @@ definition/
 
 - **Noms en snake_case.** Clés, colonnes et étapes gardent leur nom dans le code généré et ses expressions : `input.product_id`. Le code écrit à la main reste en camelCase.
 - **Identifiants stables.** Chaque bloc a un `id` qui ne change jamais, et un `label` pour l'affichage : renommer ne touche à rien d'autre.
-- **Deux versions.** `format_version`, dans `app.json`, est la forme du JSON ; `version`, sur chaque document, compte ses publications.
+- **Deux versions.** `format_version`, dans `project.json`, est la forme du JSON ; `version`, sur chaque document, compte ses publications.
 - **Bloc `transaction`.** Ce qu'il contient part en une seule transaction : une commande et son événement, par exemple.
 - **Les conditions en base ne sont pas des expressions.** `gte`, `increment` ou `decrement` sont exécutés par Postgres dans la requête : c'est ce qui départage deux écritures simultanées.
 - **Les opérations déclarent leur sortie.** C'est ce qui permet au sélecteur de proposer `product.stock`.
 - **Blocs custom.** Leur signature vient de `defineBlock` dans le code : `blocks/` en est une copie générée, pour que l'éditeur construise le formulaire sans exécuter le code du projet.
 - **Validation en deux temps.** Zod vérifie chaque document seul, puis un contrôle sur l'ensemble vérifie les références, les `id` et la place de chaque opération.
-- **Modules.** Chaque document a un `module` facultatif, un chemin en kebab-case comme `boutique/commandes` ; sans module, il est à la racine. À venir (phase 2b) : un document par application du projet.
+- **Modules.** Chaque document a un `module` facultatif, un chemin en kebab-case comme `boutique/commandes` ; sans module, il est à la racine.
+- **Applications.** Un projet a au moins une application, une API pour l'instant (`type: "api"`). Une application sert les modules qu'elle liste (`modules`), avec leurs sous-modules, sauf ceux qu'une autre liste : le plus précis l'emporte. Exactement une application n'en liste aucun : c'est la principale, qui sert la racine et le reste. Avec une seule application, rien à configurer. Chacune a son `port` (3000 par défaut), différent des autres. Un module n'est servi que par une application ; un workflow part d'un module, donc son application se déduit.
 
 ### Exemple
 
@@ -527,7 +529,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 
 1. Les modules dans le format, et le code rangé par module comme un projet écrit à la main ; `app.module.ts` et `schema.ts` sont générés. Fait.
 2. Le template des monorepos générés et nos générateurs : le monorepo entier, sans `template-monorepo`. Fait : `packages/generator/base`, avec sa propre copie du moteur.
-3. Plusieurs applications par projet, et les packages partagés.
+3. Plusieurs applications par projet, et les packages partagés. Fait : un document par application, le modèle d'API de la base copié pour chacune, un package par module dont plusieurs applications utilisent les événements ou les blocs. Le moteur de chaque application a sa file de réveil et ne prend que les runs de ses workflows ; les événements passent d'une application à l'autre par l'outbox.
 4. La régénération par fusion à trois.
 
 **Phase 3 — l'éditeur.** Le visualiseur de runs de la phase 0 (étape 5) devient son premier écran, puis l'éditeur de pile d'étapes. Il n'a besoin que du format : il peut avancer en parallèle du générateur. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après.
@@ -541,7 +543,6 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 - **Aperçu en direct :** infrastructure à concevoir.
 - **Cible mobile :** à ajouter au template des monorepos générés.
 - **La base de la fusion à trois :** la plateforme garde la dernière génération de chaque projet ; pour un monorepo sur GitHub, une branche qui ne reçoit que le code généré est une autre option.
-- **Applications et modules :** comment une application choisit les modules qu'elle sert, quand le projet a plusieurs API.
 - **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1. La gestion des échecs par étape et par bloc est décidée en section 4.7.
 
 ---

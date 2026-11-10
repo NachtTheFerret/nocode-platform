@@ -111,6 +111,35 @@ export function appModuleSource(parts: ModuleParts) {
   ].join("\n");
 }
 
+/**
+ * The package of a module several apps use: its events, and its blocks, written by hand, which
+ * may read the tables. Nothing to build: the apps take its TypeScript as it is.
+ */
+export function packageFiles(name: string, withBlocks: boolean) {
+  const manifest = {
+    name: `@repo/${name}`,
+    private: true,
+    type: "module",
+    exports: { "./*": "./src/*.ts" },
+    scripts: { lint: "oxlint", typecheck: "tsc --noEmit" },
+    dependencies: {
+      ...(withBlocks ? { "@repo/db": "workspace:*" } : {}),
+      "@repo/workflow": "workspace:*",
+      zod: "catalog:",
+    },
+    devDependencies: { "@repo/tsconfig": "workspace:*", "@types/node": "catalog:" },
+  };
+  const tsconfig = {
+    extends: "@repo/tsconfig/library.json",
+    compilerOptions: { types: ["node"] },
+    include: ["src"],
+  };
+  return [
+    { path: `packages/${name}/package.json`, content: JSON.stringify(manifest, null, 2) },
+    { path: `packages/${name}/tsconfig.json`, content: JSON.stringify(tsconfig, null, 2) },
+  ];
+}
+
 /** What drizzle-kit reads: the tables of the project, and those of the engine. */
 export function schemaSource(tables: string[]) {
   return [

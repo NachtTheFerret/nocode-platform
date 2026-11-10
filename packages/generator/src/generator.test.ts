@@ -11,6 +11,7 @@ import { z } from "zod";
 import {
   blockDocument,
   blockFolders,
+  blockFoldersOf,
   compareEvents,
   compareWorkflows,
   DefinitionError,
@@ -89,7 +90,6 @@ describe("generate", () => {
         "packages/db/src/tables/orders.ts",
         "packages/db/src/tables/products.ts",
         `${SRC}/app.module.ts`,
-        `${SRC}/workflows/runtime.ts`,
         `${ORDERS}/orders.module.ts`,
         `${ORDERS}/orders.controller.ts`,
         `${ORDERS}/events/order-created.ts`,
@@ -186,7 +186,8 @@ describe("generate", () => {
 
     expect(ship).toContain(`from "#src/orders/events/order-created"`);
     expect(ship).toContain(`import sendInvoiceBlock from "#src/billing/blocks/send-invoice"`);
-    expect(ship).toContain(`from "#src/workflows/runtime"`);
+    // The helpers of generated code come with the engine: a package may use them too.
+    expect(ship).toContain(`from "@repo/workflow/runtime"`);
   });
 
   it("documents the parameters of the path and of the query, which OpenAPI asks for", () => {
@@ -218,7 +219,8 @@ describe("generate", () => {
 
   it("stays valid without tables, events or workflows", () => {
     const { files } = generate({
-      app: boutique().app,
+      project: boutique().project,
+      apps: boutique().apps,
       tables: [],
       events: [],
       workflows: [],
@@ -298,16 +300,6 @@ describe("generate", () => {
     expect(issuesOf(documents)[0]).toMatchObject({ code: "reserved_module", path: "module" });
   });
 
-  it.each(["runtime"])(
-    "refuses a workflow named %s at the root, where the engine has that file",
-    (id) => {
-      const documents = boutique();
-      documents.workflows.push(httpWorkflow(id));
-
-      expect(issuesOf(documents)[0]).toMatchObject({ code: "reserved_name" });
-    },
-  );
-
   it("does not expose a step that nothing reads", () => {
     const { files } = generate(boutique());
     const source = contentOf(files, `${ORDERS}/workflows/fulfill-order.ts`);
@@ -316,6 +308,190 @@ describe("generate", () => {
     expect(source).toContain("const reserve =");
     expect(source).not.toContain("{ reserve }");
     expect(source).not.toContain("setStatusRows");
+  });
+});
+
+/** The boutique, with a second API for the shipping of the orders. */
+function withShipping(documents = boutique()) {
+  documents.apps.push({
+    id: "shipping",
+    version: 1,
+    type: "api",
+    modules: ["orders/shipping"],
+    port: 3001,
+  });
+  return documents;
+}
+
+const SHIPPING = "apps/shipping/src";
+
+describe("several apps", () => {
+  it("puts a module in the app that serves it, and the rest in the main one", () => {
+    const paths = generate(withShipping()).files.map((file) => file.path);
+
+    expect(paths).toContain(`${SHIPPING}/orders/shipping/workflows/ship-order.ts`);
+    expect(paths).toContain(`${SHIPPING}/orders/shipping/events/shipping-failed.ts`);
+    expect(paths).toContain(`${ORDERS}/workflows/create-order.ts`);
+    expect(paths.filter((path) => path.startsWith(`${ORDERS}/shipping/`))).toEqual([]);
+    // Each app has its own module of the app.
+    expect(paths).toContain(`${SRC}/app.module.ts`);
+    expect(paths).toContain(`${SHIPPING}/app.module.ts`);
+  });
+
+  it("nests the module in its parent in the other app too, which holds nothing else", () => {
+    const { files } = generate(withShipping());
+
+    const orders = contentOf(files, `${SHIPPING}/orders/orders.module.ts`);
+    expect(orders).toContain("@Module({ imports: [OrdersShippingModule] })");
+    expect(contentOf(files, `${SHIPPING}/app.module.ts`)).toContain("OrdersModule");
+    expect(contentOf(files, `${ORDERS}/orders.module.ts`)).not.toContain("OrdersShippingModule");
+  });
+
+  it("puts the events two apps use in the package of their module, and imports them from it", () => {
+    const { files } = generate(withShipping());
+    const paths = files.map((file) => file.path);
+
+    expect(paths).toContain("packages/orders/src/events/order-created.ts");
+    expect(paths).toContain("packages/orders/src/events/order-delivered.ts");
+    expect(paths).not.toContain(`${ORDERS}/events/order-created.ts`);
+    expect(contentOf(files, `${SHIPPING}/orders/shipping/workflows/ship-order.ts`)).toContain(
+      `from "@repo/orders/events/order-created"`,
+    );
+    // The module that owns them declares them from the package too.
+    expect(contentOf(files, `${ORDERS}/orders.module.ts`)).toContain(
+      `import { orderCreatedEvent } from "@repo/orders/events/order-created";`,
+    );
+    // One app only uses it: it stays there.
+    expect(contentOf(files, `${SHIPPING}/orders/shipping/shipping.module.ts`)).toContain(
+      `from "#src/orders/shipping/events/shipping-failed"`,
+    );
+  });
+
+  it("imports from the package a block of a module of another app", () => {
+    const { files } = generate(withShipping());
+
+    // billing is the main app's, and shipping calls its block.
+    expect(contentOf(files, `${SHIPPING}/orders/shipping/workflows/ship-order.ts`)).toContain(
+      `import sendInvoiceBlock from "@repo/billing/blocks/send-invoice"`,
+    );
+    const billing = JSON.parse(contentOf(files, "packages/billing/package.json"));
+    expect(billing.name).toBe("@repo/billing");
+    expect(billing.exports).toEqual({ "./*": "./src/*.ts" });
+    // A block written by hand may read the tables.
+    expect(billing.dependencies).toHaveProperty("@repo/db");
+    expect(
+      JSON.parse(contentOf(files, "packages/orders/package.json")).dependencies,
+    ).not.toHaveProperty("@repo/db");
+    expect(contentOf(files, "packages/orders/tsconfig.json")).toContain(
+      "@repo/tsconfig/library.json",
+    );
+  });
+
+  it("declares to each engine its own events, and those of other apps its workflows use", () => {
+    const { files } = generate(withShipping());
+
+    expect(contentOf(files, `${ORDERS}/orders.module.ts`)).toContain(
+      "WorkflowsModule.forFeature({ events: [orderCreatedEvent, orderDeliveredEvent] })",
+    );
+    expect(contentOf(files, `${SHIPPING}/orders/shipping/shipping.module.ts`)).toContain(
+      "WorkflowsModule.forFeature({ events: [orderCreatedEvent, orderDeliveredEvent, shippingFailedEvent] })",
+    );
+  });
+
+  it("gives each app the packages it imports", () => {
+    const { apps } = generate(withShipping());
+
+    expect(apps.map(({ app, packages }) => [app.id, packages])).toEqual([
+      // The main app declares the events of orders; it calls no block of billing.
+      ["api", ["orders"]],
+      ["shipping", ["billing", "orders"]],
+    ]);
+  });
+
+  it("gives an app no package it does not import, though it serves the module", () => {
+    const documents = withShipping();
+    documents.apps.push({
+      id: "billing",
+      version: 1,
+      type: "api",
+      modules: ["billing"],
+      port: 3002,
+    });
+
+    const { apps } = generate(documents);
+
+    // billing owns the block, which shipping calls: billing itself imports nothing.
+    expect(apps.map(({ app, packages }) => [app.id, packages])).toEqual([
+      ["api", ["orders"]],
+      ["billing", []],
+      ["shipping", ["billing", "orders"]],
+    ]);
+  });
+
+  it("keeps everything in the app when one app uses it", () => {
+    const { files, apps } = generate(boutique());
+
+    expect(files.some((file) => file.path.startsWith("packages/orders/"))).toBe(false);
+    expect(apps).toEqual([{ app: boutique().apps[0], packages: [] }]);
+  });
+
+  it("puts the shared events of the root in the package shared", () => {
+    const documents = withShipping();
+    documents.events.push({ id: "pinged", version: 1, payload: {} });
+    documents.workflows.push({
+      ...httpWorkflow("ping", "orders/shipping"),
+      steps: [{ id: "tell", op: "emit", event: "pinged", payload: {} }],
+    });
+
+    const paths = generate(documents).files.map((file) => file.path);
+
+    expect(paths).toContain("packages/shared/src/events/pinged.ts");
+  });
+
+  it("generates the old version of a workflow in the app that runs it now", () => {
+    const documents = withShipping();
+    const ship = documents.workflows.find((w: Json) => w.id === "ship-order");
+    // Version 1 was in orders, in the main app; version 2 breaks it, in shipping.
+    const before = structuredClone({ ...ship, module: "orders" });
+    const previous = {
+      workflows: { "ship-order": { version: 1, definition: before, kept: [] } },
+      events: {},
+    };
+    ship.steps = [{ id: "other", op: "sleep", duration: "1s" }];
+
+    const { files } = generate(documents, previous as Json);
+
+    const kept = contentOf(files, `${SHIPPING}/orders/shipping/workflows/ship-order.v1.ts`);
+    expect(kept).toContain("export class ShipOrderV1Workflow");
+    // Its block, called by the old version only, is still imported where it runs.
+    expect(kept).toContain(`from "@repo/billing/blocks/send-invoice"`);
+    expect(files.some((file) => file.path.startsWith(`${ORDERS}/workflows/ship-order`))).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    ["queue", "the project has already"],
+    ["workflow", "the project has already"],
+  ])("refuses a shared module that would be the package %s, which %s", (module) => {
+    const documents = withShipping();
+    documents.events.find((event: Json) => event.id === "order.created").module = module;
+
+    expect(issuesOf(documents)).toContainEqual(
+      expect.objectContaining({ document: "events/order.created", code: "package_taken" }),
+    );
+  });
+
+  it("refuses a module named shared when the root shares its own", () => {
+    const documents = withShipping();
+    documents.events.find((event: Json) => event.id === "order.created").module = "shared";
+    documents.events.push({ id: "pinged", version: 1, payload: {} });
+    documents.workflows.push({
+      ...httpWorkflow("ping", "orders/shipping"),
+      steps: [{ id: "tell", op: "emit", event: "pinged", payload: {} }],
+    });
+
+    expect(issuesOf(documents).map((issue) => issue.code)).toContain("package_taken");
   });
 });
 
@@ -337,12 +513,39 @@ describe("blockFolders", () => {
     // In the order of the folders, whatever the disk gives.
     expect(found).toEqual(["billing", undefined, "shop/items"]);
   });
+
+  it("finds them in every app, and in the packages of the shared modules", () => {
+    directory = mkdtempSync(join(tmpdir(), "project-"));
+    for (const folder of [
+      "apps/api/src/billing/blocks",
+      "apps/shipping/src/orders/shipping/blocks",
+      "packages/orders-shipping/src/blocks",
+      "packages/shared/src/blocks",
+      // Not a module of the definition: not read.
+      "packages/db/src/blocks",
+    ]) {
+      mkdirSync(join(directory, folder), { recursive: true });
+    }
+
+    const found = blockFoldersOf(directory, boutique()).map((folder) => [
+      folder.path.slice(directory.length + 1).replaceAll("\\", "/"),
+      folder.module,
+    ]);
+
+    expect(found).toEqual([
+      ["apps/api/src/billing/blocks", "billing"],
+      ["apps/shipping/src/orders/shipping/blocks", "orders/shipping"],
+      // The module, and not the name of its package.
+      ["packages/orders-shipping/src/blocks", "orders/shipping"],
+      ["packages/shared/src/blocks", undefined],
+    ]);
+  });
 });
 
 describe("generateMonorepo", () => {
   const files = () => generateMonorepo(boutique()).files;
 
-  it("gives a whole project, named after the app", () => {
+  it("gives a whole project, named after it", () => {
     const generated = files();
     const paths = generated.map((file) => file.path);
 
@@ -385,16 +588,51 @@ describe("generateMonorepo", () => {
     expect(files().some((file) => /feature:|pnpm features|ADR \d/.test(file.content))).toBe(false);
   });
 
+  const engineOf = (generated: { path: string; content: string }[]) =>
+    generated.filter((file) => file.path.startsWith("packages/workflow/"));
+  const isEngineTest = (path: string) =>
+    /\.test\.ts$|\/torture\/|\/testing\/|vitest\.config\.ts$|turbo\.json$/.test(path);
+
   it("brings the engine without its tests, which stay in the platform", () => {
-    const engine = files().filter((file) => file.path.startsWith("packages/workflow/"));
+    const engine = engineOf(files());
+    const manifest = JSON.parse(contentOf(engine, "packages/workflow/package.json"));
 
     expect(engine.length).toBeGreaterThan(10);
-    expect(engine.filter((file) => /\.test\.ts$|\/torture\/|\/testing\//.test(file.path))).toEqual(
-      [],
+    expect(engine.filter((file) => isEngineTest(file.path))).toEqual([]);
+    expect(manifest.scripts).not.toHaveProperty("test");
+    expect(Object.keys(manifest.devDependencies)).not.toContain("vitest");
+    // The tests of the other packages stay.
+    expect(files().map((file) => file.path)).toContain("packages/db/vitest.config.ts");
+  });
+
+  it("keeps the tests of the engine for check-project, which runs them", () => {
+    const engine = engineOf(generateMonorepo(boutique(), undefined, { engineTests: true }).files);
+    const manifest = JSON.parse(contentOf(engine, "packages/workflow/package.json"));
+    const tests = engine.map((file) => file.path).filter(isEngineTest);
+
+    expect(tests).toEqual(
+      expect.arrayContaining([
+        "packages/workflow/vitest.config.ts",
+        "packages/workflow/turbo.json",
+        "packages/workflow/src/testing/harness.ts",
+        "packages/workflow/src/codec.test.ts",
+      ]),
     );
-    expect(
-      JSON.parse(contentOf(engine, "packages/workflow/package.json")).scripts,
-    ).not.toHaveProperty("test");
+    expect(tests.filter((path) => path.includes("/torture/")).length).toBeGreaterThan(5);
+    expect(manifest.scripts.test).toBe("vitest run");
+    expect(manifest.devDependencies).toHaveProperty("vitest");
+  });
+
+  it("runs the tests of the app after those of the engine, which empty its tables", () => {
+    const turboOf = (generated: { path: string; content: string }[]) =>
+      contentOf(generated, "apps/api/turbo.jsonc");
+
+    expect(turboOf(files())).not.toContain("@repo/workflow#test");
+    expect(turboOf(generateMonorepo(boutique(), undefined, { engineTests: true }).files)).toContain(
+      `"@repo/db#db:migrate:test",
+// The tests of the engine empty its tables.
+"@repo/workflow#test"]`,
+    );
   });
 
   it("writes each file once: the code of the definition does not overwrite the base", () => {
@@ -411,11 +649,82 @@ describe("generateMonorepo", () => {
     expect(projectName(title)).toBe(name);
   });
 
-  it("refuses an app whose name gives no name for the project", () => {
+  it("refuses a project whose name gives no name for its folders", () => {
     const documents = boutique();
-    documents.app.name = "!!!";
+    documents.project.name = "!!!";
 
     expect(() => generateMonorepo(documents)).toThrow(DefinitionError);
+  });
+
+  it("copies the model of an API for each app, with its name and its port", () => {
+    const generated = generateMonorepo(withShipping()).files;
+    const manifest = JSON.parse(contentOf(generated, "apps/shipping/package.json"));
+
+    expect(manifest.name).toBe("shipping");
+    expect(manifest.dependencies["@repo/billing"]).toBe("workspace:*");
+    expect(manifest.dependencies["@repo/orders"]).toBe("workspace:*");
+    expect(Object.keys(manifest.dependencies)).toEqual(
+      Object.keys(manifest.dependencies).toSorted(),
+    );
+    expect(JSON.parse(contentOf(generated, "apps/api/package.json")).name).toBe("api");
+    expect(contentOf(generated, "apps/shipping/.env.example")).toContain("PORT=3001");
+    expect(contentOf(generated, "apps/api/.env.example")).toContain("PORT=3000");
+    expect(contentOf(generated, "apps/shipping/src/workflows/workflows.module.ts")).toContain(
+      `app: "shipping"`,
+    );
+    expect(contentOf(generated, "apps/shipping/Dockerfile")).toContain("turbo prune shipping");
+    expect(contentOf(generated, "apps/shipping/src/main.ts")).toContain("migrateExclusively");
+    expect(generated.some((file) => file.content.includes("{{APP_"))).toBe(false);
+    // The model alone is no app.
+    const paths = generated.map((file) => file.path);
+    expect(
+      paths.filter((path) => path.startsWith("apps/")).map((path) => path.split("/")[1]),
+    ).toSatisfy((apps: string[]) => new Set(apps).size === 2);
+  });
+
+  it("runs the tests of every app after those of the engine, for check-project", () => {
+    const generated = generateMonorepo(withShipping(), undefined, { engineTests: true }).files;
+
+    for (const app of ["api", "shipping"]) {
+      expect(contentOf(generated, `apps/${app}/turbo.jsonc`)).toContain("@repo/workflow#test");
+    }
+  });
+
+  it("runs the tests of the apps one after the other: they share the database of the tests", async () => {
+    const generated = generateMonorepo(withShipping(), undefined, { engineTests: true }).files;
+    const [, turbo] = await formatFiles([
+      { path: ".oxfmtrc.json", content: contentOf(generated, ".oxfmtrc.json") },
+      { path: "turbo.jsonc", content: contentOf(generated, "apps/shipping/turbo.jsonc") },
+    ]);
+    // What turbo reads: the comments out.
+    const config = JSON.parse(
+      (turbo?.content ?? "").replaceAll(/^\s*\/\/.*$/gm, "").replaceAll(/,(\s*[\]}])/g, "$1"),
+    );
+
+    expect(config.tasks.test.dependsOn).toEqual([
+      "transit",
+      "@repo/db#db:migrate:test",
+      "@repo/workflow#test",
+      "api#test",
+    ]);
+    expect(turbo?.content).toContain("// The apps share the database of the tests");
+    expect(contentOf(generateMonorepo(withShipping()).files, "apps/api/turbo.jsonc")).not.toContain(
+      "#test",
+    );
+  });
+
+  it("brings the helpers of generated code with the engine", () => {
+    const engine = JSON.parse(contentOf(files(), "packages/workflow/package.json"));
+
+    expect(engine.exports["./runtime"]).toBe("./src/runtime.ts");
+    expect(files().map((file) => file.path)).toContain("packages/workflow/src/runtime.ts");
+  });
+
+  it("refuses an app named as the project: two packages would have one name", () => {
+    const documents = withShipping();
+    documents.apps[1].id = "boutique";
+
+    expect(() => generateMonorepo(documents)).toThrow(/boutique too/);
   });
 });
 
@@ -710,7 +1019,7 @@ describe("readDefinition", () => {
   function folder() {
     directory = mkdtempSync(join(tmpdir(), "definition-"));
     mkdirSync(join(directory, "data"));
-    writeFileSync(join(directory, "app.json"), JSON.stringify({ format_version: 1 }));
+    writeFileSync(join(directory, "project.json"), JSON.stringify({ format_version: 1 }));
     return directory;
   }
 
@@ -744,10 +1053,10 @@ describe("readDefinition", () => {
     });
   });
 
-  it("reports an app that is missing", () => {
+  it("reports a project that is missing", () => {
     directory = mkdtempSync(join(tmpdir(), "definition-"));
 
-    expect(readDefinition(directory).issues[0]).toMatchObject({ document: "app" });
+    expect(readDefinition(directory).issues[0]).toMatchObject({ document: "project" });
   });
 
   it("reports a file whose name is not its id", () => {

@@ -15,11 +15,29 @@ import { valueSchema } from "./values";
 const label = z.string().optional();
 const module = modulePath.optional();
 
-/** `app.json`. `format_version` is the shape of these documents; `version`, their publications. */
-export const appSchema = z.strictObject({
+/** `project.json`. `format_version` is the shape of these documents; `version`, their publications. */
+export const projectSchema = z.strictObject({
   format_version: z.literal(1),
   version,
   name: z.string().min(1),
+});
+
+/** Where an app listens when its document gives no port. */
+export const DEFAULT_PORT = 3000;
+
+/**
+ * `apps/<id>.json`: an application of the project, an API for now. It serves the modules it
+ * lists, with their sub-modules, unless another app lists one of those. The app that lists none
+ * is the main one: it serves the root, and every module no app lists. With one app, nothing to
+ * list.
+ */
+export const appSchema = z.strictObject({
+  id: slug,
+  version,
+  label,
+  type: z.literal("api"),
+  modules: z.array(modulePath).min(1).optional(),
+  port: z.int().min(1024).max(65_535).optional(),
 });
 
 /** `data/<id>.json`. An `id` and a `created_at` are added to every table. */
@@ -78,6 +96,7 @@ export const blockSchema = z.strictObject({
   output: jsonSchemaObject,
 });
 
+export type Project = z.infer<typeof projectSchema>;
 export type App = z.infer<typeof appSchema>;
 export type Table = z.infer<typeof tableSchema>;
 export type Event = z.infer<typeof eventSchema>;

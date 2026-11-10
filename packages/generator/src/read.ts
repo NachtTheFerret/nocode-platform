@@ -53,10 +53,11 @@ export function readDefinition(directory: string): ReadDefinition {
       });
   }
 
-  const app = parse(join(directory, "app.json"), "app");
+  const project = parse(join(directory, "project.json"), "project");
   return {
     documents: {
-      app,
+      project,
+      apps: readFolder("apps"),
       tables: readFolder("data"),
       events: readFolder("events"),
       workflows: readFolder("workflows"),

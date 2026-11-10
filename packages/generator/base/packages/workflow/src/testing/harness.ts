@@ -147,7 +147,7 @@ export function useHarness() {
 
   beforeEach(async () => {
     await db.execute(
-      sql`truncate wf.steps, wf.runs, wf.event_occurrences, wf.workflow_versions, wf.workflows, wf.events, wf_torture.effects restart identity cascade`,
+      sql`truncate wf.steps, wf.runs, wf.event_occurrences, wf.workflow_versions, wf.workflows, wf.events, wf_robustness.effects restart identity cascade`,
     );
     await redis.flushdb();
   });
@@ -210,7 +210,7 @@ export function useHarness() {
       const entry = fileURLToPath(new URL("./child-worker.ts", import.meta.url));
       const worker = new ChildWorker(
         spawn(process.execPath, ["--import", loader, entry], {
-          env: { ...process.env, WF_TORTURE_WORKER: JSON.stringify(config) },
+          env: { ...process.env, WF_ROBUSTNESS_WORKER: JSON.stringify(config) },
           stdio: ["ignore", "ignore", "pipe", "ipc"],
         }),
       );

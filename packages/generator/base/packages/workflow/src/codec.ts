@@ -91,6 +91,36 @@ export function decode(stored: unknown): unknown {
   }
 }
 
+function readableEntries(entries: Record<string, unknown>): Json {
+  return Object.fromEntries(Object.entries(entries).map(([key, item]) => [key, readable(item)]));
+}
+
+/**
+ * A value of the journal as plain JSON, for whoever reads it from outside: a date as its ISO
+ * string, a bigint as its digits, `undefined` as null. Unlike `decode`, nothing that only this
+ * engine can read.
+ */
+export function readable(stored: unknown): Json {
+  if (stored === null || typeof stored !== "object") {
+    return stored as Json;
+  }
+  if (Array.isArray(stored)) {
+    return stored.map((item) => readable(item));
+  }
+  const record = stored as Record<string, unknown>;
+  switch (record[TAG]) {
+    case "undefined":
+      return null;
+    case "bigint":
+    case "date":
+      return (record.value as string | null) ?? null;
+    case "object":
+      return readableEntries(record.value as Record<string, unknown>);
+    default:
+      return readableEntries(record);
+  }
+}
+
 /** The size of a value in the journal, in bytes. */
 export function encodedSize(encoded: Json) {
   return Buffer.byteLength(JSON.stringify(encoded), "utf8");

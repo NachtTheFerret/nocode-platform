@@ -382,6 +382,7 @@ describe("generate", () => {
 
   it.each([
     ["health", "the folder of the health checks"],
+    ["admin", "the folder of the admin API"],
     ["workflows", "the folder of the engine"],
     ["app", "the module of the app"],
     ["env", "a module of the base"],
@@ -444,6 +445,55 @@ describe("generate", () => {
         message: "The app has an operation checkHealth already, for its health checks",
       },
     ]);
+  });
+
+  it.each([
+    ["GET", "/admin"],
+    ["POST", "/admin/v1/runs"],
+    ["GET", "/Admin/v2/anything/"],
+  ])(
+    "refuses a workflow on %s %s: the admin API holds every route under /admin",
+    (method, path) => {
+      const documents = boutique();
+      documents.workflows.push({ ...httpWorkflow("x"), trigger: { type: "http", method, path } });
+
+      expect(issuesOf(() => generate(documents))).toContainEqual(
+        expect.objectContaining({
+          document: "workflows/x",
+          path: "trigger.path",
+          code: "same_route",
+        }),
+      );
+    },
+  );
+
+  it("lets a workflow answer a route that only starts like /admin", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("x"),
+      trigger: { type: "http", method: "GET", path: "/administration" },
+    });
+
+    expect(issuesOf(() => generate(documents))).toEqual([]);
+  });
+
+  it("refuses an HTTP workflow whose method would be an operation of the admin API", () => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("admin-list-runs"));
+
+    expect(issuesOf(() => generate(documents))).toContainEqual(
+      expect.objectContaining({ document: "workflows/admin-list-runs", code: "same_operation" }),
+    );
+  });
+
+  it("gives every app the admin API", () => {
+    const { files } = generate(withShipping());
+
+    for (const app of ["api", "shipping"]) {
+      const module = contentOf(files, `apps/${app}/src/app.module.ts`);
+      expect(module).toContain(`import { AdminModule } from "#src/admin/admin.module";`);
+      expect(module).toContain("HealthModule, AdminModule");
+    }
   });
 
   it("does not expose a step that nothing reads", () => {
@@ -924,7 +974,7 @@ describe("generateMonorepo", () => {
   const engineOf = (generated: { path: string; content: string }[]) =>
     generated.filter((file) => file.path.startsWith("packages/workflow/"));
   const isEngineTest = (path: string) =>
-    /\.test\.ts$|\/torture\/|\/testing\/|vitest\.config\.ts$|turbo\.json$|\.env\.example$/.test(
+    /\.test\.ts$|\/robustness\/|\/testing\/|vitest\.config\.ts$|turbo\.json$|\.env\.example$/.test(
       path,
     );
 
@@ -954,7 +1004,7 @@ describe("generateMonorepo", () => {
         "packages/workflow/src/codec.test.ts",
       ]),
     );
-    expect(tests.filter((path) => path.includes("/torture/")).length).toBeGreaterThan(5);
+    expect(tests.filter((path) => path.includes("/robustness/")).length).toBeGreaterThan(5);
     expect(manifest.scripts.test).toBe("vitest run");
     expect(manifest.devDependencies).toHaveProperty("vitest");
   });

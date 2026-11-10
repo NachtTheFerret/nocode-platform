@@ -21,7 +21,7 @@ function send(message: ChildWorkerMessage) {
   process.send?.(message);
 }
 
-const config = JSON.parse(process.env.WF_TORTURE_WORKER ?? "{}") as ChildWorkerConfig;
+const config = JSON.parse(process.env.WF_ROBUSTNESS_WORKER ?? "{}") as ChildWorkerConfig;
 
 const faults = new FaultPlan();
 if (config.hang) {

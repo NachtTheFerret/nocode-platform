@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { decode, encode } from "./codec";
+import { decode, encode, readable } from "./codec";
 
 /** What a value comes back as, through the JSON of a jsonb column. */
 function roundTrip(value: unknown) {
@@ -43,5 +43,34 @@ describe("the codec of the journal", () => {
   it("drops what JSON drops", () => {
     expect(roundTrip({ keep: 1, gone: () => 1, also: undefined })).toEqual({ keep: 1 });
     expect(encode(Number.NaN)).toBeNull();
+  });
+});
+
+describe("readable", () => {
+  /** What someone outside the engine reads of a value: through the JSON of the column, too. */
+  const read = (value: unknown) => readable(JSON.parse(JSON.stringify(encode(value))));
+
+  it("gives a date as its ISO string, a bigint as its digits, undefined as null", () => {
+    expect(
+      read({
+        at: new Date("2026-01-02T03:04:05.678Z"),
+        id: 10n,
+        none: undefined,
+        list: [undefined],
+      }),
+    ).toEqual({ at: "2026-01-02T03:04:05.678Z", id: "10", list: [null] });
+    expect(read(new Date(Number.NaN))).toBeNull();
+  });
+
+  it("gives back a user's object that has the tag as it is", () => {
+    const value = { $wf: "date", value: "2026-01-01", nested: { $wf: "bigint" } };
+
+    expect(read(value)).toEqual(value);
+  });
+
+  it("leaves plain JSON as it is", () => {
+    const value = { text: "a", n: 1.5, ok: true, none: null, list: [1, { nested: "b" }] };
+
+    expect(read(value)).toEqual(value);
   });
 });

@@ -30,7 +30,7 @@ applications du propriétaire, et on la modifie directement ici.
   son package) et `{{APP_PORT}}` (son `port`, 3000 par défaut). Son `package.json` reçoit les
   packages des modules partagés qu'elle importe.
 - **Le moteur des applications générées est une copie à elles,** dans `base/packages/workflow`,
-  avec ses tests de torture. Le générateur retire des projets des utilisateurs ces tests et ce
+  avec ses tests de robustesse. Le générateur retire des projets des utilisateurs ces tests et ce
   qu'eux seuls lisent (leur configuration, `.env.example`) : `pnpm bootstrap` n'y écrit donc pas de
   `packages/workflow/.env`. `check-project` les garde et les fait tourner. Ce moteur évolue
   indépendamment de celui de la plateforme. Il porte aussi ce que le code généré utilise :
@@ -100,15 +100,17 @@ modules que l'application importe, et les événements qu'ils déclarent avec
 workflow par `this.workflows.run(CreateOrderWorkflow, body)`. Les événements restent des constantes
 (`defineEvent`), un fichier chacun.
 
-Quelques noms sont pris : un module ne s'appelle pas `app`, `database`, `env`, `health`, `logger`
-ou `valkey` à la racine (`app.module.ts` importe déjà ces modules), ni `workflows`, `events` ou
+Quelques noms sont pris : un module ne s'appelle pas `admin`, `app`, `database`, `env`, `health`,
+`logger` ou `valkey` à la racine (`app.module.ts` importe déjà ces modules), ni `workflows`, `events` ou
 `blocks` à aucun niveau. Deux modules qui donneraient la même classe (`shop-items` et `shop/items`)
 sont refusés, comme un module partagé dont le package aurait le nom d'un package du projet (`db`,
 `queue`, `workflow`…) et une application qui aurait le nom du projet. Un workflow ne répond pas à
 une route de la base : `GET /health`, `/docs`, `/docs-json` ou `/docs-yaml`, quelles que soient la
-casse et une barre finale ; une autre méthode sur ces chemins est acceptée. Un workflow HTTP ne
-porte pas non plus le nom d'une méthode de la base (`check-health` donnerait `checkHealth`, déjà
-l'opération de `/health`). Ces refus arrivent ensemble, chacun avec son document ; ceux des
+casse et une barre finale (une autre méthode sur ces chemins est acceptée), ni à aucune route sous
+`/admin`, quelle que soit sa méthode : c'est l'API d'administration de chaque API, décrite dans le
+README de son modèle. Un workflow HTTP ne porte pas non plus le nom d'une méthode de la base
+(`check-health` donnerait `checkHealth`, déjà l'opération de `/health` ; `admin-list-runs`
+donnerait celle de l'API d'administration). Ces refus arrivent ensemble, chacun avec son document ; ceux des
 packages partagés viennent une fois les autres levés.
 
 ## Régénérer : la fusion à trois

@@ -73,7 +73,10 @@ export function moduleSource(className: string, parts: ModuleParts) {
   ].join("\n");
 }
 
-/** The module of the app: the infrastructure, then the modules of the project and its root. */
+/**
+ * The module of the app: the infrastructure and the admin API, then the modules of the project and
+ * its root.
+ */
 export function appModuleSource(parts: ModuleParts) {
   const { entries, used } = moduleEntries(parts);
   const own = new Map(entries);
@@ -84,6 +87,7 @@ export function appModuleSource(parts: ModuleParts) {
     "ValkeyModule",
     "WorkflowsModule",
     "HealthModule",
+    "AdminModule",
     ...(own.get("imports") ?? []),
   ];
   const lists = (key: string) => {
@@ -96,6 +100,7 @@ export function appModuleSource(parts: ModuleParts) {
     `import { createLoggerOptions } from "@repo/logger";`,
     `import { LoggerModule } from "nestjs-pino";`,
     "",
+    `import { AdminModule } from "#src/admin/admin.module";`,
     `import { DatabaseModule } from "#src/database";`,
     `import { type ApiEnv, ENV, EnvModule } from "#src/env";`,
     `import { HealthModule } from "#src/health/health.module";`,

@@ -94,7 +94,7 @@ export const eventFile = (folder: Folder, id: string) => ({
  * At the top of an app, the modules app.module.ts has already: the root's own (`AppModule`) and
  * those of the base. In any module, the folders a module has for itself.
  */
-const TAKEN_AT_THE_TOP = new Set(["app", "database", "env", "health", "logger", "valkey"]);
+const TAKEN_AT_THE_TOP = new Set(["admin", "app", "database", "env", "health", "logger", "valkey"]);
 const TAKEN_IN_A_MODULE = new Set(["blocks", "events", "workflows"]);
 
 interface Filed {
@@ -153,11 +153,19 @@ const BASE_ROUTES = new Map([
   ["GET /docs-yaml", "its documentation"],
 ]);
 
+/** Every route under it belongs to the base: the admin API, whatever its version. */
+const BASE_PREFIXES = new Map([["/admin", "its admin API"]]);
+
 /**
  * The method names of the base's controllers: each is the operationId of its route, which must be
  * unique in the API.
  */
-const BASE_OPERATIONS = new Map([["checkHealth", "its health checks"]]);
+const BASE_OPERATIONS = new Map([
+  ["checkHealth", "its health checks"],
+  ...["adminListWorkflows", "adminListRuns", "adminReadRun", "adminReadStep"].map(
+    (operation): [string, string] => [operation, "its admin API"],
+  ),
+]);
 
 /**
  * A workflow on a route of the base would never answer, and one named as a method of the base would
@@ -172,7 +180,11 @@ export function refuseBaseRoutes(workflows: Workflow[]): Issue[] {
     const { method, path } = workflow.trigger;
     const shape = path.replace(/(.)\/$/, "$1").toLowerCase();
     const issues: Issue[] = [];
-    const taken = BASE_ROUTES.get(`${method} ${shape}`);
+    const taken =
+      BASE_ROUTES.get(`${method} ${shape}`) ??
+      [...BASE_PREFIXES].find(
+        ([prefix]) => shape === prefix || shape.startsWith(`${prefix}/`),
+      )?.[1];
     if (taken !== undefined) {
       issues.push({
         document: `workflows/${workflow.id}`,

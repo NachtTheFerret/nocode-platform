@@ -63,7 +63,7 @@ export function baseFiles(directory = BASE): string[] {
  * as it leaves out the engine's design.
  */
 const ENGINE_TESTS =
-  /^packages\/workflow\/(src\/(testing|torture)\/|src\/[^/]+\.test\.ts$|vitest\.config\.ts$|turbo\.json$|\.env\.example$)/;
+  /^packages\/workflow\/(src\/(testing|robustness)\/|src\/[^/]+\.test\.ts$|vitest\.config\.ts$|turbo\.json$|\.env\.example$)/;
 const ENGINE_PACKAGE = "packages/workflow/package.json";
 
 type Manifest = Record<string, Record<string, string>>;

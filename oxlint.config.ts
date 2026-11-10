@@ -9,4 +9,7 @@ export default defineConfig({
   options: {
     typeAware: true,
   },
+  // The base of the monorepos the generator writes: linted where it belongs, in such a project
+  // (check-project), with its own dependencies.
+  ignorePatterns: ["packages/generator/base/**"],
 });

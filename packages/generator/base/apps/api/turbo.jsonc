@@ -1,0 +1,15 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // `nest start --watch` empties dist/, which build writes and openapi reads: after them.
+    "dev": {
+      "dependsOn": ["openapi"],
+    },
+    "test": {
+      "dependsOn": ["transit", "@repo/db#db:migrate:test"],
+      "env": ["VALKEY_URL", "DATABASE_URL", "LOG_LEVEL"],
+      "inputs": ["$TURBO_DEFAULT$", ".env"],
+    },
+  },
+}

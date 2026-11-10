@@ -16,9 +16,9 @@ own, and the template version they come from, in `template.json`. Stack decision
   browser-safe), `env` (t3-env), `logger` (pino), `db` (Drizzle, one file per table).
 - `packages/definition` the format of a no-code definition, in Zod, and its validation
   (`docs/nocode/conception.md`, section 3). Browser-safe.
-- `packages/generator` turns a definition into the code of a project made from the template
+- `packages/generator` turns a definition into a whole monorepo, from its own `base/`
   (usage in its README). The platform holds no app of a user: what the generator writes is
-  checked in a project made from the template, apart (`pnpm --filter @repo/generator
+  checked in a project apart (`pnpm --filter @repo/generator
   check-project`, minutes long, before merging a change of the generator).
 - `tooling/*` shared tsconfig presets, Vitest and Rspack configs, `turbo gen` generators.
 - `scripts/` the bootstrap and `pnpm features` (`scripts/features/`: manifest, rendering,

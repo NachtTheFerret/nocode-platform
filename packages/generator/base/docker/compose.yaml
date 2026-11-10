@@ -1,0 +1,37 @@
+name: "{{PROJECT_NAME}}"
+
+services:
+  postgres:
+    build: ./postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_RW_PASSWORD: ${APP_RW_PASSWORD:?}
+      APP_RO_PASSWORD: ${APP_RO_PASSWORD:?}
+      APP_DB: ${APP_DB:-app}
+      # The database of the tests (02-test-database.sh): they write there, not in the dev data.
+      APP_TEST_DB: ${APP_DB:-app}_test
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # TCP on purpose: the entrypoint's init server only listens on the socket.
+      test:
+        ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=${APP_DB:-app}"]
+      interval: 2s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:9.1.3
+    ports:
+      - 127.0.0.1:6379:6379
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  postgres-data:
+  valkey-data:

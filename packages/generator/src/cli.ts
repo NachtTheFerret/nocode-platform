@@ -22,7 +22,7 @@ function printIssues(issues: Issue[]) {
   process.exitCode = 1;
 }
 
-function runGenerate(definition: string, project: string) {
+async function runGenerate(definition: string, project: string) {
   const { documents, issues } = readDefinition(definition);
   if (issues.length > 0) {
     printIssues(issues);
@@ -33,7 +33,7 @@ function runGenerate(definition: string, project: string) {
     ? (JSON.parse(readFileSync(statePath, "utf8")) as GenerationState)
     : undefined;
   try {
-    const state = generateInto(project, documents, previous);
+    const state = await generateInto(project, documents, previous);
     writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
     console.log(`${state.files.length} files written. Next: pnpm --filter @repo/db db:generate`);
   } catch (error) {
@@ -74,7 +74,7 @@ if (!first || !second || (command !== "generate" && command !== "blocks")) {
   console.error("Usage: generate <definition> <project> | blocks <project> <definition>");
   process.exitCode = 1;
 } else if (command === "generate") {
-  runGenerate(resolve(first), resolve(second));
+  await runGenerate(resolve(first), resolve(second));
 } else {
   await runBlocks(resolve(first), resolve(second));
 }

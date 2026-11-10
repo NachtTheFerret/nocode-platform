@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.13.0
+          cache: pnpm
+      - run: pnpm install
+      - run: pnpm format:check
+      # The .env files, the containers and the migrations, as on a developer's machine.
+      - run: pnpm bootstrap
+      - run: pnpm turbo run lint typecheck test build

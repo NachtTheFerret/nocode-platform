@@ -7,5 +7,12 @@ export {
   type Generation,
   type Versions,
 } from "./generate";
-export { blockFolders, generateInto, type GenerationState, writeGeneration } from "./project";
+export { BASE, baseOf, generateMonorepo, projectName } from "./monorepo";
+export {
+  blockFolders,
+  formatFiles,
+  generateInto,
+  type GenerationState,
+  writeGeneration,
+} from "./project";
 export { readDefinition } from "./read";

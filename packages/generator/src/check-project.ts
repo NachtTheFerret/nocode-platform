@@ -1,11 +1,10 @@
 // pnpm --filter @repo/generator check-project [--keep]
 //
-// Generates the test definitions into a real project, made from the template in a folder next to
-// the platform, and runs the full check of that project with the tests of fixtures/: the code the
-// generator writes, compiled, linted and run as a user would run it. Nothing of it touches the
-// platform: the project has its own containers, on ports of its own.
+// Generates the whole monorepo of the test definitions, in a folder next to the platform, and
+// runs it as its user would: install, bootstrap, then the full check with the tests of fixtures/.
+// Nothing of it touches the platform: the project has its own containers, on ports of its own.
 import { execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -33,10 +32,6 @@ function run(command: string, cwd = PROJECT) {
   execSync(command, { cwd, stdio: "inherit" });
 }
 
-function output(command: string, cwd = PROJECT) {
-  return execSync(command, { cwd, encoding: "utf8" }).trim();
-}
-
 /** Its containers, then the folder: removed without following the links of node_modules. */
 function removeProject() {
   if (!existsSync(PROJECT)) {
@@ -52,9 +47,24 @@ function removeProject() {
   }
 }
 
+/** docker/compose.yaml and every .env.example: where the ports are written. */
+function portFiles() {
+  const folders = [
+    "docker",
+    ...["apps", "packages"].flatMap((parent) =>
+      readdirSync(join(PROJECT, parent)).map((name) => `${parent}/${name}`),
+    ),
+  ];
+  return [
+    "docker/compose.yaml",
+    ...folders
+      .map((folder) => `${folder}/.env.example`)
+      .filter((file) => existsSync(join(PROJECT, file))),
+  ];
+}
+
 function moveToOwnPorts() {
-  const files = output("git ls-files docker/compose.yaml *.env.example").split("\n");
-  for (const file of files.filter(Boolean)) {
+  for (const file of portFiles()) {
     const path = join(PROJECT, file);
     let content = readFileSync(path, "utf8");
     for (const [from, to] of PORTS) {
@@ -117,39 +127,30 @@ async function checkBlock() {
 
 async function main() {
   const keep = process.argv.includes("--keep");
-  const { version, features } = JSON.parse(
-    readFileSync(join(PLATFORM, "template.json"), "utf8"),
-  ) as { version: string; features: string[] };
-  const template = output("git remote get-url template", PLATFORM);
-
   removeProject();
-  run(`git clone --quiet ${template} "${PROJECT}"`, PLATFORM);
-  run(`git checkout --quiet ${version}`);
-  moveToOwnPorts();
-  run("pnpm install --frozen-lockfile");
-  run(
-    `pnpm bootstrap nocode-check-project --features ${features.join(",")} --template-version ${version}`,
-  );
+  mkdirSync(PROJECT, { recursive: true });
 
-  // What the user writes by hand, then two generations: the second breaks job-versioned.
-  mkdirSync(dirname(join(PROJECT, BLOCK)), { recursive: true });
-  cpSync(join(FIXTURES, "send-invoice.ts"), join(PROJECT, BLOCK));
-  const before = generateInto(PROJECT, readFixtures("before"));
-  const state = generateInto(PROJECT, readFixtures("after"), before);
-  cpSync(join(FIXTURES, "boutique.test.ts"), join(PROJECT, "apps/api/src/boutique.test.ts"));
-
+  // Two generations, the second breaks job-versioned; then a third, which must change nothing.
+  const before = await generateInto(PROJECT, readFixtures("before"));
+  const state = await generateInto(PROJECT, readFixtures("after"), before);
   const generated = snapshot(state);
-  const again = snapshot(generateInto(PROJECT, readFixtures("after"), state));
+  const again = snapshot(await generateInto(PROJECT, readFixtures("after"), state));
   const changed = [...again].filter(([path, content]) => generated.get(path) !== content);
   if (changed.length > 0 || again.size !== generated.size) {
     const paths = changed.map(([path]) => path).join(", ");
     throw new Error(`A generation of the same definition changed: ${paths}`);
   }
-  await checkBlock();
 
-  run("pnpm --filter @repo/db db:generate --name generated");
-  run("pnpm --filter @repo/db db:migrate");
-  run("pnpm --filter @repo/db db:migrate:test");
+  // What the user writes by hand: a custom block, and the tests of the shop.
+  mkdirSync(dirname(join(PROJECT, BLOCK)), { recursive: true });
+  cpSync(join(FIXTURES, "send-invoice.ts"), join(PROJECT, BLOCK));
+  cpSync(join(FIXTURES, "boutique.test.ts"), join(PROJECT, "apps/api/src/boutique.test.ts"));
+  moveToOwnPorts();
+
+  // As the README of the project says.
+  run("pnpm install");
+  await checkBlock();
+  run("pnpm bootstrap");
   run("pnpm format:check");
   run("pnpm turbo run lint typecheck test build");
 

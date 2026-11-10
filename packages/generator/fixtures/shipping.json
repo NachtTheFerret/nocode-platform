@@ -1,0 +1,8 @@
+{
+  "id": "shipping",
+  "version": 1,
+  "label": "Expéditions",
+  "type": "api",
+  "modules": ["orders/shipping"],
+  "port": 3001
+}

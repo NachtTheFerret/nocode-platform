@@ -1,7 +1,7 @@
-/** What every generated project gets next to its code: it depends on nothing of the platform. */
-export const RUNTIME_SOURCE = `// What the code of the workflows uses: custom blocks, the calls of a step, the responses.
-import type { StepInfo, WorkflowDb } from "@repo/workflow";
+// What generated code uses next to the engine: custom blocks, the calls of a step, the responses.
 import type { z } from "zod";
+
+import type { StepInfo, WorkflowDb } from "./context";
 
 /** What the function of a custom block receives. */
 export interface BlockContext extends StepInfo {
@@ -53,7 +53,7 @@ export async function httpRequest(request: HttpRequest, info: StepInfo): Promise
     signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
   if (!response.ok) {
-    throw new Error(\`\${request.method} \${request.url} answered \${response.status}\`);
+    throw new Error(`${request.method} ${request.url} answered ${response.status}`);
   }
   const isJson = response.headers.get("content-type")?.includes("json");
   return { status: response.status, body: isJson ? await response.json() : await response.text() };
@@ -63,4 +63,3 @@ export async function httpRequest(request: HttpRequest, info: StepInfo): Promise
 export function toResponse(value: unknown): unknown {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
-`;

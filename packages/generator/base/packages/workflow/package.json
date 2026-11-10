@@ -4,10 +4,12 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./runtime": "./src/runtime.ts",
     "./tables": "./src/tables/index.ts"
   },
   "scripts": {
     "lint": "oxlint",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -19,7 +21,10 @@
   },
   "devDependencies": {
     "@repo/tsconfig": "workspace:*",
+    "@repo/vitest-config": "workspace:*",
     "@types/node": "catalog:",
-    "@types/pg": "catalog:"
+    "@types/pg": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

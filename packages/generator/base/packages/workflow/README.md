@@ -99,6 +99,17 @@ createOrder(@Body({ schema: createOrderInput }) body: CreateOrderInput) {
 Pour refuser une requête, lancez `new WorkflowError(404, "Produit inconnu")` : l'API répond avec ce
 statut et ce message.
 
+## Plusieurs applications
+
+Les applications du projet partagent la base, et chacune crée son moteur avec son nom
+(`app: "shipping"`). Ses runs se réveillent par sa propre file (`wf-wake-shipping`), et son moteur
+ne prend que les runs de ses workflows : une application n'exécute jamais le code d'une autre.
+
+Un événement émis par une application démarre les workflows abonnés des autres, et débloque leurs
+attentes. Le dispatcher qui le distribue, quelle que soit son application, crée tous les runs et
+réveille ceux de la sienne ; la tâche de rattrapage des autres réveille les leurs dans la seconde.
+Chaque application déclare les événements qu'elle émet ou attend, même ceux d'une autre.
+
 ## Ce qu'un workflow peut faire
 
 | Appel                                 | Effet                                                                      |
@@ -373,7 +384,8 @@ sequenceDiagram
 | `runner.ts`          | L'exécution et le rejeu d'un run              |
 | `store.ts`           | Toutes les requêtes SQL                       |
 | `dispatcher.ts`      | La distribution des événements                |
-| `wake.ts`            | La file de réveil BullMQ                      |
+| `wake.ts`            | La file de réveil BullMQ, une par application |
+| `runtime.ts`         | Les blocs, les appels HTTP, les réponses      |
 | `background-loop.ts` | Les tâches qui tournent en fond               |
 | `codec.ts`           | La conversion des valeurs pour la base        |
 | `duration.ts`        | La conversion des durées                      |
@@ -383,19 +395,11 @@ sequenceDiagram
 Les tables s'importent depuis `@repo/workflow/tables`. Leurs migrations sont dans
 `packages/db/migrations`.
 
-Une app bundlée par Rspack doit aussi déclarer les dépendances externes de ce package (voir
-`docs/decisions/0004-dependances-des-apps-bundlees.md`).
+`runtime.ts` (`@repo/workflow/runtime`) porte ce qu'utilisent les workflows et les blocs :
+`defineBlock` pour un bloc custom, `httpRequest` pour un appel d'étape (avec sa clé d'idempotence),
+`toResponse` pour une réponse JSON.
 
-## Tests
-
-```bash
-pnpm infra:up
-pnpm --filter @repo/workflow test
-```
-
-Les tests utilisent un vrai Postgres et un vrai Valkey, et ils **vident leurs données** : la base
-`_test` et la base logique de `VALKEY_URL`. Celle-ci ne doit donc pas être la 0, sinon les tests
-refusent de démarrer. Ajoutez `WF_TEST_LOGS=1` pour voir les journaux du moteur.
+Une app bundlée par Rspack doit aussi déclarer les dépendances externes de ce package.
 
 ## Pas encore fait
 

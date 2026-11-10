@@ -13,7 +13,7 @@ import { createRegistry, type EventDefinition, type WorkflowDefinition } from ".
 import { executeRun, type RunnerDeps } from "./runner";
 import { Store } from "./store";
 import { runSync } from "./sync-context";
-import { createWakeQueue, wakeJob } from "./wake";
+import { createWakeQueue, wakeJobOf } from "./wake";
 
 /** Nest's Logger and pino have this shape. */
 export interface EngineLogger {
@@ -24,6 +24,11 @@ export interface EngineOptions {
   /** The engine takes its connection for LISTEN from its pool. */
   db: NodePgDatabase<AnyRelations> & { $client: Pool };
   connection: Redis;
+  /**
+   * The app the engine runs in, when several share the database: its runs wake through a queue
+   * of its own. Whatever the app, the engine takes only the runs of its workflows.
+   */
+  app?: string;
   workflows: readonly WorkflowDefinition[];
   events?: readonly EventDefinition[];
   /** Who holds the leases. A new identifier by default. */
@@ -119,9 +124,12 @@ export function createEngine(options: EngineOptions): Engine {
   const workerId = options.workerId ?? `worker-${randomUUID()}`;
   const leaseMs = options.leaseMs ?? 30_000;
 
-  const store = new Store(db, workerId, leaseMs);
+  const store = new Store(db, workerId, leaseMs, [
+    ...new Set(workflows.map((workflow) => workflow.slug)),
+  ]);
   const registry = createRegistry(workflows, events);
-  const wakeQueue = createWakeQueue(connection);
+  const wakeJob = wakeJobOf(options.app);
+  const wakeQueue = createWakeQueue(connection, wakeJob);
   const outages = createOutageReporter(connection, logger);
   wakeQueue.queue.on("error", outages.failure("The wake-up queue failed"));
 

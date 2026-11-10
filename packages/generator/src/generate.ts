@@ -1,9 +1,12 @@
 import {
+  type App,
+  appSchema,
   blockSchema,
   type Documents,
   type Event,
   eventSchema,
   type Issue,
+  servingApp,
   type Table,
   tableSchema,
   validateDefinition,
@@ -16,26 +19,28 @@ import {
   type Import,
   type ModuleParts,
   moduleSource,
+  packageFiles,
   schemaSource,
 } from "./assembly";
 import { compareEvents, compareWorkflows } from "./compare";
 import { type Catalog, controllerSource, eventSource } from "./controller";
 import { tableSource } from "./fields";
 import {
-  APP_MODULE,
-  blockImport,
+  blockFile,
   eventFile,
+  type Folder,
   moduleFile,
+  packageFolder,
+  packageName,
   parentOf,
   placeOf,
+  refusePackages,
   refusePlaces,
-  RUNTIME,
   SCHEMA,
   TABLES,
   workflowFile,
 } from "./layout";
 import { camelCase, eventVariable, workflowClass, workflowFile as fileName } from "./names";
-import { RUNTIME_SOURCE } from "./runtime";
 import { type CodePaths, workflowSource } from "./workflow";
 
 export interface GeneratedFile {
@@ -55,9 +60,17 @@ export interface Versions {
   events: Record<string, Event>;
 }
 
+/** What an app of the project gets of the definition. */
+export interface GeneratedApp {
+  app: App;
+  /** The packages of shared modules its code imports: its dependencies. */
+  packages: string[];
+}
+
 export interface Generation {
   files: GeneratedFile[];
   versions: Versions;
+  apps: GeneratedApp[];
 }
 
 /** A definition that cannot be generated. */
@@ -103,9 +116,46 @@ function byModule<T extends { module?: string | undefined }>(items: T[]) {
   return groups;
 }
 
+/** The events and the blocks a workflow uses: its trigger, and its steps, however deep. */
+function usesOf(workflow: Workflow) {
+  const events = new Set<string>();
+  const blocks = new Set<string>();
+  if (workflow.trigger.type === "event") {
+    events.add(workflow.trigger.event);
+  }
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (value === null || typeof value !== "object") {
+      return;
+    }
+    const step = value as { op?: unknown; event?: unknown; block?: unknown };
+    if ((step.op === "emit" || step.op === "wait_for") && typeof step.event === "string") {
+      events.add(step.event);
+    }
+    if (step.op === "custom" && typeof step.block === "string") {
+      blocks.add(step.block);
+    }
+    Object.values(value).forEach(visit);
+  };
+  visit(workflow.steps);
+  return { events, blocks };
+}
+
+/** One workflow to write: its last version, or one kept for the runs that may replay it. */
+interface ToWrite {
+  workflow: Workflow;
+  version: number;
+  kept?: number;
+  app: string;
+}
+
 /**
- * Turns a definition into the files of a project, filed by module. `previous` is what the last
- * generation left: a version a run may still be replaying is kept next to the new one.
+ * Turns a definition into the files of a project: an app per folder of `apps/`, filed by module,
+ * and what several apps use in packages. `previous` is what the last generation left: a version a
+ * run may still be replaying is kept next to the new one.
  */
 export function generate(
   documents: Documents,
@@ -115,6 +165,7 @@ export function generate(
   if (invalid.length > 0) {
     throw new DefinitionError(invalid);
   }
+  const apps: App[] = documents.apps.map((d) => appSchema.parse(d)).toSorted(byId);
   const tables: Table[] = documents.tables.map((d) => tableSchema.parse(d)).toSorted(byId);
   const events: Event[] = documents.events.map((d) => eventSchema.parse(d)).toSorted(byId);
   const workflows: Workflow[] = documents.workflows
@@ -160,47 +211,14 @@ export function generate(
     throw new DefinitionError(refused);
   }
 
-  const catalog: Catalog = {
-    tables: new Map(tables.map((t) => [t.id, t])),
-    events: new Map(events.map((e) => [e.id, e])),
-    blocks: new Map(blocks.map((b) => [b.id, b])),
-  };
-  const eventImport = (id: string): Import => ({
-    name: eventVariable(id),
-    from: eventFile(placeOf(catalog.events.get(id)?.module), id).alias,
-  });
-  const paths: CodePaths = {
-    event: (id) => eventImport(id).from,
-    block: (id) => blockImport(placeOf(catalog.blocks.get(id)?.module), id),
-  };
+  const appOf = (module: string | undefined) => servingApp(apps, module).id;
 
-  const files: GeneratedFile[] = [
-    ...tables.map((table) => ({ path: `${TABLES}/${table.id}.ts`, content: tableSource(table) })),
-    { path: SCHEMA, content: schemaSource(tables.map((table) => table.id)) },
-    { path: RUNTIME, content: RUNTIME_SOURCE },
-    ...events.map((event) => ({
-      path: eventFile(placeOf(event.module), event.id).path,
-      content: eventSource(event),
-    })),
-  ];
-
+  // The versions first: a kept version is code too, which uses events and blocks.
   const versions: Versions = {
     workflows: {},
     events: Object.fromEntries(events.map((event) => [event.id, event])),
   };
-  /** The workflow classes of each module, old versions included: its providers. */
-  const providers = new Map<string, Import[]>();
-
-  function addWorkflow(workflow: Workflow, version: number, kept?: number) {
-    const file = workflowFile(placeOf(workflow.module), fileName(workflow.id, kept));
-    files.push({ path: file.path, content: workflowSource(workflow, version, paths, kept) });
-    const module = workflow.module ?? "";
-    providers.set(module, [
-      ...(providers.get(module) ?? []),
-      { name: workflowClass(workflow.id, kept), from: file.alias },
-    ]);
-  }
-
+  const toWrite: ToWrite[] = [];
   for (const workflow of workflows) {
     const last = previous.workflows[workflow.id];
     const breaking = last ? compareWorkflows(last.definition, workflow).length > 0 : false;
@@ -210,52 +228,186 @@ export function generate(
         : (last?.kept ?? []);
     const version = last ? last.version + (breaking ? 1 : 0) : 1;
     versions.workflows[workflow.id] = { version, definition: workflow, kept };
-    addWorkflow(workflow, version);
+    // Where the workflow is now: its old versions run in the same app, for the same runs.
+    const app = appOf(workflow.module);
+    toWrite.push({ workflow, version, app });
     for (const old of kept) {
-      addWorkflow(old.definition, old.version, old.version);
+      const { module: _before, ...definition } = old.definition;
+      toWrite.push({
+        workflow: {
+          ...definition,
+          ...(workflow.module === undefined ? {} : { module: workflow.module }),
+        },
+        version: old.version,
+        kept: old.version,
+        app,
+      });
     }
   }
 
-  const controllers = new Map<string, Import>();
-  for (const [module, list] of byModule(
-    workflows.filter((workflow) => workflow.trigger.type === "http"),
-  )) {
-    const place = placeOf(module || undefined);
-    files.push({
-      path: moduleFile(place, "controller").path,
-      content: controllerSource(place, list, catalog),
-    });
-    controllers.set(module, {
-      name: `${place.className}Controller`,
-      from: moduleFile(place, "controller").alias,
+  // Who uses each event and block: the app of its module, and the apps of the workflows that
+  // name it. Used by one app, it lives in it; by several, in the package of its module.
+  const users = new Map<string, Set<string>>();
+  const use = (key: string, app: string) => users.set(key, (users.get(key) ?? new Set()).add(app));
+  /** The apps whose code imports a block: those of the workflows that call it. */
+  const callers = new Map<string, Set<string>>();
+  for (const event of events) {
+    use(`events/${event.id}`, appOf(event.module));
+  }
+  for (const block of blocks) {
+    use(`blocks/${block.id}`, appOf(block.module));
+  }
+  for (const { workflow, app } of toWrite) {
+    const uses = usesOf(workflow);
+    uses.events.forEach((id) => use(`events/${id}`, app));
+    uses.blocks.forEach((id) => {
+      use(`blocks/${id}`, app);
+      callers.set(id, (callers.get(id) ?? new Set()).add(app));
     });
   }
-  const eventsOf = byModule(events);
+  const isShared = (document: string) => (users.get(document)?.size ?? 0) > 1;
+  const folderOf = (document: string, module: string | undefined): Folder =>
+    isShared(document) ? packageFolder(module) : placeOf(module, appOf(module));
 
-  // A module has a Nest module when it holds anything, itself or in a module under it.
-  const withModule = new Set<string>();
-  for (const module of [...providers.keys(), ...eventsOf.keys(), ...controllers.keys()]) {
-    for (let path: string | undefined = module || undefined; path; path = parentOf(path)) {
-      withModule.add(path);
-    }
+  const shared = [
+    ...events.map((event) => ({ document: `events/${event.id}`, module: event.module })),
+    ...blocks.map((block) => ({ document: `blocks/${block.id}`, module: block.module })),
+  ].filter(({ document }) => isShared(document));
+  const packageRefusals = refusePackages(shared);
+  if (packageRefusals.length > 0) {
+    throw new DefinitionError(packageRefusals);
   }
-  const moduleImport = (path: string): Import => {
-    const place = placeOf(path);
-    return { name: `${place.className}Module`, from: moduleFile(place, "module").alias };
+
+  const catalog: Catalog = {
+    tables: new Map(tables.map((t) => [t.id, t])),
+    events: new Map(events.map((e) => [e.id, e])),
+    blocks: new Map(blocks.map((b) => [b.id, b])),
   };
-  const sorted = [...withModule].toSorted();
-  const partsOf = (module: string): ModuleParts => ({
-    controller: controllers.get(module),
-    workflows: providers.get(module) ?? [],
-    events: (eventsOf.get(module) ?? []).map((event) => eventImport(event.id)),
-    children: sorted.filter((other) => parentOf(other) === (module || undefined)).map(moduleImport),
+  const eventImport = (id: string): Import => ({
+    name: eventVariable(id),
+    from: eventFile(folderOf(`events/${id}`, catalog.events.get(id)?.module), id).alias,
   });
-  for (const path of sorted) {
-    files.push({
-      path: moduleFile(placeOf(path), "module").path,
-      content: moduleSource(placeOf(path).className, partsOf(path)),
+  const paths: CodePaths = {
+    event: (id) => eventImport(id).from,
+    block: (id) => blockFile(folderOf(`blocks/${id}`, catalog.blocks.get(id)?.module), id).alias,
+  };
+
+  const files: GeneratedFile[] = [
+    ...tables.map((table) => ({ path: `${TABLES}/${table.id}.ts`, content: tableSource(table) })),
+    { path: SCHEMA, content: schemaSource(tables.map((table) => table.id)) },
+    ...events.map((event) => ({
+      path: eventFile(folderOf(`events/${event.id}`, event.module), event.id).path,
+      content: eventSource(event),
+    })),
+  ];
+
+  // A package per shared module, whatever number of its events and blocks are.
+  const packages = new Map<string, { blocks: boolean }>();
+  for (const { document, module } of shared) {
+    const name = packageName(module);
+    packages.set(name, {
+      blocks: (packages.get(name)?.blocks ?? false) || document.startsWith("blocks/"),
     });
   }
-  files.push({ path: APP_MODULE, content: appModuleSource(partsOf("")) });
-  return { files, versions };
+  for (const [name, { blocks: withBlocks }] of [...packages].toSorted(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    files.push(...packageFiles(name, withBlocks));
+  }
+
+  const generatedApps = apps.map((app) => {
+    files.push(...generateApp(app.id));
+    // It imports from a package the events it declares or uses, and the blocks it calls.
+    const imported = shared
+      .filter(({ document }) =>
+        document.startsWith("events/")
+          ? users.get(document)?.has(app.id)
+          : callers.get(document.slice("blocks/".length))?.has(app.id),
+      )
+      .map(({ module }) => packageName(module));
+    return { app, packages: [...new Set(imported)].toSorted() };
+  });
+  return { files, versions, apps: generatedApps };
+
+  /** The code of one app: its workflows, controllers and modules. */
+  function generateApp(app: string): GeneratedFile[] {
+    const appFiles: GeneratedFile[] = [];
+    const place = (module: string | undefined) => placeOf(module, app);
+    const mine = toWrite.filter((item) => item.app === app);
+
+    /** The workflow classes of each module, old versions included: its providers. */
+    const providers = new Map<string, Import[]>();
+    for (const { workflow, version, kept } of mine) {
+      const file = workflowFile(place(workflow.module), fileName(workflow.id, kept));
+      appFiles.push({ path: file.path, content: workflowSource(workflow, version, paths, kept) });
+      const module = workflow.module ?? "";
+      providers.set(module, [
+        ...(providers.get(module) ?? []),
+        { name: workflowClass(workflow.id, kept), from: file.alias },
+      ]);
+    }
+
+    const controllers = new Map<string, Import>();
+    for (const [module, list] of byModule(
+      workflows.filter((w) => w.trigger.type === "http" && appOf(w.module) === app),
+    )) {
+      const at = place(module || undefined);
+      appFiles.push({
+        path: moduleFile(at, "controller").path,
+        content: controllerSource(at, list, catalog),
+      });
+      controllers.set(module, {
+        name: `${at.className}Controller`,
+        from: moduleFile(at, "controller").alias,
+      });
+    }
+
+    // A module declares its own events, and those of the modules of other apps its workflows use.
+    const declared = new Map<string, Set<string>>();
+    const declare = (module: string, id: string) =>
+      declared.set(module, (declared.get(module) ?? new Set()).add(id));
+    for (const event of events.filter((e) => appOf(e.module) === app)) {
+      declare(event.module ?? "", event.id);
+    }
+    for (const { workflow } of mine) {
+      for (const id of usesOf(workflow).events) {
+        const module = catalog.events.get(id)?.module;
+        if (appOf(module) !== app) {
+          declare(workflow.module ?? "", id);
+        }
+      }
+    }
+
+    // A module has a Nest module when it holds anything, itself or in a module under it.
+    const withModule = new Set<string>();
+    for (const module of [...providers.keys(), ...declared.keys(), ...controllers.keys()]) {
+      for (let path: string | undefined = module || undefined; path; path = parentOf(path)) {
+        withModule.add(path);
+      }
+    }
+    const moduleImport = (path: string): Import => {
+      const at = place(path);
+      return { name: `${at.className}Module`, from: moduleFile(at, "module").alias };
+    };
+    const sorted = [...withModule].toSorted();
+    const partsOf = (module: string): ModuleParts => ({
+      controller: controllers.get(module),
+      workflows: providers.get(module) ?? [],
+      events: [...(declared.get(module) ?? [])].toSorted().map(eventImport),
+      children: sorted
+        .filter((other) => parentOf(other) === (module || undefined))
+        .map(moduleImport),
+    });
+    for (const path of sorted) {
+      appFiles.push({
+        path: moduleFile(place(path), "module").path,
+        content: moduleSource(place(path).className, partsOf(path)),
+      });
+    }
+    appFiles.push({
+      path: moduleFile(place(undefined), "module").path,
+      content: appModuleSource(partsOf("")),
+    });
+    return appFiles;
+  }
 }

@@ -2,6 +2,8 @@
 //
 // Generates the whole monorepo of the test definitions, in a folder next to the platform, and
 // runs it as its user would: install, bootstrap, then the full check with the tests of fixtures/.
+// Two APIs: the boutique, and shipping, which serves orders/shipping and shares with it events
+// and a block through packages.
 // Nothing of it touches the platform: the project has its own containers, on ports of its own.
 import { execSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,8 +20,11 @@ const PLATFORM = resolve(import.meta.dirname, "../../..");
 const FIXTURES = resolve(import.meta.dirname, "../fixtures");
 const BOUTIQUE = resolve(PLATFORM, "packages/definition/src/fixtures/boutique");
 const PROJECT = resolve(PLATFORM, "..", "nocode-check-project");
-/** Where the user writes the block by hand: in the folder of its module. */
-const BLOCK = "apps/api/src/billing/blocks/send-invoice.ts";
+/**
+ * Where the user writes the block by hand: in the package of its module, as both apps call it.
+ * The generator tests say so: a block that is not there fails the typecheck.
+ */
+const BLOCK = "packages/billing/src/blocks/send-invoice.ts";
 
 /** Its own ports: the infrastructure of the platform keeps running. */
 const PORTS: [number, number][] = [
@@ -80,14 +85,18 @@ function moveToOwnPorts() {
 function readFixtures(versioned: "before" | "after"): Documents {
   const boutique = readDefinition(BOUTIQUE);
   const operations = readDefinition(join(FIXTURES, "operations"));
-  const issues = [...boutique.issues, ...operations.issues.filter((i) => i.document !== "app")];
+  const issues = [...boutique.issues, ...operations.issues.filter((i) => i.document !== "project")];
   if (issues.length > 0) {
     throw new Error(`The fixtures cannot be read: ${JSON.stringify(issues)}`);
   }
   const workflows = [...boutique.documents.workflows, ...operations.documents.workflows];
   const before = JSON.parse(readFileSync(join(FIXTURES, "job-versioned.before.json"), "utf8"));
   return {
-    app: boutique.documents.app,
+    project: boutique.documents.project,
+    apps: [
+      ...boutique.documents.apps,
+      JSON.parse(readFileSync(join(FIXTURES, "shipping.json"), "utf8")),
+    ],
     tables: [...boutique.documents.tables, ...operations.documents.tables],
     events: [...boutique.documents.events, ...operations.documents.events],
     workflows:
@@ -131,10 +140,12 @@ async function main() {
   mkdirSync(PROJECT, { recursive: true });
 
   // Two generations, the second breaks job-versioned; then a third, which must change nothing.
-  const before = await generateInto(PROJECT, readFixtures("before"));
-  const state = await generateInto(PROJECT, readFixtures("after"), before);
+  // With the tests of the engine: the copy the base holds is checked here.
+  const options = { engineTests: true };
+  const before = await generateInto(PROJECT, readFixtures("before"), undefined, options);
+  const state = await generateInto(PROJECT, readFixtures("after"), before, options);
   const generated = snapshot(state);
-  const again = snapshot(await generateInto(PROJECT, readFixtures("after"), state));
+  const again = snapshot(await generateInto(PROJECT, readFixtures("after"), state, options));
   const changed = [...again].filter(([path, content]) => generated.get(path) !== content);
   if (changed.length > 0 || again.size !== generated.size) {
     const paths = changed.map(([path]) => path).join(", ");
@@ -145,6 +156,7 @@ async function main() {
   mkdirSync(dirname(join(PROJECT, BLOCK)), { recursive: true });
   cpSync(join(FIXTURES, "send-invoice.ts"), join(PROJECT, BLOCK));
   cpSync(join(FIXTURES, "boutique.test.ts"), join(PROJECT, "apps/api/src/boutique.test.ts"));
+  cpSync(join(FIXTURES, "shipping.test.ts"), join(PROJECT, "apps/shipping/src/shipping.test.ts"));
   moveToOwnPorts();
 
   // As the README of the project says.

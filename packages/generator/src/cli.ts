@@ -8,8 +8,7 @@ import type { Issue } from "@repo/definition";
 
 import { blockDocument } from "./blocks";
 import { DefinitionError } from "./generate";
-import { SRC } from "./layout";
-import { blockFolders, generateInto, type GenerationState } from "./project";
+import { blockFoldersOf, generateInto, type GenerationState } from "./project";
 import { readDefinition } from "./read";
 
 /** Kept next to the definition, on the side of the platform: never in the project. */
@@ -48,8 +47,8 @@ async function runGenerate(definition: string, project: string) {
 async function runBlocks(project: string, definition: string) {
   const target = join(definition, "blocks");
   mkdirSync(target, { recursive: true });
-  const source = join(project, SRC);
-  for (const folder of existsSync(source) ? blockFolders(source) : []) {
+  const { documents } = readDefinition(definition);
+  for (const folder of blockFoldersOf(project, documents)) {
     for (const file of readdirSync(folder.path).toSorted()) {
       if (!file.endsWith(".ts")) {
         continue;

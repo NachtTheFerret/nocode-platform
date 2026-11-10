@@ -5,7 +5,8 @@ import type { Documents } from "@repo/definition";
 import { format, type FormatConfig } from "oxfmt";
 
 import type { GeneratedFile, Versions } from "./generate";
-import { generateMonorepo } from "./monorepo";
+import { packageName } from "./layout";
+import { type BaseOptions, generateMonorepo } from "./monorepo";
 
 /** What a generation leaves for the next one: kept by the platform, not in the project. */
 export interface GenerationState {
@@ -53,6 +54,38 @@ export function blockFolders(directory: string): { path: string; module: string 
   return found;
 }
 
+const subfolders = (path: string) =>
+  existsSync(path)
+    ? readdirSync(path, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory() ? [entry.name] : [],
+      )
+    : [];
+
+/**
+ * The folders of the blocks: in each app, those of its modules; in a package, the blocks of the
+ * module several apps use, named after it.
+ */
+export function blockFoldersOf(project: string, documents: Documents) {
+  // A package holds the events and blocks of its module: a module with none has no package.
+  const modules = new Map<string, string | undefined>([["shared", undefined]]);
+  for (const document of [...documents.events, ...documents.blocks]) {
+    const { module } = document as { module?: string };
+    if (module) {
+      modules.set(packageName(module), module);
+    }
+  }
+  return [
+    ...subfolders(join(project, "apps")).flatMap((app) => {
+      const source = join(project, "apps", app, "src");
+      return existsSync(source) ? blockFolders(source) : [];
+    }),
+    ...subfolders(join(project, "packages")).flatMap((name) => {
+      const path = join(project, "packages", name, "src", "blocks");
+      return modules.has(name) && existsSync(path) ? [{ path, module: modules.get(name) }] : [];
+    }),
+  ];
+}
+
 const FORMATTED = /\.(ts|json|jsonc|md|ya?ml)$/;
 
 /**
@@ -91,8 +124,9 @@ export async function generateInto(
   project: string,
   documents: Documents,
   previous?: GenerationState,
+  options?: BaseOptions,
 ): Promise<GenerationState> {
-  const { files, versions } = generateMonorepo(documents, previous?.versions);
+  const { files, versions } = generateMonorepo(documents, previous?.versions, options);
   writeGeneration(project, await formatFiles(files), previous?.files);
   return { versions, files: files.map((file) => file.path) };
 }

@@ -107,6 +107,8 @@ class WorkflowEventsModule {}
         createEngine({
           db,
           connection,
+          // Its runs wake through a queue of its own: the other apps run theirs.
+          app: "{{APP_NAME}}",
           // A workflow run in a request is not the engine's: it only runs the durable ones.
           workflows: [...catalog.definitions.values()].filter(
             (workflow) => workflow.trigger.type !== "http",

@@ -17,46 +17,73 @@ fichiers écrits) reste à côté de la définition, dans `generation.json` : ja
 
 `base/` contient tout ce qu'un monorepo généré a sans dépendre de la définition : la
 configuration de pnpm, Turborepo, TypeScript, oxlint et oxfmt, le Docker de développement, la CI
-GitHub, `pnpm bootstrap`, l'API Nest et ses tests, et les packages `db`, `env`, `logger`, `queue`
-et `workflow`. Elle appartient à la plateforme : rien n'y vient du template des applications du
-propriétaire, et on la modifie directement ici.
+GitHub, `pnpm bootstrap`, le modèle d'une API Nest et ses tests, et les packages `db`, `env`,
+`logger`, `queue` et `workflow`. Elle appartient à la plateforme : rien n'y vient du template des
+applications du propriétaire, et on la modifie directement ici.
 
-- **Le moteur des applications générées est une copie à elles,** dans `base/packages/workflow`.
-  Ses tests restent dans la plateforme (`packages/workflow`), et il évolue indépendamment du
-  moteur de la plateforme elle-même.
+- **`base/apps/api` est le modèle des applications de type `api`** : il est copié dans
+  `apps/<id>` pour chaque application de ce type, avec `{{APP_NAME}}` (son `id`, aussi le nom de
+  son package) et `{{APP_PORT}}` (son `port`, 3000 par défaut). Son `package.json` reçoit les
+  packages des modules partagés qu'elle importe.
+- **Le moteur des applications générées est une copie à elles,** dans `base/packages/workflow`,
+  avec ses tests de torture. Le générateur les retire des projets des utilisateurs ;
+  `check-project` les garde et les fait tourner. Ce moteur évolue indépendamment de celui de la
+  plateforme. Il porte aussi ce que le code généré utilise : `defineBlock`, `httpRequest` et
+  `toResponse` (`@repo/workflow/runtime`).
 - **Deux fichiers changent de nom en sortant :** `gitignore` et `oxlint-config.ts`, qui
   s'appliqueraient sinon à la plateforme.
-- **`{{PROJECT_NAME}}` et `{{PROJECT_TITLE}}`** reçoivent le nom de l'app (`name` de `app.json`).
+- **`{{PROJECT_NAME}}` et `{{PROJECT_TITLE}}`** reçoivent le nom du projet (`name` de
+  `project.json`).
 - **Le formatage se fait en mémoire,** avec le `.oxfmtrc.json` de la base : le projet n'a besoin de
   rien d'installé pour être généré.
 
 ## Ce qui est écrit
 
-Le code est rangé par module : un module est un dossier, et un sous-module un dossier dans un
-dossier. Ce qui n'a pas de module est à la racine de l'API.
+Chaque application a son dossier dans `apps/`. Une application sert les modules que liste son
+document (`apps/<id>.json`), avec leurs sous-modules ; l'application qui n'en liste aucun sert la
+racine et le reste. Dans une application, le code est rangé par module : un module est un dossier,
+et un sous-module un dossier dans un dossier.
 
 ```
-apps/api/src/
-├─ app.module.ts                 importe les modules du projet, avec ce qu'a la racine
+apps/api/src/                    l'application principale
+├─ app.module.ts                 importe les modules de l'application, avec ce qu'a la racine
 ├─ app.controller.ts             les routes de la racine
 ├─ events/<event>.ts             les événements de la racine
 ├─ workflows/
 │  ├─ workflows.module.ts        le moteur, qui découvre les workflows des modules (base)
 │  ├─ workflow.decorator.ts      @Workflow et WorkflowRun (base)
-│  ├─ runtime.ts                 defineBlock, les appels HTTP d'une étape, les réponses JSON
 │  └─ <id>.ts                    les workflows de la racine
 ├─ orders/                       le module orders
 │  ├─ orders.module.ts           ses workflows en providers, ses événements par forFeature
 │  ├─ orders.controller.ts       une route par workflow HTTP du module
 │  ├─ events/order-created.ts    un événement par fichier
 │  ├─ workflows/create-order.ts  une classe @Workflow par fichier, et ses anciennes versions
-│  ├─ blocks/                    ses blocs custom, écrits à la main
-│  └─ shipping/…                 un sous-module, rangé de la même façon
+│  └─ blocks/                    ses blocs custom, écrits à la main
 └─ …
+apps/shipping/src/               une autre application, qui sert orders/shipping
+└─ orders/shipping/…             rangé de la même façon, dans son parent
+packages/orders/src/             ce que plusieurs applications utilisent du module orders
+├─ events/order-created.ts
+└─ blocks/                       ses blocs, écrits à la main
 packages/db/src/
 ├─ schema.ts                     les tables, et celles du moteur
 └─ tables/<table>.ts             une table Drizzle par document, à plat : la base est commune
 ```
+
+**Ce qu'une seule application utilise reste dans cette application ; ce que plusieurs utilisent va
+dans le package de son module** (`@repo/orders`, `@repo/orders-shipping` pour un sous-module,
+`@repo/shared` pour la racine). Un événement est utilisé par l'application de son module, et par
+celles dont un workflow le déclenche, l'émet ou l'attend ; un bloc, par l'application de son module
+et par celles qui l'appellent. Les tables restent toutes dans `packages/db`. Chaque module déclare
+au moteur de son application ses propres événements, et ceux des modules d'autres applications que
+ses workflows utilisent.
+
+**Chaque application a son moteur, qui ne prend que les runs de ses workflows**, réveillés par sa
+propre file (`wf-wake-<id>`). Un événement passe d'une application à l'autre par la base : le
+dispatcher qui le traite crée les runs de toutes les applications, réveille ceux de la sienne, et
+le rattrapage des autres réveille les leurs (en une seconde). Les migrations s'appliquent au
+démarrage d'une seule application à la fois, sous un verrou Postgres. Les tests des applications
+passent l'un après l'autre : ils partagent la base de test.
 
 Une génération réécrit ce qu'elle produit et retire ce que la précédente avait écrit et qu'elle
 n'écrit plus : un workflow supprimé ne laisse pas de fichier. Le reste du projet n'est pas touché.
@@ -71,7 +98,9 @@ workflow par `this.workflows.run(CreateOrderWorkflow, body)`. Les événements r
 (`defineEvent`), un fichier chacun.
 
 Quelques noms sont pris : un module ne s'appelle pas `app` ou `health` à la racine, ni `workflows`,
-`events` ou `blocks` à aucun niveau, et un workflow de la racine ne s'appelle pas `runtime`. Deux modules qui donneraient la même classe (`shop-items` et `shop/items`) sont refusés.
+`events` ou `blocks` à aucun niveau. Deux modules qui donneraient la même classe (`shop-items` et
+`shop/items`) sont refusés, comme un module partagé dont le package aurait le nom d'un package du
+projet (`db`, `queue`, `workflow`…) et une application qui aurait le nom du projet.
 
 ## Comment une définition devient du code
 
@@ -121,9 +150,11 @@ pnpm --filter @repo/generator check-project [--keep]
 ```
 
 Génère le monorepo entier de la boutique et des définitions de `fixtures/operations` (un document
-par élément) dans `../nocode-check-project`, puis le lance comme son utilisateur : `pnpm install`,
-`pnpm bootstrap`, et le check complet avec `fixtures/boutique.test.ts`. Le projet a ses propres conteneurs, sur les ports 55432
-et 56379 : l'infrastructure de la plateforme continue de tourner. Comptez quelques minutes ; à
+par élément) dans `../nocode-check-project`, avec une deuxième API (`fixtures/shipping.json`) qui
+sert `orders/shipping`, puis le lance comme son utilisateur : `pnpm install`, `pnpm bootstrap`, et
+le check complet avec les tests du moteur, `fixtures/boutique.test.ts` et
+`fixtures/shipping.test.ts`. Le projet a ses propres conteneurs, sur les ports 55432 et 56379 :
+l'infrastructure de la plateforme continue de tourner. Comptez quelques minutes ; à
 lancer avant de fusionner un changement du générateur. Le dossier est supprimé à la fin, sauf avec
 `--keep` ou en cas d'échec ; la commande suivante le supprime de toute façon.
 
@@ -133,8 +164,9 @@ lancer avant de fusionner un changement du générateur. Le dossier est supprim�
 pnpm --filter @repo/generator blocks <dossier du projet> <dossier de la définition>
 ```
 
-Importe chaque fichier des dossiers `blocks/` de l'API et écrit `blocks/<id>.json`, avec le module
-de son dossier : l'éditeur construit son formulaire sans exécuter le code du projet.
+Importe chaque fichier des dossiers `blocks/` des applications et des packages des modules
+partagés, et écrit `blocks/<id>.json`, avec le module de son dossier (ou de son package) :
+l'éditeur construit son formulaire sans exécuter le code du projet.
 
 ## Limites
 
@@ -142,19 +174,22 @@ de son dossier : l'éditeur construit son formulaire sans exécuter le code du p
   l'utilise (`draining`, `retired`) demande de lire la base du projet déployé.
 - Les événements automatiques des tables (`orders.created`…) ne sont pas générés.
 - Une erreur dans une expression TypeScript apparaît au `typecheck` du projet, dans le code généré.
+- Un bloc écrit à la main ne change pas de place tout seul : quand une deuxième application
+  l'appelle, il faut le déplacer dans le package de son module.
+- La base de test d'un développeur garde les runs qu'une application crée pour une autre : ils
+  s'exécutent aux tests suivants de celle-ci.
 
 | Fichier dans `src/` | Rôle                                             |
 | ------------------- | ------------------------------------------------ |
 | `generate.ts`       | L'ensemble : valide, compare, liste les fichiers |
 | `layout.ts`         | Où va chaque chose, et les noms déjà pris        |
-| `monorepo.ts`       | La base, avec le nom du projet                   |
+| `monorepo.ts`       | La base, et le modèle copié pour chaque app      |
 | `assembly.ts`       | Les modules, `app.module.ts`, `schema.ts`…       |
 | `workflow.ts`       | Une fonction de workflow                         |
 | `controller.ts`     | Le contrôleur et les événements d'un module      |
 | `fields.ts`         | Les tables Drizzle et les schémas Zod            |
 | `compare.ts`        | Ce qui casse les runs en cours                   |
 | `read.ts`           | La lecture des documents                         |
-| `runtime.ts`        | Le fichier copié dans chaque projet              |
 | `project.ts`        | L'écriture dans un projet                        |
 | `check-project.ts`  | La vérification dans un vrai projet              |
 | `cli.ts`            | Les commandes                                    |

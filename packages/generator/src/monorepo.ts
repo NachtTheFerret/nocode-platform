@@ -1,9 +1,15 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { type Documents } from "@repo/definition";
+import { DEFAULT_PORT, type Documents } from "@repo/definition";
 
-import { DefinitionError, type GeneratedFile, generate, type Versions } from "./generate";
+import {
+  DefinitionError,
+  type GeneratedApp,
+  type GeneratedFile,
+  generate,
+  type Versions,
+} from "./generate";
 
 /** The files every monorepo starts from: the project's own base, not the owner's template. */
 export const BASE = join(import.meta.dirname, "..", "base");
@@ -13,6 +19,9 @@ const RENAMED: Record<string, string> = {
   gitignore: ".gitignore",
   "oxlint-config.ts": "oxlint.config.ts",
 };
+
+/** `apps/api` of the base is the model of every app of the type `api`, copied to its folder. */
+const MODEL = /^apps\/([^/]+)\/(.+)$/;
 
 /** `Ma Boutique` → `ma-boutique`: what package.json and Docker accept as a name. */
 export function projectName(title: string) {
@@ -31,17 +40,134 @@ function baseFiles(directory = BASE): string[] {
   });
 }
 
-/** The base, with the names of the project put in. */
-export function baseOf(title: string): GeneratedFile[] {
+/**
+ * The tests of the engine: they guard the copy the base holds, so check-project runs them, but a
+ * project of a user leaves them out, as it leaves out the engine's design.
+ */
+const ENGINE_TESTS =
+  /^packages\/workflow\/(src\/(testing|torture)\/|src\/[^/]+\.test\.ts$|vitest\.config\.ts$|turbo\.json$)/;
+const ENGINE_PACKAGE = "packages/workflow/package.json";
+
+type Manifest = Record<string, Record<string, string>>;
+
+const sortedKeys = (record: Record<string, string>) =>
+  Object.fromEntries(Object.entries(record).toSorted(([a], [b]) => a.localeCompare(b)));
+
+/** The package of the engine, without what only its tests need. */
+function withoutTests(content: string) {
+  const engine = JSON.parse(content) as Manifest;
+  delete engine.scripts!.test;
+  for (const name of ["@repo/vitest-config", "vite", "vitest"]) {
+    delete engine.devDependencies![name];
+  }
+  return `${JSON.stringify(engine, null, 2)}\n`;
+}
+
+/** An app imports the packages of the shared modules it uses. */
+function withPackages(content: string, packages: string[]) {
+  const app = JSON.parse(content) as Manifest;
+  for (const name of packages) {
+    app.dependencies![`@repo/${name}`] = "workspace:*";
+  }
+  app.dependencies = sortedKeys(app.dependencies!);
+  return `${JSON.stringify(app, null, 2)}\n`;
+}
+
+const MIGRATED = `"@repo/db#db:migrate:test"`;
+
+/**
+ * What the tests of an app wait for, besides the migrations: those of the engine empty its
+ * tables, and those of the other apps run workflows of the same names on the same database.
+ */
+function testsAfter(file: string, content: string, tasks: [task: string, why: string][]) {
+  if (tasks.length === 0) {
+    return content;
+  }
+  if (!content.includes(`${MIGRATED}]`)) {
+    throw new Error(`${file} no longer runs its tests after ${MIGRATED}`);
+  }
+  // The file takes comments: each task says why it is there.
+  const after = tasks
+    .map(
+      ([task, why]) => `
+// ${why}
+${JSON.stringify(task)}`,
+    )
+    .join(",");
+  return content.replace(`${MIGRATED}]`, `${MIGRATED},${after}]`);
+}
+
+export interface BaseOptions {
+  /** Keeps the tests of the engine: for check-project only. */
+  engineTests?: boolean;
+}
+
+/**
+ * The files of an app, from the model of its type. `previous`: the app whose tests run before
+ * its own.
+ */
+function appFiles(
+  model: string,
+  content: string,
+  { app, packages }: GeneratedApp,
+  previous: string | undefined,
+  engineTests: boolean,
+) {
+  const filled = content
+    .replaceAll("{{APP_NAME}}", app.id)
+    .replaceAll("{{APP_PORT}}", String(app.port ?? DEFAULT_PORT));
+  const path = `apps/${app.id}/${model}`;
+  if (model === "package.json") {
+    return { path, content: withPackages(filled, packages) };
+  }
+  if (model === "turbo.jsonc") {
+    const tasks: [string, string][] = [
+      ...(engineTests
+        ? [["@repo/workflow#test", "The tests of the engine empty its tables."] as [string, string]]
+        : []),
+      ...(previous
+        ? [
+            [
+              `${previous}#test`,
+              "The apps share the database of the tests: one after the other.",
+            ] as [string, string],
+          ]
+        : []),
+    ];
+    return { path, content: testsAfter(path, filled, tasks) };
+  }
+  return { path, content: filled };
+}
+
+/** The base, with the names of the project put in, and the model of an app copied for each. */
+export function baseOf(
+  title: string,
+  apps: GeneratedApp[],
+  { engineTests = false }: BaseOptions = {},
+): GeneratedFile[] {
   const name = projectName(title);
-  return baseFiles().map((path) => {
+  return baseFiles().flatMap((path) => {
     const file = relative(BASE, path).replaceAll("\\", "/");
-    return {
-      path: RENAMED[file] ?? file,
-      content: readFileSync(path, "utf8")
-        .replaceAll("{{PROJECT_NAME}}", name)
-        .replaceAll("{{PROJECT_TITLE}}", title),
-    };
+    if (!engineTests && ENGINE_TESTS.test(file)) {
+      return [];
+    }
+    const content = readFileSync(path, "utf8")
+      .replaceAll("{{PROJECT_NAME}}", name)
+      .replaceAll("{{PROJECT_TITLE}}", title);
+    const model = MODEL.exec(file);
+    if (model) {
+      const [, type, rest] = model;
+      // Every app, whatever its type, shares the database of the tests: one after the other.
+      return apps.flatMap((app, index) =>
+        app.app.type === type
+          ? [appFiles(rest!, content, app, apps[index - 1]?.app.id, engineTests)]
+          : [],
+      );
+    }
+    if (!engineTests && file === ENGINE_PACKAGE) {
+      return [{ path: file, content: withoutTests(content) }];
+    }
+    return [{ path: RENAMED[file] ?? file, content }];
   });
 }
 
@@ -49,18 +175,33 @@ export function baseOf(title: string): GeneratedFile[] {
  * The whole monorepo of a definition: the base, then the code of the definition. Nothing in it
  * comes from the template of the owner's own apps.
  */
-export function generateMonorepo(documents: Documents, previous?: Versions) {
+export function generateMonorepo(documents: Documents, previous?: Versions, options?: BaseOptions) {
   const generation = generate(documents, previous);
-  const title = (documents.app as { name: string }).name;
-  if (!projectName(title)) {
+  const title = (documents.project as { name: string }).name;
+  const name = projectName(title);
+  if (!name) {
     throw new DefinitionError([
       {
-        document: "app",
+        document: "project",
         path: "name",
         code: "invalid_name",
-        message: "The name of the app gives no name for the project: use letters or digits",
+        message: "The name gives no name for the folders and packages: use letters or digits",
       },
     ]);
   }
-  return { ...generation, files: [...baseOf(title), ...generation.files] };
+  const named = generation.apps.find(({ app }) => app.id === name);
+  if (named) {
+    throw new DefinitionError([
+      {
+        document: `apps/${named.app.id}`,
+        path: "id",
+        code: "same_name",
+        message: `The project is named ${name} too: two packages would have one name`,
+      },
+    ]);
+  }
+  return {
+    ...generation,
+    files: [...baseOf(title, generation.apps, options), ...generation.files],
+  };
 }

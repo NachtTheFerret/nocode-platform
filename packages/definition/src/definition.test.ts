@@ -5,11 +5,18 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { type Documents, validateDefinition } from "./index";
+import { type Documents, servingApp, validateDefinition } from "./index";
 
 // The documents are edited as loose JSON, to break them.
 type Json = any;
-type Docs = { app: Json; tables: Json[]; events: Json[]; workflows: Json[]; blocks: Json[] };
+type Docs = {
+  project: Json;
+  apps: Json[];
+  tables: Json[];
+  events: Json[];
+  workflows: Json[];
+  blocks: Json[];
+};
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "boutique");
 
@@ -22,7 +29,8 @@ function readFolder(folder: string): Json[] {
 /** A definition that is valid: `create-order`, `fulfill-order` and all the other operations. */
 function boutique(): Docs {
   return {
-    app: JSON.parse(readFileSync(join(FIXTURES, "app.json"), "utf8")),
+    project: JSON.parse(readFileSync(join(FIXTURES, "project.json"), "utf8")),
+    apps: readFolder("apps"),
     tables: readFolder("data"),
     events: readFolder("events"),
     workflows: readFolder("workflows"),
@@ -116,8 +124,11 @@ describe("a valid definition", () => {
 
 describe("the shape of a document", () => {
   it.each<[string, (docs: Docs) => void]>([
-    ["an unknown format version", (d) => (d.app.format_version = 2)],
-    ["an app without a version", (d) => delete d.app.version],
+    ["an unknown format version", (d) => (d.project.format_version = 2)],
+    ["a project without a version", (d) => delete d.project.version],
+    ["an app of an unknown type", (d) => (d.apps[0].type = "desktop")],
+    ["an app that lists no module in its list", (d) => (d.apps[0].modules = [])],
+    ["an app on a port the system keeps", (d) => (d.apps[0].port = 80)],
     ["a version that is not a positive integer", (d) => (byId(d.tables, "orders").version = 0)],
     ["a key in camelCase", (d) => (stepOf(createOrder(d), "product").orFail = { status: 404 })],
     ["an unknown operation", (d) => (stepOf(createOrder(d), "product").op = "db.drop")],
@@ -154,6 +165,113 @@ describe("the shape of a document", () => {
 
     expect(issue?.document).toBe("data/orders");
     expect(issue?.path).toContain("columns.quantity");
+  });
+});
+
+describe("the apps of a project", () => {
+  const billing = (modules?: string[], port = 3001) => ({
+    id: "billing",
+    version: 1,
+    type: "api",
+    ...(modules && { modules }),
+    port,
+  });
+  const apps = (...list: Json[]) =>
+    list.map((app) => ({ ...app, modules: app.modules && [...app.modules] }));
+
+  it("serves everything from one app, which lists nothing", () => {
+    const docs = boutique();
+
+    expect(docs.apps).toEqual([{ id: "api", version: 1, type: "api" }]);
+    expect(servingApp(docs.apps, "orders/shipping").id).toBe("api");
+    expect(servingApp(docs.apps, undefined).id).toBe("api");
+  });
+
+  it("gives an app the modules it lists, with their sub-modules", () => {
+    const docs = boutique();
+    docs.apps.push(billing(["orders"]));
+
+    expect(validateDefinition(docs as Documents)).toEqual([]);
+    expect(servingApp(docs.apps, "orders").id).toBe("billing");
+    expect(servingApp(docs.apps, "orders/shipping").id).toBe("billing");
+    // The rest, and the root, go to the app that lists nothing.
+    expect(servingApp(docs.apps, "catalog").id).toBe("api");
+    expect(servingApp(docs.apps, "ordersx").id).toBe("api");
+    expect(servingApp(docs.apps, undefined).id).toBe("api");
+  });
+
+  it("gives a sub-module to the app that lists it, before the one that lists its parent", () => {
+    const docs = boutique();
+    docs.apps.push(billing(["orders"]), { ...billing(["orders/shipping"], 3002), id: "shipping" });
+
+    expect(validateDefinition(docs as Documents)).toEqual([]);
+    expect(servingApp(docs.apps, "orders/shipping").id).toBe("shipping");
+    expect(servingApp(docs.apps, "orders").id).toBe("billing");
+    // Whatever the order of the apps: the main one need not be the first.
+    const reversed = apps(...docs.apps).toReversed();
+    expect(servingApp(reversed, "orders/shipping").id).toBe("shipping");
+    expect(servingApp(reversed, "catalog").id).toBe("api");
+    expect(servingApp(reversed, undefined).id).toBe("api");
+  });
+
+  it.each<[string, (docs: Docs) => void, string, string]>([
+    ["no app", (d) => (d.apps = []), "no_main_app", "apps"],
+    ["no app that lists nothing", (d) => (d.apps[0].modules = ["orders"]), "no_main_app", "apps"],
+    ["two apps that list nothing", (d) => d.apps.push(billing()), "two_main_apps", "apps/billing"],
+    [
+      "a module in two apps",
+      (d) => d.apps.push(billing(["catalog"]), { ...billing(["catalog"], 3002), id: "shop" }),
+      "module_in_two_apps",
+      "apps/shop",
+    ],
+    [
+      "a module listed twice by one app",
+      (d) => d.apps.push(billing(["billing", "billing"])),
+      "module_in_two_apps",
+      "apps/billing",
+    ],
+    [
+      "a module no document is in",
+      (d) => d.apps.push(billing(["invoices"])),
+      "unknown_module",
+      "apps/billing",
+    ],
+    [
+      "a parent module only part of a name contains",
+      (d) => d.apps.push(billing(["order"])),
+      "unknown_module",
+      "apps/billing",
+    ],
+    [
+      "two apps on one port",
+      (d) => d.apps.push(billing(["billing"], 3000)),
+      "same_port",
+      "apps/billing",
+    ],
+    [
+      "two apps with one id",
+      (d) => d.apps.push({ ...billing(["billing"]), id: "api" }),
+      "duplicate_id",
+      "apps/api",
+    ],
+  ])("refuses %s", (_name, change, code, document) => {
+    const issues = issuesAfter(change);
+
+    expect(issues.map((issue) => [issue.code, issue.document])).toContainEqual([code, document]);
+  });
+
+  it("finds a parent module from the modules of its children", () => {
+    const issues = issuesAfter((d) => {
+      for (const document of [...d.tables, ...d.events, ...d.workflows, ...d.blocks]) {
+        if (document.module === "orders") {
+          document.module = "orders/desk";
+        }
+      }
+      d.apps.push(billing(["orders"]));
+    });
+
+    // No document is in `orders` itself, only in its sub-modules.
+    expect(issues).toEqual([]);
   });
 });
 

@@ -69,13 +69,23 @@ function rowShape(table: Table): Shape {
   return shape;
 }
 
+/** What a block returns: a path goes deeper where its JSON Schema holds more, or does not say. */
+function blockShape(block: Block): Shape {
+  return new Map(
+    Object.entries(block.output.properties).map(([name, schema]) => {
+      const type = (schema as { type?: unknown } | null)?.type;
+      return [name, typeof type !== "string" || type === "object" || type === "array"];
+    }),
+  );
+}
+
 /** Checks one workflow against the rest of the definition. */
 export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Report) {
   const seen = new Set<string>();
   const durable = workflow.trigger.type !== "http";
 
   function reference(path: string, scope: Scope, where: string) {
-    const [name, field, ...rest] = path.split(".") as [string, string | undefined];
+    const [name, field, ...rest] = path.split(".") as [string, ...string[]];
     const shape = scope.get(name);
     if (shape === undefined) {
       report(where, "unknown_reference", `Nothing named ${name} is available here`);
@@ -92,6 +102,13 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
 
   function references(value: unknown, scope: Scope, where: string) {
     visitRefs(value, (path) => reference(path, scope, where));
+  }
+
+  /** Settings: their keys name fields or columns, so their values are visited one by one. */
+  function settings(record: Record<string, unknown> | undefined, scope: Scope, where: string) {
+    for (const [key, value] of Object.entries(record ?? {})) {
+      references(value, scope, `${where}.${key}`);
+    }
   }
 
   /** The table of a `db.*` step, if it exists. */
@@ -125,7 +142,7 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
 
   function required(names: string[], given: Record<string, unknown>, what: string, path: string) {
     for (const name of names) {
-      if (!(name in given)) {
+      if (!Object.hasOwn(given, name)) {
         report(`${path}.${name}`, "missing_field", `${what} needs ${name}`);
       }
     }
@@ -183,7 +200,7 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
   }
 
   /** What the step gives to those after it. Nothing, for a step that gives no value. */
-  function outcome(item: Step, path: string): Shape | undefined {
+  function outcome(item: Step): Shape | undefined {
     switch (item.op) {
       case "db.get":
       case "db.insert": {
@@ -201,10 +218,10 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
         return item.output ? shapeOfFields(item.output) : undefined;
       case "custom": {
         const block = catalog.blocks.get(item.block);
-        return block && new Map(Object.keys(block.output.properties).map((name) => [name, true]));
+        return block && blockShape(block);
       }
       case "wait_for": {
-        const event = eventOf(item.event, `${path}.event`);
+        const event = catalog.events.get(item.event);
         return event && shapeOfFields(event.payload);
       }
       default:
@@ -216,20 +233,20 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
     const { path, scope } = place;
     const table = tableOf(item.table, path);
     if ("where" in item) {
-      references(item.where, scope, `${path}.where`);
+      settings(item.where, scope, `${path}.where`);
       if (table) {
         const allowed = [...AUTOMATIC_COLUMNS, ...Object.keys(table.columns)];
         columns(table, Object.keys(item.where), allowed, `${path}.where`);
       }
     }
     if ("set" in item) {
-      references(item.set, scope, `${path}.set`);
+      settings(item.set, scope, `${path}.set`);
       if (table) {
         columns(table, Object.keys(item.set), Object.keys(table.columns), `${path}.set`);
       }
     }
     if ("values" in item) {
-      references(item.values, scope, `${path}.values`);
+      settings(item.values, scope, `${path}.values`);
       if (table) {
         columns(table, Object.keys(item.values), Object.keys(table.columns), `${path}.values`);
         required(requiredFields(table.columns), item.values, table.id, `${path}.values`);
@@ -241,6 +258,10 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
     const { path, scope } = place;
     declareStep(item, path);
     placement(item, place);
+    if ("on_failure" in item && item.on_failure?.action === "skip") {
+      // The value stands in for the failed step: neither the step nor what it holds exists yet.
+      references(item.on_failure.value, scope, `${path}.on_failure.value`);
+    }
 
     switch (item.op) {
       case "db.get":
@@ -249,10 +270,12 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
         database(item, place);
         break;
       case "http.request":
-        references([item.url, item.headers, item.body], scope, path);
+        references(item.url, scope, `${path}.url`);
+        settings(item.headers, scope, `${path}.headers`);
+        references(item.body, scope, `${path}.body`);
         break;
       case "emit": {
-        references(item.payload, scope, `${path}.payload`);
+        settings(item.payload, scope, `${path}.payload`);
         const event = eventOf(item.event, `${path}.event`);
         if (event) {
           const given = Object.keys(item.payload);
@@ -261,11 +284,17 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
         }
         break;
       }
-      case "wait_for":
-        references(item.match, scope, `${path}.match`);
+      case "wait_for": {
+        settings(item.match, scope, `${path}.match`);
+        const event = eventOf(item.event, `${path}.event`);
+        if (event && item.match) {
+          const allowed = new Set(Object.keys(event.payload));
+          known(Object.keys(item.match), allowed, event.id, `${path}.match`);
+        }
         break;
+      }
       case "custom": {
-        references(item.input, scope, `${path}.input`);
+        settings(item.input, scope, `${path}.input`);
         const block = catalog.blocks.get(item.block);
         if (block) {
           const allowed = new Set(Object.keys(block.input.properties));
@@ -308,12 +337,9 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
         break;
     }
 
-    const shape = outcome(item, path);
+    const shape = outcome(item);
     if (shape) {
       scope.set(item.id, shape);
-    }
-    if ("on_failure" in item && item.on_failure?.action === "skip") {
-      references(item.on_failure.value, scope, `${path}.on_failure.value`);
     }
     if ("undo" in item && item.undo) {
       branch(item.undo.steps, place, ".undo.steps");
@@ -323,7 +349,7 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
   const inputFields = () => {
     if (workflow.trigger.type === "http") {
       for (const [, name] of workflow.trigger.path.matchAll(/:(\w+)/g)) {
-        if (!workflow.input || !(name! in workflow.input)) {
+        if (!workflow.input || !Object.hasOwn(workflow.input, name!)) {
           report("trigger.path", "unknown_path_param", `The input has no field ${name}`);
         }
       }

@@ -51,11 +51,16 @@ describe("migrateExclusively", () => {
   it("gives the lock back, for the next start", async () => {
     await migrateExclusively(second, config);
 
+    // The session that held it ends just after the call returns, and the lock goes with it.
     // The key of a lock on one bigint, split as pg_locks shows it.
-    const { rows } = await first.execute<{ held: number }>(
-      sql`select count(*)::int as held from pg_locks
-          where locktype = 'advisory' and classid = 0 and objid = 4729003 and objsubid = 1`,
-    );
-    expect(rows[0]?.held).toBe(0);
+    await expect
+      .poll(async () => {
+        const { rows } = await first.execute<{ held: number }>(
+          sql`select count(*)::int as held from pg_locks
+              where locktype = 'advisory' and classid = 0 and objid = 4729003 and objsubid = 1`,
+        );
+        return rows[0]?.held;
+      })
+      .toBe(0);
   });
 });

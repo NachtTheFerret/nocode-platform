@@ -6,7 +6,10 @@ import { z } from "zod";
  */
 export const identifier = z.string().regex(/^[a-z][a-z0-9_]*$/, "Expected snake_case");
 
-/** Workflows and blocks: they only name files and routes. */
+/**
+ * Apps, workflows and blocks: they name folders, files and classes, never what an expression
+ * reads.
+ */
 export const slug = z.string().regex(/^[a-z][a-z0-9-]*$/, "Expected kebab-case");
 
 export const eventName = z
@@ -26,31 +29,89 @@ export const version = z.int().min(1);
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
-const common = { optional: z.boolean().optional(), default: scalar.optional() };
+const optional = { optional: z.boolean().optional() };
+/** A default of the field's own type, or null for a field that may be empty. */
+const defaultOf = <Schema extends z.ZodType>(schema: Schema) => ({
+  default: schema.nullable().optional(),
+});
 const columnOnly = { references: identifier.optional(), unique: z.boolean().optional() };
 const bounds = { min: z.number().optional(), max: z.number().optional() };
 
 /** One vocabulary for inputs, payloads and columns, from which the generator derives the rest. */
 function fieldVariants<Extra extends z.ZodRawShape>(extra: Extra) {
   return z.discriminatedUnion("type", [
-    z.strictObject({ type: z.literal("uuid"), ...common, ...extra }),
-    z.strictObject({ type: z.literal("string"), ...bounds, ...common, ...extra }),
-    z.strictObject({ type: z.literal("int"), ...bounds, ...common, ...extra }),
-    z.strictObject({ type: z.literal("number"), ...bounds, ...common, ...extra }),
-    z.strictObject({ type: z.literal("boolean"), ...common, ...extra }),
-    z.strictObject({ type: z.literal("datetime"), ...common, ...extra }),
-    z.strictObject({ type: z.literal("json"), ...common, ...extra }),
+    z.strictObject({ type: z.literal("uuid"), ...optional, ...defaultOf(z.uuid()), ...extra }),
+    z.strictObject({
+      type: z.literal("string"),
+      ...bounds,
+      ...optional,
+      ...defaultOf(z.string()),
+      ...extra,
+    }),
+    z.strictObject({
+      type: z.literal("int"),
+      ...bounds,
+      ...optional,
+      ...defaultOf(z.int()),
+      ...extra,
+    }),
+    z.strictObject({
+      type: z.literal("number"),
+      ...bounds,
+      ...optional,
+      ...defaultOf(z.number()),
+      ...extra,
+    }),
+    z.strictObject({
+      type: z.literal("boolean"),
+      ...optional,
+      ...defaultOf(z.boolean()),
+      ...extra,
+    }),
+    // What the generated code parses, and gives to `new Date`.
+    z.strictObject({
+      type: z.literal("datetime"),
+      ...optional,
+      ...defaultOf(z.iso.datetime()),
+      ...extra,
+    }),
+    z.strictObject({ type: z.literal("json"), ...optional, ...defaultOf(scalar), ...extra }),
     z.strictObject({
       type: z.literal("enum"),
       values: z.array(z.string()).min(1),
-      ...common,
+      ...optional,
+      ...defaultOf(z.string()),
       ...extra,
     }),
   ]);
 }
 
-export const fieldSchema = fieldVariants({});
-export const columnSchema = fieldVariants(columnOnly);
+/** An enum defaults to one of its values. Only enums have values. */
+function defaultInValues(field: { values?: string[]; default?: unknown }) {
+  return !field.values || typeof field.default !== "string" || field.values.includes(field.default);
+}
+const notInValues = { path: ["default"], error: "Expected one of the values" };
+
+/**
+ * Zod gives a default as it is, without checking it: the default must fit the bounds itself. A
+ * string counts its length. Only strings and numbers have bounds.
+ */
+function defaultInBounds(field: { min?: number; max?: number; default?: unknown }) {
+  const size = typeof field.default === "string" ? field.default.length : field.default;
+  return typeof size !== "number" || ((field.min ?? size) <= size && size <= (field.max ?? size));
+}
+const outOfBounds = { path: ["default"], error: "Expected a default between min and max" };
+
+export const fieldSchema = fieldVariants({})
+  .refine(defaultInValues, notInValues)
+  .refine(defaultInBounds, outOfBounds);
+export const columnSchema = fieldVariants(columnOnly)
+  .refine(defaultInValues, notInValues)
+  .refine(defaultInBounds, outOfBounds)
+  .refine((column) => column.default !== null || column.optional === true, {
+    path: ["default"],
+    error: "Only an optional column defaults to null",
+  });
 
 /** Inputs and payloads. */
 export const fieldsSchema = z.record(identifier, fieldSchema);

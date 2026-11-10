@@ -103,19 +103,28 @@ class WorkflowEventsModule {}
     {
       provide: ENGINE,
       inject: [DB, VALKEY, WORKFLOW_CATALOG],
-      useFactory: (db: Db, connection: Redis, catalog: WorkflowCatalog) =>
-        createEngine({
+      useFactory: (db: Db, connection: Redis, catalog: WorkflowCatalog) => {
+        const workflows = [...catalog.definitions.values()];
+        const durable = new Set(
+          workflows
+            .filter((workflow) => workflow.trigger.type !== "http")
+            .map((workflow) => workflow.slug),
+        );
+        return createEngine({
           db,
           connection,
           // Its runs wake through a queue of its own: the other apps run theirs.
           app: "{{APP_NAME}}",
-          // A workflow run in a request is not the engine's: it only runs the durable ones.
-          workflows: [...catalog.definitions.values()].filter(
-            (workflow) => workflow.trigger.type !== "http",
+          // A workflow run in a request is not the engine's: it only runs the durable ones. Except
+          // the request version of a workflow that was durable: synced, it becomes the current
+          // version, so the old one, kept for its runs under way, gets no new run from its trigger.
+          workflows: workflows.filter(
+            (workflow) => workflow.trigger.type !== "http" || durable.has(workflow.slug),
           ),
           events: catalog.events,
           logger: new Logger("Workflows"),
-        }),
+        });
+      },
     },
     Workflows,
     { provide: APP_FILTER, useClass: WorkflowErrorFilter },
@@ -125,7 +134,10 @@ class WorkflowEventsModule {}
 export class WorkflowsModule implements BeforeApplicationShutdown {
   constructor(@Inject(ENGINE) private readonly engine: Engine) {}
 
-  /** The events a module emits or waits for: `imports: [WorkflowsModule.forFeature({ events })]`. */
+  /**
+   * The events a module declares to the engine, those that start its workflows included:
+   * `imports: [WorkflowsModule.forFeature({ events })]`.
+   */
   static forFeature({ events }: { events: readonly EventDefinition[] }): DynamicModule {
     @EventsMetadata(events)
     class ModuleEvents {}

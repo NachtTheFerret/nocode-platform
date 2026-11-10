@@ -48,13 +48,13 @@ Monorepo de l'utilisateur, autonome
 - **Régénérer, c'est fusionner à trois.** La base est la dernière génération, que la plateforme garde (le contenu de chaque fichier généré) ; d'un côté la nouvelle, de l'autre le monorepo tel que l'utilisateur l'a laissé. Ce qu'il a modifié à la main est gardé, et un conflit s'affiche dans l'éditeur. C'est le mécanisme de `pnpm features update` du template. La base n'avance que quand le projet a pris le résultat : un résultat jamais fusionné ferait croire que l'utilisateur a défait la génération.
 - **Un template à part pour les monorepos générés.** `template-monorepo` est celui des applications du propriétaire, pas de celles des utilisateurs : la plateforme a son propre template, qu'elle maîtrise entièrement.
 - **Nos propres générateurs.** Un par type d'application (API Nest, web Vite, bot Necord, mobile Expo), plus les packages ; pas de `turbo gen`, pour contrôler exactement ce qui est écrit.
-- **Packages partagés.** Ce qu'une seule application utilise reste chez elle ; ce que deux applications ou plus utilisent devient un package : les tables dans `packages/db`, les schémas qu'une API échange avec son front…
+- **Packages partagés.** Ce qu'une seule application utilise reste chez elle. Ce que deux applications ou plus utilisent d'un module (événements, blocs) devient le package de ce module (`packages/orders-shipping` pour `orders/shipping`, `packages/shared` pour la racine). Les tables vont toutes dans `packages/db`, car la base est commune. Plus tard viendront les schémas qu'une API échange avec son front…
 - **Modules simples à utiliser.** Les éléments se rangent en modules et sous-modules (`boutique/commandes`), et un module devient un dossier du code. Un élément sans module est à la racine : l'utilisateur n'a jamais à en créer pour avancer, l'éditeur range dans le module ouvert.
 - **La plateforme ne contient aucune application d'utilisateur :** ni ses tables, ni son code, ni ses tests. Le code généré se vérifie dans un projet à part (`pnpm --filter @repo/generator check-project`).
 - **Blocs custom :** une fonction écrite à la main devient un bloc réutilisable dans l'éditeur, avec un formulaire généré depuis son schéma Zod (`z.toJSONSchema`), et non depuis l'analyse des types TypeScript.
 
 ```ts
-// apps/api/src/billing/send-invoice.ts, écrit à la main
+// apps/api/src/billing/blocks/send-invoice.ts, écrit à la main
 export default defineBlock({
   name: "Envoyer une facture",
   input: z.object({ orderId: z.uuid(), email: z.email() }),
@@ -83,7 +83,7 @@ export default defineBlock({
 - **Une pile dans chaque workflow, un graphe entre les workflows.** La pile se traduit presque ligne à ligne en TypeScript lisible. Le graphe sert seulement à visualiser quel événement déclenche quel workflow.
 - **Un endpoint d'API est un workflow déclenché par HTTP.** Ses entrées Zod alimentent la spec OpenAPI et le client orval du template.
 - **L'étape `emit`** fait le pont entre le synchrone (la requête HTTP) et l'asynchrone (les workflows qui réagissent ensuite).
-- **Entrées d'étape :** un littéral, une référence (`{ "ref": "order.id" }`) choisie au sélecteur de l'éditeur, ou une expression TypeScript (`{ "expr": "…" }`), injectée telle quelle dans le code généré et vérifiée par `tsc` à la génération.
+- **Entrées d'étape :** un littéral, une référence (`{ "ref": "order.id" }`) choisie au sélecteur de l'éditeur, ou une expression TypeScript (`{ "expr": "…" }`), injectée telle quelle dans le code généré. La génération signale une expression qui ne se lit pas ; une erreur de type n'apparaît, pour l'instant, qu'au `typecheck` du projet.
 - **Synchrone ou durable se déduit du déclencheur :** un workflow HTTP s'exécute dans la requête, tous les autres sont durables. `sleep` et `waitFor` sont refusés dès la validation dans un workflow HTTP.
 
 ### Format de la définition
@@ -109,9 +109,9 @@ definition/
 - **Les conditions en base ne sont pas des expressions.** `gte`, `increment` ou `decrement` sont exécutés par Postgres dans la requête : c'est ce qui départage deux écritures simultanées.
 - **Les opérations déclarent leur sortie.** C'est ce qui permet au sélecteur de proposer `product.stock`.
 - **Blocs custom.** Leur signature vient de `defineBlock` dans le code : `blocks/` en est une copie générée, pour que l'éditeur construise le formulaire sans exécuter le code du projet.
-- **Validation en deux temps.** Zod vérifie chaque document seul, puis un contrôle sur l'ensemble vérifie les références, les `id` et la place de chaque opération.
+- **Validation en deux temps.** Zod vérifie chaque document seul, puis un contrôle sur l'ensemble vérifie les références, les `id`, la place de chaque opération et les routes.
 - **Modules.** Chaque document a un `module` facultatif, un chemin en kebab-case comme `boutique/commandes` ; sans module, il est à la racine.
-- **Applications.** Un projet a au moins une application, une API pour l'instant (`type: "api"`). Une application sert les modules qu'elle liste (`modules`), avec leurs sous-modules, sauf ceux qu'une autre liste : le plus précis l'emporte. Exactement une application n'en liste aucun : c'est la principale, qui sert la racine et le reste. Avec une seule application, rien à configurer. Chacune a son `port` (3000 par défaut), différent des autres. Un module n'est servi que par une application ; un workflow part d'un module, donc son application se déduit.
+- **Applications.** Un projet a au moins une application, une API pour l'instant (`type: "api"`). Une application sert les modules qu'elle liste (`modules`), avec leurs sous-modules, sauf ceux qu'une autre liste : le plus précis l'emporte. Exactement une application n'en liste aucun : c'est la principale, qui sert la racine et le reste. Avec une seule application, rien à configurer. Chacune a son `port` (3000 par défaut), différent des autres. Un module n'est servi que par une application ; un workflow part d'un module, donc son application se déduit. Deux workflows d'une application ne répondent pas à la même méthode sur le même chemin.
 
 ### Exemple
 
@@ -174,44 +174,58 @@ Code généré (esquisse) ; la version écrite à la main, sa cible, est restée
 
 ```ts
 // apps/api/src/orders/workflows/create-order.ts, généré
-export const createOrderInput = z.object({
-  product_id: z.uuid(),
-  quantity: z.int().min(1),
-});
+export const createOrderInput = z.object({ product_id: z.uuid(), quantity: z.int().min(1) });
 
-export async function createOrder(ctx: WorkflowContext, input: z.infer<typeof createOrderInput>) {
-  const product = await ctx.step("product", async () => {
-    const [row] = await ctx.db.select().from(products).where(eq(products.id, input.product_id));
-    if (!row) throw new WorkflowError(404, "Unknown product");
-    return row;
-  });
-  if (product.stock < input.quantity) throw new WorkflowError(409, "Not enough stock");
-  return ctx.step(
-    "save",
-    async () => {
-      const [order] = await ctx.db
-        .insert(orders)
-        .values({ product_id: product.id, quantity: input.quantity })
-        .returning();
-      await ctx.emit("order.created", {
-        order_id: order.id,
-        product_id: order.product_id,
-        quantity: order.quantity,
-      });
-      return order;
-    },
-    { transactional: true },
-  );
+@Workflow({
+  slug: "create-order",
+  version: 1,
+  trigger: { type: "http" },
+  input: createOrderInput,
+})
+export class CreateOrderWorkflow implements WorkflowRun<z.output<typeof createOrderInput>> {
+  async run(ctx: WorkflowContext, input: z.output<typeof createOrderInput>) {
+    const product = await ctx.step("product", async () => {
+      const [productRow] = await ctx.db
+        .select()
+        .from(productsTable)
+        .where(eq(productsTable.id, input.product_id))
+        .limit(1);
+      if (!productRow) {
+        throw new WorkflowError(404, "Unknown product");
+      }
+      return productRow;
+    });
+    if (product.stock < input.quantity) {
+      throw new WorkflowError(409, "Not enough stock");
+    }
+    const { order } = await ctx.step(
+      "save",
+      async () => {
+        const [order] = await ctx.db
+          .insert(ordersTable)
+          .values({ product_id: product.id, quantity: input.quantity })
+          .returning();
+        await ctx.emit("order.created", {
+          order_id: order.id,
+          product_id: order.product_id,
+          quantity: order.quantity,
+        });
+        return { order };
+      },
+      { transactional: true },
+    );
+    return order;
+  }
 }
 ```
 
-Autour de cette fonction, le générateur produit un contrôleur Nest pour le déclencheur HTTP. Un workflow déclenché par `order.created` devient un workflow durable exécuté par le moteur.
+Cette classe est un provider de son module Nest, et peut recevoir des services par injection. Autour d'elle, le générateur produit un contrôleur pour le déclencheur HTTP, qui la lance par `this.workflows.run(CreateOrderWorkflow, body)`. Un workflow déclenché par `order.created` devient un workflow durable exécuté par le moteur.
 
 ### Versioning des workflows
 
 - Les identifiants d'étapes viennent de la définition : ils sont stables.
-- Le générateur compare deux versions d'une définition étape par étape. Ajouter une étape en fin de workflow est compatible. Supprimer ou réordonner des étapes est cassant.
-- Un changement cassant crée une nouvelle version (`createOrder_v2`). La v1 reste dans le code tant que des runs l'utilisent (statut `draining`), puis est supprimée à la génération suivante (statut `retired`).
+- Le générateur compare deux versions d'une définition étape par étape. Ajouter une étape en fin de workflow, ou changer un réglage, est compatible. Supprimer, réordonner ou remplacer une étape, en ajouter une dans un bloc, changer son opération, sa table, son bloc ou son événement, lire après une transaction une valeur qu'elle ne rendait pas, ou changer le déclencheur est cassant. Un workflow qui était HTTP à la génération précédente n'a aucun run en cours : il ne change pas de version, même s'il devient durable.
+- Un changement cassant d'un workflow durable crée une nouvelle version, qui garde le nom du workflow. L'ancienne reste dans le code à côté (`FulfillOrderWorkflowV1`, dans `fulfill-order.v1.ts`) pour les runs qui l'utilisent encore. La retirer quand plus aucun ne l'utilise (statuts `draining` puis `retired`) demande de lire la base du projet déployé : ce n'est pas encore fait.
 - L'éditeur prévient l'utilisateur : « 3 exécutions en cours, cette modification crée une v2 ».
 - La `version` de l'app numérote ses publications et reste informative : le versioning qui compte pour les runs se fait au niveau de chaque workflow.
 
@@ -340,7 +354,7 @@ Tout est optionnel et se règle dans l'éditeur : l'utilisateur garde le contrô
   {
     "id": "notify",
     "op": "http.request",
-    "onFailure": { "action": "skip", "value": null }
+    "on_failure": { "action": "skip", "value": null }
   },
   {
     "id": "shipping",
@@ -365,7 +379,7 @@ Tout est optionnel et se règle dans l'éditeur : l'utilisateur garde le contrô
 - `finally` s'exécute après le `try` et le `catch`, qu'ils aient réussi ou échoué, mais jamais lors d'une mise en pause ou d'un crash. Il passe avant le rollback automatique du run. S'il échoue, son erreur remplace la précédente, comme en JavaScript.
 - Une étape ignorée prend le statut `skipped`, et sa valeur de repli est mémorisée pour que le rejeu voie la même.
 
-**Dans le moteur :** `StepOptions` a `undo` et `onFailure`, `ctx` a `try` et `rollback`, et `defineWorkflow` a `rollbackOnFailure`. Le moteur est implémenté, avec `undo` comme fonction qui reçoit un `ctx` et la sortie de l'étape ; le format JSON et l'éditeur viendront avec les phases 1 et 3. Un `try`/`finally` TypeScript généré tel quel ne convient pas : l'arrêt interne d'un `sleep` le traverserait, et `finally` s'exécuterait à chaque pause. `ctx.try` distingue une pause d'un échec, et délimite le bloc pour `rollback`. Les étapes de `undo`, de `catch` et de `finally` sont des étapes mémorisées ordinaires, avec leurs propres clés. Il n'y a ni nouvelle table ni migration : `status` est un `text` sans contrainte SQL.
+**Dans le moteur :** `StepOptions` a `undo` et `onFailure`, `ctx` a `try` et `rollback`, et `defineWorkflow` a `rollbackOnFailure`. Le moteur est implémenté, avec `undo` comme fonction qui reçoit un `ctx` et la sortie de l'étape ; le format JSON les a depuis la phase 1 (`retry`, `on_failure`, `undo`, `try`, `rollback`, `rollback_on_failure`) et le générateur les traduit ; l'éditeur viendra avec la phase 3. Un `try`/`finally` TypeScript généré tel quel ne convient pas : l'arrêt interne d'un `sleep` le traverserait, et `finally` s'exécuterait à chaque pause. `ctx.try` distingue une pause d'un échec, et délimite le bloc pour `rollback`. Les étapes de `undo`, de `catch` et de `finally` sont des étapes mémorisées ordinaires, avec leurs propres clés. Il n'y a ni nouvelle table ni migration : `status` est un `text` sans contrainte SQL.
 
 **Limites :**
 
@@ -407,7 +421,7 @@ Schéma Postgres `wf`, dans la même base que les données de l'app : c'est ce q
 | `status`           | text        | `active`, `draining`, `retired`             |
 | `created_at`       | timestamptz |                                             |
 
-Dans l'app générée, cette table est un **miroir du code** : au démarrage, l'app enregistre ses workflows et crée une version quand le hash d'une définition est nouveau. Personne n'y écrit à la main.
+Dans l'app générée, cette table est un **miroir du code** : au démarrage, chaque application y écrit les versions de ses workflows durables. Elle y écrit aussi la version HTTP d'un workflow qui garde une version durable dans son code ; cette version devient la courante, et l'ancienne ne reçoit plus de nouveau run. Un workflow HTTP sans version durable n'y est pas : il s'exécute dans la requête. Le numéro de version vient du générateur (section 3), pas du hash : une version déjà écrite reprend la définition, le hash et le déclencheur du code ; le hash est seulement gardé, pour l'outillage de versioning à venir. Personne n'y écrit à la main.
 
 ### `runs` — exécutions
 
@@ -436,7 +450,7 @@ Dans l'app générée, cette table est un **miroir du code** : au démarrage, l'
 | `run_id`                | uuid        | PK (avec `step_key`), FK → `runs.id`                            |
 | `step_key`              | text        | PK ; chemin de l'étape (`notify[3].send-mail`)                  |
 | `kind`                  | text        | `step`, `sleep`, `wait`                                         |
-| `status`                | text        | `pending`, `running`, `completed`, `failed`                     |
+| `status`                | text        | `pending`, `running`, `completed`, `failed`, `skipped`          |
 | `attempts`              | int         | défaut 0                                                        |
 | `input`                 | jsonb       | entrées résolues, pour l'affichage                              |
 | `output`                | jsonb       | taille plafonnée                                                |
@@ -499,7 +513,7 @@ Un run est créé avec `wake_at = now()` : si son réveil n'atteint jamais Valke
 
 ## 6. Événements
 
-- **Catalogue.** Le générateur déclare automatiquement les événements de chaque table (`orders.created`, `orders.updated`, `orders.deleted`) ; l'utilisateur déclare ses événements custom dans l'éditeur. Le catalogue est synchronisé au démarrage de l'app.
+- **Catalogue.** Le générateur déclare automatiquement les événements de chaque table (`orders.created`, `orders.updated`, `orders.deleted`) ; l'utilisateur déclare ses événements custom dans l'éditeur. Le catalogue est synchronisé au démarrage de l'app : chaque application y déclare les événements qu'elle émet, attend ou qui démarrent ses workflows, et `createEngine` refuse un workflow dont l'application ne déclare pas l'événement qui le démarre.
 - **Validation.** Chaque émission est validée contre son schéma (Zod côté code, copie JSON Schema stockée pour l'éditeur).
 - **Triggers de table.** Un trigger Postgres écrit l'émission dans `event_occurrences` : même une modification faite à la main en SQL produit l'événement.
 - **Dispatch.** Dans une même transaction, le dispatcher crée les runs des workflows abonnés (`idempotency_key` = identifiant de l'émission + workflow), complète les attentes correspondantes et renseigne `dispatched_at`.

@@ -60,8 +60,9 @@ function defaultSource(field: Field, place: Place) {
 export function fieldSchema(field: Field, place: Place) {
   const base = baseSchema(field, place);
   if (place === "response") {
-    // What a row gives: an optional column holds null.
-    return field.optional ? `${base}.nullable()` : base;
+    // An optional column, or a field that defaults to null, holds null; an optional input, or a
+    // field a piece of code leaves out, is missing.
+    return field.optional || field.default === null ? `${base}.nullish()` : base;
   }
   if (field.default === null) {
     return `${base}.nullable().default(null)`;

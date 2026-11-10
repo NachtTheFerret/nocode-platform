@@ -1,4 +1,9 @@
 # @repo/logger
 
-Configuration Pino partagée : `createLoggerOptions(level)` (en-têtes sensibles masqués) et le
-bloc `loggerEnv()` (`LOG_LEVEL`). Utilisée par nestjs-pino dans les apps Nest.
+Configuration Pino partagée : `createLoggerOptions(level)`, qui laisse hors des logs les en-têtes
+des requêtes et des réponses, et masque sur une erreur les champs `url` et `requestBody` (qu'y
+mettent certains clients HTTP) et `client` (qu'y met pg) ; et le bloc `loggerEnv()` (`LOG_LEVEL`).
+Utilisée par nestjs-pino dans les apps Nest.
+
+Le message d'une erreur n'est pas masqué. Celui de `httpRequest` (`@repo/workflow/runtime`) nomme
+l'URL appelée : un jeton dans l'URL finit dans les logs.

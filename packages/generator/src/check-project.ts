@@ -8,11 +8,10 @@
 import { execSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import type { Documents } from "@repo/definition";
 
-import { blockDocument } from "./blocks";
+import { blockDocument, type BlockDocument, blockFoldersOf, blockIds, importBlock } from "./blocks";
 import { generateInto } from "./project";
 import { readDefinition } from "./read";
 
@@ -100,31 +99,30 @@ function moveToOwnPorts() {
   }
 }
 
-/** The boutique and the operations, as one definition: the documents of two folders. */
+/** The boutique, the operations and the app shipping, as one definition. */
 function readFixtures(versioned: "before" | "after"): Documents {
   const boutique = readDefinition(BOUTIQUE);
+  // The operations have no project.json: the project is the boutique's.
   const operations = readDefinition(join(FIXTURES, "operations"));
   const issues = [...boutique.issues, ...operations.issues.filter((i) => i.document !== "project")];
   if (issues.length > 0) {
     throw new Error(`The fixtures cannot be read: ${JSON.stringify(issues)}`);
   }
-  const workflows = [...boutique.documents.workflows, ...operations.documents.workflows];
-  const before = JSON.parse(readFileSync(join(FIXTURES, "job-versioned.before.json"), "utf8"));
+  const fixture = (file: string): unknown => JSON.parse(readFileSync(join(FIXTURES, file), "utf8"));
+  const both = (kind: Exclude<keyof Documents, "project">) => [
+    ...boutique.documents[kind],
+    ...operations.documents[kind],
+  ];
+  const before = fixture("job-versioned.before.json") as { id: string };
   return {
     project: boutique.documents.project,
-    apps: [
-      ...boutique.documents.apps,
-      JSON.parse(readFileSync(join(FIXTURES, "shipping.json"), "utf8")),
-    ],
-    tables: [...boutique.documents.tables, ...operations.documents.tables],
-    events: [...boutique.documents.events, ...operations.documents.events],
-    workflows:
-      versioned === "after"
-        ? workflows
-        : workflows.map((workflow) =>
-            (workflow as { id: string }).id === before.id ? before : workflow,
-          ),
-    blocks: boutique.documents.blocks,
+    apps: [...both("apps"), fixture("shipping.json")],
+    tables: both("tables"),
+    events: both("events"),
+    workflows: both("workflows").map((workflow) =>
+      versioned === "before" && (workflow as { id: string }).id === before.id ? before : workflow,
+    ),
+    blocks: both("blocks"),
   };
 }
 
@@ -162,18 +160,27 @@ function noConflicts(conflicts: string[]) {
   }
 }
 
-async function checkBlock() {
-  const block = join(PROJECT, BLOCK);
-  const module = (await import(pathToFileURL(block).href)) as {
-    default: Parameters<typeof blockDocument>[1];
-  };
-  const read = blockDocument("send-invoice", module.default);
+/** What `blocks` reads of the block written by hand: found in its package, with its module. */
+async function checkBlock(documents: Documents) {
+  const [folder, ...others] = blockFoldersOf(PROJECT, documents).filter((candidate) =>
+    blockIds(candidate.path).includes("send-invoice"),
+  );
+  if (!folder || others.length > 0) {
+    throw new Error("The command blocks does not find send-invoice.ts once");
+  }
+  const read = blockDocument(
+    "send-invoice",
+    await importBlock(join(folder.path, "send-invoice.ts")),
+    undefined,
+    folder.module,
+  );
   const expected = JSON.parse(
     readFileSync(join(BOUTIQUE, "blocks/send-invoice.json"), "utf8"),
-  ) as typeof read;
-  const shape = (document: typeof read) =>
+  ) as BlockDocument;
+  const shape = (document: BlockDocument) =>
     JSON.stringify([
       document.label,
+      document.module,
       (document.input as { required: string[] }).required.toSorted(),
       (document.output as { required: string[] }).required.toSorted(),
     ]);
@@ -214,7 +221,7 @@ async function main() {
 
   // As the README of the project says.
   run("pnpm install");
-  await checkBlock();
+  await checkBlock(readFixtures("after"));
   run("pnpm bootstrap");
   run("pnpm format:check");
   run("pnpm turbo run lint typecheck test build");

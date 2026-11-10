@@ -10,13 +10,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { Documents } from "@repo/definition";
 import { format, type FormatConfig } from "oxfmt";
 
 import type { GeneratedFile, Versions } from "./generate";
-import { packageName } from "./layout";
 import { type BaseOptions, generateMonorepo } from "./monorepo";
 
 /** What a generation leaves for the next one: kept by the platform, not in the project. */
@@ -24,7 +23,8 @@ export interface GenerationState {
   versions: Versions;
   /**
    * Every file it generated, as it generated it: the base of the next three-way merge. What the
-   * project made of them since is the project's, and never comes back here.
+   * project made of them since is the project's, and never comes back here. A file it could not
+   * write keeps its previous base, or none: the project never took the new one.
    */
   files: Record<string, string>;
 }
@@ -34,10 +34,16 @@ export interface MergeResult {
   changed: string[];
   /** What the project has to look at: conflict markers, or a change that was not applied. */
   conflicts: string[];
+  /**
+   * Generated but not written, because something of the project was in the way. It keeps its
+   * previous base: a new file is written by the next generation once the way is clear, and a file
+   * the project replaced stays removed, as any file it removed.
+   */
+  unwritten: string[];
 }
 
 /** A three-way merge of one file, by git: markers where both sides changed the same lines. */
-export function mergeFile(current: string, base: string, generated: string) {
+function mergeFile(current: string, base: string, generated: string) {
   const folder = mkdtempSync(join(tmpdir(), "generation-merge-"));
   try {
     const files = { current, base, generated };
@@ -94,7 +100,7 @@ export function mergeGeneration(
   files: GeneratedFile[],
   base: Record<string, string> = {},
 ): MergeResult {
-  const result: MergeResult = { changed: [], conflicts: [] };
+  const result: MergeResult = { changed: [], conflicts: [], unwritten: [] };
   const generated = new Map(files.map((file) => [file.path, file.content]));
   const read = (path: string) => {
     const file = join(project, path);
@@ -124,6 +130,7 @@ export function mergeGeneration(
     const blocked = inTheWay(project, path);
     if (blocked) {
       result.conflicts.push(`${path} (${blocked})`);
+      result.unwritten.push(path);
       continue;
     }
     const current = read(path);
@@ -152,59 +159,6 @@ export function mergeGeneration(
     }
   }
   return result;
-}
-
-/** Every `blocks/` folder under `directory`, with the module of its folder: none at the root. */
-export function blockFolders(directory: string): { path: string; module: string | undefined }[] {
-  const found: { path: string; module: string | undefined }[] = [];
-  const visit = (path: string) => {
-    for (const name of readdirSync(path).toSorted()) {
-      const child = join(path, name);
-      if (!statSync(child).isDirectory()) {
-        continue;
-      }
-      if (name === "blocks") {
-        const module = relative(directory, path).replaceAll("\\", "/");
-        found.push({ path: child, module: module || undefined });
-      } else {
-        visit(child);
-      }
-    }
-  };
-  visit(directory);
-  return found;
-}
-
-const subfolders = (path: string) =>
-  existsSync(path)
-    ? readdirSync(path, { withFileTypes: true }).flatMap((entry) =>
-        entry.isDirectory() ? [entry.name] : [],
-      )
-    : [];
-
-/**
- * The folders of the blocks: in each app, those of its modules; in a package, the blocks of the
- * module several apps use, named after it.
- */
-export function blockFoldersOf(project: string, documents: Documents) {
-  // A package holds the events and blocks of its module: a module with none has no package.
-  const modules = new Map<string, string | undefined>([["shared", undefined]]);
-  for (const document of [...documents.events, ...documents.blocks]) {
-    const { module } = document as { module?: string };
-    if (module) {
-      modules.set(packageName(module), module);
-    }
-  }
-  return [
-    ...subfolders(join(project, "apps")).flatMap((app) => {
-      const source = join(project, "apps", app, "src");
-      return existsSync(source) ? blockFolders(source) : [];
-    }),
-    ...subfolders(join(project, "packages")).flatMap((name) => {
-      const path = join(project, "packages", name, "src", "blocks");
-      return modules.has(name) && existsSync(path) ? [{ path, module: modules.get(name) }] : [];
-    }),
-  ];
 }
 
 const FORMATTED = /\.(ts|json|jsonc|md|ya?ml)$/;
@@ -239,9 +193,11 @@ export async function formatFiles(files: GeneratedFile[]): Promise<GeneratedFile
 
 /**
  * Generates the whole monorepo of a definition, formatted, and merges it into `project`, with
- * what the project changed by hand. Throws a `DefinitionError` before writing anything if the
- * definition cannot be generated. The state it gives is the base of the next generation: keep it
- * once the project has taken the result, conflicts included.
+ * what the project changed by hand. Before writing anything, it throws a `DefinitionError` if the
+ * definition cannot be generated, or an error naming the file whose code does not parse (an
+ * expression of the definition that is not TypeScript). A missing or empty `project` is a new
+ * one: it gets every file, whatever `previous` says. The state it gives is the base of the next
+ * generation: keep it once the project has taken the result, conflicts included.
  */
 export async function generateInto(
   project: string,
@@ -251,10 +207,21 @@ export async function generateInto(
 ): Promise<MergeResult & { state: GenerationState }> {
   const { files, versions } = generateMonorepo(documents, previous?.versions, options);
   const formatted = await formatFiles(files);
-  const merge = mergeGeneration(project, formatted, previous?.files);
+  // A project folder missing or empty kept nothing of the last generation: everything is
+  // written again. The versions stay, for the runs under way.
+  const isEmpty = !existsSync(project) || readdirSync(project).length === 0;
+  const base = isEmpty ? undefined : previous?.files;
+  const merge = mergeGeneration(project, formatted, base);
+  // A file the project did not take keeps the base it had: see MergeResult.unwritten.
+  const unwritten = new Set(merge.unwritten);
   const state = {
     versions,
-    files: Object.fromEntries(formatted.map((file) => [file.path, file.content])),
+    files: Object.fromEntries(
+      formatted.flatMap((file): [string, string][] => {
+        const content = unwritten.has(file.path) ? base?.[file.path] : file.content;
+        return content === undefined ? [] : [[file.path, content]];
+      }),
+    ),
   };
   return { ...merge, state };
 }

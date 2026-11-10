@@ -44,7 +44,22 @@ export async function httpRequest(request: HttpRequest, info: StepInfo): Promise
     headers["content-type"] = "application/json";
   }
   for (const [name, value] of Object.entries(request.headers ?? {})) {
-    headers[name.toLowerCase()] = String(value);
+    if (value instanceof Date && Number.isNaN(value.getTime())) {
+      // No text stands for it, and the journal never shows the headers: name the one at fault.
+      throw new Error(`The header ${name} is an invalid date`);
+    }
+    // A value the run does not have is no header: "undefined" would reach the service as text.
+    // A header is text: a number stays itself, a date is its ISO string, an object goes as JSON.
+    if (value !== undefined && value !== null) {
+      headers[name.toLowerCase()] =
+        typeof value === "string"
+          ? value
+          : typeof value === "number" || typeof value === "bigint" || typeof value === "boolean"
+            ? String(value)
+            : value instanceof Date
+              ? value.toISOString()
+              : JSON.stringify(value);
+    }
   }
   const response = await fetch(request.url, {
     method: request.method,

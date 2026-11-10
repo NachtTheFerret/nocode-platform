@@ -76,6 +76,12 @@ export function createRegistry(
     }
     return definition;
   }
+  // Checked here, not by sync: another app may already have put the event in the database.
+  for (const workflow of workflows) {
+    if (workflow.trigger.type === "event") {
+      requireEvent(workflow.trigger.event);
+    }
+  }
   return {
     workflow: (slug: string, version: number) => byKey.get(`${slug}@${version}`),
     /** The version that gets the new runs. */

@@ -1,9 +1,18 @@
 import type { Event, Step, Workflow } from "@repo/definition";
 
+import { transactionOutputs } from "./workflow";
+
 /** Why a run under way could not go on with the new version. */
 export interface BreakingChange {
   path: string;
   reason: string;
+}
+
+/** The two versions compared, and what breaks between them. */
+interface Comparison {
+  previous: Workflow;
+  next: Workflow;
+  changes: BreakingChange[];
 }
 
 const NESTED_LISTS = ["steps", "then", "else", "catch", "finally"] as const;
@@ -18,8 +27,9 @@ function compareSteps(
   next: Step[],
   path: string,
   mayGrow: boolean,
-  changes: BreakingChange[],
+  comparison: Comparison,
 ) {
+  const { changes } = comparison;
   previous.forEach((step, index) => {
     const here = `${path}.${index}`;
     const candidate = next[index];
@@ -44,11 +54,24 @@ function compareSteps(
         changes.push({ path: here, reason: `The step ${step.id} changed its ${key}` });
       }
     }
+    if (step.op === "transaction" && candidate.op === "transaction") {
+      // Its journal holds only the values read outside it when the run went through it.
+      const recorded = new Set(transactionOutputs(comparison.previous, step));
+      const gained = transactionOutputs(comparison.next, candidate).filter(
+        (id) => !recorded.has(id),
+      );
+      if (gained.length > 0) {
+        changes.push({
+          path: here,
+          reason: `The transaction ${step.id} now gives ${gained.join(", ")}, which its runs under way did not record`,
+        });
+      }
+    }
     for (const key of NESTED_LISTS) {
       const before = (setting(step, key) ?? []) as Step[];
       const after = (setting(candidate, key) ?? []) as Step[];
       // A step added in a block would run, on replay, before the steps that follow the block.
-      compareSteps(before, after, `${here}.${key}`, false, changes);
+      compareSteps(before, after, `${here}.${key}`, false, comparison);
     }
   });
   if (!mayGrow) {
@@ -65,18 +88,19 @@ function compareSteps(
 
 /**
  * What stops a run under way from replaying on the new version. Adding steps at the end is fine,
- * and so is changing the settings of a step: what it has already done stays in the journal. A
- * workflow run in a request has no run under way.
+ * and so is changing the settings of a step: what it has already done stays in the journal. Not
+ * a value a transaction now gives: its journal holds only what was read outside it. A workflow
+ * run in a request has no run under way, whatever it becomes.
  */
 export function compareWorkflows(previous: Workflow, next: Workflow): BreakingChange[] {
-  if (next.trigger.type === "http" && previous.trigger.type === "http") {
+  if (previous.trigger.type === "http") {
     return [];
   }
   const changes: BreakingChange[] = [];
   if (JSON.stringify(previous.trigger) !== JSON.stringify(next.trigger)) {
     changes.push({ path: "trigger", reason: "The trigger changed" });
   }
-  compareSteps(previous.steps, next.steps, "steps", true, changes);
+  compareSteps(previous.steps, next.steps, "steps", true, { previous, next, changes });
   return changes;
 }
 

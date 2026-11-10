@@ -50,7 +50,7 @@ for (const folder of envFolders()) {
 }
 
 run("pnpm infra:up");
-// On a volume older than the database of the tests, its script never ran.
+// Again: it brings back the database of the tests if it was dropped, and leaves what exists.
 run(
   "docker compose -f docker/compose.yaml exec -T postgres /docker-entrypoint-initdb.d/02-test-database.sh",
 );

@@ -5,7 +5,7 @@ export interface Ref {
   ref: string;
 }
 
-/** TypeScript, injected as it is in the generated code and checked by `tsc` when generating. */
+/** TypeScript, injected as it is in the generated code: the typecheck of the project checks it. */
 export interface Expr {
   expr: string;
 }

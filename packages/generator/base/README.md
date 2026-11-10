@@ -1,6 +1,6 @@
 # {{PROJECT_TITLE}}
 
-Un monorepo TypeScript : une API NestJS sur PostgreSQL, avec ses workflows durables.
+Un monorepo TypeScript : des API NestJS sur PostgreSQL, avec leurs workflows durables.
 
 ## Démarrer
 
@@ -13,7 +13,12 @@ pnpm turbo run dev
 ```
 
 `pnpm bootstrap` écrit les fichiers `.env`, avec des mots de passe à eux, démarre Postgres et
-Valkey dans Docker et applique les migrations. Relancé, il garde ce qui existe.
+Valkey dans Docker, écrit la première migration s'il n'y en a pas, puis applique les migrations.
+Relancé, il garde ce qui existe.
+
+Chaque API écoute sur le `PORT` de son `.env` et sert sa documentation OpenAPI sur `/docs`. Les
+jours suivants, `pnpm infra:up` redémarre Postgres et Valkey avant `pnpm turbo run dev`. Ils
+prennent les ports 5432 et 6379 : un projet à la fois, après `pnpm infra:down` dans l'autre.
 
 ## Vérifier
 
@@ -35,6 +40,9 @@ La CI de GitHub fait la même chose à chaque push.
 | `packages/queue`         | La connexion à Valkey, qui réveille les workflows                         |
 | `packages/env`, `logger` | La configuration et les logs                                              |
 | `tooling/`               | Les configurations partagées de TypeScript, Vitest et Rspack              |
+
+Le package d'un sous-module joint son chemin par des tirets (`orders/shipping` →
+`packages/orders-shipping`) ; ce que plusieurs API utilisent de la racine va dans `packages/shared`.
 
 Une table de plus : un fichier dans `packages/db/src/tables`, exporté par `schema.ts`, puis
 `pnpm --filter @repo/db db:generate`.

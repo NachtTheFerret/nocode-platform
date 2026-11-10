@@ -3,7 +3,7 @@ import { jsonb, text } from "drizzle-orm/pg-core";
 import { createdAt, id } from "./columns";
 import { wf } from "./schema";
 
-/** The catalog of the events the app can emit. */
+/** The catalog of the events the apps of the project declare. */
 export const wfEvents = wf.table("events", {
   id: id(),
   name: text().notNull().unique(),

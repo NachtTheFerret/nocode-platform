@@ -30,21 +30,21 @@ describe("createLoggerOptions", () => {
     expect(line.res).not.toHaveProperty("headers");
   });
 
-  it("redacts the token in the URL of a Discord error, and the client of a pg error", () => {
+  it("redacts the URL and the body of an HTTP error, and the client of a pg error", () => {
     const line = logged((logger) =>
       logger.error(
         {
-          err: Object.assign(new Error("Invalid Form Body"), {
-            url: "https://discord.com/api/v10/interactions/1/secret-token/callback",
-            requestBody: { json: { content: "the reply" } },
+          err: Object.assign(new Error("Request failed"), {
+            url: "https://api.example.com/hooks/secret-token",
+            requestBody: { json: { content: "the body" } },
             client: { user: "app_rw", secretKey: 1234 },
           }),
         },
-        "the reply failed",
+        "the call failed",
       ),
     );
     expect(line.err).toMatchObject({
-      message: "Invalid Form Body",
+      message: "Request failed",
       url: "[redacted]",
       requestBody: "[redacted]",
       client: "[redacted]",

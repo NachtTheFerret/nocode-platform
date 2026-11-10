@@ -7,8 +7,8 @@ import { wf } from "./schema";
 import { wfWorkflows } from "./workflows";
 
 /**
- * The deployed versions: a mirror of the code, which the app fills at startup when the hash of a
- * definition is new. Nobody writes to it by hand.
+ * The deployed versions: a mirror of the code, which each app writes at startup for its own
+ * workflows. Nobody writes to it by hand.
  */
 export const wfWorkflowVersions = wf.table(
   "workflow_versions",

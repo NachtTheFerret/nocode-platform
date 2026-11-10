@@ -45,8 +45,10 @@ export async function expectHealthDown(app: INestApplication, dependency: string
   expect(body.error[dependency].status).toBe("down");
 }
 
-/** A client of the API, signed in when the API asks a session. */
+/**
+ * A client of the API, which keeps its cookies from one request to the next. Async: the tests
+ * await it.
+ */
 export async function apiClient(app: INestApplication) {
-  const agent = request.agent(app.getHttpServer());
-  return agent;
+  return request.agent(app.getHttpServer());
 }

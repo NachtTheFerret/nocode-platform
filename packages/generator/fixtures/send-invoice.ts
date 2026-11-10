@@ -1,6 +1,7 @@
 import { defineBlock } from "@repo/workflow/runtime";
-// Copied into the project of check-project, as the user writes a custom block by hand.
 import { z } from "zod";
+
+// Copied into the project of check-project, as the user writes a custom block by hand.
 
 export default defineBlock({
   name: "Envoyer une facture",

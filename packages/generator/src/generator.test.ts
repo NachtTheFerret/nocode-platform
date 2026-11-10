@@ -1,10 +1,18 @@
 // oxlint-disable unicorn/no-thenable -- `then` is a key of the format, holding an array
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
-import type { Event, Workflow } from "@repo/definition";
+import type { Event, Issue, Workflow } from "@repo/definition";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -12,6 +20,7 @@ import {
   blockDocument,
   blockFolders,
   blockFoldersOf,
+  blockIds,
   compareEvents,
   compareWorkflows,
   DefinitionError,
@@ -24,6 +33,7 @@ import {
   readDefinition,
   mergeGeneration,
 } from "./index";
+import { baseFiles, testsAfter } from "./monorepo";
 
 // What the generated code does is tested by running it in a project apart: check-project.ts.
 // Here, what surrounds it: the files, the versions and the documents.
@@ -47,7 +57,9 @@ function contentOf(files: GeneratedFile[], path: string) {
 
 const SRC = "apps/api/src";
 const ORDERS = `${SRC}/orders`;
-const step = (id: string, op = "sleep") => ({ id, op, duration: "1s" }) as Json;
+const step = (id: string) => ({ id, op: "sleep", duration: "1s" }) as Json;
+const byId = (documents: Json[], id: string): Json =>
+  documents.find((document) => document.id === id);
 const durable = (steps: Json[], extra: object = {}): Workflow => ({
   id: "w",
   version: 1,
@@ -63,14 +75,33 @@ const httpWorkflow = (id: string, module?: string): Json => ({
   steps: [],
 });
 
-function issuesOf(documents: Json) {
+/** The issues a generation is refused with; none when it passes. */
+function issuesOf(run: () => unknown): Issue[] {
   try {
-    generate(documents);
+    run();
   } catch (error) {
-    return (error as DefinitionError).issues;
+    if (error instanceof DefinitionError) {
+      return error.issues;
+    }
+    throw error;
   }
   return [];
 }
+
+const temporary: string[] = [];
+
+/** A folder for one test, removed after it. */
+function temporaryFolder(prefix: string) {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  temporary.push(folder);
+  return folder;
+}
+
+afterEach(() => {
+  for (const folder of temporary.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 describe("generate", () => {
   it("writes the files of the project, in the same order every time", () => {
@@ -191,6 +222,62 @@ describe("generate", () => {
     expect(ship).toContain(`from "@repo/workflow/runtime"`);
   });
 
+  it("writes a field named ref as a field, not as a reference", () => {
+    const documents = boutique();
+    byId(documents.events, "order.created").payload.ref = { type: "string", optional: true };
+    byId(documents.workflows, "create-order").steps[2].steps[1].payload.ref = "abc";
+
+    expect(contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`)).toContain(
+      'ref: "abc"',
+    );
+  });
+
+  it("writes a column named expr as a column, not as code", () => {
+    const documents = boutique();
+    byId(documents.tables, "orders").columns.expr = { type: "string", optional: true };
+    byId(documents.workflows, "create-order").steps[2].steps[0].values.expr = "abc";
+
+    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`);
+
+    expect(source).toContain(`expr: "abc"`);
+  });
+
+  it.each(["ref", "expr"])("reads what a setting next to a column named %s mentions", (name) => {
+    const documents = boutique();
+    byId(documents.tables, "orders").columns[name] = { type: "string", optional: true };
+    const fulfil = byId(documents.workflows, "fulfill-order");
+    // `reserve` is read only by the expression next to it.
+    fulfil.steps[0].steps[1].set[name] = "abc";
+
+    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/fulfill-order.ts`);
+
+    expect(source).toContain("const reserve = { count: reserveRows.length };");
+  });
+
+  it("reads what a value with an op key mentions, as a value", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("probe"),
+      input: { q: { type: "string" } },
+      steps: [
+        // It does not read the input itself: the body does.
+        { id: "product", op: "db.get", table: "products", where: { name: "x" } },
+        {
+          id: "call",
+          op: "http.request",
+          method: "POST",
+          url: "https://example.com",
+          body: { op: "search", where: { ref: "product.id" }, input: { ref: "input.q" } },
+        },
+      ],
+    });
+
+    const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+
+    expect(source).toContain("const product =");
+    expect(source).toContain("async run(ctx: WorkflowContext, input: z.output<typeof probeInput>)");
+  });
+
   it("documents the parameters of the path and of the query, which OpenAPI asks for", () => {
     const documents = boutique();
     documents.workflows.push({
@@ -261,7 +348,11 @@ describe("generate", () => {
     const documents = boutique();
     documents.workflows[0].steps = "nope";
 
-    expect(() => generate(documents)).toThrow(DefinitionError);
+    expect(issuesOf(() => generate(documents))[0]).toMatchObject({
+      document: "workflows/create-order",
+      path: "steps",
+      code: "invalid_document",
+    });
   });
 
   it("refuses two ids that would be one variable", () => {
@@ -271,7 +362,7 @@ describe("generate", () => {
       { id: "or__ders", version: 1, columns: {} },
     );
 
-    expect(issuesOf(documents)[0]).toMatchObject({
+    expect(issuesOf(() => generate(documents))[0]).toMatchObject({
       document: "data/or_ders",
       code: "same_variable",
     });
@@ -284,13 +375,19 @@ describe("generate", () => {
     const documents = boutique();
     documents.workflows.push(httpWorkflow("a", first), httpWorkflow("b", second));
 
-    expect(issuesOf(documents).map((issue) => issue.code)).toContain("same_variable");
+    expect(issuesOf(() => generate(documents)).map((issue) => issue.code)).toContain(
+      "same_variable",
+    );
   });
 
   it.each([
     ["health", "the folder of the health checks"],
     ["workflows", "the folder of the engine"],
     ["app", "the module of the app"],
+    ["env", "a module of the base"],
+    ["database", "a module of the base"],
+    ["logger", "the module of the logs"],
+    ["valkey", "a module of the base"],
     ["shop/workflows", "the folder of the workflows of a module"],
     ["shop/blocks", "the folder of the blocks of a module"],
     ["shop/events", "the folder of the events of a module"],
@@ -298,7 +395,55 @@ describe("generate", () => {
     const documents = boutique();
     documents.workflows.push(httpWorkflow("x", module));
 
-    expect(issuesOf(documents)[0]).toMatchObject({ code: "reserved_module", path: "module" });
+    expect(issuesOf(() => generate(documents))[0]).toMatchObject({
+      code: "reserved_module",
+      path: "module",
+    });
+  });
+
+  it.each([
+    ["/health", "the health checks"],
+    ["/Docs/", "the documentation of the API"],
+    ["/docs-json", "the documentation of the API, in JSON"],
+    ["/docs-yaml", "the documentation of the API, in YAML"],
+  ])("refuses a workflow on GET %s: the base answers it with %s", (path) => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("x"),
+      trigger: { type: "http", method: "GET", path },
+    });
+
+    expect(issuesOf(() => generate(documents))).toContainEqual(
+      expect.objectContaining({
+        document: "workflows/x",
+        path: "trigger.path",
+        code: "same_route",
+      }),
+    );
+  });
+
+  it("lets a workflow answer another method on a route of the base", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("x"),
+      trigger: { type: "http", method: "POST", path: "/health" },
+    });
+
+    expect(issuesOf(() => generate(documents))).toEqual([]);
+  });
+
+  it("refuses an HTTP workflow whose method would be the operation of the health checks", () => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("check-health"));
+
+    expect(issuesOf(() => generate(documents))).toEqual([
+      {
+        document: "workflows/check-health",
+        path: "id",
+        code: "same_operation",
+        message: "The app has an operation checkHealth already, for its health checks",
+      },
+    ]);
   });
 
   it("does not expose a step that nothing reads", () => {
@@ -309,6 +454,129 @@ describe("generate", () => {
     expect(source).toContain("const reserve =");
     expect(source).not.toContain("{ reserve }");
     expect(source).not.toContain("setStatusRows");
+  });
+
+  it("reads ne: null as is not null, which <> never finds", () => {
+    const documents = boutique();
+    byId(documents.workflows, "create-order").steps[0].where.name = { ne: null };
+
+    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`);
+
+    expect(source).toContain("isNotNull(productsTable.name)");
+  });
+
+  it("lets a response leave out an optional input, which a request may not give", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("note"),
+      input: { note: { type: "string", optional: true } },
+      response: { note: { ref: "input.note" } },
+    });
+
+    const controller = contentOf(generate(documents).files, `${SRC}/app.controller.ts`);
+
+    expect(controller).toContain("z.object({ note: z.string().nullish() })");
+  });
+
+  it("lets a response give back a field that defaults to null", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("note"),
+      input: { note: { type: "string", default: null } },
+      response: { note: { ref: "input.note" } },
+    });
+
+    const controller = contentOf(generate(documents).files, `${SRC}/app.controller.ts`);
+
+    expect(controller).toContain("z.object({ note: z.string().nullish() })");
+  });
+
+  it("gives null for what a skipped transaction would have written", () => {
+    const documents = boutique();
+    byId(documents.workflows, "create-order").steps[2].on_failure = { action: "skip", value: null };
+
+    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`);
+
+    expect(source).toContain("const order = saveResult?.order ?? null;");
+  });
+
+  it("gives a loop a context no branch can name", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      id: "nest",
+      version: 1,
+      trigger: { type: "event", event: "order.delivered" },
+      steps: [
+        {
+          id: "x",
+          op: "if",
+          cond: true,
+          then: [
+            {
+              id: "x_then",
+              op: "loop",
+              items: [1],
+              as: "item",
+              steps: [step("nap")],
+            },
+          ],
+        },
+      ],
+    });
+
+    const source = contentOf(generate(documents).files, `${SRC}/workflows/nest.ts`);
+
+    expect(source).toContain("const xThenLoopCtx = xThenCtx.scope(");
+    expect(source).not.toContain("const xThenCtx = xThenCtx");
+  });
+
+  it("reads a key that starts with a digit as a string, and an index as a number", () => {
+    const documents = boutique();
+    const ship = byId(documents.workflows, "ship-order");
+    ship.steps[1].steps[0].undo.steps[0].url = { ref: "label.body.3ds.01.0" };
+
+    const source = contentOf(
+      generate(documents).files,
+      `${ORDERS}/shipping/workflows/ship-order.ts`,
+    );
+
+    expect(source).toContain(`label.body["3ds"]["01"][0]`);
+  });
+
+  it("takes no input it does not read, whatever its messages say", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("ping"),
+      steps: [{ id: "refuse", op: "fail", status: 400, message: "Invalid input" }],
+    });
+
+    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+
+    expect(ping).toContain("async run() {");
+  });
+
+  it("takes no context it does not use, whatever its messages say", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("ping"),
+      steps: [{ id: "refuse", op: "fail", status: 400, message: "Bad ctx." }],
+    });
+
+    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+
+    expect(ping).toContain("async run() {");
+  });
+
+  it("takes the context an expression uses, even with no step that does", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("ping"),
+      steps: [{ id: "refuse", op: "fail", status: 400, message: { expr: "typeof ctx" } }],
+    });
+
+    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+
+    expect(ping).toContain("async run(ctx: WorkflowContext) {");
   });
 });
 
@@ -449,21 +717,47 @@ describe("several apps", () => {
     expect(paths).toContain("packages/shared/src/events/pinged.ts");
   });
 
+  it("does not read a value shaped like a step as a use of the event it names", () => {
+    const documents = withShipping();
+    documents.workflows.push({
+      id: "ping",
+      version: 1,
+      module: "orders/shipping",
+      trigger: { type: "event", event: "order.created" },
+      steps: [
+        {
+          id: "call",
+          op: "http.request",
+          method: "POST",
+          url: "https://example.com",
+          body: { op: "emit", event: "no.such" },
+        },
+      ],
+    });
+
+    const shipping = contentOf(
+      generate(documents).files,
+      `${SHIPPING}/orders/shipping/shipping.module.ts`,
+    );
+
+    expect(shipping).not.toContain("no-such");
+  });
+
   it("generates the old version of a workflow in the app that runs it now", () => {
     const documents = withShipping();
-    const ship = documents.workflows.find((w: Json) => w.id === "ship-order");
+    const ship = byId(documents.workflows, "ship-order");
     // Version 1 was in orders, in the main app; version 2 breaks it, in shipping.
     const before = structuredClone({ ...ship, module: "orders" });
     const previous = {
       workflows: { "ship-order": { version: 1, definition: before, kept: [] } },
       events: {},
     };
-    ship.steps = [{ id: "other", op: "sleep", duration: "1s" }];
+    ship.steps = [step("other")];
 
     const { files } = generate(documents, previous as Json);
 
     const kept = contentOf(files, `${SHIPPING}/orders/shipping/workflows/ship-order.v1.ts`);
-    expect(kept).toContain("export class ShipOrderV1Workflow");
+    expect(kept).toContain("export class ShipOrderWorkflowV1");
     // Its block, called by the old version only, is still imported where it runs.
     expect(kept).toContain(`from "@repo/billing/blocks/send-invoice"`);
     expect(files.some((file) => file.path.startsWith(`${ORDERS}/workflows/ship-order`))).toBe(
@@ -471,40 +765,36 @@ describe("several apps", () => {
     );
   });
 
-  it.each([
-    ["queue", "the project has already"],
-    ["workflow", "the project has already"],
-  ])("refuses a shared module that would be the package %s, which %s", (module) => {
-    const documents = withShipping();
-    documents.events.find((event: Json) => event.id === "order.created").module = module;
+  it.each(["queue", "workflow"])(
+    "refuses a shared module that would be the package %s, which the project has already",
+    (module) => {
+      const documents = withShipping();
+      byId(documents.events, "order.created").module = module;
 
-    expect(issuesOf(documents)).toContainEqual(
-      expect.objectContaining({ document: "events/order.created", code: "package_taken" }),
-    );
-  });
+      expect(issuesOf(() => generate(documents))).toContainEqual(
+        expect.objectContaining({ document: "events/order.created", code: "package_taken" }),
+      );
+    },
+  );
 
   it("refuses a module named shared when the root shares its own", () => {
     const documents = withShipping();
-    documents.events.find((event: Json) => event.id === "order.created").module = "shared";
+    byId(documents.events, "order.created").module = "shared";
     documents.events.push({ id: "pinged", version: 1, payload: {} });
     documents.workflows.push({
       ...httpWorkflow("ping", "orders/shipping"),
       steps: [{ id: "tell", op: "emit", event: "pinged", payload: {} }],
     });
 
-    expect(issuesOf(documents).map((issue) => issue.code)).toContain("package_taken");
+    expect(issuesOf(() => generate(documents)).map((issue) => issue.code)).toContain(
+      "package_taken",
+    );
   });
 });
 
 describe("blockFolders", () => {
-  let directory: string;
-
-  afterEach(() => {
-    rmSync(directory, { recursive: true, force: true });
-  });
-
   it("finds the blocks written by hand, with the module of their folder", () => {
-    directory = mkdtempSync(join(tmpdir(), "api-"));
+    const directory = temporaryFolder("api-");
     for (const folder of ["blocks", "billing/blocks", "shop/items/blocks", "shop/workflows"]) {
       mkdirSync(join(directory, folder), { recursive: true });
     }
@@ -516,7 +806,7 @@ describe("blockFolders", () => {
   });
 
   it("finds them in every app, and in the packages of the shared modules", () => {
-    directory = mkdtempSync(join(tmpdir(), "project-"));
+    const directory = temporaryFolder("project-");
     for (const folder of [
       "apps/api/src/billing/blocks",
       "apps/shipping/src/orders/shipping/blocks",
@@ -540,6 +830,15 @@ describe("blockFolders", () => {
       ["packages/orders-shipping/src/blocks", "orders/shipping"],
       ["packages/shared/src/blocks", undefined],
     ]);
+  });
+
+  it("takes the .ts files of a folder as its blocks, not their tests", () => {
+    const directory = temporaryFolder("blocks-");
+    for (const file of ["send.ts", "send.test.ts", "notes.md"]) {
+      writeFileSync(join(directory, file), "");
+    }
+
+    expect(blockIds(directory)).toEqual(["send"]);
   });
 });
 
@@ -586,13 +885,48 @@ describe("generateMonorepo", () => {
       expect(paths).not.toContain(path);
     }
     expect(paths.filter((path) => /^(scripts\/features|apps\/web|docs\/)/.test(path))).toEqual([]);
-    expect(files().some((file) => /feature:|pnpm features|ADR \d/.test(file.content))).toBe(false);
+    // Nor what it says of its own apps: features, decisions, the bot, the SPA and its e2e.
+    expect(
+      files()
+        .filter((file) =>
+          /feature:|pnpm features|ADR \d|docs\/decisions|\bbot\b|Discord|\.tanstack|apps\/(web|e2e)/.test(
+            file.content,
+          ),
+        )
+        .map((file) => file.path),
+    ).toEqual([]);
+  });
+
+  it("leaves out of the base what its .gitignore keeps out of git", () => {
+    const directory = temporaryFolder("base-");
+    const written = [
+      "package.json",
+      "node_modules/.vite/x.json",
+      ".turbo/cache",
+      "packages/db/dist/index.js",
+      ".vitest/results.json",
+      "packages/db/.env",
+      ".env.prod",
+      "apps/api/openapi.json",
+    ];
+    for (const file of written) {
+      mkdirSync(dirname(join(directory, file)), { recursive: true });
+      writeFileSync(join(directory, file), "");
+    }
+
+    const found = baseFiles(directory).map((path) =>
+      relative(directory, path).replaceAll("\\", "/"),
+    );
+
+    expect(found).toEqual(["package.json"]);
   });
 
   const engineOf = (generated: { path: string; content: string }[]) =>
     generated.filter((file) => file.path.startsWith("packages/workflow/"));
   const isEngineTest = (path: string) =>
-    /\.test\.ts$|\/torture\/|\/testing\/|vitest\.config\.ts$|turbo\.json$/.test(path);
+    /\.test\.ts$|\/torture\/|\/testing\/|vitest\.config\.ts$|turbo\.json$|\.env\.example$/.test(
+      path,
+    );
 
   it("brings the engine without its tests, which stay in the platform", () => {
     const engine = engineOf(files());
@@ -615,6 +949,7 @@ describe("generateMonorepo", () => {
       expect.arrayContaining([
         "packages/workflow/vitest.config.ts",
         "packages/workflow/turbo.json",
+        "packages/workflow/.env.example",
         "packages/workflow/src/testing/harness.ts",
         "packages/workflow/src/codec.test.ts",
       ]),
@@ -622,18 +957,6 @@ describe("generateMonorepo", () => {
     expect(tests.filter((path) => path.includes("/torture/")).length).toBeGreaterThan(5);
     expect(manifest.scripts.test).toBe("vitest run");
     expect(manifest.devDependencies).toHaveProperty("vitest");
-  });
-
-  it("runs the tests of the app after those of the engine, which empty its tables", () => {
-    const turboOf = (generated: { path: string; content: string }[]) =>
-      contentOf(generated, "apps/api/turbo.jsonc");
-
-    expect(turboOf(files())).not.toContain("@repo/workflow#test");
-    expect(turboOf(generateMonorepo(boutique(), undefined, { engineTests: true }).files)).toContain(
-      `"@repo/db#db:migrate:test",
-// The tests of the engine empty its tables.
-"@repo/workflow#test"]`,
-    );
   });
 
   it("writes each file once: the code of the definition does not overwrite the base", () => {
@@ -654,7 +977,11 @@ describe("generateMonorepo", () => {
     const documents = boutique();
     documents.project.name = "!!!";
 
-    expect(() => generateMonorepo(documents)).toThrow(DefinitionError);
+    expect(issuesOf(() => generateMonorepo(documents))[0]).toMatchObject({
+      document: "project",
+      path: "name",
+      code: "invalid_name",
+    });
   });
 
   it("copies the model of an API for each app, with its name and its port", () => {
@@ -676,41 +1003,67 @@ describe("generateMonorepo", () => {
     expect(contentOf(generated, "apps/shipping/Dockerfile")).toContain("turbo prune shipping");
     expect(contentOf(generated, "apps/shipping/src/main.ts")).toContain("migrateExclusively");
     expect(generated.some((file) => file.content.includes("{{APP_"))).toBe(false);
-    // The model alone is no app.
-    const paths = generated.map((file) => file.path);
-    expect(
-      paths.filter((path) => path.startsWith("apps/")).map((path) => path.split("/")[1]),
-    ).toSatisfy((apps: string[]) => new Set(apps).size === 2);
   });
 
-  it("runs the tests of every app after those of the engine, for check-project", () => {
-    const generated = generateMonorepo(withShipping(), undefined, { engineTests: true }).files;
+  it("copies the model for each app whatever its name, and leaves the model out", () => {
+    const documents = withShipping();
+    documents.apps[0].id = "shop";
+    const generated = generateMonorepo(documents).files;
+    const apps = new Set(
+      generated
+        .filter((file) => file.path.startsWith("apps/"))
+        .map((file) => file.path.split("/")[1]),
+    );
 
-    for (const app of ["api", "shipping"]) {
-      expect(contentOf(generated, `apps/${app}/turbo.jsonc`)).toContain("@repo/workflow#test");
-    }
+    expect(apps).toEqual(new Set(["shipping", "shop"]));
+    // What an app writes when it runs is ignored, whatever its name; the owner's apps are not here.
+    const ignored = contentOf(generated, ".gitignore");
+    expect(ignored).toContain("apps/*/openapi.json");
+    expect(ignored).not.toMatch(/apps\/(api|web|e2e)\/|routeTree/);
   });
 
-  it("runs the tests of the apps one after the other: they share the database of the tests", async () => {
-    const generated = generateMonorepo(withShipping(), undefined, { engineTests: true }).files;
+  /** What the tests of an app wait for, as turbo reads its turbo.jsonc: without the comments. */
+  function testsWaitFor(generated: GeneratedFile[], app: string): string[] {
+    const jsonc = contentOf(generated, `apps/${app}/turbo.jsonc`);
+    return JSON.parse(jsonc.replaceAll(/^\s*\/\/.*$/gm, "").replaceAll(/,(\s*[\]}])/g, "$1")).tasks
+      .test.dependsOn;
+  }
+  const migrated = ["transit", "@repo/db#db:migrate:test"];
+  const checked = () => generateMonorepo(withShipping(), undefined, { engineTests: true }).files;
+
+  it("runs the tests of the apps one after the other: they share the database of the tests", () => {
+    const generated = generateMonorepo(withShipping()).files;
+
+    expect(testsWaitFor(generated, "api")).toEqual(migrated);
+    expect(testsWaitFor(generated, "shipping")).toEqual([...migrated, "api#test"]);
+  });
+
+  it("runs the tests of every app after those of the engine for check-project: they empty its tables", () => {
+    const generated = checked();
+
+    expect(testsWaitFor(generated, "api")).toEqual([...migrated, "@repo/workflow#test"]);
+    expect(testsWaitFor(generated, "shipping")).toEqual([
+      ...migrated,
+      "@repo/workflow#test",
+      "api#test",
+    ]);
+  });
+
+  it("keeps through the formatter the comments that say why the tests wait", async () => {
+    const generated = checked();
+
     const [, turbo] = await formatFiles([
       { path: ".oxfmtrc.json", content: contentOf(generated, ".oxfmtrc.json") },
       { path: "turbo.jsonc", content: contentOf(generated, "apps/shipping/turbo.jsonc") },
     ]);
-    // What turbo reads: the comments out.
-    const config = JSON.parse(
-      (turbo?.content ?? "").replaceAll(/^\s*\/\/.*$/gm, "").replaceAll(/,(\s*[\]}])/g, "$1"),
-    );
 
-    expect(config.tasks.test.dependsOn).toEqual([
-      "transit",
-      "@repo/db#db:migrate:test",
-      "@repo/workflow#test",
-      "api#test",
-    ]);
+    expect(turbo?.content).toContain("// The tests of the engine empty its tables.");
     expect(turbo?.content).toContain("// The apps share the database of the tests");
-    expect(contentOf(generateMonorepo(withShipping()).files, "apps/api/turbo.jsonc")).not.toContain(
-      "#test",
+  });
+
+  it("stops when the model no longer runs its tests after the migrations, naming the file", () => {
+    expect(() => testsAfter("apps/x/turbo.jsonc", "{}", [["a#test", "why"]])).toThrow(
+      /apps\/x\/turbo.jsonc no longer runs its tests/,
     );
   });
 
@@ -725,16 +1078,19 @@ describe("generateMonorepo", () => {
     const documents = withShipping();
     documents.apps[1].id = "boutique";
 
-    expect(() => generateMonorepo(documents)).toThrow(/boutique too/);
+    expect(issuesOf(() => generateMonorepo(documents))[0]).toMatchObject({
+      document: "apps/boutique",
+      code: "same_name",
+    });
   });
 });
 
 describe("formatFiles", () => {
   it("formats with the configuration of the project, sorting the imports", async () => {
-    const [file] = await formatFiles([
+    const [, file] = await formatFiles([
       { path: ".oxfmtrc.json", content: JSON.stringify({ sortImports: true }) },
       { path: "a.ts", content: `import { b } from "b";\nimport { a } from "a";\nconst x = {a:1}` },
-    ]).then((formatted) => formatted.slice(1));
+    ]);
 
     expect(file?.content).toBe(
       `import { a } from "a";\nimport { b } from "b";\nconst x = { a: 1 };\n`,
@@ -757,13 +1113,9 @@ describe("formatFiles", () => {
 describe("mergeGeneration", () => {
   let directory: string;
 
-  afterEach(() => {
-    rmSync(directory, { recursive: true, force: true });
-  });
-
   /** A project as the user left it: its files, by path. */
   function project(files: Record<string, string>) {
-    directory = mkdtempSync(join(tmpdir(), "project-"));
+    directory = temporaryFolder("project-");
     for (const [path, content] of Object.entries(files)) {
       mkdirSync(dirname(join(directory, path)), { recursive: true });
       writeFileSync(join(directory, path), content);
@@ -789,7 +1141,11 @@ describe("mergeGeneration", () => {
 
     expect(contentOfFile("src/same.ts")).toBe(lines("a", "b", "c", "d", "E"));
     expect(contentOfFile("src/deep/new.ts")).toBe("new\n");
-    expect(result).toEqual({ changed: ["src/deep/new.ts", "src/same.ts"], conflicts: [] });
+    expect(result).toEqual({
+      changed: ["src/deep/new.ts", "src/same.ts"],
+      conflicts: [],
+      unwritten: [],
+    });
   });
 
   it("keeps what the project changed by hand, with what the generation changed", () => {
@@ -817,7 +1173,7 @@ describe("mergeGeneration", () => {
     const merged = contentOfFile("src/w.ts") ?? "";
     expect(merged).toContain("<<<<<<< project\nmine\n");
     expect(merged).toContain("=======\ngenerated\n>>>>>>> generation");
-    expect(result).toEqual({ changed: ["src/w.ts"], conflicts: ["src/w.ts"] });
+    expect(result).toEqual({ changed: ["src/w.ts"], conflicts: ["src/w.ts"], unwritten: [] });
   });
 
   it("leaves a file changed by hand alone when the generation has nothing new for it", () => {
@@ -828,7 +1184,7 @@ describe("mergeGeneration", () => {
     });
 
     expect(contentOfFile("src/w.ts")).toBe("mine\n");
-    expect(result).toEqual({ changed: [], conflicts: [] });
+    expect(result).toEqual({ changed: [], conflicts: [], unwritten: [] });
   });
 
   it("removes what is no longer generated, unless the project changed it", () => {
@@ -846,6 +1202,7 @@ describe("mergeGeneration", () => {
     expect(result).toEqual({
       changed: ["src/gone.ts"],
       conflicts: ["src/changed.ts (changed here, no longer generated)"],
+      unwritten: [],
     });
   });
 
@@ -878,6 +1235,7 @@ describe("mergeGeneration", () => {
     expect(mergeGeneration(directory, generated({ "src/w.ts": "generated\n" }))).toEqual({
       changed: [],
       conflicts: [],
+      unwritten: [],
     });
   });
 
@@ -901,9 +1259,7 @@ describe("mergeGeneration", () => {
 
     const same = await generateInto(directory, boutique(), first.state);
     const documents = boutique();
-    documents.workflows
-      .find((workflow: Json) => workflow.id === "fulfill-order")
-      .steps.push({ id: "extra", op: "sleep", duration: "1s" });
+    byId(documents.workflows, "fulfill-order").steps.push(step("extra"));
     const changed = await generateInto(directory, documents, same.state);
 
     // The base is what was generated, formatted: not what the project made of it.
@@ -912,6 +1268,42 @@ describe("mergeGeneration", () => {
     expect(changed.conflicts).toEqual([]);
     expect(contentOfFile(path)).toContain("// Written by hand.\n");
     expect(contentOfFile(path)).toContain(`ctx.sleep("extra", "1s")`);
+  });
+
+  it.each([
+    ["removed", () => rmSync(directory, { recursive: true, force: true })],
+    [
+      "emptied",
+      () => {
+        rmSync(directory, { recursive: true, force: true });
+        mkdirSync(directory);
+      },
+    ],
+  ])(
+    "writes everything again into a project folder %s since the last generation",
+    async (_name, clear) => {
+      project({});
+      const first = await generateInto(directory, boutique());
+      clear();
+
+      const again = await generateInto(directory, boutique(), first.state);
+
+      expect(again.changed).toHaveLength(Object.keys(first.state.files).length);
+      expect(again.conflicts).toEqual([]);
+      expect(contentOfFile("package.json")).toBeDefined();
+      expect(again.state.versions).toEqual(first.state.versions);
+    },
+  );
+
+  it("writes nothing when the generation fails", async () => {
+    project({});
+    const documents = boutique();
+    byId(documents.workflows, "create-order").response = { expr: "order." };
+
+    await expect(generateInto(directory, documents)).rejects.toThrow(
+      "create-order.ts cannot be formatted",
+    );
+    expect(readdirSync(directory)).toEqual([]);
   });
 
   it("does not write over a folder or into a file of the project", () => {
@@ -926,13 +1318,41 @@ describe("mergeGeneration", () => {
       "src/a (a folder here where the generation has a file)",
       "src/b/c.ts (a file here where the generation has a folder)",
     ]);
+    expect(result.unwritten).toEqual(["src/a", "src/b/c.ts"]);
     expect(contentOfFile("src/b")).toBe("a file\n");
+  });
+
+  it("tries again a file it could not write, once the way is clear", async () => {
+    const path = "apps/api/src/orders/orders.controller.ts";
+    project({ [`${path}/by-hand.ts`]: "x\n" });
+    const first = await generateInto(directory, boutique());
+    rmSync(join(directory, path), { recursive: true });
+
+    const again = await generateInto(directory, boutique(), first.state);
+
+    expect(first.conflicts).toContain(`${path} (a folder here where the generation has a file)`);
+    expect(again.changed).toContain(path);
+  });
+
+  it("keeps the previous base of a file it could not write", async () => {
+    project({});
+    const first = await generateInto(directory, boutique());
+    const path = "apps/api/src/orders/workflows/fulfill-order.ts";
+    rmSync(join(directory, path));
+    mkdirSync(join(directory, path));
+    const documents = boutique();
+    byId(documents.workflows, "fulfill-order").steps.push(step("extra"));
+
+    const changed = await generateInto(directory, documents, first.state);
+
+    // The project did not take the new file: its base stays the one it last took.
+    expect(changed.unwritten).toEqual([path]);
+    expect(changed.state.files[path]).toBe(first.state.files[path]);
   });
 });
 
 describe("the versions of a workflow", () => {
-  const fulfil = (documents: Json) =>
-    documents.workflows.find((workflow: Json) => workflow.id === "fulfill-order");
+  const fulfil = (documents: Json) => byId(documents.workflows, "fulfill-order");
 
   it("starts at 1", () => {
     expect(generate(boutique()).versions.workflows["fulfill-order"]?.version).toBe(1);
@@ -941,7 +1361,7 @@ describe("the versions of a workflow", () => {
   it("stays the same for a change a run can replay", () => {
     const { versions } = generate(boutique());
     const documents = boutique();
-    fulfil(documents).steps.push({ id: "extra", op: "sleep", duration: "1s" });
+    fulfil(documents).steps.push(step("extra"));
 
     const next = generate(documents, versions);
 
@@ -954,7 +1374,7 @@ describe("the versions of a workflow", () => {
   it("goes up for a breaking change, and keeps the old code for the runs under way", () => {
     const { versions } = generate(boutique());
     const documents = boutique();
-    fulfil(documents).steps = [{ id: "other", op: "sleep", duration: "1s" }];
+    fulfil(documents).steps = [step("other")];
 
     const next = generate(documents, versions);
 
@@ -962,17 +1382,72 @@ describe("the versions of a workflow", () => {
     expect(contentOf(next.files, `${ORDERS}/workflows/fulfill-order.ts`)).toContain("version: 2");
     const kept = contentOf(next.files, `${ORDERS}/workflows/fulfill-order.v1.ts`);
     expect(kept).toContain("version: 1");
-    expect(kept).toContain("export class FulfillOrderV1Workflow");
+    expect(kept).toContain("export class FulfillOrderWorkflowV1");
     expect(contentOf(next.files, `${ORDERS}/orders.module.ts`)).toContain(
-      "providers: [CreateOrderWorkflow, FulfillOrderWorkflow, FulfillOrderV1Workflow]",
+      "providers: [CreateOrderWorkflow, FulfillOrderWorkflow, FulfillOrderWorkflowV1]",
     );
+  });
+
+  it("names an old version apart from a workflow whose id ends like it", () => {
+    const { versions } = generate(boutique());
+    const documents = boutique();
+    fulfil(documents).steps = [step("other")];
+    documents.workflows.push(httpWorkflow("fulfill-order-v1", "orders"));
+
+    const orders = contentOf(generate(documents, versions).files, `${ORDERS}/orders.module.ts`);
+
+    expect(orders).toContain(
+      "providers: [CreateOrderWorkflow, FulfillOrderWorkflow, FulfillOrderWorkflowV1, FulfillOrderV1Workflow]",
+    );
+  });
+
+  it("refuses to remove an event, a block or a table that an old version still uses", () => {
+    const first = boutique();
+    first.tables.push({ id: "notes", version: 1, columns: {} });
+    fulfil(first).steps.push({ id: "note", op: "db.insert", table: "notes", values: {} });
+    const { versions } = generate(first);
+    // Version 2 of fulfill-order writes no note, and version 2 of ship-order neither calls
+    // send-invoice nor waits for order.delivered: all three go.
+    const documents = boutique();
+    byId(documents.workflows, "ship-order").steps = [step("other")];
+    documents.events = documents.events.filter((event: Json) => event.id !== "order.delivered");
+    documents.blocks = [];
+
+    const issues = issuesOf(() => generate(documents, versions));
+
+    const kept = (workflow: string) => ({
+      path: "id",
+      code: "used_by_kept_version",
+      message: `Version 1 of ${workflow}, kept for the runs under way, still uses it`,
+    });
+    expect(issues).toEqual([
+      { document: "data/notes", ...kept("fulfill-order") },
+      { document: "events/order.delivered", ...kept("ship-order") },
+      { document: "blocks/send-invoice", ...kept("ship-order") },
+    ]);
+  });
+
+  it("does not read a value shaped like a step of an old version as a use", () => {
+    const first = boutique();
+    fulfil(first).steps.push({
+      id: "call",
+      op: "http.request",
+      method: "POST",
+      url: "https://example.com",
+      body: { op: "custom", block: "nothing" },
+    });
+    const { versions } = generate(first);
+    const documents = boutique();
+    fulfil(documents).steps = [step("other")];
+
+    expect(issuesOf(() => generate(documents, versions))).toEqual([]);
   });
 
   it("keeps every old version, through several generations", () => {
     let versions = generate(boutique()).versions;
     for (const id of ["two", "three"]) {
       const documents = boutique();
-      fulfil(documents).steps = [{ id, op: "sleep", duration: "1s" }];
+      fulfil(documents).steps = [step(id)];
       versions = generate(documents, versions).versions;
     }
 
@@ -983,13 +1458,10 @@ describe("the versions of a workflow", () => {
   it("does not forget an old version at the next change that breaks nothing", () => {
     const first = generate(boutique()).versions;
     const breaking = boutique();
-    fulfil(breaking).steps = [{ id: "other", op: "sleep", duration: "1s" }];
+    fulfil(breaking).steps = [step("other")];
     const second = generate(breaking, first).versions;
     const compatible = boutique();
-    fulfil(compatible).steps = [
-      { id: "other", op: "sleep", duration: "1s" },
-      { id: "extra", op: "sleep", duration: "1s" },
-    ];
+    fulfil(compatible).steps = [step("other"), step("extra")];
 
     const third = generate(compatible, second);
 
@@ -1002,9 +1474,9 @@ describe("the versions of a workflow", () => {
   it("never versions a workflow run in a request: no run outlives it", () => {
     const { versions } = generate(boutique());
     const documents = boutique();
-    documents.workflows.find((workflow: Json) => workflow.id === "create-order").steps = [];
-    documents.workflows.find((workflow: Json) => workflow.id === "create-order").response =
-      undefined;
+    const createOrder = byId(documents.workflows, "create-order");
+    createOrder.steps = [];
+    createOrder.response = undefined;
 
     const next = generate(documents, versions);
 
@@ -1014,34 +1486,34 @@ describe("the versions of a workflow", () => {
   it("refuses an event that changes in a way the runs under way cannot read", () => {
     const { versions } = generate(boutique());
     const documents = boutique();
-    const event = documents.events.find((candidate: Json) => candidate.id === "order.delivered");
-    delete event.payload.order_id;
-    event.payload.other = { type: "uuid", optional: true };
-    const wait = (documents.workflows as Json[]).find((workflow) => workflow.id === "ship-order");
-    const text = JSON.stringify(wait).replaceAll(
-      '"match":{"order_id":{"ref":"input.order_id"}}',
-      '"match":{"other":{"ref":"input.order_id"}}',
-    );
-    Object.assign(wait, JSON.parse(text));
+    byId(documents.events, "order.delivered").payload.order_id = { type: "string" };
 
-    try {
-      generate(documents, versions);
-      expect.unreachable();
-    } catch (error) {
-      expect((error as DefinitionError).issues[0]).toMatchObject({
-        document: "events/order.delivered",
-        code: "breaking_event",
-      });
-    }
+    expect(issuesOf(() => generate(documents, versions))[0]).toMatchObject({
+      document: "events/order.delivered",
+      path: "payload.order_id",
+      code: "breaking_event",
+    });
   });
 });
 
 describe("compareWorkflows", () => {
+  const save: Json = {
+    id: "save",
+    op: "transaction",
+    steps: [{ id: "added", op: "db.insert", table: "x", values: {} }],
+  };
+  const tell: Json = { id: "tell", op: "emit", event: "e", payload: { id: { ref: "added.id" } } };
+
   it.each<[string, Json[], Json[]]>([
     ["nothing changed", [step("a"), step("b")], [step("a"), step("b")]],
     ["a step added at the end", [step("a")], [step("a"), step("b")]],
     ["a setting changed", [step("a")], [{ ...step("a"), duration: "5s" }]],
     ["a label changed", [step("a")], [{ ...step("a"), label: "Wait" }]],
+    [
+      "a value read after a transaction that already gave it",
+      [save, tell],
+      [save, tell, { ...tell, id: "tell_again" }],
+    ],
   ])("accepts %s", (_name, before, after) => {
     expect(compareWorkflows(durable(before), durable(after))).toEqual([]);
   });
@@ -1105,6 +1577,12 @@ describe("compareWorkflows", () => {
       [{ id: "a", op: "loop", items: [], as: "x", steps: [step("c")] }],
       "replaced",
     ],
+    [
+      "a value read after a transaction that did not give it",
+      [save, step("pause")],
+      [save, step("pause"), tell],
+      "now gives added",
+    ],
   ])("refuses %s", (_name, before, after, reason) => {
     const changes = compareWorkflows(durable(before), durable(after));
 
@@ -1132,10 +1610,16 @@ describe("compareWorkflows", () => {
     expect(compareWorkflows(http([step("a")]), http([]))).toEqual([]);
   });
 
-  it("refuses a workflow that moves from a request to the engine", () => {
+  it("accepts a workflow that moves from a request to the engine: no run was under way", () => {
     const before = durable([], { trigger: { type: "http", method: "POST", path: "/x" } });
 
-    expect(compareWorkflows(before, durable([]))).toHaveLength(1);
+    expect(compareWorkflows(before, durable([]))).toEqual([]);
+  });
+
+  it("refuses a workflow that moves from the engine to a request: its runs under way need the old one", () => {
+    const after = durable([], { trigger: { type: "http", method: "POST", path: "/x" } });
+
+    expect(compareWorkflows(durable([]), after)).toHaveLength(1);
   });
 });
 
@@ -1161,18 +1645,12 @@ describe("compareEvents", () => {
 });
 
 describe("readDefinition", () => {
-  let directory: string;
-
   function folder() {
-    directory = mkdtempSync(join(tmpdir(), "definition-"));
+    const directory = temporaryFolder("definition-");
     mkdirSync(join(directory, "data"));
     writeFileSync(join(directory, "project.json"), JSON.stringify({ format_version: 1 }));
     return directory;
   }
-
-  afterEach(() => {
-    rmSync(directory, { recursive: true, force: true });
-  });
 
   it("reads the documents of the boutique", () => {
     const { documents, issues } = readDefinition(BOUTIQUE);
@@ -1180,7 +1658,6 @@ describe("readDefinition", () => {
     expect(issues).toEqual([]);
     expect(documents.tables).toHaveLength(2);
     expect(documents.workflows).toHaveLength(3);
-    directory = mkdtempSync(join(tmpdir(), "definition-"));
   });
 
   it("does without the folders that do not exist", () => {
@@ -1201,9 +1678,9 @@ describe("readDefinition", () => {
   });
 
   it("reports a project that is missing", () => {
-    directory = mkdtempSync(join(tmpdir(), "definition-"));
-
-    expect(readDefinition(directory).issues[0]).toMatchObject({ document: "project" });
+    expect(readDefinition(temporaryFolder("definition-")).issues[0]).toMatchObject({
+      document: "project",
+    });
   });
 
   it("reports a file whose name is not its id", () => {
@@ -1241,6 +1718,15 @@ describe("blockDocument", () => {
       input: { type: "object", required: ["email"] },
       output: { type: "object", required: ["url"] },
     });
+  });
+
+  it("leaves out of required an input with a default: the block fills it", () => {
+    const document = blockDocument("send", {
+      ...block,
+      input: z.object({ email: z.email(), copy: z.boolean().default(false) }),
+    });
+
+    expect(document.input).toMatchObject({ required: ["email"] });
   });
 
   it("files the block in the module of its folder, or at the root", () => {

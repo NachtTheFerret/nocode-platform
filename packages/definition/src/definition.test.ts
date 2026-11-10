@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { type Documents, servingApp, validateDefinition } from "./index";
+import { servingApp, validateDefinition } from "./index";
 
 // The documents are edited as loose JSON, to break them.
 type Json = any;
@@ -77,12 +77,12 @@ function fulfillOrder(docs: Docs) {
 function issuesAfter(change: (docs: Docs) => void) {
   const docs = boutique();
   change(docs);
-  return validateDefinition(docs as Documents);
+  return validateDefinition(docs);
 }
 
 describe("a valid definition", () => {
   it("passes: create-order, fulfill-order and every operation", () => {
-    expect(validateDefinition(boutique() as Documents)).toEqual([]);
+    expect(validateDefinition(boutique())).toEqual([]);
   });
 
   it("does not ask for an optional column, nor for one with a default", () => {
@@ -120,6 +120,33 @@ describe("a valid definition", () => {
 
     expect(issues).toEqual([]);
   });
+
+  it("reads a payload field named ref as a field, not as a reference", () => {
+    const issues = issuesAfter((d) => {
+      byId(d.events, "order.created").payload.ref = { type: "string", optional: true };
+      stepOf(createOrder(d), "announce").payload.ref = "abc";
+    });
+
+    expect(issues).toEqual([]);
+  });
+
+  it("reads a column named ref as a column, not as a reference", () => {
+    const issues = issuesAfter((d) => {
+      byId(d.tables, "orders").columns.ref = { type: "string", optional: true };
+      stepOf(createOrder(d), "order").values.ref = "abc";
+    });
+
+    expect(issues).toEqual([]);
+  });
+
+  it("accepts a default inside the bounds of its field, or on one", () => {
+    const issues = issuesAfter((d) => {
+      createOrder(d).input.note = { type: "string", min: 1, max: 3, default: "abc" };
+      createOrder(d).input.count = { type: "int", min: 1, max: 10, default: 1 };
+    });
+
+    expect(issues).toEqual([]);
+  });
 });
 
 describe("the shape of a document", () => {
@@ -148,6 +175,12 @@ describe("the shape of a document", () => {
     ["a retry with no attempt", (d) => (stepOf(shipOrder(d), "label").retry.attempts = 0)],
     ["a status that is no failure", (d) => (stepOf(createOrder(d), "refuse").status = 200)],
     ["a path that is not one", (d) => (createOrder(d).trigger.path = "orders")],
+    ...["/orders?", "/orders/:", "/orders/(id)", "/orders/:id+"].map(
+      (path): [string, (docs: Docs) => void] => [
+        `a path Express cannot read: ${path}`,
+        (d) => (createOrder(d).trigger.path = path),
+      ],
+    ),
     ["a ref to a malformed path", (d) => (createOrder(d).response = { ref: "order..id" })],
     ["a ref next to another key", (d) => (createOrder(d).response = { ref: "order", x: 1 })],
     ["a ref that is not text", (d) => (createOrder(d).response = { ref: 1 })],
@@ -155,6 +188,32 @@ describe("the shape of a document", () => {
     [
       "a retry on what has no effect",
       (d) => (stepOf(createOrder(d), "refuse").retry = { attempts: 2 }),
+    ],
+    ["a default of another type", (d) => (byId(d.tables, "orders").columns.quantity.default = "x")],
+    [
+      "a uuid default that is no uuid",
+      (d) => (byId(d.tables, "orders").columns.product_id.default = "abc"),
+    ],
+    [
+      "a date default that is not ISO",
+      (d) => (createOrder(d).input.when = { type: "datetime", default: "tomorrow" }),
+    ],
+    [
+      "an input enum default out of its values",
+      (d) => (createOrder(d).input.kind = { type: "enum", values: ["a"], default: "b" }),
+    ],
+    ["a default below its minimum", (d) => (byId(d.tables, "orders").columns.quantity.default = 0)],
+    [
+      "a default longer than its maximum",
+      (d) => (createOrder(d).input.note = { type: "string", max: 2, default: "abc" }),
+    ],
+    [
+      "an enum default out of its values",
+      (d) => (byId(d.tables, "orders").columns.status.default = "nope"),
+    ],
+    [
+      "a required column empty by default",
+      (d) => (byId(d.tables, "orders").columns.quantity.default = null),
     ],
   ])("refuses %s", (_name, change) => {
     expect(issuesAfter(change).map((issue) => issue.code)).toContain("invalid_document");
@@ -176,9 +235,6 @@ describe("the apps of a project", () => {
     ...(modules && { modules }),
     port,
   });
-  const apps = (...list: Json[]) =>
-    list.map((app) => ({ ...app, modules: app.modules && [...app.modules] }));
-
   it("serves everything from one app, which lists nothing", () => {
     const docs = boutique();
 
@@ -191,7 +247,7 @@ describe("the apps of a project", () => {
     const docs = boutique();
     docs.apps.push(billing(["orders"]));
 
-    expect(validateDefinition(docs as Documents)).toEqual([]);
+    expect(validateDefinition(docs)).toEqual([]);
     expect(servingApp(docs.apps, "orders").id).toBe("billing");
     expect(servingApp(docs.apps, "orders/shipping").id).toBe("billing");
     // The rest, and the root, go to the app that lists nothing.
@@ -204,11 +260,11 @@ describe("the apps of a project", () => {
     const docs = boutique();
     docs.apps.push(billing(["orders"]), { ...billing(["orders/shipping"], 3002), id: "shipping" });
 
-    expect(validateDefinition(docs as Documents)).toEqual([]);
+    expect(validateDefinition(docs)).toEqual([]);
     expect(servingApp(docs.apps, "orders/shipping").id).toBe("shipping");
     expect(servingApp(docs.apps, "orders").id).toBe("billing");
     // Whatever the order of the apps: the main one need not be the first.
-    const reversed = apps(...docs.apps).toReversed();
+    const reversed = docs.apps.toReversed();
     expect(servingApp(reversed, "orders/shipping").id).toBe("shipping");
     expect(servingApp(reversed, "catalog").id).toBe("api");
     expect(servingApp(reversed, undefined).id).toBe("api");
@@ -254,10 +310,54 @@ describe("the apps of a project", () => {
       "duplicate_id",
       "apps/api",
     ],
+    [
+      "two workflows of one app on one route",
+      (d) => d.workflows.push({ ...createOrder(d), id: "create-order-again" }),
+      "same_route",
+      "workflows/create-order-again",
+    ],
+    [
+      "two workflows of one app on one route, written differently",
+      (d) =>
+        d.workflows.push({
+          ...createOrder(d),
+          id: "create-order-again",
+          trigger: { type: "http", method: "POST", path: "/Orders/" },
+        }),
+      "same_route",
+      "workflows/create-order-again",
+    ],
+    [
+      "two workflows of one app on one route, with other parameter names",
+      (d) =>
+        d.workflows.push(
+          {
+            ...createOrder(d),
+            id: "by-product",
+            trigger: { type: "http", method: "GET", path: "/orders/:product_id" },
+          },
+          {
+            ...createOrder(d),
+            id: "by-quantity",
+            trigger: { type: "http", method: "GET", path: "/orders/:quantity" },
+          },
+        ),
+      "same_route",
+      "workflows/by-quantity",
+    ],
   ])("refuses %s", (_name, change, code, document) => {
     const issues = issuesAfter(change);
 
     expect(issues.map((issue) => [issue.code, issue.document])).toContainEqual([code, document]);
+  });
+
+  it("lets two apps answer one route", () => {
+    const issues = issuesAfter((d) => {
+      d.apps.push(billing(["billing"]));
+      d.workflows.push({ ...createOrder(d), id: "create-order-again", module: "billing" });
+    });
+
+    expect(issues).toEqual([]);
   });
 
   it("finds a parent module from the modules of its children", () => {
@@ -393,6 +493,21 @@ describe("what a definition refers to", () => {
       "unknown_event",
     ],
     [
+      "a wait that matches a field its event does not have",
+      (d) => (stepOf(shipOrder(d), "delivered").match.nope = { ref: "input.order_id" }),
+      "unknown_field",
+    ],
+    [
+      "a path parameter named after what every object has",
+      (d) => (createOrder(d).trigger.path = "/orders/:constructor"),
+      "unknown_path_param",
+    ],
+    [
+      "a payload without its field constructor",
+      (d) => (byId(d.events, "order.created").payload.constructor = { type: "string" }),
+      "missing_field",
+    ],
+    [
       "a payload with an unknown field",
       (d) => (stepOf(createOrder(d), "announce").payload.nope = 1),
       "unknown_field",
@@ -433,6 +548,34 @@ describe("a reference to a value", () => {
     [
       "in the value of a skip",
       (d) => (stepOf(shipOrder(d), "ask").on_failure.value = { ref: "nope" }),
+    ],
+    [
+      "in the value of a skip, to its own step",
+      (d) => (stepOf(shipOrder(d), "ask").on_failure.value = { ref: "ask.status" }),
+    ],
+    [
+      "in the value of a skip, to a step of its transaction",
+      (d) =>
+        (stepOf(createOrder(d), "save").on_failure = {
+          action: "skip",
+          value: { ref: "order.id" },
+        }),
+    ],
+    [
+      "in a payload field named ref",
+      (d) => (stepOf(createOrder(d), "announce").payload.ref = { ref: "nope" }),
+    ],
+    [
+      "next to a payload field named expr",
+      (d) => {
+        const { payload } = stepOf(createOrder(d), "announce");
+        payload.expr = "x";
+        payload.order_id = { ref: "nope.id" };
+      },
+    ],
+    [
+      "inside a block output that holds no object",
+      (d) => (stepOf(shipOrder(d), "label").body.invoice = { ref: "invoice.invoice_url.deep" }),
     ],
     ["in the response", (d) => (createOrder(d).response = { ref: "nope" })],
     [
@@ -553,6 +696,20 @@ describe("a reference to a value", () => {
     [
       "to a loop variable, in the loop",
       (d) => (stepOf(shipOrder(d), "ask").body.round = { ref: "round" }),
+    ],
+    [
+      "inside a block output that holds an object, an array, or does not say",
+      (d) => {
+        const { properties } = byId(d.blocks, "send-invoice").output;
+        properties.meta = { type: "object" };
+        properties.extra = {};
+        properties.lines = { type: "array" };
+        stepOf(shipOrder(d), "label").body.invoice = [
+          { ref: "invoice.meta.deep" },
+          { ref: "invoice.extra.deep" },
+          { ref: "invoice.lines.0" },
+        ];
+      },
     ],
   ])("is accepted %s", (_name, change) => {
     expect(issuesAfter(change)).toEqual([]);

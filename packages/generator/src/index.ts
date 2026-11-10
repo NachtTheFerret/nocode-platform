@@ -1,4 +1,4 @@
-export { blockDocument } from "./blocks";
+export { blockDocument, blockFolders, blockFoldersOf, blockIds } from "./blocks";
 export { type BreakingChange, compareEvents, compareWorkflows } from "./compare";
 export {
   DefinitionError,
@@ -8,14 +8,11 @@ export {
   type Generation,
   type Versions,
 } from "./generate";
-export { BASE, type BaseOptions, baseOf, generateMonorepo, projectName } from "./monorepo";
+export { type BaseOptions, generateMonorepo, projectName } from "./monorepo";
 export {
-  blockFolders,
-  blockFoldersOf,
   formatFiles,
   generateInto,
   type GenerationState,
-  mergeFile,
   mergeGeneration,
   type MergeResult,
 } from "./project";

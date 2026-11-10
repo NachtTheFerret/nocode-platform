@@ -1,7 +1,8 @@
 import { json } from "./source";
 
-// The files that put the modules together. Written whole: the generator owns the project, and
-// hands nothing over to markers or anchors in the files of the template.
+// The files that put the modules together, written whole from the definition: no markers or
+// anchors in the files of the base. A regeneration merges them with what the project changed by
+// hand (project.ts).
 
 export interface Import {
   name: string;
@@ -13,7 +14,10 @@ export interface ModuleParts {
   controller: Import | undefined;
   /** Its workflows, old versions included. */
   workflows: Import[];
-  /** The events it emits or waits for, which it declares to the engine. */
+  /**
+   * Its own events, and those of other apps' modules its workflows use: it declares them to the
+   * engine.
+   */
   events: Import[];
   /** The modules under it. */
   children: Import[];

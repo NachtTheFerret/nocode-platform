@@ -45,7 +45,7 @@ Monorepo de l'utilisateur, autonome
 
 - **Un projet, un monorepo.** Un projet de l'éditeur contient plusieurs applications, de types différents ou non : deux API, un front, un bot. Elles sont générées ensemble, dans le même monorepo.
 - **Comme écrit à la main.** Pas de dossier `generated/` : le code est rangé par module (`apps/api/src/orders/`, `packages/db/src/tables/orders.ts`), et les fichiers d'assemblage (`app.module.ts`, `schema.ts`) sont générés eux aussi. Rien ne dépend de la plateforme : l'utilisateur télécharge le monorepo ou le pousse sur GitHub, et il vit sans elle.
-- **Régénérer, c'est fusionner à trois.** La base est la dernière génération ; d'un côté la nouvelle, de l'autre le monorepo tel que l'utilisateur l'a laissé. Ce qu'il a modifié à la main est gardé, et un conflit s'affiche dans l'éditeur. C'est le mécanisme de `pnpm features update` du template.
+- **Régénérer, c'est fusionner à trois.** La base est la dernière génération, que la plateforme garde (le contenu de chaque fichier généré) ; d'un côté la nouvelle, de l'autre le monorepo tel que l'utilisateur l'a laissé. Ce qu'il a modifié à la main est gardé, et un conflit s'affiche dans l'éditeur. C'est le mécanisme de `pnpm features update` du template. La base n'avance que quand le projet a pris le résultat : un résultat jamais fusionné ferait croire que l'utilisateur a défait la génération.
 - **Un template à part pour les monorepos générés.** `template-monorepo` est celui des applications du propriétaire, pas de celles des utilisateurs : la plateforme a son propre template, qu'elle maîtrise entièrement.
 - **Nos propres générateurs.** Un par type d'application (API Nest, web Vite, bot Necord, mobile Expo), plus les packages ; pas de `turbo gen`, pour contrôler exactement ce qui est écrit.
 - **Packages partagés.** Ce qu'une seule application utilise reste chez elle ; ce que deux applications ou plus utilisent devient un package : les tables dans `packages/db`, les schémas qu'une API échange avec son front…
@@ -530,7 +530,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 1. Les modules dans le format, et le code rangé par module comme un projet écrit à la main ; `app.module.ts` et `schema.ts` sont générés. Fait.
 2. Le template des monorepos générés et nos générateurs : le monorepo entier, sans `template-monorepo`. Fait : `packages/generator/base`, avec sa propre copie du moteur.
 3. Plusieurs applications par projet, et les packages partagés. Fait : un document par application, le modèle d'API de la base copié pour chacune, un package par module dont plusieurs applications utilisent les événements ou les blocs. Le moteur de chaque application a sa file de réveil et ne prend que les runs de ses workflows ; les événements passent d'une application à l'autre par l'outbox.
-4. La régénération par fusion à trois.
+4. La régénération par fusion à trois. Fait, en local (`generate`) : la plateforme garde la base, et fusionne fichier par fichier par `git merge-file`. À venir avec l'éditeur : afficher les conflits, et livrer une génération par une PR sur GitHub, la base avançant à sa fusion.
 
 **Phase 3 — l'éditeur.** Le visualiseur de runs de la phase 0 (étape 5) devient son premier écran, puis l'éditeur de pile d'étapes. Il n'a besoin que du format : il peut avancer en parallèle du générateur. Le canevas, l'aperçu en direct et les autres cibles (bot, web, mobile) viennent après.
 
@@ -542,7 +542,6 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 - **Nom de la table** `event_occurrences`.
 - **Aperçu en direct :** infrastructure à concevoir.
 - **Cible mobile :** à ajouter au template des monorepos générés.
-- **La base de la fusion à trois :** la plateforme garde la dernière génération de chaque projet ; pour un monorepo sur GitHub, une branche qui ne reçoit que le code généré est une autre option.
 - **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1. La gestion des échecs par étape et par bloc est décidée en section 4.7.
 
 ---

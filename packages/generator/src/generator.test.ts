@@ -2,7 +2,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { Event, Workflow } from "@repo/definition";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,11 +17,12 @@ import {
   DefinitionError,
   formatFiles,
   generate,
+  generateInto,
   generateMonorepo,
   type GeneratedFile,
   projectName,
   readDefinition,
-  writeGeneration,
+  mergeGeneration,
 } from "./index";
 
 // What the generated code does is tested by running it in a project apart: check-project.ts.
@@ -753,33 +754,179 @@ describe("formatFiles", () => {
   });
 });
 
-describe("writeGeneration", () => {
+describe("mergeGeneration", () => {
   let directory: string;
 
   afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  it("writes the new files, and removes those the last generation wrote and this one does not", () => {
+  /** A project as the user left it: its files, by path. */
+  function project(files: Record<string, string>) {
     directory = mkdtempSync(join(tmpdir(), "project-"));
-    mkdirSync(join(directory, "src"));
-    writeFileSync(join(directory, "src/gone.ts"), "old");
-    writeFileSync(join(directory, "src/kept.ts"), "old");
-    writeFileSync(join(directory, "src/mine.ts"), "written by hand");
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(directory, path)), { recursive: true });
+      writeFileSync(join(directory, path), content);
+    }
+    return directory;
+  }
+  const contentOfFile = (path: string) =>
+    existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8") : undefined;
+  const generated = (files: Record<string, string>) =>
+    Object.entries(files).map(([path, content]) => ({ path, content }));
 
-    writeGeneration(
+  const lines = (...items: string[]) => `${items.join("\n")}\n`;
+  const BASE = lines("a", "b", "c", "d", "e");
+
+  it("writes what is new, and what the project left as it was generated", () => {
+    project({ "src/same.ts": BASE });
+
+    const result = mergeGeneration(
       directory,
-      [
-        { path: "src/kept.ts", content: "new" },
-        { path: "src/deep/added.ts", content: "added" },
-      ],
-      ["src/gone.ts", "src/kept.ts"],
+      generated({ "src/same.ts": lines("a", "b", "c", "d", "E"), "src/deep/new.ts": "new\n" }),
+      { "src/same.ts": BASE },
     );
 
-    expect(existsSync(join(directory, "src/gone.ts"))).toBe(false);
-    expect(readFileSync(join(directory, "src/kept.ts"), "utf8")).toBe("new");
-    expect(readFileSync(join(directory, "src/deep/added.ts"), "utf8")).toBe("added");
-    expect(readFileSync(join(directory, "src/mine.ts"), "utf8")).toBe("written by hand");
+    expect(contentOfFile("src/same.ts")).toBe(lines("a", "b", "c", "d", "E"));
+    expect(contentOfFile("src/deep/new.ts")).toBe("new\n");
+    expect(result).toEqual({ changed: ["src/deep/new.ts", "src/same.ts"], conflicts: [] });
+  });
+
+  it("keeps what the project changed by hand, with what the generation changed", () => {
+    project({ "src/w.ts": lines("a", "b", "mine", "c", "d", "e") });
+
+    const result = mergeGeneration(
+      directory,
+      generated({ "src/w.ts": lines("a", "b", "c", "d", "e", "generated") }),
+      { "src/w.ts": BASE },
+    );
+
+    expect(contentOfFile("src/w.ts")).toBe(lines("a", "b", "mine", "c", "d", "e", "generated"));
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it("leaves conflict markers where both changed the same lines, and says so", () => {
+    project({ "src/w.ts": lines("a", "b", "mine", "d", "e") });
+
+    const result = mergeGeneration(
+      directory,
+      generated({ "src/w.ts": lines("a", "b", "generated", "d", "e") }),
+      { "src/w.ts": BASE },
+    );
+
+    const merged = contentOfFile("src/w.ts") ?? "";
+    expect(merged).toContain("<<<<<<< project\nmine\n");
+    expect(merged).toContain("=======\ngenerated\n>>>>>>> generation");
+    expect(result).toEqual({ changed: ["src/w.ts"], conflicts: ["src/w.ts"] });
+  });
+
+  it("leaves a file changed by hand alone when the generation has nothing new for it", () => {
+    project({ "src/w.ts": "mine\n" });
+
+    const result = mergeGeneration(directory, generated({ "src/w.ts": BASE }), {
+      "src/w.ts": BASE,
+    });
+
+    expect(contentOfFile("src/w.ts")).toBe("mine\n");
+    expect(result).toEqual({ changed: [], conflicts: [] });
+  });
+
+  it("removes what is no longer generated, unless the project changed it", () => {
+    project({ "src/gone.ts": BASE, "src/changed.ts": "mine\n", "src/mine.ts": "by hand\n" });
+
+    const result = mergeGeneration(directory, [], {
+      "src/gone.ts": BASE,
+      "src/changed.ts": BASE,
+    });
+
+    expect(contentOfFile("src/gone.ts")).toBeUndefined();
+    expect(contentOfFile("src/changed.ts")).toBe("mine\n");
+    // Never generated: not the generation's to touch.
+    expect(contentOfFile("src/mine.ts")).toBe("by hand\n");
+    expect(result).toEqual({
+      changed: ["src/gone.ts"],
+      conflicts: ["src/changed.ts (changed here, no longer generated)"],
+    });
+  });
+
+  it("leaves removed what the project removed, and says so if the generation changed it", () => {
+    project({});
+
+    const result = mergeGeneration(
+      directory,
+      generated({ "src/unchanged.ts": BASE, "src/changed.ts": lines("a", "b", "c", "d", "E") }),
+      { "src/unchanged.ts": BASE, "src/changed.ts": BASE },
+    );
+
+    expect(contentOfFile("src/unchanged.ts")).toBeUndefined();
+    expect(contentOfFile("src/changed.ts")).toBeUndefined();
+    expect(result.conflicts).toEqual(["src/changed.ts (removed here, changed by the generation)"]);
+  });
+
+  it("merges a file written by hand where the generation now writes one", () => {
+    project({ "src/notify.ts": "by hand\n" });
+
+    const result = mergeGeneration(directory, generated({ "src/notify.ts": "generated\n" }));
+
+    expect(contentOfFile("src/notify.ts")).toContain("<<<<<<< project\nby hand\n");
+    expect(result.conflicts).toEqual(["src/notify.ts"]);
+  });
+
+  it("does nothing where the project already has what the generation gives", () => {
+    project({ "src/w.ts": "generated\n" });
+
+    expect(mergeGeneration(directory, generated({ "src/w.ts": "generated\n" }))).toEqual({
+      changed: [],
+      conflicts: [],
+    });
+  });
+
+  it("puts a new file where an old one is no longer generated", () => {
+    project({ "src/orders": BASE });
+
+    const result = mergeGeneration(directory, generated({ "src/orders/orders.ts": "new\n" }), {
+      "src/orders": BASE,
+    });
+
+    expect(contentOfFile("src/orders/orders.ts")).toBe("new\n");
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it("regenerates a whole project: an edit by hand stays, and the same definition writes nothing", async () => {
+    project({});
+    const first = await generateInto(directory, boutique());
+    const path = "apps/api/src/orders/workflows/fulfill-order.ts";
+    const edited = `// Written by hand.\n${contentOfFile(path)}`;
+    writeFileSync(join(directory, path), edited);
+
+    const same = await generateInto(directory, boutique(), first.state);
+    const documents = boutique();
+    documents.workflows
+      .find((workflow: Json) => workflow.id === "fulfill-order")
+      .steps.push({ id: "extra", op: "sleep", duration: "1s" });
+    const changed = await generateInto(directory, documents, same.state);
+
+    // The base is what was generated, formatted: not what the project made of it.
+    expect(same.changed).toEqual([]);
+    expect(same.state.files[path]).toBe(first.state.files[path]);
+    expect(changed.conflicts).toEqual([]);
+    expect(contentOfFile(path)).toContain("// Written by hand.\n");
+    expect(contentOfFile(path)).toContain(`ctx.sleep("extra", "1s")`);
+  });
+
+  it("does not write over a folder or into a file of the project", () => {
+    project({ "src/a/inside.ts": "x\n", "src/b": "a file\n" });
+
+    const result = mergeGeneration(
+      directory,
+      generated({ "src/a": "generated\n", "src/b/c.ts": "generated\n" }),
+    );
+
+    expect(result.conflicts).toEqual([
+      "src/a (a folder here where the generation has a file)",
+      "src/b/c.ts (a file here where the generation has a folder)",
+    ]);
+    expect(contentOfFile("src/b")).toBe("a file\n");
   });
 });
 

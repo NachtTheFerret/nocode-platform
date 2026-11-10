@@ -32,9 +32,20 @@ async function runGenerate(definition: string, project: string) {
     ? (JSON.parse(readFileSync(statePath, "utf8")) as GenerationState)
     : undefined;
   try {
-    const state = await generateInto(project, documents, previous);
+    const { state, changed, conflicts } = await generateInto(project, documents, previous);
+    // The project has the result, conflicts included: the next generation starts from this one.
     writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
-    console.log(`${state.files.length} files written. Next: pnpm --filter @repo/db db:generate`);
+    console.log(`${changed.length} files written, merged or removed.`);
+    if (conflicts.length > 0) {
+      console.error(
+        `To look at, where the project and the generation changed the same thing:\n${conflicts
+          .map((path) => `  ${path}`)
+          .join("\n")}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    console.log("Next: pnpm --filter @repo/db db:generate");
   } catch (error) {
     if (error instanceof DefinitionError) {
       printIssues(error.issues);

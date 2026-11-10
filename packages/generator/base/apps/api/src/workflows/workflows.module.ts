@@ -2,22 +2,85 @@ import {
   type ArgumentsHost,
   type BeforeApplicationShutdown,
   Catch,
+  type DynamicModule,
   Global,
   HttpException,
   Inject,
+  Injectable,
   Logger,
   Module,
+  type Type,
 } from "@nestjs/common";
-import { APP_FILTER, BaseExceptionFilter } from "@nestjs/core";
+import { APP_FILTER, BaseExceptionFilter, DiscoveryModule, DiscoveryService } from "@nestjs/core";
 import type { Db } from "@repo/db";
-import { createEngine, type Engine, WorkflowError } from "@repo/workflow";
+import {
+  createEngine,
+  defineWorkflow,
+  type Engine,
+  type EventDefinition,
+  WorkflowError,
+  type WorkflowDefinition,
+} from "@repo/workflow";
 import type { Redis } from "ioredis";
 
 import { DB } from "#src/database";
 import { VALKEY } from "#src/valkey";
-import { events, workflows } from "#src/workflows/definitions";
+import {
+  EventsMetadata,
+  WorkflowMetadata,
+  type WorkflowRun,
+} from "#src/workflows/workflow.decorator";
 
 export const ENGINE = Symbol("ENGINE");
+export const WORKFLOW_CATALOG = Symbol("WORKFLOW_CATALOG");
+
+/** The workflows and the events of the modules the app imports. */
+export interface WorkflowCatalog {
+  /** By class: what `Workflows.run` looks up. */
+  definitions: Map<Function, WorkflowDefinition>;
+  events: EventDefinition[];
+}
+
+function catalogOf(discovery: DiscoveryService): WorkflowCatalog {
+  const definitions = new Map<Function, WorkflowDefinition>();
+  for (const wrapper of discovery.getProviders({ metadataKey: WorkflowMetadata.KEY })) {
+    const options = discovery.getMetadataByDecorator(WorkflowMetadata, wrapper);
+    if (options && wrapper.metatype) {
+      definitions.set(
+        wrapper.metatype,
+        defineWorkflow({
+          ...options,
+          // The instance Nest made, with what it injected: there when a run starts.
+          run: (ctx, input) => (wrapper.instance as WorkflowRun).run(ctx, input),
+        }),
+      );
+    }
+  }
+  const events = new Map<string, EventDefinition>();
+  for (const wrapper of discovery.getProviders({ metadataKey: EventsMetadata.KEY })) {
+    for (const event of discovery.getMetadataByDecorator(EventsMetadata, wrapper) ?? []) {
+      events.set(event.name, event);
+    }
+  }
+  return { definitions, events: [...events.values()] };
+}
+
+/** Runs a workflow of the app in the request: what it returns, or the refusal it throws. */
+@Injectable()
+export class Workflows {
+  constructor(
+    @Inject(ENGINE) private readonly engine: Engine,
+    @Inject(WORKFLOW_CATALOG) private readonly catalog: WorkflowCatalog,
+  ) {}
+
+  async run<Output>(workflow: Type<WorkflowRun<never, Output>>, input: unknown): Promise<Output> {
+    const definition = this.catalog.definitions.get(workflow);
+    if (!definition) {
+      throw new Error(`${workflow.name} is not a provider of a module of this app`);
+    }
+    return this.engine.runSync(definition as WorkflowDefinition<Output>, input);
+  }
+}
 
 /** A workflow that refuses answers with its status, like an HttpException. */
 @Catch(WorkflowError)
@@ -27,22 +90,45 @@ class WorkflowErrorFilter extends BaseExceptionFilter {
   }
 }
 
+/** Holds the events a module declares: the engine finds them by their metadata. */
+@Module({})
+class WorkflowEventsModule {}
+
 /** The roles of the engine are started by main.ts, once the migrations have run. */
 @Global()
 @Module({
+  imports: [DiscoveryModule],
   providers: [
+    { provide: WORKFLOW_CATALOG, inject: [DiscoveryService], useFactory: catalogOf },
     {
       provide: ENGINE,
-      inject: [DB, VALKEY],
-      useFactory: (db: Db, connection: Redis) =>
-        createEngine({ db, connection, workflows, events, logger: new Logger("Workflows") }),
+      inject: [DB, VALKEY, WORKFLOW_CATALOG],
+      useFactory: (db: Db, connection: Redis, catalog: WorkflowCatalog) =>
+        createEngine({
+          db,
+          connection,
+          // A workflow run in a request is not the engine's: it only runs the durable ones.
+          workflows: [...catalog.definitions.values()].filter(
+            (workflow) => workflow.trigger.type !== "http",
+          ),
+          events: catalog.events,
+          logger: new Logger("Workflows"),
+        }),
     },
+    Workflows,
     { provide: APP_FILTER, useClass: WorkflowErrorFilter },
   ],
-  exports: [ENGINE],
+  exports: [ENGINE, WORKFLOW_CATALOG, Workflows],
 })
 export class WorkflowsModule implements BeforeApplicationShutdown {
   constructor(@Inject(ENGINE) private readonly engine: Engine) {}
+
+  /** The events a module emits or waits for: `imports: [WorkflowsModule.forFeature({ events })]`. */
+  static forFeature({ events }: { events: readonly EventDefinition[] }): DynamicModule {
+    @EventsMetadata(events)
+    class ModuleEvents {}
+    return { module: WorkflowEventsModule, providers: [ModuleEvents] };
+  }
 
   /** Before the connections close, in onApplicationShutdown: the runs under way end first. */
   async beforeApplicationShutdown() {

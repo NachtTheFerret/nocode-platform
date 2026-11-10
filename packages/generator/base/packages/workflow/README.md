@@ -60,8 +60,25 @@ depuis l'application : `engine.emit("order.paid", { orderId: 1 })`.
 ## Dans l'API Nest
 
 Le moteur est branché dans `apps/api/src/workflows` : l'API le démarre après ses
-migrations et l'arrête proprement. Déclarez vos workflows et vos événements dans `definitions.ts`,
-et injectez `ENGINE` là où vous en avez besoin.
+migrations et l'arrête proprement. Un workflow y est une classe décorée `@Workflow`, que son module
+déclare dans ses `providers`, et un module déclare ses événements avec
+`WorkflowsModule.forFeature({ events })`. Le moteur les découvre au démarrage. Un contrôleur lance
+un workflow dans la requête avec le service `Workflows` : `this.workflows.run(MyWorkflow, input)`.
+
+```ts
+@Workflow({
+  slug: "ship-order",
+  trigger: { type: "event", event: orderPaid.name },
+  input: orderPaid.schema,
+})
+export class ShipOrderWorkflow implements WorkflowRun<z.output<typeof orderPaid.schema>> {
+  constructor(@Inject(Carrier) private readonly carrier: Carrier) {}
+
+  async run(ctx: WorkflowContext, input: z.output<typeof orderPaid.schema>) {
+    await ctx.step("label", () => this.carrier.label(input.orderId));
+  }
+}
+```
 
 Un même workflow s'exécute de deux façons :
 

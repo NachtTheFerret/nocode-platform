@@ -11,15 +11,10 @@ import type { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DB } from "#src/database";
-import { createOrderWorkflow } from "#src/orders/workflows/create-order";
-import { fulfillOrderWorkflow } from "#src/orders/workflows/fulfill-order";
+import { CreateOrderWorkflow } from "#src/orders/workflows/create-order";
 import { apiClient, startApp } from "#src/testing";
 import { VALKEY } from "#src/valkey";
-import {
-  events as generatedEvents,
-  workflows as generatedWorkflows,
-} from "#src/workflows/definitions";
-import { ENGINE } from "#src/workflows/workflows.module";
+import { ENGINE, WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";
 
 // Copied into the project that `pnpm --filter @repo/generator check-project` creates from the
 // template: the generated code, run against the Postgres and the engine of that project, as a
@@ -29,6 +24,9 @@ import { ENGINE } from "#src/workflows/workflows.module";
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 30_000 });
 
 const quiet = { warn() {} };
+
+/** What the app found: the workflows of its modules, by class, and their events. */
+const catalogOf = (app: INestApplication) => app.get<WorkflowCatalog>(WORKFLOW_CATALOG);
 
 async function createProduct(db: Db, stock: number) {
   const [row] = await db.insert(productsTable).values({ name: "A book", stock }).returning();
@@ -224,7 +222,10 @@ describe("the project generated from the definition", () => {
       });
 
       await expect(
-        knowsNothing.runSync(createOrderWorkflow, { product_id: book.id, quantity: 1 }),
+        knowsNothing.runSync(catalogOf(app).definitions.get(CreateOrderWorkflow)!, {
+          product_id: book.id,
+          quantity: 1,
+        }),
       ).rejects.toThrow("Unknown event");
 
       expect(await ordersOf(db, book.id)).toEqual([]);
@@ -570,7 +571,7 @@ describe("the project generated from the definition", () => {
     });
 
     it("keeps a version that breaks for the runs under way, and starts new runs on the last", async () => {
-      const versions = generatedWorkflows
+      const versions = [...catalogOf(app).definitions.values()]
         .filter((workflow) => workflow.slug === "job-versioned")
         .map((workflow) => workflow.version)
         .toSorted((a, b) => a - b);
@@ -611,8 +612,8 @@ describe("the generated workflow that fulfils an order", () => {
     const engine = createEngine({
       db,
       connection: app.get<Redis>(VALKEY),
-      workflows: generatedWorkflows,
-      events: generatedEvents,
+      workflows: [...catalogOf(app).definitions.values()],
+      events: catalogOf(app).events,
       leaseMs: 300,
       logger: quiet,
       faults: {
@@ -625,7 +626,7 @@ describe("the generated workflow that fulfils an order", () => {
       },
     });
     await engine.sync();
-    const runId = await engine.trigger(fulfillOrderWorkflow.slug, {
+    const runId = await engine.trigger("fulfill-order", {
       order_id: order?.id,
       product_id: book.id,
       quantity: 2,

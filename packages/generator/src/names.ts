@@ -18,10 +18,13 @@ export const blockVariable = (id: string) => `${camelCase(id)}Block`;
 /** What holds a step's own value before it is returned, and its context in a block. */
 export const local = (stepId: string, suffix: string) => `${camelCase(stepId)}${suffix}`;
 
-/** Only the versions kept for the runs under way have a suffix. */
-export function workflowVariable(id: string, keptVersion?: number) {
-  return `${camelCase(id)}${keptVersion === undefined ? "" : `V${keptVersion}`}Workflow`;
+/** The class of a workflow. Only the versions kept for the runs under way have a suffix. */
+export function workflowClass(id: string, keptVersion?: number) {
+  return `${pascalCase(id)}${keptVersion === undefined ? "" : `V${keptVersion}`}Workflow`;
 }
+
+/** `order.created` → `order-created`: event ids have no dash, so two never share a file. */
+export const eventFile = (id: string) => id.replaceAll(".", "-");
 
 /** The file of a workflow, without its extension. */
 export function workflowFile(id: string, keptVersion?: number) {

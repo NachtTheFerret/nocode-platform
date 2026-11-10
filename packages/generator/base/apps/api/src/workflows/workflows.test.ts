@@ -1,12 +1,101 @@
-import { Controller, Get, Inject, type INestApplication } from "@nestjs/common";
+import { Controller, Get, Inject, Injectable, type INestApplication, Module } from "@nestjs/common";
 import { createConnection } from "@repo/queue";
-import { defineWorkflow, type Engine, WorkflowError } from "@repo/workflow";
+import {
+  defineEvent,
+  defineWorkflow,
+  type Engine,
+  type WorkflowContext,
+  WorkflowError,
+} from "@repo/workflow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { apiClient, nowhere, startApp } from "#src/testing";
 import { VALKEY } from "#src/valkey";
-import { ENGINE } from "#src/workflows/workflows.module";
+import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
+import {
+  ENGINE,
+  WORKFLOW_CATALOG,
+  type WorkflowCatalog,
+  Workflows,
+  WorkflowsModule,
+} from "#src/workflows/workflows.module";
+
+@Injectable()
+class Greeter {
+  greet(name: string) {
+    return `hello ${name}`;
+  }
+}
+
+const pinged = defineEvent("probe.pinged", z.object({ word: z.string() }));
+
+@Workflow({ slug: "probe-greet", trigger: { type: "http" }, input: z.object({ name: z.string() }) })
+class GreetWorkflow implements WorkflowRun<{ name: string }, string> {
+  constructor(@Inject(Greeter) private readonly greeter: Greeter) {}
+
+  run(ctx: WorkflowContext, input: { name: string }) {
+    return ctx.step("greet", async () => this.greeter.greet(input.name));
+  }
+}
+
+@Workflow({
+  slug: "probe-on-ping",
+  trigger: { type: "event", event: pinged.name },
+  input: pinged.schema,
+})
+class OnPingWorkflow implements WorkflowRun {
+  async run() {}
+}
+
+@Module({
+  imports: [WorkflowsModule.forFeature({ events: [pinged] })],
+  providers: [Greeter, GreetWorkflow, OnPingWorkflow],
+})
+class ProbeModule {}
+
+describe("the workflows of the modules of the app", () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    app = await startApp({ imports: [ProbeModule] });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("runs a workflow a module provides, with what it injects", async () => {
+    await expect(app.get(Workflows).run(GreetWorkflow, { name: "Ada" })).resolves.toBe("hello Ada");
+  });
+
+  it("finds the workflows and the events of the modules", () => {
+    const catalog = app.get<WorkflowCatalog>(WORKFLOW_CATALOG);
+
+    expect([...catalog.definitions.keys()]).toEqual(
+      expect.arrayContaining([GreetWorkflow, OnPingWorkflow]),
+    );
+    expect(catalog.events.map((event) => event.name)).toContain("probe.pinged");
+  });
+
+  it("gives the engine the durable workflows and the events, not those run in a request", async () => {
+    const engine = app.get<Engine>(ENGINE);
+    await engine.sync();
+
+    await expect(engine.trigger("probe-greet", { name: "Ada" })).rejects.toThrow(
+      "Unknown workflow",
+    );
+    await expect(engine.emit("probe.pinged", { word: "hi" })).resolves.toBeTypeOf("string");
+  });
+
+  it("refuses a class no module of the app provides", async () => {
+    class Stranger implements WorkflowRun {
+      async run() {}
+    }
+
+    await expect(app.get(Workflows).run(Stranger, {})).rejects.toThrow("not a provider");
+  });
+});
 
 const echo = defineWorkflow({
   slug: "echo",

@@ -89,14 +89,15 @@ describe("generate", () => {
         "packages/db/src/tables/orders.ts",
         "packages/db/src/tables/products.ts",
         `${SRC}/app.module.ts`,
-        `${SRC}/workflows/definitions.ts`,
         `${SRC}/workflows/runtime.ts`,
         `${ORDERS}/orders.module.ts`,
         `${ORDERS}/orders.controller.ts`,
-        `${ORDERS}/orders.events.ts`,
+        `${ORDERS}/events/order-created.ts`,
+        `${ORDERS}/events/order-delivered.ts`,
         `${ORDERS}/workflows/create-order.ts`,
         `${ORDERS}/workflows/fulfill-order.ts`,
-        `${ORDERS}/shipping/shipping.events.ts`,
+        `${ORDERS}/shipping/shipping.module.ts`,
+        `${ORDERS}/shipping/events/shipping-failed.ts`,
         `${ORDERS}/shipping/workflows/ship-order.ts`,
       ]),
     );
@@ -108,12 +109,36 @@ describe("generate", () => {
     expect(paths.some((path) => path.includes("generated"))).toBe(false);
   });
 
-  it("gives a module a Nest module only when it has routes, itself or below", () => {
+  it("gives a module a controller only when it has routes", () => {
     const paths = generate(boutique()).files.map((file) => file.path);
 
-    // orders/shipping has a durable workflow and events, and no route.
-    expect(paths).not.toContain(`${ORDERS}/shipping/shipping.module.ts`);
+    // orders/shipping has a durable workflow and an event, and no route.
     expect(paths).not.toContain(`${ORDERS}/shipping/shipping.controller.ts`);
+  });
+
+  it("makes a workflow a class its module provides, and declares the module's events", () => {
+    const { files } = generate(boutique());
+    const orders = contentOf(files, `${ORDERS}/orders.module.ts`);
+
+    expect(orders).toContain("providers: [CreateOrderWorkflow, FulfillOrderWorkflow]");
+    expect(orders).toContain(
+      "WorkflowsModule.forFeature({ events: [orderCreatedEvent, orderDeliveredEvent] })",
+    );
+    expect(orders).toContain("imports: [WorkflowsModule.forFeature");
+    expect(orders).toContain("OrdersShippingModule");
+    const fulfil = contentOf(files, `${ORDERS}/workflows/fulfill-order.ts`);
+    expect(fulfil).toContain("@Workflow({");
+    expect(fulfil).toContain("export class FulfillOrderWorkflow implements WorkflowRun<");
+    expect(fulfil).toContain('trigger: { type: "event", event: orderCreatedEvent.name }');
+  });
+
+  it("gives a module with no route, no workflow and no event no Nest module", () => {
+    const documents = boutique();
+    documents.tables.push({ id: "notes", version: 1, module: "archive", columns: {} });
+
+    const paths = generate(documents).files.map((file) => file.path);
+
+    expect(paths.some((path) => path.includes("/archive/"))).toBe(false);
   });
 
   it("nests a module in its parent, which the app imports", () => {
@@ -146,26 +171,20 @@ describe("generate", () => {
     expect(files.map((file) => file.path)).toContain(`${SRC}/workflows/ping.ts`);
   });
 
-  it("gives the engine its durable workflows and every event", () => {
-    const { files } = generate(boutique());
-    const definitions = contentOf(files, `${SRC}/workflows/definitions.ts`);
+  it("runs the workflows of a request through the workflows of the app", () => {
+    const controller = contentOf(generate(boutique()).files, `${ORDERS}/orders.controller.ts`);
 
-    expect(definitions).toContain("fulfillOrderWorkflow");
-    expect(definitions).toContain("shipOrderWorkflow");
-    expect(definitions).not.toContain("createOrderWorkflow");
-    expect(definitions).toContain("shippingFailedEvent");
-    // One line per file, as one would write it.
-    expect(definitions).toContain(
-      `import { orderCreatedEvent, orderDeliveredEvent } from "#src/orders/orders.events";`,
+    expect(controller).toContain(
+      "constructor(@Inject(Workflows) private readonly workflows: Workflows)",
     );
-    expect(contentOf(files, `${ORDERS}/orders.controller.ts`)).toContain("createOrder(");
+    expect(controller).toContain("this.workflows.run(CreateOrderWorkflow, body)");
   });
 
   it("imports the events and the blocks of other modules", () => {
     const { files } = generate(boutique());
     const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.ts`);
 
-    expect(ship).toContain(`from "#src/orders/orders.events"`);
+    expect(ship).toContain(`from "#src/orders/events/order-created"`);
     expect(ship).toContain(`import sendInvoiceBlock from "#src/billing/blocks/send-invoice"`);
     expect(ship).toContain(`from "#src/workflows/runtime"`);
   });
@@ -209,10 +228,30 @@ describe("generate", () => {
     expect(contentOf(files, "packages/db/src/schema.ts")).toContain(
       `export * from "@repo/workflow/tables";`,
     );
-    expect(contentOf(files, `${SRC}/workflows/definitions.ts`)).toContain(
-      "WorkflowDefinition[] = [];",
-    );
-    expect(contentOf(files, `${SRC}/app.module.ts`)).not.toContain("controllers");
+    const app = contentOf(files, `${SRC}/app.module.ts`);
+    expect(app).not.toContain("controllers");
+    expect(app).not.toContain("forFeature");
+  });
+
+  it("imports nothing a workflow does not use", () => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("ping"));
+
+    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+
+    expect(ping).toContain("async run() {");
+    expect(ping).not.toContain("WorkflowContext");
+  });
+
+  it("puts the workflows and the events of the root in the module of the app", () => {
+    const documents = boutique();
+    documents.workflows.push(httpWorkflow("ping"));
+    documents.events.push({ id: "pinged", version: 1, payload: {} });
+
+    const app = contentOf(generate(documents).files, `${SRC}/app.module.ts`);
+
+    expect(app).toContain("WorkflowsModule.forFeature({ events: [pingedEvent] })");
+    expect(app).toContain("PingWorkflow,");
   });
 
   it("refuses a definition that is not valid, with its issues", () => {
@@ -251,6 +290,7 @@ describe("generate", () => {
     ["app", "the module of the app"],
     ["shop/workflows", "the folder of the workflows of a module"],
     ["shop/blocks", "the folder of the blocks of a module"],
+    ["shop/events", "the folder of the events of a module"],
   ])("refuses the module %s: it is %s", (module) => {
     const documents = boutique();
     documents.workflows.push(httpWorkflow("x", module));
@@ -258,7 +298,7 @@ describe("generate", () => {
     expect(issuesOf(documents)[0]).toMatchObject({ code: "reserved_module", path: "module" });
   });
 
-  it.each(["definitions", "runtime"])(
+  it.each(["runtime"])(
     "refuses a workflow named %s at the root, where the engine has that file",
     (id) => {
       const documents = boutique();
@@ -466,9 +506,9 @@ describe("the versions of a workflow", () => {
     expect(contentOf(next.files, `${ORDERS}/workflows/fulfill-order.ts`)).toContain("version: 2");
     const kept = contentOf(next.files, `${ORDERS}/workflows/fulfill-order.v1.ts`);
     expect(kept).toContain("version: 1");
-    expect(kept).toContain("fulfillOrderV1Workflow");
-    expect(contentOf(next.files, `${SRC}/workflows/definitions.ts`)).toContain(
-      "fulfillOrderV1Workflow",
+    expect(kept).toContain("export class FulfillOrderV1Workflow");
+    expect(contentOf(next.files, `${ORDERS}/orders.module.ts`)).toContain(
+      "providers: [CreateOrderWorkflow, FulfillOrderWorkflow, FulfillOrderV1Workflow]",
     );
   });
 

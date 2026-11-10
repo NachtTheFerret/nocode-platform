@@ -1,13 +1,16 @@
+import { defineJob } from "@repo/queue";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
-import { FaultPlan } from "../faults";
-import { testWorkflow } from "../testing/fixtures";
-import { useHarness } from "../testing/harness";
+import { FaultPlan, SimulatedCrash } from "../faults";
+import { testEvent, testWorkflow } from "../testing/fixtures";
+import { type TestEngineOptions, useHarness, waitUntil } from "../testing/harness";
 
-const t = useHarness();
+const t = useHarness({ clockGoesBack: true });
 
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 
 /** Only `Date` is wrong: the timers go on, as on a machine whose clock is off. */
 function setWorkerClock(offsetMs: number) {
@@ -94,5 +97,211 @@ describe("a worker whose clock is wrong", () => {
     expect(await t.holds(runId, sql`lease_until < clock_timestamp() + interval '30 seconds'`)).toBe(
       true,
     );
+  });
+});
+
+/** A worker alone: no catch-up would wake again a run whose wake-up was refused. */
+const WORKER_ONLY = { worker: true, dispatcher: false, catchUp: false } as const;
+
+const paid = testEvent("order.paid");
+const quick = testWorkflow("quick", (ctx) => ctx.step("only", async () => "done"));
+
+/** A connection to Valkey that is up: an engine that sends a wake-up before would lose it. */
+async function connected() {
+  const connection = t.redis.duplicate();
+  await waitUntil("Valkey", async () => connection.status === "ready");
+  return connection;
+}
+
+/** The wake-ups that no worker has taken yet, or that one is still working on. */
+async function wakeUpsLeft() {
+  const { queue } = defineJob("wf-wake", z.unknown()).createQueue(t.redis);
+  try {
+    const counts = await queue.getJobCounts("wait", "active", "delayed");
+    return (counts.wait ?? 0) + (counts.active ?? 0) + (counts.delayed ?? 0);
+  } finally {
+    await queue.close();
+  }
+}
+
+/**
+ * Each wake-up was sent when its run was due; then the clock of Postgres goes back before a worker
+ * takes it, and the run looks due later than the clock. A worker alone starts after: the claim is
+ * all that can wake the run.
+ */
+async function turnBackThenStartAWorker(
+  runId: string,
+  options: Pick<TestEngineOptions, "workflows" | "events">,
+) {
+  await t.turnClockBack(MINUTE);
+  expect(await t.holds(runId, sql`wake_at > clock_timestamp()`)).toBe(true);
+  await t.engine({ ...options, roles: WORKER_ONLY });
+}
+
+describe("the clock of Postgres, when it goes back", () => {
+  it("wakes at once a run triggered just before", async () => {
+    const producer = await t.engine({
+      connection: await connected(),
+      workflows: [quick],
+      roles: false,
+    });
+    const runId = await producer.trigger(quick.slug, {});
+    expect(await wakeUpsLeft()).toBe(1);
+
+    await turnBackThenStartAWorker(runId, { workflows: [quick] });
+
+    expect((await t.waitForRun(runId, "completed")).output).toBe("done");
+  });
+
+  it("wakes at once a run that an emission started just before", async () => {
+    const invoice = testWorkflow("invoice", (ctx) => ctx.step("write", async () => "written"), {
+      type: "event",
+      event: "order.paid",
+    });
+    const producer = await t.engine({
+      connection: await connected(),
+      workflows: [invoice],
+      events: [paid],
+      roles: false,
+    });
+    await producer.emit("order.paid", { orderId: 1 });
+    expect(await producer.dispatchOnce()).toBe(1);
+    const [run] = await t.allRuns();
+    expect(await wakeUpsLeft()).toBe(1);
+
+    await turnBackThenStartAWorker(run?.id ?? "", { workflows: [invoice], events: [paid] });
+
+    expect((await t.waitForRun(run?.id ?? "", "completed")).output).toBe("written");
+  });
+
+  it("wakes at once a wait that an emission released just before", async () => {
+    const awaitPayment = testWorkflow("await-payment", (ctx) =>
+      ctx.waitFor("paid", "order.paid", { timeout: "1h" }),
+    );
+    const producer = await t.engine({
+      connection: await connected(),
+      workflows: [awaitPayment],
+      events: [paid],
+      roles: false,
+    });
+    const runId = await producer.trigger(awaitPayment.slug, {});
+    expect(await producer.execute(runId)).toBe("suspended");
+    await producer.emit("order.paid", { orderId: 2 });
+    expect(await producer.dispatchOnce()).toBe(1);
+    // That of the trigger, older than the wait, and that of the release.
+    expect(await wakeUpsLeft()).toBe(2);
+
+    await turnBackThenStartAWorker(runId, { workflows: [awaitPayment], events: [paid] });
+
+    expect((await t.waitForRun(runId, "completed")).output).toEqual({ orderId: 2 });
+  });
+
+  it("wakes at once a run that the catch-up found due just before", async () => {
+    const producer = await t.engine({
+      connection: await connected(),
+      workflows: [quick],
+      roles: false,
+      faults: new FaultPlan({ point: "before-enqueue" }),
+    });
+    await expect(producer.trigger(quick.slug, {})).rejects.toThrow(SimulatedCrash);
+    const [run] = await t.allRuns();
+    expect(await producer.catchUpOnce()).toBe(1);
+    expect(await wakeUpsLeft()).toBe(1);
+
+    await turnBackThenStartAWorker(run?.id ?? "", { workflows: [quick] });
+
+    expect((await t.waitForRun(run?.id ?? "", "completed")).output).toBe("done");
+  });
+
+  it("does not wake a sleep before its time for a wake-up sent before the run fell asleep", async () => {
+    const sleeper = testWorkflow("sleeper", async (ctx) => {
+      await ctx.sleep("nap", "1h");
+      return "rested";
+    });
+    const producer = await t.engine({
+      connection: await connected(),
+      workflows: [sleeper],
+      roles: false,
+    });
+    const runId = await producer.trigger(sleeper.slug, {});
+    // By hand: the wake-up of the trigger stays in the queue, from when the run was due.
+    expect(await producer.execute(runId)).toBe("suspended");
+    expect(await wakeUpsLeft()).toBe(1);
+
+    await turnBackThenStartAWorker(runId, { workflows: [sleeper] });
+    await waitUntil("the worker to take the wake-up", async () => (await wakeUpsLeft()) === 0);
+
+    expect((await t.runOf(runId)).status).toBe("sleeping");
+  });
+
+  // An emission made just after the clock went back is stamped before a run created just before.
+  // What came since the start of a run is decided by the order of the emissions, not by the clock.
+
+  it("gives a wait an emission made just after, though it looks older than the run", async () => {
+    const awaitPayment = testWorkflow("await-payment", (ctx) =>
+      ctx.waitFor("paid", "order.paid", { timeout: "1h" }),
+    );
+    const engine = await t.engine({ workflows: [awaitPayment], events: [paid], roles: false });
+    const runId = await engine.trigger(awaitPayment.slug, {});
+    expect(await engine.execute(runId)).toBe("suspended");
+
+    await t.turnClockBack(MINUTE);
+    const occurrence = await engine.emit("order.paid", { orderId: 3 });
+    expect(
+      await t.holds(
+        runId,
+        sql`created_at > (select created_at from wf.event_occurrences where id = ${occurrence})`,
+      ),
+    ).toBe(true);
+    expect(await engine.dispatchOnce()).toBe(1);
+
+    expect(await engine.execute(runId)).toBe("completed");
+    expect((await t.runOf(runId)).output).toEqual({ orderId: 3 });
+  });
+
+  // As `06-early-event` › "is consumed even if the dispatcher has not seen it yet", which failed
+  // so in check-project.
+  it("gives a wait an emission made just after, before the run reaches it", async () => {
+    const gate = t.gate();
+    const heldThenWait = testWorkflow("held-then-wait", async (ctx) => {
+      await ctx.step("gate", async () => {
+        await gate.hold();
+        return 1;
+      });
+      return ctx.waitFor("paid", "order.paid", { match: { orderId: 4 }, timeout: "1h" });
+    });
+    const engine = await t.engine({
+      workflows: [heldThenWait],
+      events: [paid],
+      roles: { worker: true, catchUp: true, dispatcher: false },
+    });
+    const runId = await engine.trigger(heldThenWait.slug, {});
+    await gate.reached;
+
+    await t.turnClockBack(MINUTE);
+    await engine.emit("order.paid", { orderId: 4 });
+    gate.release();
+
+    expect((await t.waitForRun(runId, "completed")).output).toEqual({ orderId: 4 });
+  });
+
+  it("keeps the rule of created_at for a run created before the order of the emissions", async () => {
+    const awaitPayment = testWorkflow("await-payment", (ctx) =>
+      ctx.waitFor("paid", "order.paid", { timeout: "1h" }),
+    );
+    const engine = await t.engine({ workflows: [awaitPayment], events: [paid], roles: false });
+    await engine.emit("order.paid", { orderId: 5 });
+    expect(await engine.dispatchOnce()).toBe(1);
+    const runId = await engine.trigger(awaitPayment.slug, {});
+    // As a migration leaves the runs that were there: without their place in the order.
+    await t.db.execute(sql`update wf.runs set emissions_after = null where id = ${runId}`);
+
+    // The emission before the run is not for it; the one after is.
+    expect(await engine.execute(runId)).toBe("suspended");
+    await engine.emit("order.paid", { orderId: 6 });
+    expect(await engine.dispatchOnce()).toBe(1);
+
+    expect(await engine.execute(runId)).toBe("completed");
+    expect((await t.runOf(runId)).output).toEqual({ orderId: 6 });
   });
 });

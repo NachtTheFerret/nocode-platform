@@ -14,6 +14,7 @@ import {
   wfWorkflows,
   wfWorkflowVersions,
 } from "./tables";
+import type { WakeUp } from "./wake";
 
 export type RunRow = typeof wfRuns.$inferSelect;
 export type StepRow = typeof wfSteps.$inferSelect;
@@ -44,14 +45,48 @@ function clockPlus(milliseconds: number): SQL {
 }
 
 /**
+ * A `wake_at` as a wake-up carries it (`WakeUp.dueAt`): in UTC whatever the session, and to the
+ * microsecond, as the claim compares it for equality. A `Date` would lose the microseconds.
+ */
+function dueAtOf(wakeAt: SQLWrapper): SQL {
+  return sql`to_char(${wakeAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
+
+/**
  * The rule of `waitFor`: an emission `o` answers a wait if it came since the start of the run,
  * before the timeout, and contains the match. `settleWait` and `releaseWaits` must agree, or an
  * emission could be seen by neither. Parameters, not a fixed fragment: `settleWait` passes the
  * values of one wait so that the indexes of `o` apply, the dispatcher the columns of all waits.
  */
-function answersWait(runStart: SQL, timeout: SQL, matches: SQL): SQL {
-  return sql`o.created_at >= ${runStart} and o.created_at <= ${timeout} and ${matches}`;
+function answersWait(sinceStart: SQL, timeout: SQL, matches: SQL): SQL {
+  return sql`${sinceStart} and o.created_at <= ${timeout} and ${matches}`;
 }
+
+/**
+ * "Since the start of the run": by the order of the emissions, which the clock of Postgres cannot
+ * upset when it goes back. A run older than that order has no `emissions_after`: `created_at`
+ * judges it. The timeout stays on the clock: going back, it makes an emission look earlier, so it
+ * may take one late by the size of the step, never miss one in time.
+ *
+ * In three forms of the one rule: the place of one run, known (`settleWait`, on the index of
+ * `seq`), unknown, or the columns of each run (`releaseWaits`).
+ */
+function cameSinceStart(run: { emissionsAfter: SQL | number | null; createdAt: SQL }): SQL {
+  if (typeof run.emissionsAfter === "number") {
+    return sql`o.seq > ${run.emissionsAfter}`;
+  }
+  if (run.emissionsAfter === null) {
+    return sql`o.created_at >= ${run.createdAt}`;
+  }
+  return sql`(case when ${run.emissionsAfter} is null then o.created_at >= ${run.createdAt}
+    else o.seq > ${run.emissionsAfter} end)`;
+}
+
+/**
+ * The last `seq` given to an emission, committed or not: an emission recorded after this reading
+ * gets a larger one. A sequence reads in constant time, where `max(seq)` would need an index.
+ */
+const LAST_EMISSION = sql`coalesce(pg_sequence_last_value(pg_get_serial_sequence('wf.event_occurrences', 'seq')::regclass), 0)`;
 
 /** An emission releases one wait per run at most. */
 function notConsumed(runId: SQLWrapper | string, occurrenceId: SQLWrapper | string): SQL {
@@ -203,19 +238,24 @@ export class Store {
 
   // Runs.
 
-  /** A new run is due at once: the catch-up task sees it, should its wake-up never arrive. */
-  async createRun(slug: string, input: Json, idempotencyKey?: string): Promise<string> {
+  /**
+   * A new run is due at once: the catch-up task sees it, should its wake-up never arrive. Its
+   * `emissions_after` marks where its `waitFor` starts looking.
+   */
+  async createRun(slug: string, input: Json, idempotencyKey?: string): Promise<WakeUp> {
     // The column is unique across workflows, and a key belongs to one of them.
     const key = idempotencyKey === undefined ? null : `${slug}:${idempotencyKey}`;
-    const { rows } = await this.db.execute<{ id: string }>(sql`
-      insert into wf.runs (workflow_id, version, status, input, idempotency_key, wake_at)
-      select id, current_version, 'pending', ${JSON.stringify(input)}::jsonb, ${key}, ${CLOCK}
+    const { rows } = await this.db.execute<{ id: string; due_at: string }>(sql`
+      insert into wf.runs
+        (workflow_id, version, status, input, idempotency_key, wake_at, emissions_after)
+      select id, current_version, 'pending', ${JSON.stringify(input)}::jsonb, ${key}, ${CLOCK},
+        ${LAST_EMISSION}
       from wf.workflows where slug = ${slug} and enabled
       on conflict (idempotency_key) do nothing
-      returning id
+      returning id, ${dueAtOf(sql`wake_at`)} as due_at
     `);
     if (rows[0]) {
-      return rows[0].id;
+      return { runId: rows[0].id, dueAt: rows[0].due_at };
     }
     const [existing] = key
       ? await this.db.select({ id: wfRuns.id }).from(wfRuns).where(eq(wfRuns.idempotencyKey, key))
@@ -223,7 +263,8 @@ export class Store {
     if (!existing) {
       throw new Error(`Workflow ${slug} is unknown or disabled`);
     }
-    return existing.id;
+    // Without `dueAt`: it may have gone to sleep since, and only the clock can tell.
+    return { runId: existing.id };
   }
 
   async workflowOf(runId: string) {
@@ -239,8 +280,17 @@ export class Store {
    * Takes a run that is due, or whose lease has expired. Of two workers, one gets it. The lease
    * names this claim and not only the worker: a later execution in this same process must make
    * the writes of the previous one fail.
+   *
+   * With the `dueAt` of a wake-up, a run whose `wake_at` is still that one is due too: the clock
+   * reached it once, and it may since have gone back, as that of a virtual machine set right by
+   * its host. A run that went to sleep or waited since has another `wake_at`, which the clock
+   * judges. An expired lease is never taken on the word of a wake-up: only the clock tells.
    */
-  async claim(runId: string): Promise<ClaimedRun | undefined> {
+  async claim(runId: string, dueAt?: string): Promise<ClaimedRun | undefined> {
+    const stillDue =
+      dueAt === undefined
+        ? undefined
+        : sql`${wfRuns.status} in ('pending', 'sleeping', 'waiting') and ${wfRuns.wakeAt} = ${dueAt}::timestamptz`;
     const [run] = await this.db
       .update(wfRuns)
       .set({
@@ -249,7 +299,7 @@ export class Store {
         leaseUntil: clockPlus(this.leaseMs),
         wakeAt: null,
       })
-      .where(and(eq(wfRuns.id, runId), or(DUE, LEASE_EXPIRED)))
+      .where(and(eq(wfRuns.id, runId), or(DUE, LEASE_EXPIRED, stillDue)))
       .returning();
     return run as ClaimedRun | undefined;
   }
@@ -327,13 +377,15 @@ export class Store {
    * What the catch-up task has to wake: runs that are due, and runs left by a dead worker, of
    * this engine's workflows. A union, not an `or`: each branch reads its own partial index.
    */
-  async dueRuns(limit: number): Promise<string[]> {
-    const { rows } = await this.db.execute<{ id: string }>(sql`
-      (select id from wf.runs where ${DUE} and ${this.own} order by wake_at limit ${limit})
+  async dueRuns(limit: number): Promise<WakeUp[]> {
+    const { rows } = await this.db.execute<{ id: string; due_at: string | null }>(sql`
+      (select id, ${dueAtOf(sql`wake_at`)} as due_at from wf.runs
+       where ${DUE} and ${this.own} order by wake_at limit ${limit})
       union all
-      (select id from wf.runs where ${LEASE_EXPIRED} and ${this.own} order by lease_until limit ${limit})
+      (select id, null from wf.runs
+       where ${LEASE_EXPIRED} and ${this.own} order by lease_until limit ${limit})
     `);
-    return rows.map((row) => row.id);
+    return rows.map((row) => ({ runId: row.id, dueAt: row.due_at ?? undefined }));
   }
 
   // Steps.
@@ -412,19 +464,28 @@ export class Store {
     if (row.status === "completed") {
       return row;
     }
-    // The two timestamps stay sub-selects: read through Date columns, they would lose their
-    // microseconds, and an emission of the same millisecond would fall on the wrong side.
+    // The place of the run in the order is a number, read first, so that the index on
+    // (event_id, seq) applies. The timestamps stay sub-selects: read through Date columns, they
+    // would lose their microseconds, and an emission of the same millisecond would fall on the
+    // wrong side.
+    const [run] = await tx
+      .select({ emissionsAfter: wfRuns.emissionsAfter })
+      .from(wfRuns)
+      .where(eq(wfRuns.id, runId));
     const { rows } = await tx.execute<{ id: string }>(sql`
       select o.id
       from wf.event_occurrences o
       where o.event_id = ${row.eventId}
         and ${answersWait(
-          sql`(select created_at from wf.runs where id = ${runId})`,
+          cameSinceStart({
+            emissionsAfter: run?.emissionsAfter ?? null,
+            createdAt: sql`(select created_at from wf.runs where id = ${runId})`,
+          }),
           sql`(select wake_at from wf.steps where run_id = ${runId} and step_key = ${stepKey})`,
           row.match === null ? sql`true` : sql`o.payload @> ${JSON.stringify(row.match)}::jsonb`,
         )}
         and ${notConsumed(runId, sql`o.id`)}
-      order by o.created_at, o.id
+      order by o.seq
       limit 1
     `);
     if (rows[0]) {
@@ -484,19 +545,20 @@ export class Store {
    * The runs of the workflows subscribed to an emission, once each whatever happens. Gives those
    * of this engine to wake: the others are due, for the catch-up of their app.
    */
-  async createSubscribedRuns(tx: WorkflowDb, occurrenceId: string): Promise<string[]> {
-    const { rows } = await tx.execute<{ id: string; own: boolean }>(sql`
+  async createSubscribedRuns(tx: WorkflowDb, occurrenceId: string): Promise<WakeUp[]> {
+    const { rows } = await tx.execute<{ id: string; own: boolean; due_at: string }>(sql`
       insert into wf.runs
-        (workflow_id, version, status, input, trigger_occurrence_id, idempotency_key, wake_at, created_at)
-      select w.id, w.current_version, 'pending', o.payload, o.id, o.id::text || ':' || w.id::text, ${CLOCK}, ${CLOCK}
+        (workflow_id, version, status, input, trigger_occurrence_id, idempotency_key, wake_at, created_at, emissions_after)
+      select w.id, w.current_version, 'pending', o.payload, o.id, o.id::text || ':' || w.id::text, ${CLOCK}, ${CLOCK},
+        ${LAST_EMISSION}
       from wf.event_occurrences o
       join wf.workflow_versions v on v.trigger_event_id = o.event_id and v.status = 'active'
       join wf.workflows w on w.id = v.workflow_id and w.current_version = v.version and w.enabled
       where o.id = ${occurrenceId}
       on conflict (idempotency_key) do nothing
-      returning id, ${this.own} as own
+      returning id, ${this.own} as own, ${dueAtOf(sql`wake_at`)} as due_at
     `);
-    return rows.filter((row) => row.own).map((row) => row.id);
+    return rows.filter((row) => row.own).map((row) => ({ runId: row.id, dueAt: row.due_at }));
   }
 
   /**
@@ -504,7 +566,7 @@ export class Store {
    * a worker does in its guard, so that the two cannot deadlock. Gives the runs to wake, those of
    * this engine: the others are due, for the catch-up of their app.
    */
-  async releaseWaits(tx: WorkflowDb, occurrenceId: string): Promise<string[]> {
+  async releaseWaits(tx: WorkflowDb, occurrenceId: string): Promise<WakeUp[]> {
     const { rows: waits } = await tx.execute<{ run_id: string; step_key: string }>(sql`
       select distinct on (s.run_id) s.run_id, s.step_key
       from wf.event_occurrences o
@@ -514,7 +576,7 @@ export class Store {
         and s.kind = 'wait' and s.status = 'pending'
         and r.status in ('running', 'waiting')
         and ${answersWait(
-          sql`r.created_at`,
+          cameSinceStart({ emissionsAfter: sql`r.emissions_after`, createdAt: sql`r.created_at` }),
           sql`s.wake_at`,
           sql`(s.match is null or o.payload @> s.match)`,
         )}
@@ -558,8 +620,12 @@ export class Store {
           eq(wfRuns.status, "waiting"),
         ),
       )
-      .returning({ id: wfRuns.id, own: sql<boolean>`${this.own}` });
-    return woken.filter((run) => run.own).map((run) => run.id);
+      .returning({
+        id: wfRuns.id,
+        own: sql<boolean>`${this.own}`,
+        dueAt: sql<string>`${dueAtOf(wfRuns.wakeAt)}`,
+      });
+    return woken.filter((run) => run.own).map((run) => ({ runId: run.id, dueAt: run.dueAt }));
   }
 
   async markDispatched(tx: WorkflowDb, occurrenceId: string) {

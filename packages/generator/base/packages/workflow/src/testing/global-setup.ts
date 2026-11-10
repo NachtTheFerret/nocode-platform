@@ -24,6 +24,17 @@ export default async function setup(project: TestProject) {
       idempotency_key text
     )
   `);
+  // The clock of Postgres, for the tests that turn it back (`useHarness({ clockGoesBack: true })`).
+  // Inside, `pg_catalog.` names the real one: unqualified, the function would call itself.
+  await client.query("create table if not exists wf_robustness.clock (behind interval not null)");
+  await client.query(`
+    create or replace function wf_robustness.clock_timestamp() returns timestamptz
+    language sql volatile
+    as $$
+      select pg_catalog.clock_timestamp()
+        - coalesce((select sum(behind) from wf_robustness.clock), interval '0')
+    $$
+  `);
   return async () => {
     await client.end();
   };

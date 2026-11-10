@@ -357,6 +357,13 @@ faire tourner en même temps.
 - **La tâche de rattrapage** vérifie chaque seconde dans Postgres ce qui doit repartir parmi les
   runs de son application : pauses terminées, délais dépassés, workers morts, réveils perdus.
 
+Les délais et les baux suivent la seule horloge de Postgres, jamais celle du worker. Un réveil porte
+l'heure à laquelle Postgres a rendu le run dû : si cette horloge recule ensuite, comme celle d'une
+machine virtuelle que son hôte remet à l'heure (sous Docker Desktop par exemple), le worker prend
+quand même le run, sans attendre le rattrapage. De même, ce qui est arrivé « depuis le début du
+run » pour `waitFor` se juge par l'ordre dans lequel Postgres a enregistré les événements, pas par
+leur heure.
+
 Voici ce qui se passe quand un worker meurt :
 
 ```mermaid

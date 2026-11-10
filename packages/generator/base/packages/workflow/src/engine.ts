@@ -13,7 +13,7 @@ import { createRegistry, type EventDefinition, type WorkflowDefinition } from ".
 import { executeRun, type RunnerDeps } from "./runner";
 import { Store } from "./store";
 import { runSync } from "./sync-context";
-import { createWakeQueue, wakeJobOf } from "./wake";
+import { createWakeQueue, wakeJobOf, type WakeUp } from "./wake";
 
 /** Nest's Logger and pino have this shape. */
 export interface EngineLogger {
@@ -79,7 +79,10 @@ export interface Engine {
   trigger(slug: string, input: unknown, options?: { idempotencyKey?: string }): Promise<string>;
   /** Records an emission and notifies the dispatcher. Returns the id of the occurrence. */
   emit(event: string, payload: unknown): Promise<string>;
-  /** Claims a run and executes it as far as it can go: what a wake-up does. */
+  /**
+   * Claims a run and executes it as far as it can go: what a wake-up does, the clock of Postgres
+   * alone telling whether the run is due.
+   */
   execute(runId: string): Promise<ExecutionOutcome>;
   /** Runs a workflow in the request: not recorded, and not resumed if the process dies. */
   runSync<Output>(workflow: WorkflowDefinition<Output>, input: unknown): Promise<Output>;
@@ -137,8 +140,8 @@ export function createEngine(options: EngineOptions): Engine {
    * A wake-up that is not sent is not lost: the run is due in Postgres. Sent together, as the
    * timeouts then expire together: a Valkey that stops answering costs one, not one per run.
    */
-  async function wake(runIds: string[]) {
-    const results = await Promise.allSettled(runIds.map((runId) => wakeQueue.wake(runId)));
+  async function wake(wakeUps: WakeUp[]) {
+    const results = await Promise.allSettled(wakeUps.map((wakeUp) => wakeQueue.wake(wakeUp)));
     const failures = results.filter((result) => result.status === "rejected");
     const [firstFailure] = failures;
     if (firstFailure) {
@@ -193,8 +196,8 @@ export function createEngine(options: EngineOptions): Engine {
       if (roles.worker ?? true) {
         worker = wakeJob.createWorker(
           connection,
-          async ({ runId }) => {
-            await executeRun(runnerDeps, runId);
+          async ({ runId, dueAt }) => {
+            await executeRun(runnerDeps, runId, dueAt);
           },
           { concurrency: options.concurrency ?? 5 },
         );
@@ -222,10 +225,10 @@ export function createEngine(options: EngineOptions): Engine {
 
     async trigger(slug, input, triggerOptions = {}) {
       registry.latest(slug).input.parse(input);
-      const runId = await store.createRun(slug, encode(input), triggerOptions.idempotencyKey);
-      await faults?.at({ point: "before-enqueue", runId });
-      await wake([runId]);
-      return runId;
+      const wakeUp = await store.createRun(slug, encode(input), triggerOptions.idempotencyKey);
+      await faults?.at({ point: "before-enqueue", runId: wakeUp.runId });
+      await wake([wakeUp]);
+      return wakeUp.runId;
     },
 
     // Async: a payload the schema refuses must reject, not throw at the call.

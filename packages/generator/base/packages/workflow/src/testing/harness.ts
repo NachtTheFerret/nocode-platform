@@ -134,10 +134,25 @@ export interface TestEngineOptions extends Partial<Omit<EngineOptions, "db">> {
 /** What an engine reports goes unseen, unless WF_TEST_LOGS is set: it is expected, here. */
 const logger = process.env.WF_TEST_LOGS ? undefined : { warn() {} };
 
+export interface HarnessOptions {
+  /**
+   * The clock of Postgres can be turned back, as a virtual machine's is when its host sets it
+   * right: under Docker Desktop on Windows, it was seen going back by most of a second every half
+   * minute. The SQL of the engine calls `clock_timestamp()` unqualified; with `pg_catalog` last in
+   * its `search_path`, Postgres takes the one of `global-setup.ts`, the real clock less what
+   * `turnClockBack` added up.
+   */
+  clockGoesBack?: boolean;
+}
+
 /** Everything a test needs, reset before each test and closed after. Call it once per file. */
-export function useHarness() {
+export function useHarness({ clockGoesBack = false }: HarnessOptions = {}) {
   const { databaseUrl, valkeyUrl } = testUrls();
-  const db = drizzle({ connection: databaseUrl });
+  const db = drizzle({
+    connection: clockGoesBack
+      ? { connectionString: databaseUrl, options: "-c search_path=wf_robustness,pg_catalog,public" }
+      : databaseUrl,
+  });
   const redis = createConnection(valkeyUrl);
 
   let engines: Engine[] = [];
@@ -147,7 +162,7 @@ export function useHarness() {
 
   beforeEach(async () => {
     await db.execute(
-      sql`truncate wf.steps, wf.runs, wf.event_occurrences, wf.workflow_versions, wf.workflows, wf.events, wf_robustness.effects restart identity cascade`,
+      sql`truncate wf.steps, wf.runs, wf.event_occurrences, wf.workflow_versions, wf.workflows, wf.events, wf_robustness.effects, wf_robustness.clock restart identity cascade`,
     );
     await redis.flushdb();
   });
@@ -305,6 +320,17 @@ export function useHarness() {
     async waitUntilLeaseExpires(runId: string) {
       await waitUntil(`the lease of ${runId} to expire`, () =>
         holds(runId, sql`lease_until <= clock_timestamp()`),
+      );
+    },
+
+    /** For every engine of the test, and for `holds`: what Postgres reads, not what it wrote. */
+    async turnClockBack(milliseconds: number) {
+      if (!clockGoesBack) {
+        throw new Error("Only useHarness({ clockGoesBack: true }) can turn the clock back");
+      }
+      await db.execute(
+        sql`insert into wf_robustness.clock (behind)
+            values (${milliseconds}::double precision * interval '1 millisecond')`,
       );
     },
 

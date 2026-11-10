@@ -658,8 +658,15 @@ async function recordEnd(
   }
 }
 
-/** Claims a run and replays it as far as it can go. Never throws for what the workflow does. */
-export async function executeRun(deps: RunnerDeps, runId: string): Promise<ExecutionOutcome> {
+/**
+ * Claims a run and replays it as far as it can go. Never throws for what the workflow does.
+ * `dueAt` comes with a wake-up: see `Store.claim`.
+ */
+export async function executeRun(
+  deps: RunnerDeps,
+  runId: string,
+  dueAt?: string,
+): Promise<ExecutionOutcome> {
   const { store, registry, logger, faults, heartbeatMs } = deps;
 
   // Before the claim: a worker without this version's code must leave the run due for another
@@ -673,7 +680,7 @@ export async function executeRun(deps: RunnerDeps, runId: string): Promise<Execu
     logger.warn({ runId, ...identity }, "No code for this version of the workflow here");
     return "not-claimed";
   }
-  const run = await store.claim(runId);
+  const run = await store.claim(runId, dueAt);
   if (!run) {
     return "not-claimed";
   }

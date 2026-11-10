@@ -440,6 +440,7 @@ Dans l'app générée, cette table est un **miroir du code** : au démarrage, ch
 | `lease_owner`           | text        | nullable                                                                                  |
 | `lease_until`           | timestamptz | nullable                                                                                  |
 | `wake_at`               | timestamptz | prochaine échéance (sleep ou délai d'attente)                                             |
+| `emissions_after`       | bigint      | nullable ; dernier `seq` d'émission à la création : les suivantes sont pour son `waitFor` |
 | `created_at`            | timestamptz |                                                                                           |
 | `finished_at`           | timestamptz | nullable                                                                                  |
 
@@ -484,8 +485,11 @@ Contrainte : unicité de (`run_id`, `matched_occurrence_id`) quand la colonne es
 | `payload`         | jsonb       |                                              |
 | `source_run_id`   | uuid        | FK → `runs.id`, nullable                     |
 | `source_step_key` | text        | nullable                                     |
+| `seq`             | bigint      | identité ; l'ordre d'enregistrement          |
 | `created_at`      | timestamptz |                                              |
 | `dispatched_at`   | timestamptz | nul tant que l'émission n'est pas distribuée |
+
+L'horloge de Postgres peut reculer : celle d'une machine virtuelle que son hôte remet à l'heure (sous Docker Desktop, près d'une seconde toutes les trente secondes environ). Une émission faite juste après un recul porterait alors un `created_at` antérieur à celui d'un run créé juste avant, et son `waitFor` la manquerait. « Depuis le début du run » se décide donc par l'ordre d'enregistrement : une émission compte pour un run si son `seq` dépasse le `emissions_after` du run, lu sur la séquence à sa création. Le propriétaire a validé cette colonne le 10 novembre 2026. Un run créé avant elle (`emissions_after` nul) garde la règle par `created_at`. Le délai d'une attente reste sur l'horloge : un recul peut faire accepter une émission en retard de sa durée, jamais en manquer une à temps.
 
 La référence circulaire entre `runs` et `event_occurrences` est voulue. Pour permettre la purge, les références nullables vers une émission ou un run (`trigger_occurrence_id`, `matched_occurrence_id`, `source_run_id`) sont en `on delete set null`, et `steps.run_id` en `on delete cascade`.
 
@@ -498,11 +502,11 @@ La référence circulaire entre `runs` et `event_occurrences` est voulue. Pour p
 | `runs`              | (`workflow_id`, `created_at desc`)                                   | liste des runs dans l'éditeur  |
 | `steps`             | `event_id`, partiel où `kind = 'wait' and status = 'pending'`        | attentes ouvertes              |
 | `event_occurrences` | `created_at`, partiel où `dispatched_at is null`                     | file du dispatcher             |
-| `event_occurrences` | (`event_id`, `created_at`)                                           | événements arrivés en avance   |
+| `event_occurrences` | (`event_id`, `seq`)                                                  | événements arrivés en avance   |
 | `event_occurrences` | GIN sur `payload`                                                    | corrélation `payload @> match` |
 | `workflow_versions` | `trigger_event_id`, partiel où `status = 'active'`                   | abonnements                    |
 
-Un run est créé avec `wake_at = now()` : si son réveil n'atteint jamais Valkey, la tâche de rattrapage le reprend.
+Un run est créé avec `wake_at = now()` : si son réveil n'atteint jamais Valkey, la tâche de rattrapage le reprend. Le réveil porte ce `wake_at` : si l'horloge de Postgres recule entre-temps, le worker prend quand même le run, tant que son `wake_at` n'a pas changé.
 
 ### Garde-fous
 

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  bigint,
   foreignKey,
   index,
   integer,
@@ -39,6 +40,11 @@ export const wfRuns = wf.table(
     leaseUntil: instant(),
     /** When the run is next due: at once for a new run, then a sleep or the end of a wait. */
     wakeAt: instant(),
+    /**
+     * The last `seq` of the emissions when the run was created: those after it came since its
+     * start. Empty for a run older than the column, which `created_at` judges.
+     */
+    emissionsAfter: bigint({ mode: "number" }),
     createdAt: createdAt(),
     finishedAt: instant(),
   },

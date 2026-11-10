@@ -4,6 +4,7 @@ import { BackgroundLoop } from "./background-loop";
 import type { EngineLogger } from "./engine";
 import type { Faults } from "./faults";
 import { EMISSIONS_CHANNEL, type Store } from "./store";
+import type { WakeUp } from "./wake";
 
 export interface DispatcherDeps {
   store: Store;
@@ -12,7 +13,7 @@ export interface DispatcherDeps {
   logger: EngineLogger;
   sweepIntervalMs: number;
   /** Never rejects: a wake-up that cannot be sent is left to the catch-up task. */
-  wake: (runIds: string[]) => Promise<unknown>;
+  wake: (wakeUps: WakeUp[]) => Promise<unknown>;
 }
 
 /** Empties the outbox: woken by NOTIFY, and by a sweep, as a notification can be lost. */

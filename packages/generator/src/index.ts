@@ -15,6 +15,8 @@ export {
   formatFiles,
   generateInto,
   type GenerationState,
-  writeGeneration,
+  mergeFile,
+  mergeGeneration,
+  type MergeResult,
 } from "./project";
 export { readDefinition } from "./read";

@@ -8,10 +8,11 @@ pnpm --filter @repo/generator generate <dossier de la définition> <dossier du p
 pnpm --filter @repo/db db:generate
 ```
 
-La commande valide la définition, écrit le monorepo, formaté, dans le dossier du projet (créé s'il
-n'existe pas). Elle ne touche ni à la base, ni à git ; le projet démarre ensuite avec
-`pnpm install` puis `pnpm bootstrap`. Ce qu'elle doit savoir de la génération précédente (les versions des workflows, les
-fichiers écrits) reste à côté de la définition, dans `generation.json` : jamais dans le projet.
+La commande valide la définition, génère le monorepo, formaté, et le fusionne dans le dossier du
+projet (créé s'il n'existe pas) avec ce que l'utilisateur y a modifié. Elle ne touche ni à la base,
+ni à git ; le projet démarre ensuite avec `pnpm install` puis `pnpm bootstrap`. Ce qu'elle doit
+savoir de la génération précédente (les versions des workflows, le contenu de chaque fichier
+généré) reste à côté de la définition, dans `generation.json` : jamais dans le projet.
 
 ## La base des monorepos
 
@@ -85,9 +86,30 @@ le rattrapage des autres réveille les leurs (en une seconde). Les migrations s'
 démarrage d'une seule application à la fois, sous un verrou Postgres. Les tests des applications
 passent l'un après l'autre : ils partagent la base de test.
 
-Une génération réécrit ce qu'elle produit et retire ce que la précédente avait écrit et qu'elle
-n'écrit plus : un workflow supprimé ne laisse pas de fichier. Le reste du projet n'est pas touché.
-La fusion à trois avec ce que l'utilisateur a modifié viendra ensuite (conception, phase 2b).
+## Régénérer : la fusion à trois
+
+L'utilisateur peut modifier le code généré : la génération suivante garde ses modifications. Pour
+chaque fichier, elle compare trois versions : la base, ce que la génération précédente avait écrit
+(gardé par la plateforme dans `generation.json`), le fichier tel que le projet l'a laissé, et la
+nouvelle génération. C'est la fusion de `pnpm features update` du template, par
+`git merge-file`.
+
+| Le projet…                                  | La génération…          | Résultat                                     |
+| ------------------------------------------- | ----------------------- | -------------------------------------------- |
+| n'a pas touché au fichier                   | le change               | Nouvelle version                             |
+| l'a modifié                                 | ne le change pas        | Rien ne bouge                                |
+| l'a modifié                                 | le change ailleurs      | Les deux modifications                       |
+| l'a modifié                                 | change les mêmes lignes | Marqueurs de conflit, fichier signalé        |
+| l'a supprimé                                | ne le change pas        | Il reste supprimé                            |
+| l'a supprimé                                | le change               | Il reste supprimé, et c'est signalé          |
+| n'a pas touché au fichier                   | ne l'écrit plus         | Supprimé : un workflow retiré ne laisse rien |
+| l'a modifié                                 | ne l'écrit plus         | Gardé, et signalé                            |
+| a un fichier écrit à la main au même chemin | en écrit un nouveau     | Fusionné comme deux ajouts : conflit signalé |
+
+Ce que la génération n'a jamais écrit (les blocs, les tests écrits à la main) n'est pas touché. La
+commande donne la liste de ce qui est à regarder et sort en erreur ; `generation.json` avance
+quand même : le projet a le résultat, marqueurs compris, et la génération suivante part de
+celle-ci. Les correctifs de la base, comme une évolution du moteur, arrivent par la même voie.
 
 **Les workflows sont des classes Nest.** Chacune est décorée `@Workflow({ slug, trigger, input })`
 et implémente `run(ctx, input)` ; son module la déclare dans ses `providers`, et elle peut recevoir

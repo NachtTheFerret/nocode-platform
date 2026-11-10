@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import type { Documents } from "@repo/definition";
 
 import { blockDocument } from "./blocks";
-import { generateInto, type GenerationState } from "./project";
+import { generateInto } from "./project";
 import { readDefinition } from "./read";
 
 const PLATFORM = resolve(import.meta.dirname, "../../..");
@@ -25,6 +25,25 @@ const PROJECT = resolve(PLATFORM, "..", "nocode-check-project");
  * The generator tests say so: a block that is not there fails the typecheck.
  */
 const BLOCK = "packages/billing/src/blocks/send-invoice.ts";
+
+/**
+ * Generated files the user changes by hand between two generations: the first changes again
+ * with the definition, a few lines from the edit; the second does not change.
+ */
+const HAND_EDITS = [
+  {
+    path: "apps/api/src/workflows/job-versioned.ts",
+    before: "@Workflow({",
+    note: "// Written by hand: a regeneration keeps it, with what the definition changed.",
+    generated: "version: 2,",
+  },
+  {
+    path: "apps/api/src/orders/orders.controller.ts",
+    before: "@Controller()",
+    note: "// Written by hand: a regeneration leaves this file alone.",
+    generated: "@Controller()",
+  },
+];
 
 /** Its own ports: the infrastructure of the platform keeps running. */
 const PORTS: [number, number][] = [
@@ -109,9 +128,38 @@ function readFixtures(versioned: "before" | "after"): Documents {
   };
 }
 
-/** The files a generation wrote, with their content. */
-function snapshot(state: GenerationState) {
-  return new Map(state.files.map((path) => [path, readFileSync(join(PROJECT, path), "utf8")]));
+function editByHand() {
+  for (const { path, before, note } of HAND_EDITS) {
+    const file = join(PROJECT, path);
+    const content = readFileSync(file, "utf8");
+    if (!content.includes(before)) {
+      throw new Error(`${path} no longer has ${before}, where the edit by hand goes`);
+    }
+    writeFileSync(
+      file,
+      content.replace(
+        before,
+        `${note}
+${before}`,
+      ),
+    );
+  }
+}
+
+/** The edits by hand are still there, next to what the generation changed. */
+function checkEditsKept() {
+  for (const { path, note, generated } of HAND_EDITS) {
+    const content = readFileSync(join(PROJECT, path), "utf8");
+    if (!content.includes(note) || !content.includes(generated)) {
+      throw new Error(`The regeneration lost the edit by hand of ${path}, or its own change`);
+    }
+  }
+}
+
+function noConflicts(conflicts: string[]) {
+  if (conflicts.length > 0) {
+    throw new Error(`The regeneration left conflicts: ${conflicts.join(", ")}`);
+  }
 }
 
 async function checkBlock() {
@@ -139,17 +187,22 @@ async function main() {
   removeProject();
   mkdirSync(PROJECT, { recursive: true });
 
-  // Two generations, the second breaks job-versioned; then a third, which must change nothing.
-  // With the tests of the engine: the copy the base holds is checked here.
+  // Two generations, with edits by hand between them, and the second breaks job-versioned;
+  // then a third, which must change nothing. With the tests of the engine: the copy the base
+  // holds is checked here.
   const options = { engineTests: true };
   const before = await generateInto(PROJECT, readFixtures("before"), undefined, options);
-  const state = await generateInto(PROJECT, readFixtures("after"), before, options);
-  const generated = snapshot(state);
-  const again = snapshot(await generateInto(PROJECT, readFixtures("after"), state, options));
-  const changed = [...again].filter(([path, content]) => generated.get(path) !== content);
-  if (changed.length > 0 || again.size !== generated.size) {
-    const paths = changed.map(([path]) => path).join(", ");
-    throw new Error(`A generation of the same definition changed: ${paths}`);
+  noConflicts(before.conflicts);
+  editByHand();
+  const after = await generateInto(PROJECT, readFixtures("after"), before.state, options);
+  noConflicts(after.conflicts);
+  checkEditsKept();
+  const again = await generateInto(PROJECT, readFixtures("after"), after.state, options);
+  if (
+    again.changed.length > 0 ||
+    JSON.stringify(again.state.files) !== JSON.stringify(after.state.files)
+  ) {
+    throw new Error(`A generation of the same definition changed: ${again.changed.join(", ")}`);
   }
 
   // What the user writes by hand: a custom block, and the tests of the shop.

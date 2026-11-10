@@ -14,8 +14,11 @@ import {
   compareEvents,
   compareWorkflows,
   DefinitionError,
+  formatFiles,
   generate,
+  generateMonorepo,
   type GeneratedFile,
+  projectName,
   readDefinition,
   writeGeneration,
 } from "./index";
@@ -293,6 +296,111 @@ describe("blockFolders", () => {
 
     // In the order of the folders, whatever the disk gives.
     expect(found).toEqual(["billing", undefined, "shop/items"]);
+  });
+});
+
+describe("generateMonorepo", () => {
+  const files = () => generateMonorepo(boutique()).files;
+
+  it("gives a whole project, named after the app", () => {
+    const generated = files();
+    const paths = generated.map((file) => file.path);
+
+    expect(JSON.parse(contentOf(generated, "package.json")).name).toBe("boutique");
+    expect(contentOf(generated, "docker/compose.yaml")).toContain(`name: "boutique"`);
+    // A marker the formatter of Markdown leaves as it is.
+    expect(contentOf(generated, "README.md").startsWith("# boutique\n")).toBe(true);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        ".gitignore",
+        "pnpm-workspace.yaml",
+        "turbo.json",
+        "scripts/bootstrap.ts",
+        "oxlint.config.ts",
+        ".github/workflows/ci.yml",
+        "apps/api/src/main.ts",
+        "packages/workflow/src/engine.ts",
+        "tooling/tsconfig/base.json",
+        // And the code of the definition.
+        "apps/api/src/orders/orders.controller.ts",
+        "packages/db/src/tables/orders.ts",
+      ]),
+    );
+    expect(generated.some((file) => file.content.includes("{{PROJECT_"))).toBe(false);
+  });
+
+  it("takes nothing from the template of the owner's apps", () => {
+    const paths = files().map((file) => file.path);
+
+    for (const path of [
+      "template.json",
+      "AGENTS.md",
+      "renovate.json",
+      "gitignore",
+      "oxlint-config.ts",
+    ]) {
+      expect(paths).not.toContain(path);
+    }
+    expect(paths.filter((path) => /^(scripts\/features|apps\/web|docs\/)/.test(path))).toEqual([]);
+    expect(files().some((file) => /feature:|pnpm features|ADR \d/.test(file.content))).toBe(false);
+  });
+
+  it("brings the engine without its tests, which stay in the platform", () => {
+    const engine = files().filter((file) => file.path.startsWith("packages/workflow/"));
+
+    expect(engine.length).toBeGreaterThan(10);
+    expect(engine.filter((file) => /\.test\.ts$|\/torture\/|\/testing\//.test(file.path))).toEqual(
+      [],
+    );
+    expect(
+      JSON.parse(contentOf(engine, "packages/workflow/package.json")).scripts,
+    ).not.toHaveProperty("test");
+  });
+
+  it("writes each file once: the code of the definition does not overwrite the base", () => {
+    const paths = files().map((file) => file.path);
+
+    expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it.each([
+    ["Ma Boutique", "ma-boutique"],
+    ["Café crème", "cafe-creme"],
+    ["  --shop__2--", "shop-2"],
+  ])("names the project %s as %s", (title, name) => {
+    expect(projectName(title)).toBe(name);
+  });
+
+  it("refuses an app whose name gives no name for the project", () => {
+    const documents = boutique();
+    documents.app.name = "!!!";
+
+    expect(() => generateMonorepo(documents)).toThrow(DefinitionError);
+  });
+});
+
+describe("formatFiles", () => {
+  it("formats with the configuration of the project, sorting the imports", async () => {
+    const [file] = await formatFiles([
+      { path: ".oxfmtrc.json", content: JSON.stringify({ sortImports: true }) },
+      { path: "a.ts", content: `import { b } from "b";\nimport { a } from "a";\nconst x = {a:1}` },
+    ]).then((formatted) => formatted.slice(1));
+
+    expect(file?.content).toBe(
+      `import { a } from "a";\nimport { b } from "b";\nconst x = { a: 1 };\n`,
+    );
+  });
+
+  it("leaves alone what it does not format", async () => {
+    const script = { path: "docker/init.sh", content: "echo  hi" };
+
+    expect(await formatFiles([script])).toEqual([script]);
+  });
+
+  it("reports code that does not parse, with its file", async () => {
+    await expect(
+      formatFiles([{ path: "apps/api/src/x.ts", content: "const = ;" }]),
+    ).rejects.toThrow("apps/api/src/x.ts");
   });
 });
 

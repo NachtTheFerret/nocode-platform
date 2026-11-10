@@ -1,10 +1,11 @@
-import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import type { Documents } from "@repo/definition";
+import { format, type FormatConfig } from "oxfmt";
 
-import { type GeneratedFile, generate, type Versions } from "./generate";
+import type { GeneratedFile, Versions } from "./generate";
+import { generateMonorepo } from "./monorepo";
 
 /** What a generation leaves for the next one: kept by the platform, not in the project. */
 export interface GenerationState {
@@ -52,22 +53,46 @@ export function blockFolders(directory: string): { path: string; module: string 
   return found;
 }
 
+const FORMATTED = /\.(ts|json|jsonc|md|ya?ml)$/;
+
 /**
- * Generates a definition into a project, and formats what it wrote with the project's own
- * formatter. Throws a `DefinitionError` before writing anything if the definition cannot be
- * generated.
+ * The files as the project's formatter leaves them, with the project's own configuration: the
+ * project needs nothing installed for that. Code that does not parse, such as an expression of the
+ * definition that is not TypeScript, is reported here.
  */
-export function generateInto(
+export async function formatFiles(files: GeneratedFile[]): Promise<GeneratedFile[]> {
+  const config = files.find((file) => file.path === ".oxfmtrc.json");
+  const {
+    $schema: _schema,
+    ignorePatterns: _ignored,
+    ...options
+  } = config
+    ? (JSON.parse(config.content) as FormatConfig & { $schema?: string; ignorePatterns?: unknown })
+    : {};
+  return Promise.all(
+    files.map(async (file) => {
+      if (!FORMATTED.test(file.path)) {
+        return file;
+      }
+      const { code, errors } = await format(file.path, file.content, options);
+      if (errors.length > 0) {
+        throw new Error(`${file.path} cannot be formatted: ${JSON.stringify(errors[0])}`);
+      }
+      return { ...file, content: code };
+    }),
+  );
+}
+
+/**
+ * Generates the whole monorepo of a definition into `project`, formatted. Throws a
+ * `DefinitionError` before writing anything if the definition cannot be generated.
+ */
+export async function generateInto(
   project: string,
   documents: Documents,
   previous?: GenerationState,
-): GenerationState {
-  const { files, versions } = generate(documents, previous?.versions);
-  writeGeneration(project, files, previous?.files);
-  const paths = files.map((file) => file.path);
-  execSync(`pnpm exec oxfmt ${paths.map((path) => `"${path}"`).join(" ")}`, {
-    cwd: project,
-    stdio: "inherit",
-  });
-  return { versions, files: paths };
+): Promise<GenerationState> {
+  const { files, versions } = generateMonorepo(documents, previous?.versions);
+  writeGeneration(project, await formatFiles(files), previous?.files);
+  return { versions, files: files.map((file) => file.path) };
 }

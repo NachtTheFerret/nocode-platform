@@ -1,0 +1,561 @@
+import { createHash, randomUUID } from "node:crypto";
+
+import { and, asc, eq, inArray, or, type SQL, sql, type SQLWrapper } from "drizzle-orm";
+import { z } from "zod";
+
+import type { Json } from "./codec";
+import type { WorkflowDb } from "./context";
+import type { EventDefinition, WorkflowDefinition } from "./registry";
+import {
+  wfEventOccurrences,
+  wfEvents,
+  wfRuns,
+  wfSteps,
+  wfWorkflows,
+  wfWorkflowVersions,
+} from "./tables";
+
+export type RunRow = typeof wfRuns.$inferSelect;
+export type StepRow = typeof wfSteps.$inferSelect;
+export type ClaimedRun = RunRow & { leaseOwner: string };
+
+/** The channel the dispatcher listens on. */
+export const EMISSIONS_CHANNEL = "wf_emissions";
+
+/**
+ * The clock of every decision. Not `now()`: that is the start of the transaction, and a step in
+ * the transaction of its checkpoint may have been running for longer than its lease.
+ */
+const CLOCK = sql`clock_timestamp()`;
+
+/** Once per statement: an index can compare with a sub-select, not with a volatile function. */
+const STATEMENT_CLOCK = sql`(select clock_timestamp())`;
+
+/**
+ * One definition for what the catch-up task wakes and what a claim accepts. A claim that blocks
+ * on a row lock keeps the time it started with: at worst it refuses, and the next catch-up wakes
+ * the run again. The statuses are literals: Postgres cannot prove a partial index from a parameter.
+ */
+const DUE = sql`${wfRuns.status} in ('pending', 'sleeping', 'waiting') and ${wfRuns.wakeAt} <= ${STATEMENT_CLOCK}`;
+const LEASE_EXPIRED = sql`${wfRuns.status} = 'running' and ${wfRuns.leaseUntil} <= ${STATEMENT_CLOCK}`;
+
+function clockPlus(milliseconds: number): SQL {
+  return sql`${CLOCK} + ${milliseconds}::double precision * interval '1 millisecond'`;
+}
+
+/**
+ * The rule of `waitFor`: an emission `o` answers a wait if it came since the start of the run,
+ * before the timeout, and contains the match. `settleWait` and `releaseWaits` must agree, or an
+ * emission could be seen by neither. Parameters, not a fixed fragment: `settleWait` passes the
+ * values of one wait so that the indexes of `o` apply, the dispatcher the columns of all waits.
+ */
+function answersWait(runStart: SQL, timeout: SQL, matches: SQL): SQL {
+  return sql`o.created_at >= ${runStart} and o.created_at <= ${timeout} and ${matches}`;
+}
+
+/** An emission releases one wait per run at most. */
+function notConsumed(runId: SQLWrapper | string, occurrenceId: SQLWrapper | string): SQL {
+  return sql`not exists (
+    select 1 from wf.steps used
+    where used.run_id = ${runId} and used.matched_occurrence_id = ${occurrenceId}
+  )`;
+}
+
+/** What a wait becomes once an emission answers it. */
+function releasedBy(occurrenceId: string) {
+  return {
+    status: "completed" as const,
+    matchedOccurrenceId: occurrenceId,
+    output: sql`(select ${wfEventOccurrences.payload} from ${wfEventOccurrences} where ${wfEventOccurrences.id} = ${occurrenceId})`,
+    finishedAt: CLOCK,
+  };
+}
+
+function stepIs(runId: string, stepKey: string) {
+  return and(eq(wfSteps.runId, runId), eq(wfSteps.stepKey, stepKey));
+}
+
+/** The row of a statement that always returns one: without it, the engine is wrong. */
+function single<T>(rows: T[]): T {
+  const [row] = rows;
+  if (row === undefined) {
+    throw new Error("The statement returned no row");
+  }
+  return row;
+}
+
+/** The checkpoint found that its worker no longer holds the lease. */
+export class LeaseLost extends Error {
+  constructor() {
+    super("The lease of the run was lost");
+    this.name = "LeaseLost";
+  }
+}
+
+const FINAL_STEP_STATUSES = new Set<StepRow["status"]>(["completed", "failed", "skipped"]);
+
+export interface StepWrite {
+  status: StepRow["status"];
+  kind?: StepRow["kind"];
+  attempts?: number;
+  output?: Json;
+  error?: Json;
+  /** What the journal shows of what the step works on. */
+  input?: Json | undefined;
+  /** The step is due in that long, counted by Postgres from this write. */
+  wakeInMs?: number;
+  /** The function of the step ran in the transaction of this write. */
+  startedWithTransaction?: boolean;
+}
+
+/**
+ * Every statement of the engine. A write of a worker that goes with others takes a transaction in
+ * which the caller has already passed `guard`: the run row is locked first, the step row after
+ * it. A single-statement write carries its own condition (`holdsLease`). The dispatcher holds no
+ * lease: `releaseWaits` locks the runs itself, in the same order.
+ */
+export class Store {
+  readonly db: WorkflowDb;
+  private readonly workerId: string;
+  private readonly leaseMs: number;
+
+  constructor(db: WorkflowDb, workerId: string, leaseMs: number) {
+    this.db = db;
+    this.workerId = workerId;
+    this.leaseMs = leaseMs;
+  }
+
+  transaction<T>(work: (tx: WorkflowDb) => Promise<T>): Promise<T> {
+    return this.db.transaction(work);
+  }
+
+  // The catalog.
+
+  /** Mirrors the code. In a fixed order, as several processes may do it at once. */
+  async sync(workflows: readonly WorkflowDefinition[], events: readonly EventDefinition[]) {
+    await this.transaction(async (tx) => {
+      for (const event of events.toSorted((a, b) => a.name.localeCompare(b.name))) {
+        const values = {
+          source: event.source,
+          payloadSchema: z.toJSONSchema(event.schema, { unrepresentable: "any" }) as Json,
+          description: event.description,
+        };
+        await tx
+          .insert(wfEvents)
+          .values({ name: event.name, ...values })
+          .onConflictDoUpdate({ target: wfEvents.name, set: values });
+      }
+      const ordered = workflows.toSorted(
+        (a, b) => a.slug.localeCompare(b.slug) || a.version - b.version,
+      );
+      for (const workflow of ordered) {
+        await this.syncWorkflow(tx, workflow);
+      }
+    });
+  }
+
+  private async syncWorkflow(tx: WorkflowDb, workflow: WorkflowDefinition) {
+    const { id: workflowId } = single(
+      await tx
+        .insert(wfWorkflows)
+        .values({ slug: workflow.slug, name: workflow.name, currentVersion: workflow.version })
+        .onConflictDoUpdate({
+          target: wfWorkflows.slug,
+          // Versions come in ascending order: the last written, the highest, gets new runs.
+          set: { name: workflow.name, currentVersion: workflow.version, updatedAt: CLOCK },
+        })
+        .returning({ id: wfWorkflows.id }),
+    );
+    const version = {
+      definition: workflow.definition as Json,
+      hash: createHash("sha256")
+        .update(JSON.stringify([workflow.definition, workflow.trigger]))
+        .digest("hex"),
+      triggerType: workflow.trigger.type,
+      triggerEventId:
+        workflow.trigger.type === "event" ? await this.eventId(tx, workflow.trigger.event) : null,
+    };
+    await tx
+      .insert(wfWorkflowVersions)
+      .values({ workflowId, version: workflow.version, status: "active", ...version })
+      .onConflictDoUpdate({
+        target: [wfWorkflowVersions.workflowId, wfWorkflowVersions.version],
+        set: version,
+      });
+  }
+
+  private async eventId(tx: WorkflowDb, name: string): Promise<string> {
+    const [event] = await tx
+      .select({ id: wfEvents.id })
+      .from(wfEvents)
+      .where(eq(wfEvents.name, name));
+    if (!event) {
+      throw new Error(`Unknown event: ${name}`);
+    }
+    return event.id;
+  }
+
+  // Runs.
+
+  /** A new run is due at once: the catch-up task sees it, should its wake-up never arrive. */
+  async createRun(slug: string, input: Json, idempotencyKey?: string): Promise<string> {
+    // The column is unique across workflows, and a key belongs to one of them.
+    const key = idempotencyKey === undefined ? null : `${slug}:${idempotencyKey}`;
+    const { rows } = await this.db.execute<{ id: string }>(sql`
+      insert into wf.runs (workflow_id, version, status, input, idempotency_key, wake_at)
+      select id, current_version, 'pending', ${JSON.stringify(input)}::jsonb, ${key}, ${CLOCK}
+      from wf.workflows where slug = ${slug} and enabled
+      on conflict (idempotency_key) do nothing
+      returning id
+    `);
+    if (rows[0]) {
+      return rows[0].id;
+    }
+    const [existing] = key
+      ? await this.db.select({ id: wfRuns.id }).from(wfRuns).where(eq(wfRuns.idempotencyKey, key))
+      : [];
+    if (!existing) {
+      throw new Error(`Workflow ${slug} is unknown or disabled`);
+    }
+    return existing.id;
+  }
+
+  async workflowOf(runId: string) {
+    const [row] = await this.db
+      .select({ slug: wfWorkflows.slug, version: wfRuns.version })
+      .from(wfRuns)
+      .innerJoin(wfWorkflows, eq(wfWorkflows.id, wfRuns.workflowId))
+      .where(eq(wfRuns.id, runId));
+    return row;
+  }
+
+  /**
+   * Takes a run that is due, or whose lease has expired. Of two workers, one gets it. The lease
+   * names this claim and not only the worker: a later execution in this same process must make
+   * the writes of the previous one fail.
+   */
+  async claim(runId: string): Promise<ClaimedRun | undefined> {
+    const [run] = await this.db
+      .update(wfRuns)
+      .set({
+        status: "running",
+        leaseOwner: `${this.workerId}:${randomUUID()}`,
+        leaseUntil: clockPlus(this.leaseMs),
+        wakeAt: null,
+      })
+      .where(and(eq(wfRuns.id, runId), or(DUE, LEASE_EXPIRED)))
+      .returning();
+    return run as ClaimedRun | undefined;
+  }
+
+  private holdsLease(runId: string, leaseOwner: string) {
+    return and(
+      eq(wfRuns.id, runId),
+      eq(wfRuns.status, "running"),
+      eq(wfRuns.leaseOwner, leaseOwner),
+      sql`${wfRuns.leaseUntil} > ${CLOCK}`,
+    );
+  }
+
+  /** Whether the lease was still held, and is now renewed. */
+  async renewLease(runId: string, leaseOwner: string): Promise<boolean> {
+    const held = await this.db
+      .update(wfRuns)
+      .set({ leaseUntil: clockPlus(this.leaseMs) })
+      .where(this.holdsLease(runId, leaseOwner))
+      .returning({ id: wfRuns.id });
+    return held.length > 0;
+  }
+
+  /**
+   * The guard against zombies: checks the lease and locks the run row until commit. It comes
+   * before the writes of a checkpoint, but after the function of a transactional step: taken
+   * earlier, the lock would block the heartbeat for as long as the step runs.
+   */
+  async guard(tx: WorkflowDb, runId: string, leaseOwner: string) {
+    const held = await tx
+      .select({ id: wfRuns.id })
+      .from(wfRuns)
+      .where(this.holdsLease(runId, leaseOwner))
+      .for("no key update");
+    if (held.length === 0) {
+      throw new LeaseLost();
+    }
+  }
+
+  /** Gives the run back until its step `stepKey` is due. */
+  async suspend(tx: WorkflowDb, runId: string, status: "sleeping" | "waiting", stepKey: string) {
+    await tx
+      .update(wfRuns)
+      .set({
+        status,
+        wakeAt: sql`(select ${wfSteps.wakeAt} from ${wfSteps} where ${wfSteps.runId} = ${runId} and ${wfSteps.stepKey} = ${stepKey})`,
+        leaseOwner: null,
+        leaseUntil: null,
+      })
+      .where(eq(wfRuns.id, runId));
+  }
+
+  private async finishRun(
+    runId: string,
+    leaseOwner: string,
+    values: { status: "completed"; output: Json } | { status: "failed"; error: Json },
+  ): Promise<boolean> {
+    const finished = await this.db
+      .update(wfRuns)
+      .set({ ...values, finishedAt: CLOCK, leaseOwner: null, leaseUntil: null })
+      .where(this.holdsLease(runId, leaseOwner))
+      .returning({ id: wfRuns.id });
+    return finished.length > 0;
+  }
+
+  completeRun(runId: string, leaseOwner: string, output: Json) {
+    return this.finishRun(runId, leaseOwner, { status: "completed", output });
+  }
+
+  failRun(runId: string, leaseOwner: string, error: Json) {
+    return this.finishRun(runId, leaseOwner, { status: "failed", error });
+  }
+
+  /**
+   * What the catch-up task has to wake: runs that are due, and runs left by a dead worker.
+   * A union, not an `or`: each branch reads its own partial index.
+   */
+  async dueRuns(limit: number): Promise<string[]> {
+    const { rows } = await this.db.execute<{ id: string }>(sql`
+      (select id from wf.runs where ${DUE} order by wake_at limit ${limit})
+      union all
+      (select id from wf.runs where ${LEASE_EXPIRED} order by lease_until limit ${limit})
+    `);
+    return rows.map((row) => row.id);
+  }
+
+  // Steps.
+
+  async loadSteps(runId: string): Promise<StepRow[]> {
+    return this.db.select().from(wfSteps).where(eq(wfSteps.runId, runId));
+  }
+
+  /**
+   * Creates or updates the row of a step. `started_at` stays that of the first write, unless
+   * `startedWithTransaction` replaces it with the start of this transaction.
+   */
+  async writeStep(tx: WorkflowDb, runId: string, stepKey: string, write: StepWrite) {
+    const { kind = "step", wakeInMs, startedWithTransaction, ...columns } = write;
+    const values = {
+      ...columns,
+      ...(wakeInMs !== undefined && { wakeAt: clockPlus(wakeInMs) }),
+      ...(FINAL_STEP_STATUSES.has(columns.status) && { finishedAt: CLOCK }),
+      // Display data, not a temporal decision: BEGIN is the moment the function started.
+      ...(startedWithTransaction && { startedAt: sql`now()` }),
+    };
+    return single(
+      await tx
+        .insert(wfSteps)
+        .values({ runId, stepKey, kind, startedAt: CLOCK, ...values })
+        .onConflictDoUpdate({ target: [wfSteps.runId, wfSteps.stepKey], set: values })
+        .returning(),
+    );
+  }
+
+  /** Ends a sleep, or a wait out of time, once due. Nothing if it is not: Postgres decides. */
+  async finishIfDue(tx: WorkflowDb, runId: string, stepKey: string) {
+    const [row] = await tx
+      .update(wfSteps)
+      .set({ status: "completed", output: null, finishedAt: CLOCK })
+      .where(
+        and(
+          stepIs(runId, stepKey),
+          eq(wfSteps.status, "pending"),
+          sql`${wfSteps.wakeAt} <= ${CLOCK}`,
+        ),
+      )
+      .returning();
+    return row;
+  }
+
+  // Waits.
+
+  async registerWait(
+    tx: WorkflowDb,
+    runId: string,
+    stepKey: string,
+    wait: { event: string; match: Json | undefined; timeoutMs: number },
+  ) {
+    const eventId = await this.eventId(tx, wait.event);
+    await tx.insert(wfSteps).values({
+      runId,
+      stepKey,
+      kind: "wait",
+      status: "pending",
+      eventId,
+      match: wait.match ?? null,
+      wakeAt: clockPlus(wait.timeoutMs),
+      startedAt: CLOCK,
+    });
+  }
+
+  /**
+   * Settles a wait if it can be: released in the meantime by the dispatcher, released by an
+   * emission already there, or out of time. Nothing if it must go on waiting. Its row is
+   * registered before this looks, so an emission is either seen here or by the dispatcher.
+   * The caller holds the run row (`guard`); this takes the step row after it.
+   */
+  async settleWait(tx: WorkflowDb, runId: string, stepKey: string): Promise<StepRow | undefined> {
+    const row = single(await tx.select().from(wfSteps).where(stepIs(runId, stepKey)).for("update"));
+    if (row.status === "completed") {
+      return row;
+    }
+    // The two timestamps stay sub-selects: read through Date columns, they would lose their
+    // microseconds, and an emission of the same millisecond would fall on the wrong side.
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      select o.id
+      from wf.event_occurrences o
+      where o.event_id = ${row.eventId}
+        and ${answersWait(
+          sql`(select created_at from wf.runs where id = ${runId})`,
+          sql`(select wake_at from wf.steps where run_id = ${runId} and step_key = ${stepKey})`,
+          row.match === null ? sql`true` : sql`o.payload @> ${JSON.stringify(row.match)}::jsonb`,
+        )}
+        and ${notConsumed(runId, sql`o.id`)}
+      order by o.created_at, o.id
+      limit 1
+    `);
+    if (rows[0]) {
+      return single(
+        await tx
+          .update(wfSteps)
+          .set(releasedBy(rows[0].id))
+          .where(stepIs(runId, stepKey))
+          .returning(),
+      );
+    }
+    return this.finishIfDue(tx, runId, stepKey);
+  }
+
+  // Emissions.
+
+  /**
+   * In the transaction of the caller, if it has one; the notification leaves when it commits.
+   * Stamped on the clock, not with the default `now()`: a transactional step that opened its
+   * transaction before a run began would otherwise emit "before" that run, for its `waitFor`.
+   */
+  async insertOccurrence(
+    db: WorkflowDb,
+    event: string,
+    payload: Json,
+    source?: { runId: string; stepKey: string },
+  ): Promise<string> {
+    const { rows } = await db.execute<{ id: string }>(sql`
+      insert into wf.event_occurrences (event_id, payload, source_run_id, source_step_key, created_at)
+      select id, ${JSON.stringify(payload)}::jsonb, ${source?.runId ?? null}::uuid, ${source?.stepKey ?? null}::text, ${CLOCK}
+      from wf.events where name = ${event}
+      returning id, pg_notify(${EMISSIONS_CHANNEL}, '')
+    `);
+    if (!rows[0]) {
+      throw new Error(`Unknown event: ${event}`);
+    }
+    return rows[0].id;
+  }
+
+  /**
+   * The oldest emission not dispatched, locked; another dispatcher moves on to the next. Not
+   * `for update`: a wait that consumes this emission needs a key share on it for its foreign
+   * key, with the row of its run locked, which is what the dispatcher would be waiting for.
+   */
+  async lockNextOccurrence(tx: WorkflowDb) {
+    const [occurrence] = await tx
+      .select({ id: wfEventOccurrences.id })
+      .from(wfEventOccurrences)
+      .where(sql`${wfEventOccurrences.dispatchedAt} is null`)
+      .orderBy(asc(wfEventOccurrences.createdAt), asc(wfEventOccurrences.id))
+      .limit(1)
+      .for("no key update", { skipLocked: true });
+    return occurrence?.id;
+  }
+
+  /** The runs of the workflows subscribed to an emission, once each whatever happens. */
+  async createSubscribedRuns(tx: WorkflowDb, occurrenceId: string): Promise<string[]> {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      insert into wf.runs
+        (workflow_id, version, status, input, trigger_occurrence_id, idempotency_key, wake_at, created_at)
+      select w.id, w.current_version, 'pending', o.payload, o.id, o.id::text || ':' || w.id::text, ${CLOCK}, ${CLOCK}
+      from wf.event_occurrences o
+      join wf.workflow_versions v on v.trigger_event_id = o.event_id and v.status = 'active'
+      join wf.workflows w on w.id = v.workflow_id and w.current_version = v.version and w.enabled
+      where o.id = ${occurrenceId}
+      on conflict (idempotency_key) do nothing
+      returning id
+    `);
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Releases the waits an emission answers, one per run. The runs are locked first, in order, as
+   * a worker does in its guard, so that the two cannot deadlock. Gives the runs to wake.
+   */
+  async releaseWaits(tx: WorkflowDb, occurrenceId: string): Promise<string[]> {
+    const { rows: waits } = await tx.execute<{ run_id: string; step_key: string }>(sql`
+      select distinct on (s.run_id) s.run_id, s.step_key
+      from wf.event_occurrences o
+      join wf.steps s on s.event_id = o.event_id
+      join wf.runs r on r.id = s.run_id
+      where o.id = ${occurrenceId}
+        and s.kind = 'wait' and s.status = 'pending'
+        and r.status in ('running', 'waiting')
+        and ${answersWait(
+          sql`r.created_at`,
+          sql`s.wake_at`,
+          sql`(s.match is null or o.payload @> s.match)`,
+        )}
+      order by s.run_id, s.started_at, s.step_key
+    `);
+    if (waits.length === 0) {
+      return [];
+    }
+    const runIds = waits.map((wait) => wait.run_id);
+    const stepKeys = waits.map((wait) => wait.step_key);
+    await tx
+      .select({ id: wfRuns.id })
+      .from(wfRuns)
+      .where(inArray(wfRuns.id, runIds))
+      .orderBy(asc(wfRuns.id))
+      .for("no key update");
+
+    const released = await tx
+      .update(wfSteps)
+      .set(releasedBy(occurrenceId))
+      .where(
+        and(
+          sql`(${wfSteps.runId}, ${wfSteps.stepKey}) in (select * from unnest(${sql.param(runIds)}::uuid[], ${sql.param(stepKeys)}::text[]))`,
+          eq(wfSteps.status, "pending"),
+          // Already consumed by this run, when its waitFor found it first.
+          notConsumed(wfSteps.runId, occurrenceId),
+        ),
+      )
+      .returning({ runId: wfSteps.runId });
+
+    // A run still `running` is about to settle its wait, and looks under this same lock.
+    const woken = await tx
+      .update(wfRuns)
+      .set({ wakeAt: CLOCK })
+      .where(
+        and(
+          inArray(
+            wfRuns.id,
+            released.map((step) => step.runId),
+          ),
+          eq(wfRuns.status, "waiting"),
+        ),
+      )
+      .returning({ id: wfRuns.id });
+    return woken.map((run) => run.id);
+  }
+
+  async markDispatched(tx: WorkflowDb, occurrenceId: string) {
+    await tx
+      .update(wfEventOccurrences)
+      .set({ dispatchedAt: CLOCK })
+      .where(eq(wfEventOccurrences.id, occurrenceId));
+  }
+}

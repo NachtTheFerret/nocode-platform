@@ -1,16 +1,34 @@
 # @repo/generator
 
-Transforme une définition no-code (`packages/definition`) en code TypeScript dans un projet créé
-depuis le template, rangé comme un projet écrit à la main, et qui ne dépend pas de la plateforme.
+Transforme une définition no-code (`packages/definition`) en un monorepo TypeScript complet,
+rangé comme un projet écrit à la main, et qui ne dépend pas de la plateforme.
 
 ```bash
 pnpm --filter @repo/generator generate <dossier de la définition> <dossier du projet>
 pnpm --filter @repo/db db:generate
 ```
 
-La commande valide la définition, écrit les fichiers et les formate. Elle ne touche ni à la base,
-ni à git. Ce qu'elle doit savoir de la génération précédente (les versions des workflows, les
+La commande valide la définition, écrit le monorepo, formaté, dans le dossier du projet (créé s'il
+n'existe pas). Elle ne touche ni à la base, ni à git ; le projet démarre ensuite avec
+`pnpm install` puis `pnpm bootstrap`. Ce qu'elle doit savoir de la génération précédente (les versions des workflows, les
 fichiers écrits) reste à côté de la définition, dans `generation.json` : jamais dans le projet.
+
+## La base des monorepos
+
+`base/` contient tout ce qu'un monorepo généré a sans dépendre de la définition : la
+configuration de pnpm, Turborepo, TypeScript, oxlint et oxfmt, le Docker de développement, la CI
+GitHub, `pnpm bootstrap`, l'API Nest et ses tests, et les packages `db`, `env`, `logger`, `queue`
+et `workflow`. Elle appartient à la plateforme : rien n'y vient du template des applications du
+propriétaire, et on la modifie directement ici.
+
+- **Le moteur des applications générées est une copie à elles,** dans `base/packages/workflow`.
+  Ses tests restent dans la plateforme (`packages/workflow`), et il évolue indépendamment du
+  moteur de la plateforme elle-même.
+- **Deux fichiers changent de nom en sortant :** `gitignore` et `oxlint-config.ts`, qui
+  s'appliqueraient sinon à la plateforme.
+- **`{{PROJECT_NAME}}` et `{{PROJECT_TITLE}}`** reçoivent le nom de l'app (`name` de `app.json`).
+- **Le formatage se fait en mémoire,** avec le `.oxfmtrc.json` de la base : le projet n'a besoin de
+  rien d'installé pour être généré.
 
 ## Ce qui est écrit
 
@@ -94,9 +112,9 @@ Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps 
 pnpm --filter @repo/generator check-project [--keep]
 ```
 
-Crée un vrai projet depuis le template, dans `../nocode-check-project`, y génère la boutique et
-les définitions de `fixtures/operations` (un document par élément), migre, puis lance son check
-complet avec `fixtures/boutique.test.ts`. Le projet a ses propres conteneurs, sur les ports 55432
+Génère le monorepo entier de la boutique et des définitions de `fixtures/operations` (un document
+par élément) dans `../nocode-check-project`, puis le lance comme son utilisateur : `pnpm install`,
+`pnpm bootstrap`, et le check complet avec `fixtures/boutique.test.ts`. Le projet a ses propres conteneurs, sur les ports 55432
 et 56379 : l'infrastructure de la plateforme continue de tourner. Comptez quelques minutes ; à
 lancer avant de fusionner un changement du générateur. Le dossier est supprimé à la fin, sauf avec
 `--keep` ou en cas d'échec ; la commande suivante le supprime de toute façon.
@@ -121,6 +139,7 @@ de son dossier : l'éditeur construit son formulaire sans exécuter le code du p
 | ------------------- | ------------------------------------------------ |
 | `generate.ts`       | L'ensemble : valide, compare, liste les fichiers |
 | `layout.ts`         | Où va chaque chose, et les noms déjà pris        |
+| `monorepo.ts`       | La base, avec le nom du projet                   |
 | `assembly.ts`       | Les modules, `app.module.ts`, `schema.ts`…       |
 | `workflow.ts`       | Une fonction de workflow                         |
 | `controller.ts`     | Le contrôleur et les événements d'un module      |

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@repo/definition": "workspace:*",
+    "oxfmt": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

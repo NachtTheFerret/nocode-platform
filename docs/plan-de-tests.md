@@ -280,6 +280,9 @@ qu'aucun test ne détectait a donné un test, qui figure ici.
 | N     | Le code est rangé par module et sous-module, ce qui n'a pas de module à la racine ; un module n'a un module Nest que s'il a des routes, lui ou en dessous                                           | couvert : `generator/generator.test.ts`, `generator/check-project.ts`          |
 | I     | Un module qui tomberait sur un dossier déjà utilisé, deux modules qui donneraient la même classe, un workflow de la racine qui écraserait un fichier du moteur sont refusés                         | couvert : `generator/generator.test.ts`                                        |
 | N     | Une génération retire les fichiers que la précédente avait écrits et qu'elle n'écrit plus, et ne touche à rien d'autre                                                                              | couvert : `generator/generator.test.ts`                                        |
+| N     | Le monorepo entier vient de la base de la plateforme, au nom de l'app ; rien n'y vient du template des applications du propriétaire, et le moteur arrive sans ses tests                             | couvert : `generator/generator.test.ts`                                        |
+| E     | Le monorepo généré se lance comme le dit son README : `pnpm install`, `pnpm bootstrap`, puis son check complet                                                                                      | couvert : `generator/check-project.ts`                                         |
+| I     | Le code généré qui ne se formate pas, comme une expression qui n'est pas du TypeScript, est signalé avec son fichier                                                                                | couvert : `generator/generator.test.ts`                                        |
 
 ## Droits et données
 

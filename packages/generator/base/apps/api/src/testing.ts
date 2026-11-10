@@ -1,0 +1,50 @@
+import type { INestApplication, Type } from "@nestjs/common";
+import { Test, type TestingModuleBuilder } from "@nestjs/testing";
+import request from "supertest";
+import { expect } from "vitest";
+
+import { AppModule } from "#src/app.module";
+import { configureApp } from "#src/app.setup";
+import { apiEnv, ENV } from "#src/env";
+
+/** A port where nothing listens: a dependency pointed at it is down. */
+export const nowhere = "127.0.0.1:1";
+
+/**
+ * The app as the tests run it: `env` over that of the .env, `controllers` added for the test,
+ * and what `override` replaces, typically a dependency pointed at `nowhere`.
+ */
+export async function startApp({
+  env = {},
+  controllers = [],
+  override = (builder) => builder,
+}: {
+  env?: Record<string, string>;
+  controllers?: Type<unknown>[];
+  override?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
+} = {}) {
+  const builder = Test.createTestingModule({ imports: [AppModule], controllers })
+    .overrideProvider(ENV)
+    .useValue(
+      apiEnv({
+        ...process.env,
+        ...env,
+      }),
+    );
+  const moduleRef = await override(builder).compile();
+  const app = configureApp(moduleRef.createNestApplication({ bufferLogs: true }));
+  await app.init();
+  return app;
+}
+
+export async function expectHealthDown(app: INestApplication, dependency: string) {
+  const { body } = await request(app.getHttpServer()).get("/health").expect(503);
+  expect(body.error).toHaveProperty(dependency);
+  expect(body.error[dependency].status).toBe("down");
+}
+
+/** A client of the API, signed in when the API asks a session. */
+export async function apiClient(app: INestApplication) {
+  const agent = request.agent(app.getHttpServer());
+  return agent;
+}

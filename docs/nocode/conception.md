@@ -526,7 +526,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 **Phase 2b — le monorepo complet.** Dans cet ordre :
 
 1. Les modules dans le format, et le code rangé par module comme un projet écrit à la main ; `app.module.ts` et `schema.ts` sont générés. Fait.
-2. Le template des monorepos générés et nos générateurs : le monorepo entier, sans `template-monorepo`.
+2. Le template des monorepos générés et nos générateurs : le monorepo entier, sans `template-monorepo`. Fait : `packages/generator/base`, avec sa propre copie du moteur.
 3. Plusieurs applications par projet, et les packages partagés.
 4. La régénération par fusion à trois.
 
@@ -540,7 +540,6 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 - **Nom de la table** `event_occurrences`.
 - **Aperçu en direct :** infrastructure à concevoir.
 - **Cible mobile :** à ajouter au template des monorepos générés.
-- **Ce que le monorepo reçoit de nos briques :** le moteur de workflows et les petites fonctions du code généré (`defineBlock`, les appels HTTP d'une étape) doivent y être sans dépendre de la plateforme : copiés dans le template des monorepos générés, ou générés comme un package. À voir.
 - **La base de la fusion à trois :** la plateforme garde la dernière génération de chaque projet ; pour un monorepo sur GitHub, une branche qui ne reçoit que le code généré est une autre option.
 - **Applications et modules :** comment une application choisit les modules qu'elle sert, quand le projet a plusieurs API.
 - **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1. La gestion des échecs par étape et par bloc est décidée en section 4.7.

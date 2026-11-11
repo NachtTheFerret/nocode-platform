@@ -13,7 +13,7 @@ import {
 } from "#src/api/generated/api.msw";
 import { CopyButton } from "#src/components/copy-button";
 import { copyAndAnnounce, copyText } from "#src/lib/clipboard";
-import { LOCAL, PROJECT, project, run, RUN, runs, up, workflows } from "#src/test-fixtures";
+import { project, run, RUN, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 mockApi(
@@ -89,7 +89,7 @@ describe("a copy", () => {
   it("copies the id of the chosen run with c, and says so", async () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     const screen = await renderApp(
-      `/projects/${PROJECT}/environments/${LOCAL}/runs?run=${encodeURIComponent(RUN)}`,
+      `/projects/boutique/environments/local/runs?run=${encodeURIComponent(RUN)}`,
     );
     await expect.element(screen.getByRole("table", { name: "Runs" })).toBeVisible();
     // The keys of the page are bound once it is drawn: from the list, not from a field.

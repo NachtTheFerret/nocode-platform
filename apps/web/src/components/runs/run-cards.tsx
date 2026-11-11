@@ -8,7 +8,7 @@ import { Elapsed, Time } from "#src/components/time";
 import type { Change } from "#src/lib/changes";
 import { runElement } from "#src/lib/focus";
 import { shortId } from "#src/lib/format";
-import { type EnvironmentIds, runLink } from "#src/lib/links";
+import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { keepFocus } from "#src/lib/row-focus";
 import { runStatus } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
@@ -51,7 +51,7 @@ export function RunCards({
   changes: ReadonlyMap<string, Change>;
   stale: boolean;
   menu: RowMenuHandle;
-  ids: EnvironmentIds;
+  ids: EnvironmentPlace;
 }) {
   useRevealed(selected);
   return (

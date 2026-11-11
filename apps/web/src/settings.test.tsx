@@ -14,7 +14,7 @@ import {
 } from "#src/api/generated/api.msw";
 import { getPreferences, PREFERENCES_KEY, setTablePreferences } from "#src/lib/preferences";
 import { absolute } from "#src/lib/time";
-import { LOCAL, manyRuns, PROJECT, project, runs, up, workflows } from "#src/test-fixtures";
+import { manyRuns, project, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -192,7 +192,7 @@ describe("the settings", () => {
     await choose(screen, "Runs par page", "25");
 
     await screen.unmount();
-    const runsPage = await renderApp(`/projects/${PROJECT}/environments/${LOCAL}/runs`, {
+    const runsPage = await renderApp(`/projects/boutique/environments/local/runs`, {
       keepPreferences: true,
     });
     await expect.element(runsPage.getByRole("table", { name: "Runs" })).toBeVisible();
@@ -205,7 +205,7 @@ describe("the settings", () => {
       const settings = await renderApp("/settings", { keepPreferences: true });
       await choose(settings, "Densité des tableaux", density);
       await settings.unmount();
-      const screen = await renderApp(`/projects/${PROJECT}/environments/${LOCAL}/runs`, {
+      const screen = await renderApp(`/projects/boutique/environments/local/runs`, {
         keepPreferences: true,
       });
       const row = screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(1);

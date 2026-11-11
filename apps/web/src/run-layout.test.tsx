@@ -12,7 +12,7 @@ import {
 } from "#src/api/generated/api.msw";
 import type { AdminRun } from "#src/api/generated/api.schemas";
 import { setPreferences } from "#src/lib/preferences";
-import { LOCAL, project, PROJECT, RUN, run, step, up } from "#src/test-fixtures";
+import { project, RUN, run, step, up } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 /** A run whose values are longer than a phone is wide: an address, a key, an id, a message. */
@@ -33,7 +33,7 @@ const worker = mockApi(
   getReadEnvironmentStepMockHandler(step),
 );
 
-const page = `/projects/${PROJECT}/environments/${LOCAL}/runs/${RUN}`;
+const page = `/projects/boutique/environments/local/runs/${RUN}`;
 const iso = (time: number) => new Date(time).toISOString();
 
 /** The screen of the test, `width` by `height`, until the test ends. */

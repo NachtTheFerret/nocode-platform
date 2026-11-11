@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { List } from "lucide-react";
 
-import { useEnvironmentOf, useEnvironmentState } from "#src/components/environment-state";
+import { useEnvironmentState, usePlace } from "#src/components/environment-state";
 import { LoadError, Loading, QueryState } from "#src/components/load-state";
 import { Engine } from "#src/components/overview/engine";
 import { RecentFailures } from "#src/components/overview/recent-failures";
@@ -12,20 +12,24 @@ import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/pag
 import { PageHeading } from "#src/components/page-heading";
 import { buttonVariants } from "#src/components/ui/button";
 import { UNVERIFIED, upOf } from "#src/lib/environment";
-import { homeLink, projectLink, runsLink } from "#src/lib/links";
+import { type EnvironmentPlace, homeLink, projectLink, runsLink } from "#src/lib/links";
 import { PROBLEM } from "#src/lib/runs";
 
-// In `$environmentId/index.tsx` and not `$environmentId.tsx`: a route file whose name starts with
+// In `$environment/index.tsx` and not `$environment.tsx`: a route file whose name starts with
 // `$` reloads the page of a browser test as it renders.
-export const Route = createFileRoute("/projects/$projectId/environments/$environmentId/")({
+export const Route = createFileRoute("/projects/$project/environments/$environment/")({
   component: EnvironmentPage,
 });
 
 function EnvironmentPage() {
-  const { projectId, environmentId } = Route.useParams();
-  const { projects, project, environment, missing } = useEnvironmentOf(projectId, environmentId);
-  const state = useEnvironmentState(projectId, environmentId);
-  const ids = { projectId, environmentId };
+  const params = Route.useParams();
+  const { projects, project, environment, missing, place } = usePlace(
+    params.project,
+    params.environment,
+  );
+  const state = useEnvironmentState(place);
+  // Its ids once the list of the projects names them: the address gives the identifiers.
+  const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
   const crumbs = environmentCrumbs(ids, {
     project: project?.name,
     environment: environment?.name,
@@ -65,7 +69,7 @@ function EnvironmentPage() {
   const problem = state.isError || (state.data !== undefined && state.data.state !== "up");
   // Where a refused key or a wrong address is mended.
   const toProject = (
-    <Link {...projectLink(projectId)} className={buttonVariants({ variant: "ghost" })}>
+    <Link {...projectLink(ids.project)} className={buttonVariants({ variant: "ghost" })}>
       Voir le projet
     </Link>
   );

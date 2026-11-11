@@ -7,7 +7,7 @@ import { StaleNotice } from "#src/components/load-state";
 import { Panel, PanelQuery } from "#src/components/panel";
 import { STATUS_TEXT } from "#src/components/status";
 import { countOf, formatCount } from "#src/lib/format";
-import type { EnvironmentIds } from "#src/lib/links";
+import type { EnvironmentPlace } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { problemOf } from "#src/lib/runs";
 import { ago, useEngineNow } from "#src/lib/time";
@@ -28,7 +28,7 @@ const GHOST: AdminEngine = {
 };
 
 /** How the engine is doing: its outbox, its late wake-ups, its leases, its workers. */
-export function Engine({ ids, revision }: { ids: EnvironmentIds; revision: number }) {
+export function Engine({ ids, revision }: { ids: EnvironmentPlace; revision: number }) {
   const engine = useReadEnvironmentEngine(ids.projectId, ids.environmentId, {
     query: { ...environmentQuery, enabled: revision >= 1 },
   });

@@ -17,6 +17,8 @@ import { isClientError, isFinal, isMoving, retryUnlessEnvironment } from "#src/l
 export function useRun(projectId: string, environmentId: string, runId: string) {
   return useReadEnvironmentRun(projectId, environmentId, encodeURIComponent(runId), {
     query: {
+      // Not before the list of the projects gives the ids of the address's identifiers.
+      enabled: projectId !== "" && environmentId !== "",
       retry: retryUnlessEnvironment,
       staleTime: (query) => (query.state.data && isFinal(query.state.data.status) ? Infinity : 0),
       refetchInterval: (query) =>
@@ -51,6 +53,7 @@ export function useStep(
     encodeURIComponent(stepKey),
     {
       query: {
+        enabled: ids.projectId !== "" && ids.environmentId !== "",
         retry: retryUnlessEnvironment,
         placeholderData: keepPreviousData,
         staleTime: (query) =>

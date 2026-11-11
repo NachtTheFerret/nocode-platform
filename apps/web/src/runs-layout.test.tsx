@@ -12,18 +12,7 @@ import {
   getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
 import { setPreferences } from "#src/lib/preferences";
-import {
-  LOCAL,
-  manyRuns,
-  OTHER_RUN,
-  PROJECT,
-  project,
-  RUN,
-  run,
-  runs,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { manyRuns, OTHER_RUN, project, RUN, run, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -40,7 +29,7 @@ const worker = mockApi(
   })),
 );
 
-const page = `/projects/${PROJECT}/environments/${LOCAL}/runs`;
+const page = `/projects/boutique/environments/local/runs`;
 const key = (name: string) =>
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
 

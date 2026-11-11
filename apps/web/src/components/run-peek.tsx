@@ -9,7 +9,7 @@ import { RunStatusPill, StepRoleIcon, StepStatusIcon } from "#src/components/sta
 import { Time } from "#src/components/time";
 import { IconButton } from "#src/components/ui/icon-button";
 import { formatCount, plural } from "#src/lib/format";
-import { runLink } from "#src/lib/links";
+import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
 import { isClientError, isFinal, NO_STEPS_YET, NO_SUCH_RUN, STALE_RUN } from "#src/lib/runs";
 import { duration, useEngineNow } from "#src/lib/time";
@@ -26,16 +26,14 @@ const LABEL = "text-xs font-medium tracking-wider text-muted-foreground uppercas
  * buttons go from run to run as j and k do, for a finger or a mouse.
  */
 export function RunPeek({
-  projectId,
-  environmentId,
+  place,
   runId,
   onClose,
   onMove,
   hasPrevious,
   hasNext,
 }: {
-  projectId: string;
-  environmentId: string;
+  place: EnvironmentPlace;
   runId: string;
   onClose: () => void;
   /** To the run `by` rows away in the list. */
@@ -44,12 +42,12 @@ export function RunPeek({
   hasNext: boolean;
 }) {
   // The same read as the page of the run, and the same pace: they share its cache.
-  const run = useRun(projectId, environmentId, runId);
+  const run = useRun(place.projectId, place.environmentId, runId);
   // The clock of Postgres when the run was read, as on the page of the run; the browser's before.
   const now = useEngineNow(run.data?.now);
   const steps = run.data?.steps.length ?? 0;
   const more = steps - SHOWN_STEPS;
-  const ids = { projectId, environmentId, runId };
+  const ids = { ...place, runId };
   return (
     <aside
       aria-label="Le run choisi"

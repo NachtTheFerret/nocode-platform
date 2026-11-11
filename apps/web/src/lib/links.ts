@@ -3,53 +3,82 @@ import { linkOptions, useParams } from "@tanstack/react-router";
 // The places of the console, written once: each is both the props of a `<Link>` and what
 // `navigate()` takes. A route renamed is renamed here.
 
-export interface EnvironmentIds {
+/**
+ * Where a page is: the identifiers of its project and its environment, in its address, and their
+ * ids, which the API takes.
+ */
+export interface EnvironmentPlace {
+  project: string;
+  environment: string;
   projectId: string;
   environmentId: string;
 }
 
-export interface RunIds extends EnvironmentIds {
+/** What an address names: the identifiers alone. */
+export type EnvironmentSlugs = Pick<EnvironmentPlace, "project" | "environment">;
+
+export interface RunPlace extends EnvironmentPlace {
   runId: string;
+}
+
+/** The place of an environment of a project, as the list of the projects gives them. */
+export function placeOf(
+  project: { id: string; slug: string },
+  environment: { id: string; slug: string },
+): EnvironmentPlace {
+  return {
+    project: project.slug,
+    environment: environment.slug,
+    projectId: project.id,
+    environmentId: environment.id,
+  };
 }
 
 export const homeLink = () => linkOptions({ to: "/" });
 
 export const settingsLink = () => linkOptions({ to: "/settings" });
 
-export const projectLink = (projectId: string) =>
-  linkOptions({ to: "/projects/$projectId", params: { projectId } });
+export const projectLink = (project: string) =>
+  linkOptions({ to: "/projects/$project", params: { project } });
 
 /** The overview of an environment. */
-export const overviewLink = ({ projectId, environmentId }: EnvironmentIds) =>
+export const overviewLink = ({ project, environment }: EnvironmentSlugs) =>
   linkOptions({
-    to: "/projects/$projectId/environments/$environmentId",
-    params: { projectId, environmentId },
+    to: "/projects/$project/environments/$environment",
+    params: { project, environment },
   });
 
 /** The runs of an environment, filtered, or with a run open beside them. */
 export const runsLink = (
-  { projectId, environmentId }: EnvironmentIds,
+  { project, environment }: EnvironmentSlugs,
   search: { workflow?: string; run?: string } = {},
 ) =>
   linkOptions({
-    to: "/projects/$projectId/environments/$environmentId/runs",
-    params: { projectId, environmentId },
+    to: "/projects/$project/environments/$environment/runs",
+    params: { project, environment },
     search,
   });
 
 /** The page of a run, with one of its steps chosen. */
 export const runLink = (
-  { projectId, environmentId, runId }: RunIds,
+  { project, environment, runId }: EnvironmentSlugs & { runId: string },
   search: { step?: string } = {},
 ) =>
   linkOptions({
-    to: "/projects/$projectId/environments/$environmentId/runs/$runId",
-    params: { projectId, environmentId, runId },
+    to: "/projects/$project/environments/$environment/runs/$runId",
+    params: { project, environment, runId },
     search,
   });
 
-/** The environment of the page, from any route under it; undefined elsewhere. */
-export function useEnvironmentParams(): EnvironmentIds | undefined {
-  const { projectId, environmentId } = useParams({ strict: false }) as Partial<EnvironmentIds>;
-  return projectId && environmentId ? { projectId, environmentId } : undefined;
+/** The identifiers of the environment of the page, from any route under it; undefined elsewhere. */
+export function useEnvironmentSlugs(): EnvironmentSlugs | undefined {
+  const { project, environment } = useParams({ strict: false }) as Partial<EnvironmentSlugs>;
+  return project && environment ? { project, environment } : undefined;
 }
+
+/**
+ * An id where an identifier is expected: a link of before identifiers, or an id pasted. A uuidv7
+ * starts with a digit, which an identifier never does.
+ */
+export const isId = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);

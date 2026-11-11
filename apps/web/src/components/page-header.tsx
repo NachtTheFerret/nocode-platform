@@ -6,7 +6,13 @@ import type { ReactNode } from "react";
 import { pageColumn, type PageWidth } from "#src/components/page-frame";
 import { buttonVariants } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
-import { type EnvironmentIds, homeLink, overviewLink, projectLink, runsLink } from "#src/lib/links";
+import {
+  type EnvironmentPlace,
+  homeLink,
+  overviewLink,
+  projectLink,
+  runsLink,
+} from "#src/lib/links";
 import { navigation } from "#src/lib/navigation";
 import { cn } from "#src/lib/utils";
 
@@ -22,7 +28,7 @@ export interface Crumb {
  * not there, as the heading of its page and the title of its tab do.
  */
 export function environmentCrumbs(
-  ids: EnvironmentIds,
+  ids: EnvironmentPlace,
   names: { project?: string | undefined; environment?: string | undefined; missing: boolean },
   ...tail: Crumb[]
 ): Crumb[] {
@@ -30,14 +36,14 @@ export function environmentCrumbs(
     names.environment ?? (names.missing ? "Environnement introuvable" : "Environnement");
   return [
     { label: "Projets", link: homeLink() },
-    { label: names.project ?? "Projet", link: projectLink(ids.projectId) },
+    { label: names.project ?? "Projet", link: projectLink(ids.project) },
     { label: environment, link: overviewLink(ids) },
     ...tail,
   ];
 }
 
 /** The crumb of the runs of an environment, under it. */
-export function runsCrumb(ids: EnvironmentIds): Crumb {
+export function runsCrumb(ids: EnvironmentPlace): Crumb {
   return { label: "Runs", link: runsLink(ids) };
 }
 

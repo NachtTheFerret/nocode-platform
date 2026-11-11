@@ -13,18 +13,7 @@ import {
   getReadEnvironmentRunMockHandler,
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
-import {
-  engine,
-  LOCAL,
-  PROJECT,
-  project,
-  RUN,
-  run,
-  runs,
-  step,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { engine, project, RUN, run, runs, step, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -37,7 +26,7 @@ const worker = mockApi(
   getReadEnvironmentStepMockHandler(step),
 );
 
-const environment = `/projects/${PROJECT}/environments/${LOCAL}`;
+const environment = `/projects/boutique/environments/local`;
 const unreachable = () =>
   HttpResponse.json(
     { statusCode: 502, problem: "unreachable", message: "did not answer" },

@@ -13,11 +13,12 @@ import { menuItem } from "#src/components/ui/menu";
 import {
   homeLink,
   overviewLink,
+  placeOf,
   projectLink,
   runLink,
   runsLink,
   settingsLink,
-  useEnvironmentParams,
+  useEnvironmentSlugs,
 } from "#src/lib/links";
 import { setPreferences } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
@@ -54,8 +55,8 @@ export function CommandPalette({
 }) {
   const navigate = useNavigate();
   const projects = useListProjects();
-  const { projectId, environmentId } = useEnvironmentParams() ?? {};
-  const placeholder = environmentId ? "Projet, action, id de run…" : "Projet, action…";
+  const here = useEnvironmentSlugs();
+  const placeholder = here ? "Projet, action, id de run…" : "Projet, action…";
   const [query, setQuery] = useState("");
   // Closed in any way, it opens empty again: Ctrl K closes it from outside, where the dialog
   // says nothing of it. Emptied as it opens, not as it closes: its list stays still while it
@@ -84,10 +85,10 @@ export function CommandPalette({
         value: `project:${project.id}`,
         label: project.name,
         hint: "Projet",
-        run: () => navigate(projectLink(project.id)),
+        run: () => navigate(projectLink(project.slug)),
       });
       for (const environment of project.environments) {
-        const ids = { projectId: project.id, environmentId: environment.id };
+        const ids = placeOf(project, environment);
         places.push(
           {
             value: `overview:${environment.id}`,
@@ -138,7 +139,7 @@ export function CommandPalette({
     ];
     const found: Item[] = [];
     const id = query.trim();
-    if (UUID.test(id) && !(projectId && environmentId)) {
+    if (UUID.test(id) && !here) {
       found.push({
         value: `run-elsewhere:${id}`,
         label: id,
@@ -146,8 +147,8 @@ export function CommandPalette({
         run: () => undefined,
       });
     }
-    if (UUID.test(id) && projectId && environmentId) {
-      const ids = { projectId, environmentId, runId: id.toLowerCase() };
+    if (UUID.test(id) && here) {
+      const ids = { ...here, runId: id.toLowerCase() };
       found.push({
         // Its label is what was typed, so that the filter keeps it.
         value: `run:${id}`,
@@ -161,7 +162,7 @@ export function CommandPalette({
       { value: "Aller à", items: places },
       { value: "Actions", items: actions },
     ];
-  }, [projects.data, projectId, environmentId, query, navigate]);
+  }, [projects.data, here, query, navigate]);
 
   return (
     <DialogShell
@@ -192,7 +193,7 @@ export function CommandPalette({
           <span className="relative flex min-w-0 flex-1">
             <Autocomplete.Input
               aria-label={
-                environmentId
+                here
                   ? "Chercher un projet, un environnement, une action, ou coller l'id d'un run"
                   : "Chercher un projet, un environnement ou une action"
               }

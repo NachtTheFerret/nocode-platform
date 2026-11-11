@@ -3,7 +3,7 @@ import { ArrowLeft, List } from "lucide-react";
 import { z } from "zod";
 
 import { CopyButton } from "#src/components/copy-button";
-import { useEnvironmentOf } from "#src/components/environment-state";
+import { usePlace } from "#src/components/environment-state";
 import { QueryState, StaleNotice } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import {
@@ -21,7 +21,7 @@ import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
 import { RunStatusPill } from "#src/components/status";
 import { buttonVariants } from "#src/components/ui/button";
 import { shortId } from "#src/lib/format";
-import { runsLink } from "#src/lib/links";
+import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
 import { isFinal, NO_SUCH_RUN, runStatus, STALE_RUN, statusOf } from "#src/lib/runs";
 import { useEngineNow } from "#src/lib/time";
@@ -29,9 +29,7 @@ import { cn } from "#src/lib/utils";
 
 // In `$runId/index.tsx` and not `$runId.tsx`: a route file whose name starts with `$` reloads the
 // page of a browser test as it renders.
-export const Route = createFileRoute(
-  "/projects/$projectId/environments/$environmentId/runs/$runId/",
-)({
+export const Route = createFileRoute("/projects/$project/environments/$environment/runs/$runId/")({
   validateSearch: z.object({ step: z.string().optional().catch(undefined) }),
   component: RunPage,
 });
@@ -47,20 +45,22 @@ function missingOf(error: unknown) {
 }
 
 function RunPage() {
-  const { projectId, environmentId, runId } = Route.useParams();
+  const { runId, ...params } = Route.useParams();
   const { step } = Route.useSearch();
   const navigate = Route.useNavigate();
   const {
     project,
     environment,
     missing: environmentMissing,
-  } = useEnvironmentOf(projectId, environmentId);
+    place,
+  } = usePlace(params.project, params.environment);
+  // Its ids once the list of the projects names them: the address gives the identifiers.
+  const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
   // The same read as the side pane of the list, and the same pace: they share its cache.
-  const run = useRun(projectId, environmentId, runId);
+  const run = useRun(ids.projectId, ids.environmentId, runId);
   // The clock of Postgres at the last read (every 2 s while the run moves): the engine's clock.
   // The page does not render on the ticks of its own clock.
   const now = useEngineNow(run.data?.now);
-  const ids = { projectId, environmentId };
   const missing = run.data ? undefined : missingOf(run.error);
   const crumbs = environmentCrumbs(
     ids,
@@ -173,8 +173,8 @@ function RunPage() {
                 // The detail of one run: another one never shows, even for a moment, the step of
                 // this one. From step to step, it stays.
                 key={runId}
-                projectId={projectId}
-                environmentId={environmentId}
+                projectId={ids.projectId}
+                environmentId={ids.environmentId}
                 runId={runId}
                 stepKey={chosen}
                 run={data}

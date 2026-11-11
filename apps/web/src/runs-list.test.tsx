@@ -25,7 +25,6 @@ import {
   LOCAL,
   manyRuns,
   OTHER_RUN,
-  PRODUCTION,
   project,
   PROJECT,
   RUN,
@@ -48,7 +47,7 @@ const worker = mockApi(
   getReadEnvironmentRunMockHandler(run),
 );
 
-const page = `/projects/${PROJECT}/environments/${LOCAL}/runs`;
+const page = `/projects/boutique/environments/local/runs`;
 const key = (name: string) =>
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
 const many = manyRuns;
@@ -85,6 +84,22 @@ const settle = () =>
   });
 
 describe("the runs of an environment", () => {
+  it("writes a link of before identifiers, by ids, again with the identifiers, its filter kept", async () => {
+    const screen = await renderApp(
+      `/projects/${PROJECT}/environments/${LOCAL}/runs?workflow=fulfill-order`,
+    );
+
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/boutique/environments/local/runs");
+    expect(screen.router.state.location.search).toMatchObject({ workflow: "fulfill-order" });
+    await expect
+      .element(screen.getByRole("table", { name: "Runs" }))
+      .toMatchTextContent(/fulfill-order/);
+    // The way back skips the address of ids: it was replaced, not pushed.
+    expect(screen.router.history.length).toBe(1);
+  });
+
   it("lists them in a table, their status in words and icons, the most recent first", async () => {
     const screen = await renderApp(page);
     const table = screen.getByRole("table", { name: "Runs" });
@@ -398,7 +413,7 @@ describe("the runs of an environment", () => {
       await userEvent.keyboard("go");
       await expect
         .poll(() => screen.router.state.location.pathname)
-        .toBe(`/projects/${PROJECT}/environments/${LOCAL}`);
+        .toBe(`/projects/boutique/environments/local`);
       await expect
         .poll(() => document.activeElement === document.querySelector("main h1"))
         .toBe(true);
@@ -705,8 +720,8 @@ describe("the runs of an environment", () => {
       .toMatchTextContent(/fulfill-order/);
 
     await screen.router.navigate({
-      to: "/projects/$projectId/environments/$environmentId/runs",
-      params: { projectId: PROJECT, environmentId: PRODUCTION },
+      to: "/projects/$project/environments/$environment/runs",
+      params: { project: "boutique", environment: "production" },
     });
 
     await expect
@@ -819,8 +834,8 @@ describe("the runs of an environment", () => {
     expect(shown()).toEqual(["fulfill-order", "ship-order"]);
 
     void screen.router.navigate({
-      to: "/projects/$projectId/environments/$environmentId/runs",
-      params: { projectId: PROJECT, environmentId: LOCAL },
+      to: "/projects/$project/environments/$environment/runs",
+      params: { project: "boutique", environment: "local" },
       search: { status: "failed" },
     });
 
@@ -1365,7 +1380,7 @@ describe("the runs of an environment", () => {
     await table.getByRole("row").nth(1).dblClick();
     await expect
       .poll(() => screen.router.state.location.pathname)
-      .toBe(`/projects/${PROJECT}/environments/${LOCAL}/runs/${RUN}`);
+      .toBe(`/projects/boutique/environments/local/runs/${RUN}`);
   });
 
   it("says a page past the last run as such, not as an environment with no run", async () => {

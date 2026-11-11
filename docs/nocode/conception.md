@@ -500,6 +500,8 @@ La référence circulaire entre `runs` et `event_occurrences` est voulue. Pour p
 | `runs`              | `wake_at`, partiel où `status in ('pending', 'sleeping', 'waiting')` | tâche de rattrapage            |
 | `runs`              | `lease_until`, partiel où `status = 'running'`                       | baux expirés                   |
 | `runs`              | (`workflow_id`, `created_at desc`)                                   | liste des runs dans l'éditeur  |
+| `runs`              | (`created_at desc`, `id desc`)                                       | runs de l'API d'administration |
+| `runs`              | (`workflow_id`, `finished_at`), partiel où `status = 'failed'`       | échecs des 24 h                |
 | `steps`             | `event_id`, partiel où `kind = 'wait' and status = 'pending'`        | attentes ouvertes              |
 | `event_occurrences` | `created_at`, partiel où `dispatched_at is null`                     | file du dispatcher             |
 | `event_occurrences` | (`event_id`, `seq`)                                                  | événements arrivés en avance   |

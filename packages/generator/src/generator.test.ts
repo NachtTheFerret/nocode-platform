@@ -232,6 +232,19 @@ describe("generate", () => {
     );
   });
 
+  it("writes the label of a table as a comment, whatever it holds", async () => {
+    const documents = boutique();
+    byId(documents.tables, "orders").label = "Commandes */ export const leaked = 1; /* TTC\nou HT";
+    const path = "packages/db/src/tables/orders.ts";
+
+    const [file] = await formatFiles([
+      { path, content: contentOf(generate(documents).files, path) },
+    ]);
+
+    expect(file?.content).toContain("/** Commandes *\\/ export const leaked = 1; /* TTC ou HT */");
+    expect(file?.content).not.toMatch(/^export const leaked/m);
+  });
+
   it("writes a column named expr as a column, not as code", () => {
     const documents = boutique();
     byId(documents.tables, "orders").columns.expr = { type: "string", optional: true };

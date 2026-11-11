@@ -22,6 +22,14 @@ function regionOf() {
   return region;
 }
 
+/**
+ * Puts the region in the page, empty, long before its first notice: a screen reader may not read a
+ * live region added just before its text changes (VoiceOver drops it). The root layout calls it.
+ */
+export function prepareAnnouncements() {
+  regionOf();
+}
+
 /** Says `text` to a screen reader, once, without moving the focus, and shows it a moment. */
 export function announce(text: string) {
   const target = regionOf();

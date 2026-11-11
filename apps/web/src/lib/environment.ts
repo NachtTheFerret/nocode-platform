@@ -1,5 +1,5 @@
 import type { EnvironmentState } from "#src/api/generated/api.schemas";
-import { PROBLEM, type Tone } from "#src/lib/runs";
+import { PROBLEM, PROBLEM_SHORT, type Tone } from "#src/lib/runs";
 
 // How an environment is doing, derived once from its last check: the sidebar, the home page, the
 // project page and the overview all say it the same way.
@@ -24,19 +24,22 @@ export interface Health {
   kind: "checking" | "unverified" | "problem" | "up";
   /** In a few words: « Joignable », « Clé refusée : … ». */
   text: string;
+  /** In a word or two: « Clé refusée ». */
+  short: string;
   tone: Tone;
 }
 
 export function healthOf(check: Check): Health {
   // A failed check says so, whatever the previous one said.
   if (check.isError) {
-    return { kind: "unverified", text: UNVERIFIED, tone: "danger" };
+    return { kind: "unverified", text: UNVERIFIED, short: "Non vérifié", tone: "danger" };
   }
   if (!check.data) {
-    return { kind: "checking", text: "Vérification…", tone: "neutral" };
+    return { kind: "checking", text: "Vérification…", short: "Vérification…", tone: "neutral" };
   }
   if (check.data.state !== "up") {
-    return { kind: "problem", text: PROBLEM[check.data.state], tone: "danger" };
+    const state = check.data.state;
+    return { kind: "problem", text: PROBLEM[state], short: PROBLEM_SHORT[state], tone: "danger" };
   }
-  return { kind: "up", text: "Joignable", tone: "success" };
+  return { kind: "up", text: "Joignable", short: "Joignable", tone: "success" };
 }

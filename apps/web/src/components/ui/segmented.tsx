@@ -13,6 +13,7 @@ export function Segmented<Value extends string | number | boolean>({
   onChange,
   size = "default",
   className,
+  "aria-describedby": describedBy,
 }: {
   label: string;
   value: Value;
@@ -21,11 +22,14 @@ export function Segmented<Value extends string | number | boolean>({
   /** `sm`: 28 px, as tall as the chips and the fields of a toolbar; its options 24 px. */
   size?: "default" | "sm";
   className?: string;
+  /** What says more of the choice: the hint of a setting. */
+  "aria-describedby"?: string | undefined;
 }) {
   return (
     <div
       role="group"
       aria-label={label}
+      aria-describedby={describedBy}
       className={cn(
         "inline-flex max-w-full rounded-lg border bg-muted/40",
         size === "sm" ? "p-px text-xs" : "p-0.5 text-sm",

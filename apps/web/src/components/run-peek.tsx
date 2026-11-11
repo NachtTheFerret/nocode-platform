@@ -11,11 +11,14 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { formatCount, plural } from "#src/lib/format";
 import { runLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
-import { isClientError, isFinal, NO_STEPS_YET, NO_SUCH_RUN } from "#src/lib/runs";
+import { isClientError, isFinal, NO_STEPS_YET, NO_SUCH_RUN, STALE_RUN } from "#src/lib/runs";
 import { duration, useEngineNow } from "#src/lib/time";
 
 /** The steps the pane lists: the page of the run has them all. */
 const SHOWN_STEPS = 40;
+
+/** The label of a part of the pane: « Run », « Étapes », « Entrée », « Sortie ». */
+const LABEL = "text-xs font-medium tracking-wider text-muted-foreground uppercase";
 
 /**
  * The run chosen in the list, beside it or over it: why it is where it is, its steps, what it
@@ -53,9 +56,7 @@ export function RunPeek({
       className="flex h-full min-h-0 min-w-0 flex-col border-l bg-card"
     >
       <div className="flex items-center gap-2 border-b px-3 py-2">
-        <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          Run
-        </span>
+        <span className={LABEL}>Run</span>
         <ShortId id={runId} />
         <span className="ml-auto flex items-center gap-1">
           {/* Off at an end, said by `aria-disabled` only: a disabled button of Base UI keeps the
@@ -129,11 +130,11 @@ export function RunPeek({
                 </dl>
               </div>
               <StaleNotice query={run} className="text-xs">
-                Le run n'a pas pu être relu : il est montré tel qu'il était.
+                {STALE_RUN}
               </StaleNotice>
               <Diagnosis run={data} className="text-xs" />
               <section aria-label="Étapes" className="space-y-1">
-                <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                <h3 className={LABEL}>
                   Étapes ({data.truncated ? "2 000 premières" : formatCount(steps)})
                 </h3>
                 {steps === 0 ? (
@@ -169,16 +170,12 @@ export function RunPeek({
                 )}
               </section>
               <section aria-label="Entrée" className="space-y-1">
-                <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                  Entrée
-                </h3>
+                <h3 className={LABEL}>Entrée</h3>
                 <JsonPreview value={data.input} wrap />
               </section>
               {data.output !== null && (
                 <section aria-label="Sortie" className="space-y-1">
-                  <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                    Sortie
-                  </h3>
+                  <h3 className={LABEL}>Sortie</h3>
                   <JsonPreview value={data.output} wrap />
                 </section>
               )}

@@ -4,10 +4,10 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Folder, List } from "lucide-react";
 
 import { createProject, getListProjectsQueryKey, useListProjects } from "#src/api/generated/api";
-import type { Environment, Project } from "#src/api/generated/api.schemas";
+import type { Environment, Project, Projects } from "#src/api/generated/api.schemas";
 import { EnvironmentStateLine, useEnvironmentState } from "#src/components/environment-state";
 import { useAppForm } from "#src/components/form";
-import { QueryState, StaleNotice } from "#src/components/load-state";
+import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader, ProductionMark } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
@@ -26,7 +26,7 @@ function ProjectsPage() {
       <PageHeader crumbs={[{ label: "Projets" }]} />
       <PageBody>
         <PageHeading>Projets</PageHeading>
-        <StaleNotice query={projects}>
+        <StaleNotice query={projects} why={TOOL_FAILED}>
           Les projets n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
         </StaleNotice>
         {/* The list and the form start at the same height, side by side when the page is wide
@@ -103,7 +103,9 @@ function ProjectCard({ project }: { project: Project }) {
 
 /**
  * An environment of a card: its name and its runs on the first line, how it is doing between them
- * when the card is wide enough, under them otherwise, where a long state reads on whole lines.
+ * when the card is wide enough, under them otherwise, where a long state reads on whole lines. The
+ * three on the baseline of their text: a box that starts with an icon would take its baseline from
+ * the bottom of the icon, its text then a few pixels off the others.
  */
 function EnvironmentLine({
   projectId,
@@ -126,7 +128,6 @@ function EnvironmentLine({
       </span>
       <EnvironmentStateLine
         state={state.data}
-        isPending={state.isPending}
         isError={state.isError}
         className="col-span-2 col-start-1 row-start-2 min-w-0 pb-1 @md:col-span-1 @md:col-start-2 @md:row-start-1 @md:pb-0"
       />
@@ -135,7 +136,9 @@ function EnvironmentLine({
         aria-label={`Les runs de ${environment.name}`}
         className={cn(
           lineLink,
-          "col-start-2 row-start-1 gap-1 text-sm text-muted-foreground hover:text-foreground active:text-foreground @md:col-start-3 [&_svg]:size-3.5",
+          // Its text on the baseline, its icons in the middle of the line, the line in the middle
+          // of its target.
+          "col-start-2 row-start-1 flex-wrap content-center items-baseline gap-1 text-sm text-muted-foreground hover:text-foreground active:text-foreground @md:col-start-3 [&_svg]:size-3.5 [&_svg]:self-center",
         )}
       >
         <List aria-hidden /> Runs <ArrowRight aria-hidden />
@@ -152,7 +155,13 @@ function NewProject() {
     validators: { onSubmit: newProjectSchema },
     onSubmit: async ({ value }) => {
       const project = await createProject(newProjectSchema.parse(value));
-      await queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
+      // Its page reads it from the list: in it at once, from the answer, even when reading the
+      // list again fails (the page would say it does not exist), and without waiting for it.
+      queryClient.setQueryData<Projects>(
+        getListProjectsQueryKey(),
+        (list) => list && { projects: [...list.projects, project] },
+      );
+      void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
       await navigate(projectLink(project.id));
     },
   });

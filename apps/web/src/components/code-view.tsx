@@ -161,6 +161,7 @@ export function CodeView({
         <div className="flex shrink-0 items-center gap-0.5">
           <CopyButton value={text} label="Copier la valeur" />
           <Menu.Root
+            modal={false}
             onOpenChange={(open) => {
               if (open) {
                 setCompact(!(toolbar.current?.checkVisibility() ?? false));

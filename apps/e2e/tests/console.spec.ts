@@ -8,12 +8,10 @@ import { expect, test } from "#tests/fixtures";
 // The console, the platform API and an admin API together: what the console shows is what the
 // project gave, through the platform; what the console asks reaches the project as it should.
 
-test.beforeEach(({ page }) => {
-  test.skip(
-    page.viewportSize()!.width < 1280,
-    "once, on a desktop: the layouts are the other specs'",
-  );
-});
+test.skip(
+  ({ viewport }) => viewport!.width < 1280,
+  "once, on a desktop: the layouts are the other specs'",
+);
 
 interface Journal {
   method: string;
@@ -81,20 +79,17 @@ test("a chip of the status reaches the project as status=failed, and the older p
   await page.getByRole("button", { name: /^Statut/ }).click();
   await page.getByRole("menuitemradio", { name: "Échoué" }).click();
   await expect(page).toHaveURL(/status=failed/);
-  const rows = page.locator("[data-run]");
-  await expect(rows).toHaveCount(25);
+  // The rows shown: the list keeps its rows while it reads the next ones, as many (25), so a
+  // count alone would read the old ones.
+  const shown = () =>
+    page.locator("[data-run]").evaluateAll((elements) => elements.map((row) => row.dataset.run));
   const failed = RUNS.filter((run) => run.status === "failed");
   // The first page is the 25 most recent failed runs, in the order of the project.
-  expect(await rows.evaluateAll((elements) => elements.map((row) => row.dataset.run))).toEqual(
-    failed.slice(0, 25).map((run) => run.id),
-  );
+  await expect.poll(shown).toEqual(failed.slice(0, 25).map((run) => run.id));
   const last = failed[24]!.id;
 
   await page.getByRole("button", { name: /Runs plus anciens/ }).click();
-  await expect(rows).toHaveCount(failed.length - 25);
-  expect(await rows.evaluateAll((elements) => elements.map((row) => row.dataset.run))).toEqual(
-    failed.slice(25).map((run) => run.id),
-  );
+  await expect.poll(shown).toEqual(failed.slice(25).map((run) => run.id));
   const asked = await journal("ok");
   expect(
     asked.some(
@@ -114,6 +109,15 @@ test("an emission whose key holds # and : opens from the timeline, its key encod
   paths,
   openConsole,
 }) => {
+  // What the platform answered to the reads of a step, by address. The journal of the fake cannot
+  // tell what the console asked: the global setup already asked it for this step.
+  const reads: string[] = [];
+  page.on("response", (response) => {
+    const { pathname } = new URL(response.url());
+    if (pathname.includes("/steps/")) {
+      reads.push(`${response.status()} ${pathname.slice(pathname.indexOf("/runs/"))}`);
+    }
+  });
   await openConsole(paths.run(RUN.emitted));
   await page
     .getByRole("table", { name: "Étapes du run" })
@@ -122,12 +126,11 @@ test("an emission whose key holds # and : opens from the timeline, its key encod
     .click();
   await expect.poll(() => new URL(page.url()).searchParams.get("step")).toBe(EMISSION);
   await expect(page.getByRole("heading", { level: 2, name: EMISSION })).toBeVisible();
-  const encoded = encodeURIComponent(EMISSION);
-  const asked = await journal("ok");
-  expect(
-    asked.some((request) => request.path === `runs/${RUN.emitted}/steps/${encoded}`),
-    `the project was asked for runs/${RUN.emitted}/steps/${encoded}`,
-  ).toBe(true);
+  // Its whole key, encoded: cut at its # on the way, by the console or the platform, it would be
+  // a step the project lacks (404).
+  await expect
+    .poll(() => reads, "the reads of the step")
+    .toContain(`200 /runs/${RUN.emitted}/steps/${encodeURIComponent(EMISSION)}`);
 });
 
 const PROBLEMS = [

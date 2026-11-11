@@ -8,13 +8,17 @@ import { isClientError, isFinal, isMoving, retryUnlessEnvironment } from "#src/l
 // of the run and the side pane of the list share them (and their cache), so they never disagree.
 
 /**
- * A run, read again every 2 s until it is finished. A run the platform refused (a 4xx: one the
- * environment does not have, a malformed id) is not asked again: it would not come.
+ * A run, read again every 2 s until it is finished. A finished run never changes: chosen again, or
+ * the tab back in front, it is not read again. A run the platform refused (a 4xx: one the
+ * environment does not have, a malformed id) is not asked again: it would not come. The id of a
+ * link is a segment of the path: one that holds an encoded `/` (`..%2Fworkflows`) would read
+ * another path.
  */
 export function useRun(projectId: string, environmentId: string, runId: string) {
-  return useReadEnvironmentRun(projectId, environmentId, runId, {
+  return useReadEnvironmentRun(projectId, environmentId, encodeURIComponent(runId), {
     query: {
       retry: retryUnlessEnvironment,
+      staleTime: (query) => (query.state.data && isFinal(query.state.data.status) ? Infinity : 0),
       refetchInterval: (query) =>
         (query.state.data && isFinal(query.state.data.status)) || isClientError(query.state.error)
           ? false
@@ -26,8 +30,10 @@ export function useRun(projectId: string, environmentId: string, runId: string) 
 /**
  * A step of a run, as its summary in the run says it is. One that moves is read again with its
  * run, and once more after: the read that finds it ended may come before that of the run, which
- * then reads it no more. While another step of the same run loads, the one shown stays (dimmed by
- * the page, `isPlaceholderData`): the page keeps its height instead of collapsing to a line.
+ * then reads it no more. A step of a finished run, read as its summary says it is, never changes:
+ * chosen again, it is not read again. While another step of the same run loads, the one shown
+ * stays (dimmed by the page, `isPlaceholderData`): the page keeps its height instead of collapsing
+ * to a line.
  */
 export function useStep(
   ids: { projectId: string; environmentId: string; runId: string },
@@ -36,17 +42,21 @@ export function useStep(
   runStatus: string,
 ) {
   const moving = summary !== undefined && isMoving(summary.status) && !isFinal(runStatus);
-  // The key is a segment of the path: an emission's `#1` would be cut off as a fragment, and a `/`
-  // or a `?` would read another path.
+  // The run and the key are segments of the path: an emission's `#1` would be cut off as a
+  // fragment, and a `/` or a `?` would read another path.
   const step = useReadEnvironmentStep(
     ids.projectId,
     ids.environmentId,
-    ids.runId,
+    encodeURIComponent(ids.runId),
     encodeURIComponent(stepKey),
     {
       query: {
         retry: retryUnlessEnvironment,
         placeholderData: keepPreviousData,
+        staleTime: (query) =>
+          isFinal(runStatus) && summary !== undefined && query.state.data?.status === summary.status
+            ? Infinity
+            : 0,
         refetchInterval: (query) =>
           moving ||
           (summary !== undefined &&

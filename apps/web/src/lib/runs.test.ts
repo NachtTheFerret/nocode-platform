@@ -73,6 +73,84 @@ describe("diagnosis", () => {
     );
   });
 
+  it("says a run in the queue that is not late will be taken", () => {
+    const queued = { ...run, status: "pending" as const, wakeAt: null, steps: [] };
+    expect(diagnosis(queued, now)).toEqual({
+      tone: "neutral",
+      text: "En file : un worker va le prendre.",
+    });
+  });
+
+  it("names the worker of a lease without its claim, and until when it holds the run", () => {
+    const running = {
+      ...run,
+      status: "running" as const,
+      // As the engine writes it: `<worker>:<claim>`.
+      leaseOwner: "worker-9:3f2a",
+      leaseUntil: new Date(now + 30_000).toISOString(),
+      steps: [{ ...run.steps[1]!, status: "running", finishedAt: null }],
+    };
+    expect(diagnosis(running, now, "utc")).toEqual({
+      tone: "info",
+      text: expect.stringMatching(
+        /^En cours par worker-9 à l'étape label, essai 3 ; bail jusqu'à .*12:00:30.*\.$/,
+      ),
+    });
+  });
+
+  it("says a run that sleeps until when, and one that should have woken up", () => {
+    const nap = {
+      ...run.steps[0]!,
+      key: "nap",
+      kind: "sleep",
+      status: "pending",
+      finishedAt: null,
+    };
+    const sleeping = {
+      ...run,
+      status: "sleeping" as const,
+      wakeAt: new Date(now + 3_600_000).toISOString(),
+      steps: [nap],
+    };
+    expect(diagnosis(sleeping, now, "utc")).toEqual({
+      tone: "neutral",
+      text: expect.stringMatching(/^Dort \(étape nap\) jusqu'au .*13:00.*, dans 1 heure\.$/),
+    });
+    expect(diagnosis({ ...sleeping, wakeAt: before(2 * 60_000) }, now)).toEqual({
+      tone: "warning",
+      text: "Aurait dû se réveiller il y a 2 minutes : réveil en retard.",
+    });
+  });
+
+  it("says a paused run waits to be resumed", () => {
+    expect(diagnosis({ ...run, status: "paused" }, now)).toEqual({
+      tone: "warning",
+      text: "En pause : il reprend quand on le relance.",
+    });
+  });
+
+  it("says a cancelled run, with its message when it has one", () => {
+    expect(diagnosis({ ...run, status: "cancelled", error: null }, now)).toEqual({
+      tone: "neutral",
+      text: "Annulé.",
+    });
+    expect(
+      diagnosis(
+        { ...run, status: "cancelled", error: { name: "Cancelled", message: "par l'opérateur" } },
+        now,
+      )?.text,
+    ).toBe("Annulé : par l'opérateur");
+  });
+
+  it("says a run that failed outside of its steps with its own message, or that it has none", () => {
+    const steps = run.steps.filter((step) => step.status !== "failed");
+    expect(diagnosis({ ...run, steps }, now)).toEqual({
+      tone: "danger",
+      text: "Échoué : POST https://carrier.example/labels answered 500",
+    });
+    expect(diagnosis({ ...run, steps, error: null }, now)?.text).toBe("Échoué : sans message");
+  });
+
   it("has nothing to say of a run that completed", () => {
     expect(diagnosis({ ...run, status: "completed" }, now)).toBeNull();
   });

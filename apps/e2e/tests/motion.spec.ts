@@ -502,7 +502,7 @@ for (const [name, path] of LOADS) {
     paths,
     openConsole,
   }) => {
-    await openConsole(path(paths));
+    await openConsole(path(paths), { until: "networkidle" });
     const { value, moved } = await shifted(page);
     expect(value, moved.join("\n")).toBeLessThan(0.1);
   });
@@ -520,7 +520,7 @@ test("shifts a failed run less than a twentieth on a cold load, its values drawn
     await new Promise((resolve) => setTimeout(resolve, 400));
     await route.continue();
   });
-  await openConsole(paths.run(RUN.failed));
+  await openConsole(paths.run(RUN.failed), { until: "networkidle" });
   const values = page.getByRole("button", { name: "Copier la valeur" });
   await expect(values.first()).toBeVisible();
   // Every value in its editor.

@@ -68,6 +68,26 @@ describe("the overview of an environment", () => {
     await expect.element(section.getByRole("listitem")).toHaveTextContent("worker-1 · 2 runs");
   });
 
+  it("dates what the engine waits for with the clock of the page when the project gives none", async () => {
+    const before = (ms: number) => new Date(Date.now() - ms).toISOString();
+    worker.use(
+      getReadEnvironmentEngineMockHandler({
+        ...engine,
+        now: null,
+        outbox: { pending: 2, oldest: before(3 * 60_000) },
+        overdue: { seconds: 5, runs: 1, oldest: before(2 * 60_000) },
+      }),
+    );
+    const screen = await renderApp(page);
+    const section = screen.getByRole("region", { name: "Moteur" });
+    const value = (label: string) =>
+      section.getByText(label, { exact: true }).element().nextElementSibling?.textContent;
+
+    await expect.element(section.getByText("worker-1")).toBeVisible();
+    expect(value("Émissions à distribuer")).toMatch(/^2en retardla plus vieille il y a 3 minutes$/);
+    expect(value("Réveils en retard (plus de 5 s)")).toMatch(/^1dû il y a 2 minutes$/);
+  });
+
   it("lists every worker that holds a run, one a line, its whole id", async () => {
     const long = "worker-5f2c9a1e-7b3d-4e8a-9c0f-2a1b3c4d5e6f";
     worker.use(

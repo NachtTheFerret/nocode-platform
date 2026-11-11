@@ -30,10 +30,10 @@ import {
   setPreferences,
   usePreference,
 } from "#src/lib/preferences";
-import { LOCAL, manyRuns, PROJECT, project, run, up, workflows } from "#src/test-fixtures";
+import { LOCAL, manyRuns, PROJECT, project, RUN, run, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   getCheckEnvironmentMockHandler(up),
   getListEnvironmentWorkflowsMockHandler(workflows),
@@ -335,9 +335,40 @@ describe("the title of the tab", () => {
       .filter((title) => title !== "Vitest Browser Tester");
     expect(titles).toEqual(["Runs · Local"]);
   });
+
+  it("names a page that says what is not there, or that failed, rather than the app", async () => {
+    // An answer without its steps: the page of the run cannot render, the router shows its error.
+    worker.use(getReadEnvironmentRunMockHandler({ ...run, steps: undefined as never }));
+    for (const [path, title] of [
+      [`/projects/${LOCAL}`, "Projet introuvable"],
+      [`/projects/${PROJECT}/environments/${PROJECT}`, "Environnement introuvable · Boutique"],
+      [`/projects/${PROJECT}/environments/${LOCAL}/runs/${RUN}`, "Erreur"],
+    ] as const) {
+      const screen = await renderApp(path);
+      await expect.poll(() => document.title, { timeout: 2000 }).toBe(title);
+      const titles = [...document.querySelectorAll("title")]
+        .map((element) => element.textContent)
+        .filter((text) => text !== "Vitest Browser Tester");
+      expect(titles, path).toEqual([title]);
+      await screen.unmount();
+    }
+  });
 });
 
 describe("a copy", () => {
+  it("is said in a live region that was in the page before it: none is created as it comes", async () => {
+    const regions = () => document.querySelectorAll('[role="status"][aria-live="polite"]');
+    for (const region of regions()) {
+      region.remove();
+    }
+
+    await renderApp("/");
+
+    // Before any copy: a region added with its first notice may not be read.
+    await expect.poll(() => regions().length).toBe(1);
+    expect(regions()[0]!.textContent).toBe("");
+  });
+
   it("says it in the one live region of the page, and shows it on its button", async () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     const screen = await render(

@@ -10,10 +10,10 @@ import {
   getListProjectsQueryKey,
   useListProjects,
 } from "#src/api/generated/api";
-import type { Environment } from "#src/api/generated/api.schemas";
+import type { Environment, Projects } from "#src/api/generated/api.schemas";
 import { EnvironmentStateLine, useEnvironmentState } from "#src/components/environment-state";
 import { useAppForm } from "#src/components/form";
-import { QueryState, StaleNotice } from "#src/components/load-state";
+import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader, ProductionMark } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
@@ -40,6 +40,7 @@ function ProjectPage() {
     const title = projects.data ? "Projet introuvable" : "Projet";
     return (
       <>
+        <PageTitle parts={[title]} />
         <PageHeader crumbs={[{ label: "Projets", link: homeLink() }, { label: title }]} />
         {/* The column of the loaded page: its heading, which has the focus, stays where it is. */}
         <PageBody>
@@ -75,7 +76,7 @@ function ProjectPage() {
       <PageHeader crumbs={[{ label: "Projets", link: homeLink() }, { label: project.name }]} />
       <PageBody>
         <PageHeading>{project.name}</PageHeading>
-        <StaleNotice query={projects}>
+        <StaleNotice query={projects} why={TOOL_FAILED}>
           Le projet n'a pas pu être relu : il est montré tel qu'il était.
         </StaleNotice>
         {/* The cards and the form start at the same height, side by side when the page is wide
@@ -143,7 +144,6 @@ function EnvironmentCard({
           of counts): the card keeps its height as « Vérification… » gives way to the answer. */}
       <EnvironmentStateLine
         state={state.data}
-        isPending={state.isPending}
         isError={state.isError}
         className="min-h-[calc(2lh+0.25rem)]"
       />
@@ -206,7 +206,20 @@ function NewEnvironment({ projectId }: { projectId: string }) {
         }
         throw error;
       });
-      await queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
+      // Its page reads it from the list: in it at once, from the answer, even when reading the
+      // list again fails (the page would say it does not exist), and without waiting for it.
+      queryClient.setQueryData<Projects>(
+        getListProjectsQueryKey(),
+        (list) =>
+          list && {
+            projects: list.projects.map((project) =>
+              project.id === projectId
+                ? { ...project, environments: [...project.environments, environment] }
+                : project,
+            ),
+          },
+      );
+      void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
       formApi.reset();
       await navigate(overviewLink({ projectId, environmentId: environment.id }));
     },
@@ -280,61 +293,85 @@ function RemoveEnvironment({
     setAsked(next);
   };
 
-  if (!asked) {
-    return (
+  return (
+    <>
       <Button
         ref={ask}
         variant="ghost"
         size="sm"
-        className="ml-auto"
+        // While it asks, its place stays, unseen: on a phone, the buttons that share its line keep
+        // their width.
+        className={cn("ml-auto", asked && "invisible")}
         aria-label={`Retirer l'environnement ${environment.name}…`}
         onClick={() => answer(true)}
       >
         Retirer…
       </Button>
-    );
-  }
-  // It comes in from where « Retirer… » was, with a short fade; the card grows at once.
-  return (
-    <div className="flex w-full origin-right animate-settle flex-wrap items-center gap-2 rounded-lg border border-destructive/30 p-3 text-sm">
-      <p className="w-full text-muted-foreground">
-        L'outil oublie son adresse et sa clé ; le projet n'est pas touché.
-      </p>
-      <Button
-        ref={confirm}
-        variant="destructive"
-        size="sm"
-        disabled={busy}
-        className="max-md:flex-1"
-        onClick={async () => {
-          setBusy(true);
-          setFailed(false);
-          try {
-            await deleteEnvironment(projectId, environment.id);
-            await queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
-          } catch {
-            setFailed(true);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        Retirer {environment.name}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="max-md:flex-1"
-        aria-label={`Garder l'environnement ${environment.name}`}
-        onClick={() => answer(false)}
-      >
-        Garder
-      </Button>
-      {failed && (
-        <p role="alert" className="w-full text-destructive">
-          L'environnement n'a pas pu être retiré : réessayez.
-        </p>
+      {/* It comes in under where « Retirer… » was, with a short fade; the card grows at once. */}
+      {asked && (
+        <div className="flex w-full origin-right animate-settle flex-wrap items-center gap-2 rounded-lg border border-destructive/30 p-3 text-sm">
+          <p className="w-full text-muted-foreground">
+            L'outil oublie son adresse et sa clé ; le projet n'est pas touché.
+          </p>
+          <Button
+            ref={confirm}
+            variant="destructive"
+            size="sm"
+            disabled={busy}
+            className="max-md:flex-1"
+            onClick={async () => {
+              setBusy(true);
+              setFailed(false);
+              try {
+                // Already gone (another tab, or a removal whose re-read failed): removed all the same.
+                await deleteEnvironment(projectId, environment.id).catch((error: unknown) => {
+                  if ((error as { status?: number }).status !== 404) {
+                    throw error;
+                  }
+                });
+                // Out of the page at once, even when reading the list again fails.
+                queryClient.setQueryData<Projects>(
+                  getListProjectsQueryKey(),
+                  (list) =>
+                    list && {
+                      projects: list.projects.map((project) =>
+                        project.id === projectId
+                          ? {
+                              ...project,
+                              environments: project.environments.filter(
+                                (candidate) => candidate.id !== environment.id,
+                              ),
+                            }
+                          : project,
+                      ),
+                    },
+                );
+                void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
+              } catch {
+                setFailed(true);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Retirer {environment.name}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="max-md:flex-1"
+            aria-label={`Garder l'environnement ${environment.name}`}
+            onClick={() => answer(false)}
+          >
+            Garder
+          </Button>
+          {failed && (
+            <p role="alert" className="w-full text-destructive">
+              L'environnement n'a pas pu être retiré : réessayez.
+            </p>
+          )}
+        </div>
       )}
-    </div>
+    </>
   );
 }

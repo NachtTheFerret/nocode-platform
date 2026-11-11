@@ -507,6 +507,13 @@
     scroll-padding-top: calc(var(--header-h) + 0.5rem);
     scroll-padding-bottom: var(--safe-bottom);
   }
+  /* While a dialog (or the drawer) is open, Base UI locks the scroll of the page: it hides its
+     scroll bar and keeps the gutter, which the backdrop, fixed to the rest of the screen, does not
+     cover. The root paints that gutter: in the colour of the page under the backdrop (black at
+     50 %), not as a bright strip beside it. The menus and popovers lock nothing (`ui/menu.tsx`). */
+  html:has(.motion-backdrop[data-open]) {
+    background-color: color-mix(in srgb, var(--background) 50%, black);
+  }
   /* No grey flash on a tap, and no wait for a double tap (nor a zoom on a row opened by one). */
   a,
   button,

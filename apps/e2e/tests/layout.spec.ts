@@ -41,12 +41,18 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "page not found", path: () => "/nowhere" },
 ];
 
-const project = () => test.info().project.name;
 /** The projects that take the checks of a desktop: Chromium, and Firefox at the same width. */
 const DESKTOPS = ["desktop", "desktop-firefox"];
 /** The project is `owner`, or a desktop of another engine when `owner` is the desktop. */
-const is = (owner: string) =>
-  owner === "desktop" ? DESKTOPS.includes(project()) : project() === owner;
+const is = (owner: string, project: string) =>
+  owner === "desktop" ? DESKTOPS.includes(project) : project === owner;
+
+/**
+ * Skips the tests of the describe it is called in unless the project is one of `owners`, before
+ * their page is made: a skip in their body comes after it.
+ */
+const only = (reason: string, ...owners: string[]) =>
+  test.skip(({ projectName }) => !owners.some((owner) => is(owner, projectName)), reason);
 
 for (const { name, path } of PAGES) {
   test(`${name} fits the screen`, async ({ page, paths, openConsole }) => {
@@ -54,19 +60,21 @@ for (const { name, path } of PAGES) {
     await expectLayout(page);
   });
 
-  // The largest text the settings give, on the smallest screen and on a desktop.
-  test(`${name} fits the screen in the large text`, async ({ page, paths, openConsole }) => {
-    test.skip(!is("phone") && !is("desktop"), "on a phone and a desktop");
-    await openConsole(path(paths), { preferences: { textSize: "large" } });
-    await expectLayout(page);
-  });
+  test.describe(() => {
+    only("on a phone and a desktop", "phone", "desktop");
 
-  test(`${name} reads in both themes`, async ({ page, paths, openConsole }) => {
-    test.skip(!is("phone") && !is("desktop"), "on a phone and a desktop");
-    for (const theme of ["dark", "light"] as const) {
-      await openConsole(path(paths), { preferences: { theme } });
-      expect(await measureContrast(page), theme).toEqual([]);
-    }
+    // The largest text the settings give, on the smallest screen and on a desktop.
+    test(`${name} fits the screen in the large text`, async ({ page, paths, openConsole }) => {
+      await openConsole(path(paths), { preferences: { textSize: "large" } });
+      await expectLayout(page);
+    });
+
+    test(`${name} reads in both themes`, async ({ page, paths, openConsole }) => {
+      for (const theme of ["dark", "light"] as const) {
+        await openConsole(path(paths), { preferences: { theme } });
+        expect(await measureContrast(page), theme).toEqual([]);
+      }
+    });
   });
 }
 
@@ -82,9 +90,9 @@ const WIDTHS = [
 for (const { project: owner, width, height } of WIDTHS) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height } });
+    only(`with the ${owner}`, owner);
     for (const { name, path } of PAGES) {
       test(`${name} fits the screen`, async ({ page, paths, openConsole }) => {
-        test.skip(!is(owner), `with the ${owner}`);
         await openConsole(path(paths));
         await expectLayout(page);
       });
@@ -117,6 +125,7 @@ const frameOf = (page: Page) =>
 for (const width of [1920, 1440]) {
   test.describe(`at ${width} px, the frame of a page`, () => {
     test.use({ viewport: { width, height: 1080 } });
+    only("with the desktop", "desktop");
     for (const { name, path } of PAGES) {
       const narrow = NARROW.includes(name);
       test(
@@ -124,7 +133,6 @@ for (const width of [1920, 1440]) {
           ? `centres ${name} in a narrow column beside the sidebar, the crumbs over its heading`
           : `starts ${name} where the home page starts, the crumbs over its heading`,
         async ({ page, paths, openConsole }) => {
-          test.skip(!is("desktop"), "with the desktop");
           await openConsole(paths.home);
           const home = await frameOf(page);
           await openConsole(path(paths));
@@ -155,49 +163,54 @@ for (const width of [1920, 1440]) {
 
 // The pane of a chosen run is a block of the column: where the column is narrower than the page,
 // it ends short of the right edge, and closes its own side there.
-for (const sidebar of ["open", "closed"] as const) {
-  test(`closes the pane of a run on its right at 1920 px, the sidebar ${sidebar}: against the right edge of the page, or with a border`, async ({
+test.describe(() => {
+  only("with the desktop", "desktop");
+  for (const sidebar of ["open", "closed"] as const) {
+    test(`closes the pane of a run on its right at 1920 px, the sidebar ${sidebar}: against the right edge of the page, or with a border`, async ({
+      page,
+      paths,
+      openConsole,
+    }) => {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await openConsole(paths.runs({ run: RUN.failed }), { preferences: { sidebar } });
+      const pane = page.getByRole("complementary", { name: "Le run choisi" });
+      await expect(pane).toBeVisible();
+      const { short, border } = await pane.evaluate((aside) => ({
+        short:
+          document.querySelector("main")!.getBoundingClientRect().right -
+          aside.getBoundingClientRect().right,
+        border: Number.parseFloat(getComputedStyle(aside).borderRightWidth),
+      }));
+      if (short > 0.5) {
+        expect(
+          border,
+          `its right side, ${Math.round(short)} px short of the edge`,
+        ).toBeGreaterThanOrEqual(1);
+      }
+    });
+  }
+});
+
+test.describe(() => {
+  only("at 1440 px", "desktop");
+  test("sets the cards of three projects two to a row on the home page of a desktop", async ({
     page,
     paths,
     openConsole,
   }) => {
-    test.skip(!is("desktop"), "with the desktop");
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await openConsole(paths.runs({ run: RUN.failed }), { preferences: { sidebar } });
-    const pane = page.getByRole("complementary", { name: "Le run choisi" });
-    await expect(pane).toBeVisible();
-    const { short, border } = await pane.evaluate((aside) => ({
-      short:
-        document.querySelector("main")!.getBoundingClientRect().right -
-        aside.getBoundingClientRect().right,
-      border: Number.parseFloat(getComputedStyle(aside).borderRightWidth),
-    }));
-    if (short > 0.5) {
-      expect(
-        border,
-        `its right side, ${Math.round(short)} px short of the edge`,
-      ).toBeGreaterThanOrEqual(1);
-    }
+    await openConsole(paths.home);
+    const tops = await page
+      .locator("main li:has(> h2)")
+      .evaluateAll((cards) => cards.map((card) => Math.round(card.getBoundingClientRect().top)));
+    expect(tops).toHaveLength(3);
+    expect(tops[1], "the second card beside the first").toBe(tops[0]);
+    expect(tops[2], "the third under them").toBeGreaterThan(tops[0]!);
   });
-}
-
-test("sets the cards of three projects two to a row on the home page of a desktop", async ({
-  page,
-  paths,
-  openConsole,
-}) => {
-  test.skip(!is("desktop"), "at 1440 px");
-  await openConsole(paths.home);
-  const tops = await page
-    .locator("main li:has(> h2)")
-    .evaluateAll((cards) => cards.map((card) => Math.round(card.getBoundingClientRect().top)));
-  expect(tops).toHaveLength(3);
-  expect(tops[1], "the second card beside the first").toBe(tops[0]);
-  expect(tops[2], "the third under them").toBeGreaterThan(tops[0]!);
 });
 
 test.describe("at 320 px, the field of the palette", () => {
   test.use({ viewport: { width: 320, height: 640 } });
+  only("with the phone", "phone");
   for (const { name, path } of PAGES.filter((candidate) =>
     ["home", "overview", "runs", "failed run"].includes(candidate.name),
   )) {
@@ -206,7 +219,6 @@ test.describe("at 320 px, the field of the palette", () => {
       paths,
       openConsole,
     }) => {
-      test.skip(project() !== "phone", "with the phone");
       await openConsole(path(paths));
       await page.keyboard.press("Control+k");
       const field = page.getByRole("combobox");
@@ -282,62 +294,66 @@ async function expectWithin(page: Page, what: string) {
 }
 
 for (const turned of [false, true]) {
-  test(`opens its dialogs and popups within the screen${turned ? ", the screen turned" : ""}`, async ({
-    page,
-    paths,
-    openConsole,
-  }) => {
-    const size = page.viewportSize()!;
+  test.describe(() => {
     if (turned) {
-      test.skip(project() !== "phone", "a phone held sideways");
-      await page.setViewportSize({ width: size.height, height: size.width });
+      only("a phone held sideways", "phone");
     }
-    const width = page.viewportSize()!.width;
-    await openConsole(paths.runs());
+    test(`opens its dialogs and popups within the screen${turned ? ", the screen turned" : ""}`, async ({
+      page,
+      paths,
+      openConsole,
+    }) => {
+      const size = page.viewportSize()!;
+      if (turned) {
+        await page.setViewportSize({ width: size.height, height: size.width });
+      }
+      const width = page.viewportSize()!.width;
+      await openConsole(paths.runs());
 
-    await page.keyboard.press("Control+k");
-    await expect(page.getByRole("combobox")).toBeFocused();
-    await expectWithin(page, "the palette");
-    const close = page.getByRole("button", { name: "Fermer" });
-    if (await close.count()) {
-      await expect(close.first()).toBeInViewport();
-    }
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("combobox")).toHaveCount(0);
-
-    // The sheet of shortcuts.
-    await page.keyboard.press("?");
-    await expect(page.getByRole("dialog", { name: "Raccourcis clavier" })).toBeVisible();
-    await expectWithin(page, "the shortcuts");
-    await expect(
-      page
-        .getByRole("dialog", { name: "Raccourcis clavier" })
-        .getByRole("button", { name: /Fermer/ }),
-    ).toBeInViewport();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-
-    await page.getByRole("button", { name: /^Statut/ }).click();
-    await expect(page.getByRole("menu")).toBeVisible();
-    await expectWithin(page, "the menu of a filter");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("menu")).toHaveCount(0);
-
-    await page
-      .getByRole("button", { name: /^Actions sur le run/ })
-      .first()
-      .click();
-    await expect(page.getByRole("menu")).toBeVisible();
-    await expectWithin(page, "the menu of a row");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("menu")).toHaveCount(0);
-
-    if (width >= 768) {
-      await page.getByRole("button", { name: /^Colonnes/ }).click();
-      await expect(page.getByRole("dialog")).toBeVisible();
-      await expectWithin(page, "the panel of the columns");
+      await page.keyboard.press("Control+k");
+      await expect(page.getByRole("combobox")).toBeFocused();
+      await expectWithin(page, "the palette");
+      const close = page.getByRole("button", { name: "Fermer" });
+      if (await close.count()) {
+        await expect(close.first()).toBeInViewport();
+      }
       await page.keyboard.press("Escape");
-    }
-    await settled(page);
+      await expect(page.getByRole("combobox")).toHaveCount(0);
+
+      // The sheet of shortcuts.
+      await page.keyboard.press("?");
+      await expect(page.getByRole("dialog", { name: "Raccourcis clavier" })).toBeVisible();
+      await expectWithin(page, "the shortcuts");
+      await expect(
+        page
+          .getByRole("dialog", { name: "Raccourcis clavier" })
+          .getByRole("button", { name: /Fermer/ }),
+      ).toBeInViewport();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+
+      await page.getByRole("button", { name: /^Statut/ }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await expectWithin(page, "the menu of a filter");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+
+      await page
+        .getByRole("button", { name: /^Actions sur le run/ })
+        .first()
+        .click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await expectWithin(page, "the menu of a row");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+
+      if (width >= 768) {
+        await page.getByRole("button", { name: /^Colonnes/ }).click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await expectWithin(page, "the panel of the columns");
+        await page.keyboard.press("Escape");
+      }
+      await settled(page);
+    });
   });
 }

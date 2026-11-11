@@ -263,6 +263,27 @@ export function RunTimeline({
         .getVirtualItems()
         .map((item) => ({ step: rows[item.index]!, index: item.index, item }))
     : rows.map((step, index) => ({ step, index, item: null }));
+  // One stop of Tab for the steps, as for the rows of the runs, the arrows moving between them:
+  // the step that had the focus last, the chosen one, or the first drawn (a long run draws a few).
+  const [focused, setFocused] = useState<string>();
+  const drawn = (key: string | undefined) =>
+    key !== undefined && list.some(({ step }) => step.key === key);
+  const stop = drawn(focused) ? focused : drawn(selected) ? selected : list[0]?.step.key;
+  /** Focuses the step at `index` of the rows, drawn first when a long run has not drawn it yet. */
+  const focusRow = (index: number) => {
+    if (index < 0 || index >= rows.length) {
+      return;
+    }
+    const find = () =>
+      scroller.current?.querySelector<HTMLElement>(`[role="row"][data-index="${index}"]`);
+    const row = find();
+    if (row) {
+      row.focus();
+      return;
+    }
+    virtualizer.scrollToIndex(index);
+    requestAnimationFrame(() => find()?.focus());
+  };
   // As tall as the field and the axis beside them, on one line each.
   const chip = "h-7 min-h-[28px] whitespace-nowrap";
 
@@ -351,6 +372,8 @@ export function RunTimeline({
           <div
             ref={scroller}
             className="max-h-[60svh] overflow-y-auto @2xl:max-h-[min(36rem,70svh)]"
+            // A step the arrows bring into sight stops under the sticky header, not behind it.
+            style={{ scrollPaddingTop: headerHeight }}
           >
             {/* On a touch screen, the target of 44 px of a sort button holds within it: the box of
                 the rows hides for good what sticks out above its top. */}
@@ -415,7 +438,10 @@ export function RunTimeline({
                   now={now}
                   change={changes.get(step.key)}
                   selected={step.key === selected}
+                  tabbable={step.key === stop}
                   onSelect={() => onSelect(step.key)}
+                  onFocus={() => setFocused(step.key)}
+                  onMove={(by) => focusRow(index + by)}
                   // Measured: a row is as tall as its text, on one line or two.
                   measure={item ? virtualizer.measureElement : undefined}
                   style={
@@ -476,7 +502,10 @@ function StepRow({
   now,
   change,
   selected,
+  tabbable,
   onSelect,
+  onFocus,
+  onMove,
   measure,
   style,
 }: {
@@ -488,7 +517,12 @@ function StepRow({
   /** Whether the last read brought it, or moved its status: it flashes once. */
   change: Change | undefined;
   selected: boolean;
+  /** The one step that Tab reaches. */
+  tabbable: boolean;
   onSelect: () => void;
+  onFocus: () => void;
+  /** To the step `by` rows away: ArrowDown and ArrowUp. */
+  onMove: (by: number) => void;
   measure?: ((element: HTMLDivElement | null) => void) | undefined;
   style?: CSSProperties;
 }) {
@@ -514,12 +548,16 @@ function StepRow({
       // The header is row 1.
       aria-rowindex={index + 2}
       aria-selected={selected}
-      tabIndex={0}
+      tabIndex={tabbable ? 0 : -1}
       onClick={onSelect}
+      onFocus={(event) => event.target === event.currentTarget && onFocus()}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onSelect();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          onMove(event.key === "ArrowDown" ? 1 : -1);
         }
       }}
       style={style}

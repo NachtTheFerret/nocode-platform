@@ -140,23 +140,32 @@ export function QueryState<T, E = unknown>({
 }
 
 /**
+ * Why the tool's own data (its projects) could not be read: its server, not an environment. One
+ * sentence for an error and for no answer: behind its proxy, an API that is down answers a 502.
+ */
+export const TOOL_FAILED = "Le serveur de l'outil a renvoyé une erreur, ou n'a pas répondu.";
+
+/**
  * Data that could not be read again, kept on the page: said one way everywhere, with why. Nothing
  * while the last read went well, or before there is data (`QueryState` says that).
  */
 export function StaleNotice({
   query,
   children,
+  why: given,
   className,
 }: {
   query: { data: unknown; isError: boolean; error: unknown };
   /** What is kept, in a sentence: « Le run n'a pas pu être relu : il est montré tel qu'il était. » */
   children: ReactNode;
+  /** Why, in French: the problem of the environment read by default. */
+  why?: string;
   className?: string;
 }) {
   if (!query.isError || query.data === undefined) {
     return null;
   }
-  const why = failureOf(query.error);
+  const why = given ?? failureOf(query.error);
   return (
     <p
       role="status"
@@ -176,6 +185,7 @@ export function RouteError() {
   const router = useRouter();
   return (
     <>
+      <PageTitle parts={["Erreur"]} />
       <PageHeader width="narrow" crumbs={[{ label: "Erreur" }]} />
       <PageBody width="narrow">
         <PageHeading>Erreur</PageHeading>

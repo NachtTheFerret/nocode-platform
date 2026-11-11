@@ -71,7 +71,7 @@ export function RowMenu({
 }) {
   const item = cn(menuItem, "[&_svg]:size-4 [&_svg]:text-muted-foreground");
   return (
-    <Menu.Root handle={menu}>
+    <Menu.Root handle={menu} modal={false}>
       {({ payload: run }) => {
         if (!run) {
           return null;

@@ -1,4 +1,4 @@
-import { type Page, test as base } from "@playwright/test";
+import { type Page, type Request, test as base } from "@playwright/test";
 
 import { NOW } from "#fixtures/data";
 import { type E2eFixture, readFixture, type ShopEnvironment } from "#fixtures/environments";
@@ -46,7 +46,8 @@ export type Paths = ReturnType<typeof pathsOf>;
 
 /**
  * Waits until the page is drawn as it will stay: its fonts loaded, its heading there, nothing
- * loading or marked busy, its transitions over. Never a fixed delay.
+ * loading or marked busy, no environment still being checked, its transitions over. Never a
+ * fixed delay.
  */
 export async function settled(page: Page) {
   await page.waitForFunction(() => {
@@ -57,10 +58,59 @@ export async function settled(page: Page) {
       document.fonts.status === "loaded" &&
       document.querySelector("main h1") !== null &&
       document.querySelector('[aria-busy="true"]') === null &&
-      !loading
+      !loading &&
+      // The line of an environment whose state has not come yet: text, not a status.
+      !document.body.textContent?.includes("Vérification…")
     );
   });
   await still(page);
+}
+
+/**
+ * How long the network stays quiet after the load before the page counts as loaded: above the
+ * longest gap measured between two requests of a page (154 ms, between the projects and the
+ * states of their environments, the CPU slowed six times), half of the 500 ms of `networkidle`.
+ */
+const QUIET_MS = 250;
+
+/** How long a page may keep the network busy after its load: half of the test timeout. */
+const QUIET_DEADLINE_MS = 15_000;
+
+/**
+ * Goes to `path`, and waits for its load, then for QUIET_MS without a request in flight. Past
+ * QUIET_DEADLINE_MS it fails with what is still in flight; it stops when the page closes.
+ */
+async function gotoQuiet(page: Page, path: string) {
+  const inFlight = new Set<Request>();
+  let last = Date.now();
+  const started = (request: Request) => {
+    inFlight.add(request);
+    last = Date.now();
+  };
+  const ended = (request: Request) => {
+    inFlight.delete(request);
+    last = Date.now();
+  };
+  page.on("request", started);
+  page.on("requestfinished", ended);
+  page.on("requestfailed", ended);
+  try {
+    await page.goto(path, { waitUntil: "load" });
+    const deadline = Date.now() + QUIET_DEADLINE_MS;
+    while (!page.isClosed() && (inFlight.size > 0 || Date.now() - last < QUIET_MS)) {
+      if (Date.now() > deadline) {
+        const urls = [...inFlight].map((request) => request.url());
+        throw new Error(
+          `${path} kept the network busy for ${QUIET_DEADLINE_MS} ms; still in flight: ${urls.join(", ") || "none, but requests kept starting"}`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  } finally {
+    page.off("request", started);
+    page.off("requestfinished", ended);
+    page.off("requestfailed", ended);
+  }
 }
 
 /** Waits until the transitions and the animations that end have ended (2 s at most), and two frames. */
@@ -81,6 +131,11 @@ export async function still(page: Page) {
 interface OpenOptions {
   /** On top of `live: 0`: the list is read once, unless a test is about the live mode. */
   preferences?: Preferences;
+  /**
+   * When the page counts as loaded: QUIET_MS without a request after its load (the default),
+   * or Playwright's `networkidle`, 500 ms, for a test that measures what shifts as it loads.
+   */
+  until?: "quiet" | "networkidle";
 }
 
 interface Fixtures {
@@ -95,7 +150,23 @@ interface Fixtures {
   openConsole: (path: string, options?: OpenOptions) => Promise<void>;
 }
 
-export const test = base.extend<Fixtures>({
+interface WorkerFixtures {
+  /**
+   * The name of the Playwright project. A test that is not for a project skips by it in its
+   * describe, `test.skip(({ projectName }) => …)`, before its context and its page are made: a
+   * skip in the body comes after them (up to 0.9 s a test on the iPad).
+   */
+  projectName: string;
+}
+
+export const test = base.extend<Fixtures, WorkerFixtures>({
+  projectName: [
+    // oxlint-disable-next-line no-empty-pattern -- Playwright reads the dependencies of a fixture from its pattern.
+    async ({}, provide, workerInfo) => {
+      await provide(workerInfo.project.name);
+    },
+    { scope: "worker" },
+  ],
   // oxlint-disable-next-line no-empty-pattern -- Playwright reads the dependencies of a fixture from its pattern.
   fixture: async ({}, provide) => {
     await provide(readFixture());
@@ -105,7 +176,7 @@ export const test = base.extend<Fixtures>({
   },
   openConsole: async ({ page }, provide) => {
     let opened = 0;
-    await provide(async (path, { preferences = {} } = {}) => {
+    await provide(async (path, { preferences = {}, until = "quiet" } = {}) => {
       opened += 1;
       await page.clock.setFixedTime(NOW);
       await page.addInitScript(
@@ -124,7 +195,11 @@ export const test = base.extend<Fixtures>({
         },
         { key: PREFERENCES_KEY, value: JSON.stringify({ live: 0, ...preferences }), order: opened },
       );
-      await page.goto(path, { waitUntil: "networkidle" });
+      if (until === "networkidle") {
+        await page.goto(path, { waitUntil: "networkidle" });
+      } else {
+        await gotoQuiet(page, path);
+      }
       await settled(page);
     });
   },

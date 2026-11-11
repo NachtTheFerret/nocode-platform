@@ -48,18 +48,6 @@ export const CHECKS = [
 ] as const;
 export type Check = (typeof CHECKS)[number];
 
-/** What a page shows of each check: the default of `expectLayout`. All of them. */
-export const DEFAULT_CHECKS: readonly Check[] = CHECKS;
-
-export interface LayoutOptions {
-  /** Selectors of more elements that may scroll. */
-  scrollers?: string[];
-  /** Selectors of more elements whose words may break anywhere. */
-  breakAnywhere?: string[];
-  /** Selectors of controls exempt from the target size: say why where it is used. */
-  smallTargets?: string[];
-}
-
 export interface LayoutReport {
   /** The width the test set. */
   width: number;
@@ -83,13 +71,12 @@ interface AuditInput {
   width: number;
   scrollers: string;
   breakAnywhere: string;
-  exempt: string;
   /** At most this many entries per list. */
   limit: number;
 }
 
 /** Runs in the page: self-contained, as Playwright sends its source. */
-function audit({ width, scrollers, breakAnywhere, exempt, limit }: AuditInput): LayoutReport {
+function audit({ width, scrollers, breakAnywhere, limit }: AuditInput): LayoutReport {
   const root = document.documentElement;
   const styles = new Map<Element, CSSStyleDeclaration>();
   const styleOf = (element: Element) => {
@@ -292,11 +279,7 @@ function audit({ width, scrollers, breakAnywhere, exempt, limit }: AuditInput): 
     ].join(","),
   );
   for (const element of controls) {
-    if (
-      !shown(element) ||
-      element.matches(':disabled, [aria-disabled="true"]') ||
-      (exempt && element.closest(exempt))
-    ) {
+    if (!shown(element) || element.matches(':disabled, [aria-disabled="true"]')) {
       continue;
     }
     const style = styleOf(element);
@@ -474,16 +457,15 @@ function audit({ width, scrollers, breakAnywhere, exempt, limit }: AuditInput): 
 }
 
 /** Measures the page as it is drawn now, at the width of the viewport the test set. */
-export async function measureLayout(page: Page, options: LayoutOptions = {}) {
+export async function measureLayout(page: Page) {
   const viewport = page.viewportSize();
   if (!viewport) {
     throw new Error("The layout checks need a viewport of a set size");
   }
   return page.evaluate(audit, {
     width: viewport.width,
-    scrollers: [...SCROLLERS, ...(options.scrollers ?? [])].join(", "),
-    breakAnywhere: [...BREAK_ANYWHERE, ...(options.breakAnywhere ?? [])].join(", "),
-    exempt: (options.smallTargets ?? []).join(", "),
+    scrollers: SCROLLERS.join(", "),
+    breakAnywhere: BREAK_ANYWHERE.join(", "),
     limit: 30,
   });
 }
@@ -498,21 +480,18 @@ const MESSAGES: Record<Check, string> = {
 };
 
 /**
- * Measures the page and expects each of `checks` to find nothing, softly: one failure per check,
- * all of them reported. The whole measure is attached to the test, as layout.json.
+ * Measures the page and expects each check to find nothing, softly: one failure per check, all
+ * of them reported. The whole measure is attached to the test, as layout.json.
  */
-export async function expectLayout(
-  page: Page,
-  { checks = DEFAULT_CHECKS, ...options }: LayoutOptions & { checks?: readonly Check[] } = {},
-) {
-  const report = await measureLayout(page, options);
+export async function expectLayout(page: Page) {
+  const report = await measureLayout(page);
   await test.info().attach("layout.json", {
     body: JSON.stringify(report, null, 2),
     contentType: "application/json",
   });
   const { width, coarse } = report;
   const at = `at ${width} px${coarse ? ", touch" : ""}`;
-  for (const check of checks) {
+  for (const check of CHECKS) {
     const found = report[check];
     expect
       .soft(

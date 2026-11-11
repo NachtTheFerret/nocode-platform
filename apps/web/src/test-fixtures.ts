@@ -17,23 +17,43 @@ export const LOCAL = "0198f0b2-0000-7000-8000-000000000002";
 export const PRODUCTION = "0198f0b2-0000-7000-8000-000000000003";
 export const RUN = "0198f0b2-0000-7000-8000-000000000004";
 export const OTHER_RUN = "0198f0b2-0000-7000-8000-000000000005";
+/** The API of the project, deployed in both environments. */
+export const MAIN_API = "0198f0b2-0000-7000-8000-000000000006";
 
 export const project: Project = {
   id: PROJECT,
+  slug: "boutique",
   name: "Boutique",
   createdAt: "2026-11-10T09:00:00.000Z",
+  applications: [{ id: MAIN_API, slug: "api", name: "API principale", type: "api" }],
   environments: [
     {
       id: LOCAL,
+      slug: "local",
       name: "Local",
       url: "http://localhost:3000",
       createdAt: "2026-11-10T09:00:00.000Z",
+      deployments: [
+        {
+          applicationId: MAIN_API,
+          url: "http://localhost:3000",
+          keySetAt: "2026-11-10T09:00:00.000Z",
+        },
+      ],
     },
     {
       id: PRODUCTION,
+      slug: "production",
       name: "Production",
       url: "https://api.boutique.example",
       createdAt: "2026-11-10T09:01:00.000Z",
+      deployments: [
+        {
+          applicationId: MAIN_API,
+          url: "https://api.boutique.example",
+          keySetAt: "2026-11-10T09:01:00.000Z",
+        },
+      ],
     },
   ],
 };

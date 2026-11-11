@@ -59,6 +59,11 @@ export const newProjectSchema = z.object({
   name: z.string().trim().min(1, "Donnez un nom au projet").max(100, "100 caractères au plus"),
 });
 
+/** Whether `url` is an http(s) address `new URL` reads, as the check of the format says. */
+function isHttpUrl(url: string) {
+  return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol);
+}
+
 /**
  * The address of one API of the project, as the user pastes it: http(s), with no /admin/v1. The
  * platform appends `/admin/v1/<what it reads>` and sends the key there: credentials, a query or a
@@ -66,16 +71,23 @@ export const newProjectSchema = z.object({
  * kept as its origin and its path, normalized. Local addresses stay allowed: local use needs them.
  */
 const apiUrl = z
-  // `abort`: zod runs the later checks after a failed one, and the refines parse the address, which
-  // would throw on what is not one. A value that is no http(s) address gets this message alone.
-  .url({ protocol: /^https?$/, error: "Une adresse en http:// ou https://", abort: true })
+  // zod runs the later checks after a failed one: they pass what is no http(s) address, which
+  // gets this message alone. Not `abort`: a body of two shapes (addEnvironmentSchema) would then
+  // fail both shapes alike, and say "Invalid input" instead of this message.
+  .url({ protocol: /^https?$/, error: "Une adresse en http:// ou https://" })
   .max(2048, "2 048 caractères au plus")
   .refine((url) => {
+    if (!isHttpUrl(url)) {
+      return true;
+    }
     const { username, password } = new URL(url);
     return username === "" && password === "";
   }, "Sans identifiant ni mot de passe : l'outil s'annonce avec la clé")
   // Checked on the text: an empty `?` or `#` leaves no trace in a parsed URL.
-  .refine((url) => !/[?#]/.test(url), "Sans ? ni # : l'adresse de l'API seulement")
+  .refine(
+    (url) => !isHttpUrl(url) || !/[?#]/.test(url),
+    "Sans ? ni # : l'adresse de l'API seulement",
+  )
   .transform((url) => {
     const { origin, pathname } = new URL(url);
     return `${origin}${pathname}`.replace(/\/+$/, "").replace(/\/admin\/v1$/, "");
@@ -105,18 +117,145 @@ export const newEnvironmentSchema = z.object({
   key: adminKey,
 });
 
+/** What an application of a project is: an API, which serves an admin API, or a web app. */
+export const APPLICATION_TYPES = ["api", "web"] as const;
+export const applicationTypeSchema = z.enum(APPLICATION_TYPES);
+export type ApplicationType = z.infer<typeof applicationTypeSchema>;
+
+/** The most applications a project has: what the Flux is drawn and tested for. */
+export const MAX_APPLICATIONS = 12;
+
+/** An identifier the user gives, or the one the platform computes from the name when none. */
+const slug = (reserved: boolean) =>
+  z
+    .string()
+    .trim()
+    .max(SLUG_MAX, `${SLUG_MAX} caractères au plus`)
+    .regex(SLUG_PATTERN, "Des minuscules, des chiffres et des tirets, une lettre d'abord")
+    .refine(
+      (value) => !reserved || !RESERVED_SLUGS.includes(value),
+      "Cet identifiant est pris par une page de la console",
+    );
+
+const name = (empty: string) => z.string().trim().min(1, empty).max(50, "50 caractères au plus");
+
+export const newApplicationSchema = z.object({
+  /** Its id in the definition: what its admin API says it is. */
+  slug: slug(false),
+  name: name("Donnez un nom à l'application"),
+  type: applicationTypeSchema,
+});
+
+export const renameApplicationSchema = z.object({ name: name("Donnez un nom à l'application") });
+export const renameProjectSchema = newProjectSchema;
+
+/**
+ * What an environment deploys of an application: its address, and for an API its key; or nothing.
+ * The key may be left out to keep the one the platform has, at the same address only.
+ */
+const deploymentInput = <Ref extends z.ZodType>(ref: Ref) =>
+  z.discriminatedUnion("deployed", [
+    z.object({
+      application: ref,
+      deployed: z.literal(true),
+      url: apiUrl,
+      key: adminKey.optional(),
+    }),
+    z.object({ application: ref, deployed: z.literal(false) }),
+  ]);
+
+/** Each application of the project once, by its id: the form says what it knew. */
+const deploymentsInput = z
+  .array(deploymentInput(z.uuid()))
+  .max(MAX_APPLICATIONS)
+  .refine(
+    (list) => new Set(list.map((item) => item.application)).size === list.length,
+    "Une application à la fois",
+  );
+
+/** An environment and what it deploys, as the guided page sends it. */
+export const environmentDeploymentsSchema = z.object({
+  name: newEnvironmentSchema.shape.name,
+  slug: slug(true).optional(),
+  deployments: deploymentsInput,
+});
+
+/** The environment as it was made before applications were declared, or with its deployments. */
+export const addEnvironmentSchema = z.union([newEnvironmentSchema, environmentDeploymentsSchema]);
+
+export const saveEnvironmentSchema = environmentDeploymentsSchema.omit({ slug: true });
+
+/** A new project, with its applications and its first environment, which name them by their id. */
+export const createProjectSchema = newProjectSchema.extend({
+  slug: slug(true).optional(),
+  applications: z
+    .array(newApplicationSchema)
+    .max(MAX_APPLICATIONS, `${MAX_APPLICATIONS} applications au plus`)
+    .refine(
+      (list) => new Set(list.map((item) => item.slug)).size === list.length,
+      "Deux applications ont le même identifiant",
+    )
+    .refine(
+      (list) => new Set(list.map((item) => item.name)).size === list.length,
+      "Deux applications ont le même nom",
+    )
+    .optional(),
+  environment: z
+    .object({
+      name: newEnvironmentSchema.shape.name,
+      slug: slug(true).optional(),
+      deployments: z.array(deploymentInput(slug(false))).max(MAX_APPLICATIONS),
+    })
+    .optional(),
+});
+
+export const applicationSchema = z.object({
+  id: z.uuid(),
+  slug: z.string(),
+  name: z.string(),
+  type: applicationTypeSchema,
+});
+
+/** Where an environment deploys an application: never its key, only when it was given. */
+export const deploymentSchema = z.object({
+  applicationId: z.uuid(),
+  url: z.string(),
+  keySetAt: z.iso.datetime({ offset: true }).nullable(),
+});
+
 export const environmentSchema = z.object({
   id: z.uuid(),
+  slug: z.string(),
   name: z.string(),
-  url: z.string(),
+  /** The address of the first application it deploys; none when it deploys nothing. */
+  url: z.string().nullable(),
   createdAt: z.iso.datetime({ offset: true }),
+  /** In the order the applications were declared. */
+  deployments: z.array(deploymentSchema),
 });
 
 export const projectSchema = z.object({
   id: z.uuid(),
+  slug: z.string(),
   name: z.string(),
   createdAt: z.iso.datetime({ offset: true }),
+  /** In the order they were declared. */
+  applications: z.array(applicationSchema),
   environments: z.array(environmentSchema),
+});
+
+/**
+ * A test of an address before it is saved: the admin API of an API with its key, or a web app's
+ * page. Without a key, the one the platform keeps for this application in this environment, at
+ * the same address only: a kept key never goes to another address.
+ */
+export const connectionTestSchema = z.object({
+  type: applicationTypeSchema,
+  url: apiUrl,
+  key: adminKey.optional(),
+  stored: z
+    .object({ projectId: z.uuid(), environmentId: z.uuid(), applicationId: z.uuid() })
+    .optional(),
 });
 
 export const projectsSchema = z.object({ projects: z.array(projectSchema) });
@@ -137,6 +276,19 @@ export const ENVIRONMENT_PROBLEMS = [
 ] as const;
 export const environmentProblemSchema = z.enum(ENVIRONMENT_PROBLEMS);
 export type EnvironmentProblem = z.infer<typeof environmentProblemSchema>;
+
+/** What a connection test found: never a 502, a state, with what answered. */
+export const connectionResultSchema = z.object({
+  state: z.union([z.literal("up"), environmentProblemSchema]),
+  message: z.string().optional(),
+  /** An API: which application answered (revision 2), and the revision of its admin API. */
+  self: z.string().nullable().optional(),
+  revision: z.int().optional(),
+  /** A web app: the status of its page. */
+  http: z.object({ status: z.int() }).optional(),
+  /** How long it took to answer, in milliseconds. */
+  ms: z.int(),
+});
 
 export const environmentStateSchema = z.discriminatedUnion("state", [
   z.object({
@@ -164,5 +316,8 @@ export const environmentErrorSchema = z.object({
 });
 
 export type Project = z.infer<typeof projectSchema>;
+export type Application = z.infer<typeof applicationSchema>;
+export type Deployment = z.infer<typeof deploymentSchema>;
 export type Environment = z.infer<typeof environmentSchema>;
+export type ConnectionResult = z.infer<typeof connectionResultSchema>;
 export type EnvironmentState = z.infer<typeof environmentStateSchema>;

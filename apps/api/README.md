@@ -31,9 +31,30 @@ environnements (tables `projects`, `applications`, `environments`), et ce que ch
 déploie de chaque application (`deployments` : une adresse, et pour une API sa clé), puis relaie à
 l'interface ce que l'API d'administration d'un environnement dit de ses runs (`/admin/v1` du
 projet généré, lue par sa première API). Projets et environnements ont un identifiant tiré de leur
-nom, numéroté s'il est pris, fixé ensuite (ADR 0017). Tant que la console ne déclare pas les
-applications, un environnement ajouté déploie la première API du projet, déclarée `api`
-« API principale » s'il n'en a pas.
+nom, numéroté s'il est pris, fixé ensuite (ADR 0017), ou celui que donne le formulaire (`new` est
+pris par les pages de la console).
+
+- `POST /projects` crée un projet, et s'il les donne ses applications (12 au plus, chacune son
+  identifiant, celui de `apps/<id>.json`, son nom et son type, `api` ou `web`) et son premier
+  environnement, en une transaction. `PATCH /projects/:id` le renomme.
+- `POST /projects/:id/applications` ajoute une application (409 si son identifiant ou son nom est
+  pris, 400 au-delà de 12, même pour deux ajouts en même temps) ; `PATCH` la renomme, son
+  identifiant et son type restent ; `DELETE` la retire, et chaque environnement oublie son
+  adresse et sa clé.
+- `POST /projects/:id/environments` prend ce que l'environnement déploie de chaque application
+  (`deployments`, chacune une fois : un formulaire qui n'en connaît pas une est en retard, 409), ou
+  l'ancien corps `{ name, url, key }`, qui déploie la première API du projet, déclarée `api`
+  « API principale » s'il n'en a pas. `PUT …/environments/:id` l'enregistre de même. Une API
+  déployée demande sa clé, sauf à l'adresse pour laquelle la clé gardée a été scellée : changer
+  l'adresse demande la clé de nouveau, une clé gardée ne part jamais vers une autre adresse. Une
+  application web n'a pas de clé. Une application que l'environnement ne déploie plus est oubliée,
+  avec sa clé.
+- `POST /connection-tests` essaie une adresse avant de l'enregistrer : l'API d'administration
+  d'une API, avec la clé donnée dans le corps (jamais dans l'adresse) ou celle que l'outil garde
+  pour cette application, à sa propre adresse seulement (400 sinon, rien n'est envoyé), lue sans
+  le cache d'une minute ; ou la page d'une application web, sans clé. Elle répond 200 avec l'état
+  (`up` ou le problème), l'application qui a répondu (`self`, révision 2) et le temps de réponse,
+  jamais 502.
 
 - L'adresse d'un environnement est en http(s), sans identifiant, `?` ni `#`, de 2 048 caractères
   au plus ; l'outil en garde l'origine et le chemin. Les adresses locales restent permises.

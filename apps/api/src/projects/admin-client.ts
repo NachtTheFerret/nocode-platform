@@ -183,7 +183,11 @@ async function call(dispatcher: Dispatcher, target: AdminTarget, url: URL) {
   try {
     return await fetch(url, {
       dispatcher,
-      headers: { authorization: `Bearer ${target.key}`, accept: "application/json" },
+      // No key: the page of a web app, which is asked for nothing else.
+      headers:
+        target.key === ""
+          ? { accept: "text/html, */*" }
+          : { authorization: `Bearer ${target.key}`, accept: "application/json" },
       // It covers the body too: an answer that stalls halfway is an environment that does not answer.
       signal: AbortSignal.timeout(ADMIN_TIMEOUT_MS),
       // A redirect could carry the key to another host: it is not followed, but said.
@@ -294,10 +298,11 @@ export class AdminClient implements OnApplicationShutdown {
    * `meta`, as an admin API that is closed does to everything: an empty page of runs tells them
    * apart.
    */
-  async meta(target: AdminTarget): Promise<AdminMeta> {
+  async meta(target: AdminTarget, { fresh = false }: { fresh?: boolean } = {}): Promise<AdminMeta> {
     const id = idOf(target);
     const known = this.metas.get(id);
-    if (known && known.until > Date.now()) {
+    // `fresh`: asked again, as a test of the address does, whatever was said a minute ago.
+    if (!fresh && known && known.until > Date.now()) {
       return known.meta;
     }
     return this.shared(`${id} meta`, async () => {
@@ -316,6 +321,16 @@ export class AdminClient implements OnApplicationShutdown {
       this.remember(id, meta);
       return meta;
     });
+  }
+
+  /**
+   * Whether a web app answers at `url`: the status of its page, without a key, read no further.
+   * The same agent as the admin APIs: the same addresses refused, the same 5 s.
+   */
+  async probe(url: string) {
+    const response = await call(this.agent, { url, key: "" }, new URL(url));
+    await discard(response);
+    return { status: response.status };
   }
 
   /** Forgets what the environments said of their revision: the next call asks again. */

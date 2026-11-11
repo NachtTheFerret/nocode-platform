@@ -7,7 +7,9 @@ import {
   HttpCode,
   Inject,
   Param,
+  Patch,
   Post,
+  Put,
   Query,
   SerializeOptions,
   UseFilters,
@@ -25,22 +27,27 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import {
+  addEnvironmentSchema,
   adminEngineSchema,
   adminMetaSchema,
   adminRunSchema,
   adminRunsSchema,
   adminStepSchema,
   adminWorkflowsSchema,
+  applicationSchema,
+  createProjectSchema,
   environmentErrorSchema,
   environmentSchema,
   type EnvironmentState,
   environmentStateSchema,
-  newEnvironmentSchema,
-  newProjectSchema,
+  newApplicationSchema,
   projectSchema,
   projectsSchema,
+  renameApplicationSchema,
+  renameProjectSchema,
   RUN_STATUSES,
   runStatusSchema,
+  saveEnvironmentSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -53,6 +60,7 @@ const MAX_RUNS_PER_PAGE = 100;
 
 const projectParams = z.object({ projectId: z.uuid() });
 const environmentParams = projectParams.extend({ environmentId: z.uuid() });
+const applicationParams = projectParams.extend({ applicationId: z.uuid() });
 const runParams = environmentParams.extend({ runId: z.uuid() });
 const stepParams = runParams.extend({ key: z.string().min(1) });
 const runsQuery = z.object({
@@ -111,12 +119,63 @@ export class ProjectsController {
     return { projects: await this.projects.list() };
   }
 
+  /**
+   * A project, and if the form gives them its applications and its first environment, in one
+   * transaction. Without an identifier, the platform computes one from the name.
+   */
   @Post()
   @SerializeOptions({ schema: projectSchema })
   @ApiCreatedResponse({ standardSchema: projectSchema.meta({ id: "Project" }) })
+  @ApiConflictResponse({ description: "The identifier given is taken" })
   @invalid
-  createProject(@Body({ schema: newProjectSchema }) body: z.output<typeof newProjectSchema>) {
-    return this.projects.create(body.name);
+  createProject(@Body({ schema: createProjectSchema }) body: z.output<typeof createProjectSchema>) {
+    return this.projects.create(body);
+  }
+
+  @Patch(":projectId")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: projectSchema })
+  @ApiOkResponse({ standardSchema: projectSchema })
+  renameProject(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: renameProjectSchema }) body: z.output<typeof renameProjectSchema>,
+  ) {
+    return this.projects.rename(projectId, body.name);
+  }
+
+  /** An application of the project: its identifier and type are fixed, its name may change. */
+  @Post(":projectId/applications")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: applicationSchema })
+  @ApiCreatedResponse({ standardSchema: applicationSchema.meta({ id: "Application" }) })
+  @ApiConflictResponse({ description: "The project has an application of that identifier or name" })
+  addApplication(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: newApplicationSchema }) body: z.output<typeof newApplicationSchema>,
+  ) {
+    return this.projects.addApplication(projectId, body);
+  }
+
+  @Patch(":projectId/applications/:applicationId")
+  @OnAProject("No such application in this project", "projectId", "applicationId")
+  @SerializeOptions({ schema: applicationSchema })
+  @ApiOkResponse({ standardSchema: applicationSchema })
+  @ApiConflictResponse({ description: "The project has an application of that name" })
+  renameApplication(
+    @Param({ schema: applicationParams }) params: z.output<typeof applicationParams>,
+    @Body({ schema: renameApplicationSchema }) body: z.output<typeof renameApplicationSchema>,
+  ) {
+    return this.projects.renameApplication(params.projectId, params.applicationId, body.name);
+  }
+
+  @Delete(":projectId/applications/:applicationId")
+  @HttpCode(204)
+  @OnAProject("No such application in this project", "projectId", "applicationId")
+  @ApiNoContentResponse({ description: "Removed: every environment forgets its address and key" })
+  async deleteApplication(
+    @Param({ schema: applicationParams }) params: z.output<typeof applicationParams>,
+  ) {
+    await this.projects.removeApplication(params.projectId, params.applicationId);
   }
 
   @Delete(":projectId")
@@ -133,12 +192,30 @@ export class ProjectsController {
   @OnAProject("No such project", "projectId")
   @SerializeOptions({ schema: environmentSchema })
   @ApiCreatedResponse({ standardSchema: environmentSchema.meta({ id: "Environment" }) })
-  @ApiConflictResponse({ description: "The project has an environment of that name" })
+  @ApiConflictResponse({
+    description:
+      "The project has an environment of that name or identifier, or its applications changed",
+  })
   addEnvironment(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
-    @Body({ schema: newEnvironmentSchema }) body: z.output<typeof newEnvironmentSchema>,
+    @Body({ schema: addEnvironmentSchema }) body: z.output<typeof addEnvironmentSchema>,
   ) {
     return this.projects.addEnvironment(projectId, body);
+  }
+
+  /** Its name, and what it deploys of each application: a key left out stays, at its address. */
+  @Put(":projectId/environments/:environmentId")
+  @OnAProject("No such environment in this project", "projectId", "environmentId")
+  @SerializeOptions({ schema: environmentSchema })
+  @ApiOkResponse({ standardSchema: environmentSchema })
+  @ApiConflictResponse({
+    description: "The project has an environment of that name, or its applications changed",
+  })
+  saveEnvironment(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+    @Body({ schema: saveEnvironmentSchema }) body: z.output<typeof saveEnvironmentSchema>,
+  ) {
+    return this.projects.saveEnvironment(params.projectId, params.environmentId, body);
   }
 
   @Delete(":projectId/environments/:environmentId")

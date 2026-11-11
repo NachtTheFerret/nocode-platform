@@ -341,9 +341,11 @@ describe("the sidebar on a touch screen", () => {
   ];
   const environments = shorts.map(([state], index) => ({
     id: `0198f0b2-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+    slug: `environnement-${index + 1}`,
     name: `Environnement ${index + 1}`,
     url: `https://${state}.boutique.example`,
     createdAt: "2026-11-10T09:00:00.000Z",
+    deployments: [],
   }));
   const stateOf = new Map(environments.map(({ id }, index) => [id, shorts[index]![0]]));
 

@@ -1,4 +1,4 @@
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, isIP, type LookupFunction } from "node:net";
@@ -21,7 +21,7 @@ import type {
   AdminStep,
   AdminWorkflows,
 } from "@repo/schemas";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -148,7 +148,8 @@ let mode:
   | "corrupt-gzip"
   | "corrupt-br"
   | "cut"
-  | "reset" = "ok";
+  | "reset"
+  | "shipping" = "ok";
 const received: { path: string; query: string; authorization: string | undefined }[] = [];
 function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   const url = new URL(incoming.url ?? "/", "http://admin");
@@ -219,6 +220,9 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
       100,
     );
     return;
+  }
+  if (mode === "shipping" && url.pathname === "/admin/v1/meta") {
+    return answer(200, { ...meta, revision: 2, app: { id: "shipping" } });
   }
   const old = mode === "old";
   if (old && ["/admin/v1/meta", "/admin/v1/engine"].includes(url.pathname)) {
@@ -345,13 +349,31 @@ describe("the projects of the platform and their environments", () => {
     const { body } = await api().get("/projects").expect(200);
 
     expect(body.projects).toEqual([
-      expect.objectContaining({
+      {
         id: projectId,
+        slug: "boutique",
         name: "Boutique",
-        environments: [
-          { id: environmentId, name: "Local", url: adminUrl, createdAt: expect.any(String) },
+        createdAt: expect.any(String),
+        applications: [
+          { id: expect.any(String), slug: "api", name: "API principale", type: "api" },
         ],
-      }),
+        environments: [
+          {
+            id: environmentId,
+            slug: "local",
+            name: "Local",
+            url: adminUrl,
+            createdAt: expect.any(String),
+            deployments: [
+              {
+                applicationId: body.projects[0].applications[0].id,
+                url: adminUrl,
+                keySetAt: expect.any(String),
+              },
+            ],
+          },
+        ],
+      },
     ]);
     expect(JSON.stringify(body)).not.toContain(KEY);
     const row = await rowOf(environmentId);
@@ -1014,6 +1036,384 @@ describe("the projects of the platform and their environments", () => {
     expect((await db.select().from(projectsTable)).map((row) => row.id).toSorted()).toEqual(
       [projectId, otherId].toSorted(),
     );
+  });
+
+  describe("applications, environments that deploy them, and connection tests", () => {
+    const apiApp = (slug: string, name = slug) => ({ slug, name, type: "api" as const });
+    const webApp = (slug: string, name = slug) => ({ slug, name, type: "web" as const });
+
+    /** A project made in one go, with its applications and maybe its first environment. */
+    async function projectWith(body: object) {
+      const { body: created } = await api().post("/projects").send(body).expect(201);
+      return created as {
+        id: string;
+        slug: string;
+        applications: { id: string; slug: string; type: string }[];
+        environments: { id: string; slug: string; url: string | null; deployments: object[] }[];
+      };
+    }
+
+    const idOf = (project: { applications: { id: string; slug: string }[] }, slug: string) =>
+      project.applications.find((application) => application.slug === slug)!.id;
+
+    async function deploymentOf(environmentId: string, applicationId: string) {
+      const [row] = await db
+        .select()
+        .from(deploymentsTable)
+        .where(
+          and(
+            eq(deploymentsTable.environmentId, environmentId),
+            eq(deploymentsTable.applicationId, applicationId),
+          ),
+        );
+      return row;
+    }
+
+    it("makes a project, its applications and its first environment in one go", async () => {
+      const created = await projectWith({
+        name: "Boutique",
+        applications: [apiApp("api", "API principale"), webApp("site", "Site")],
+        environment: {
+          name: "Local",
+          deployments: [
+            { application: "api", deployed: true, url: `${adminUrl}/admin/v1`, key: KEY },
+            { application: "site", deployed: true, url: "http://localhost:5173" },
+          ],
+        },
+      });
+
+      expect(created).toMatchObject({
+        slug: "boutique",
+        applications: [
+          { slug: "api", name: "API principale", type: "api" },
+          { slug: "site", name: "Site", type: "web" },
+        ],
+        environments: [
+          {
+            slug: "local",
+            url: adminUrl,
+            deployments: [
+              { applicationId: idOf(created, "api"), url: adminUrl, keySetAt: expect.any(String) },
+              {
+                applicationId: idOf(created, "site"),
+                url: "http://localhost:5173",
+                keySetAt: null,
+              },
+            ],
+          },
+        ],
+      });
+      const site = await deploymentOf(created.environments[0]!.id, idOf(created, "site"));
+      expect(site?.adminKey).toBeNull();
+      expect(JSON.stringify(created)).not.toContain(KEY);
+    });
+
+    it("makes nothing when the first environment does not say what it does of each application", async () => {
+      await api()
+        .post("/projects")
+        .send({
+          name: "Boutique",
+          applications: [apiApp("api"), webApp("site")],
+          environment: { name: "Local", deployments: [{ application: "api", deployed: false }] },
+        })
+        .expect(400);
+
+      expect(await db.select().from(projectsTable)).toEqual([]);
+    });
+
+    it("takes the identifier given, answers 409 when it is taken, and refuses one of a page", async () => {
+      await projectWith({ name: "Boutique", slug: "shop" });
+
+      await api().post("/projects").send({ name: "Autre", slug: "shop" }).expect(409);
+      const reserved = await api()
+        .post("/projects")
+        .send({ name: "Autre", slug: "new" })
+        .expect(400);
+      await api().post("/projects").send({ name: "Autre", slug: "Shop" }).expect(400);
+
+      expect(reserved.body.message).toEqual([
+        "slug: Cet identifiant est pris par une page de la console",
+      ]);
+    });
+
+    it("refuses two applications of one identifier or one name, and a thirteenth", async () => {
+      await api()
+        .post("/projects")
+        .send({ name: "Boutique", applications: [apiApp("api"), webApp("api", "Site")] })
+        .expect(400);
+      const twelve = Array.from({ length: 12 }, (_, index) => apiApp(`app${index}`));
+      const full = await projectWith({ name: "Plein", applications: twelve });
+      const tooMany = Array.from({ length: 13 }, (_, index) => apiApp(`app${index}`));
+
+      await api().post("/projects").send({ name: "Trop", applications: tooMany }).expect(400);
+      const refused = await api()
+        .post(`/projects/${full.id}/applications`)
+        .send(apiApp("thirteenth"))
+        .expect(400);
+
+      expect(refused.body.message).toBe("A project has 12 applications at most");
+    });
+
+    it("adds, renames and removes an application, which every environment then forgets", async () => {
+      const created = await projectWith({
+        name: "Boutique",
+        applications: [apiApp("api"), apiApp("shipping", "Expéditions")],
+        environment: {
+          name: "Local",
+          deployments: [
+            { application: "api", deployed: true, url: adminUrl, key: KEY },
+            { application: "shipping", deployed: true, url: elsewhereUrl, key: KEY },
+          ],
+        },
+      });
+      const shipping = idOf(created, "shipping");
+
+      const { body: added } = await api()
+        .post(`/projects/${created.id}/applications`)
+        .send(webApp("site", "Site"))
+        .expect(201);
+      await api()
+        .post(`/projects/${created.id}/applications`)
+        .send(webApp("site", "Autre"))
+        .expect(409);
+      await api()
+        .post(`/projects/${created.id}/applications`)
+        .send(webApp("other", "Site"))
+        .expect(409);
+      const { body: renamed } = await api()
+        .patch(`/projects/${created.id}/applications/${shipping}`)
+        .send({ name: "Livraisons" })
+        .expect(200);
+      await api()
+        .patch(`/projects/${created.id}/applications/${shipping}`)
+        .send({ name: "Site" })
+        .expect(409);
+      await api().delete(`/projects/${created.id}/applications/${shipping}`).expect(204);
+      await api().delete(`/projects/${created.id}/applications/${shipping}`).expect(404);
+
+      expect(added).toMatchObject({ slug: "site", name: "Site", type: "web" });
+      expect(renamed).toMatchObject({ slug: "shipping", name: "Livraisons", type: "api" });
+      expect(await deploymentOf(created.environments[0]!.id, shipping)).toBeUndefined();
+      expect(await deploymentOf(created.environments[0]!.id, idOf(created, "api"))).toBeDefined();
+    });
+
+    it("never lets two applications added at once make a thirteenth", async () => {
+      const eleven = Array.from({ length: 11 }, (_, index) => apiApp(`app${index}`));
+      const created = await projectWith({ name: "Presque", applications: eleven });
+
+      const statuses = await Promise.all(
+        ["late-a", "late-b"].map(
+          async (slug) =>
+            (await api().post(`/projects/${created.id}/applications`).send(apiApp(slug))).status,
+        ),
+      );
+
+      expect(statuses.toSorted((a, b) => a - b)).toEqual([201, 400]);
+    });
+
+    it("adds an environment with what it deploys of each application, and refuses a form out of date", async () => {
+      const created = await projectWith({
+        name: "Boutique",
+        applications: [apiApp("api"), webApp("site")],
+      });
+      const [main, site] = [idOf(created, "api"), idOf(created, "site")];
+
+      const { body } = await api()
+        .post(`/projects/${created.id}/environments`)
+        .send({
+          name: "Production",
+          slug: "prod",
+          deployments: [
+            { application: main, deployed: true, url: adminUrl, key: KEY },
+            { application: site, deployed: false },
+          ],
+        })
+        .expect(201);
+      // A form that knew one application only, or none of the right ones.
+      await api()
+        .post(`/projects/${created.id}/environments`)
+        .send({ name: "Staging", deployments: [{ application: main, deployed: false }] })
+        .expect(409);
+      await api()
+        .post(`/projects/${created.id}/environments`)
+        .send({
+          name: "Staging",
+          deployments: [
+            { application: main, deployed: true, url: adminUrl },
+            { application: site, deployed: false },
+          ],
+        })
+        .expect(400);
+      await api()
+        .post(`/projects/${created.id}/environments`)
+        .send({
+          name: "Staging",
+          deployments: [
+            { application: main, deployed: false },
+            { application: site, deployed: true, url: "http://localhost:5173", key: KEY },
+          ],
+        })
+        .expect(400);
+
+      expect(body).toMatchObject({
+        slug: "prod",
+        name: "Production",
+        url: adminUrl,
+        deployments: [{ applicationId: main, url: adminUrl }],
+      });
+      expect(await db.select().from(environmentsTable)).toHaveLength(1);
+    });
+
+    it("saves an environment: a key left out stays at its address, and never goes to another", async () => {
+      const created = await projectWith({
+        name: "Boutique",
+        applications: [apiApp("api"), webApp("site")],
+        environment: {
+          name: "Local",
+          deployments: [
+            { application: "api", deployed: true, url: adminUrl, key: KEY },
+            { application: "site", deployed: true, url: "http://localhost:5173" },
+          ],
+        },
+      });
+      const environment = created.environments[0]!.id;
+      const [main, site] = [idOf(created, "api"), idOf(created, "site")];
+      const path = `/projects/${created.id}/environments/${environment}`;
+      const before = await deploymentOf(environment, main);
+
+      const kept = await api()
+        .put(path)
+        .send({
+          name: "Local renamed",
+          deployments: [
+            { application: main, deployed: true, url: adminUrl },
+            { application: site, deployed: false },
+          ],
+        })
+        .expect(200);
+      await api()
+        .put(path)
+        .send({
+          name: "Local",
+          deployments: [
+            { application: main, deployed: true, url: elsewhereUrl },
+            { application: site, deployed: false },
+          ],
+        })
+        .expect(400);
+      const unchanged = await deploymentOf(environment, main);
+      await api()
+        .put(path)
+        .send({
+          name: "Local",
+          deployments: [
+            { application: main, deployed: true, url: elsewhereUrl, key: KEY },
+            { application: site, deployed: false },
+          ],
+        })
+        .expect(200);
+      const moved = await deploymentOf(environment, main);
+
+      expect(kept.body).toMatchObject({
+        name: "Local renamed",
+        deployments: [{ applicationId: main }],
+      });
+      expect(await deploymentOf(environment, site)).toBeUndefined();
+      expect(unchanged).toEqual(before);
+      // Sealed again, for the new address: the same row, so its id stays.
+      expect(moved?.id).toBe(before?.id);
+      expect(
+        app.get(KeyVault).open(moved!.adminKey!, { deploymentId: moved!.id, url: elsewhereUrl }),
+      ).toBe(KEY);
+      expect(() =>
+        app.get(KeyVault).open(moved!.adminKey!, { deploymentId: moved!.id, url: adminUrl }),
+      ).toThrow();
+      await api()
+        .put(`/projects/${created.id}/environments/${randomUUID()}`)
+        .send({
+          name: "Local",
+          deployments: [
+            { application: main, deployed: false },
+            { application: site, deployed: false },
+          ],
+        })
+        .expect(404);
+    });
+
+    it("tests the admin API of an address with the key given, and says which application answered", async () => {
+      const first = await api()
+        .post("/connection-tests")
+        .send({ type: "api", url: `${adminUrl}/admin/v1/`, key: KEY })
+        .expect(200);
+      mode = "shipping";
+      const second = await api()
+        .post("/connection-tests")
+        .send({ type: "api", url: adminUrl, key: KEY })
+        .expect(200);
+      mode = "closed";
+      const closed = await api()
+        .post("/connection-tests")
+        .send({ type: "api", url: adminUrl, key: KEY })
+        .expect(200);
+
+      expect(first.body).toEqual({ state: "up", self: null, revision: 1, ms: expect.any(Number) });
+      expect(second.body).toMatchObject({ state: "up", self: "shipping", revision: 2 });
+      expect(closed.body).toMatchObject({ state: "closed" });
+      // Read again each time: a minute of cache would hide the address just fixed.
+      expect(
+        received.filter((call) => call.path === "/admin/v1/meta").length,
+      ).toBeGreaterThanOrEqual(3);
+      expect(JSON.stringify([first.body, second.body, closed.body])).not.toContain(KEY);
+    });
+
+    it("tests with the key it keeps at its own address only, and sends nothing elsewhere", async () => {
+      const created = await projectWith({
+        name: "Boutique",
+        applications: [apiApp("api")],
+        environment: {
+          name: "Local",
+          deployments: [{ application: "api", deployed: true, url: adminUrl, key: KEY }],
+        },
+      });
+      const stored = {
+        projectId: created.id,
+        environmentId: created.environments[0]!.id,
+        applicationId: idOf(created, "api"),
+      };
+
+      const same = await api()
+        .post("/connection-tests")
+        .send({ type: "api", url: adminUrl, stored })
+        .expect(200);
+      received.length = 0;
+      await api()
+        .post("/connection-tests")
+        .send({ type: "api", url: elsewhereUrl, stored })
+        .expect(400);
+      await api().post("/connection-tests").send({ type: "api", url: adminUrl }).expect(400);
+
+      expect(same.body).toMatchObject({ state: "up" });
+      expect(elsewhere).toEqual([]);
+      expect(received).toEqual([]);
+    });
+
+    it("tests a web app by its page, with no key", async () => {
+      const up = await api()
+        .post("/connection-tests")
+        .send({ type: "web", url: elsewhereUrl })
+        .expect(200);
+      // A page that refuses the visitor: the app answers, with an error.
+      const refused = await api()
+        .post("/connection-tests")
+        .send({ type: "web", url: `${adminUrl}/nothing` })
+        .expect(200);
+
+      expect(up.body).toEqual({ state: "up", http: { status: 200 }, ms: expect.any(Number) });
+      expect(refused.body).toMatchObject({ state: "failed", http: { status: 401 } });
+      // No key for a page: it is no admin API.
+      expect(elsewhere).toEqual([""]);
+      expect(received.at(-1)?.authorization).toBeUndefined();
+    });
   });
 });
 

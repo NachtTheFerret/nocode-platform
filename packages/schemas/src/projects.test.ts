@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { freeSlug, newEnvironmentSchema, SLUG_MAX, SLUG_PATTERN, slugOf } from "./index";
+import {
+  addEnvironmentSchema,
+  createProjectSchema,
+  freeSlug,
+  newEnvironmentSchema,
+  SLUG_MAX,
+  SLUG_PATTERN,
+  slugOf,
+} from "./index";
 
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
 const ADDRESS = "Une adresse en http:// ou https://";
@@ -112,5 +120,71 @@ describe("the identifier a name gives", () => {
     expect(freeSlug(`${"a".repeat(47)}-bb`, new Set([`${"a".repeat(47)}-bb`]))).toBe(
       `${"a".repeat(47)}-2`,
     );
+  });
+});
+
+describe("the body of a new environment, before applications and with them", () => {
+  const APP = "0198f0b2-0000-7000-8000-000000000006";
+
+  it("says what is wrong in the field of either shape, not that the body is no shape", () => {
+    const before = addEnvironmentSchema.safeParse({ name: "Local", url: "nope", key: KEY });
+    const after = addEnvironmentSchema.safeParse({
+      name: "Local",
+      deployments: [{ application: APP, deployed: true, url: "nope", key: KEY }],
+    });
+
+    expect(before.error?.issues).toEqual([
+      expect.objectContaining({ path: ["url"], message: ADDRESS }),
+    ]);
+    expect(after.error?.issues).toEqual([
+      expect.objectContaining({ path: ["deployments", 0, "url"], message: ADDRESS }),
+    ]);
+  });
+
+  it("takes an application once, keeps its address normalized, and a key may be left out", () => {
+    const twice = addEnvironmentSchema.safeParse({
+      name: "Local",
+      deployments: [
+        { application: APP, deployed: false },
+        { application: APP, deployed: false },
+      ],
+    });
+    const kept = addEnvironmentSchema.parse({
+      name: "Local",
+      deployments: [{ application: APP, deployed: true, url: "HTTP://localhost:3000/admin/v1/" }],
+    });
+
+    expect(twice.success).toBe(false);
+    expect(kept).toEqual({
+      name: "Local",
+      deployments: [{ application: APP, deployed: true, url: "http://localhost:3000" }],
+    });
+  });
+});
+
+describe("the body of a new project", () => {
+  it("refuses two applications of one identifier or one name, and more than 12", () => {
+    const app = (slug: string, name = slug) => ({ slug, name, type: "api" });
+
+    expect(
+      createProjectSchema.safeParse({ name: "B", applications: [app("a"), app("a", "b")] }).success,
+    ).toBe(false);
+    expect(
+      createProjectSchema.safeParse({ name: "B", applications: [app("a"), app("b", "a")] }).success,
+    ).toBe(false);
+    expect(
+      createProjectSchema.safeParse({
+        name: "B",
+        applications: Array.from({ length: 13 }, (_, index) => app(`a${index}`)),
+      }).success,
+    ).toBe(false);
+    expect(createProjectSchema.safeParse({ name: "B" }).success).toBe(true);
+  });
+
+  it("refuses an identifier a page takes, or one that is not one", () => {
+    for (const slug of ["new", "Shop", "-shop", "shop-", "2026", "a".repeat(51)]) {
+      expect(createProjectSchema.safeParse({ name: "B", slug }).success, slug).toBe(false);
+    }
+    expect(createProjectSchema.parse({ name: "B", slug: " shop " }).slug).toBe("shop");
   });
 });

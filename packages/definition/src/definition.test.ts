@@ -139,6 +139,15 @@ describe("a valid definition", () => {
     expect(issues).toEqual([]);
   });
 
+  it("accepts the longest duration the engine waits, and bounds that meet", () => {
+    const issues = issuesAfter((d) => {
+      stepOf(shipOrder(d), "cool_down").duration = "36500d";
+      createOrder(d).input.code = { type: "string", min: 4, max: 4 };
+    });
+
+    expect(issues).toEqual([]);
+  });
+
   it("accepts a default inside the bounds of its field, or on one", () => {
     const issues = issuesAfter((d) => {
       createOrder(d).input.note = { type: "string", min: 1, max: 3, default: "abc" };
@@ -163,15 +172,28 @@ describe("the shape of a document", () => {
     ["a step id that is not an identifier", (d) => (stepOf(createOrder(d), "product").id = "a-b")],
     ["a table id that is not an identifier", (d) => (byId(d.tables, "orders").id = "Orders")],
     ["a workflow id that is not a slug", (d) => (createOrder(d).id = "create order")],
-    ...["Orders", "/orders", "orders/", "orders//shipping", "orders/Shipping", "orders_list"].map(
-      (module): [string, (docs: Docs) => void] => [
-        `a module that is not a path: ${module}`,
-        (d) => (createOrder(d).module = module),
-      ],
-    ),
+    // The generated code would name a class CreateOrder-Workflow.
+    ["a workflow id that ends with a dash", (d) => (createOrder(d).id = "create-order-")],
+    ...[
+      "Orders",
+      "/orders",
+      "orders/",
+      "orders//shipping",
+      "orders/Shipping",
+      "orders_list",
+      "orders-",
+      "shop-/orders",
+    ].map((module): [string, (docs: Docs) => void] => [
+      `a module that is not a path: ${module}`,
+      (d) => (createOrder(d).module = module),
+    ]),
     ["a column of an unknown type", (d) => (byId(d.tables, "orders").columns.quantity.type = "x")],
     ["an enum without values", (d) => (byId(d.tables, "orders").columns.status.values = [])],
     ["a duration that is not one", (d) => (stepOf(shipOrder(d), "cool_down").duration = "soon")],
+    [
+      "a duration longer than the engine can wait",
+      (d) => (stepOf(shipOrder(d), "cool_down").duration = "999999999d"),
+    ],
     ["a retry with no attempt", (d) => (stepOf(shipOrder(d), "label").retry.attempts = 0)],
     ["a status that is no failure", (d) => (stepOf(createOrder(d), "refuse").status = 200)],
     ["a path that is not one", (d) => (createOrder(d).trigger.path = "orders")],
@@ -207,6 +229,15 @@ describe("the shape of a document", () => {
       "a default longer than its maximum",
       (d) => (createOrder(d).input.note = { type: "string", max: 2, default: "abc" }),
     ],
+    // No value would fit: the route would refuse every request.
+    [
+      "a minimum above the maximum",
+      (d) => (createOrder(d).input.note = { type: "string", min: 10, max: 5 }),
+    ],
+    [
+      "a column whose minimum is above its maximum",
+      (d) => (byId(d.tables, "orders").columns.quantity = { type: "int", min: 10, max: 5 }),
+    ],
     [
       "an enum default out of its values",
       (d) => (byId(d.tables, "orders").columns.status.default = "nope"),
@@ -224,6 +255,126 @@ describe("the shape of a document", () => {
 
     expect(issue?.document).toBe("data/orders");
     expect(issue?.path).toContain("columns.quantity");
+  });
+
+  // What the editor shows: the setting at fault and why, not "Invalid input" on the whole value.
+  it.each<[string, (docs: Docs) => void, string, string, string]>([
+    [
+      "a malformed ref",
+      (d) => (createOrder(d).response = { ref: "order..id" }),
+      "workflows/create-order",
+      "response.ref",
+      "Expected a path such as order.id",
+    ],
+    [
+      "a malformed ref deep in an object",
+      (d) => (stepOf(fulfillOrder(d), "reserve").set.stock = { nested: { ref: "Bad Ref" } }),
+      "workflows/fulfill-order",
+      "steps.0.steps.0.set.stock.nested.ref",
+      "Expected a path such as order.id",
+    ],
+    [
+      "a malformed ref in an array",
+      (d) => (stepOf(shipOrder(d), "label").body.invoice = [{ ref: "order..id" }]),
+      "workflows/ship-order",
+      "steps.1.steps.0.body.invoice.0.ref",
+      "Expected a path such as order.id",
+    ],
+    [
+      "a ref next to another key",
+      (d) => (createOrder(d).response = { ref: "order", x: 1 }),
+      "workflows/create-order",
+      "response",
+      'Unrecognized key: "x"',
+    ],
+    [
+      "a ref that is not text",
+      (d) => (createOrder(d).response = { ref: 1 }),
+      "workflows/create-order",
+      "response",
+      "Malformed ref or expr",
+    ],
+    [
+      "a ref that is not text deep in an array",
+      (d) => (stepOf(shipOrder(d), "label").body.invoice = [{ ref: 1 }]),
+      "workflows/ship-order",
+      "steps.1.steps.0.body.invoice.0",
+      "Malformed ref or expr",
+    ],
+    [
+      "a ref that is not text deep in a set",
+      (d) => (stepOf(fulfillOrder(d), "reserve").set.stock = { nested: { ref: 1 } }),
+      "workflows/fulfill-order",
+      "steps.0.steps.0.set.stock.nested",
+      "Malformed ref or expr",
+    ],
+    // The generator would read the first as an equality with an object, the others as one
+    // operator, dropping the rest.
+    [
+      "two comparisons on one column",
+      (d) => (stepOf(fulfillOrder(d), "reserve").where.stock = { gte: 1, lte: 10 }),
+      "workflows/fulfill-order",
+      "steps.0.steps.0.where.stock",
+      "One comparison alone: gte, gt, lte, lt or ne",
+    ],
+    [
+      "a decrement next to another key",
+      (d) =>
+        (stepOf(fulfillOrder(d), "reserve").set.stock = {
+          decrement: { ref: "input.quantity" },
+          typo: 1,
+        }),
+      "workflows/fulfill-order",
+      "steps.0.steps.0.set.stock",
+      'Unrecognized key: "typo"',
+    ],
+  ])("says what is wrong with %s, and where", (_name, change, document, path, message) => {
+    expect(issuesAfter(change)).toContainEqual({
+      document,
+      path,
+      code: "invalid_document",
+      message,
+    });
+  });
+
+  // The author wrote no ref: the editor must not tell them it is malformed.
+  it.each<[string, (docs: Docs) => void, string, string]>([
+    [
+      "an if without its cond",
+      (d) => delete stepOf(createOrder(d), "check_stock").cond,
+      "workflows/create-order",
+      "steps.1.cond",
+    ],
+    [
+      "a loop without its items",
+      (d) => delete stepOf(shipOrder(d), "survey").items,
+      "workflows/ship-order",
+      "steps.2.items",
+    ],
+    [
+      "a request without its url",
+      (d) => delete stepOf(shipOrder(d), "label").url,
+      "workflows/ship-order",
+      "steps.1.steps.0.url",
+    ],
+  ])("does not call %s a malformed ref", (_name, change, document, path) => {
+    const issue = issuesAfter(change).find(
+      (found) => found.document === document && found.path === path,
+    );
+
+    expect(issue?.code).toBe("invalid_document");
+    expect(issue?.message).not.toBe("Malformed ref or expr");
+  });
+
+  it("refuses an increment and a decrement of one column at once", () => {
+    const issues = issuesAfter(
+      (d) => (stepOf(fulfillOrder(d), "reserve").set.stock = { increment: 1, decrement: 2 }),
+    );
+
+    expect(issues.map((issue) => [issue.code, issue.path])).toContainEqual([
+      "invalid_document",
+      "steps.0.steps.0.set.stock",
+    ]);
   });
 });
 
@@ -349,6 +500,17 @@ describe("the apps of a project", () => {
     const issues = issuesAfter(change);
 
     expect(issues.map((issue) => [issue.code, issue.document])).toContainEqual([code, document]);
+  });
+
+  it("says that an app lists a module twice, not that another app serves it", () => {
+    const issues = issuesAfter((d) => d.apps.push(billing(["billing", "billing"])));
+
+    expect(issues).toContainEqual({
+      document: "apps/billing",
+      path: "modules.1",
+      code: "module_in_two_apps",
+      message: "billing is listed twice",
+    });
   });
 
   it("lets two apps answer one route", () => {

@@ -109,7 +109,9 @@ attentes. Le dispatcher qui le distribue, quelle que soit son application, crée
 réveille ceux de la sienne ; la tâche de rattrapage des autres réveille les leurs dans la seconde.
 Chaque application déclare les événements qu'elle émet, qu'elle attend ou qui démarrent ses
 workflows, même ceux d'une autre. Un slug de workflow est unique dans tout le projet : le moteur
-reconnaît les runs de son application à leur slug.
+reconnaît les runs de son application à leur slug et à leur version. Un run d'une version dont
+aucune application n'a plus le code n'est réveillé par personne : il ne prend pas la place des
+autres dans le rattrapage.
 
 ## Ce qu'un workflow peut faire
 
@@ -124,7 +126,9 @@ reconnaît les runs de son application à leur slug.
 | `ctx.rollback(options)`               | Dans un `catch` : défait les étapes déjà faites                            |
 | `ctx.db`                              | Accède à la base de données                                                |
 
-Les durées s'écrivent `300ms`, `5s`, `10m`, `2h` ou `7d`.
+Les durées s'écrivent `300ms`, `5s`, `10m`, `2h` ou `7d`, et vont jusqu'à `36500d` (cent ans) :
+Postgres ne sait pas ajouter beaucoup plus à une date. Le délai entre deux essais, qui double à
+chaque fois, s'arrête là aussi.
 
 Options de `ctx.step` :
 
@@ -416,7 +420,9 @@ commencé bien avant. Les runs de tous les workflows se lisent par pages sur l'i
 
 `runtime.ts` (`@repo/workflow/runtime`) porte ce qu'utilisent les workflows et les blocs :
 `defineBlock` pour un bloc custom, `httpRequest` pour un appel d'étape (avec sa clé d'idempotence),
-`toResponse` pour une réponse JSON.
+`shownUrl` pour l'URL d'un appel dans le journal, sans sa query, `toResponse` pour une réponse JSON.
+Un appel réussi sans corps rend `null` ; un appel refusé échoue avec son statut et le début de ce
+que le service a répondu.
 
 Une app bundlée par Rspack doit aussi déclarer les dépendances externes de ce package.
 

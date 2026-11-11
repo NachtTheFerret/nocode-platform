@@ -10,7 +10,8 @@ export function pascalCase(name: string) {
 
 // Everything the generated code names by itself holds a capital letter, and the ids of steps and
 // loop variables are in snake_case: a step can neither hide these names nor be hidden by them.
-// No suffix of `local` ends another, so steps whose ids differ in camelCase never share a local.
+// No suffix of `local` ends another, so steps whose ids differ in camelCase never share a local;
+// `generate` refuses two step ids of a workflow that share it, such as `items_1` and `items1`.
 
 export const tableVariable = (id: string) => `${camelCase(id)}Table`;
 export const eventVariable = (id: string) => `${camelCase(id)}Event`;

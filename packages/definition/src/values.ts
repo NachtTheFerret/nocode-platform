@@ -27,6 +27,9 @@ const refSchema = z.strictObject({
 
 const exprSchema = z.strictObject({ expr: z.string().min(1) });
 
+// Zod reports the issues of an option only when it is the one option not aborted. On a text
+// `ref` or `expr` the record aborts, so that the ref or expr option says what is wrong, and
+// where; on any other (`{ ref: 1 }`) the record is that option, and says it here.
 export const valueSchema: z.ZodType<Value> = z.lazy(() =>
   z.union([
     refSchema,
@@ -39,6 +42,10 @@ export const valueSchema: z.ZodType<Value> = z.lazy(() =>
     // A malformed reference must be refused, not read as a literal object.
     z
       .record(z.string(), valueSchema)
+      .refine((object) => typeof object.ref !== "string" && typeof object.expr !== "string", {
+        error: "Malformed ref or expr",
+        abort: true,
+      })
       .refine((object) => !("ref" in object) && !("expr" in object), "Malformed ref or expr"),
   ]),
 );

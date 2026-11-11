@@ -8,9 +8,9 @@ export const identifier = z.string().regex(/^[a-z][a-z0-9_]*$/, "Expected snake_
 
 /**
  * Apps, workflows and blocks: they name folders, files and classes, never what an expression
- * reads.
+ * reads. A final dash would stay in the name of a class, which would not compile.
  */
-export const slug = z.string().regex(/^[a-z][a-z0-9-]*$/, "Expected kebab-case");
+export const slug = z.string().regex(/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/, "Expected kebab-case");
 
 export const eventName = z
   .string()
@@ -22,7 +22,10 @@ export const eventName = z
  */
 export const modulePath = z
   .string()
-  .regex(/^[a-z][a-z0-9-]*(\/[a-z][a-z0-9-]*)*$/, "Expected names in kebab-case separated by /");
+  .regex(
+    /^[a-z](?:[a-z0-9-]*[a-z0-9])?(\/[a-z](?:[a-z0-9-]*[a-z0-9])?)*$/,
+    "Expected names in kebab-case separated by /",
+  );
 
 /** How many times a document has been published. */
 export const version = z.int().min(1);
@@ -102,10 +105,18 @@ function defaultInBounds(field: { min?: number; max?: number; default?: unknown 
 }
 const outOfBounds = { path: ["default"], error: "Expected a default between min and max" };
 
+/** No value would fit bounds the wrong way round: the generated route would refuse them all. */
+function boundsInOrder(field: { type: string; min?: number; max?: number }) {
+  return field.min === undefined || field.max === undefined || field.min <= field.max;
+}
+const crossedBounds = { path: ["max"], error: "Expected a max at least min" };
+
 export const fieldSchema = fieldVariants({})
+  .refine(boundsInOrder, crossedBounds)
   .refine(defaultInValues, notInValues)
   .refine(defaultInBounds, outOfBounds);
 export const columnSchema = fieldVariants(columnOnly)
+  .refine(boundsInOrder, crossedBounds)
   .refine(defaultInValues, notInValues)
   .refine(defaultInBounds, outOfBounds)
   .refine((column) => column.default !== null || column.optional === true, {

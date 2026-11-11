@@ -1,8 +1,18 @@
-import type { INestApplication } from "@nestjs/common";
+import type { INestApplication, NestApplicationOptions } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { Logger } from "nestjs-pino";
 import type { z } from "zod";
 import { createSchema } from "zod-openapi";
+
+/**
+ * How the server and the tests create the app. Literal segments before parameters, whatever the
+ * order of the controllers and their methods: Express would give `/orders/latest` to the route
+ * `/orders/:id` written before it, and `/health` to a workflow on `/:slug`.
+ */
+export const APP_OPTIONS = {
+  bufferLogs: true,
+  routeResolutionStrategy: "specificity",
+} satisfies NestApplicationOptions;
 
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: INestApplication) {

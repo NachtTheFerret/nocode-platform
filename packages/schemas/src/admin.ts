@@ -25,10 +25,20 @@ export type RunStatus = z.infer<typeof runStatusSchema>;
 export const FINAL_STATUSES: readonly RunStatus[] = ["completed", "failed", "cancelled"];
 
 /**
- * What a revision of version 1 adds, by name. A project of revision 0 has no `meta`: it knows
- * none of them, and would answer a request for one as if it had not been made.
+ * What each revision of version 1 adds, by name: revision 1, then revision 2. A project of
+ * revision 0 has no `meta`: it knows none of them, and would answer a request for one as if it
+ * had not been made.
  */
-export const ADMIN_FEATURES = ["meta", "workflows.counts", "runs.detail", "engine"] as const;
+export const ADMIN_FEATURES = [
+  "meta",
+  "workflows.counts",
+  "runs.detail",
+  "engine",
+  "meta.app",
+  "app",
+  "workflows.lastFailedAt",
+  "engine.overdue.workflows",
+] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
 export const adminMetaSchema = z.object({
@@ -39,6 +49,8 @@ export const adminMetaSchema = z.object({
   features: z.array(z.string()),
   limits: z.object({ runs: z.int(), steps: z.int() }),
   now: instant,
+  /** Revision 2: which app of the project answers, by its id in the definition. */
+  app: z.object({ id: z.string() }).optional(),
 });
 
 /** A step of the journal for an operator: a compensation and an emission are not steps of the flow. */
@@ -63,6 +75,8 @@ export const adminWorkflowsSchema = z.object({
         .object({ hours: z.int(), since: instant, runs: z.int(), failed: z.int() })
         .optional(),
       lastRunAt: instant.optional(),
+      // Revision 2: when a run of it last failed, however long ago.
+      lastFailedAt: instant.optional(),
     }),
   ),
 });
@@ -125,13 +139,53 @@ export const adminStepSchema = adminStepSummarySchema.extend({
 export const adminEngineSchema = z.object({
   now: instant,
   outbox: z.object({ pending: z.int(), oldest: instant }),
-  overdue: z.object({ seconds: z.number(), runs: z.int(), oldest: instant }),
+  overdue: z.object({
+    seconds: z.number(),
+    runs: z.int(),
+    oldest: instant,
+    // Revision 2: the same runs by workflow, every one: the parts add up to `runs`.
+    workflows: z.array(z.object({ slug: z.string(), runs: z.int(), oldest: instant })).optional(),
+  }),
   leases: z.object({ running: z.int(), expired: z.int() }),
   workers: z.array(z.object({ worker: z.string(), running: z.int() })),
   openWaits: z.int(),
 });
 
+/**
+ * Revision 2, `GET /admin/v1/app`: which app answers, the workflows it runs (those run in a
+ * request too) and the versions it keeps, what starts them, what they emit and wait for, and the
+ * events it knows. A trigger the platform does not know yet is kept as it is, by its type.
+ */
+export const adminAppSchema = z.object({
+  id: z.string(),
+  port: z.int(),
+  serves: z.object({ root: z.boolean(), modules: z.array(z.string()) }),
+  workflows: z.array(
+    z.object({
+      slug: z.string(),
+      name: z.string(),
+      version: z.int(),
+      inRequest: z.boolean(),
+      versions: z.array(
+        z.object({
+          version: z.int(),
+          trigger: z.object({
+            type: z.string(),
+            method: z.string().optional(),
+            path: z.string().optional(),
+            event: z.string().optional(),
+          }),
+          emits: z.array(z.string()),
+          waits: z.array(z.string()),
+        }),
+      ),
+    }),
+  ),
+  events: z.array(z.object({ name: z.string(), label: z.string().nullable() })),
+});
+
 export type AdminMeta = z.infer<typeof adminMetaSchema>;
+export type AdminApp = z.infer<typeof adminAppSchema>;
 export type AdminEngine = z.infer<typeof adminEngineSchema>;
 export type StepRole = z.infer<typeof stepRoleSchema>;
 export type AdminWorkflows = z.infer<typeof adminWorkflowsSchema>;

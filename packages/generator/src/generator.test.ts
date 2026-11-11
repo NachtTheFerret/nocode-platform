@@ -164,6 +164,66 @@ describe("generate", () => {
     expect(fulfil).toContain('trigger: { type: "event", event: orderCreatedEvent.name }');
   });
 
+  it("says in the decorator the route of a request, and what the steps emit and wait for", () => {
+    const { files } = generate(boutique());
+    const create = contentOf(files, `${ORDERS}/workflows/create-order.ts`);
+    const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.ts`);
+    const fulfil = contentOf(files, `${ORDERS}/workflows/fulfill-order.ts`);
+
+    expect(create).toContain('route: { method: "POST", path: "/orders" },');
+    // In a transaction: as deep as it is.
+    expect(create).toContain('emits: ["order.created"],');
+    expect(create).not.toContain("waits:");
+    expect(ship).toContain('emits: ["shipping.failed"],');
+    expect(ship).toContain('waits: ["order.delivered"],');
+    expect(ship).not.toContain("route:");
+    expect(fulfil).not.toMatch(/emits:|waits:|route:/);
+  });
+
+  it("lists each event once, in order, wherever the steps are: branches, loops, catch, undo", () => {
+    const documents = boutique();
+    const emit = (id: string, event: string) => ({ id, op: "emit", event, payload: {} });
+    const wait = (id: string, event: string) => ({ id, op: "wait_for", event, timeout: "1h" });
+    documents.events.push(
+      { id: "a.one", version: 1, payload: {} },
+      { id: "b.two", version: 1, payload: {} },
+      { id: "c.three", version: 1, payload: {} },
+    );
+    documents.workflows.push(
+      durable(
+        [
+          {
+            id: "branch",
+            op: "if",
+            cond: { expr: "1 > 0" },
+            then: [emit("then_b", "b.two")],
+            else: [emit("else_b", "b.two")],
+          },
+          {
+            id: "attempt",
+            op: "try",
+            steps: [
+              {
+                id: "each",
+                op: "loop",
+                items: [1, 2],
+                as: "item",
+                steps: [emit("inside", "a.one")],
+              },
+            ],
+            catch: [wait("caught", "c.three")],
+          },
+        ],
+        { id: "deep", trigger: { type: "event", event: "order.created" } },
+      ),
+    );
+
+    const deep = contentOf(generate(documents).files, `${SRC}/workflows/deep.ts`);
+
+    expect(deep).toContain('emits: ["a.one","b.two"],');
+    expect(deep).toContain('waits: ["c.three"],');
+  });
+
   it("gives a module with no route, no workflow and no event no Nest module", () => {
     const documents = boutique();
     documents.tables.push({ id: "notes", version: 1, module: "archive", columns: {} });
@@ -700,6 +760,24 @@ describe("several apps", () => {
     expect(paths).toContain(`${SHIPPING}/app.module.ts`);
   });
 
+  it("tells each app which one it is: its id, its port, and what it serves", () => {
+    const { files } = generate(withShipping());
+
+    expect(contentOf(files, `${SHIPPING}/identity.ts`)).toContain(
+      [
+        "export const IDENTITY: Identity = {",
+        '  id: "shipping",',
+        "  port: 3001,",
+        '  serves: { root: false, modules: ["orders/shipping"] },',
+        "};",
+      ].join("\n"),
+    );
+    // The main app lists no module, and has no port in its document.
+    expect(contentOf(files, `${SRC}/identity.ts`)).toContain(
+      ['  id: "api",', "  port: 3000,", "  serves: { root: true, modules: [] },"].join("\n"),
+    );
+  });
+
   it("nests the module in its parent in the other app too, which holds nothing else", () => {
     const { files } = generate(withShipping());
 
@@ -1091,7 +1169,7 @@ describe("generateMonorepo", () => {
     expect(contentOf(generated, "apps/shipping/.env.example")).toContain("PORT=3001");
     expect(contentOf(generated, "apps/api/.env.example")).toContain("PORT=3000");
     expect(contentOf(generated, "apps/shipping/src/workflows/workflows.module.ts")).toContain(
-      `app: "shipping"`,
+      "app: IDENTITY.id",
     );
     expect(contentOf(generated, "apps/shipping/Dockerfile")).toContain("turbo prune shipping");
     expect(contentOf(generated, "apps/shipping/src/main.ts")).toContain("migrateExclusively");

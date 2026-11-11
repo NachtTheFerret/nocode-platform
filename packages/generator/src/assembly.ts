@@ -158,3 +158,26 @@ export function schemaSource(tables: string[]) {
     `export * from "@repo/workflow/tables";`,
   ].join("\n");
 }
+
+/**
+ * `src/identity.ts`: which app of the project this is, as the definition says. Its admin API tells
+ * it, so that a client that reached another app than the one it meant sees it.
+ */
+export function identitySource(app: {
+  id: string;
+  port: number;
+  modules: readonly string[] | undefined;
+}) {
+  // The main app lists no module: it serves the root, and every module no app lists.
+  const serves = `{ root: ${app.modules === undefined}, modules: ${json(app.modules ?? [])} }`;
+  return [
+    `import type { Identity } from "#src/admin/app-description";`,
+    "",
+    "export const IDENTITY: Identity = {",
+    `  id: ${json(app.id)},`,
+    `  port: ${app.port},`,
+    `  serves: ${serves},`,
+    "};",
+    "",
+  ].join("\n");
+}

@@ -11,6 +11,7 @@ import { z } from "zod";
 import { ADMIN_DB, ADMIN_POOL } from "#src/admin/admin.module";
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
+import { IDENTITY } from "#src/identity";
 import { startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
@@ -41,6 +42,7 @@ class ShipWorkflow implements WorkflowRun<{ order: number }> {
   slug: "admin-probe-charge",
   trigger: { type: "event", event: charge.name },
   input: charge.schema,
+  emits: [charged.name, charged.name],
 })
 class ChargeWorkflow implements WorkflowRun<{ order: number }> {
   async run(ctx: WorkflowContext, input: { order: number }) {
@@ -51,9 +53,23 @@ class ChargeWorkflow implements WorkflowRun<{ order: number }> {
   }
 }
 
+/** Run in the request of its route: the engine keeps no run of it. */
+@Workflow({
+  slug: "admin-probe-quote",
+  name: "Chiffrer",
+  trigger: { type: "http" },
+  route: { method: "POST", path: "/admin-probe/quote" },
+  input: z.object({}),
+})
+class QuoteWorkflow implements WorkflowRun<object, number> {
+  async run() {
+    return 1;
+  }
+}
+
 @Module({
   imports: [WorkflowsModule.forFeature({ events: [pinged, charge, charged] })],
-  providers: [ShipWorkflow, ChargeWorkflow],
+  providers: [ShipWorkflow, ChargeWorkflow, QuoteWorkflow],
 })
 class ProbeModule {}
 
@@ -98,6 +114,50 @@ describe("the admin API", () => {
     await get("/admin/v1/runs", null).expect(401);
     await get("/admin/v1/runs", "another-key-of-the-admin-api-entirely").expect(401);
     await get(`/admin/v1/runs/${runId}`, "").expect(401);
+    await get("/admin/v1/app", null).expect(401);
+    await get("/admin/v1/app", "another-key-of-the-admin-api-entirely").expect(401);
+  });
+
+  it("describes the app: which one, its workflows, what starts them, what they emit and wait for", async () => {
+    const { body } = await get("/admin/v1/app").expect(200);
+
+    expect(body).toMatchObject({
+      id: IDENTITY.id,
+      port: IDENTITY.port,
+      serves: { root: IDENTITY.serves.root, modules: [...IDENTITY.serves.modules] },
+    });
+    expect(body.workflows).toContainEqual({
+      slug: "admin-probe-charge",
+      name: "admin-probe-charge",
+      version: 1,
+      inRequest: false,
+      versions: [
+        {
+          version: 1,
+          trigger: { type: "event", event: charge.name },
+          // Once, though the decorator says it twice.
+          emits: [charged.name],
+          waits: [],
+        },
+      ],
+    });
+    expect(body.workflows).toContainEqual({
+      slug: "admin-probe-quote",
+      name: "Chiffrer",
+      version: 1,
+      inRequest: true,
+      versions: [
+        {
+          version: 1,
+          trigger: { type: "http", method: "POST", path: "/admin-probe/quote" },
+          emits: [],
+          waits: [],
+        },
+      ],
+    });
+    expect(body.events).toContainEqual({ name: charged.name, label: null });
+    // Names, never what an input or an event holds.
+    expect(JSON.stringify(body)).not.toMatch(/"(?:input|schema|payload|order)"/);
   });
 
   it("lists the workflows of the project, with their versions and their runs by status", async () => {
@@ -156,10 +216,20 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 1,
-      features: ["meta", "workflows.counts", "runs.detail", "engine"],
+      revision: 2,
+      features: [
+        "meta",
+        "workflows.counts",
+        "runs.detail",
+        "engine",
+        "meta.app",
+        "app",
+        "workflows.lastFailedAt",
+        "engine.overdue.workflows",
+      ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),
+      app: { id: IDENTITY.id },
     });
     expect(Math.abs(Date.parse(body.now) - Date.now())).toBeLessThan(60_000);
   });
@@ -179,6 +249,11 @@ describe("the admin API", () => {
     expect(byslug("admin-probe-charge").runs).toEqual({});
     expect(byslug("admin-probe-charge").recent).toMatchObject({ runs: 1, failed: 1 });
     expect(typeof byslug("admin-probe-charge").lastRunAt).toBe("string");
+    // When one last failed; never for a workflow none of whose runs failed.
+    expect(byslug("admin-probe-charge").lastFailedAt).toEqual(
+      (await get(`/admin/v1/runs/${failedId}`).expect(200)).body.finishedAt,
+    );
+    expect(byslug("admin-probe-ship").lastFailedAt).toBeNull();
     await get("/admin/v1/workflows?counts=some").expect(400);
   });
 
@@ -238,7 +313,11 @@ describe("the admin API", () => {
     expect(body).toEqual({
       now: expect.any(String),
       outbox: { pending: expect.any(Number), oldest: expect.toBeOneOf([null, expect.any(String)]) },
-      overdue: expect.objectContaining({ seconds: 5, runs: expect.any(Number) }),
+      overdue: expect.objectContaining({
+        seconds: 5,
+        runs: expect.any(Number),
+        workflows: expect.any(Array),
+      }),
       leases: { running: expect.any(Number), expired: expect.any(Number) },
       workers: expect.any(Array),
       openWaits: expect.any(Number),
@@ -327,6 +406,10 @@ describe("the admin API without ADMIN_API_KEY", () => {
   it("is closed: it answers as a route that does not exist, key or not", async () => {
     const unknown = await request(app.getHttpServer()).get("/admin/v1/nothing-here").expect(404);
     const closed = await request(app.getHttpServer()).get("/admin/v1/runs").expect(404);
+    await request(app.getHttpServer())
+      .get("/admin/v1/app")
+      .set("authorization", `Bearer ${KEY}`)
+      .expect(404);
     await request(app.getHttpServer())
       .get("/admin/v1/workflows")
       .set("authorization", `Bearer ${KEY}`)

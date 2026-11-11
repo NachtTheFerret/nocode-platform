@@ -169,6 +169,7 @@ const BASE_OPERATIONS = new Map([
     "adminReadRun",
     "adminReadStep",
     "adminReadEngine",
+    "adminReadApp",
   ].map((operation): [string, string] => [operation, "its admin API"]),
 ]);
 

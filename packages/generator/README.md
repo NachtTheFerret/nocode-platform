@@ -58,6 +58,7 @@ apps/api/src/                    l'application principale
 │  ├─ workflows.module.ts        le moteur, qui découvre les workflows des modules (base)
 │  ├─ workflow.decorator.ts      @Workflow et WorkflowRun (base)
 │  └─ <id>.ts                    les workflows de la racine
+├─ identity.ts                   quelle application c'est : son id, son port, ce qu'elle sert
 ├─ orders/                       le module orders
 │  ├─ orders.module.ts           ses workflows en providers, ses événements par forFeature
 │  ├─ orders.controller.ts       une route par workflow HTTP du module
@@ -99,6 +100,13 @@ modules que l'application importe, et les événements qu'ils déclarent avec
 `WorkflowsModule.forFeature({ events })` : il n'y a pas de liste à tenir. Un contrôleur lance un
 workflow par `this.workflows.run(CreateOrderWorkflow, body)`. Les événements restent des constantes
 (`defineEvent`), un fichier chacun.
+
+Le décorateur dit aussi ce que le workflow fait vu du dehors, pour l'API d'administration
+(`GET /admin/v1/app`) : la route de son déclencheur HTTP (`route`), les événements que ses étapes
+émettent (`emits`) et ceux qu'elles attendent (`waits`), à toute profondeur, chacun une fois. Le
+moteur ne les reçoit pas : son déclencheur et son code restent ce qu'ils sont. `identity.ts`, écrit
+pour chaque application, dit son `id`, le port de son document et les modules qu'elle sert
+(`root` pour l'application principale).
 
 Quelques noms sont pris : un module ne s'appelle pas `admin`, `app`, `database`, `env`, `health`,
 `logger` ou `valkey` à la racine (`app.module.ts` importe déjà ces modules), ni `workflows`, `events` ou

@@ -16,18 +16,24 @@ partagent la base (rôle `app_rw`) ; chacune sert ses modules et exécute leurs 
   fermée (404). L'outil no-code s'en sert pour suivre les runs, et n'importe quel client aussi :
   elle est décrite dans `/docs`, sous « admin ».
 
-  | Route                               | Réponse                                                                                                                                               |
-  | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `GET /admin/v1/meta`                | La révision de la v1 que sert le projet, ce qu'elle ajoute (`features`), ses limites et l'heure de Postgres                                           |
-  | `GET /admin/v1/workflows`           | Les workflows, leurs versions, leurs runs par statut (`counts=active` : les runs pas finis seulement), les runs lancés et ceux qui ont échoué en 24 h |
-  | `GET /admin/v1/runs`                | Les runs, les plus récents d'abord : `workflow`, `status`, `limit` (50 au plus 100), `after` (l'id du dernier run de la page précédente)              |
-  | `GET /admin/v1/runs/:id`            | Un run, son entrée, sa sortie, son erreur, sa clé d'idempotence, l'émission qui l'a lancé, son worker, et ses étapes (rôle, erreur)                   |
-  | `GET /admin/v1/runs/:id/steps/:key` | Une étape : ce sur quoi elle a travaillé, ce qu'elle a rendu, son erreur ; la clé est son chemin (`notify.3.send_mail`), encodée dans l'URL           |
-  | `GET /admin/v1/engine`              | Le moteur : les émissions à distribuer, les réveils en retard, les baux, les workers qui tiennent un run, les attentes ouvertes                       |
+  | Route                               | Réponse                                                                                                                                                                                                                                                                                            |
+  | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `GET /admin/v1/meta`                | La révision de la v1 que sert le projet, ce qu'elle ajoute (`features`), ses limites, l'heure de Postgres, et quelle application répond (`app.id`)                                                                                                                                                 |
+  | `GET /admin/v1/app`                 | L'application : son `id`, son port et les modules qu'elle sert d'après la définition ; ses workflows, ceux qui tournent dans la requête compris, avec leurs versions gardées, leur déclencheur (méthode et chemin, ou événement), ce qu'ils émettent et attendent ; ses événements et leur libellé |
+  | `GET /admin/v1/workflows`           | Les workflows, leurs versions, leurs runs par statut (`counts=active` : les runs pas finis seulement), les runs lancés et ceux qui ont échoué en 24 h, et le dernier échec                                                                                                                         |
+  | `GET /admin/v1/runs`                | Les runs, les plus récents d'abord : `workflow`, `status`, `limit` (50 au plus 100), `after` (l'id du dernier run de la page précédente)                                                                                                                                                           |
+  | `GET /admin/v1/runs/:id`            | Un run, son entrée, sa sortie, son erreur, sa clé d'idempotence, l'émission qui l'a lancé, son worker, et ses étapes (rôle, erreur)                                                                                                                                                                |
+  | `GET /admin/v1/runs/:id/steps/:key` | Une étape : ce sur quoi elle a travaillé, ce qu'elle a rendu, son erreur ; la clé est son chemin (`notify.3.send_mail`), encodée dans l'URL                                                                                                                                                        |
+  | `GET /admin/v1/engine`              | Le moteur : les émissions à distribuer, les réveils en retard (et de quels workflows), les baux, les workers qui tiennent un run, les attentes ouvertes                                                                                                                                            |
 
   Les valeurs sortent en JSON simple : une date en ISO, un `bigint` en chiffres. Une révision
   n'ajoute que des champs et des routes : un client lit `meta` avant de demander ce qu'un projet
-  plus ancien ignorerait (il n'a pas de `meta` en révision 0). Le rôle d'une étape dit ce que dit
+  plus ancien ignorerait (il n'a pas de `meta` en révision 0). La révision 2 dit quelle
+  application répond, et la décrit (`/app`) : toutes les API lisent les mêmes runs, et c'est ainsi
+  qu'un client sait à quelle application revient chaque workflow, et voit une adresse qui mène à
+  une autre application que celle qu'il croyait. `/app` ne lit aucune table : il dit ce que dit le
+  code, `src/identity.ts` (écrit par le générateur) et les décorateurs `@Workflow` (`route`,
+  `emits`, `waits`) ; une émission faite dans un bloc custom n'y figure pas. Le rôle d'une étape dit ce que dit
   sa clé : une compensation (`undo:`), une émission (`emit:`), une étape, un sommeil, une attente.
   Les lectures passent par un pool à part, de trois connexions, en lecture seule, qui arrête une
   requête au bout de 4 s, quelles que soient les options de `DATABASE_URL` : un tableau de bord ne

@@ -30,10 +30,19 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 1;
+export const ADMIN_REVISION = 2;
 
-/** What revision 1 adds to revision 0, by name. */
-export const ADMIN_FEATURES = ["meta", "workflows.counts", "runs.detail", "engine"] as const;
+/** What each revision adds to the one before, by name: revision 1, then revision 2. */
+export const ADMIN_FEATURES = [
+  "meta",
+  "workflows.counts",
+  "runs.detail",
+  "engine",
+  "meta.app",
+  "app",
+  "workflows.lastFailedAt",
+  "engine.overdue.workflows",
+] as const;
 
 /**
  * The window of `recent` in the workflows: the runs started in it, and the runs that failed in it,
@@ -103,8 +112,17 @@ async function clockOf(db: WorkflowDb) {
   return toDate(rows[0]?.now);
 }
 
-/** The reads of the admin API, on the database of the app. */
-export function createAdmin(db: WorkflowDb) {
+/** Which app of the project serves the admin API: its id in the definition. */
+export interface AdminApp {
+  id: string;
+}
+
+/**
+ * The reads of the admin API, on the database of the app. Every app of a project reads the whole
+ * database; `app` says which one answers, so that a client that reached another app than the one
+ * it meant sees it.
+ */
+export function createAdmin(db: WorkflowDb, { app }: { app: AdminApp }) {
   return {
     /** What this admin API serves, for a client that reads projects of several revisions. */
     async meta() {
@@ -116,19 +134,22 @@ export function createAdmin(db: WorkflowDb) {
         features: [...ADMIN_FEATURES],
         limits: { runs: MAX_RUNS, steps: MAX_STEPS },
         now: clock,
+        app: { id: app.id },
       };
     },
 
     /**
      * Every workflow the apps of the project synced, with its versions, its runs by status (all of
-     * them, or the active ones), and what happened in the last `RECENT_HOURS` hours.
+     * them, or the active ones), what happened in the last `RECENT_HOURS` hours, and when a run of
+     * it last failed.
      */
     async workflows({ counts = "all" }: { counts?: WorkflowCounts } = {}) {
       // Three statements, so that the pool of the admin API serves them at once.
       const [workflows, versions, statusCounts] = await Promise.all([
         // Per workflow, each count a range of an index, never the whole table: the runs started in
         // the window on (workflow_id, created_at), and those that failed in it, whenever they
-        // started, on (workflow_id, finished_at) of the failed runs.
+        // started, on (workflow_id, finished_at) of the failed runs, whose last entry also says
+        // when one last failed.
         db.execute<{
           id: string;
           slug: string;
@@ -139,10 +160,11 @@ export function createAdmin(db: WorkflowDb) {
           runs: number;
           failed: number;
           last: string | null;
+          last_failed: string | null;
         }>(sql`
           with recent as (select now() - make_interval(hours => ${RECENT_HOURS}::int) as since)
           select w.id, w.slug, w.name, w.enabled, w.current_version, recent.since,
-            r.runs, f.failed, l.last
+            r.runs, f.failed, l.last, lf.last_failed
           from wf.workflows w
           cross join recent
           cross join lateral (
@@ -156,6 +178,11 @@ export function createAdmin(db: WorkflowDb) {
             where workflow_id = w.id and status = 'failed' and finished_at >= recent.since
           ) f
           cross join lateral (select max(created_at) as last from wf.runs where workflow_id = w.id) l
+          cross join lateral (
+            select max(finished_at) as last_failed
+            from wf.runs
+            where workflow_id = w.id and status = 'failed'
+          ) lf
           order by w.slug
         `),
         db
@@ -208,6 +235,8 @@ export function createAdmin(db: WorkflowDb) {
           failed: workflow.failed,
         },
         lastRunAt: toDate(workflow.last),
+        /** When a run of it last failed, however long ago. */
+        lastFailedAt: toDate(workflow.last_failed),
       }));
     },
 
@@ -346,9 +375,9 @@ export function createAdmin(db: WorkflowDb) {
 
     /**
      * How the engine is doing, each count on a partial index: the emissions the dispatcher has
-     * not handled, the runs due for longer than the catch-up allows, the leases, the workers that
-     * hold runs, the open waits. One statement: one connection of the pool, and every count read
-     * in one snapshot, at the instant of the clock it gives.
+     * not handled, the runs due for longer than the catch-up allows and of which workflows, the
+     * leases, the workers that hold runs, the open waits. One statement: one connection of the
+     * pool, and every count read in one snapshot, at the instant of the clock it gives.
      */
     async engine() {
       // A lease is "<worker>:<claim>", one claim per run: the worker is what comes before.
@@ -358,13 +387,15 @@ export function createAdmin(db: WorkflowDb) {
         outbox_oldest: string | null;
         overdue: number;
         overdue_oldest: string | null;
+        overdue_workflows: { slug: string; runs: number; oldest: string }[] | null;
         running: number;
         expired: number;
         workers: { worker: string; running: number }[] | null;
         open_waits: number;
       }>(sql`
         select now() as now, o.pending, o.oldest as outbox_oldest, d.runs as overdue,
-          d.oldest as overdue_oldest, l.running, l.expired, w.workers,
+          d.oldest as overdue_oldest, dw.workflows as overdue_workflows, l.running, l.expired,
+          w.workers,
           (select count(*)::int from wf.steps where kind = 'wait' and status = 'pending') as open_waits
         from
           (
@@ -377,6 +408,20 @@ export function createAdmin(db: WorkflowDb) {
             where status in ('pending', 'sleeping', 'waiting')
               and wake_at < now() - make_interval(secs => ${OVERDUE_SECONDS}::double precision)
           ) d,
+          (
+            -- The same runs by workflow, every one of them: a client splits the count between
+            -- the apps, and the parts must add up. As many rows as workflows at most.
+            select json_agg(json_build_object('slug', ow.slug, 'runs', g.runs, 'oldest', g.oldest)
+              order by g.oldest, ow.slug) as workflows
+            from (
+              select workflow_id, count(*)::int as runs, min(wake_at) as oldest
+              from wf.runs
+              where status in ('pending', 'sleeping', 'waiting')
+                and wake_at < now() - make_interval(secs => ${OVERDUE_SECONDS}::double precision)
+              group by workflow_id
+            ) g
+            join wf.workflows ow on ow.id = g.workflow_id
+          ) dw,
           (
             select count(*)::int as running,
               count(*) filter (where lease_until <= now())::int as expired
@@ -400,6 +445,12 @@ export function createAdmin(db: WorkflowDb) {
           seconds: OVERDUE_SECONDS,
           runs: row?.overdue ?? 0,
           oldest: toDate(row?.overdue_oldest),
+          /** The same runs by workflow, the one overdue the longest first. */
+          workflows: (row?.overdue_workflows ?? []).map((workflow) => ({
+            slug: workflow.slug,
+            runs: workflow.runs,
+            oldest: toDate(workflow.oldest),
+          })),
         },
         leases: { running: row?.running ?? 0, expired: row?.expired ?? 0 },
         workers: row?.workers ?? [],

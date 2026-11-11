@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type SQL, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { createAdmin, MAX_STEPS } from "./admin";
+import { ADMIN_FEATURES, ADMIN_REVISION, createAdmin as adminOf, MAX_STEPS } from "./admin";
 import { wfEventOccurrences } from "./tables";
 import { testEvent, testWorkflow } from "./testing/fixtures";
 import { useHarness } from "./testing/harness";
@@ -30,12 +30,39 @@ async function engine() {
   return t.engine({ workflows: [ship, other, awaitPayment], events: [paid], roles: false });
 }
 
+/** The admin API of the app `api`. */
+const createAdmin = (db: typeof t.db) => adminOf(db, { app: { id: "api" } });
+
 /** Puts a run in the state a test reads, by the clock of Postgres. */
 async function setRun(id: string, columns: SQL) {
   await t.db.execute(sql`update wf.runs set ${columns} where id = ${id}`);
 }
 
 describe("the reads of the admin API", () => {
+  it("says its revision, what each revision adds, and which app answers", async () => {
+    const meta = await adminOf(t.db, { app: { id: "shipping" } }).meta();
+
+    expect(meta).toEqual({
+      api: "admin",
+      version: 1,
+      revision: 2,
+      features: [
+        "meta",
+        "workflows.counts",
+        "runs.detail",
+        "engine",
+        "meta.app",
+        "app",
+        "workflows.lastFailedAt",
+        "engine.overdue.workflows",
+      ],
+      limits: { runs: 100, steps: MAX_STEPS },
+      now: expect.any(Date),
+      app: { id: "shipping" },
+    });
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([2, 8]);
+  });
+
   it("lists the workflows, their versions and their runs by status", async () => {
     const wf = await engine();
     const asleep = await wf.trigger(ship.slug, { order: 1 });
@@ -186,6 +213,30 @@ describe("the reads of the admin API", () => {
     });
   });
 
+  it("says when a run of each workflow last failed, however long ago, and never for none", async () => {
+    const wf = await engine();
+    const [lately, before, completed] = [
+      await wf.trigger(other.slug, {}),
+      await wf.trigger(other.slug, {}),
+      await wf.trigger(other.slug, {}),
+    ];
+    await wf.trigger(ship.slug, {});
+    await setRun(lately, sql`status = 'failed', finished_at = now() - interval '3 days'`);
+    await setRun(before, sql`status = 'failed', finished_at = now() - interval '40 days'`);
+    // Finished later than both, but it did not fail.
+    await setRun(completed, sql`status = 'completed', finished_at = now()`);
+
+    const workflows = await createAdmin(t.db).workflows({ counts: "active" });
+
+    expect(workflows.find((workflow) => workflow.slug === other.slug)?.lastFailedAt).toEqual(
+      (await t.runOf(lately)).finishedAt,
+    );
+    expect(workflows.find((workflow) => workflow.slug === ship.slug)?.lastFailedAt).toBeNull();
+    expect(
+      workflows.find((workflow) => workflow.slug === awaitPayment.slug)?.lastFailedAt,
+    ).toBeNull();
+  });
+
   it("says how the engine is doing, each count on the rows it stands for", async () => {
     const wf = await engine();
     // A wait an emission answered, then one still open.
@@ -225,7 +276,12 @@ describe("the reads of the admin API", () => {
     expect(state).toEqual({
       now: expect.any(Date),
       outbox: { pending: 1, oldest: silent?.createdAt },
-      overdue: { seconds: 5, runs: 1, oldest: (await t.runOf(late)).wakeAt },
+      overdue: {
+        seconds: 5,
+        runs: 1,
+        oldest: (await t.runOf(late)).wakeAt,
+        workflows: [{ slug: ship.slug, runs: 1, oldest: (await t.runOf(late)).wakeAt }],
+      },
       leases: { running: 3, expired: 1 },
       workers: [
         { worker: "w", running: 2 },
@@ -233,6 +289,32 @@ describe("the reads of the admin API", () => {
       ],
       openWaits: 1,
     });
+  });
+
+  it("splits the overdue runs by workflow, every workflow, the oldest first, adding up", async () => {
+    // More workflows than the list of the workers keeps: none is left out.
+    const many = Array.from({ length: 55 }, (_, index) =>
+      testWorkflow(`late-${String(index).padStart(2, "0")}`, async () => 1),
+    );
+    const wf = await t.engine({ workflows: many, roles: false });
+    for (const [index, workflow] of many.entries()) {
+      for (let run = 0; run <= index % 3; run += 1) {
+        // The later the workflow, the longer overdue: the list comes out in reverse.
+        await setRun(
+          await wf.trigger(workflow.slug, {}),
+          sql`wake_at = now() - make_interval(mins => ${index + 1}::int)`,
+        );
+      }
+    }
+
+    const { overdue } = await createAdmin(t.db).engine();
+
+    expect(overdue.workflows.map((workflow) => workflow.slug)).toEqual(
+      many.map((workflow) => workflow.slug).toReversed(),
+    );
+    expect(overdue.workflows.reduce((sum, workflow) => sum + workflow.runs, 0)).toBe(overdue.runs);
+    expect(overdue.workflows.at(-1)).toMatchObject({ slug: "late-00", runs: 1 });
+    expect(overdue.workflows[0]?.oldest).toEqual(overdue.oldest);
   });
 
   it("gives the worker that holds a running run, and a compensation as one", async () => {

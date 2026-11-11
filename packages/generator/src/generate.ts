@@ -1,17 +1,18 @@
 import {
   type App,
   type Catalog,
+  DEFAULT_PORT,
   type Documents,
   type Event,
   type Issue,
   parseDefinition,
   servingApp,
-  type Step,
   type Workflow,
 } from "@repo/definition";
 
 import {
   appModuleSource,
+  identitySource,
   type Import,
   type ModuleParts,
   moduleSource,
@@ -38,6 +39,7 @@ import {
   workflowFile,
 } from "./layout";
 import { camelCase, eventVariable, workflowClass, workflowFile as fileName } from "./names";
+import { forEachStep } from "./steps";
 import { type CodePaths, workflowSource } from "./workflow";
 
 export interface GeneratedFile {
@@ -125,30 +127,6 @@ function byModule<T extends { module?: string | undefined }>(items: T[]) {
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   return groups;
-}
-
-/**
- * Every step of a list, however deep: in blocks, branches, `catch`, `finally` and `undo`. Steps
- * only: a value may be an object with an `op`.
- */
-function forEachStep(list: Step[], visit: (step: Step) => void) {
-  for (const step of list) {
-    visit(step);
-    if ("steps" in step) {
-      forEachStep(step.steps, visit);
-    }
-    if (step.op === "if") {
-      forEachStep(step.then, visit);
-      forEachStep(step.else ?? [], visit);
-    }
-    if (step.op === "try") {
-      forEachStep(step.catch ?? [], visit);
-      forEachStep(step.finally ?? [], visit);
-    }
-    if ("undo" in step && step.undo) {
-      forEachStep(step.undo.steps, visit);
-    }
-  }
 }
 
 /** The events, blocks and tables a workflow uses: its trigger, and its steps, however deep. */
@@ -467,6 +445,15 @@ export function generate(
     appFiles.push({
       path: moduleFile(place(undefined), "module").path,
       content: appModuleSource(partsOf("")),
+    });
+    const document = apps.find((item) => item.id === app)!;
+    appFiles.push({
+      path: `${place(undefined).dir}/identity.ts`,
+      content: identitySource({
+        id: document.id,
+        port: document.port ?? DEFAULT_PORT,
+        modules: document.modules,
+      }),
     });
     return appFiles;
   }

@@ -410,12 +410,15 @@ Les tables s'importent depuis `@repo/workflow/tables`. Leurs migrations sont dan
 `packages/db/migrations`.
 
 `admin.ts` (`@repo/workflow/admin`) porte les lectures de l'API d'administration :
-`createAdmin(db)` donne les workflows et leurs runs par statut, les runs par pages, un run et ses
-étapes, une étape et ses valeurs, et l'état du moteur. Elle ne lit que ce que le moteur écrit, sur
+`createAdmin(db, { app })` donne les workflows et leurs runs par statut, le dernier échec de
+chacun, les runs par pages, un run et ses étapes, une étape et ses valeurs, et l'état du moteur,
+dont les réveils en retard de chaque workflow ; `meta` dit quelle application (`app.id`) répond. Elle ne lit que ce que le moteur écrit, sur
 ses index, et rend les valeurs en JSON simple (`readable` : une date en ISO, un `bigint` en
 chiffres), jamais dans l'encodage d'un rejeu. Les échecs des 24 h se comptent au moment de l'échec
 (`finished_at`), sur un index partiel des seuls runs en échec : un run qui a dormi des jours a
-commencé bien avant. Les runs de tous les workflows se lisent par pages sur l'index
+commencé bien avant. Le dernier échec se lit au bout du même index. Les retards par workflow se
+comptent sur l'index partiel des réveils, sans limite : un client les répartit entre les
+applications, et les parts doivent faire le total. Les runs de tous les workflows se lisent par pages sur l'index
 (`created_at desc`, `id desc`), qui donne leur ordre et la reprise de la page suivante.
 
 `runtime.ts` (`@repo/workflow/runtime`) porte ce qu'utilisent les workflows et les blocs :

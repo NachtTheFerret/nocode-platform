@@ -1,6 +1,6 @@
-// Copied into the API of the project that check-project creates, next to contract.ts, a copy of
+// Copied into each API of the project that check-project creates, next to contract.ts, a copy of
 // packages/schemas/src/admin.ts of the platform: the real answers of the admin API must pass the
-// schemas the platform reads them with.
+// schemas the platform reads them with, and each app must say what it is.
 import { type INestApplication, Module } from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
@@ -11,6 +11,7 @@ import { z } from "zod";
 
 import {
   ADMIN_FEATURES,
+  adminAppSchema,
   adminEngineSchema,
   adminMetaSchema,
   adminRunSchema,
@@ -19,6 +20,7 @@ import {
   adminWorkflowsSchema,
 } from "#src/admin/contract";
 import { DB } from "#src/database";
+import { IDENTITY } from "#src/identity";
 import { startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
@@ -50,6 +52,60 @@ class ProbeWorkflow implements WorkflowRun<{ order: number }> {
 
 @Module({ imports: [WorkflowsModule.forFeature({ events: [paid] })], providers: [ProbeWorkflow] })
 class ProbeModule {}
+
+/**
+ * What each app of the project of check-project says of itself, from the fixtures: the boutique's
+ * api, and shipping (fixtures/shipping.json). In part: the probe of this file, and the operations
+ * of the fixtures, are workflows of the app too.
+ */
+const EXPECTED: Record<
+  string,
+  { port: number; serves: object; workflows: object[]; elsewhere: string[] }
+> = {
+  api: {
+    port: 3000,
+    serves: { root: true, modules: [] },
+    workflows: [
+      {
+        slug: "create-order",
+        name: "Créer une commande",
+        inRequest: true,
+        versions: [
+          {
+            version: 1,
+            trigger: { type: "http", method: "POST", path: "/orders" },
+            emits: ["order.created"],
+            waits: [],
+          },
+        ],
+      },
+      {
+        slug: "fulfill-order",
+        inRequest: false,
+        versions: [expect.objectContaining({ trigger: { type: "event", event: "order.created" } })],
+      },
+    ],
+    elsewhere: ["ship-order"],
+  },
+  shipping: {
+    port: 3001,
+    serves: { root: false, modules: ["orders/shipping"] },
+    workflows: [
+      {
+        slug: "ship-order",
+        inRequest: false,
+        versions: [
+          expect.objectContaining({
+            trigger: { type: "event", event: "order.created" },
+            emits: ["shipping.failed"],
+            waits: ["order.delivered"],
+          }),
+        ],
+      },
+    ],
+    elsewhere: ["create-order", "fulfill-order"],
+  },
+};
 
 describe("the admin API, as the platform reads it", () => {
   let app: INestApplication;
@@ -100,9 +156,13 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(1);
+    expect(meta.revision).toBe(2);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
+    expect(meta.app).toEqual({ id: IDENTITY.id });
+    expect(engine.overdue.workflows).toEqual(expect.any(Array));
     const probe = active.workflows.find((workflow) => workflow.slug === "contract-probe");
+    // Its failing step is skipped: the run did not fail.
+    expect(probe).toHaveProperty("lastFailedAt", null);
     expect(probe).toMatchObject({ counts: "active", runs: { waiting: 1 } });
     expect(probe?.recent?.runs).toBeGreaterThanOrEqual(1);
     expect(engine.openWaits).toBeGreaterThanOrEqual(1);
@@ -112,5 +172,25 @@ describe("the admin API, as the platform reads it", () => {
       ["flaky", "step", "the carrier answered 500"],
       ["paid", "wait", null],
     ]);
+  });
+
+  it("says which app it is, and the workflows it runs as the definition has them", async () => {
+    const described = adminAppSchema.parse((await get("/admin/v1/app")).body);
+    const expected = EXPECTED[IDENTITY.id];
+
+    expect(expected).toBeDefined();
+    expect(described).toMatchObject({
+      id: IDENTITY.id,
+      port: expected?.port,
+      serves: expected?.serves,
+    });
+    for (const workflow of expected?.workflows ?? []) {
+      expect(described.workflows).toContainEqual(expect.objectContaining(workflow));
+    }
+    const slugs = described.workflows.map((workflow) => workflow.slug);
+    for (const slug of expected?.elsewhere ?? []) {
+      expect(slugs).not.toContain(slug);
+    }
+    expect(slugs).toContain("contract-probe");
   });
 });

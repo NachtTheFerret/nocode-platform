@@ -5,6 +5,7 @@ import { createAdmin } from "@repo/workflow/admin";
 import { ADMIN, AdminController } from "#src/admin/admin.controller";
 import { AdminKeyGuard } from "#src/admin/admin.guard";
 import { type ApiEnv, ENV } from "#src/env";
+import { IDENTITY } from "#src/identity";
 
 export const ADMIN_DB = Symbol("ADMIN_DB");
 
@@ -25,7 +26,11 @@ export const ADMIN_POOL = { max: 3, statementTimeoutMs: 4000, readOnly: true } a
       useFactory: (env: ApiEnv) =>
         createDb(env.DATABASE_URL, new Logger("Postgres (admin)"), ADMIN_POOL),
     },
-    { provide: ADMIN, inject: [ADMIN_DB], useFactory: (db: Db) => createAdmin(db) },
+    {
+      provide: ADMIN,
+      inject: [ADMIN_DB],
+      useFactory: (db: Db) => createAdmin(db, { app: { id: IDENTITY.id } }),
+    },
     AdminKeyGuard,
   ],
 })

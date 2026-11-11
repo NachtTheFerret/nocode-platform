@@ -24,9 +24,11 @@ import {
 import type { Redis } from "ioredis";
 
 import { DB } from "#src/database";
+import { IDENTITY } from "#src/identity";
 import { VALKEY } from "#src/valkey";
 import {
   EventsMetadata,
+  type WorkflowDescription,
   WorkflowMetadata,
   type WorkflowRun,
 } from "#src/workflows/workflow.decorator";
@@ -38,22 +40,26 @@ export const WORKFLOW_CATALOG = Symbol("WORKFLOW_CATALOG");
 export interface WorkflowCatalog {
   /** By class: what `Workflows.run` looks up. */
   definitions: Map<Function, WorkflowDefinition>;
+  /** What each definition does seen from outside: what the admin API says of the app. */
+  descriptions: Map<WorkflowDefinition, WorkflowDescription>;
   events: EventDefinition[];
 }
 
 function catalogOf(discovery: DiscoveryService): WorkflowCatalog {
   const definitions = new Map<Function, WorkflowDefinition>();
+  const descriptions = new Map<WorkflowDefinition, WorkflowDescription>();
   for (const wrapper of discovery.getProviders({ metadataKey: WorkflowMetadata.KEY })) {
     const options = discovery.getMetadataByDecorator(WorkflowMetadata, wrapper);
     if (options && wrapper.metatype) {
-      definitions.set(
-        wrapper.metatype,
-        defineWorkflow({
-          ...options,
-          // The instance Nest made, with what it injected: there when a run starts.
-          run: (ctx, input) => (wrapper.instance as WorkflowRun).run(ctx, input),
-        }),
-      );
+      // The engine gets the workflow alone: its trigger and its code.
+      const { route, emits, waits, ...workflow } = options;
+      const definition = defineWorkflow({
+        ...workflow,
+        // The instance Nest made, with what it injected: there when a run starts.
+        run: (ctx, input) => (wrapper.instance as WorkflowRun).run(ctx, input),
+      });
+      definitions.set(wrapper.metatype, definition);
+      descriptions.set(definition, { route, emits, waits });
     }
   }
   const events = new Map<string, EventDefinition>();
@@ -62,7 +68,7 @@ function catalogOf(discovery: DiscoveryService): WorkflowCatalog {
       events.set(event.name, event);
     }
   }
-  return { definitions, events: [...events.values()] };
+  return { definitions, descriptions, events: [...events.values()] };
 }
 
 /** Runs a workflow of the app in the request: what it returns, or the refusal it throws. */
@@ -114,7 +120,7 @@ class WorkflowEventsModule {}
           db,
           connection,
           // Its runs wake through a queue of its own: the other apps run theirs.
-          app: "{{APP_NAME}}",
+          app: IDENTITY.id,
           // A workflow run in a request is not the engine's: it only runs the durable ones. Except
           // the request version of a workflow that was durable: synced, it becomes the current
           // version, so the old one, kept for its runs under way, gets no new run from its trigger.

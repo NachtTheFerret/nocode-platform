@@ -29,6 +29,9 @@ import { toResponse } from "@repo/workflow/runtime";
 import { z } from "zod";
 
 import { AdminKeyGuard } from "#src/admin/admin.guard";
+import { describeApp } from "#src/admin/app-description";
+import { IDENTITY } from "#src/identity";
+import { WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";
 
 export const ADMIN = Symbol("ADMIN");
 
@@ -45,8 +48,41 @@ const metaResponse = z
     features: z.array(z.enum(ADMIN_FEATURES)),
     limits: z.object({ runs: z.int(), steps: z.int() }),
     now: instant,
+    /** Revision 2: which app of the project answers. */
+    app: z.object({ id: z.string() }),
   })
   .meta({ id: "AdminMeta" });
+
+/** Revision 2: the app, its workflows and its events, in names. */
+const appResponse = z
+  .object({
+    id: z.string(),
+    port: z.int(),
+    serves: z.object({ root: z.boolean(), modules: z.array(z.string()) }),
+    workflows: z.array(
+      z.object({
+        slug: z.string(),
+        name: z.string(),
+        version: z.int(),
+        inRequest: z.boolean(),
+        versions: z.array(
+          z.object({
+            version: z.int(),
+            trigger: z.object({
+              type: z.string(),
+              method: z.string().optional(),
+              path: z.string().optional(),
+              event: z.string().optional(),
+            }),
+            emits: z.array(z.string()),
+            waits: z.array(z.string()),
+          }),
+        ),
+      }),
+    ),
+    events: z.array(z.object({ name: z.string(), label: z.string().nullable() })),
+  })
+  .meta({ id: "AdminApp" });
 
 const workflowsQuery = z.object({ counts: z.enum(WORKFLOW_COUNTS).default("all") });
 
@@ -62,6 +98,7 @@ const workflowSchema = z.object({
   counts: z.enum(WORKFLOW_COUNTS),
   recent: z.object({ hours: z.int(), since: instant, runs: z.int(), failed: z.int() }),
   lastRunAt: instant,
+  lastFailedAt: instant,
 });
 const workflowsResponse = z
   .object({ workflows: z.array(workflowSchema) })
@@ -133,7 +170,12 @@ const engineResponse = z
   .object({
     now: instant,
     outbox: z.object({ pending: z.int(), oldest: instant }),
-    overdue: z.object({ seconds: z.number(), runs: z.int(), oldest: instant }),
+    overdue: z.object({
+      seconds: z.number(),
+      runs: z.int(),
+      oldest: instant,
+      workflows: z.array(z.object({ slug: z.string(), runs: z.int(), oldest: instant })),
+    }),
     leases: z.object({ running: z.int(), expired: z.int() }),
     workers: z.array(z.object({ worker: z.string(), running: z.int() })),
     openWaits: z.int(),
@@ -155,7 +197,10 @@ const stepParams = z.object({ id: z.uuid(), key: z.string().min(1) });
 @UseGuards(AdminKeyGuard)
 @Controller("admin/v1")
 export class AdminController {
-  constructor(@Inject(ADMIN) private readonly admin: Admin) {}
+  constructor(
+    @Inject(ADMIN) private readonly admin: Admin,
+    @Inject(WORKFLOW_CATALOG) private readonly catalog: WorkflowCatalog,
+  ) {}
 
   /** The revision, what it adds, its limits, and the clock of Postgres. */
   @Get("meta")
@@ -163,6 +208,17 @@ export class AdminController {
   @ApiOkResponse({ standardSchema: metaResponse })
   async adminReadMeta() {
     return toResponse(await this.admin.meta());
+  }
+
+  /**
+   * Which app this is, the workflows it runs (those run in a request too) with what starts them,
+   * what they emit and wait for, and the events it knows: what the code says, read from no table.
+   */
+  @Get("app")
+  @SerializeOptions({ schema: appResponse })
+  @ApiOkResponse({ standardSchema: appResponse })
+  adminReadApp() {
+    return describeApp(IDENTITY, this.catalog);
   }
 
   /** `counts=active` counts the runs that are not finished only: cheap on a big table. */

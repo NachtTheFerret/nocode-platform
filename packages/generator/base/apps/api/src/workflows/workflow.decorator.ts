@@ -3,7 +3,25 @@ import { DiscoveryService } from "@nestjs/core";
 import type { EventDefinition, WorkflowContext, WorkflowTrigger } from "@repo/workflow";
 import type { z } from "zod";
 
-export interface WorkflowOptions {
+/** The route of a workflow its HTTP trigger runs: as the controller of its module serves it. */
+export interface WorkflowRoute {
+  method: string;
+  path: string;
+}
+
+/**
+ * What a workflow does seen from outside, for the admin API that describes the app: never given
+ * to the engine, whose trigger and code stay what they are.
+ */
+export interface WorkflowDescription {
+  route?: WorkflowRoute;
+  /** The events its steps emit, however deep. */
+  emits?: readonly string[];
+  /** The events its steps wait for, however deep. */
+  waits?: readonly string[];
+}
+
+export interface WorkflowOptions extends WorkflowDescription {
   slug: string;
   name?: string;
   /** Goes up when a change would break the runs under way: the old version stays for them. */

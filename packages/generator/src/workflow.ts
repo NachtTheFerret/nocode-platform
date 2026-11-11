@@ -4,6 +4,7 @@ import { objectSchema } from "./fields";
 import { RUNTIME_IMPORT } from "./layout";
 import { blockVariable, eventVariable, local, tableVariable, workflowClass } from "./names";
 import { containsExpr, Imports, isExpr, isRef, json, objectSource, valueSource } from "./source";
+import { eventsOfSteps } from "./steps";
 
 /** Where the code of a workflow finds what it uses from other modules. */
 export interface CodePaths {
@@ -543,7 +544,13 @@ export function workflowSource(
     const name = local(workflow.id, "Input");
     inputDeclaration = `export const ${name} = ${objectSchema(workflow.input ?? {}, "workflow")};\n\n`;
     inputType = `z.output<typeof ${name}>`;
-    properties.push(`trigger: { type: "http" },`, `input: ${name},`);
+    const { method, path } = workflow.trigger;
+    properties.push(
+      `trigger: { type: "http" },`,
+      // The route of its controller: what the admin API says starts it.
+      `route: { method: ${json(method)}, path: ${json(path)} },`,
+      `input: ${name},`,
+    );
   } else {
     const event = imports.add(
       paths.event(workflow.trigger.event),
@@ -554,6 +561,14 @@ export function workflowSource(
   }
   if (workflow.rollback_on_failure === false) {
     properties.push("rollbackOnFailure: false,");
+  }
+  // What its steps emit and wait for, for the admin API; a custom block's emissions are its own.
+  const { emits, waits } = eventsOfSteps(workflow.steps);
+  if (emits.length > 0) {
+    properties.push(`emits: ${json(emits)},`);
+  }
+  if (waits.length > 0) {
+    properties.push(`waits: ${json(waits)},`);
   }
   const runBody = `${body}${returned}`;
   // From the definition, not the text: a message or a column may say input, or ctx.

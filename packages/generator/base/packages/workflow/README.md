@@ -411,7 +411,8 @@ Les tables s'importent depuis `@repo/workflow/tables`. Leurs migrations sont dan
 ses index, et rend les valeurs en JSON simple (`readable` : une date en ISO, un `bigint` en
 chiffres), jamais dans l'encodage d'un rejeu. Les échecs des 24 h se comptent au moment de l'échec
 (`finished_at`), sur un index partiel des seuls runs en échec : un run qui a dormi des jours a
-commencé bien avant.
+commencé bien avant. Les runs de tous les workflows se lisent par pages sur l'index
+(`created_at desc`, `id desc`), qui donne leur ordre et la reprise de la page suivante.
 
 `runtime.ts` (`@repo/workflow/runtime`) porte ce qu'utilisent les workflows et les blocs :
 `defineBlock` pour un bloc custom, `httpRequest` pour un appel d'étape (avec sa clé d'idempotence),

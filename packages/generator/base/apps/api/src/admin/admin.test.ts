@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 
 import { type INestApplication, Module } from "@nestjs/common";
-import type { Db } from "@repo/db";
+import { createDb, type Db } from "@repo/db";
 import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
 import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { ADMIN_DB } from "#src/admin/admin.module";
+import { ADMIN_DB, ADMIN_POOL } from "#src/admin/admin.module";
 import { DB } from "#src/database";
+import { type ApiEnv, ENV } from "#src/env";
 import { startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
@@ -265,7 +266,10 @@ describe("the admin API", () => {
     const engine = vi.spyOn(app.get<Db>(DB).$client, "query");
     try {
       await get("/admin/v1/engine").expect(200);
-      expect(admin).toHaveBeenCalled();
+      // One statement for the engine, three for the workflows: the pool serves each at once.
+      expect(admin).toHaveBeenCalledTimes(1);
+      await get("/admin/v1/workflows?counts=active").expect(200);
+      expect(admin).toHaveBeenCalledTimes(4);
       expect(engine).not.toHaveBeenCalled();
     } finally {
       admin.mockRestore();
@@ -281,6 +285,23 @@ describe("the admin API", () => {
     await expect(
       db.execute(sql`update wf.workflows set enabled = enabled where false`),
     ).rejects.toMatchObject({ cause: { code: "25006" } });
+  });
+
+  it("keeps its pool read only and its timeout whatever the URL of the database carries", async () => {
+    // A hosted Postgres often adds options to the URL, which pg reads over what is given beside.
+    const url = new URL(app.get<ApiEnv>(ENV).DATABASE_URL);
+    url.searchParams.set("options", "-c search_path=public");
+    url.searchParams.set("statement_timeout", "0");
+    const db = createDb(url.toString(), undefined, ADMIN_POOL);
+    try {
+      const { rows } = await db.execute<{ timeout: string; readOnly: string; path: string }>(
+        sql`select current_setting('statement_timeout') as timeout, current_setting('default_transaction_read_only') as "readOnly", current_setting('search_path') as path`,
+      );
+
+      expect(rows[0]).toEqual({ timeout: "4s", readOnly: "on", path: "public" });
+    } finally {
+      await db.$client.end();
+    }
   });
 
   it("answers 404 for what does not exist, and 400 for what is no id or no limit", async () => {
@@ -304,10 +325,13 @@ describe("the admin API without ADMIN_API_KEY", () => {
   });
 
   it("is closed: it answers as a route that does not exist, key or not", async () => {
-    await request(app.getHttpServer()).get("/admin/v1/runs").expect(404);
+    const unknown = await request(app.getHttpServer()).get("/admin/v1/nothing-here").expect(404);
+    const closed = await request(app.getHttpServer()).get("/admin/v1/runs").expect(404);
     await request(app.getHttpServer())
       .get("/admin/v1/workflows")
       .set("authorization", `Bearer ${KEY}`)
       .expect(404);
+
+    expect(closed.body).toEqual({ ...unknown.body, message: "Cannot GET /admin/v1/runs" });
   });
 });

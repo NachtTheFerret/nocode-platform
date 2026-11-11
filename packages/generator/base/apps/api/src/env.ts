@@ -11,8 +11,12 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
     extends: [nodeEnv(runtimeEnv), loggerEnv(runtimeEnv), dbEnv(runtimeEnv), queueEnv(runtimeEnv)],
     server: {
       PORT: z.coerce.number().int().default(3000),
-      // The key of the admin API (/admin/v1). None: the admin API is closed.
-      ADMIN_API_KEY: z.string().min(32).optional(),
+      // The key of the admin API (/admin/v1). None: the admin API is closed. Visible ASCII with
+      // no space, as the platform takes it: pnpm bootstrap writes one in hex.
+      ADMIN_API_KEY: z
+        .string()
+        .regex(/^[\x21-\x7E]{32,512}$/, "32 to 512 visible ASCII characters, no space")
+        .optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

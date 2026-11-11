@@ -12,11 +12,8 @@ import {
 
 import { type ApiEnv, ENV } from "#src/env";
 
-/** Compared by their digests: in a time that tells nothing of the key, whatever their lengths. */
-function sameKey(given: string, key: string) {
-  const digest = (text: string) => createHash("sha256").update(text).digest();
-  return timingSafeEqual(digest(given), digest(key));
-}
+/** Keys are compared by their digests: in a time that tells nothing of the key, whatever its length. */
+const digest = (text: string) => createHash("sha256").update(text).digest();
 
 /**
  * The admin API answers whoever holds ADMIN_API_KEY, given as `Authorization: Bearer <key>`.
@@ -24,16 +21,23 @@ function sameKey(given: string, key: string) {
  */
 @Injectable()
 export class AdminKeyGuard implements CanActivate {
-  constructor(@Inject(ENV) private readonly env: ApiEnv) {}
+  /** The digest of ADMIN_API_KEY, made once; none when the admin API is closed. */
+  private readonly key: Buffer | undefined;
+
+  constructor(@Inject(ENV) env: ApiEnv) {
+    this.key = env.ADMIN_API_KEY === undefined ? undefined : digest(env.ADMIN_API_KEY);
+  }
 
   canActivate(context: ExecutionContext) {
-    const key = this.env.ADMIN_API_KEY;
-    if (key === undefined) {
-      throw new NotFoundException();
+    // Express keeps the path as asked in `originalUrl`.
+    const request = context.switchToHttp().getRequest<IncomingMessage & { originalUrl?: string }>();
+    if (this.key === undefined) {
+      // The very answer of Nest to a path it does not know.
+      throw new NotFoundException(`Cannot ${request.method} ${request.originalUrl ?? request.url}`);
     }
-    const header = context.switchToHttp().getRequest<IncomingMessage>().headers.authorization ?? "";
+    const header = request.headers.authorization ?? "";
     const given = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
-    if (!sameKey(given, key)) {
+    if (!timingSafeEqual(digest(given), this.key)) {
       throw new UnauthorizedException("A key of the admin API is expected");
     }
     return true;

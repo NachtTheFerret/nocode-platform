@@ -30,7 +30,9 @@ partagent la base (rôle `app_rw`) ; chacune sert ses modules et exécute leurs 
   plus ancien ignorerait (il n'a pas de `meta` en révision 0). Le rôle d'une étape dit ce que dit
   sa clé : une compensation (`undo:`), une émission (`emit:`), une étape, un sommeil, une attente.
   Les lectures passent par un pool à part, de trois connexions, en lecture seule, qui arrête une
-  requête au bout de 4 s : un tableau de bord ne prend jamais les connexions du moteur.
+  requête au bout de 4 s, quelles que soient les options de `DATABASE_URL` : un tableau de bord ne
+  prend jamais les connexions du moteur. La clé est faite de 32 à 512 caractères ASCII visibles,
+  sans espace.
 
 - Au démarrage, l'API applique les migrations en attente, une API à la fois, puis démarre le moteur
   de workflows, qui ne prend que les runs de ses workflows.

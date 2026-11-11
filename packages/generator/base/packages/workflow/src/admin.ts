@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, type SQL, sql } from "drizzle-orm";
 
 import { type Json, readable } from "./codec";
 import type { WorkflowDb } from "./context";
@@ -45,10 +45,8 @@ export const RECENT_HOURS = 24;
  * Which runs `workflows` counts by status. `all` reads every run, which a big table makes slow;
  * `active` only those that are not finished, through the partial indexes of the engine.
  */
-export type WorkflowCounts = "all" | "active";
-
-/** The statuses of the runs that are not finished, as the partial indexes of wf.runs split them. */
-const DUE_STATUSES = ["pending", "sleeping", "waiting"] as const;
+export const WORKFLOW_COUNTS = ["all", "active"] as const;
+export type WorkflowCounts = (typeof WORKFLOW_COUNTS)[number];
 
 /** A wake-up later than this is overdue: the catch-up runs every second. */
 const OVERDUE_SECONDS = 5;
@@ -66,7 +64,8 @@ export interface RunFilter {
  * keys say so: `undo:<key>`, `<key>.emit:<event>#<n>`): an operator, and a statistic, must not
  * read them as steps of the workflow itself.
  */
-export type StepRole = "step" | "sleep" | "wait" | "emit" | "undo";
+export const STEP_ROLES = ["step", "sleep", "wait", "emit", "undo"] as const;
+export type StepRole = (typeof STEP_ROLES)[number];
 
 export function stepRole(key: string, kind: string): StepRole {
   if (key.startsWith("undo:")) {
@@ -94,9 +93,14 @@ function runOf(row: typeof wfRuns.$inferSelect & { workflow: string }) {
 /** The clock of Postgres, which decides every delay: a reader compares with it, not with its own. */
 const now = () => sql<Date>`now()`.mapWith(wfRuns.createdAt);
 
+/** An instant of `db.execute`, which gives a timestamptz as the text Postgres writes. */
+function toDate(value: Date | string | null | undefined) {
+  return value === null || value === undefined ? null : new Date(value);
+}
+
 async function clockOf(db: WorkflowDb) {
-  const { rows } = await db.execute<{ now: Date | string }>(sql`select now() as now`);
-  return rows[0] ? new Date(rows[0].now) : null;
+  const { rows } = await db.execute<{ now: string }>(sql`select now() as now`);
+  return toDate(rows[0]?.now);
 }
 
 /** The reads of the admin API, on the database of the app. */
@@ -120,13 +124,40 @@ export function createAdmin(db: WorkflowDb) {
      * them, or the active ones), and what happened in the last `RECENT_HOURS` hours.
      */
     async workflows({ counts = "all" }: { counts?: WorkflowCounts } = {}) {
-      const byStatus = {
-        workflowId: wfRuns.workflowId,
-        status: wfRuns.status,
-        runs: count(),
-      };
-      const [workflows, versions, statusCounts, recent] = await Promise.all([
-        db.select().from(wfWorkflows).orderBy(asc(wfWorkflows.slug)),
+      // Three statements, so that the pool of the admin API serves them at once.
+      const [workflows, versions, statusCounts] = await Promise.all([
+        // Per workflow, each count a range of an index, never the whole table: the runs started in
+        // the window on (workflow_id, created_at), and those that failed in it, whenever they
+        // started, on (workflow_id, finished_at) of the failed runs.
+        db.execute<{
+          id: string;
+          slug: string;
+          name: string;
+          enabled: boolean;
+          current_version: number;
+          since: string;
+          runs: number;
+          failed: number;
+          last: string | null;
+        }>(sql`
+          with recent as (select now() - make_interval(hours => ${RECENT_HOURS}::int) as since)
+          select w.id, w.slug, w.name, w.enabled, w.current_version, recent.since,
+            r.runs, f.failed, l.last
+          from wf.workflows w
+          cross join recent
+          cross join lateral (
+            select count(*)::int as runs
+            from wf.runs
+            where workflow_id = w.id and created_at >= recent.since
+          ) r
+          cross join lateral (
+            select count(*)::int as failed
+            from wf.runs
+            where workflow_id = w.id and status = 'failed' and finished_at >= recent.since
+          ) f
+          cross join lateral (select max(created_at) as last from wf.runs where workflow_id = w.id) l
+          order by w.slug
+        `),
         db
           .select({
             workflowId: wfWorkflowVersions.workflowId,
@@ -138,82 +169,61 @@ export function createAdmin(db: WorkflowDb) {
           .from(wfWorkflowVersions)
           .orderBy(asc(wfWorkflowVersions.version)),
         counts === "all"
-          ? db.select(byStatus).from(wfRuns).groupBy(wfRuns.workflowId, wfRuns.status)
-          : // Two reads, so that each one can go through its partial index.
-            Promise.all([
-              db
-                .select(byStatus)
-                .from(wfRuns)
-                .where(inArray(wfRuns.status, [...DUE_STATUSES]))
-                .groupBy(wfRuns.workflowId, wfRuns.status),
-              db
-                .select(byStatus)
-                .from(wfRuns)
-                .where(eq(wfRuns.status, "running"))
-                .groupBy(wfRuns.workflowId, wfRuns.status),
-            ]).then(([due, running]) => [...due, ...running]),
-        // Per workflow, each count a range of an index, never the whole table: the runs started in
-        // the window on (workflow_id, created_at), and those that failed in it, whenever they
-        // started, on (workflow_id, finished_at) of the failed runs.
-        db.execute<{
-          workflow_id: string;
-          since: Date | string;
-          runs: number;
-          failed: number;
-          last: Date | string | null;
-        }>(sql`
-          select w.id as workflow_id, now() - make_interval(hours => ${RECENT_HOURS}::int) as since,
-            r.runs, f.failed, l.last
-          from wf.workflows w
-          cross join lateral (
-            select count(*)::int as runs
-            from wf.runs
-            where workflow_id = w.id
-              and created_at >= now() - make_interval(hours => ${RECENT_HOURS}::int)
-          ) r
-          cross join lateral (
-            select count(*)::int as failed
-            from wf.runs
-            where workflow_id = w.id
-              and status = 'failed'
-              and finished_at >= now() - make_interval(hours => ${RECENT_HOURS}::int)
-          ) f
-          cross join lateral (select max(created_at) as last from wf.runs where workflow_id = w.id) l
-        `),
+          ? db
+              .select({ workflowId: wfRuns.workflowId, status: wfRuns.status, runs: count() })
+              .from(wfRuns)
+              .groupBy(wfRuns.workflowId, wfRuns.status)
+          : // Two branches, each on its partial index of wf.runs: the due runs, the running ones.
+            db
+              .execute<{ workflowId: string; status: RunStatus; runs: number }>(sql`
+                select workflow_id as "workflowId", status, count(*)::int as runs
+                from wf.runs where status in ('pending', 'sleeping', 'waiting')
+                group by workflow_id, status
+                union all
+                select workflow_id, status, count(*)::int
+                from wf.runs where status = 'running'
+                group by workflow_id, status
+              `)
+              .then(({ rows }) => rows),
       ]);
-      return workflows.map((workflow) => {
-        const lately = recent.rows.find((row) => row.workflow_id === workflow.id);
-        return {
-          slug: workflow.slug,
-          name: workflow.name,
-          enabled: workflow.enabled,
-          currentVersion: workflow.currentVersion,
-          versions: versions
-            .filter((version) => version.workflowId === workflow.id)
-            .map(({ workflowId: _workflow, ...version }) => version),
-          runs: Object.fromEntries(
-            statusCounts
-              .filter((row) => row.workflowId === workflow.id)
-              .map((row) => [row.status, row.runs]),
-          ) as Partial<Record<RunStatus, number>>,
-          /** Which runs `runs` counts. */
-          counts,
-          recent: {
-            hours: RECENT_HOURS,
-            since: lately ? new Date(lately.since) : null,
-            runs: lately?.runs ?? 0,
-            failed: lately?.failed ?? 0,
-          },
-          lastRunAt: lately?.last ? new Date(lately.last) : null,
-        };
-      });
+      const versionsOf = Map.groupBy(versions, (version) => version.workflowId);
+      const countsOf = Map.groupBy(statusCounts, (row) => row.workflowId);
+      return workflows.rows.map((workflow) => ({
+        slug: workflow.slug,
+        name: workflow.name,
+        enabled: workflow.enabled,
+        currentVersion: workflow.current_version,
+        versions: (versionsOf.get(workflow.id) ?? []).map(
+          ({ workflowId: _workflow, ...version }) => version,
+        ),
+        runs: Object.fromEntries(
+          (countsOf.get(workflow.id) ?? []).map((row) => [row.status, row.runs]),
+        ) as Partial<Record<RunStatus, number>>,
+        /** Which runs `runs` counts. */
+        counts,
+        recent: {
+          hours: RECENT_HOURS,
+          since: toDate(workflow.since),
+          runs: workflow.runs,
+          failed: workflow.failed,
+        },
+        lastRunAt: toDate(workflow.last),
+      }));
     },
 
     /** The runs, the most recent first, a page at a time. */
     async runs({ workflow, status, after, limit }: RunFilter) {
       const conditions: SQL[] = [];
       if (workflow !== undefined) {
-        conditions.push(eq(wfWorkflows.slug, workflow));
+        // On the runs' own column, not on the slug through the join: Postgres then knows the
+        // workflow when it plans and reads its runs off (workflow_id, created_at). Through the
+        // join it would walk the index of all runs, every one of them for a workflow that has few.
+        conditions.push(
+          eq(
+            wfRuns.workflowId,
+            sql`(select ${wfWorkflows.id} from ${wfWorkflows} where ${wfWorkflows.slug} = ${workflow})`,
+          ),
+        );
       }
       if (status !== undefined) {
         conditions.push(eq(wfRuns.status, status));
@@ -240,38 +250,41 @@ export function createAdmin(db: WorkflowDb) {
      * `step` reads one at a time; but with the name and message of a step that failed.
      */
     async run(id: string) {
-      const [row] = await db
-        .select({
-          run: wfRuns,
-          workflow: wfWorkflows.slug,
-          triggerEvent: wfEvents.name,
-          triggerAt: wfEventOccurrences.createdAt,
-          now: now(),
-        })
-        .from(wfRuns)
-        .innerJoin(wfWorkflows, eq(wfWorkflows.id, wfRuns.workflowId))
-        .leftJoin(wfEventOccurrences, eq(wfEventOccurrences.id, wfRuns.triggerOccurrenceId))
-        .leftJoin(wfEvents, eq(wfEvents.id, wfEventOccurrences.eventId))
-        .where(eq(wfRuns.id, id));
+      // The steps need only the id: both are read at once, the steps dropped if there is no run.
+      const [[row], steps] = await Promise.all([
+        db
+          .select({
+            run: wfRuns,
+            workflow: wfWorkflows.slug,
+            triggerEvent: wfEvents.name,
+            triggerAt: wfEventOccurrences.createdAt,
+            now: now(),
+          })
+          .from(wfRuns)
+          .innerJoin(wfWorkflows, eq(wfWorkflows.id, wfRuns.workflowId))
+          .leftJoin(wfEventOccurrences, eq(wfEventOccurrences.id, wfRuns.triggerOccurrenceId))
+          .leftJoin(wfEvents, eq(wfEvents.id, wfEventOccurrences.eventId))
+          .where(eq(wfRuns.id, id)),
+        db
+          .select({
+            key: wfSteps.stepKey,
+            kind: wfSteps.kind,
+            status: wfSteps.status,
+            attempts: wfSteps.attempts,
+            wakeAt: wfSteps.wakeAt,
+            startedAt: wfSteps.startedAt,
+            finishedAt: wfSteps.finishedAt,
+            errorName: sql<string | null>`${wfSteps.error}->>'name'`,
+            errorMessage: sql<string | null>`left(${wfSteps.error}->>'message', 300)`,
+          })
+          .from(wfSteps)
+          .where(eq(wfSteps.runId, id))
+          .orderBy(sql`${wfSteps.startedAt} asc nulls last`, asc(wfSteps.stepKey))
+          .limit(MAX_STEPS + 1),
+      ]);
       if (!row) {
         return undefined;
       }
-      const steps = await db
-        .select({
-          key: wfSteps.stepKey,
-          kind: wfSteps.kind,
-          status: wfSteps.status,
-          attempts: wfSteps.attempts,
-          wakeAt: wfSteps.wakeAt,
-          startedAt: wfSteps.startedAt,
-          finishedAt: wfSteps.finishedAt,
-          errorName: sql<string | null>`${wfSteps.error}->>'name'`,
-          errorMessage: sql<string | null>`left(${wfSteps.error}->>'message', 300)`,
-        })
-        .from(wfSteps)
-        .where(eq(wfSteps.runId, id))
-        .orderBy(sql`${wfSteps.startedAt} asc nulls last`, asc(wfSteps.stepKey))
-        .limit(MAX_STEPS + 1);
       const { run } = row;
       return {
         ...runOf({ ...run, workflow: row.workflow }),
@@ -334,49 +347,63 @@ export function createAdmin(db: WorkflowDb) {
     /**
      * How the engine is doing, each count on a partial index: the emissions the dispatcher has
      * not handled, the runs due for longer than the catch-up allows, the leases, the workers that
-     * hold runs, the open waits.
+     * hold runs, the open waits. One statement: one connection of the pool, and every count read
+     * in one snapshot, at the instant of the clock it gives.
      */
     async engine() {
-      const [outbox, overdue, leases, workers, waits, clock] = await Promise.all([
-        db.execute<{ pending: number; oldest: Date | null }>(sql`
-          select count(*)::int as pending, min(created_at) as oldest
-          from wf.event_occurrences where dispatched_at is null
-        `),
-        db.execute<{ runs: number; oldest: Date | null }>(sql`
-          select count(*)::int as runs, min(wake_at) as oldest
-          from wf.runs
-          where status in ('pending', 'sleeping', 'waiting')
-            and wake_at < now() - make_interval(secs => ${OVERDUE_SECONDS}::double precision)
-        `),
-        db.execute<{ running: number; expired: number }>(sql`
-          select count(*)::int as running,
-            count(*) filter (where lease_until <= now())::int as expired
-          from wf.runs where status = 'running'
-        `),
-        // A lease is `<worker>:<claim>`, one claim per run: the worker is what comes before.
-        db.execute<{ worker: string; running: number }>(sql`
-          select regexp_replace(lease_owner, ':[^:]*$', '') as worker, count(*)::int as running
-          from wf.runs where status = 'running' and lease_owner is not null
-          group by 1 order by running desc, worker limit 50
-        `),
-        db.execute<{ open: number }>(sql`
-          select count(*)::int as open from wf.steps where kind = 'wait' and status = 'pending'
-        `),
-        clockOf(db),
-      ]);
-      const date = (value: Date | string | null | undefined) =>
-        value === null || value === undefined ? null : new Date(value);
+      // A lease is "<worker>:<claim>", one claim per run: the worker is what comes before.
+      const { rows } = await db.execute<{
+        now: string;
+        pending: number;
+        outbox_oldest: string | null;
+        overdue: number;
+        overdue_oldest: string | null;
+        running: number;
+        expired: number;
+        workers: { worker: string; running: number }[] | null;
+        open_waits: number;
+      }>(sql`
+        select now() as now, o.pending, o.oldest as outbox_oldest, d.runs as overdue,
+          d.oldest as overdue_oldest, l.running, l.expired, w.workers,
+          (select count(*)::int from wf.steps where kind = 'wait' and status = 'pending') as open_waits
+        from
+          (
+            select count(*)::int as pending, min(created_at) as oldest
+            from wf.event_occurrences where dispatched_at is null
+          ) o,
+          (
+            select count(*)::int as runs, min(wake_at) as oldest
+            from wf.runs
+            where status in ('pending', 'sleeping', 'waiting')
+              and wake_at < now() - make_interval(secs => ${OVERDUE_SECONDS}::double precision)
+          ) d,
+          (
+            select count(*)::int as running,
+              count(*) filter (where lease_until <= now())::int as expired
+            from wf.runs where status = 'running'
+          ) l,
+          (
+            select json_agg(json_build_object('worker', worker, 'running', running)
+              order by running desc, worker) as workers
+            from (
+              select regexp_replace(lease_owner, ':[^:]*$', '') as worker, count(*)::int as running
+              from wf.runs where status = 'running' and lease_owner is not null
+              group by 1 order by running desc, worker limit 50
+            ) g
+          ) w
+      `);
+      const [row] = rows;
       return {
-        now: clock,
-        outbox: { pending: outbox.rows[0]?.pending ?? 0, oldest: date(outbox.rows[0]?.oldest) },
+        now: toDate(row?.now),
+        outbox: { pending: row?.pending ?? 0, oldest: toDate(row?.outbox_oldest) },
         overdue: {
           seconds: OVERDUE_SECONDS,
-          runs: overdue.rows[0]?.runs ?? 0,
-          oldest: date(overdue.rows[0]?.oldest),
+          runs: row?.overdue ?? 0,
+          oldest: toDate(row?.overdue_oldest),
         },
-        leases: { running: leases.rows[0]?.running ?? 0, expired: leases.rows[0]?.expired ?? 0 },
-        workers: workers.rows.map((row) => ({ worker: row.worker, running: row.running })),
-        openWaits: waits.rows[0]?.open ?? 0,
+        leases: { running: row?.running ?? 0, expired: row?.expired ?? 0 },
+        workers: row?.workers ?? [],
+        openWaits: row?.open_waits ?? 0,
       };
     },
   };

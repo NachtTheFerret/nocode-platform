@@ -17,7 +17,14 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
-import { type Admin, ADMIN_FEATURES, MAX_RUNS, RUN_STATUSES } from "@repo/workflow/admin";
+import {
+  type Admin,
+  ADMIN_FEATURES,
+  MAX_RUNS,
+  RUN_STATUSES,
+  STEP_ROLES,
+  WORKFLOW_COUNTS,
+} from "@repo/workflow/admin";
 import { toResponse } from "@repo/workflow/runtime";
 import { z } from "zod";
 
@@ -41,7 +48,7 @@ const metaResponse = z
   })
   .meta({ id: "AdminMeta" });
 
-const workflowsQuery = z.object({ counts: z.enum(["all", "active"]).default("all") });
+const workflowsQuery = z.object({ counts: z.enum(WORKFLOW_COUNTS).default("all") });
 
 const workflowSchema = z.object({
   slug: z.string(),
@@ -52,7 +59,7 @@ const workflowSchema = z.object({
     z.object({ version: z.int(), status: z.string(), trigger: z.string(), createdAt: instant }),
   ),
   runs: z.partialRecord(runStatus, z.int()),
-  counts: z.enum(["all", "active"]),
+  counts: z.enum(WORKFLOW_COUNTS),
   recent: z.object({ hours: z.int(), since: instant, runs: z.int(), failed: z.int() }),
   lastRunAt: instant,
 });
@@ -79,7 +86,18 @@ const runsResponse = z
   .object({ runs: z.array(runSummary), next: z.uuid().nullable() })
   .meta({ id: "AdminRuns" });
 
-const stepRole = z.enum(["step", "sleep", "wait", "emit", "undo"]);
+/** A step in the timeline of a run: what it is, where it stands, and how it failed, in short. */
+const stepSummary = z.object({
+  key: z.string(),
+  kind: z.string(),
+  role: z.enum(STEP_ROLES),
+  status: z.string(),
+  attempts: z.int(),
+  wakeAt: instant,
+  startedAt: instant,
+  finishedAt: instant,
+  error: z.object({ name: z.string().nullable(), message: z.string().nullable() }).nullable(),
+});
 
 const runResponse = runSummary
   .extend({
@@ -93,36 +111,18 @@ const runResponse = runSummary
       .object({ occurrenceId: z.uuid(), event: z.string().nullable(), at: instant })
       .nullable(),
     now: instant,
-    steps: z.array(
-      z.object({
-        key: z.string(),
-        kind: z.string(),
-        role: stepRole,
-        status: z.string(),
-        attempts: z.int(),
-        wakeAt: instant,
-        startedAt: instant,
-        finishedAt: instant,
-        error: z.object({ name: z.string().nullable(), message: z.string().nullable() }).nullable(),
-      }),
-    ),
+    steps: z.array(stepSummary),
     truncated: z.boolean(),
   })
   .meta({ id: "AdminRun" });
 
-const stepResponse = z
-  .object({
-    key: z.string(),
-    kind: z.string(),
-    role: stepRole,
-    status: z.string(),
-    attempts: z.int(),
+/** One step whole: its summary, with its error as it was thrown rather than in short. */
+const stepResponse = stepSummary
+  .omit({ error: true })
+  .extend({
     input: value,
     output: value,
     error: value,
-    wakeAt: instant,
-    startedAt: instant,
-    finishedAt: instant,
     event: z.string().nullable(),
     match: value,
     matchedOccurrenceId: z.uuid().nullable(),
@@ -170,7 +170,7 @@ export class AdminController {
   @ApiQuery({
     name: "counts",
     required: false,
-    schema: { type: "string", enum: ["all", "active"], default: "all" },
+    schema: { type: "string", enum: [...WORKFLOW_COUNTS], default: "all" },
   })
   @SerializeOptions({ schema: workflowsResponse })
   @ApiOkResponse({ standardSchema: workflowsResponse })

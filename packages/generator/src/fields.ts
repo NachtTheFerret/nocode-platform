@@ -126,6 +126,14 @@ function columnSource(column: Column, imports: Imports, tableId: string) {
   return source;
 }
 
+/**
+ * A text of the definition as a doc comment, on one line: a `*` followed by `/` would end the
+ * comment and turn the rest into code.
+ */
+function docComment(text: string) {
+  return `/** ${text.replaceAll("*/", "*\\/").replace(/\s+/g, " ").trim()} */`;
+}
+
 /** One table, as it would be written by hand in `packages/db/src/tables`. */
 export function tableSource(table: {
   id: string;
@@ -139,7 +147,7 @@ export function tableSource(table: {
     ([name, column]) => `${propertyName(name)}: ${columnSource(column, imports, table.id)},`,
   );
   const declaration = [
-    table.label ? `/** ${table.label} */` : "",
+    table.label ? docComment(table.label) : "",
     `export const ${tableVariable(table.id)} = ${pg("snakeCase")}.table(${json(table.id)}, {`,
     `id: ${pg("uuid")}().primaryKey().default(sql\`uuidv7()\`),`,
     ...columns,

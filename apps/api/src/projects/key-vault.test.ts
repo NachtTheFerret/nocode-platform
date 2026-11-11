@@ -11,7 +11,7 @@ const vault = (secret?: string) =>
 const SECRET = "ab".repeat(32);
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
 const LOCAL = {
-  environmentId: "0198f0b2-7f1c-7a3e-9b2d-4c5e6f708192",
+  deploymentId: "0198f0b2-7f1c-7a3e-9b2d-4c5e6f708192",
   url: "http://localhost:3000",
 };
 
@@ -35,7 +35,7 @@ describe("the key vault", () => {
     expect(() => vault(SECRET).open("not.sealed", LOCAL)).toThrow("Not a key this platform sealed");
   });
 
-  it("opens a key for the environment and the address it was sealed for only", () => {
+  it("opens a key for the deployment and the address it was sealed for only", () => {
     const sealed = vault(SECRET).seal(KEY, LOCAL);
 
     expect(() =>
@@ -44,7 +44,7 @@ describe("the key vault", () => {
     expect(() =>
       vault(SECRET).open(sealed, {
         ...LOCAL,
-        environmentId: "0198f0b2-0000-7000-8000-000000000000",
+        deploymentId: "0198f0b2-0000-7000-8000-000000000000",
       }),
     ).toThrow();
   });

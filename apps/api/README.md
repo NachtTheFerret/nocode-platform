@@ -26,16 +26,21 @@ s'ajoutent en modules, validées et sérialisées avec les schémas zod de `@rep
 
 ## Projets et environnements
 
-`ProjectsModule` (`src/projects`) garde les projets de l'outil et leurs environnements (tables
-`projects` et `environments`), et relaie à l'interface ce que l'API d'administration de chaque
-environnement dit de ses runs (`/admin/v1` du projet généré).
+`ProjectsModule` (`src/projects`) garde les projets de l'outil, leurs applications et leurs
+environnements (tables `projects`, `applications`, `environments`), et ce que chaque environnement
+déploie de chaque application (`deployments` : une adresse, et pour une API sa clé), puis relaie à
+l'interface ce que l'API d'administration d'un environnement dit de ses runs (`/admin/v1` du
+projet généré, lue par sa première API). Projets et environnements ont un identifiant tiré de leur
+nom, numéroté s'il est pris, fixé ensuite (ADR 0017). Tant que la console ne déclare pas les
+applications, un environnement ajouté déploie la première API du projet, déclarée `api`
+« API principale » s'il n'en a pas.
 
 - L'adresse d'un environnement est en http(s), sans identifiant, `?` ni `#`, de 2 048 caractères
   au plus ; l'outil en garde l'origine et le chemin. Les adresses locales restent permises.
 - La clé `ADMIN_API_KEY` d'un environnement (32 à 512 caractères ASCII visibles) est scellée en
   AES-256-GCM avec `ENVIRONMENT_KEYS_SECRET`, qu'écrit `pnpm bootstrap` (en production :
   `openssl rand -hex 32`, gardé à part de la base ; l'API refuse de démarrer sans lui) : une
-  copie de la base ne donne aucune clé. Le scellé (format `v2`) est lié à l'environnement et à
+  copie de la base ne donne aucune clé. Le scellé (format `v2`) est lié au déploiement et à
   son adresse : changer l'adresse en base, ou copier la clé dans une autre ligne, la rend
   illisible (erreur 500) au lieu de l'envoyer ailleurs. Une clé scellée en `v1` est encore lue,
   et scellée de nouveau en `v2` au premier appel. L'API ne rend jamais une clé, ni dans ses

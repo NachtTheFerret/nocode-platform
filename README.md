@@ -134,6 +134,13 @@ telle que vous la remplissez.
 Un Dockerfile par app, à construire depuis la racine (`docker build -f apps/api/Dockerfile .`).
 Ceux des apps générées par `turbo gen` reprennent celui de `apps/api` ou de `apps/web`.
 
+L'API applique les migrations en attente à son démarrage, sans retour en arrière. Avant de livrer
+une version qui en apporte, copiez la base : en développement, `docker compose -f
+docker/compose.yaml exec -T postgres pg_dump -U postgres -Fc nocode_platform > avant.dump` ; en
+production, la même commande sur le service `postgres` de `docker-compose.prod.yml`, avec le nom
+de sa base. La
+migration des applications (ADR 0017) déplace les environnements : c'est le cas.
+
 En production, `docker-compose.prod.yml` se lance avec `.env.prod` (copie de
 `.env.prod.example`) : `BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -f
 docker-compose.prod.yml --env-file .env.prod up -d --build`. La variable garde identique une

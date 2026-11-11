@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { newEnvironmentSchema } from "./index";
+import { freeSlug, newEnvironmentSchema, SLUG_MAX, SLUG_PATTERN, slugOf } from "./index";
 
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
 const ADDRESS = "Une adresse en http:// ou https://";
@@ -68,5 +68,49 @@ describe("the address of a new environment", () => {
     );
 
     expect(result.url).toBe("http://localhost:3000");
+  });
+});
+
+describe("the identifier a name gives", () => {
+  it.each([
+    ["Boutique", "boutique"],
+    ["Café", "cafe"],
+    ["Pré-prod", "pre-prod"],
+    ["Pre prod", "pre-prod"],
+    ["  Mon   projet !  ", "mon-projet"],
+    ["Cœur & Æther", "coeur-aether"],
+    ["Straße", "strasse"],
+    ["ÉLISE", "elise"],
+    ["2026", "projet-2026"],
+    ["!!!", "projet"],
+    ["", "projet"],
+    ["日本", "projet"],
+  ])("gives %j the identifier %j", (name, slug) => {
+    expect(slugOf(name, "projet")).toBe(slug);
+  });
+
+  it("stays within 50 characters, with no dash at either end", () => {
+    const long = slugOf(`${"a".repeat(49)} b`, "projet");
+    const digits = slugOf("1".repeat(100), "projet");
+
+    expect(long).toBe("a".repeat(49));
+    expect(digits).toBe(`projet-${"1".repeat(43)}`);
+    for (const slug of [long, digits, slugOf("é".repeat(100), "projet")]) {
+      expect(slug.length).toBeLessThanOrEqual(SLUG_MAX);
+      expect(slug).toMatch(SLUG_PATTERN);
+    }
+  });
+
+  it("numbers an identifier two names share, the reserved one too, within 50 characters", () => {
+    const taken = new Set(["cafe", "cafe-2", "a".repeat(50)]);
+
+    expect(freeSlug("boutique", taken)).toBe("boutique");
+    expect(freeSlug("cafe", taken)).toBe("cafe-3");
+    expect(freeSlug("new", taken)).toBe("new-2");
+    expect(freeSlug("a".repeat(50), taken)).toBe(`${"a".repeat(48)}-2`);
+    // A cut that ends on a dash keeps one dash only.
+    expect(freeSlug(`${"a".repeat(47)}-bb`, new Set([`${"a".repeat(47)}-bb`]))).toBe(
+      `${"a".repeat(47)}-2`,
+    );
   });
 });

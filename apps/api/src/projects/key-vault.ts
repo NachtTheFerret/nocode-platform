@@ -7,21 +7,25 @@ import { type ApiEnv, ENV } from "#src/env";
 const ALGORITHM = "aes-256-gcm";
 /**
  * The form of a sealed key. v1, the first one, seals the key alone; v2 binds it to the
- * environment it was sealed for. v1 is still opened, and sealed again in v2 at its first use.
+ * deployment it was sealed for. v1 is still opened, and sealed again in v2 at its first use.
  */
 const VERSION = "v2";
 const VERSION_1 = "v1";
 
-/** What a sealed key is bound to: it opens for this environment, at this address, only. */
+/**
+ * What a sealed key is bound to: it opens for this deployment (an application in an environment),
+ * at this address, only. A deployment the migration made from an environment kept the id of the
+ * environment, which its key was sealed for.
+ */
 export interface Binding {
-  environmentId: string;
+  deploymentId: string;
   url: string;
 }
 
 /**
- * Seals the admin keys of the environments with ENVIRONMENT_KEYS_SECRET: a copy of the database,
+ * Seals the admin keys of the deployed APIs with ENVIRONMENT_KEYS_SECRET: a copy of the database,
  * a backup, holds no key in clear. Each seal has its own nonce, and its tag refuses a sealed key
- * that was changed, sealed with another secret, or moved: the environment and its address are
+ * that was changed, sealed with another secret, or moved: the deployment and its address are
  * authenticated with it, so that someone who can write the table but lacks the secret cannot send
  * a key to an address of theirs, by changing the address or by copying the key to another row.
  */
@@ -70,7 +74,7 @@ export class KeyVault {
       ]).toString("utf8");
     } catch (error) {
       throw new Error(
-        `The key of environment ${binding.environmentId} does not open for ${binding.url}: changed or moved outside the platform, or sealed with another ENVIRONMENT_KEYS_SECRET`,
+        `The key of deployment ${binding.deploymentId} does not open for ${binding.url}: changed or moved outside the platform, or sealed with another ENVIRONMENT_KEYS_SECRET`,
         { cause: error },
       );
     }
@@ -83,6 +87,6 @@ export class KeyVault {
 }
 
 /** An id is a uuid and an address holds no line break: the two cannot run into each other. */
-function additionalData({ environmentId, url }: Binding) {
-  return Buffer.from(`${environmentId}\n${url}`, "utf8");
+function additionalData({ deploymentId, url }: Binding) {
+  return Buffer.from(`${deploymentId}\n${url}`, "utf8");
 }

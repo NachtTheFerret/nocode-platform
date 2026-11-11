@@ -30,11 +30,11 @@ function EnvironmentPage() {
   const state = useEnvironmentState(place);
   // Its ids once the list of the projects names them: the address gives the identifiers.
   const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
-  const crumbs = environmentCrumbs(ids, {
-    project: project?.name,
-    environment: environment?.name,
-    missing,
-  });
+  const crumbs = environmentCrumbs(
+    ids,
+    { project: project?.name, environment: environment?.name, missing },
+    { label: "Tableau de bord" },
+  );
 
   if (!environment) {
     const title = missing ? "Environnement introuvable" : "Environnement";

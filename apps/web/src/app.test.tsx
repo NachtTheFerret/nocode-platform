@@ -33,6 +33,7 @@ import {
 } from "#src/lib/preferences";
 import {
   engine,
+  health,
   LOCAL,
   PRODUCTION,
   project,
@@ -58,6 +59,17 @@ const worker = mockApi(
 afterEach(() => {
   focusManager.setFocused(undefined);
 });
+
+/** What the pages of an environment read: its workflows, its engine, its runs. */
+const environmentPages = () => [
+  http.get("*/projects/:projectId/environments/:environmentId/workflows", () =>
+    HttpResponse.json(workflows),
+  ),
+  http.get("*/projects/:projectId/environments/:environmentId/engine", () =>
+    HttpResponse.json(engine),
+  ),
+  http.get("*/projects/:projectId/environments/:environmentId/runs", () => HttpResponse.json(runs)),
+];
 
 const ctrlK = (target: EventTarget = document.body) =>
   target.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
@@ -214,7 +226,10 @@ describe("the shell", () => {
     }
 
     const screen = await renderApp("/");
-    await expect.element(screen.getByTitle("3 échecs en 24 h")).toBeVisible();
+    // The sidebar with the applications in their state, and the badge of their failures.
+    await expect
+      .element(screen.getByRole("navigation", { name: "Navigation" }).getByText("API principale"))
+      .toBeVisible();
     await expect.element(screen.getByText("3 échoués en 24 h")).toBeVisible();
     for (const theme of ["dark", "light"] as const) {
       setPreferences({ theme });
@@ -263,42 +278,58 @@ describe("the shell", () => {
   it("says when an environment can no longer be checked, without its failures of before", async () => {
     let down = false;
     worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/state", () =>
+      ...environmentPages(),
+      http.get("*/projects/:projectId/environments/:environmentId/health", () =>
         down
           ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
-          : HttpResponse.json(up),
+          : HttpResponse.json(health),
       ),
     );
-    const screen = await renderApp("/");
-    const sidebar = screen.getByRole("navigation", { name: "Navigation" });
-    await expect.element(sidebar.getByTitle("3 échecs en 24 h").first()).toBeVisible();
+    const screen = await renderApp("/projects/boutique/environments/local");
+    const switcher = screen.getByRole("list", { name: "Environnement" });
+    await expect
+      .element(switcher.getByRole("link", { name: "Production 2 échecs en 24 h : Répond" }))
+      .toBeVisible();
 
     down = true;
     // Back to the tab: each environment is checked again.
     focusManager.setFocused(true);
 
     await expect
-      .element(sidebar.getByRole("link", { name: /^Local ?, L'outil n'a pas pu vérifier/ }))
+      .element(switcher.getByRole("link", { name: "Production : Non vérifié" }))
       .toBeVisible();
-    expect(sidebar.getByTitle(/échecs? en 24 h/).elements()).toEqual([]);
   });
 
-  it("lists the projects and their environments in the sidebar, with their failures", async () => {
-    const screen = await renderApp("/");
+  it("shows in the sidebar the project, the pages of its environment, and its applications in their state", async () => {
+    worker.use(
+      ...environmentPages(),
+      http.get("*/projects/:projectId/environments/:environmentId/health", () =>
+        HttpResponse.json({
+          ...health,
+          applications: [{ ...health.applications[0]!, state: "refused", figures: null }],
+        }),
+      ),
+    );
+    const screen = await renderApp("/projects/boutique/environments/local/runs");
     const sidebar = screen.getByRole("navigation", { name: "Navigation" });
 
-    await expect.element(sidebar.getByRole("link", { name: "Boutique" })).toBeVisible();
-    await expect.element(sidebar.getByRole("link", { name: /^Local ?, Joignable/ })).toBeVisible();
+    await expect.element(sidebar.getByRole("button", { name: /Boutique/ })).toBeVisible();
+    await expect.element(sidebar.getByRole("link", { name: "Vue du projet" })).toBeVisible();
     await expect
-      .element(sidebar.getByRole("link", { name: /^Production ?, Injoignable/ }))
-      .toBeVisible();
-    await expect.element(sidebar.getByTitle("3 échecs en 24 h")).toBeVisible();
+      .element(sidebar.getByRole("link", { name: "Runs" }))
+      .toHaveAttribute("aria-current", "page");
+    await expect
+      .element(sidebar.getByRole("link", { name: "Tableau de bord" }))
+      .not.toHaveAttribute("aria-current");
+    await expect
+      .element(sidebar.getByRole("list", { name: "Applications dans Local" }))
+      .toMatchTextContent(/API principale.*Clé refusée dans Local/);
   });
 
   it("folds the sidebar to an icon rail, each icon named, and keeps it so after a reload", async () => {
     let screen = await renderApp("/");
     const sidebar = () => screen.getByRole("navigation", { name: "Navigation" });
-    await expect.element(sidebar().getByRole("link", { name: "Boutique" })).toBeVisible();
+    await expect.element(sidebar().getByRole("link", { name: "Vue du projet" })).toBeVisible();
     const open = sidebar().element().getBoundingClientRect().width;
 
     await screen.getByRole("button", { name: "Replier la barre latérale" }).click();
@@ -310,9 +341,10 @@ describe("the shell", () => {
     const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     expect(sidebar().element().getBoundingClientRect().width).toBeCloseTo(3 * rem, 0);
     expect(open).toBeGreaterThan(10 * rem);
-    for (const name of ["Projets", "Réglages"]) {
+    for (const name of ["Vue du projet", "Tableau de bord", "Runs", "Réglages"]) {
       await expect.element(sidebar().getByRole("link", { name })).toBeVisible();
     }
+    await expect.element(sidebar().getByRole("button", { name: /Boutique/ })).toBeVisible();
     await expect.element(sidebar().getByRole("button", { name: /^Raccourcis/ })).toBeVisible();
     expect(getPreferences().sidebar).toBe("closed");
 

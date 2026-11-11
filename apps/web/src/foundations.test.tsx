@@ -151,7 +151,8 @@ describe("production", () => {
       </>,
     );
 
-    const badge = screen.getByText("Production", { exact: true }).last().element();
+    // The mark of the header: PROD, in Production only.
+    const badge = screen.getByText("PROD", { exact: true }).element();
     const failed = screen.getByText("Échoué").element();
     expect(getComputedStyle(badge).color).not.toBe(getComputedStyle(failed).color);
     expect(getComputedStyle(badge).color).not.toBe(getComputedStyle(document.body).color);

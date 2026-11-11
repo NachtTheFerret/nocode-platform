@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isProduction } from "#src/components/page-header";
+import { isProduction } from "#src/lib/environment";
 
 describe("an environment named like a production one", () => {
   it.each([

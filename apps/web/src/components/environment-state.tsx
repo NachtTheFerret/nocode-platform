@@ -9,6 +9,7 @@ import { healthOf } from "#src/lib/environment";
 import { formatCount, plural } from "#src/lib/format";
 import { type EnvironmentPlace, placeOf } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
 /** The runs that need someone to look at them, first. */
@@ -132,6 +133,17 @@ export function usePlace(projectRef: string, environmentRef: string) {
       } as never);
     }
   }, [navigate, slug]);
+  // The place visited last, which the sidebar of a page with none shows.
+  const visited = project && environment ? `${project.slug} ${environment.slug}` : undefined;
+  useEffect(() => {
+    if (project && environment) {
+      const last = getPreferences().lastPlace;
+      if (last?.project !== project.slug || last.environment !== environment.slug) {
+        setPreferences({ lastPlace: { project: project.slug, environment: environment.slug } });
+      }
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the place, by its identifiers
+  }, [visited]);
   return {
     projects,
     project,

@@ -1,31 +1,12 @@
 import { Drawer } from "@base-ui/react/drawer";
 import { Link, useRouterState } from "@tanstack/react-router";
-import {
-  CircleCheck,
-  CircleDashed,
-  CircleX,
-  Folder,
-  FolderOpen,
-  Keyboard,
-  LayoutDashboard,
-  List,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  Settings,
-  X,
-} from "lucide-react";
+import { Keyboard, PanelLeftClose, PanelLeftOpen, Search, Settings, X } from "lucide-react";
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
-import { useListProjects } from "#src/api/generated/api";
-import type { Environment, Project } from "#src/api/generated/api.schemas";
-import { useEnvironmentState } from "#src/components/environment-state";
+import { SidebarPlace } from "#src/components/sidebar-place";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Kbd } from "#src/components/ui/kbd";
-import { healthOf, upOf } from "#src/lib/environment";
-import { countOf, plural } from "#src/lib/format";
 import { ariaKeyShortcuts, keyLabel, KEYMAP } from "#src/lib/keymap";
-import { overviewLink, placeOf, projectLink, runsLink, useEnvironmentSlugs } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
 import {
   closeNavigation,
@@ -162,8 +143,9 @@ export function NavigationDrawer({ onOpenPalette, onOpenShortcuts }: Opens) {
 }
 
 /**
- * What the sidebar and the drawer show, in three parts: the brand, the search and the home on top,
- * the projects in the middle (which scroll alone when they are many), the settings at the bottom.
+ * What the sidebar and the drawer show, in three parts: the brand and the search on top, the
+ * project, its environment and its applications in the middle (which scroll alone when they are
+ * many), the settings at the bottom.
  */
 function SidebarContent({
   rail,
@@ -171,8 +153,6 @@ function SidebarContent({
   onOpenPalette,
   onOpenShortcuts,
 }: Opens & { rail: boolean; inDrawer?: boolean }) {
-  const projects = useListProjects();
-  const params = useEnvironmentSlugs();
   const item = rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1.5";
 
   return (
@@ -237,8 +217,6 @@ function SidebarContent({
             </Kbd>
           )}
         </div>
-
-        <NavLink to="/" icon={<LayoutDashboard aria-hidden />} rail={rail} exact label="Projets" />
       </div>
 
       {/* Alone to scroll, in its own place: the search and the settings stay in sight. */}
@@ -246,17 +224,7 @@ function SidebarContent({
         data-scroll=""
         className="min-h-0 flex-1 [scrollbar-width:thin] [scrollbar-gutter:stable] overflow-y-auto overscroll-contain p-2"
       >
-        {!rail && projects.data && projects.data.projects.length > 0 && (
-          <ul aria-label="Projets" className="flex flex-col gap-2">
-            {projects.data.projects.map((project) => (
-              <ProjectEntry
-                key={project.id}
-                project={project}
-                current={params?.project === project.slug}
-              />
-            ))}
-          </ul>
-        )}
+        <SidebarPlace rail={rail} />
       </div>
 
       <div className={cn("flex shrink-0 flex-col gap-0.5 border-t p-2", rail && "items-center")}>
@@ -317,122 +285,5 @@ function NavLink({
       {icon}
       <span className={cn(rail && "sr-only")}>{label}</span>
     </Link>
-  );
-}
-
-function ProjectEntry({ project, current }: { project: Project; current: boolean }) {
-  return (
-    <li className="flex flex-col gap-0.5">
-      <Link
-        {...projectLink(project.slug)}
-        activeOptions={{ exact: true }}
-        className={cn(
-          "flex items-center gap-2 rounded-md px-2 py-1.5 font-medium hover:bg-sidebar-accent active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
-          CURRENT,
-        )}
-      >
-        {current ? <FolderOpen aria-hidden /> : <Folder aria-hidden />}
-        {/* Cut in a narrow rail: whole in its tooltip. */}
-        <span className="truncate" title={project.name}>
-          {project.name}
-        </span>
-      </Link>
-      {project.environments.length > 0 && (
-        <ul className="flex flex-col gap-0.5">
-          {project.environments.map((environment) => (
-            <EnvironmentEntry key={environment.id} project={project} environment={environment} />
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
-/**
- * An environment: its overview, with whether it answers and its failures; and its runs, one tap
- * away from anywhere, on the same line, so that no line moves when another page opens.
- */
-function EnvironmentEntry({
-  project,
-  environment,
-}: {
-  project: { id: string; slug: string };
-  environment: Environment;
-}) {
-  const ids = placeOf(project, environment);
-  // The same query as the home page and the overview: one read for all of them.
-  const state = useEnvironmentState(ids);
-  const health = healthOf(state);
-  // A failed check keeps the data of the one before: its failures are no longer known.
-  const up = upOf(state);
-  const failed = up?.recent?.failed;
-  const Icon =
-    health.kind === "up" ? CircleCheck : health.kind === "checking" ? CircleDashed : CircleX;
-  const tone =
-    health.kind === "up"
-      ? "text-status-completed"
-      : health.kind === "checking"
-        ? "text-muted-foreground"
-        : "text-status-failed";
-  const hours = up?.recent?.hours ?? 24;
-  const why = health.text;
-  const failures = failed === undefined ? "" : `${countOf(failed, "échec")} en ${hours} h`;
-  return (
-    <li className="ml-4 flex items-center gap-0.5">
-      <Link
-        {...overviewLink(ids)}
-        activeOptions={{ exact: true }}
-        className={cn(
-          "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 hover:bg-sidebar-accent active:bg-sidebar-accent pointer-coarse:min-h-11",
-          CURRENT,
-        )}
-      >
-        <Icon aria-hidden className={cn("size-3.5 shrink-0", tone)} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate" title={`${environment.name} · ${why}`}>
-            {environment.name}
-          </span>
-          {/* A finger has no tooltip: what is wrong, under the name, in a word or two (« Clé
-              refusée »), whole on one line, every row of one height; the page of the environment
-              says it all. A shade darker than the muted text: 4.5:1 on the accent of the current
-              or touched row too (4.1 otherwise, in the light theme). */}
-          {health.tone === "danger" && (
-            <span
-              aria-hidden
-              title={why}
-              className="hidden truncate text-xs font-normal text-[color-mix(in_oklch,var(--color-muted-foreground)_90%,var(--color-sidebar-foreground))] pointer-coarse:block"
-            >
-              {health.short}
-            </span>
-          )}
-        </span>
-        <span className="sr-only">, {why}</span>
-        {failed !== undefined && failed > 0 && (
-          <span
-            title={failures}
-            // A light tint, opaque: 4.5:1 on the rail, and on the current or hovered row, whose
-            // shade a see-through tint would add to.
-            className="shrink-0 rounded bg-[color-mix(in_oklch,var(--color-status-failed)_10%,var(--color-sidebar))] px-1.5 font-mono text-xs text-status-failed dark:bg-[color-mix(in_oklch,var(--color-status-failed)_15%,var(--color-sidebar))]"
-          >
-            {failed}
-            <span className="sr-only">
-              {" "}
-              {plural(failed, "échec")} en {hours} h
-            </span>
-          </span>
-        )}
-      </Link>
-      <Link
-        {...runsLink(ids)}
-        aria-label={`Les runs de ${environment.name}`}
-        title={`Les runs de ${environment.name}`}
-        className={cn(
-          "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground active:bg-sidebar-accent pointer-coarse:size-11 [&_svg]:size-3.5",
-          CURRENT,
-        )}
-      >
-        <List aria-hidden />
-      </Link>
-    </li>
   );
 }

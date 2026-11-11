@@ -43,3 +43,14 @@ export function healthOf(check: Check): Health {
   }
   return { kind: "up", text: "Joignable", short: "Joignable", tone: "success" };
 }
+
+/**
+ * An environment named like a production one is marked as such on every page of it (« prod »,
+ * « Production 2 », « euProd »); not a « Préproduction », a « preprod » or a « non-prod », which
+ * are named after it, nor a word that only holds « prod »: « Démo produit », « Reproduction »,
+ * « product-api ».
+ */
+export function isProduction(name: string) {
+  const plain = name.normalize("NFD").replace(/\p{M}/gu, "");
+  return /(?<!(?:pre|non)[\s_-]?|\bre)prod(?!ui|uct(?!ion))/i.test(plain);
+}

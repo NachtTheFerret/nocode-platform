@@ -68,8 +68,8 @@ test.describe("the navigation, below 1024 px", () => {
     expect(right).toBeLessThanOrEqual(width);
     expect(top).toBeGreaterThanOrEqual(0);
     expect(bottom).toBeLessThanOrEqual(height + 0.5);
-    // Its projects, with their environments.
-    await expect(drawer.getByRole("link", { name: "Boutique" })).toBeVisible();
+    // Its project, the pages of its environment, its applications.
+    await expect(drawer.getByRole("link", { name: "Vue du projet" })).toBeVisible();
     // Past its last control, the guard of Base UI hands the focus back to its first one at the
     // next frame. WebKit, whose Tab skips links as Safari does, gets there every third Tab.
     for (let stop = 0; stop < 25; stop++) {
@@ -86,7 +86,7 @@ test.describe("the navigation, below 1024 px", () => {
     await openConsole(paths.home);
     await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
     const drawer = page.getByRole("dialog", { name: "Navigation" });
-    await drawer.getByRole("link", { name: "Les runs de Local" }).tap();
+    await drawer.getByRole("link", { name: "Runs" }).tap();
 
     await expect(page).toHaveURL(/\/runs$/);
     await expect(drawer).toHaveCount(0);
@@ -150,7 +150,7 @@ test.describe("the navigation, below 1024 px", () => {
     expect(await box(page.locator("main"))).toMatchObject({ left: 0 });
     await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
     const drawer = page.getByRole("dialog", { name: "Navigation" });
-    await expect(drawer.getByRole("link", { name: "Boutique" })).toBeVisible();
+    await expect(drawer.getByRole("link", { name: "Vue du projet" })).toBeVisible();
     await expect(drawer.getByRole("link", { name: "Réglages" })).toHaveText(/Réglages/);
   });
 
@@ -434,14 +434,25 @@ test.describe("the crumbs on a touch screen", () => {
           return range.getBoundingClientRect();
         };
         const shown = (element: Element) => element.checkVisibility();
-        // In the order of the line: each name, and each chevron between two of them.
-        const parts = [...nav.querySelectorAll("li")]
+        // In the order of the line: each name, and each chevron between two of them. A crumb is
+        // a name, or the switch of the environment (its segments, or its button on a phone).
+        const parts = [...nav.querySelectorAll(":scope > ol > li")]
           .filter(shown)
           .flatMap((item) => [
-            ...[...item.querySelectorAll("svg")]
+            ...[...item.querySelectorAll(":scope > svg")]
               .filter(shown)
               .map((chevron) => ({ kind: "chevron", box: chevron.getBoundingClientRect() })),
-            { kind: "name", box: textOf(item.querySelector("a, span")!) },
+            {
+              kind: "name",
+              box: (() => {
+                const name = [
+                  ...item.querySelectorAll(
+                    ":scope > a, :scope > span, :scope > ul, :scope > button",
+                  ),
+                ].find(shown)!;
+                return name.matches("a, span") ? textOf(name) : name.getBoundingClientRect();
+              })(),
+            },
           ]);
         const gaps: { at: number; gap: number }[] = [];
         for (const [index, part] of parts.entries()) {
@@ -539,44 +550,52 @@ test.describe("the menu of a filter", () => {
 });
 
 test.describe("the sidebar on a touch screen", () => {
-  test("says the problem of an environment in a few words under its name, whole, beside the page or in the drawer", async ({
+  test("says why the application of an environment does not answer in a few words under its name, whole, beside the page or in the drawer", async ({
     page,
     paths,
     openConsole,
     hasTouch,
   }) => {
     test.skip(!hasTouch || widthOf(page) >= 1280, "the sidebar of a touch screen");
-    await openConsole(paths.shop);
-    let sidebar = page.getByRole("navigation", { name: "Navigation" });
-    if (widthOf(page) < 1024) {
-      await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
-      sidebar = page.getByRole("dialog", { name: "Navigation" });
-      await expect(sidebar).toBeVisible();
-      await still(page);
+    // Refused, closed, unreadable and unreachable: four environments of the shop, one API each. A
+    // finger has no tooltip to read the rest with: the dashboard says it whole.
+    const reasons: { reason: string | null; lines: number; cut: boolean; height: number }[] = [];
+    for (const environment of ["production", "closed", "garbage", "unreachable"] as const) {
+      await openConsole(paths.environment(environment));
+      let sidebar = page.getByRole("navigation", { name: "Navigation" });
+      if (widthOf(page) < 1024) {
+        await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
+        sidebar = page.getByRole("dialog", { name: "Navigation" });
+        await expect(sidebar).toBeVisible();
+        await still(page);
+      }
+      const applications = sidebar.getByRole("list", { name: /^Applications dans / });
+      await expect(applications.locator("li span[aria-hidden]").last()).toBeVisible();
+      reasons.push(
+        ...(await applications.locator("li").evaluateAll((entries) =>
+          entries.flatMap((entry) => {
+            const reason = [...entry.querySelectorAll("span[aria-hidden]")].find(
+              (span) => span.childElementCount === 0 && span.checkVisibility(),
+            );
+            if (!reason) {
+              return [];
+            }
+            const range = document.createRange();
+            range.selectNodeContents(reason);
+            const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+            return [
+              {
+                reason: reason.textContent,
+                lines: lines.size,
+                cut: reason.scrollWidth > reason.clientWidth + 0.5,
+                height: Math.round(entry.getBoundingClientRect().height),
+              },
+            ];
+          }),
+        )),
+      );
     }
-    await expect(sidebar.getByText("Clé refusée", { exact: true })).toBeVisible();
-    const reasons = await sidebar.locator("li li").evaluateAll((entries) =>
-      entries.flatMap((entry) => {
-        const reason = entry.querySelector("a span[aria-hidden]");
-        if (!reason?.checkVisibility()) {
-          return [];
-        }
-        const range = document.createRange();
-        range.selectNodeContents(reason);
-        const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
-        return [
-          {
-            reason: reason.textContent,
-            lines: lines.size,
-            cut: reason.scrollWidth > reason.clientWidth + 0.5,
-            height: Math.round(entry.getBoundingClientRect().height),
-          },
-        ];
-      }),
-    );
-    // Refused, closed, unreadable and unreachable: four environments of the shop. A finger has no
-    // tooltip to read the rest with: the page of the environment says it whole.
-    expect(reasons.map(({ reason }) => reason).toSorted()).toEqual([
+    expect(reasons.map(({ reason }) => reason ?? "").toSorted()).toEqual([
       "Admin fermée",
       "Clé refusée",
       "Injoignable",

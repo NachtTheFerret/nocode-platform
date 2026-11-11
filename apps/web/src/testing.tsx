@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { http, passthrough } from "msw";
+import { HttpResponse, http, passthrough } from "msw";
 import { setupWorker } from "msw/browser";
 import { Fragment, StrictMode } from "react";
 import { afterAll, afterEach, beforeAll, expect, onTestFinished, vi } from "vitest";
@@ -14,6 +14,7 @@ import {
 } from "#src/lib/preferences";
 import { createQueryClient } from "#src/query-client";
 import { createAppRouter } from "#src/router";
+import { health } from "#src/test-fixtures";
 
 export interface RenderOptions {
   /**
@@ -108,8 +109,18 @@ const modules = http.all(/\/(?:src|node_modules|@fs|@id|@vite)\//, () => passthr
  * MSW in place of the API for the tests of a file: `handlers`, and what a test adds with
  * `worker.use` until it ends.
  */
+/**
+ * What the API answers when a test asks nothing else of it: the health of an environment, which
+ * the sidebar and the header read on every page.
+ */
+const fallbacks = [
+  http.get("*/projects/:projectId/environments/:environmentId/health", () =>
+    HttpResponse.json(health),
+  ),
+];
+
 export function mockApi(...handlers: Parameters<typeof setupWorker>) {
-  const worker = setupWorker(modules, ...handlers);
+  const worker = setupWorker(modules, ...handlers, ...fallbacks);
   // What a test adds goes before the handlers of the file, after the modules.
   const use = worker.use.bind(worker);
   worker.use = (...more) => use(modules, ...more);

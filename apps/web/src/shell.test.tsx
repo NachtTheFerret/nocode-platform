@@ -18,7 +18,18 @@ import {
 } from "#src/api/generated/api.msw";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { PROBLEM_SHORT } from "#src/lib/runs";
-import { engine, LOCAL, project, RUN, run, runs, step, up, workflows } from "#src/test-fixtures";
+import {
+  engine,
+  health,
+  LOCAL,
+  project,
+  RUN,
+  run,
+  runs,
+  step,
+  up,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -74,7 +85,7 @@ describe("the navigation on a phone", () => {
     await expect.element(drawer).toHaveAttribute("aria-modal", "true");
     // Out of reach of a screen reader too.
     expect(screen.container.closest('[inert], [aria-hidden="true"]')).not.toBeNull();
-    await expect.element(drawer.getByRole("link", { name: /^Local ?, Joignable/ })).toBeVisible();
+    await expect.element(drawer.getByRole("link", { name: "Tableau de bord" })).toBeVisible();
     await expect.poll(() => inside(drawer.element())).toBe(true);
     for (let tab = 0; tab < 12; tab += 1) {
       await userEvent.keyboard("{Tab}");
@@ -88,7 +99,7 @@ describe("the navigation on a phone", () => {
     await screen.getByRole("button", { name: "Ouvrir la navigation" }).click();
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
 
-    await drawer.getByRole("link", { name: "Boutique" }).click();
+    await drawer.getByRole("link", { name: "Vue du projet" }).click();
 
     const heading = screen.getByRole("heading", { name: "Boutique", level: 1 });
     await expect.element(drawer).not.toBeInTheDocument();
@@ -100,7 +111,7 @@ describe("the navigation on a phone", () => {
     const screen = await renderApp("/");
     await screen.getByRole("button", { name: "Ouvrir la navigation" }).click();
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
-    await drawer.getByRole("link", { name: "Boutique" }).click();
+    await drawer.getByRole("link", { name: "Vue du projet" }).click();
     await expect.element(screen.getByRole("heading", { name: "Boutique", level: 1 })).toHaveFocus();
 
     // A key of one letter is ignored while the focus is in a dialog.
@@ -111,12 +122,13 @@ describe("the navigation on a phone", () => {
 
   it("closes on a link to the page it is on, the focus back on its button", async () => {
     await screenOf(390, 844);
-    const screen = await renderApp("/");
+    const screen = await renderApp("/projects/boutique");
+    await expect.element(screen.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
     const button = screen.getByRole("button", { name: "Ouvrir la navigation" });
     await button.click();
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
 
-    await drawer.getByRole("link", { name: "Projets" }).click();
+    await drawer.getByRole("link", { name: "Vue du projet" }).click();
 
     await expect.element(drawer).not.toBeInTheDocument();
     await expect.element(button).toHaveFocus();
@@ -176,7 +188,7 @@ describe("the navigation on a phone", () => {
     await screen.getByRole("button", { name: "Ouvrir la navigation" }).click();
 
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
-    await expect.element(drawer.getByRole("link", { name: "Boutique" })).toBeVisible();
+    await expect.element(drawer.getByRole("link", { name: "Vue du projet" })).toBeVisible();
     await expect.element(drawer.getByText("Réglages")).toBeVisible();
     await expect
       .element(drawer.getByRole("button", { name: "Fermer la navigation" }))
@@ -298,11 +310,14 @@ describe("the header", () => {
 
     expect(header.getBoundingClientRect().height).toBeCloseTo(headerHeight(), 0);
     const crumbs = screen.getByRole("navigation", { name: "Fil d'Ariane" });
-    await expect.element(crumbs.getByRole("link", { name: "Boutique" })).toBeVisible();
-    await expect.element(crumbs.getByText("Local")).toBeVisible();
+    // The environment of the page, which opens the others, then the page.
+    await expect
+      .element(
+        crumbs.getByRole("button", { name: "Environnement Local : changer d'environnement" }),
+      )
+      .toBeVisible();
+    await expect.element(crumbs.getByText("Tableau de bord")).toBeVisible();
     expect(crumbs.getByRole("link", { name: "Projets" }).elements()).toEqual([]);
-    // The environment of the page, production or not, stands out on a phone too.
-    await expect.element(screen.getByTitle("Environnement Local")).toBeVisible();
     await expect.element(screen.getByRole("link", { name: "Tous les runs" })).toBeVisible();
     // Everything in it is inside it, nothing pushed out at the right.
     for (const element of header.querySelectorAll("a, button, [aria-current]")) {
@@ -319,27 +334,28 @@ describe("the header", () => {
 });
 
 describe("the sidebar on a touch screen", () => {
-  // A finger has no tooltip: the problem of an environment is a word or two under its name, which
-  // must hold whole on its line, at 1 024 px beside the page (113 px) and in the drawer of a phone.
-  // The e2e makes four of them with its fake admin API; here, each one, and an environment the tool
-  // could not check.
-  const shorts = [
-    ...(Object.entries(PROBLEM_SHORT) as [EnvironmentProblem, string][]),
-    ["unverified", "Non vérifié"] as const,
-  ];
-  const environments = shorts.map(([state], index) => ({
+  // A finger has no tooltip: why an application does not answer is a word or two under its name,
+  // which must hold whole on its line, at 1 024 px beside the page and in the drawer of a phone.
+  const shorts = Object.entries(PROBLEM_SHORT) as [EnvironmentProblem, string][];
+  const applications = shorts.map(([state], index) => ({
     id: `0198f0b2-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
-    slug: `environnement-${index + 1}`,
-    name: `Environnement ${index + 1}`,
-    url: `https://${state}.boutique.example`,
-    createdAt: "2026-11-10T09:00:00.000Z",
-    deployments: [],
+    slug: `app-${index + 1}`,
+    name: `Application ${index + 1}`,
+    type: "api" as const,
+    state,
   }));
-  const stateOf = new Map(environments.map(({ id }, index) => [id, shorts[index]![0]]));
+  const local = {
+    ...project.environments[0]!,
+    deployments: applications.map(({ id }) => ({
+      applicationId: id,
+      url: "https://api.boutique.example",
+      keySetAt: null,
+    })),
+  };
 
-  /** The words under the names of the environments, as the sidebar draws them. */
+  /** The words under the names of the applications, as the sidebar draws them on a touch screen. */
   const reasonsIn = (sidebar: Element) =>
-    [...sidebar.querySelectorAll("li li a span[aria-hidden][title]")].map((reason) => {
+    [...sidebar.querySelectorAll("li span[aria-hidden].pointer-coarse\\:block")].map((reason) => {
       const range = document.createRange();
       range.selectNodeContents(reason);
       return {
@@ -353,7 +369,7 @@ describe("the sidebar on a touch screen", () => {
     [1024, 768, "beside the page"],
     [390, 844, "in the drawer"],
   ] as const) {
-    it(`says each problem, and an environment it could not check, whole under its name ${where} at ${width} px`, async () => {
+    it(`says why each application does not answer, whole under its name ${where} at ${width} px`, async () => {
       await screenOf(width, height);
       // A touch screen, as Playwright makes one (`hasTouch`): its pointer is coarse.
       await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -362,21 +378,36 @@ describe("the sidebar on a touch screen", () => {
       });
       expect(matchMedia("(pointer: coarse)").matches, "a touch screen").toBe(true);
       worker.use(
-        getListProjectsMockHandler({ projects: [{ ...project, environments }] }),
-        http.get("*/projects/:projectId/environments/:environmentId/state", ({ params }) => {
-          const state = stateOf.get(String(params.environmentId));
-          return state === "unverified" || state === undefined
-            ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
-            : HttpResponse.json({ state, message: "what the admin API said" });
+        getListProjectsMockHandler({
+          projects: [
+            {
+              ...project,
+              applications: applications.map(({ state: _state, ...application }) => application),
+              environments: [local],
+            },
+          ],
         }),
+        http.get("*/projects/:projectId/environments/:environmentId/health", () =>
+          HttpResponse.json({
+            ...health,
+            applications: applications.map(({ id, state }) => ({
+              applicationId: id,
+              state,
+              message: "what the admin API said",
+              self: null,
+              revision: 2,
+              http: null,
+              figures: null,
+            })),
+          }),
+        ),
       );
-      const screen = await renderApp("/");
+      const screen = await renderApp("/projects/boutique/environments/local");
       let sidebar = screen.getByRole("navigation", { name: "Navigation" });
       if (width < 1024) {
         await screen.getByRole("button", { name: "Ouvrir la navigation" }).click();
         sidebar = screen.getByRole("dialog", { name: "Navigation" });
       }
-      await expect.element(sidebar.getByText("Non vérifié", { exact: true })).toBeVisible();
       await expect.element(sidebar.getByText("Clé refusée", { exact: true })).toBeVisible();
 
       const reasons = reasonsIn(sidebar.element());

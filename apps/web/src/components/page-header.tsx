@@ -3,12 +3,14 @@ import { Link, type LinkProps } from "@tanstack/react-router";
 import { ChevronRight, Menu } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { EnvironmentSwitch } from "#src/components/environment-switch";
 import { pageColumn, type PageWidth } from "#src/components/page-frame";
 import { buttonVariants } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { isProduction } from "#src/lib/environment";
 import {
   type EnvironmentPlace,
-  homeLink,
+  type EnvironmentSlugs,
   overviewLink,
   projectLink,
   runsLink,
@@ -20,12 +22,14 @@ export interface Crumb {
   label: ReactNode;
   /** A link, but the last crumb, which is the page. */
   link?: LinkProps;
+  /** The environment of the page: the switch to the others, when not the page itself. */
+  switch?: EnvironmentSlugs;
 }
 
 /**
- * The crumbs of a page of an environment: Projets › its project › it, then `tail`. A name not
- * read yet says what it stands for; an environment the projects, once read, do not have says it is
- * not there, as the heading of its page and the title of its tab do.
+ * The crumbs of a page of an environment: its project › the switch of its environment, then
+ * `tail`, the page. A name not read yet says what it stands for; an environment the projects, once
+ * read, do not have says it is not there, as the heading of its page and the title of its tab do.
  */
 export function environmentCrumbs(
   ids: EnvironmentPlace,
@@ -35,9 +39,12 @@ export function environmentCrumbs(
   const environment =
     names.environment ?? (names.missing ? "Environnement introuvable" : "Environnement");
   return [
-    { label: "Projets", link: homeLink() },
     { label: names.project ?? "Projet", link: projectLink(ids.project) },
-    { label: environment, link: overviewLink(ids) },
+    {
+      label: environment,
+      link: overviewLink(ids),
+      ...(names.environment === undefined ? {} : { switch: ids }),
+    },
     ...tail,
   ];
 }
@@ -45,17 +52,6 @@ export function environmentCrumbs(
 /** The crumb of the runs of an environment, under it. */
 export function runsCrumb(ids: EnvironmentPlace): Crumb {
   return { label: "Runs", link: runsLink(ids) };
-}
-
-/**
- * An environment named like a production one is marked as such on every page of it (« prod »,
- * « Production 2 », « euProd »); not a « Préproduction », a « preprod » or a « non-prod », which
- * are named after it, nor a word that only holds « prod »: « Démo produit », « Reproduction »,
- * « product-api ».
- */
-export function isProduction(name: string) {
-  const plain = name.normalize("NFD").replace(/\p{M}/gu, "");
-  return /(?<!(?:pre|non)[\s_-]?|\bre)prod(?!ui|uct(?!ion))/i.test(plain);
 }
 
 /**
@@ -142,7 +138,10 @@ export function PageHeader({
                     // screen, a name keeps 44 px of it, or all of it when it is shorter (where
                     // `calc-size()` is not known, the 24 px of a mouse): never wider than itself,
                     // which would leave a gap after it.
+                    // The switch keeps its segments whole: the page gives way first.
+                    crumb.switch && !last && "shrink-0",
                     !last &&
+                      !crumb.switch &&
                       (index === 0
                         ? "max-w-[12rem] min-w-[max(1.5rem,24px)] shrink-[4] pointer-coarse:min-w-[calc-size(max-content,min(size,2.75rem))]"
                         : // With its chevron, which the parent drops on a phone.
@@ -159,7 +158,9 @@ export function PageHeader({
                       )}
                     />
                   )}
-                  {crumb.link && !last ? (
+                  {crumb.switch && !last ? (
+                    <EnvironmentSwitch place={crumb.switch} />
+                  ) : crumb.link && !last ? (
                     <Link
                       {...crumb.link}
                       title={title}
@@ -186,17 +187,13 @@ export function PageHeader({
             })}
           </ol>
         </nav>
-        {environment && (
+        {/* Production stands out on every page of it; another environment is named by the switch. */}
+        {environment && isProduction(environment) && (
           <span
             title={`Environnement ${environment}`}
-            className={cn(
-              "max-w-[7rem] shrink-0 truncate rounded border px-1.5 py-0.5 font-mono text-[0.7rem] font-medium tracking-wider uppercase",
-              isProduction(environment)
-                ? "border-production/50 bg-production/10 text-production"
-                : "border-status-completed/40 text-status-completed",
-            )}
+            className="shrink-0 rounded border border-production/50 bg-production/10 px-1.5 py-0.5 font-mono text-[0.7rem] font-medium tracking-wider text-production uppercase"
           >
-            {environment}
+            PROD
           </span>
         )}
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}

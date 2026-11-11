@@ -39,6 +39,8 @@ export const preferencesSchema = z.object({
   shortcuts: z.boolean().catch(true),
   pageSize: z.union([z.literal(25), z.literal(50), z.literal(100)]).catch(50),
   sidebar: z.enum(["open", "closed"]).catch("open"),
+  /** The project and the environment visited last: the sidebar of a page with none shows them. */
+  lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /** The layout of each table, by its id. */
   tables: z.record(z.string(), columnsSchema).catch({}),
 });

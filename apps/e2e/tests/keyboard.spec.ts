@@ -234,11 +234,9 @@ test("keeps the page where it is when a control of the sticky header takes the f
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled).toBeGreaterThan(0);
   // As Tab or a tap would focus them: the browser brings what takes the focus into view.
-  for (const name of ["Local", "Relire maintenant"]) {
-    await page
-      .locator("header")
-      .getByRole(name === "Local" ? "link" : "button", { name })
-      .focus();
+  // The environment of the page, which opens the others: the e2e has more than the switch holds.
+  for (const name of ["Environnement Local : changer d'environnement", "Relire maintenant"]) {
+    await page.locator("header").getByRole("button", { name }).focus();
     expect(await page.evaluate(() => window.scrollY), name).toBe(scrolled);
   }
 });

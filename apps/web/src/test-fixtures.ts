@@ -6,6 +6,7 @@ import type {
   AdminStep,
   AdminWorkflows,
   EnvironmentState,
+  EnvironmentHealth,
   Project,
 } from "#src/api/generated/api.schemas";
 
@@ -235,4 +236,42 @@ export const step: AdminStep = {
   event: null,
   match: null,
   matchedOccurrenceId: null,
+};
+
+/**
+ * How the API of the project answers in each environment, as the health of revision 2 says it:
+ * it answers, with its failures of the last 24 h, the last one an hour before the clock of the
+ * tests.
+ */
+export const health: EnvironmentHealth = {
+  checkedAt: "2026-11-10T10:00:00.000Z",
+  applications: [
+    {
+      applicationId: MAIN_API,
+      state: "up",
+      self: "api",
+      revision: 2,
+      http: null,
+      figures: {
+        active: 3,
+        recent: { hours: 24, runs: 12, failed: 2 },
+        lastFailedAt: "2026-11-10T09:00:00.000Z",
+        overdue: 0,
+      },
+    },
+  ],
+  environment: {
+    state: "up",
+    reader: MAIN_API,
+    revision: 2,
+    runs: { running: 2, waiting: 1 },
+    counts: "active",
+    recent: { hours: 24, runs: 12, failed: 2 },
+    workflows: 2,
+    lastFailedAt: "2026-11-10T09:00:00.000Z",
+    overdue: { runs: 0, oldest: null, workflows: [] },
+    outbox: { pending: 0, oldest: null },
+    unattributed: { workflows: [], recent: { runs: 0, failed: 0 } },
+  },
+  notices: [],
 };

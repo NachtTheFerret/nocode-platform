@@ -6,9 +6,7 @@ import { expect, settled, still, test } from "#tests/fixtures";
 // The console with the keyboard only, on a desktop: a whole task from the home page to the error
 // of a step, the focus always shown (in forced colours too) and never under the sticky header.
 
-test.beforeEach(({ page }) => {
-  test.skip(page.viewportSize()!.width < 1280, "the keyboard of a desktop");
-});
+test.skip(({ viewport }) => viewport!.width < 1280, "the keyboard of a desktop");
 
 /** What has the focus, in words a failure can be read by. */
 const focused = (page: Page) =>
@@ -181,42 +179,46 @@ for (const [name, path] of PAGES) {
   }) => {
     await openConsole(path(paths as never));
     await page.locator("main h1").focus();
-    const scrolled = { before: 0 };
     const hidden: string[] = [];
     const unseen: string[] = [];
-    for (let stop = 0; stop < 30; stop++) {
-      scrolled.before = await page.evaluate(() => window.scrollY);
+    let stops = 0;
+    for (let press = 0; press < 30; press++) {
       await page.keyboard.press("Tab");
-      await still(page);
-      const where = await focused(page);
-      if (
-        where === "the document" ||
-        (await page.evaluate(() => !document.activeElement?.closest("main")))
-      ) {
-        break;
-      }
-      // Not under the header: what the middle of the element shows is the element.
-      const under = await page.evaluate(() => {
-        const element = document.activeElement!;
+      // Out of the page (the document, or the sidebar again): its stops are over. In it, not
+      // under the header: what the middle of the element shows is the element.
+      const { inPage, under } = await page.evaluate(() => {
+        const element = document.activeElement;
+        if (!element?.closest("main")) {
+          return { inPage: false, under: null };
+        }
         const rect = element.getBoundingClientRect();
         if (rect.bottom <= 0 || rect.top >= innerHeight) {
-          return "out of the screen";
+          return { inPage: true, under: "out of the screen" };
         }
         const x = Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1);
         const y = Math.min(Math.max(rect.top + Math.min(rect.height / 2, 12), 0), innerHeight - 1);
         const hit = document.elementFromPoint(x, y);
-        return hit && (element.contains(hit) || hit.contains(element))
-          ? null
-          : `under ${hit?.tagName.toLowerCase()}.${String(hit?.className).slice(0, 40)}`;
+        return {
+          inPage: true,
+          under:
+            hit && (element.contains(hit) || hit.contains(element))
+              ? null
+              : `under ${hit?.tagName.toLowerCase()}.${String(hit?.className).slice(0, 40)}`,
+        };
       });
-      if (under) {
-        hidden.push(`${where}: ${under}`);
+      if (!inPage) {
+        break;
       }
-      const { shows } = await focusShows(page);
-      if (!shows) {
-        unseen.push(where);
+      stops += 1;
+      if (under) {
+        hidden.push(`${await focused(page)}: ${under}`);
+      }
+      if (!(await focusShows(page)).shows) {
+        unseen.push(await focused(page));
       }
     }
+    // A page whose controls Tab no longer reaches would pass the checks below with none.
+    expect(stops, "Tab stops inside the page").toBeGreaterThan(0);
     expect(hidden, "focused, yet hidden").toEqual([]);
     expect(unseen, "focused, yet drawn as without the focus").toEqual([]);
   });

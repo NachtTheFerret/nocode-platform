@@ -1,12 +1,15 @@
 // The styles of the app: the rows of the timeline are as tall as they say (2rem).
 import "./styles.css";
+import { focusManager } from "@tanstack/react-query";
 import { delay, HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { page as browser, userEvent } from "vitest/browser";
 
+import { getReadEnvironmentRunQueryKey } from "#src/api/generated/api";
 import {
   getCheckEnvironmentMockHandler,
+  getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentRunMockHandler,
   getReadEnvironmentStepMockHandler,
@@ -16,7 +19,17 @@ import { JsonPreview } from "#src/components/json-preview";
 import { axisOf, RunTimeline } from "#src/components/run-timeline";
 import { POLL_MS } from "#src/lib/polling";
 import { applyPreferences, getPreferences } from "#src/lib/preferences";
-import { LOCAL, project, PROJECT, RUN, run, step, up } from "#src/test-fixtures";
+import {
+  LOCAL,
+  OTHER_RUN,
+  project,
+  PROJECT,
+  RUN,
+  run,
+  step,
+  up,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -425,6 +438,57 @@ describe("the page of a run", () => {
     }
   });
 
+  it("gives its steps one stop of Tab, the chosen one, and moves between them with the arrows", async () => {
+    const screen = await renderApp(page);
+    const timeline = screen.getByRole("table", { name: "Étapes du run" });
+    const rows = timeline.getByRole("row");
+    // The step that failed is chosen: reserve, label, undo:reserve.
+    await expect.element(rows.nth(2)).toHaveAttribute("aria-selected", "true");
+    expect(rows.elements().filter((row) => row.tabIndex === 0)).toEqual([rows.nth(2).element()]);
+    (rows.nth(2).element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(rows.nth(3)).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    await expect.element(rows.nth(1)).toHaveFocus();
+    // Past the ends, it stays.
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(rows.nth(1)).toHaveFocus();
+    // One Tab leaves the timeline; Shift Tab comes back to the step that had the focus.
+    await userEvent.tab();
+    expect(timeline.element().contains(document.activeElement)).toBe(false);
+    await userEvent.tab({ shift: true });
+    await expect.element(rows.nth(1)).toHaveFocus();
+  });
+
+  it("gives a long run one stop of Tab too, and the arrows reach the steps it has not drawn yet", async () => {
+    const long: AdminRun = {
+      ...run,
+      status: "completed",
+      error: null,
+      steps: Array.from({ length: 250 }, (_, index) => ({
+        ...run.steps[0]!,
+        key: `item.${index}`,
+      })),
+    };
+    worker.use(getReadEnvironmentRunMockHandler(long));
+    const screen = await renderApp(page);
+    const timeline = screen.getByRole("table", { name: "Étapes du run" });
+    const rows = timeline.getByRole("row");
+    await expect.element(rows.nth(1)).toBeVisible();
+    // No step is chosen: the first one shown is the stop.
+    expect(rows.elements().filter((row) => row.tabIndex === 0)).toEqual([rows.nth(1).element()]);
+    (rows.nth(1).element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{ArrowDown>60}");
+
+    await expect
+      .poll(() => (document.activeElement as HTMLElement | null)?.getAttribute("aria-rowindex"))
+      .toBe("62");
+    await userEvent.tab();
+    expect(timeline.element().contains(document.activeElement)).toBe(false);
+  });
+
   it("draws the compressed gaps of a long run once, not in every row", async () => {
     // 300 times a step of 100 ms, then a sleep of a minute.
     const start = Date.parse("2026-11-10T10:00:00.000Z");
@@ -618,10 +682,51 @@ describe("the page of a run", () => {
     clock.advance(POLL_MS.run);
     await expect.element(screen.getByText("Terminé", { exact: true }).first()).toBeVisible();
     expect(reads).toBe(2);
-    // Finished: read no more.
+    // Finished: read no more. A tick of the interval starts its read at once: none is on its way.
     clock.advance(3 * POLL_MS.run);
+    expect(
+      screen.queryClient.isFetching({
+        queryKey: getReadEnvironmentRunQueryKey(PROJECT, LOCAL, RUN),
+      }),
+    ).toBe(0);
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(reads).toBe(2);
+  });
+
+  it("reads a finished run and its steps once: neither a step chosen again nor the tab coming back reads them", async () => {
+    const asked = { run: 0, steps: [] as string[] };
+    worker.use(
+      getReadEnvironmentRunMockHandler(() => {
+        asked.run += 1;
+        return run;
+      }),
+      getReadEnvironmentStepMockHandler(({ params }) => {
+        const key = String(params.key);
+        asked.steps.push(key);
+        // Each step as its summary in the run says it is, as the engine gives it.
+        const summary = run.steps.find((candidate) => candidate.key === key);
+        return { ...step, key, status: summary?.status ?? step.status };
+      }),
+    );
+    const screen = await renderApp(page);
+    const rows = screen.getByRole("table", { name: "Étapes du run" }).getByRole("row");
+    const choose = async (index: number, key: string) => {
+      await rows.nth(index).click();
+      await expect.element(screen.getByRole("heading", { name: key, level: 2 })).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    };
+    await expect.poll(() => asked.steps).toEqual(["label"]);
+
+    await choose(1, "reserve");
+    await choose(2, "label");
+    await choose(1, "reserve");
+    // The tab hidden, then shown again.
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    focusManager.setFocused(undefined);
+
+    expect(asked).toEqual({ run: 1, steps: ["label", "reserve"] });
   });
 
   it("keeps the focus a navigation gave its heading as the run arrives", async () => {
@@ -727,6 +832,12 @@ describe("the page of a run", () => {
     // Once: a 4xx is not asked again, neither at once nor at the next intervals.
     expect(calls).toBe(1);
     clock.advance(3 * POLL_MS.run);
+    // A tick of the interval starts its read at once: none is on its way.
+    expect(
+      screen.queryClient.isFetching({
+        queryKey: getReadEnvironmentRunQueryKey(PROJECT, LOCAL, RUN),
+      }),
+    ).toBe(0);
     await new Promise((resolve) => requestAnimationFrame(resolve));
 
     expect(calls).toBe(1);
@@ -766,6 +877,56 @@ describe("the page of a run", () => {
       )
       .toBeVisible();
     expect(screen.getByText("L'outil n'a pas pu lire cet environnement.").query()).toBeNull();
+  });
+
+  it("names the tab of a run that is not there, and of one that loads", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(() => release());
+    worker.use(
+      http.get(runPath, async () => {
+        await held;
+        return HttpResponse.json({ statusCode: 404, message: "Nothing" }, { status: 404 });
+      }),
+    );
+    await renderApp(page);
+
+    await expect.poll(() => document.title).toBe("Run 0198f0b2…0004 · Local");
+    release();
+    await expect.poll(() => document.title).toBe("Run introuvable · Local");
+  });
+
+  it("asks for a run id that holds an encoded slash as one segment, never for another path", async () => {
+    const asked: string[] = [];
+    let listed = 0;
+    worker.use(
+      // As the platform answers an id that is no uuid: 400.
+      http.get(runPath, ({ request }) => {
+        asked.push(new URL(request.url).pathname);
+        return HttpResponse.json(
+          { statusCode: 400, message: "runId: Invalid UUID" },
+          { status: 400 },
+        );
+      }),
+      getListEnvironmentWorkflowsMockHandler(() => {
+        listed += 1;
+        return workflows;
+      }),
+    );
+    const screen = await renderApp(
+      `/projects/${PROJECT}/environments/${LOCAL}/runs/..%2Fworkflows`,
+    );
+
+    await expect
+      .element(
+        screen.getByText("Ce lien ne désigne aucun run : son identifiant n'est pas valide."),
+        { timeout: 1500 },
+      )
+      .toBeVisible();
+    expect(asked).toEqual([`/api/projects/${PROJECT}/environments/${LOCAL}/runs/..%2Fworkflows`]);
+    expect(listed).toBe(0);
   });
 
   it("says at once a step the run does not have", async () => {
@@ -837,6 +998,40 @@ describe("the timeline of a run", () => {
     await expect
       .element(screen.getByText("Seules les 2 000 premières étapes sont montrées."))
       .toBeVisible();
+  });
+
+  it("starts the timeline of another run anew, one in the cache too: no filter of the previous one", async () => {
+    worker.use(
+      getReadEnvironmentRunMockHandler(({ params }) => ({
+        ...run,
+        id: String(params.runId),
+        workflow: params.runId === OTHER_RUN ? "ship-order" : run.workflow,
+      })),
+    );
+    const runsPage = `/projects/${PROJECT}/environments/${LOCAL}/runs`;
+    const screen = await renderApp(`${runsPage}/${OTHER_RUN}`);
+    await expect
+      .element(screen.getByRole("heading", { name: /ship-order/, level: 1 }))
+      .toBeVisible();
+    await screen.router.navigate({
+      to: "/projects/$projectId/environments/$environmentId/runs/$runId",
+      params: { projectId: PROJECT, environmentId: LOCAL, runId: RUN },
+    });
+    await expect
+      .element(screen.getByRole("heading", { name: /fulfill-order/, level: 1 }))
+      .toBeVisible();
+    const field = screen.getByRole("searchbox", { name: "Filtrer les étapes par leur clé" });
+    await field.fill("zzz");
+    await expect.element(screen.getByText("Aucune étape avec ces filtres.")).toBeVisible();
+
+    // Back to the other run, in the cache: its page shows at once.
+    screen.router.history.back();
+
+    await expect
+      .element(screen.getByRole("heading", { name: /ship-order/, level: 1 }))
+      .toBeVisible();
+    await expect.element(field).toHaveValue("");
+    expect(screen.getByText("Aucune étape avec ces filtres.").query()).toBeNull();
   });
 
   it("sorts its steps by key, by duration and by start, and says the order", async () => {

@@ -29,11 +29,13 @@ function EnvironmentPage() {
   const crumbs = environmentCrumbs(ids, { project: project?.name, environment: environment?.name });
 
   if (!environment) {
+    const title = projects.data ? "Environnement introuvable" : "Environnement";
     return (
       <>
+        <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
         <PageBody>
-          <PageHeading>{projects.data ? "Environnement introuvable" : "Environnement"}</PageHeading>
+          <PageHeading>{title}</PageHeading>
           <QueryState
             query={projects}
             loading="Chargement…"

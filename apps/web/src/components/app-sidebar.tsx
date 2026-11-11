@@ -396,17 +396,17 @@ function EnvironmentEntry({
           <span className="block truncate" title={`${environment.name} · ${why}`}>
             {environment.name}
           </span>
-          {/* A finger has no tooltip: what is wrong, under the name, on one line, every row of
-              one height; the page of the environment says it whole. A shade darker than the
-              muted text: 4.5:1 on the accent of the current or touched row too (4.1 otherwise,
-              in the light theme). */}
+          {/* A finger has no tooltip: what is wrong, under the name, in a word or two (« Clé
+              refusée »), whole on one line, every row of one height; the page of the environment
+              says it all. A shade darker than the muted text: 4.5:1 on the accent of the current
+              or touched row too (4.1 otherwise, in the light theme). */}
           {health.tone === "danger" && (
             <span
               aria-hidden
               title={why}
               className="hidden truncate text-xs font-normal text-[color-mix(in_oklch,var(--color-muted-foreground)_90%,var(--color-sidebar-foreground))] pointer-coarse:block"
             >
-              {why}
+              {health.short}
             </span>
           )}
         </span>

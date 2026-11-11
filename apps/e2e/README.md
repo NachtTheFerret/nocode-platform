@@ -9,6 +9,13 @@ Tests de bout en bout Playwright de la console. Ils démarrent trois serveurs à
 | l'API compilée (`apps/api/dist`) | 3100 (`E2E_API_PORT`)   | la plateforme, sur la base des tests (`_test`), toutes adresses permises (`ENVIRONMENT_ADDRESSES=any`, quel que soit le `.env`) |
 | `vite preview` du front compilé  | 4173 (`E2E_WEB_PORT`)   | la console, dont le proxy envoie `/api` à l'API (`API_PROXY_TARGET`)                                                            |
 
+Chacun sur 127.0.0.1 (`fixtures/servers.ts`) : par le nom `localhost`, que `vite preview` liait à
+::1 ici, Firefox essayait d'abord 127.0.0.1 et attendait 2 s à chaque test. Le proxy de la console
+garde ses connexions ouvertes (`apps/web/vite.config.ts`) : fermées après chaque requête à `/api`,
+elles laissaient plus de sockets en attente (`TIME_WAIT`, 2 min) que Windows n'a de ports
+(16 384), et une suite lancée juste après une autre ne se connectait plus
+(`ERR_ADDRESS_IN_USE`, `ERR_NO_BUFFER_SPACE`).
+
 `pnpm turbo run e2e` construit l'API et le front, puis lance les tests. Il faut que
 l'infrastructure tourne (`pnpm infra:up`), que les navigateurs de Playwright soient installés
 (`pnpm --filter @repo/e2e exec playwright install chromium webkit firefox`) et que `apps/api/.env`
@@ -68,8 +75,9 @@ tactile), `tablet-portrait` (768 × 1024, tactile), `tablet-landscape` (1024 × 
 
 Les specs :
 
-- `smoke.spec.ts` (desktop) : la page charge les projets de l'API ; le thème, la densité et la
-  taille du texte s'appliquent avant que l'appli ne dessine.
+- `smoke.spec.ts` (desktop) : la page charge les projets de l'API ; le proxy garde ses
+  connexions ouvertes ; le thème, la densité et la taille du texte s'appliquent avant que l'appli
+  ne dessine.
 - `layout.spec.ts` : chaque page, à la largeur de chaque projet et aux largeurs d'à côté (360 et
   320 px pour le téléphone, 1 280 et 1 920 px pour le bureau, en Chromium et en Firefox), sur les
   données fixes : pas plus large que l'écran, pas de mot coupé entre deux lettres hors du code, pas
@@ -115,9 +123,15 @@ Les specs :
   d'une ligne, tiroir sous 1 024 px, confirmation d'un retrait), dans les deux thèmes, sur chaque
   projet : aucune violation.
 - `fixtures.ts` : `test` avec `paths` (les pages sur les données créées) et `openConsole(path,
-  { preferences })`, qui fixe l'horloge de la page à `NOW`, coupe le direct sauf demande, et
-  attend que la page soit dessinée (polices, titre, rien en chargement ni en transition), sans
-  attente fixe ; `still(page)` attend la fin des transitions.
+  { preferences })`, qui fixe l'horloge de la page à `NOW`, coupe le direct sauf demande, attend
+  que la page soit chargée puis que le réseau se taise 250 ms (le `networkidle` de Playwright en
+  attend 500, que les tests du CLS gardent : `until: "networkidle"`) ; une requête encore en cours
+  après 15 s fait échouer le test, avec son adresse. Il attend enfin que la page soit dessinée
+  (polices, titre, aucun environnement en vérification, rien en chargement ni en transition) ;
+  `still(page)` attend la fin des transitions. Un test qui ne vaut pas pour un projet se saute
+  dans son `describe`, par `test.skip(({ projectName }) => …)` ou `test.skip(({ viewport }) =>
+  …)`, avant que son contexte et sa page ne soient créés : sauté dans son corps, il les paie (près
+  d'une seconde sur l'iPad).
 - `layout-checks.ts` : les mesures, faites dans la page (`measureLayout`), et `expectLayout`, qui
   en attend le vide et joint le rapport `layout.json` au test. Une zone qui défile se déclare par
   `data-scroll` dans la console ; un identifiant, une clé ou une adresse qui peut se couper
@@ -125,7 +139,7 @@ Les specs :
   un pseudo-élément (`hit-area`) compte pour ce qu'un doigt en atteint : ce qu'en coupe une boîte
   qui cache ce qui déborde, la cible elle-même comprise, ne compte pas. `cutText` (texte coupé
   sans sa valeur entière dans un `title`) et `outsideCards` (contenu qui déborde d'une carte) se
-  mesurent aussi, et s'attendent sur demande (`checks`).
+  mesurent et s'attendent aussi, sur chaque page comme les autres.
 - `contrast.ts` : le contraste de chaque texte et du bord de chaque champ, mesuré dans la page.
 - `accessibility.ts` : `expectAccessible(page, what)`, qui lance axe sur la page telle qu'elle
   est, joint ses résultats au test (`<what>.axe.json`, avec ce qu'axe n'a pas pu trancher) et

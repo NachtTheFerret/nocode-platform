@@ -23,7 +23,7 @@ import { buttonVariants } from "#src/components/ui/button";
 import { shortId } from "#src/lib/format";
 import { runsLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
-import { isFinal, NO_SUCH_RUN, runStatus, statusOf } from "#src/lib/runs";
+import { isFinal, NO_SUCH_RUN, runStatus, STALE_RUN, statusOf } from "#src/lib/runs";
 import { useEngineNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
@@ -86,6 +86,9 @@ function RunPage() {
   if (!run.data) {
     return (
       <>
+        <PageTitle
+          parts={[missing ? "Run introuvable" : `Run ${shortId(runId)}`, environment?.name]}
+        />
         {header}
         <PageBody>
           {/* In the font of the heading to come: nothing jumps when the run arrives. */}
@@ -144,9 +147,7 @@ function RunPage() {
               <CopyButton value={data.id} label="Copier l'identifiant du run" />
             </span>
           </div>
-          <StaleNotice query={run}>
-            Le run n'a pas pu être relu : il est montré tel qu'il était.
-          </StaleNotice>
+          <StaleNotice query={run}>{STALE_RUN}</StaleNotice>
           <RunFacts run={data} now={now} />
           <Diagnosis run={data} />
         </div>
@@ -154,6 +155,9 @@ function RunPage() {
         {/* `items-start`: the timeline is as tall as its steps, not as the detail beside it. */}
         <div className="grid grid-cols-1 items-start gap-4 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <RunTimeline
+            // The timeline of one run: its filters, chips and sort never pass to another one, even
+            // one shown at once from the cache.
+            key={data.id}
             run={data}
             now={now}
             selected={chosen}

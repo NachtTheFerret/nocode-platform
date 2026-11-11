@@ -35,6 +35,8 @@ export function FilterMenu({
     value === undefined
       ? undefined
       : (options.find((option) => option.value === value) ?? { value, label: value });
+  // Options with icons each have a slot for one, « Tous » an empty one: their names in one column.
+  const icons = options.some((option) => option.icon !== undefined);
   return (
     <span
       className={cn(
@@ -43,7 +45,7 @@ export function FilterMenu({
         chosen ? "border-selected-border/60 bg-selected" : "border-input/50 bg-background",
       )}
     >
-      <Menu.Root>
+      <Menu.Root modal={false}>
         <Menu.Trigger className="inline-flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 transition-colors outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted/60 pointer-coarse:min-h-11">
           <span className={chosen ? "text-foreground/70" : "text-muted-foreground"}>{label}</span>
           <span className="inline-flex min-w-0 items-center gap-1 font-medium">
@@ -73,7 +75,9 @@ export function FilterMenu({
                     <Check aria-hidden className="size-3.5" />
                   </Menu.RadioItemIndicator>
                 </span>
-                {option.icon}
+                {icons && (
+                  <span className="grid size-4 shrink-0 place-items-center">{option.icon}</span>
+                )}
                 <span className={cn(option.value === "" && "text-muted-foreground")}>
                   {option.label}
                 </span>

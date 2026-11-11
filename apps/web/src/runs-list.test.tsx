@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
+import { getReadEnvironmentRunQueryKey } from "#src/api/generated/api";
 import {
   getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
@@ -725,6 +726,96 @@ describe("the runs of an environment", () => {
     expect(screen.getByText(/Aucun run/).elements()).toEqual([]);
   });
 
+  it("shows a run that moves up from the next page under the rows, never as new, and pages after it", async () => {
+    // Filtered on « En cours », more runs than a page: b ends and leaves the filter, and d, older
+    // than c, moves up from the next page. No run was created.
+    const [a, b, c, d] = [0, 1, 2, 3].map((n) => ({
+      ...runs.runs[0]!,
+      id: `0198f0b2-0000-7000-8000-2${String(n).padStart(11, "0")}`,
+      workflow: `wf-${"abcd"[n]}`,
+      status: "running" as const,
+      finishedAt: null,
+      createdAt: `2026-11-10T10:0${9 - n}:00.000Z`,
+    }));
+    let reads = 0;
+    const after: string[] = [];
+    worker.use(
+      getListEnvironmentRunsMockHandler(({ request }) => {
+        const cursor = new URL(request.url).searchParams.get("after");
+        if (cursor) {
+          after.push(cursor);
+          return { runs: [], next: null };
+        }
+        reads += 1;
+        return reads === 1
+          ? { runs: [a!, b!, c!], next: c!.id }
+          : { runs: [a!, c!, d!], next: d!.id };
+      }),
+    );
+    pollingClock();
+    const screen = await renderApp(`${page}?status=running`);
+    const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table).toMatchTextContent(/wf-c/);
+
+    await screen.getByRole("button", { name: "Relire maintenant" }).click();
+
+    await expect.element(table).toMatchTextContent(/wf-d/);
+    const shown = table
+      .getByRole("row")
+      .elements()
+      .slice(1)
+      .map((row) => row.textContent?.match(/wf-[a-d]/)?.[0]);
+    expect(shown).toEqual(["wf-a", "wf-c", "wf-d"]);
+    expect(screen.getByRole("button", { name: /nouveau run/ }).query()).toBeNull();
+    // The next page starts after d: shown here, it is not skipped.
+    await screen.getByRole("button", { name: /Runs plus anciens/ }).click();
+    await expect.poll(() => after).toEqual([d!.id]);
+  });
+
+  it("keeps the rows it showed, dimmed, while other filters load: never the new runs it holds", async () => {
+    const { held, release } = hold();
+    onTestFinished(release);
+    let more = false;
+    worker.use(
+      getListEnvironmentRunsMockHandler(async ({ request }) => {
+        if (new URL(request.url).searchParams.has("status")) {
+          await held;
+          return { runs: [runs.runs[0]!], next: null };
+        }
+        return more
+          ? {
+              runs: [{ ...runs.runs[0]!, id: NEW_RUN, workflow: "pay-order" }, ...runs.runs],
+              next: null,
+            }
+          : runs;
+      }),
+    );
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Runs" });
+    const shown = () =>
+      table
+        .getByRole("row")
+        .elements()
+        .slice(1)
+        .map((row) => row.textContent?.match(/fulfill-order|ship-order|pay-order/)?.[0]);
+    await expect.element(table).toMatchTextContent(/ship-order/);
+    more = true;
+    await screen.getByRole("button", { name: "Relire maintenant" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "1 nouveau run : l'afficher" }))
+      .toBeVisible();
+    expect(shown()).toEqual(["fulfill-order", "ship-order"]);
+
+    void screen.router.navigate({
+      to: "/projects/$projectId/environments/$environmentId/runs",
+      params: { projectId: PROJECT, environmentId: LOCAL },
+      search: { status: "failed" },
+    });
+
+    await expect.element(table).toHaveAttribute("aria-busy", "true");
+    expect(shown()).toEqual(["fulfill-order", "ship-order"]);
+  });
+
   it("says why the runs could not load, never as an empty list, and loads them on a retry", async () => {
     let refused = true;
     worker.use(
@@ -792,6 +883,57 @@ describe("the runs of an environment", () => {
     await expect
       .element(screen.getByRole("table", { name: "Runs" }))
       .toMatchTextContent(/fulfill-order/);
+  });
+
+  it("keeps the scroll bar of the page while a menu or the panel of the columns is open, and a click outside only closes it", async () => {
+    worker.use(getListEnvironmentRunsMockHandler(manyRuns(60)));
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table.getByRole("row").nth(60)).toBeInTheDocument();
+    // Base UI locks the scroll of the page with `overflow: hidden`, after a task.
+    const locked = () =>
+      [document.documentElement, document.body].some((element) =>
+        /hidden|clip/.test(getComputedStyle(element).overflowY),
+      );
+    const opened = [
+      ["the filter", screen.getByRole("button", { name: /^Statut/ }), screen.getByRole("menu")],
+      [
+        "the menu of a row",
+        table.getByRole("button", { name: /^Actions sur le run/ }).first(),
+        screen.getByRole("menu"),
+      ],
+      [
+        "the columns",
+        screen.getByRole("button", { name: /^Colonnes/ }),
+        screen.getByRole("dialog"),
+      ],
+    ] as const;
+    for (const [name, trigger, popup] of opened) {
+      await trigger.click();
+      await expect.element(popup).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(locked(), name).toBe(false);
+      // A click outside, where a row is, whatever covers it: it closes, and no run opens.
+      await userEvent.click(table.getByRole("row").nth(12), { force: true });
+      await expect.element(popup).not.toBeInTheDocument();
+      expect(screen.router.state.location.search).not.toHaveProperty("run");
+    }
+  });
+
+  it("sets « Tous » of a filter whose options have icons in the column of their names", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByRole("table", { name: "Runs" })).toBeVisible();
+
+    await screen.getByRole("button", { name: /^Statut/ }).click();
+
+    const left = (name: string) =>
+      screen
+        .getByRole("menuitemradio", { name, exact: true })
+        .element()
+        .lastElementChild!.getBoundingClientRect().left;
+    await expect.element(screen.getByRole("menuitemradio", { name: "Tous" })).toBeVisible();
+    expect(Math.abs(left("Tous") - left("Échoué"))).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(left("En cours") - left("Échoué"))).toBeLessThanOrEqual(0.5);
   });
 
   it("only closes the panel of the columns on a click outside it, on a row too: no run opens", async () => {
@@ -928,6 +1070,36 @@ describe("the runs of an environment", () => {
     );
   });
 
+  it("keeps the run in the pane when reading it again fails, and says so", async () => {
+    let reads = 0;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/runs/:runId", () => {
+        reads += 1;
+        return reads === 1
+          ? HttpResponse.json({ ...run, status: "running", finishedAt: null, error: null })
+          : HttpResponse.json(
+              { statusCode: 502, problem: "unreachable", message: "did not answer" },
+              { status: 502 },
+            );
+      }),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(`${page}?run=${RUN}`);
+    await expect.element(pane(screen).getByText("En cours", { exact: true })).toBeVisible();
+
+    clock.advance(POLL_MS.run);
+
+    await expect
+      .element(
+        pane(screen).getByText(/Le run n'a pas pu être relu : il est montré tel qu'il était/),
+      )
+      .toBeVisible();
+    await expect
+      .element(pane(screen).getByRole("heading", { name: "fulfill-order" }))
+      .toBeVisible();
+    expect(pane(screen).element().textContent).toContain("Injoignable : pas de réponse.");
+  });
+
   it("stops reading again a run the environment does not have", async () => {
     let calls = 0;
     worker.use(
@@ -945,8 +1117,18 @@ describe("the runs of an environment", () => {
     // A 404 is not retried (lib/runs.ts): it shows at once.
     await expect.element(missing).toBeVisible();
     expect(calls).toBe(1);
-    // Nor read again at the next intervals of the pane.
+    // Nor read again at the next intervals of the pane. A tick of the interval starts its read at
+    // once: none is on its way.
     clock.advance(3 * POLL_MS.run);
+    expect(
+      screen.queryClient.isFetching({
+        queryKey: getReadEnvironmentRunQueryKey(
+          PROJECT,
+          LOCAL,
+          "0198f0b2-0000-7000-8000-0000000000dd",
+        ),
+      }),
+    ).toBe(0);
     await new Promise((resolve) => requestAnimationFrame(resolve));
 
     expect(calls).toBe(1);

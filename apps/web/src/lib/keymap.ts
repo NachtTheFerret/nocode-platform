@@ -182,18 +182,21 @@ function onKeyDown(event: KeyboardEvent) {
   }
   const now = Date.now();
   const sequence = pending && pending.until > now ? [pending.chord, chord] : null;
-  for (const binding of [...bindings].reverse()) {
-    const { chords } = binding;
-    const matches =
-      chords.length === 2
-        ? sequence !== null && sequence[0] === chords[0] && sequence[1] === chords[1]
-        : chords[0] === chord;
-    if (matches) {
-      pending = null;
-      event.preventDefault();
-      binding.handler(event);
-      return;
-    }
+  // A sequence started goes first: « g r » is not « r », whichever was bound last. Then the
+  // latest binding of a single key.
+  const newest = [...bindings].reverse();
+  const binding =
+    (sequence &&
+      newest.find(
+        ({ chords }) =>
+          chords.length === 2 && chords[0] === sequence[0] && chords[1] === sequence[1],
+      )) ??
+    newest.find(({ chords }) => chords.length === 1 && chords[0] === chord);
+  if (binding) {
+    pending = null;
+    event.preventDefault();
+    binding.handler(event);
+    return;
   }
   const starts = [...bindings].some(
     (binding) => binding.chords.length === 2 && binding.chords[0] === chord,

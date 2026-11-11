@@ -177,6 +177,30 @@ describe("the page of a project", () => {
     await expect.element(screen.getByRole("heading", { name: "Local", level: 1 })).toBeVisible();
   });
 
+  it("opens an environment just added though the projects cannot be read again", async () => {
+    let reads = 0;
+    worker.use(
+      http.get("*/projects", () => {
+        reads += 1;
+        return reads === 1
+          ? HttpResponse.json({ projects: [{ ...project, environments: [] }] })
+          : new HttpResponse(null, { status: 503 });
+      }),
+      getAddEnvironmentMockHandler(project.environments[0]!),
+    );
+    const screen = await renderApp(page);
+
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Local");
+    await screen.getByRole("textbox", { name: "Adresse de l'API" }).fill("http://localhost:3000/");
+    await screen
+      .getByLabelText("Clé d'administration")
+      .fill("a-key-of-the-admin-api-for-the-tests-only");
+    await screen.getByRole("button", { name: "Ajouter" }).click();
+
+    await expect.element(screen.getByRole("heading", { name: "Local", level: 1 })).toBeVisible();
+    expect(screen.getByText(/introuvable/).query()).toBeNull();
+  });
+
   it("says a name already taken, and a key too short before asking", async () => {
     worker.use(
       http.post("*/projects/:projectId/environments", () =>
@@ -328,6 +352,25 @@ describe("the page of a project", () => {
     expect(getComputedStyle(block).scale).toBe("1");
   });
 
+  it("keeps the size of the other buttons of a card on a phone as it asks for a removal", async () => {
+    await browser.viewport(390, 844);
+    onTestFinished(() => browser.viewport(1280, 800));
+    const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+    const widths = () =>
+      ["Vue d'ensemble de Local", "Les runs de Local"].map(
+        (name) => main.getByRole("button", { name }).element().getBoundingClientRect().width,
+      );
+    await expect.element(main.getByRole("button", { name: "Les runs de Local" })).toBeVisible();
+    const before = widths();
+
+    await main.getByRole("button", { name: "Retirer l'environnement Local…" }).click();
+    await expect.element(main.getByRole("button", { name: "Retirer Local" })).toBeVisible();
+
+    const after = widths();
+    expect(after.map((width, index) => Math.abs(width - before[index]!))).toEqual([0, 0]);
+  });
+
   it("keeps the focus in the card: on « Retirer X » as it asks, on « Retirer… » when kept, on the heading once removed", async () => {
     let projects = [project];
     worker.use(
@@ -398,6 +441,66 @@ describe("the page of a project", () => {
       .toHaveTextContent("L'environnement n'a pas pu être retiré : réessayez.");
     await expect.element(main.getByRole("heading", { name: "Production", level: 2 })).toBeVisible();
     await expect.element(main.getByRole("button", { name: "Retirer Production" })).toHaveFocus();
+  });
+
+  it("takes an environment already gone (404) for removed, without asking to try again", async () => {
+    // Removed in another tab once this one read the projects.
+    let reads = 0;
+    worker.use(
+      http.get("*/projects", () => {
+        reads += 1;
+        return HttpResponse.json({
+          projects: [
+            reads === 1 ? project : { ...project, environments: [project.environments[0]!] },
+          ],
+        });
+      }),
+      http.delete("*/projects/:projectId/environments/:environmentId", () =>
+        HttpResponse.json({ statusCode: 404, message: "Not Found" }, { status: 404 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+
+    await main.getByRole("button", { name: "Retirer l'environnement Production…" }).click();
+    await main.getByRole("button", { name: "Retirer Production" }).click();
+
+    await expect
+      .element(main.getByRole("heading", { name: "Production", level: 2 }))
+      .not.toBeInTheDocument();
+    expect(main.getByRole("alert").query()).toBeNull();
+  });
+
+  it("removes the card of an environment removed though the projects cannot be read again", async () => {
+    let removed = false;
+    worker.use(
+      http.get("*/projects", () =>
+        removed
+          ? new HttpResponse(null, { status: 503 })
+          : HttpResponse.json({ projects: [project] }),
+      ),
+      http.delete("*/projects/:projectId/environments/:environmentId", () => {
+        removed = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+
+    await main.getByRole("button", { name: "Retirer l'environnement Production…" }).click();
+    await main.getByRole("button", { name: "Retirer Production" }).click();
+
+    await expect
+      .element(main.getByRole("heading", { name: "Production", level: 2 }))
+      .not.toBeInTheDocument();
+    await expect.element(main.getByRole("heading", { name: "Local", level: 2 })).toBeVisible();
+    expect(main.getByRole("alert").query()).toBeNull();
+    // The re-read that failed is said, for a reason of the tool, not of an environment.
+    const notice = main.getByText(/Le projet n'a pas pu être relu/);
+    await expect.element(notice).toBeVisible();
+    expect(notice.element().closest('[role="status"]')?.textContent).toBe(
+      "Le projet n'a pas pu être relu : il est montré tel qu'il était. Le serveur de l'outil a renvoyé une erreur, ou n'a pas répondu.",
+    );
   });
 
   it("keeps the page, and what is typed in it, when the projects fail to load again", async () => {

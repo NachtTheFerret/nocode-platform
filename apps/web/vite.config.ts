@@ -1,3 +1,5 @@
+import { Agent } from "node:http";
+
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
@@ -7,11 +9,13 @@ import { defineConfig } from "vitest/config";
 
 // Same paths as behind Caddy in production. /api goes to the API of dev, or to the one
 // API_PROXY_TARGET names (the e2e starts its own). An IP: the API listens on 127.0.0.1, which
-// `localhost` may not resolve to.
+// `localhost` may not resolve to. An agent that keeps its connections: without one, the proxy
+// asks the API to close each connection, and closes the browser's after each response.
 const proxy = {
   "/api": {
     target: process.env.API_PROXY_TARGET || "http://127.0.0.1:3000",
     rewrite: (path: string) => path.replace(/^\/api/, ""),
+    agent: new Agent({ keepAlive: true }),
   },
 };
 

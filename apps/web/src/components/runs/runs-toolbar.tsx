@@ -48,7 +48,9 @@ export function RunsToolbar({
   const filtered = filters.workflow !== undefined || filters.status !== undefined;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex items-center gap-2 max-md:basis-full">
+      {/* At the top of the line, as the heading of every page: a chip of 46 px on a touch screen
+          (its border around a target of 44 px) would set it a pixel lower. */}
+      <div className="flex items-center gap-2 self-start max-md:basis-full">
         <PageHeading className="mr-2">Runs</PageHeading>
         {aside && <div className="ml-auto">{aside}</div>}
       </div>

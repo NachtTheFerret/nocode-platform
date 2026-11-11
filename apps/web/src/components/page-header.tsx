@@ -39,12 +39,14 @@ export function runsCrumb(ids: EnvironmentIds): Crumb {
 }
 
 /**
- * An environment named like a production one is marked as such on every page of it; not a
- * « Préproduction », a « preprod » or a « non-prod », which are named after it.
+ * An environment named like a production one is marked as such on every page of it (« prod »,
+ * « Production 2 », « euProd »); not a « Préproduction », a « preprod » or a « non-prod », which
+ * are named after it, nor a word that only holds « prod »: « Démo produit », « Reproduction »,
+ * « product-api ».
  */
 export function isProduction(name: string) {
   const plain = name.normalize("NFD").replace(/\p{M}/gu, "");
-  return /(?<!(?:pre|non)[\s_-]?)prod/i.test(plain);
+  return /(?<!(?:pre|non)[\s_-]?|\bre)prod(?!ui|uct(?!ion))/i.test(plain);
 }
 
 /**
@@ -197,6 +199,8 @@ export function PageHeader({
 /**
  * A link of the header to another page: its icon and its name, the icon alone on a phone (the
  * name stays, for a screen reader), so that two of them and the crumbs hold on one line at 360 px.
+ * On a touch screen, its box is 32 px, clear of the edges of the bar (48 px), and its target 44 px
+ * around it (`hit-area`), as the crumbs have.
  */
 export function HeaderAction({
   icon,
@@ -212,7 +216,7 @@ export function HeaderAction({
       {...link}
       className={cn(
         buttonVariants({ variant: "outline", size: "sm" }),
-        "max-md:size-11 max-md:px-0",
+        "hit-area max-md:size-8 max-md:px-0 pointer-coarse:h-8",
       )}
     >
       {icon}

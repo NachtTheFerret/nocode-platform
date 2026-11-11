@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { RotateCcw } from "lucide-react";
-import type { ReactNode } from "react";
+import { cloneElement, isValidElement, type ReactNode, useId } from "react";
 
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
@@ -193,7 +193,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 /**
  * A setting: its name and what it does, its control beside them when the row has room, under them
- * otherwise, as wide as the row on a phone. The choices of a control never wrap.
+ * otherwise, as wide as the row on a phone. The choices of a control never wrap. The hint describes
+ * the control (`aria-describedby`): a screen reader on it hears what it is for.
  */
 function Setting({
   label,
@@ -202,16 +203,26 @@ function Setting({
 }: {
   label: string;
   hint?: ReactNode;
+  /** The one control of the setting, which takes `aria-describedby`. */
   children: ReactNode;
 }) {
+  const hintId = useId();
+  const control =
+    hint && isValidElement<{ "aria-describedby"?: string }>(children)
+      ? cloneElement(children, { "aria-describedby": hintId })
+      : children;
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
       <div className="min-w-0 grow basis-48">
         <div className="text-sm font-medium">{label}</div>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+        {hint && (
+          <p id={hintId} className="text-xs text-muted-foreground">
+            {hint}
+          </p>
+        )}
       </div>
       <div className="max-w-full shrink-0 max-sm:w-full max-sm:[&>[role=group]]:flex max-sm:[&>[role=group]>button]:flex-1">
-        {children}
+        {control}
       </div>
     </div>
   );

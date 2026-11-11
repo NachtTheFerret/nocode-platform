@@ -44,6 +44,28 @@ const pressed = (screen: Screen, group: string) =>
     .map((button) => button.textContent);
 
 describe("the settings", () => {
+  it("tie the hint of a setting to its control, for a screen reader", async () => {
+    const screen = await renderApp("/settings");
+
+    await expect
+      .element(screen.getByRole("group", { name: "Rythme du direct" }))
+      .toHaveAccessibleDescription(
+        "Tant que l'onglet est visible, la première page de runs est relue à ce rythme.",
+      );
+    await expect
+      .element(screen.getByRole("group", { name: "Raccourcis à une touche" }))
+      .toHaveAccessibleDescription(/À désactiver si une aide technique utilise ces touches\.$/);
+    await expect
+      .element(screen.getByRole("button", { name: "Réinitialiser les colonnes" }))
+      .toHaveAccessibleDescription(
+        "L'ordre, la largeur, l'épinglage et les colonnes masquées des tableaux.",
+      );
+    // A setting without a hint has no description.
+    await expect
+      .element(screen.getByRole("group", { name: "Thème" }))
+      .not.toHaveAccessibleDescription();
+  });
+
   it("apply each choice at once, say which one is chosen, and keep it", async () => {
     let screen = await renderApp("/settings");
     await expect.element(screen.getByRole("heading", { name: "Réglages", level: 1 })).toBeVisible();

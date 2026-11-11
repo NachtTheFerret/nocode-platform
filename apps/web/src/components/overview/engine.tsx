@@ -10,7 +10,7 @@ import { countOf, formatCount } from "#src/lib/format";
 import type { EnvironmentIds } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { problemOf } from "#src/lib/runs";
-import { ago, useNow } from "#src/lib/time";
+import { ago, useEngineNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 /** An outbox whose oldest emission waited this long is late: the dispatcher is not keeping up. */
@@ -60,10 +60,9 @@ export function Engine({ ids, revision }: { ids: EnvironmentIds; revision: numbe
  * value: the values of a row start level, whatever the lines their labels take.
  */
 function EngineStats({ data }: { data: AdminEngine }) {
-  const clock = useNow();
   const { outbox, overdue, leases, workers, openWaits, now } = data;
-  // The clock of the project, when it gives it: its dates are written by it.
-  const at = now ? Date.parse(now) : clock;
+  // The clock of the project, when it gives it: its dates are written by it. The page's otherwise.
+  const at = useEngineNow(now);
   const late =
     outbox.pending > 0 && outbox.oldest !== null && at - Date.parse(outbox.oldest) > LATE_MS;
   return (

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { cdp, userEvent } from "vitest/browser";
 
+import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
   getCheckEnvironmentMockHandler,
   getCreateProjectMockHandler,
@@ -375,6 +376,33 @@ describe("the shell", () => {
     expect(getPreferences().sidebar).toBe("open");
   });
 
+  it("gives the gutter of the page's scroll bar the colour of the dimmed page while a dialog is open, in both themes", async () => {
+    for (const theme of ["dark", "light"] as const) {
+      const screen = await renderApp("/");
+      setPreferences({ theme });
+      await expect
+        .element(screen.getByRole("heading", { name: "Projets", level: 1 }))
+        .toBeVisible();
+      const html = document.documentElement;
+      const page = getComputedStyle(document.body).backgroundColor;
+
+      ctrlK();
+      await expect.element(screen.getByRole("combobox")).toBeVisible();
+
+      // Base UI hides the scroll bar and keeps its gutter, which the backdrop, fixed to what is
+      // left of the screen, does not cover: the root's background paints it.
+      const backdrop = document.querySelector(".motion-backdrop[data-open]")!;
+      const dimmed = paint(page, getComputedStyle(backdrop).backgroundColor);
+      const gutter = paint(page, getComputedStyle(html).backgroundColor);
+      const apart = Math.max(...gutter.map((channel, index) => Math.abs(channel - dimmed[index]!)));
+      expect(apart, `${theme}: ${gutter.join()} for ${dimmed.join()}`).toBeLessThanOrEqual(1);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
+      expect(paint(page, getComputedStyle(html).backgroundColor), theme).toEqual(paint(page));
+      await screen.unmount();
+    }
+  });
+
   it("opens the palette with Ctrl K, and goes where it is told", async () => {
     const screen = await renderApp("/");
     await expect.element(screen.getByRole("heading", { name: "Projets", level: 1 })).toBeVisible();
@@ -621,6 +649,36 @@ describe("the home page", () => {
     await expect.element(main.getByText("Injoignable : pas de réponse")).toBeVisible();
   });
 
+  it("sets the name of each environment, its state and its link to the runs on one baseline", async () => {
+    const screen = await renderApp("/");
+    const main = screen.getByRole("main");
+    await expect.element(main.getByText("2 en cours")).toBeVisible();
+
+    /** The baseline of the text of `element`: the top of its glyphs, and the ascent of its font. */
+    const baseline = (element: Element) => {
+      const text = [...element.childNodes].find(
+        (node): node is Text => node instanceof Text && node.data.trim() !== "",
+      )!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const style = getComputedStyle(element);
+      pixel.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return range.getClientRects()[0]!.top + pixel.measureText(text.data).fontBoundingBoxAscent;
+    };
+    const row = main.getByRole("link", { name: "Local", exact: true }).element().closest("li")!;
+    const name = row.querySelector("a span[title]")!;
+    const state = main.getByText("3 échoués en 24 h").element();
+    const runs = main.getByRole("link", { name: "Les runs de Local" }).element();
+    // The card is wide enough at 1280 px: the three on one line.
+    expect(
+      Math.abs(state.getBoundingClientRect().top - name.getBoundingClientRect().top),
+    ).toBeLessThan(20);
+    expect(Math.abs(baseline(state) - baseline(name)), "the state").toBeLessThanOrEqual(0.5);
+    expect(Math.abs(baseline(runs) - baseline(name)), "the link to the runs").toBeLessThanOrEqual(
+      0.5,
+    );
+  });
+
   it("says when an environment has nothing running and nothing failed", async () => {
     worker.use(
       getCheckEnvironmentMockHandler({
@@ -700,6 +758,56 @@ describe("the home page", () => {
     await expect.element(screen.getByRole("heading", { name: "Support", level: 1 })).toBeVisible();
     await expect.element(screen.getByText(/pas encore d'environnement/)).toBeVisible();
   });
+
+  it("opens the page of a project just created though the list cannot be read again", async () => {
+    const created: Project = { ...project, id: PRODUCTION, name: "Support", environments: [] };
+    let reads = 0;
+    worker.use(
+      http.get("*/projects", () => {
+        reads += 1;
+        return reads === 1
+          ? HttpResponse.json({ projects: [project] })
+          : new HttpResponse(null, { status: 503 });
+      }),
+      getCreateProjectMockHandler(created),
+    );
+    const screen = await renderApp("/");
+
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Support");
+    await screen.getByRole("button", { name: "Créer le projet" }).click();
+
+    await expect.element(screen.getByRole("heading", { name: "Support", level: 1 })).toBeVisible();
+    expect(screen.getByText(/introuvable/).query()).toBeNull();
+  });
+
+  // A 503 is an answer: the sentence holds for it, as for no answer at all.
+  it.each([
+    ["an error", () => new HttpResponse(null, { status: 503 })],
+    ["no answer", () => HttpResponse.error()],
+  ])(
+    "says the projects could not be read again after %s, for a reason of the tool, not of an environment",
+    async (_name, failure) => {
+      let down = false;
+      worker.use(
+        http.get("*/projects", () =>
+          down ? failure() : HttpResponse.json({ projects: [project] }),
+        ),
+      );
+      const screen = await renderApp("/");
+      const main = screen.getByRole("main");
+      await expect.element(main.getByRole("link", { name: "Boutique" })).toBeVisible();
+
+      down = true;
+      await screen.queryClient.refetchQueries({ queryKey: getListProjectsQueryKey() });
+
+      const notice = main.getByText(/Les projets n'ont pas pu être relus/);
+      await expect.element(notice).toBeVisible();
+      expect(notice.element().closest('[role="status"]')?.textContent).toBe(
+        "Les projets n'ont pas pu être relus : ils sont montrés tels qu'ils étaient. Le serveur de l'outil a renvoyé une erreur, ou n'a pas répondu.",
+      );
+      await expect.element(main.getByRole("link", { name: "Boutique" })).toBeVisible();
+    },
+  );
 
   it("creates a project once, however many times its form is sent while it waits", async () => {
     const created: Project = { ...project, id: PRODUCTION, name: "Support", environments: [] };

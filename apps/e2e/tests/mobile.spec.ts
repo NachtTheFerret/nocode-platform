@@ -42,9 +42,10 @@ const focusedIsHeading = (page: Page) =>
   page.evaluate(() => document.activeElement === document.querySelector("main h1"));
 
 test.describe("the navigation, below 1024 px", () => {
-  test.beforeEach(({ page }) => {
-    test.skip(widthOf(page) >= 1024, "from 1024 px, the sidebar stays beside the page");
-  });
+  test.skip(
+    ({ viewport }) => viewport!.width >= 1024,
+    "from 1024 px, the sidebar stays beside the page",
+  );
 
   test("is a drawer opened from the header: modal, in the screen, it takes the focus and keeps Tab inside", async ({
     page,
@@ -174,9 +175,7 @@ test.describe("the navigation, below 1024 px", () => {
 });
 
 test.describe("the runs on a phone", () => {
-  test.beforeEach(({ page }) => {
-    test.skip(widthOf(page) >= 768, "from 768 px, the runs are a table");
-  });
+  test.skip(({ viewport }) => viewport!.width >= 768, "from 768 px, the runs are a table");
 
   test("are cards, each a link to its run, and back from a run the list is where it was", async ({
     page,
@@ -253,10 +252,10 @@ test.describe("the runs on a phone", () => {
 });
 
 test.describe("the pane of a run, on a tablet", () => {
-  test.beforeEach(({ page }) => {
-    const width = widthOf(page);
-    test.skip(width < 768 || width >= 1280, "the pane is over the list from 768 to 1279 px");
-  });
+  test.skip(
+    ({ viewport }) => viewport!.width < 768 || viewport!.width >= 1280,
+    "the pane is over the list from 768 to 1279 px",
+  );
 
   test("opens over the list at its right edge, from under the header to the bottom; moves to the next run; closes back on its row", async ({
     page,
@@ -360,12 +359,13 @@ test.describe("the pane of a run, on a tablet", () => {
 });
 
 test.describe("the pane of a run, from 1280 px", () => {
+  test.skip(({ viewport }) => viewport!.width < 1280, "below 1280 px, the pane is over the list");
+
   test("sits beside the list under the header, as tall as the screen, with long names and the large text", async ({
     page,
     paths,
     openConsole,
   }) => {
-    test.skip(widthOf(page) < 1280, "below 1280 px, the pane is over the list");
     await openConsole(`${paths.longEnvironment}/runs`, { preferences: { textSize: "large" } });
     // The box of the table, which scrolls it sideways under its own edge.
     const list = page.locator(":has(> table)");
@@ -386,7 +386,6 @@ test.describe("the pane of a run, from 1280 px", () => {
     paths,
     openConsole,
   }) => {
-    test.skip(widthOf(page) < 1280, "below 1280 px, the pane is over the list");
     const list = page.locator(":has(> table)");
     for (const width of [1440, 1536, 1280]) {
       await page.setViewportSize({ width, height: 900 });
@@ -540,15 +539,22 @@ test.describe("the menu of a filter", () => {
 });
 
 test.describe("the sidebar on a touch screen", () => {
-  test("says the problem of an environment on one line under its name, cut with an ellipsis", async ({
+  test("says the problem of an environment in a few words under its name, whole, beside the page or in the drawer", async ({
     page,
     paths,
     openConsole,
+    hasTouch,
   }) => {
-    test.skip(widthOf(page) < 1024 || widthOf(page) >= 1280, "the sidebar of a touch screen");
+    test.skip(!hasTouch || widthOf(page) >= 1280, "the sidebar of a touch screen");
     await openConsole(paths.shop);
-    const sidebar = page.getByRole("navigation", { name: "Navigation" });
-    await expect(sidebar.getByText(/^Clé refusée/)).toBeVisible();
+    let sidebar = page.getByRole("navigation", { name: "Navigation" });
+    if (widthOf(page) < 1024) {
+      await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
+      sidebar = page.getByRole("dialog", { name: "Navigation" });
+      await expect(sidebar).toBeVisible();
+      await still(page);
+    }
+    await expect(sidebar.getByText("Clé refusée", { exact: true })).toBeVisible();
     const reasons = await sidebar.locator("li li").evaluateAll((entries) =>
       entries.flatMap((entry) => {
         const reason = entry.querySelector("a span[aria-hidden]");
@@ -562,24 +568,96 @@ test.describe("the sidebar on a touch screen", () => {
           {
             reason: reason.textContent,
             lines: lines.size,
+            cut: reason.scrollWidth > reason.clientWidth + 0.5,
             height: Math.round(entry.getBoundingClientRect().height),
           },
         ];
       }),
     );
-    // Refused, closed, unreadable and unreachable: four environments of the shop.
-    expect(reasons.length).toBeGreaterThanOrEqual(4);
-    for (const { reason, lines } of reasons) {
-      expect(lines, `« ${reason} »`).toBe(1);
+    // Refused, closed, unreadable and unreachable: four environments of the shop. A finger has no
+    // tooltip to read the rest with: the page of the environment says it whole.
+    expect(reasons.map(({ reason }) => reason).toSorted()).toEqual([
+      "Admin fermée",
+      "Clé refusée",
+      "Injoignable",
+      "Réponse illisible",
+    ]);
+    for (const { reason, lines, cut } of reasons) {
+      expect({ lines, cut }, `« ${reason} »`).toEqual({ lines: 1, cut: false });
     }
     expect(new Set(reasons.map(({ height }) => height)).size, "rows of one height").toBe(1);
   });
 });
 
-test.describe("the page of a run on a phone", () => {
-  test.beforeEach(({ page }) => {
-    test.skip(widthOf(page) >= 768, "a phone");
+test.describe("the header on a touch screen", () => {
+  test("keeps its link buttons clear of its edges, a finger's 44 px around each", async ({
+    page,
+    paths,
+    openConsole,
+    hasTouch,
+  }) => {
+    test.skip(!hasTouch, "a touch screen");
+    for (const [path, name] of [
+      [paths.environment("local"), "Tous les runs"],
+      [paths.run(RUN.failed), "Dans la liste"],
+    ] as const) {
+      await openConsole(path);
+      const link = page.locator("main header").getByRole("link", { name });
+      const { height, above, below, reached } = await link.evaluate((element) => {
+        const header = element.closest("header")!.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
+        const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+        const reaches = (dx: number, dy: number) =>
+          element.contains(document.elementFromPoint(x + dx, y + dy));
+        return {
+          height: box.height,
+          above: box.top - header.top,
+          below: header.bottom - box.bottom,
+          // 21 px from its middle every way: a target of 44 px, drawn or not.
+          reached: [reaches(0, -21), reaches(0, 21), reaches(-21, 0), reaches(21, 0)],
+        };
+      });
+      expect(height, `the box of « ${name} »`).toBeLessThanOrEqual(36);
+      expect(
+        Math.min(above, below),
+        `« ${name} » from the edges of the bar`,
+      ).toBeGreaterThanOrEqual(4);
+      expect(reached, `the target of « ${name} »`).toEqual([true, true, true, true]);
+    }
   });
+
+  test("sets the heading of every page at one height", async ({
+    page,
+    paths,
+    openConsole,
+    hasTouch,
+  }) => {
+    test.skip(!hasTouch, "a touch screen, whose controls beside a heading are 44 px tall");
+    const tops: Record<string, number> = {};
+    for (const [name, path] of [
+      ["home", paths.home],
+      ["project", paths.shop],
+      ["overview", paths.environment("local")],
+      ["runs", paths.runs()],
+      ["run", paths.run(RUN.failed)],
+      ["settings", paths.settings],
+      ["page not found", "/nowhere"],
+    ] as const) {
+      await openConsole(path);
+      // The top of its first line of text, where the eye finds it.
+      tops[name] = await page.locator("main h1").evaluate((heading) => {
+        const box = heading.getBoundingClientRect();
+        return (
+          Math.round((box.top + Number.parseFloat(getComputedStyle(heading).paddingTop)) * 2) / 2
+        );
+      });
+    }
+    expect(new Set(Object.values(tops)).size, JSON.stringify(tops)).toBe(1);
+  });
+});
+
+test.describe("the page of a run on a phone", () => {
+  test.skip(({ viewport }) => viewport!.width >= 768, "a phone");
 
   test("opens the failed step from the timeline, its error in sight, its values wrapped, the page within the screen", async ({
     page,

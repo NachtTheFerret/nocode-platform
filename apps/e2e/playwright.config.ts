@@ -92,7 +92,7 @@ export default defineConfig({
     },
     {
       // Its proxy sends /api to the API, like Caddy in production.
-      command: `pnpm exec vite preview --port ${WEB_PORT} --strictPort`,
+      command: `pnpm exec vite preview --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
       cwd: "../web",
       url: WEB_ORIGIN,
       env: { API_PROXY_TARGET: API_ORIGIN },

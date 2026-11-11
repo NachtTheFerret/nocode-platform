@@ -47,8 +47,9 @@ export function ColumnsPanel<TData extends RowData>({
     save({ order: order.map((other) => (pinned.includes(other) ? other : next[slot++]!)) });
   };
   return (
-    // Modal, as the menus are: a click outside it only closes it, and never opens the row under it.
-    <Popover.Root modal>
+    // As the menus: a click outside it only closes it (on the backdrop of `PopoverPopup`), and never
+    // opens the row under it; and the page keeps its scroll bar.
+    <Popover.Root>
       <Popover.Trigger
         render={
           <IconButton

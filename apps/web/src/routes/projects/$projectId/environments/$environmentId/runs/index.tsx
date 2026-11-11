@@ -24,7 +24,7 @@ import { useChanged, useChanges } from "#src/lib/changes";
 import { focusPageHeading, focusRun, runElement } from "#src/lib/focus";
 import { runLink } from "#src/lib/links";
 import { usePhone } from "#src/lib/media";
-import { usePreferences } from "#src/lib/preferences";
+import { usePreference } from "#src/lib/preferences";
 import { retryUnlessEnvironment } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
@@ -57,12 +57,15 @@ function RunsPage() {
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const router = useRouter();
-  const preferences = usePreferences();
+  // The two preferences it reads, not all: folding the sidebar or changing the theme does not
+  // render the list again.
+  const pace = usePreference((preferences) => preferences.live);
+  const pageSize = usePreference((preferences) => preferences.pageSize);
   const phone = usePhone();
   const { project, environment } = useEnvironmentOf(projectId, environmentId);
   const ids = { projectId, environmentId };
 
-  const live = preferences.live > 0 && query.after === undefined;
+  const live = pace > 0 && query.after === undefined;
   const runs = useListEnvironmentRuns(
     projectId,
     environmentId,
@@ -70,13 +73,13 @@ function RunsPage() {
       workflow: query.workflow,
       status: query.status,
       after: query.after,
-      limit: preferences.pageSize,
+      limit: pageSize,
     },
     {
       query: {
         retry: retryUnlessEnvironment,
         placeholderData: keepPreviousData,
-        refetchInterval: live ? preferences.live * 1000 : false,
+        refetchInterval: live ? pace * 1000 : false,
       },
     },
   );
@@ -90,7 +93,7 @@ function RunsPage() {
     query.workflow,
     query.status,
     query.after,
-    preferences.pageSize,
+    pageSize,
   ]);
   const { rows, newcomers, showAll } = useHeldRows(runs, listKey);
   // What a read changed in the rows shown: none before the first read, nor while those of other
@@ -183,7 +186,7 @@ function RunsPage() {
         actions={
           <>
             {!phone && liveToggle}
-            <RefreshButton onRefresh={() => runs.refetch()} fetching={runs.isFetching} />
+            <RefreshButton onRefresh={() => runs.refetch()} queryKey={runs.queryKey} />
           </>
         }
       />
@@ -266,9 +269,7 @@ function RunsPage() {
                   onNewer={newer}
                   onOlder={older}
                   note={
-                    query.after && preferences.live > 0
-                      ? "Le direct ne relit que la première page."
-                      : undefined
+                    query.after && pace > 0 ? "Le direct ne relit que la première page." : undefined
                   }
                 />
               </>

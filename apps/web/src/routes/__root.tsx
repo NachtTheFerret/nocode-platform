@@ -8,7 +8,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { AppSidebar, NavigationDrawer } from "#src/components/app-sidebar";
-import { announce } from "#src/lib/announce";
+import { announce, prepareAnnouncements } from "#src/lib/announce";
 import { deferred, whenIdle } from "#src/lib/deferred";
 import { pageHeading } from "#src/lib/focus";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
@@ -144,6 +144,8 @@ function Layout() {
       }),
     [],
   );
+  // The live region of the notices, there before the first one.
+  useEffect(prepareAnnouncements, []);
   const navigate = useNavigate();
   const environment = useEnvironmentParams();
   // From the drawer, the palette opens once the drawer is gone: its focus trap would hold it.

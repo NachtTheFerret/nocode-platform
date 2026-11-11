@@ -33,16 +33,14 @@ export function useEnvironmentState(projectId: string, environmentId: string) {
  */
 export function EnvironmentStateLine({
   state,
-  isPending,
   isError,
   className,
 }: {
   state: EnvironmentState | undefined;
-  isPending: boolean;
   isError: boolean;
   className?: string;
 }) {
-  const health = healthOf({ data: isPending ? undefined : state, isError });
+  const health = healthOf({ data: state, isError });
   if (health.kind !== "up" || state?.state !== "up") {
     return (
       <span
@@ -58,19 +56,21 @@ export function EnvironmentStateLine({
   }
   const counts = COUNTED.filter(({ status }) => (state.runs[status] ?? 0) > 0);
   const failed = state.recent?.failed ?? state.runs.failed ?? 0;
+  // Each count on the baseline of its text, its icon in the middle: the line takes the baseline of
+  // its first count, which a list beside it lines up with.
   return (
     <span className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-sm", className)}>
       {failed > 0 && (
-        <span className={cn("inline-flex items-center gap-1", STATUS_TEXT.failed)}>
-          <RunStatusIcon status="failed" />
+        <span className={cn("inline-flex items-baseline gap-1", STATUS_TEXT.failed)}>
+          <RunStatusIcon status="failed" className="self-center" />
           {state.recent
             ? `${formatCount(failed)} ${plural(failed, "échoué")} en ${state.recent.hours} h`
             : `${formatCount(failed)} ${plural(failed, "échoué")}`}
         </span>
       )}
       {counts.map(({ status, label }) => (
-        <span key={status} className={cn("inline-flex items-center gap-1", STATUS_TEXT[status])}>
-          <RunStatusIcon status={status} />
+        <span key={status} className={cn("inline-flex items-baseline gap-1", STATUS_TEXT[status])}>
+          <RunStatusIcon status={status} className="self-center" />
           {label(state.runs[status] ?? 0)}
         </span>
       ))}

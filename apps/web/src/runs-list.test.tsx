@@ -72,6 +72,18 @@ const eachRun = getReadEnvironmentRunMockHandler(({ params }) => ({
 const pane = (screen: Awaited<ReturnType<typeof renderApp>>) =>
   screen.getByRole("complementary", { name: "Le run choisi" });
 
+/** A screen of `width` × `height` until the test ends. */
+async function screenOf(width: number, height: number) {
+  await browser.viewport(width, height);
+  onTestFinished(() => browser.viewport(1280, 800));
+}
+
+/** Two frames, then a moment: what a scroll of the page set off (a popup that closes) is done. */
+const settle = () =>
+  new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 200)));
+  });
+
 describe("the runs of an environment", () => {
   it("lists them in a table, their status in words and icons, the most recent first", async () => {
     const screen = await renderApp(page);
@@ -918,6 +930,134 @@ describe("the runs of an environment", () => {
       await expect.element(popup).not.toBeInTheDocument();
       expect(screen.router.state.location.search).not.toHaveProperty("run");
     }
+  });
+
+  // A scroll of the page closes a menu only when the viewer scrolls it. Live, the list reads its
+  // page of 50 again: a new run waits behind the pill, the last row leaves, and the page, scrolled
+  // to its end, gets shorter. The browser moves it up by a row: nobody scrolled, and the click
+  // aimed at the menu would land on a row.
+  it("keeps the menu of a row open as the live list, scrolled to its end, reads a new run", async () => {
+    let more = false;
+    const list = manyRuns(50);
+    worker.use(
+      getListEnvironmentRunsMockHandler(() =>
+        more
+          ? { runs: [{ ...list.runs[0]!, id: NEW_RUN }, ...list.runs.slice(0, 49)], next: null }
+          : list,
+      ),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table.getByRole("row").nth(50)).toBeInTheDocument();
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await settle();
+    const bottom = window.scrollY;
+    expect(bottom, "a page scrolled to its end").toBeGreaterThan(0);
+    await table
+      .getByRole("button", { name: /^Actions sur le run/ })
+      .nth(47)
+      .click();
+    const menu = screen.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+
+    more = true;
+    // At the pace of a new viewer: live, every 5 s.
+    await clock.until(
+      () => table.getByRole("row").elements().length === 50,
+      getPreferences().live * 1000,
+    );
+    await expect
+      .poll(() => window.scrollY, { message: "the page moved up by itself" })
+      .toBeLessThan(bottom);
+    await settle();
+
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "1 nouveau run : l'afficher" }))
+      .toBeVisible();
+  });
+
+  // On a short screen, the popup opens at the top, under the header: the focus of its first item,
+  // under the `scroll-padding-top` of the page, scrolls the page by a few pixels.
+  for (const way of ["a click", "the keyboard"] as const) {
+    it(`keeps the panel of the columns open on a short screen, opened by ${way} on a page scrolled a little`, async () => {
+      await screenOf(1024, 300);
+      worker.use(getListEnvironmentRunsMockHandler(manyRuns(50)));
+      const screen = await renderApp(page);
+      await expect
+        .element(screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(50))
+        .toBeInTheDocument();
+      window.scrollTo(0, 20);
+      await settle();
+      const trigger = screen.getByRole("button", { name: /^Colonnes/ });
+      if (way === "a click") {
+        const { width, height } = trigger.element().getBoundingClientRect();
+        await userEvent.click(trigger, { position: { x: width / 2, y: height / 2 } });
+      } else {
+        trigger.element().focus({ preventScroll: true });
+        await userEvent.keyboard("{Enter}");
+      }
+
+      const panel = screen.getByRole("dialog");
+      await expect.element(panel).toBeVisible();
+      await expect.poll(() => panel.element().contains(document.activeElement)).toBe(true);
+      await expect
+        .poll(() => window.scrollY, { message: "the page moved for the focus" })
+        .not.toBe(20);
+      await settle();
+      await expect.element(panel).toBeVisible();
+    });
+  }
+
+  it("keeps the menu of a row low on a short screen open, opened by the keyboard", async () => {
+    await screenOf(1024, 260);
+    worker.use(getListEnvironmentRunsMockHandler(manyRuns(50)));
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(50))
+      .toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: /^Actions sur le run/ }).nth(20);
+    // 30 px above the bottom of the screen.
+    window.scrollBy(0, trigger.element().getBoundingClientRect().bottom - innerHeight + 30);
+    await settle();
+    const before = window.scrollY;
+    trigger.element().focus({ preventScroll: true });
+    await userEvent.keyboard("{Enter}");
+
+    const menu = screen.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
+    await expect
+      .poll(() => window.scrollY, { message: "the page moved for the focus" })
+      .not.toBe(before);
+    await settle();
+    await expect.element(menu).toBeVisible();
+  });
+
+  // As a native select: the viewer scrolling the page closes it, and the next click acts. Chromium
+  // keeps the keys of a popup in it, and headless, it has no scroll bar: the e2e scrolls with them.
+  it("closes a menu as the viewer scrolls the page with the wheel", async () => {
+    worker.use(getListEnvironmentRunsMockHandler(manyRuns(50)));
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table.getByRole("row").nth(50)).toBeInTheDocument();
+    const menu = screen.getByRole("menu");
+    const trigger = table.getByRole("button", { name: /^Actions sur le run/ }).first();
+
+    await trigger.click();
+    await expect.element(menu).toBeVisible();
+    // Over the page, under the menu: on its clear backdrop.
+    const beside = document.elementFromPoint(innerWidth / 2, innerHeight - 40)!;
+    expect(menu.element().contains(beside)).toBe(false);
+    await userEvent.wheel(browser.elementLocator(beside), { delta: { y: 300 } });
+    await expect
+      .poll(() => window.scrollY, { message: "the wheel scrolled the page" })
+      .toBeGreaterThan(0);
+    await expect.element(menu).not.toBeInTheDocument();
+
+    await table.getByRole("row").nth(30).click();
+    await expect.poll(() => screen.router.state.location.search).toHaveProperty("run");
   });
 
   it("sets « Tous » of a filter whose options have icons in the column of their names", async () => {

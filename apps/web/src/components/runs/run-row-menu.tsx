@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import type { AdminRunsRunsItem } from "#src/api/generated/api.schemas";
 import { IconButton } from "#src/components/ui/icon-button";
-import { MenuPopup, menuItem } from "#src/components/ui/menu";
+import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { copyAndAnnounce } from "#src/lib/clipboard";
 import { cn } from "#src/lib/utils";
 
@@ -71,7 +71,7 @@ export function RowMenu({
 }) {
   const item = cn(menuItem, "[&_svg]:size-4 [&_svg]:text-muted-foreground");
   return (
-    <Menu.Root handle={menu} modal={false}>
+    <MenuRoot handle={menu}>
       {({ payload: run }) => {
         if (!run) {
           return null;
@@ -112,6 +112,6 @@ export function RowMenu({
           </MenuPopup>
         );
       }}
-    </Menu.Root>
+    </MenuRoot>
   );
 }

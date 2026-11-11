@@ -50,7 +50,11 @@ function RunPage() {
   const { projectId, environmentId, runId } = Route.useParams();
   const { step } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { project, environment } = useEnvironmentOf(projectId, environmentId);
+  const {
+    project,
+    environment,
+    missing: environmentMissing,
+  } = useEnvironmentOf(projectId, environmentId);
   // The same read as the side pane of the list, and the same pace: they share its cache.
   const run = useRun(projectId, environmentId, runId);
   // The clock of Postgres at the last read (every 2 s while the run moves): the engine's clock.
@@ -60,7 +64,7 @@ function RunPage() {
   const missing = run.data ? undefined : missingOf(run.error);
   const crumbs = environmentCrumbs(
     ids,
-    { project: project?.name, environment: environment?.name },
+    { project: project?.name, environment: environment?.name, missing: environmentMissing },
     runsCrumb(ids),
     { label: <code className="font-mono text-xs">{shortId(runId)}</code> },
   );

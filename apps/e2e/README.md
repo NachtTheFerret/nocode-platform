@@ -84,7 +84,10 @@ Les specs :
   de défilement ailleurs que dans les zones déclarées, des cibles de 24 px au moins (44 px au
   toucher) ; en grand texte aussi (téléphone et bureau) ; un texte lisible à 4,5:1 (3:1 en grand)
   et des bords de champ à 3:1, dans les deux thèmes ; la palette, les raccourcis, les menus et le
-  panneau des colonnes dans l'écran, téléphone couché compris ; à 1 920 et 1 440 px, chaque page
+  panneau des colonnes dans l'écran, téléphone couché compris, et fermés quand on fait défiler la
+  page sous eux (à la molette sur le bureau, au clavier dans Firefox et sur l'iPad, par la barre de
+  défilement dans un Chromium qui la dessine), mais pas à leur ouverture sur une page défilée ni
+  quand leur liste ou le tableau des runs défile ; à 1 920 et 1 440 px, chaque page
   de la console commence où commence l'accueil (une même colonne, centrée à côté de la barre
   latérale), les réglages et la page introuvable en colonne étroite centrée, le fil d'Ariane
   au-dessus du titre ; à 1 440 px, les trois projets de l'accueil deux par rangée ; à 320 px, le

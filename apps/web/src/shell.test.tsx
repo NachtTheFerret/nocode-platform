@@ -1,9 +1,11 @@
 // The shell at every width: the sidebar from a laptop, a drawer below; a header on one line; a
 // palette that fills a phone; dialogs that scroll inside; pages never wider than the screen.
 import "./styles.css";
+import type { EnvironmentProblem } from "@repo/schemas";
 import { focusManager } from "@tanstack/react-query";
+import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
-import { page as browser, userEvent } from "vitest/browser";
+import { page as browser, cdp, userEvent } from "vitest/browser";
 
 import {
   getCheckEnvironmentMockHandler,
@@ -15,6 +17,7 @@ import {
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
+import { PROBLEM_SHORT } from "#src/lib/runs";
 import {
   engine,
   LOCAL,
@@ -30,7 +33,7 @@ import {
 } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   getCheckEnvironmentMockHandler(({ params }) =>
     params.environmentId === LOCAL
@@ -325,6 +328,74 @@ describe("the header", () => {
       );
     }
   });
+});
+
+describe("the sidebar on a touch screen", () => {
+  // A finger has no tooltip: the problem of an environment is a word or two under its name, which
+  // must hold whole on its line, at 1 024 px beside the page (113 px) and in the drawer of a phone.
+  // The e2e makes four of them with its fake admin API; here, each one, and an environment the tool
+  // could not check.
+  const shorts = [
+    ...(Object.entries(PROBLEM_SHORT) as [EnvironmentProblem, string][]),
+    ["unverified", "Non vérifié"] as const,
+  ];
+  const environments = shorts.map(([state], index) => ({
+    id: `0198f0b2-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+    name: `Environnement ${index + 1}`,
+    url: `https://${state}.boutique.example`,
+    createdAt: "2026-11-10T09:00:00.000Z",
+  }));
+  const stateOf = new Map(environments.map(({ id }, index) => [id, shorts[index]![0]]));
+
+  /** The words under the names of the environments, as the sidebar draws them. */
+  const reasonsIn = (sidebar: Element) =>
+    [...sidebar.querySelectorAll("li li a span[aria-hidden][title]")].map((reason) => {
+      const range = document.createRange();
+      range.selectNodeContents(reason);
+      return {
+        text: reason.textContent,
+        lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+        cut: reason.scrollWidth > reason.clientWidth,
+      };
+    });
+
+  for (const [width, height, where] of [
+    [1024, 768, "beside the page"],
+    [390, 844, "in the drawer"],
+  ] as const) {
+    it(`says each problem, and an environment it could not check, whole under its name ${where} at ${width} px`, async () => {
+      await screenOf(width, height);
+      // A touch screen, as Playwright makes one (`hasTouch`): its pointer is coarse.
+      await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      onTestFinished(async () => {
+        await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      });
+      expect(matchMedia("(pointer: coarse)").matches, "a touch screen").toBe(true);
+      worker.use(
+        getListProjectsMockHandler({ projects: [{ ...project, environments }] }),
+        http.get("*/projects/:projectId/environments/:environmentId/state", ({ params }) => {
+          const state = stateOf.get(String(params.environmentId));
+          return state === "unverified" || state === undefined
+            ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
+            : HttpResponse.json({ state, message: "what the admin API said" });
+        }),
+      );
+      const screen = await renderApp("/");
+      let sidebar = screen.getByRole("navigation", { name: "Navigation" });
+      if (width < 1024) {
+        await screen.getByRole("button", { name: "Ouvrir la navigation" }).click();
+        sidebar = screen.getByRole("dialog", { name: "Navigation" });
+      }
+      await expect.element(sidebar.getByText("Non vérifié", { exact: true })).toBeVisible();
+      await expect.element(sidebar.getByText("Clé refusée", { exact: true })).toBeVisible();
+
+      const reasons = reasonsIn(sidebar.element());
+      expect(reasons.map(({ text }) => text)).toEqual(shorts.map(([, short]) => short));
+      for (const { text, lines, cut } of reasons) {
+        expect({ lines, cut }, `« ${text} »`).toEqual({ lines: 1, cut: false });
+      }
+    });
+  }
 });
 
 describe("an environment that refuses its key", () => {

@@ -2,7 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Check, ChevronDown, X } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { MenuPopup, menuItem } from "#src/components/ui/menu";
+import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { cn } from "#src/lib/utils";
 
 export interface FilterOption {
@@ -45,7 +45,7 @@ export function FilterMenu({
         chosen ? "border-selected-border/60 bg-selected" : "border-input/50 bg-background",
       )}
     >
-      <Menu.Root modal={false}>
+      <MenuRoot>
         <Menu.Trigger className="inline-flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 transition-colors outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted/60 pointer-coarse:min-h-11">
           <span className={chosen ? "text-foreground/70" : "text-muted-foreground"}>{label}</span>
           <span className="inline-flex min-w-0 items-center gap-1 font-medium">
@@ -90,7 +90,7 @@ export function FilterMenu({
             </p>
           )}
         </MenuPopup>
-      </Menu.Root>
+      </MenuRoot>
       {chosen && (
         <button
           type="button"

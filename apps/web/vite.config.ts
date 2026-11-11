@@ -1,4 +1,5 @@
 import { Agent } from "node:http";
+import { Agent as HttpsAgent } from "node:https";
 
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -10,12 +11,19 @@ import { defineConfig } from "vitest/config";
 // Same paths as behind Caddy in production. /api goes to the API of dev, or to the one
 // API_PROXY_TARGET names (the e2e starts its own). An IP: the API listens on 127.0.0.1, which
 // `localhost` may not resolve to. An agent that keeps its connections: without one, the proxy
-// asks the API to close each connection, and closes the browser's after each response.
+// asks the API to close each connection, and closes the browser's after each response. Of the
+// protocol of the target: Node refuses an http agent for an https request (ERR_INVALID_PROTOCOL).
+// An https target gets its own name as Host (`changeOrigin`), not the console's (localhost:5173):
+// Node takes the TLS name from the Host (sent as SNI, checked against the certificate), and an API
+// behind a proxy of its own is found by it.
+const target = process.env.API_PROXY_TARGET || "http://127.0.0.1:3000";
+const https = new URL(target).protocol === "https:";
 const proxy = {
   "/api": {
-    target: process.env.API_PROXY_TARGET || "http://127.0.0.1:3000",
+    target,
     rewrite: (path: string) => path.replace(/^\/api/, ""),
-    agent: new Agent({ keepAlive: true }),
+    agent: https ? new HttpsAgent({ keepAlive: true }) : new Agent({ keepAlive: true }),
+    changeOrigin: https,
   },
 };
 

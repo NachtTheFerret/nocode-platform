@@ -13,7 +13,9 @@ import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
+  getReadEnvironmentEngineMockHandler,
   getReadEnvironmentRunMockHandler,
+  getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
 import type { Project } from "#src/api/generated/api.schemas";
 import { JsonPreview } from "#src/components/json-preview";
@@ -29,7 +31,18 @@ import {
   PREFERENCES_KEY,
   setPreferences,
 } from "#src/lib/preferences";
-import { LOCAL, PRODUCTION, PROJECT, project, run, runs, up, workflows } from "#src/test-fixtures";
+import {
+  engine,
+  LOCAL,
+  PRODUCTION,
+  PROJECT,
+  project,
+  run,
+  runs,
+  step,
+  up,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 // The whole SPA, routes included, against MSW.
@@ -611,9 +624,11 @@ describe("the shell", () => {
 describe("the title of the tab", () => {
   it("names each page, the most precise first", async () => {
     worker.use(
+      getReadEnvironmentEngineMockHandler(engine),
       getListEnvironmentRunsMockHandler(runs),
       getListEnvironmentWorkflowsMockHandler(workflows),
       getReadEnvironmentRunMockHandler(run),
+      getReadEnvironmentStepMockHandler(step),
     );
     const environment = `/projects/${PROJECT}/environments/${LOCAL}`;
     for (const [path, title] of [

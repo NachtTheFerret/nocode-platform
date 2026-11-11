@@ -18,17 +18,20 @@ export interface Crumb {
 
 /**
  * The crumbs of a page of an environment: Projets › its project › it, then `tail`. A name not
- * read yet says what it stands for.
+ * read yet says what it stands for; an environment the projects, once read, do not have says it is
+ * not there, as the heading of its page and the title of its tab do.
  */
 export function environmentCrumbs(
   ids: EnvironmentIds,
-  names: { project?: string | undefined; environment?: string | undefined },
+  names: { project?: string | undefined; environment?: string | undefined; missing: boolean },
   ...tail: Crumb[]
 ): Crumb[] {
+  const environment =
+    names.environment ?? (names.missing ? "Environnement introuvable" : "Environnement");
   return [
     { label: "Projets", link: homeLink() },
     { label: names.project ?? "Projet", link: projectLink(ids.projectId) },
-    { label: names.environment ?? "Environnement", link: overviewLink(ids) },
+    { label: environment, link: overviewLink(ids) },
     ...tail,
   ];
 }

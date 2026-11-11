@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cn } from "#src/lib/utils";
 
@@ -8,9 +8,10 @@ import { cn } from "#src/lib/utils";
 // with a short fade and scale from its trigger (`--transform-origin`, set by the positioner), and
 // goes faster. Opened from the keyboard or closed with Escape, Base UI marks it `data-instant`, and
 // it changes at once. It keeps 8 px from the edges of the screen, and never gets wider than it.
-// Their roots are not modal (`modal={false}`): a modal one locks the scroll of the page, which hides
-// its scroll bar and leaves a blank gutter where it was. A clear backdrop under the popup takes a
-// click outside it instead, which only closes it: never a row of the list under it.
+// Their roots are not modal (`MenuRoot`, `PopoverRoot`): a modal one locks the scroll of the page,
+// which hides its scroll bar and leaves a blank gutter where it was. A clear backdrop under the
+// popup takes a click outside it instead, which only closes it: never a row of the list under it.
+// The page still scrolls under it: the viewer scrolling it closes it, as it does a native select.
 
 const SURFACE =
   "max-w-[calc(100vw-1rem)] rounded-lg border bg-popover text-sm text-popover-foreground shadow-xl outline-none motion-popup origin-(--transform-origin)";
@@ -22,6 +23,153 @@ const SURFACE =
 export const menuItem =
   "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 outline-none select-none pointer-coarse:min-h-11 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring-1 data-highlighted:inset-ring-ring";
 
+/**
+ * How long a scroll of the page counts as the viewer's after what they did to scroll it: enough
+ * for the first frame of a smooth scroll.
+ */
+const VIEWER_SCROLL_MS = 500;
+
+/** The keys that scroll the page, unless what has the focus takes them. */
+const SCROLL_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " ",
+]);
+
+/** A field keeps the keys that scroll: they move its caret, or its choice. */
+const FIELD = "input:not([type='checkbox']), textarea, select, [contenteditable]";
+
+/** What keeps Space, as a press: a field, a control, an item. */
+const CONTROL = `${FIELD}, input, button, a[href], summary, [role^='menuitem'], [role='option'], [role='checkbox'], [role='switch'], [role='radio'], [role='tab'], [role='button']`;
+
+/**
+ * Whether a key the popup let through scrolls the page: Firefox and WebKit scroll it from a popup,
+ * where Chromium keeps the key to the popup.
+ */
+function scrollsThePage(event: KeyboardEvent) {
+  const target = event.target instanceof Element ? event.target : null;
+  return (
+    !event.defaultPrevented &&
+    SCROLL_KEYS.has(event.key) &&
+    !target?.matches(event.key === " " ? CONTROL : FIELD)
+  );
+}
+
+/**
+ * What closes a popup once the viewer scrolls the page while it is open, as a native select: the
+ * props of its root, its `onOpenChange` wrapped. Not modal, it follows its trigger: else it went
+ * off the screen with it, still open behind its backdrop, and the next click, on a row say, only
+ * closed it. A scroll the viewer makes, by the wheel, a finger, a key or the scroll bar of the page
+ * (a press on it reaches the root, the backdrop covers the rest), and that alone: the page also
+ * moves by itself, and the popup then stays, else the click aimed at it lands on a row. A live
+ * list that gets shorter at the end of the page moves it up; the focus of the first item of a
+ * popup at the top, under the `scroll-padding-top` of the page, moves it a few pixels. And only
+ * the page: a scroll in the popup, or in a scroller of the page (the runs table, sideways), fires
+ * on that element and never reaches `window`.
+ */
+function useClosedByPageScroll<
+  Actions extends { close: () => void },
+  Details extends { isCanceled: boolean },
+>(onOpenChange?: (open: boolean, details: Details) => void) {
+  const actionsRef = useRef<Actions>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    // What the viewer did since the popup opened: before, a scroll still on its way closes nothing.
+    let scrolledAt = Number.NEGATIVE_INFINITY;
+    let onScrollBar = false;
+    const scrolling = () => {
+      scrolledAt = performance.now();
+    };
+    const listening = new AbortController();
+    const { signal } = listening;
+    const quiet = { capture: true, passive: true, signal };
+    window.addEventListener("wheel", scrolling, quiet);
+    window.addEventListener("touchmove", scrolling, quiet);
+    window.addEventListener(
+      "pointerdown",
+      (event) => {
+        onScrollBar = event.target === document.documentElement;
+      },
+      quiet,
+    );
+    for (const type of ["pointerup", "pointercancel"]) {
+      window.addEventListener(
+        type,
+        () => {
+          if (onScrollBar) {
+            onScrollBar = false;
+            scrolling();
+          }
+        },
+        quiet,
+      );
+    }
+    // After the popup, as the key bubbles: a key it takes, it prevents.
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (scrollsThePage(event)) {
+          scrolling();
+        }
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (onScrollBar || performance.now() - scrolledAt < VIEWER_SCROLL_MS) {
+          actionsRef.current?.close();
+        }
+      },
+      { passive: true, signal },
+    );
+    return () => listening.abort();
+  }, [open]);
+  return {
+    actionsRef,
+    onOpenChange: (next: boolean, details: Details) => {
+      onOpenChange?.(next, details);
+      if (!details.isCanceled) {
+        setOpen(next);
+      }
+    },
+  };
+}
+
+/** What `MenuRoot` and `PopoverRoot` set themselves: never modal, opened by a trigger alone. */
+type Managed = "modal" | "actionsRef" | "open" | "defaultOpen";
+
+/** A `Menu.Root` that is not modal, and closes as the viewer scrolls the page. */
+export function MenuRoot<Payload>({
+  onOpenChange,
+  ...props
+}: Omit<Menu.Root.Props<Payload>, Managed>) {
+  const closing = useClosedByPageScroll<Menu.Root.Actions, Menu.Root.ChangeEventDetails>(
+    onOpenChange,
+  );
+  return <Menu.Root {...props} modal={false} {...closing} />;
+}
+
+/** A `Popover.Root` that is not modal, and closes as the viewer scrolls the page. */
+export function PopoverRoot<Payload>({
+  onOpenChange,
+  ...props
+}: Omit<Popover.Root.Props<Payload>, Managed>) {
+  const closing = useClosedByPageScroll<Popover.Root.Actions, Popover.Root.ChangeEventDetails>(
+    onOpenChange,
+  );
+  return <Popover.Root {...props} modal={false} {...closing} />;
+}
+
 interface Placement {
   align?: "start" | "center" | "end";
   sideOffset?: number;
@@ -32,7 +180,7 @@ interface Placement {
 /** Under a popup, over the page: what a click outside the popup lands on. */
 const BACKDROP = "fixed inset-0 z-50";
 
-/** The popup of a `Menu.Root` (`modal={false}`), after its trigger. */
+/** The popup of a `MenuRoot`, after its trigger. */
 export function MenuPopup({ align = "start", sideOffset = 6, className, children }: Placement) {
   return (
     <Menu.Portal>
@@ -44,7 +192,7 @@ export function MenuPopup({ align = "start", sideOffset = 6, className, children
   );
 }
 
-/** The popup of a `Popover.Root` (not modal), after its trigger. */
+/** The popup of a `PopoverRoot`, after its trigger. */
 export function PopoverPopup({ align = "start", sideOffset = 6, className, children }: Placement) {
   return (
     <Popover.Portal>

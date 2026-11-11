@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Columns3, Pin, PinOff, RotateCcw } from "lucide-rea
 
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
-import { PopoverPopup } from "#src/components/ui/menu";
+import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import type { ColumnPreferences } from "#src/lib/preferences";
 import type { layoutFeatures } from "#src/lib/table-layout";
 
@@ -48,8 +48,8 @@ export function ColumnsPanel<TData extends RowData>({
   };
   return (
     // As the menus: a click outside it only closes it (on the backdrop of `PopoverPopup`), and never
-    // opens the row under it; and the page keeps its scroll bar.
-    <Popover.Root>
+    // opens the row under it; the page keeps its scroll bar, and a scroll of the page closes it.
+    <PopoverRoot>
       <Popover.Trigger
         render={
           <IconButton
@@ -127,6 +127,6 @@ export function ColumnsPanel<TData extends RowData>({
           <RotateCcw aria-hidden /> Colonnes par défaut
         </Button>
       </PopoverPopup>
-    </Popover.Root>
+    </PopoverRoot>
   );
 }

@@ -207,6 +207,11 @@ workflows et des modules : chaque application est créée avec
 | Événement : autre chose qu'ajouter un champ optionnel, même retiré puis remis                     | Refusé                                                                  |
 | Retirer un événement, un bloc ou une table qu'une ancienne version utilise                        | Refusé, sur le document retiré : l'ancienne version ne compilerait plus |
 
+Un événement retiré de la définition reste pour toujours dans `generation.json`, sous sa dernière
+forme : ses émissions peuvent encore attendre dans la base du projet déployé. Remis avec le même
+`id`, même plusieurs générations après, il ne revient que sous une forme que ces émissions savent
+lire (la même, ou avec des champs optionnels en plus) ; toute autre forme est refusée.
+
 L'ancienne version reste dans le même module, comme une classe à part : `FulfillOrderWorkflowV1`,
 dans `fulfill-order.v1.ts`. Un workflow dont l'`id` finit comme elle (`fulfill-order-v1`) garde sa
 propre classe, `FulfillOrderV1Workflow`.

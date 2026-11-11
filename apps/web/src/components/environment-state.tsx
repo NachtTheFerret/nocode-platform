@@ -81,10 +81,13 @@ export function EnvironmentStateLine({
   );
 }
 
-/** The project and the environment of a page, from the list the sidebar reads too. */
+/**
+ * The project and the environment of a page, from the list the sidebar reads too; `missing` once
+ * that list is read without the environment.
+ */
 export function useEnvironmentOf(projectId: string, environmentId: string) {
   const projects = useListProjects();
   const project = projects.data?.projects.find((candidate) => candidate.id === projectId);
   const environment = project?.environments.find((candidate) => candidate.id === environmentId);
-  return { projects, project, environment };
+  return { projects, project, environment, missing: projects.data !== undefined && !environment };
 }

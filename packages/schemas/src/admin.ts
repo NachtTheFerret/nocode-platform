@@ -119,8 +119,6 @@ export const adminStepSchema = adminStepSummarySchema.extend({
   event: z.string().nullable(),
   match: value,
   matchedOccurrenceId: z.uuid().nullable(),
-  // Revision 1.
-  role: stepRoleSchema.optional(),
 });
 
 /** Revision 1: how the engine is doing. */

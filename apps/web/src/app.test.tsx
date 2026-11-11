@@ -2,9 +2,9 @@
 import "./styles.css";
 import { focusManager } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { userEvent } from "vitest/browser";
+import { cdp, userEvent } from "vitest/browser";
 
 import {
   getCheckEnvironmentMockHandler,
@@ -12,6 +12,7 @@ import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
+  getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
 import type { Project } from "#src/api/generated/api.schemas";
 import { JsonPreview } from "#src/components/json-preview";
@@ -19,6 +20,7 @@ import { RunTimeline } from "#src/components/run-timeline";
 import { RunStatusLabel, RunStatusPill } from "#src/components/status";
 import { Button } from "#src/components/ui/button";
 import { Input } from "#src/components/ui/input";
+import { KEYMAP, KEYMAP_GROUPS } from "#src/lib/keymap";
 import {
   applyPreferences,
   DEFAULT_PREFERENCES,
@@ -280,15 +282,97 @@ describe("the shell", () => {
     await expect.element(sidebar.getByTitle("3 échecs en 24 h")).toBeVisible();
   });
 
-  it("folds the sidebar to an icon rail, and keeps it so", async () => {
-    const screen = await renderApp("/");
+  it("folds the sidebar to an icon rail, each icon named, and keeps it so after a reload", async () => {
+    let screen = await renderApp("/");
+    const sidebar = () => screen.getByRole("navigation", { name: "Navigation" });
+    await expect.element(sidebar().getByRole("link", { name: "Boutique" })).toBeVisible();
+    const open = sidebar().element().getBoundingClientRect().width;
 
     await screen.getByRole("button", { name: "Replier la barre latérale" }).click();
 
     await expect
       .element(screen.getByRole("button", { name: "Déplier la barre latérale" }))
       .toBeVisible();
+    // An icon rail, 3rem wide, whose icons still say where they go.
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    expect(sidebar().element().getBoundingClientRect().width).toBeCloseTo(3 * rem, 0);
+    expect(open).toBeGreaterThan(10 * rem);
+    for (const name of ["Projets", "Réglages"]) {
+      await expect.element(sidebar().getByRole("link", { name })).toBeVisible();
+    }
+    await expect.element(sidebar().getByRole("button", { name: /^Raccourcis/ })).toBeVisible();
     expect(getPreferences().sidebar).toBe("closed");
+
+    // The page opened again, over what the viewer kept.
+    await screen.unmount();
+    screen = await renderApp("/", { keepPreferences: true });
+    await expect
+      .element(screen.getByRole("button", { name: "Déplier la barre latérale" }))
+      .toBeVisible();
+    expect(sidebar().element().getBoundingClientRect().width).toBeCloseTo(3 * rem, 0);
+  });
+
+  it("starts Tab on a link past the sidebar, which gives the focus to the heading of the page", async () => {
+    const screen = await renderApp("/");
+    const heading = screen.getByRole("heading", { name: "Projets", level: 1 });
+    await expect.element(heading).toBeVisible();
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    await userEvent.tab();
+    const skip = screen.getByRole("link", { name: "Aller au contenu" });
+    await expect.element(skip).toHaveFocus();
+    // Shown once it has the focus: hidden, a sighted keyboard user would not know where they are.
+    expect(skip.element().getBoundingClientRect().width).toBeGreaterThan(24);
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(heading).toHaveFocus();
+    expect(screen.router.state.location.pathname).toBe("/");
+  });
+
+  it("goes home and to the settings with g then h or s, not when the second key comes a second later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const screen = await renderApp(`/projects/${PROJECT}`);
+    await expect.element(screen.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
+    const press = (key: string) =>
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+
+    press("g");
+    press("s");
+    await expect.element(screen.getByRole("heading", { name: "Réglages", level: 1 })).toBeVisible();
+    press("g");
+    press("h");
+    await expect.element(screen.getByRole("heading", { name: "Projets", level: 1 })).toBeVisible();
+
+    press("g");
+    vi.advanceTimersByTime(1100);
+    press("s");
+    // The router has had the time to move, had it been asked to.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(screen.router.state.location.pathname).toBe("/");
+  });
+
+  it("folds and unfolds the sidebar with Ctrl B, from a field too", async () => {
+    const screen = await renderApp("/");
+    await expect
+      .element(screen.getByRole("button", { name: "Replier la barre latérale" }))
+      .toBeVisible();
+    const field = screen.getByRole("textbox", { name: "Nom" });
+    await field.click();
+
+    await userEvent.keyboard("{Control>}b{/Control}");
+    await expect
+      .element(screen.getByRole("button", { name: "Déplier la barre latérale" }))
+      .toBeVisible();
+    expect(getPreferences().sidebar).toBe("closed");
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Control>}b{/Control}");
+    await expect
+      .element(screen.getByRole("button", { name: "Replier la barre latérale" }))
+      .toBeVisible();
+    expect(getPreferences().sidebar).toBe("open");
   });
 
   it("opens the palette with Ctrl K, and goes where it is told", async () => {
@@ -361,6 +445,29 @@ describe("the shell", () => {
     await expect.element(screen.getByRole("combobox")).toHaveValue("");
   });
 
+  it("keeps the focus and what is typed in the palette while the page it left for shows", async () => {
+    const screen = await renderApp("/");
+    await expect.element(screen.getByRole("heading", { name: "Projets", level: 1 })).toBeVisible();
+    // The viewer chose a page, then opened the palette again and typed, before that page showed:
+    // its heading, which takes the focus of a new page, must not take it from the palette.
+    ctrlK();
+    await screen.getByRole("combobox").fill("Boutique");
+    const shown = new Promise<void>((resolve) => {
+      const done = screen.router.subscribe("onResolved", () => {
+        done();
+        resolve();
+      });
+    });
+    void screen.router.navigate({ to: "/settings" });
+    await shown;
+    // Behind the modal palette, the page is out of reach of the roles: read from the page.
+    await expect.poll(() => document.querySelector("main h1")?.textContent).toBe("Réglages");
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    await expect.element(screen.getByRole("combobox")).toHaveFocus();
+    await expect.element(screen.getByRole("combobox")).toHaveValue("Boutique");
+  });
+
   it("says in the palette that the projects are loading, or could not load, not that nothing matches", async () => {
     // The API answers once the palette says it waits for it, and fails.
     let answer = () => {};
@@ -391,7 +498,9 @@ describe("the shell", () => {
     expect(palette.getByText("Rien ne correspond.").elements()).toEqual([]);
     const before = asked;
     await palette.getByRole("button", { name: "Réessayer" }).click();
-    await expect.poll(() => asked).toBe(before + 1);
+    // Asked again, with the retries of the app's client, which come at once here: more than once.
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    await expect.element(palette.getByText("Les projets n'ont pas pu se charger.")).toBeVisible();
   });
 
   it("lists every shortcut on ?, and leaves the one-key ones off when the viewer says so", async () => {
@@ -410,8 +519,93 @@ describe("the shell", () => {
 
     setPreferences({ shortcuts: true });
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }));
-    await expect.element(screen.getByRole("heading", { name: "Raccourcis clavier" })).toBeVisible();
-    await expect.element(screen.getByText("Run suivant de la liste")).toBeVisible();
+    const sheet = screen.getByRole("dialog", { name: "Raccourcis clavier" });
+    await expect.element(sheet).toBeVisible();
+    // Every shortcut of the keymap, in its group, in its order.
+    for (const group of KEYMAP_GROUPS) {
+      const title = sheet.getByRole("heading", { name: group.title }).element();
+      const section = title.closest("section") ?? title.parentElement!;
+      const said = [...section.querySelectorAll("dd")].map((item) => item.textContent?.trim());
+      expect(said, group.title).toEqual(group.keys.map((key) => KEYMAP[key].label));
+    }
+  });
+
+  it("follows the theme of the system while « Système » is chosen, and only then", async () => {
+    const media = (scheme: "light" | "dark") =>
+      cdp().send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-color-scheme", value: scheme }],
+      });
+    onTestFinished(async () => {
+      await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+    });
+    await renderApp("/");
+    await media("light");
+    setPreferences({ theme: "system" });
+    await expect.poll(() => document.documentElement.classList.contains("dark")).toBe(false);
+    await media("dark");
+    await expect.poll(() => document.documentElement.classList.contains("dark")).toBe(true);
+
+    setPreferences({ theme: "light" });
+    await expect.poll(() => document.documentElement.classList.contains("dark")).toBe(false);
+    await media("dark");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+
+  it("changes the theme and the density from the palette, and says when nothing matches", async () => {
+    const screen = await renderApp("/");
+    await expect.element(screen.getByRole("heading", { name: "Projets", level: 1 })).toBeVisible();
+
+    ctrlK();
+    await screen.getByRole("combobox").fill("Thème clair");
+    await expect
+      .element(screen.getByRole("option", { name: /Thème clair/ }))
+      .toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => document.documentElement.classList.contains("dark")).toBe(false);
+    expect(getPreferences().theme).toBe("light");
+
+    ctrlK();
+    await screen.getByRole("combobox").fill("confortable");
+    await expect
+      .element(screen.getByRole("option", { name: /Densité confortable/ }))
+      .toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => document.documentElement.dataset.density).toBe("comfort");
+
+    ctrlK();
+    await screen.getByRole("combobox").fill("zzz rien de tel");
+    await expect.element(screen.getByRole("dialog").getByText("Rien ne correspond.")).toBeVisible();
+    expect(screen.getByRole("option").elements()).toEqual([]);
+  });
+});
+
+describe("the title of the tab", () => {
+  it("names each page, the most precise first", async () => {
+    worker.use(
+      getListEnvironmentRunsMockHandler(runs),
+      getListEnvironmentWorkflowsMockHandler(workflows),
+      getReadEnvironmentRunMockHandler(run),
+    );
+    const environment = `/projects/${PROJECT}/environments/${LOCAL}`;
+    for (const [path, title] of [
+      ["/", "Projets"],
+      ["/settings", "Réglages"],
+      [`/projects/${PROJECT}`, "Boutique"],
+      [environment, "Local · Boutique"],
+      [`${environment}/runs`, "Runs · Local"],
+      [`${environment}/runs/${run.id}`, "fulfill-order · Échoué"],
+      ["/an/old/link", "Page introuvable"],
+    ] as const) {
+      const screen = await renderApp(path);
+      await expect.poll(() => document.title, { timeout: 2000 }).toBe(title);
+      // The page of the test runner has a title of its own.
+      const titles = [...document.querySelectorAll("title")]
+        .map((element) => element.textContent)
+        .filter((text) => text !== "Vitest Browser Tester");
+      expect(titles, path).toEqual([title]);
+      await screen.unmount();
+    }
   });
 });
 
@@ -507,6 +701,41 @@ describe("the home page", () => {
     await expect.element(screen.getByText(/pas encore d'environnement/)).toBeVisible();
   });
 
+  it("creates a project once, however many times its form is sent while it waits", async () => {
+    const created: Project = { ...project, id: PRODUCTION, name: "Support", environments: [] };
+    let posts = 0;
+    let answer = () => {};
+    onTestFinished(() => answer());
+    let projects = [project];
+    worker.use(
+      getListProjectsMockHandler(() => ({ projects })),
+      getCreateProjectMockHandler(async () => {
+        posts += 1;
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        projects = [...projects, created];
+        return created;
+      }),
+    );
+    const screen = await renderApp("/");
+    const name = screen.getByRole("textbox", { name: "Nom" });
+    await name.fill("Support");
+    const submit = screen.getByRole("button", { name: "Créer le projet" });
+
+    await submit.click();
+    await expect.poll(() => posts).toBe(1);
+    // Pressed again, and Enter in the field, while the first request is under way.
+    (submit.element() as HTMLElement).click();
+    await name.click();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(posts).toBe(1);
+    answer();
+    await expect.element(screen.getByRole("heading", { name: "Support", level: 1 })).toBeVisible();
+    expect(posts).toBe(1);
+  });
+
   it("refuses a project without a name, before asking the API", async () => {
     const screen = await renderApp("/");
 
@@ -515,16 +744,27 @@ describe("the home page", () => {
     await expect.element(screen.getByText("Donnez un nom au projet")).toBeVisible();
   });
 
-  it("says the projects could not load, then loads them on a retry", async () => {
+  it("asks for the projects four times, then says they could not load, and loads them on a retry", async () => {
+    let failing = true;
+    let asked = 0;
     worker.use(
-      http.get("*/projects", () => new HttpResponse(null, { status: 503 }), { once: true }),
+      http.get("*/projects", () => {
+        asked += 1;
+        return failing
+          ? new HttpResponse(null, { status: 503 })
+          : HttpResponse.json({ projects: [project] });
+      }),
     );
     const screen = await renderApp("/");
 
     await expect
       .element(screen.getByRole("main").getByRole("alert"))
       .toMatchTextContent(/n'ont pas pu se charger/);
-    await screen.getByRole("button", { name: "Réessayer" }).click();
+    // The query client of the app asks a server that failed three times more (after a delay
+    // that grows, which the tests leave out) before the page says it.
+    expect(asked).toBe(4);
+    failing = false;
+    await screen.getByRole("main").getByRole("button", { name: "Réessayer" }).click();
     await expect
       .element(screen.getByRole("main").getByRole("link", { name: "Boutique" }))
       .toBeVisible();

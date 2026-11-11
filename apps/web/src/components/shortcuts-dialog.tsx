@@ -1,67 +1,99 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
+import { Fragment, useRef } from "react";
 
-import { Button } from "#src/components/ui/button";
+import { DialogShell } from "#src/components/ui/dialog";
+import { IconButton } from "#src/components/ui/icon-button";
+import { Kbd } from "#src/components/ui/kbd";
 import { keyLabel, KEYMAP, KEYMAP_GROUPS } from "#src/lib/keymap";
-import { usePreferences } from "#src/lib/preferences";
+import { usePreference } from "#src/lib/preferences";
+
+/**
+ * The keys of a shortcut as they are pressed, one chip each, « puis » between those of a sequence.
+ * A letter pressed alone is written as it is typed, « j »; with Ctrl, as on the key, « Ctrl K ».
+ */
+function Keys({ keys }: { keys: string }) {
+  const chords = keys.split(" ");
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {chords.map((chord, index) => {
+        const label = keyLabel(chord);
+        return (
+          <Fragment key={index}>
+            {index > 0 && <span className="text-xs text-muted-foreground">puis</span>}
+            <Kbd>{/^[A-Z]$/.test(label) ? label.toLowerCase() : label}</Kbd>
+          </Fragment>
+        );
+      })}
+    </span>
+  );
+}
 
 /** Every shortcut of the app, from the one keymap. */
 export function ShortcutsDialog({
   open,
   onOpenChange,
+  finalFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Where the focus goes when it closes. */
+  finalFocus?: () => HTMLElement | boolean;
 }) {
-  const { shortcuts } = usePreferences();
+  const shortcuts = usePreference((preferences) => preferences.shortcuts);
+  // A sheet to read: it opens with the focus on its title, which a screen reader reads, and no
+  // ring on its close button until Tab brings the focus there.
+  const title = useRef<HTMLHeadingElement>(null);
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Viewport className="fixed inset-0 z-50 grid place-items-center px-2">
-          <Dialog.Popup className="w-full max-w-lg rounded-xl border bg-popover p-5 text-popover-foreground shadow-2xl">
-            <div className="flex items-center justify-between">
-              <Dialog.Title className="text-base font-semibold">Raccourcis clavier</Dialog.Title>
-              <Dialog.Close render={<Button variant="ghost" size="icon-sm" aria-label="Fermer" />}>
-                <X aria-hidden />
-              </Dialog.Close>
-            </div>
-            {!shortcuts && (
-              <p className="mt-2 text-sm text-status-waiting">
-                Les raccourcis à une touche sont désactivés dans les{" "}
-                <Link
-                  to="/settings"
-                  className="underline underline-offset-4"
-                  onClick={() => onOpenChange(false)}
-                >
-                  réglages
-                </Link>
-                .
-              </p>
-            )}
-            {KEYMAP_GROUPS.map((group) => (
-              <section key={group.title} className="mt-4">
-                <h2 className="mb-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                  {group.title}
-                </h2>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-                  {group.keys.map((name) => (
-                    <div key={name} className="contents">
-                      <dt>
-                        <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-xs whitespace-nowrap">
-                          {keyLabel(KEYMAP[name].keys)}
-                        </kbd>
-                      </dt>
-                      <dd className="text-muted-foreground">{KEYMAP[name].label}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
+    // Taller than a phone held sideways: it scrolls inside, never the page behind it.
+    <DialogShell
+      open={open}
+      onOpenChange={onOpenChange}
+      initialFocus={title}
+      finalFocus={finalFocus}
+      viewportClassName="px-4"
+      className="max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto overscroll-contain p-5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <Dialog.Title ref={title} tabIndex={-1} className="text-base font-semibold outline-none">
+          Raccourcis clavier
+        </Dialog.Title>
+        <Dialog.Close render={<IconButton size="icon-sm" label="Fermer" />}>
+          <X aria-hidden />
+        </Dialog.Close>
+      </div>
+      {!shortcuts && (
+        <p className="mt-2 text-sm text-status-waiting">
+          Les raccourcis à une touche sont désactivés dans les{" "}
+          <Link
+            to="/settings"
+            className="underline underline-offset-4 transition-colors hover:text-foreground"
+            onClick={() => onOpenChange(false)}
+          >
+            réglages
+          </Link>
+          .
+        </p>
+      )}
+      {KEYMAP_GROUPS.map((group) => (
+        <section key={group.title} className="mt-4">
+          <h2 className="mb-1.5 text-xs font-medium tracking-wider text-muted-foreground uppercase">
+            {group.title}
+          </h2>
+          {/* One width for the keys of every group: the descriptions start at one place. */}
+          <dl className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-sm">
+            {group.keys.map((name) => (
+              <div key={name} className="contents">
+                <dt>
+                  <Keys keys={KEYMAP[name].keys} />
+                </dt>
+                <dd className="text-muted-foreground">{KEYMAP[name].label}</dd>
+              </div>
             ))}
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+          </dl>
+        </section>
+      ))}
+    </DialogShell>
   );
 }

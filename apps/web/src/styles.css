@@ -24,7 +24,12 @@
   --color-code-number: var(--code-number);
   --color-code-literal: var(--code-literal);
   --color-code-punctuation: var(--code-punctuation);
-  --color-sidebar-ring: var(--sidebar-ring);
+  /* An environment named like a production one: a hue no status uses, never the failure red. */
+  --color-production: var(--production);
+  --color-row-hover: var(--row-hover);
+  --color-row-focus: var(--row-focus);
+  --color-selected: var(--selected);
+  --color-selected-border: var(--selected-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -92,11 +97,13 @@
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
+  /* The rail a shade off the page, the page the viewer is on two shades off the rail: the stock
+     0.97 on 0.985 hardly showed where one is. A little blue, as the dark theme. */
+  --sidebar: oklch(0.975 0.003 260);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent: oklch(0.93 0.008 260);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
@@ -114,12 +121,64 @@
   --code-number: oklch(0.52 0.14 55);
   --code-literal: oklch(0.48 0.18 300);
   --code-punctuation: oklch(0.555 0.01 260);
+  --production: oklch(0.52 0.2 335);
   /* The height of a row of a table, by density. */
   --row: 2.125rem;
+  /* The rows of a list, opaque: a pinned or sticky cell covers what scrolls under it. The chosen one
+     tinted and barred, 4.5:1 for the muted text on it, as the screen draws it (4.6 in theory). */
+  --row-hover: oklch(0.978 0.004 260);
+  --row-focus: oklch(0.962 0.006 260);
+  --selected: oklch(0.97 0.022 260);
+  --selected-border: oklch(0.55 0.15 260);
+  /* The shadow at the edge of what scrolls on: a table wider than its box. */
+  --edge-shadow: oklch(0 0 0 / 0.16);
 }
 
 :root[data-density="comfort"] {
   --row: 2.75rem;
+}
+
+/* The size of the text the viewer chose, relative to the one the browser sets (which they may have
+   raised): set by applyPreferences and the first script of index.html. */
+:root {
+  font-size: 93.75%;
+}
+:root[data-text-size="small"] {
+  font-size: 87.5%;
+}
+:root[data-text-size="large"] {
+  font-size: 100%;
+}
+
+/* On a touch screen, one step up: « Moyenne » would read small text at 11 px on a phone. A row is
+   44 px at least, whatever the density. */
+@media (pointer: coarse) {
+  :root {
+    font-size: 100%;
+    --row: max(2.75rem, 44px);
+  }
+  :root[data-text-size="small"] {
+    font-size: 93.75%;
+  }
+  :root[data-text-size="large"] {
+    font-size: 106.25%;
+  }
+  :root[data-density="comfort"] {
+    --row: max(3.25rem, 52px);
+  }
+}
+
+/* The notch and the home indicator of a phone (index.html asks for `viewport-fit=cover`), and the
+   height of the sticky header, which every sticky offset and the scroll padding read. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --header-h: calc(3rem + var(--safe-top));
+  /* What a value of the journal is written in: its fallback and its editor share it. */
+  --code-size: 0.78rem;
+  --code-leading: 1.55;
 }
 
 .dark {
@@ -169,6 +228,264 @@
   --code-number: oklch(0.81 0.12 60);
   --code-literal: oklch(0.79 0.13 300);
   --code-punctuation: oklch(0.62 0.012 260);
+  --production: oklch(0.75 0.15 335);
+  --row-hover: color-mix(in oklch, var(--muted) 45%, var(--background));
+  --row-focus: color-mix(in oklch, var(--muted) 70%, var(--background));
+  --selected: var(--accent);
+  --selected-border: var(--primary);
+  --edge-shadow: oklch(0 0 0 / 0.55);
+}
+
+/* Motion: three durations, three curves. An element comes in `base` on `enter` and goes in `fast`
+   on `exit`; a panel takes `slow`. Movement is a hint of direction (`shift`, `scale`), never a
+   trip. Only opacity, translate, scale and rotate move; nothing loops at rest. */
+:root {
+  /* Exits, the hover colours of controls, the swap of a copy icon, a chevron, a segmented control. */
+  --motion-fast: 100ms;
+  /* Entrances: menus, popovers, the palette, dialogs, backdrops, the pill, the notice. */
+  --motion-base: 150ms;
+  /* Panels: the side pane, a drawer; the glide of the bars of a timeline. */
+  --motion-slow: 220ms;
+  /* The fade of a mark on what changed: a decay, not a movement. */
+  --motion-flash: 1200ms;
+  /* What a short wait never shows: a loading line, the dimming of a stale list. */
+  --motion-wait: 250ms;
+  /* Front-loaded: legible from the first frames. */
+  --motion-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-move: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-shift: 4px;
+  --motion-scale: 0.97;
+  /* Opaque: a sticky or pinned cell that flashes never shows what scrolls under it. */
+  --flash: color-mix(in oklch, var(--status-running) 16%, var(--background));
+}
+
+/* Things fade, they do not move. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-shift: 0px;
+    --motion-scale: 1;
+    --motion-slow: var(--motion-base);
+  }
+}
+
+/* The tests that do not look at motion: everything at once (set by renderApp). */
+:root[data-motion-off] {
+  --motion-fast: 0s;
+  --motion-base: 0s;
+  --motion-slow: 0s;
+  --motion-flash: 0s;
+  --motion-wait: 0s;
+}
+
+/* A new theme is drawn at once: no control fades to it on its own. */
+:root[data-switching] *,
+:root[data-switching] *::before,
+:root[data-switching] *::after {
+  transition: none !important;
+}
+
+@theme inline {
+  /* duration-fast, duration-base, duration-slow, delay-wait, ease-enter, ease-exit, ease-move */
+  --transition-duration-fast: var(--motion-fast);
+  --transition-duration-base: var(--motion-base);
+  --transition-duration-slow: var(--motion-slow);
+  --transition-delay-wait: var(--motion-wait);
+  --ease-enter: var(--motion-enter);
+  --ease-exit: var(--motion-exit);
+  --ease-move: var(--motion-move);
+  /* The `transition-*` utilities without a duration of their own. */
+  --default-transition-duration: var(--motion-fast);
+  --default-transition-timing-function: var(--motion-move);
+  --animate-drop: drop var(--motion-base) var(--motion-enter);
+  --animate-peek-in: peek-in var(--motion-slow) var(--motion-enter);
+  --animate-settle: settle var(--motion-base) var(--motion-enter);
+  --animate-flash: flash var(--motion-flash) var(--motion-move);
+  --animate-bar-in: bar-in var(--motion-slow) var(--motion-enter);
+  /* Invisible for `--motion-wait`, then a fade: a fast read never flashes. */
+  --animate-appear: appear var(--motion-base) var(--motion-enter) var(--motion-wait) backwards;
+  /* The same fade at once: what takes the place of a loading line the viewer saw. */
+  --animate-fade-in: appear var(--motion-base) var(--motion-enter);
+  --animate-spin-slow: spin 2.4s linear infinite;
+  --animate-turn: spin 600ms linear infinite;
+
+  @keyframes drop {
+    from {
+      opacity: 0;
+      translate: 0 calc(var(--motion-shift) * -1);
+    }
+  }
+  @keyframes peek-in {
+    from {
+      opacity: 0;
+      translate: calc(var(--motion-shift) * 3) 0;
+    }
+  }
+  @keyframes settle {
+    from {
+      opacity: 0;
+      scale: var(--motion-scale);
+    }
+  }
+  @keyframes flash {
+    from {
+      background-color: var(--flash);
+    }
+  }
+  @keyframes bar-in {
+    from {
+      scale: 0 1;
+    }
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* A Base UI popup (menu, popover, dialog). Base UI unmounts the portal when the popup's own
+   transitions end, so its exit lasts as long as its backdrop's. Opened or closed from the keyboard
+   (`data-instant`), it changes at once. Mounted already open (a dialog whose code loads as it is
+   first asked for), it gets no `data-starting-style`: `@starting-style` gives it the same
+   entrance, its focus in it from the first frame. */
+@utility motion-popup {
+  transition-property: opacity, scale;
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--motion-enter);
+  @starting-style {
+    opacity: 0;
+    scale: var(--motion-scale);
+  }
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    scale: var(--motion-scale);
+  }
+  &[data-ending-style] {
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-exit);
+  }
+  &[data-instant] {
+    transition: none;
+  }
+}
+
+@utility motion-backdrop {
+  transition-property: opacity;
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--motion-enter);
+  @starting-style {
+    opacity: 0;
+  }
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-exit);
+  }
+  &[data-instant] {
+    transition: none;
+  }
+}
+
+/* A Base UI drawer from the left: it follows the finger while swiped, and slides in and out
+   (a fade in place when the viewer asks for less motion). While swiped, Base UI moves it under the
+   finger with an inline `transform`, which `translate` must not repeat; let go, that `transform`
+   goes back to none along with the slide, so the drawer goes on from where the finger left it. */
+@utility motion-drawer-left {
+  transition-property: translate, transform, opacity;
+  transition-duration: var(--motion-slow);
+  transition-timing-function: var(--motion-enter);
+  &[data-starting-style],
+  &[data-ending-style] {
+    translate: -100% 0;
+  }
+  &[data-swiping] {
+    transition-duration: 0s;
+    will-change: transform;
+    user-select: none;
+  }
+  /* After `data-swiping`: let go, Base UI sets this before it drops that, and the exit must run,
+     or Base UI unmounts the drawer at once and cuts its backdrop mid-fade. As long as the exit of
+     its backdrop, whatever the gesture: Base UI writes `--drawer-swipe-strength` after the slide
+     has started, too late to time it. */
+  &[data-ending-style] {
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-exit);
+  }
+  /* Flicked away, it goes on at the speed of the finger rather than start again from rest. */
+  &[data-swipe-dismiss][data-ending-style] {
+    transition-timing-function: var(--motion-enter);
+  }
+  /* Closed from the keyboard, as a dialog: at once. */
+  &[data-instant] {
+    transition: none;
+  }
+  /* It fades where it is: where the finger left it, if it was swiped. */
+  @media (prefers-reduced-motion: reduce) {
+    &[data-starting-style],
+    &[data-ending-style] {
+      translate: var(--drawer-swipe-movement-x, 0px) 0;
+      opacity: 0;
+    }
+    &[data-ending-style] {
+      transition-property: opacity;
+    }
+  }
+}
+
+/* A target larger than what it draws: 24 px at least with a mouse, 44 px on a touch screen, around
+   a control that must keep its size (a sort button, a link in a line, a crumb). Not on an element
+   that clips (`truncate`), which would cut it: cut a child of it instead, or give it a real
+   `min-h`. */
+@utility hit-area {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 24px);
+    height: max(100%, 24px);
+    translate: -50% -50%;
+  }
+  @media (pointer: coarse) {
+    &::after {
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+    }
+  }
+}
+
+/* Out of any layer, so that no utility of a field wins: Safari on iOS zooms into a field written
+   under 16 px as it takes the focus, and does not zoom back. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: max(1rem, 16px);
+  }
+  /* The search panel of CodeMirror: its scoped theme is beaten by one more class. */
+  .cm-panel.cm-search input,
+  .cm-panel.cm-search button {
+    font-size: max(1rem, 16px);
+    min-height: 2.75rem;
+  }
+}
+
+/* Forced colours (« Contraste élevé » of Windows) paint no box-shadow: the rings and inset rings
+   that show the focus of a row, a step, a button, would show nothing. An outline, painted in the
+   colour of the system, stands in for them, on the highlighted item of a menu or of the palette
+   too, whose focus stays in its field. Out of any layer: `outline-none` is a utility. */
+@media (forced-colors: active) {
+  :focus-visible,
+  [data-highlighted] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 @layer base {
@@ -177,11 +494,26 @@
   }
   body {
     @apply bg-background text-foreground;
-    /* A long email or name wraps instead of widening the page on a phone. */
-    overflow-wrap: anywhere;
+    /* A long word wraps as a last resort instead of widening the page, without shrinking a table,
+       a flex or a grid item below its longest word (`anywhere` would, letter by letter). Long
+       tokens (an address, an id) take `wrap-anywhere` where they are. */
+    overflow-wrap: break-word;
   }
   html {
     @apply font-sans;
+    /* The scroll bar keeps its place on a short page: nothing moves sideways between pages. */
+    scrollbar-gutter: stable;
+    /* What the keyboard brings into view stays out from under the sticky header. */
+    scroll-padding-top: calc(var(--header-h) + 0.5rem);
+    scroll-padding-bottom: var(--safe-bottom);
+  }
+  /* No grey flash on a tap, and no wait for a double tap (nor a zoom on a row opened by one). */
+  a,
+  button,
+  summary,
+  [role="row"] {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
   /* The z-indexes of the app (sticky header, pinned cells) stay inside it: the dialogs and
      popups of Base UI, portalled after it in body, are drawn above all of them. */
@@ -195,7 +527,8 @@
   .font-mono {
     font-variant-numeric: tabular-nums;
   }
+  /* One size for the heading of every page: a console's pages are tools, not articles. */
   h1 {
-    @apply font-heading text-2xl font-semibold;
+    @apply font-heading text-xl font-semibold;
   }
 }

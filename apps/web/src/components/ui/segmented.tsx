@@ -1,24 +1,36 @@
+import { pressable } from "#src/components/ui/toggle-chip";
 import { cn } from "#src/lib/utils";
 
-/** A choice among a few, all in sight: each option a button that says whether it is the one. */
+/**
+ * A choice among a few, all in sight, on one line: each option a button that says whether it is
+ * the one. The chosen one is lifted (a surface, a ring, a shadow) in a moment; no thumb slides
+ * between them.
+ */
 export function Segmented<Value extends string | number | boolean>({
   label,
   value,
   options,
   onChange,
+  size = "default",
   className,
 }: {
   label: string;
   value: Value;
   options: { value: Value; label: string }[];
   onChange: (value: Value) => void;
+  /** `sm`: 28 px, as tall as the chips and the fields of a toolbar; its options 24 px. */
+  size?: "default" | "sm";
   className?: string;
 }) {
   return (
     <div
       role="group"
       aria-label={label}
-      className={cn("inline-flex flex-wrap rounded-lg border bg-muted/40 p-0.5 text-sm", className)}
+      className={cn(
+        "inline-flex max-w-full rounded-lg border bg-muted/40",
+        size === "sm" ? "p-px text-xs" : "p-0.5 text-sm",
+        className,
+      )}
     >
       {options.map((option) => (
         <button
@@ -26,7 +38,13 @@ export function Segmented<Value extends string | number | boolean>({
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className="rounded-md px-2.5 py-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+          className={cn(
+            pressable,
+            // A ring of its own (inset, not the one of the focus): white on a white card, the
+            // chosen one read only by its colour.
+            size === "sm" ? "px-2" : "px-2.5 py-1",
+            "rounded-md whitespace-nowrap text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:inset-ring-1 aria-pressed:inset-ring-input dark:aria-pressed:bg-accent",
+          )}
         >
           {option.label}
         </button>

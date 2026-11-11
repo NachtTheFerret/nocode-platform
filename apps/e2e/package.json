@@ -2,12 +2,18 @@
   "name": "@repo/e2e",
   "private": true,
   "type": "module",
+  "imports": {
+    "#fixtures/*": "./fixtures/*.ts",
+    "#tests/*": "./tests/*.ts"
+  },
   "scripts": {
     "e2e": "playwright test",
+    "fake-admin-api": "node fixtures/fake-admin-api.ts",
     "lint": "oxlint",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@axe-core/playwright": "catalog:",
     "@playwright/test": "catalog:",
     "@repo/api": "workspace:*",
     "@repo/tsconfig": "workspace:*",

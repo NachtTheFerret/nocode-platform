@@ -1,25 +1,31 @@
-import { RUN_STATUSES, runStatusSchema } from "@repo/schemas";
+import { runStatusSchema } from "@repo/schemas";
 import { keepPreviousData } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, ArrowUp, Pause, Radio, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 
 import { useListEnvironmentRuns, useListEnvironmentWorkflows } from "#src/api/generated/api";
 import { useEnvironmentOf } from "#src/components/environment-state";
-import { FilterMenu } from "#src/components/filter-menu";
-import { LoadError, Loading } from "#src/components/load-state";
-import { PageHeader } from "#src/components/page-header";
-import { PageHeading } from "#src/components/page-heading";
+import { Loading, QueryState, StaleNotice } from "#src/components/load-state";
+import { PageBody, pageColumn, PageTitle } from "#src/components/page-frame";
+import { environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { RunPeek } from "#src/components/run-peek";
-import { RunsTable } from "#src/components/runs-table";
-import { RunStatusIcon } from "#src/components/status";
-import { Button } from "#src/components/ui/button";
-import { announce } from "#src/lib/announce";
-import { copyText } from "#src/lib/clipboard";
-import { KEYMAP, useShortcut } from "#src/lib/keymap";
-import { type Preferences, setPreferences, usePreferences } from "#src/lib/preferences";
-import { failureOf, RUN_STATUS, retryUnlessEnvironment } from "#src/lib/runs";
+import { LiveToggle } from "#src/components/runs/live-toggle";
+import { NewRunsPill } from "#src/components/runs/new-runs-pill";
+import { RefreshButton } from "#src/components/runs/refresh-button";
+import { RunCards } from "#src/components/runs/run-cards";
+import { RowMenu, useRowMenu } from "#src/components/runs/run-row-menu";
+import { RunsEmpty } from "#src/components/runs/runs-empty";
+import { RunsPager } from "#src/components/runs/runs-pager";
+import { RunsTable } from "#src/components/runs/runs-table";
+import { type RunsFilters, RunsToolbar } from "#src/components/runs/runs-toolbar";
+import { useHeldRows } from "#src/components/runs/use-held-rows";
+import { useRunsKeys } from "#src/components/runs/use-runs-keys";
+import { useChanged, useChanges } from "#src/lib/changes";
+import { focusPageHeading, focusRun, runElement } from "#src/lib/focus";
+import { runLink } from "#src/lib/links";
+import { usePhone } from "#src/lib/media";
+import { usePreferences } from "#src/lib/preferences";
+import { retryUnlessEnvironment } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
 const search = z.object({
@@ -27,7 +33,7 @@ const search = z.object({
   status: runStatusSchema.optional().catch(undefined),
   /** The last run of the previous page. */
   after: z.uuid().optional().catch(undefined),
-  /** The run open in the side pane. */
+  /** The run chosen in the list: beside it, over it on a tablet, only marked on a phone. */
   run: z.uuid().optional().catch(undefined),
 });
 
@@ -41,34 +47,20 @@ export const Route = createFileRoute("/projects/$projectId/environments/$environ
 });
 
 /**
- * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
- * phase 3, step 3): a project before them answers 400 to `status=paused`.
+ * The runs of an environment, the most recent first, a page at a time, live on the first page. On a
+ * phone, cards that open the page of their run; from a tablet, a table, and the chosen run in a
+ * pane: over the list up to a laptop (it keeps its width, and goes on scrolling behind), beside it
+ * from 1280 px.
  */
-const FILTERED_STATUSES = RUN_STATUSES.filter((status) => status !== "paused");
-
-/** After a control that goes away when used, the focus goes to the heading of the page. */
-function focusHeading() {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>("main h1")?.focus());
-}
-
-type Live = Preferences["live"];
-
-/**
- * The pace the live mode had when the viewer stopped it here: started again, it takes it back. For
- * the time the tab is open; the preferences keep only the current pace.
- */
-let resume: Exclude<Live, 0> = 5;
-
-const numbers = new Intl.NumberFormat("fr-FR");
-
 function RunsPage() {
   const { projectId, environmentId } = Route.useParams();
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const router = useRouter();
   const preferences = usePreferences();
+  const phone = usePhone();
   const { project, environment } = useEnvironmentOf(projectId, environmentId);
-  const params = { projectId, environmentId };
+  const ids = { projectId, environmentId };
 
   const live = preferences.live > 0 && query.after === undefined;
   const runs = useListEnvironmentRuns(
@@ -92,7 +84,6 @@ function RunsPage() {
     query: { retry: retryUnlessEnvironment },
   });
 
-  // Live, new runs come above without pushing the rows away: a pill says how many, and shows them.
   const listKey = JSON.stringify([
     projectId,
     environmentId,
@@ -101,53 +92,23 @@ function RunsPage() {
     query.after,
     preferences.pageSize,
   ]);
-  const [shown, setShown] = useState<{ key: string; ids: Set<string> } | null>(null);
-  const data = runs.isPlaceholderData ? undefined : runs.data;
-  // The first read of a list sets what it shows: during the render, as React stores what an
-  // earlier render saw, never in an effect that would render twice. And when none of the rows
-  // shown is left on the page (they finished, or were pushed out), the page shows what it has.
-  if (
-    data &&
-    (shown?.key !== listKey ||
-      (data.runs.length > 0 && !data.runs.some((run) => shown.ids.has(run.id))))
-  ) {
-    setShown({ key: listKey, ids: new Set(data.runs.map((run) => run.id)) });
-  }
-  const ids = shown?.key === listKey ? shown.ids : undefined;
-  const newcomers = data && ids ? data.runs.filter((run) => !ids.has(run.id)) : [];
-  const rows = useMemo(
-    () =>
-      runs.data ? (ids ? runs.data.runs.filter((run) => ids.has(run.id)) : runs.data.runs) : [],
-    [runs.data, ids],
+  const { rows, newcomers, showAll } = useHeldRows(runs, listKey);
+  // What a read changed in the rows shown: none before the first read, nor while those of other
+  // filters load.
+  const changes = useChanges(
+    runs.data && !runs.isPlaceholderData ? rows : undefined,
+    listKey,
+    (run) => run.id,
+    (run) => run.status,
   );
+  const menu = useRowMenu();
 
-  // The runs whose status changed since the last read, marked a moment.
-  const [seen, setSeen] = useState(runs.data);
-  const [fresh, setFresh] = useState<Set<string>>(new Set());
-  if (runs.data !== seen) {
-    const before = new Map(seen?.runs.map((run) => [run.id, run.status]));
-    setSeen(runs.data);
-    setFresh(
-      new Set(
-        (runs.data?.runs ?? [])
-          .filter((run) => before.has(run.id) && before.get(run.id) !== run.status)
-          .map((run) => run.id),
-      ),
-    );
-  }
-  useEffect(() => {
-    if (fresh.size === 0) {
-      return;
-    }
-    const timer = setTimeout(() => setFresh(new Set()), 1500);
-    return () => clearTimeout(timer);
-  }, [fresh]);
-
-  const filter = (change: Partial<z.infer<typeof search>>) => {
+  const filter = (change: RunsFilters) => {
     void navigate({ search: (previous) => ({ ...previous, ...change, after: undefined }) });
-    focusHeading();
+    // The control used may go away: the focus goes to the heading of the page.
+    focusPageHeading();
   };
-  // The same list with another run beside it: the page stays where it is.
+  // The same list with another run chosen: the page stays where it is.
   const select = (id: string | undefined) =>
     navigate({
       search: (previous) => ({ ...previous, run: id }),
@@ -158,260 +119,186 @@ function RunsPage() {
     const was = query.run;
     void select(undefined);
     // Back to the row it was opened from, or to the heading when that row is no longer on the page.
-    requestAnimationFrame(() =>
-      (
-        document.querySelector<HTMLElement>(`[data-run="${was}"]`) ??
-        document.querySelector<HTMLElement>("main h1")
-      )?.focus(),
-    );
-  };
-  const open = (id: string) =>
-    navigate({
-      to: "/projects/$projectId/environments/$environmentId/runs/$runId",
-      params: { ...params, runId: id },
-    });
-  const linkOf = (id: string) =>
-    router.buildLocation({
-      to: "/projects/$projectId/environments/$environmentId/runs/$runId",
-      params: { ...params, runId: id },
-    }).href;
-  // The cursor of the list read for these filters: never that of the previous ones, shown while
-  // the new list loads, which would skip its runs newer than it.
-  const next = data?.next ?? undefined;
-  const older = () => {
-    if (next) {
-      void navigate({ search: (previous) => ({ ...previous, after: next }) });
-      focusHeading();
+    if (was) {
+      focusRun(was);
     }
   };
+  const open = (id: string) => navigate(runLink({ ...ids, runId: id }));
+  const linkOf = (id: string) => router.buildLocation(runLink({ ...ids, runId: id })).href;
+  // The cursor of the list read for these filters: never that of the previous ones, shown while
+  // the new list loads, which would skip its runs newer than it.
+  const data = runs.isPlaceholderData ? undefined : runs.data;
+  const next = data?.next ?? undefined;
+  const older = next
+    ? () => {
+        void navigate({ search: (previous) => ({ ...previous, after: next }) });
+        focusPageHeading();
+      }
+    : undefined;
+  const newer = query.after !== undefined ? () => filter({}) : undefined;
 
-  const move = (by: number) => {
+  const index = rows.findIndex((run) => run.id === query.run);
+  /**
+   * The run `by` rows away from the chosen one, or the first. From the keys, the focus goes with it;
+   * from the buttons of the pane, it stays on the button, and the row only comes into sight.
+   */
+  const move = (by: number, { focus = true } = {}) => {
     if (rows.length === 0) {
       return;
     }
-    const index = rows.findIndex((run) => run.id === query.run);
     const target = rows[Math.min(rows.length - 1, Math.max(0, index < 0 ? 0 : index + by))]!;
     void select(target.id);
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(`[data-run="${target.id}"]`)?.focus(),
-    );
+    if (focus) {
+      focusRun(target.id);
+    } else {
+      requestAnimationFrame(() => runElement(target.id)?.scrollIntoView({ block: "nearest" }));
+    }
   };
-  useShortcut(KEYMAP.next, () => move(1));
-  useShortcut(KEYMAP.previous, () => move(-1));
-  // Enter opens the run from its row, which has the focus: never from a button or a link.
-  useShortcut(KEYMAP.close, close, query.run !== undefined);
-  useShortcut(
-    KEYMAP.copy,
-    async () =>
-      query.run &&
-      announce((await copyText(query.run)) ? "Identifiant copié" : "La copie a échoué"),
-    query.run !== undefined,
-  );
-  useShortcut(KEYMAP.newer, () => filter({}), query.after !== undefined);
-  useShortcut(KEYMAP.older, older, next !== undefined);
-  useShortcut(KEYMAP.refresh, () => runs.refetch());
+  useRunsKeys({
+    selected: query.run,
+    onMove: move,
+    onClose: close,
+    onNewer: newer,
+    onOlder: older,
+  });
 
-  const crumbs = [
-    { label: "Projets", link: { to: "/" } as const },
-    {
-      label: project?.name ?? "Projet",
-      link: { to: "/projects/$projectId", params: { projectId } } as const,
-    },
-    {
-      label: environment?.name ?? "Environnement",
-      link: { to: "/projects/$projectId/environments/$environmentId", params } as const,
-    },
+  // The pane opens with a short slide, never as it goes to another run, nor on a page that opens
+  // with it (a link): a phone has none.
+  const peeking = query.run !== undefined && !phone;
+  const opened = useChanged(peeking) && peeking;
+
+  const crumbs = environmentCrumbs(
+    ids,
+    { project: project?.name, environment: environment?.name },
     { label: "Runs" },
-  ];
-  const filtered = query.workflow !== undefined || query.status !== undefined;
-  const count = rows.length;
+  );
+  const liveToggle = <LiveToggle reading={live} />;
 
   return (
     <>
-      <title>{`Runs · ${environment?.name ?? ""}`}</title>
+      <PageTitle parts={["Runs", environment?.name]} />
       <PageHeader
         crumbs={crumbs}
         environment={environment?.name}
         actions={
           <>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-pressed={preferences.live > 0}
-              title={
-                preferences.live > 0
-                  ? `Relue toutes les ${preferences.live} s : cliquer pour arrêter`
-                  : `Arrêté : cliquer pour relire toutes les ${resume} s`
-              }
-              onClick={() => {
-                if (preferences.live > 0) {
-                  resume = preferences.live as Exclude<Live, 0>;
-                }
-                setPreferences({ live: preferences.live > 0 ? 0 : resume });
-              }}
-              className={cn(live && "text-status-completed")}
-            >
-              {preferences.live > 0 ? <Radio aria-hidden /> : <Pause aria-hidden />}
-              {preferences.live > 0 ? `Direct · ${preferences.live} s` : "Direct arrêté"}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Relire maintenant (R)"
-              title="Relire maintenant (R)"
-              onClick={() => runs.refetch()}
-            >
-              <RefreshCw
-                aria-hidden
-                className={cn(runs.isFetching && "motion-safe:animate-spin")}
-              />
-            </Button>
+            {!phone && liveToggle}
+            <RefreshButton onRefresh={() => runs.refetch()} fetching={runs.isFetching} />
           </>
         }
       />
-      <div className={cn("grid", query.run && "lg:grid-cols-[minmax(0,1fr)_28rem]")}>
-        <div className="min-w-0 space-y-3 p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <PageHeading className="mr-2 text-xl">Runs</PageHeading>
-            <FilterMenu
-              label="Workflow"
-              value={query.workflow}
-              onChange={(workflow) => filter({ workflow })}
-              state={workflows.data ? "ready" : workflows.isPending ? "loading" : "error"}
-              options={(workflows.data?.workflows ?? []).map((workflow) => ({
-                value: workflow.slug,
-                label: workflow.slug,
-              }))}
-            />
-            <FilterMenu
-              label="Statut"
-              value={query.status}
-              onChange={(status) => filter({ status: runStatusSchema.safeParse(status).data })}
-              options={FILTERED_STATUSES.map((status) => ({
-                value: status,
-                label: RUN_STATUS[status].label,
-                icon: <RunStatusIcon status={status} className="size-3.5" />,
-              }))}
-            />
-            {filtered && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => filter({ workflow: undefined, status: undefined })}
-              >
-                Tout effacer
-              </Button>
-            )}
-            <span role="status" className="ml-auto text-xs text-muted-foreground">
-              {runs.isPlaceholderData
-                ? "Chargement…"
-                : runs.data
-                  ? `${count} run${count > 1 ? "s" : ""} sur cette page, du plus récent au plus ancien`
-                  : ""}
-            </span>
-          </div>
-
-          {/* A live region that is always there, so that a screen reader says the pill as it comes;
-              out of the flow while it is empty. */}
-          <div role="status" className={newcomers.length > 0 ? "flex justify-center" : "sr-only"}>
-            {newcomers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (data) {
-                    setShown({ key: listKey, ids: new Set(data.runs.map((run) => run.id)) });
-                  }
-                  focusHeading();
-                }}
-                className="flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-sm text-primary hover:bg-primary/15"
-              >
-                <ArrowUp aria-hidden className="size-3.5" />
-                {newcomers.length > 1
-                  ? `${numbers.format(newcomers.length)} nouveaux runs : les afficher`
-                  : "1 nouveau run : l'afficher"}
-              </button>
-            )}
-          </div>
-
-          {!runs.data ? (
-            runs.isPending ? (
-              <Loading>Chargement des runs…</Loading>
-            ) : (
-              <LoadError onRetry={runs.refetch}>{failureOf(runs.error)}</LoadError>
-            )
-          ) : (
-            <>
-              {runs.isError && (
-                <p role="status" className="text-sm text-status-waiting">
-                  {failureOf(runs.error)} : la liste est montrée telle qu'elle était.
-                </p>
-              )}
-              {/* Empty when the page of the project is: never for runs kept behind the pill. The
+      {/* The column of the page holds the list and, beside it from `xl`, the pane. */}
+      <div
+        className={cn(
+          "grid grid-cols-1",
+          pageColumn.wide,
+          peeking && "xl:grid-cols-[minmax(0,1fr)_24rem] 2xl:grid-cols-[minmax(0,1fr)_28rem]",
+        )}
+      >
+        <PageBody className="min-w-0 gap-3">
+          <RunsToolbar
+            filters={query}
+            workflows={{
+              slugs: (workflows.data?.workflows ?? []).map((workflow) => workflow.slug),
+              state: workflows.data ? "ready" : workflows.isPending ? "loading" : "error",
+            }}
+            onFilter={filter}
+            count={runs.isPlaceholderData ? "loading" : runs.data ? rows.length : undefined}
+            aside={phone && liveToggle}
+          />
+          <QueryState query={runs} loading="Chargement des runs…">
+            {(list) => (
+              <>
+                <StaleNotice query={runs} className="rounded-md bg-status-waiting/12 px-3 py-2">
+                  La relecture a échoué : la liste est montrée telle qu'elle était.
+                </StaleNotice>
+                {/* Empty when the page of the project is: never for runs kept behind the pill. The
                   empty page of the previous filters, while the new ones load, says nothing of
                   these. */}
-              {runs.data.runs.length === 0 && runs.isPlaceholderData ? (
-                <Loading>Chargement des runs…</Loading>
-              ) : runs.data.runs.length === 0 ? (
-                <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-                  {filtered ? (
-                    <>
-                      Aucun run avec ces filtres.{" "}
-                      <Button
-                        variant="link"
-                        size="sm"
-                        onClick={() => filter({ workflow: undefined, status: undefined })}
-                      >
-                        Retirer les filtres
-                      </Button>
-                    </>
-                  ) : query.after ? (
-                    "Plus aucun run plus ancien."
-                  ) : (
-                    "Aucun run pour l'instant : ils apparaîtront ici dès que l'application en lancera."
-                  )}
-                </div>
-              ) : (
-                <div className="rounded-xl border bg-card">
-                  <RunsTable
-                    runs={rows}
-                    selected={query.run}
-                    fresh={fresh}
-                    stale={runs.isPlaceholderData}
-                    onSelect={(id) => select(id)}
-                    onOpen={open}
-                    linkOf={linkOf}
-                    onFilterWorkflow={(workflow) => filter({ workflow })}
+                {list.runs.length === 0 && runs.isPlaceholderData ? (
+                  <Loading>Chargement des runs…</Loading>
+                ) : list.runs.length === 0 ? (
+                  <RunsEmpty
+                    filtered={query.workflow !== undefined || query.status !== undefined}
+                    older={query.after !== undefined}
+                    onClear={() => filter({ workflow: undefined, status: undefined })}
                   />
-                </div>
-              )}
-              <nav aria-label="Pages de runs" className="flex items-center gap-2 text-sm">
-                {query.after && (
-                  <Button variant="outline" size="sm" onClick={() => filter({})}>
-                    <ArrowLeft aria-hidden /> Les plus récents
-                  </Button>
+                ) : (
+                  <div className="relative">
+                    <NewRunsPill
+                      count={newcomers.length}
+                      onShow={() => {
+                        showAll();
+                        // The new runs are at the top: there, at once.
+                        window.scrollTo({ top: 0 });
+                        focusPageHeading({ preventScroll: true });
+                      }}
+                    />
+                    {phone ? (
+                      <RunCards
+                        runs={rows}
+                        selected={query.run}
+                        changes={changes}
+                        stale={runs.isPlaceholderData}
+                        menu={menu}
+                        ids={ids}
+                      />
+                    ) : (
+                      <RunsTable
+                        runs={rows}
+                        selected={query.run}
+                        changes={changes}
+                        stale={runs.isPlaceholderData}
+                        menu={menu}
+                        onSelect={(id) => void select(id)}
+                        onOpen={open}
+                      />
+                    )}
+                    <RowMenu
+                      menu={menu}
+                      linkOf={linkOf}
+                      onOpen={open}
+                      onFilterWorkflow={(workflow) => filter({ workflow })}
+                    />
+                  </div>
                 )}
-                {next && (
-                  <Button variant="outline" size="sm" onClick={older}>
-                    Runs plus anciens <ArrowRight aria-hidden />
-                  </Button>
-                )}
-                {query.after && preferences.live > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    Le direct ne relit que la première page.
-                  </span>
-                )}
-              </nav>
-            </>
-          )}
-        </div>
-        {query.run && (
-          // Beside the list on a wide screen, under it on a narrow one: never over it.
-          <div className="border-t lg:sticky lg:top-12 lg:h-[calc(100dvh-3rem)] lg:border-t-0">
+                <RunsPager
+                  onNewer={newer}
+                  onOlder={older}
+                  note={
+                    query.after && preferences.live > 0
+                      ? "Le direct ne relit que la première page."
+                      : undefined
+                  }
+                />
+              </>
+            )}
+          </QueryState>
+        </PageBody>
+        {peeking && (
+          <div
+            className={cn(
+              // Over the list up to `xl`, against the right edge under the header: the list keeps its
+              // width, and goes on scrolling behind. Not modal: a click on another row swaps the run.
+              // Its edge drawn twice, in both themes: its border (that of the pane), stronger than
+              // between two blocks, and a shadow cast on the list, as dark as the dark ground needs
+              // to show it. Never a page cut in two.
+              "fixed top-(--header-h) right-0 bottom-0 z-20 w-[min(28rem,calc(100vw-4rem))] bg-card pr-(--safe-right) pb-(--safe-bottom) shadow-[-16px_0_40px_-8px_var(--pane-shadow)] [--pane-shadow:var(--edge-shadow)] *:border-input/50 dark:[--pane-shadow:oklch(0_0_0/0.85)]",
+              // Beside it from `xl`, as tall as the screen under the header, a block among the others.
+              // Where the column is narrower than the page (from 100rem), it ends short of the right
+              // edge of the screen: its border closes that side too.
+              "xl:sticky xl:right-auto xl:bottom-auto xl:z-auto xl:h-[calc(100dvh-var(--header-h))] xl:w-auto xl:pr-0 xl:pb-0 xl:shadow-none xl:*:border-border @min-[100rem]/main:*:border-r",
+              opened && "animate-peek-in",
+            )}
+          >
             <RunPeek
               projectId={projectId}
               environmentId={environmentId}
-              runId={query.run}
+              runId={query.run!}
               onClose={close}
+              onMove={(by) => move(by, { focus: false })}
+              hasPrevious={index > 0}
+              hasNext={rows.length > 0 && index < rows.length - 1}
             />
           </div>
         )}

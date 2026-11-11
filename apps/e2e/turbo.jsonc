@@ -5,8 +5,13 @@
     "e2e": {
       "dependsOn": ["^build"],
       "cache": false,
-      // The API under test reads its .env, as in dev.
-      "env": ["CI"],
+      "env": [
+        "CI",
+        // The ports of the servers it starts, when 3901, 3100 or 4173 are taken (fixtures/servers.ts).
+        "E2E_ADMIN_PORT",
+        "E2E_API_PORT",
+        "E2E_WEB_PORT",
+      ],
     },
   },
 }

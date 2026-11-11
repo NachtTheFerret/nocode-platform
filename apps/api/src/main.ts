@@ -45,4 +45,5 @@ await step("that Postgres is up", async () => {
 // end feature:workflow
 
 SwaggerModule.setup("docs", app, createOpenApiDocument(app));
-await app.listen(app.get<ApiEnv>(ENV).PORT);
+const { PORT, HOST } = app.get<ApiEnv>(ENV);
+await app.listen(PORT, HOST);

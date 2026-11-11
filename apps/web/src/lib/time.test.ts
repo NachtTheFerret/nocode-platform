@@ -4,7 +4,37 @@ import { render } from "vitest-browser-react";
 
 import { Time } from "#src/components/time";
 import { DEFAULT_PREFERENCES } from "#src/lib/preferences";
-import { absolute, describe as describeDate } from "#src/lib/time";
+import { absolute, ago, describe as describeDate, duration, useNow } from "#src/lib/time";
+
+const now = Date.parse("2026-11-10T12:00:00.000Z");
+const before = (ms: number) => new Date(now - ms).toISOString();
+
+describe("ago", () => {
+  it("says a moment in the unit that suits it", () => {
+    expect(ago(before(30_000), now)).toBe("il y a 30 secondes");
+    expect(ago(before(3 * 60_000), now)).toBe("il y a 3 minutes");
+    expect(ago(before(2 * 3_600_000), now)).toBe("il y a 2 heures");
+    expect(ago(null, now)).toBe("—");
+  });
+
+  it("goes to the next unit once rounded up to it", () => {
+    expect(ago(before(59_600), now)).toBe("il y a 1 minute");
+    expect(ago(before(59.6 * 60_000), now)).toBe("il y a 1 heure");
+  });
+});
+
+describe("duration", () => {
+  it("says a duration in the unit that suits it", () => {
+    expect(duration(before(40), before(0))).toBe("40 ms");
+    expect(duration(before(1200), before(0))).toBe("1,2 s");
+    expect(duration(before(65 * 60_000), before(0))).toBe("1 h 5 min");
+    expect(duration(before(3 * 60_000), null, now)).toBe("3 min");
+  });
+
+  it("goes to the next unit once rounded up to it", () => {
+    expect(duration(before(59_960), before(0))).toBe("1 min");
+  });
+});
 
 describe("a date", () => {
   const iso = "2026-11-10T09:05:07.042Z";
@@ -43,5 +73,25 @@ describe("the clock of the page", () => {
     await expect.element(second.locator).toHaveTextContent("maintenant");
     // The dates already shown move on with it.
     await expect.element(first.locator).toHaveTextContent("il y a 10 secondes");
+  });
+
+  it("moves on once for a render that takes long, not again for each render it causes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    let renders = 0;
+    // A render of 600 ms on the clock: a large value, a slow phone.
+    function Slow() {
+      const now = useNow();
+      // oxlint-disable-next-line react/globals -- it stands for a slow render: the clock moves as it renders
+      renders += 1;
+      vi.setSystemTime(start + renders * 600);
+      return createElement("span", null, now);
+    }
+
+    const screen = await render(createElement(Slow));
+
+    expect(screen.container.textContent).toMatch(/^\d+$/);
+    // One catch-up, and the render it causes: never a chain of them until React gives up.
+    expect(renders).toBeLessThanOrEqual(3);
   });
 });

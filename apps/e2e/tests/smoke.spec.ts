@@ -16,9 +16,12 @@ test("the page takes its theme, density and text size before the app draws it: t
   await page.route("**/assets/*.js", (route) => route.abort());
   await page.goto("/");
   const html = page.locator("html");
+  // The size is the stylesheet's, by the attribute: a coarse pointer takes it a step up.
+  const fontSize = () => html.evaluate((element) => getComputedStyle(element).fontSize);
   await expect(html).toHaveClass(/dark/);
   await expect(html).toHaveAttribute("data-density", "compact");
-  await expect(html).toHaveAttribute("style", /font-size: 93\.75%/);
+  await expect(html).toHaveAttribute("data-text-size", "medium");
+  expect(await fontSize()).toBe("15px");
 
   await page.evaluate(() =>
     localStorage.setItem(
@@ -30,5 +33,6 @@ test("the page takes its theme, density and text size before the app draws it: t
   await expect(html).not.toHaveClass(/dark/);
   await expect(html).toHaveAttribute("style", /color-scheme: light/);
   await expect(html).toHaveAttribute("data-density", "comfort");
-  await expect(html).toHaveAttribute("style", /font-size: 87\.5%/);
+  await expect(html).toHaveAttribute("data-text-size", "small");
+  expect(await fontSize()).toBe("14px");
 });

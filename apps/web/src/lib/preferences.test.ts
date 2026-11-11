@@ -109,9 +109,18 @@ describe("the preferences", () => {
 describe("the first script of index.html", () => {
   const script = /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? "";
 
+  /** A page of its own, with the colour of the browser around it. */
+  function blank() {
+    const root = document.createElement("html");
+    const color = document.createElement("meta");
+    color.name = "theme-color";
+    root.append(color);
+    return root;
+  }
+
   /** What it makes of the page before the app loads, on an element of its own. */
   function before(saved: string | null) {
-    const root = document.createElement("html");
+    const root = blank();
     const storage = { getItem: () => saved };
     // oxlint-disable-next-line typescript/no-implied-eval -- the script as the page runs it, on stand-ins
     new Function("document", "localStorage", script)({ documentElement: root }, storage);
@@ -120,7 +129,7 @@ describe("the first script of index.html", () => {
 
   /** What the app makes of the same value once it runs. */
   function after(saved: string | null) {
-    const root = document.createElement("html");
+    const root = blank();
     let value: unknown = {};
     try {
       value = JSON.parse(saved ?? "{}");
@@ -152,6 +161,8 @@ describe("the first script of index.html", () => {
     expect(shown.classList.contains("dark")).toBe(applied.classList.contains("dark"));
     expect(shown.style.colorScheme).toBe(applied.style.colorScheme);
     expect(shown.dataset.density).toBe(applied.dataset.density);
-    expect(shown.style.fontSize).toBe(applied.style.fontSize);
+    expect(shown.dataset.textSize).toBe(applied.dataset.textSize);
+    expect(shown.querySelector("meta")?.content).toBe(applied.querySelector("meta")?.content);
+    expect(shown.querySelector("meta")?.content).toMatch(/^#[0-9a-f]{6}$/);
   });
 });

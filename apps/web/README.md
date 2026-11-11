@@ -4,8 +4,9 @@ SPA React 19 : Vite 8, routes en fichiers TanStack Router, TanStack Query et For
 shadcn/ui sur Base UI. C'est la console de l'outil no-code, en français, sombre par défaut :
 
 - une barre latérale avec les projets, leurs environnements (joignable ou non, échecs des
-  dernières 24 h), une palette (`Ctrl K`) et les raccourcis (`?`, une seule carte dans
-  `src/lib/keymap.ts`) ;
+  dernières 24 h, leurs runs), une palette (`Ctrl K`) et les raccourcis (`?`, une seule carte dans
+  `src/lib/keymap.ts`) ; sous 1024 px, la même dans un tiroir qu'ouvre le bouton de l'en-tête (ou
+  `Ctrl B`), et sous 768 px une palette en plein écran ;
 - l'accueil (les projets), la page d'un projet (ses environnements), la vue d'ensemble d'un
   environnement (ses comptes, son moteur, ses workflows, ses derniers échecs), la liste de ses runs
   (un tableau TanStack Table dont chacun range les colonnes, des filtres en puces, le direct, un

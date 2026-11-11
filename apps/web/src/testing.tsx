@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { http, passthrough } from "msw";
 import { setupWorker } from "msw/browser";
-import { afterAll, afterEach, beforeAll } from "vitest";
+import { Fragment, StrictMode } from "react";
+import { afterAll, afterEach, beforeAll, expect, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import {
@@ -11,23 +12,87 @@ import {
   PREFERENCES_KEY,
   resetPreferences,
 } from "#src/lib/preferences";
+import { createQueryClient } from "#src/query-client";
 import { createAppRouter } from "#src/router";
 
-/** The whole SPA, routes included, opened at `path`, with the preferences of a new viewer. */
-export function renderApp(path: string) {
-  localStorage.removeItem(PREFERENCES_KEY);
-  resetPreferences();
+export interface RenderOptions {
+  /**
+   * The preferences the viewer kept, as a reload of the page reads them: what the test stored
+   * before. By default, those of a new viewer.
+   */
+  keepPreferences?: boolean;
+  /**
+   * In StrictMode, as main.tsx renders it in dev: React mounts each effect twice, and the first
+   * read of each query is cancelled and asked again. Off by default: the other tests count the
+   * requests a page makes, as a built page makes them.
+   */
+  strict?: boolean;
+}
+
+/**
+ * The whole SPA, routes included, opened at `path`, as main.tsx makes it: the query client of the
+ * app, its retries included (a 5xx is asked again three times), which come at once here.
+ */
+export function renderApp(
+  path: string,
+  { keepPreferences = false, strict = false }: RenderOptions = {},
+) {
+  if (keepPreferences) {
+    // What a reload reads: what is stored, as the page takes the write of another tab.
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: PREFERENCES_KEY, storageArea: localStorage }),
+    );
+  } else {
+    localStorage.removeItem(PREFERENCES_KEY);
+    resetPreferences();
+  }
   applyPreferences(getPreferences());
+  // Everything at once: what a test reads is there, not on its way (styles.css, « Motion »). A
+  // test of motion deletes it.
+  document.documentElement.dataset.motionOff = "";
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
-  // No retries: an error shows at once.
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = createQueryClient();
+  queryClient.setDefaultOptions({
+    ...queryClient.getDefaultOptions(),
+    queries: { ...queryClient.getDefaultOptions().queries, retryDelay: 0 },
+  });
+  const Strict = strict ? StrictMode : Fragment;
   return Promise.resolve(
     render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
+      <Strict>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </Strict>,
     ),
   ).then((screen) => Object.assign(screen, { queryClient, router }));
+}
+
+/**
+ * The clock of the polling in the hands of the test, until it ends: React Query reads again on
+ * `setInterval`, which this fakes (and nothing else: the page clock, the delays of MSW and the
+ * animations keep the real time). Call it before `renderApp`. `until(ready, ms)` moves it on by
+ * `ms` at each look of `expect.poll`, until `ready()` holds: the reads of a page that polls every
+ * 2 s come as fast as the test looks, rather than after seconds of waiting.
+ */
+export function pollingClock() {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  return {
+    advance: (ms: number) => vi.advanceTimersByTime(ms),
+    until: (ready: () => unknown, ms: number) =>
+      expect
+        .poll(() => {
+          if (ready()) {
+            return true;
+          }
+          vi.advanceTimersByTime(ms);
+          return false;
+        })
+        .toBe(true),
+  };
 }
 
 /**

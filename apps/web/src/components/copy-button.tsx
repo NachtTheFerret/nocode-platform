@@ -1,11 +1,16 @@
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { Button } from "#src/components/ui/button";
-import { copyText } from "#src/lib/clipboard";
+import { IconButton } from "#src/components/ui/icon-button";
+import { copyAndAnnounce } from "#src/lib/clipboard";
+import { shortId } from "#src/lib/format";
+import { FEEDBACK_MS } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 
-/** Copies `value`, says it did for a moment, and says it when it could not. */
+/**
+ * Copies `value`, and shows for a moment that it did, or that it could not: its icon turns into a
+ * check, or a cross, and the one live region of the page says it.
+ */
 export function CopyButton({
   value,
   label,
@@ -21,31 +26,44 @@ export function CopyButton({
     if (state === "idle") {
       return;
     }
-    const timer = setTimeout(() => setState("idle"), 1500);
+    const timer = setTimeout(() => setState("idle"), FEEDBACK_MS);
     return () => clearTimeout(timer);
   }, [state]);
+  // The three icons are stacked and cross-fade: the swap never moves the toolbar around it.
+  const swap = "size-3 transition-[opacity,scale] duration-fast motion-reduce:transition-opacity";
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-xs"
-      aria-label={label}
+    <IconButton
+      label={label}
       title={state === "failed" ? "La copie a échoué" : label}
-      className={cn("text-muted-foreground", className)}
+      data-state={state}
+      className={cn("relative text-muted-foreground", className)}
       onClick={async (event) => {
         event.stopPropagation();
-        setState((await copyText(value)) ? "copied" : "failed");
+        setState((await copyAndAnnounce(value)) ? "copied" : "failed");
       }}
     >
-      {state === "copied" ? (
-        <Check aria-hidden className="text-status-completed" />
-      ) : (
-        <Copy aria-hidden />
-      )}
-      <span role="status" className="sr-only">
-        {state === "copied" ? "Copié" : state === "failed" ? "La copie a échoué" : ""}
-      </span>
-    </Button>
+      <Copy
+        aria-hidden
+        className={cn(
+          swap,
+          "ease-move group-data-[state=copied]/button:scale-50 group-data-[state=copied]/button:opacity-0 group-data-[state=failed]/button:scale-50 group-data-[state=failed]/button:opacity-0",
+        )}
+      />
+      <Check
+        aria-hidden
+        className={cn(
+          swap,
+          "absolute scale-50 text-status-completed opacity-0 ease-enter group-data-[state=copied]/button:scale-100 group-data-[state=copied]/button:opacity-100",
+        )}
+      />
+      <X
+        aria-hidden
+        className={cn(
+          swap,
+          "absolute scale-50 text-destructive opacity-0 ease-enter group-data-[state=failed]/button:scale-100 group-data-[state=failed]/button:opacity-100",
+        )}
+      />
+    </IconButton>
   );
 }
 
@@ -54,7 +72,7 @@ export function ShortId({ id, label = "Copier l'identifiant" }: { id: string; la
   return (
     <span className="inline-flex items-center gap-0.5">
       <code title={id} className="font-mono text-xs text-muted-foreground">
-        {id.slice(0, 8)}…{id.slice(-4)}
+        {shortId(id)}
       </code>
       <CopyButton value={id} label={label} />
     </span>

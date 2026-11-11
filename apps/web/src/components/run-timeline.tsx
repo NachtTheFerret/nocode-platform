@@ -1,13 +1,20 @@
+import type { StepRole } from "@repo/schemas";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Search } from "lucide-react";
-import { type CSSProperties, useMemo, useRef, useState } from "react";
+import { Search } from "lucide-react";
+import { type CSSProperties, useCallback, useMemo, useRef, useState } from "react";
 
 import type { AdminRun, AdminRunStepsItem } from "#src/api/generated/api.schemas";
-import { STATUS_BG, StepRoleIcon, StepStatusIcon } from "#src/components/status";
+import { statusClass, StepRoleIcon, StepStatusIcon } from "#src/components/status";
+import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
-import { usePreferences } from "#src/lib/preferences";
-import { duration, milliseconds, roleOf, STEP_ROLE, STEP_STATUS } from "#src/lib/runs";
-import { absolute } from "#src/lib/time";
+import { ariaSort, SortButton } from "#src/components/ui/sort-header";
+import { ToggleChip } from "#src/components/ui/toggle-chip";
+import { type Change, useChanges } from "#src/lib/changes";
+import { formatMs } from "#src/lib/format";
+import { usePhone } from "#src/lib/media";
+import { usePreference } from "#src/lib/preferences";
+import { NO_STEPS_YET, roleOf, STEP_ROLE, stepStatus } from "#src/lib/runs";
+import { absolute, duration, milliseconds } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 // The timeline of a run, which is also the table of its steps: every step on one time axis, the
@@ -116,10 +123,22 @@ export function axisOf(run: AdminRun, now: number, compress: boolean) {
   return { start, end, x, gaps, marks };
 }
 
-/** The columns of the table: its rows, and the layer that marks the folded gaps over them. */
-const COLUMNS = "grid grid-cols-[minmax(12rem,1.2fr)_4.5rem_5.5rem_minmax(14rem,2fr)] gap-2 px-3";
+/**
+ * The columns of the table: its rows, and the layer that marks the folded gaps over them. In a
+ * narrow timeline (a phone), a row takes two lines, its bar alone on the second, across the whole
+ * width; from `@2xl` (42rem), one line of four columns, which need 39rem.
+ */
+const COLUMNS =
+  "grid grid-cols-[minmax(0,1fr)_3rem_4.75rem] gap-x-2 gap-y-1 px-3 @2xl:grid-cols-[minmax(12rem,1.2fr)_4.5rem_5.5rem_minmax(14rem,2fr)] @2xl:gap-y-0";
+/** The cell of the bars, and its header: the second line of a narrow row, else the fourth column. */
+const AXIS_CELL = "col-span-3 @2xl:col-span-1";
 
 type Sort = "start" | "duration" | "key";
+
+/** A guess of the height of a row before it is measured: one line, or two on a phone. */
+function rowEstimate(phone: boolean, density: "compact" | "comfort") {
+  return phone ? 52 : density === "comfort" ? 42 : 32;
+}
 
 export function RunTimeline({
   run,
@@ -138,6 +157,16 @@ export function RunTimeline({
   const [statuses, setStatuses] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<{ by: Sort; desc: boolean }>({ by: "start", desc: false });
   const axis = useMemo(() => axisOf(run, now, compress), [run, now, compress]);
+  // The steps that came or moved at the last read of a run that runs: they flash, and a new bar
+  // grows from its start. Nothing at the first read: a page that opens is not news.
+  const changes = useChanges(
+    run.steps,
+    run.id,
+    (step) => step.key,
+    (step) => step.status,
+  );
+  const phone = usePhone();
+  const density = usePreference((preferences) => preferences.density);
 
   // Exact counts: the run holds every one of its steps (2,000 at most, which a banner says). The
   // chips come in the order of the steps, whatever is chosen, so that none moves under the
@@ -182,13 +211,29 @@ export function RunTimeline({
     });
   }, [run.steps, text, roles, statuses, sort, now]);
 
+  // The header row scrolls with the rows, sticky at the top of their box: one width for both, a
+  // scroll bar or not. The virtual rows are placed under it.
   const scroller = useRef<HTMLDivElement>(null);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const measureHeader = useCallback((element: HTMLDivElement | null) => {
+    if (!element) {
+      return;
+    }
+    const observer = new ResizeObserver(() => setHeaderHeight(element.offsetHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const virtual = rows.length > STEP_LIMIT_PLAIN;
   // oxlint-disable-next-line react/incompatible-library -- TanStack Virtual hands out functions by design; this component re-renders with the list it measures.
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
-    estimateSize: () => 32,
+    estimateSize: () => rowEstimate(phone, density),
+    // To the fraction of a pixel: a row of 2.125rem is 31.875 px at the medium size, and heights
+    // rounded at each row would open gaps, or overlaps, that add up down the list.
+    measureElement: (element, entry) =>
+      entry?.borderBoxSize[0]?.blockSize ?? element.getBoundingClientRect().height,
+    scrollMargin: headerHeight,
     overscan: 12,
     enabled: virtual,
   });
@@ -203,81 +248,39 @@ export function RunTimeline({
     update(next);
   };
   const header = (by: Sort, label: string) => (
-    <button
-      type="button"
+    <SortButton
+      label={label}
+      direction={ariaSort(sort.by === by, sort.desc)}
       onClick={() =>
         setSort((current) => ({ by, desc: current.by === by ? !current.desc : by === "duration" }))
       }
-      className="inline-flex items-center gap-1 hover:text-foreground"
-      aria-label={`Trier par ${label}`}
-    >
-      {label}
-      {sort.by === by &&
-        (sort.desc ? (
-          <ArrowDown aria-hidden className="size-3" />
-        ) : (
-          <ArrowUp aria-hidden className="size-3" />
-        ))}
-    </button>
+    />
   );
-  const ariaSort = (by: Sort) =>
-    sort.by === by ? (sort.desc ? "descending" : "ascending") : undefined;
+  const sortOf = (by: Sort) => ariaSort(sort.by === by, sort.desc);
 
   const list = virtual
     ? virtualizer
         .getVirtualItems()
         .map((item) => ({ step: rows[item.index]!, index: item.index, item }))
     : rows.map((step, index) => ({ step, index, item: null }));
+  // As tall as the field and the axis beside them, on one line each.
+  const chip = "h-7 min-h-[28px] whitespace-nowrap";
 
   return (
-    <section aria-labelledby="timeline" className="min-w-0 rounded-lg border bg-card">
+    // `isolate`: the sticky header and the layer of the gaps rise above the rows, never above the
+    // header of the page.
+    <section
+      aria-labelledby="timeline"
+      className="@container isolate min-w-0 rounded-lg border bg-card"
+    >
+      {/* On a phone: the title and the axis, then the filter across, then the chips. */}
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-        <h2 id="timeline" className="mr-2 text-sm font-semibold">
+        <h2 id="timeline" className="mr-auto text-sm font-semibold @2xl:mr-2">
           Chronologie
         </h2>
-        <label className="relative">
-          <Search
-            aria-hidden
-            className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <input
-            type="search"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder="Filtrer les clés"
-            aria-label="Filtrer les étapes par leur clé"
-            className="h-7 w-44 rounded-md border border-input bg-background pr-2 pl-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </label>
-        <div role="group" aria-label="Rôle des étapes" className="flex flex-wrap gap-1">
-          {[...facets.role].map(([role, count]) => (
-            <button
-              key={role}
-              type="button"
-              aria-pressed={roles.has(role)}
-              onClick={() => toggle(roles, role, setRoles)}
-              className="rounded-md border px-2 py-0.5 text-xs text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-foreground"
-            >
-              {STEP_ROLE[role as keyof typeof STEP_ROLE]} <span className="font-mono">{count}</span>
-            </button>
-          ))}
-        </div>
-        <div role="group" aria-label="Statut des étapes" className="flex flex-wrap gap-1">
-          {[...facets.status].map(([status, count]) => (
-            <button
-              key={status}
-              type="button"
-              aria-pressed={statuses.has(status)}
-              onClick={() => toggle(statuses, status, setStatuses)}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-foreground"
-            >
-              <StepStatusIcon status={status} className="size-3" />
-              {STEP_STATUS[status]?.label ?? status} <span className="font-mono">{count}</span>
-            </button>
-          ))}
-        </div>
         <Segmented
-          className="ml-auto"
+          size="sm"
+          className="@2xl:order-last @2xl:ml-auto"
           label="Axe du temps"
           value={compress}
           onChange={setCompress}
@@ -286,10 +289,56 @@ export function RunTimeline({
             { value: false, label: "Linéaire" },
           ]}
         />
+        <label className="relative basis-full @2xl:basis-auto">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+          />
+          {/* The field of every form: its border moves to the ring colour in a moment. */}
+          <Input
+            type="search"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Filtrer les clés"
+            aria-label="Filtrer les étapes par leur clé"
+            className="h-7 min-h-[28px] rounded-md pr-2 pl-7 text-xs md:text-xs @2xl:w-44 pointer-coarse:h-11"
+          />
+        </label>
+        <div role="group" aria-label="Rôle des étapes" className="flex flex-wrap gap-1">
+          {[...facets.role].map(([role, count]) => (
+            <ToggleChip
+              key={role}
+              className={chip}
+              pressed={roles.has(role)}
+              onPressedChange={() => toggle(roles, role, setRoles)}
+            >
+              {/* The word names the chip: the icon is only seen. */}
+              <span aria-hidden className="inline-flex">
+                <StepRoleIcon step={{ key: "", kind: "", role: role as StepRole }} />
+              </span>
+              {STEP_ROLE[role as StepRole]} <span className="font-mono">{count}</span>
+            </ToggleChip>
+          ))}
+        </div>
+        <div role="group" aria-label="Statut des étapes" className="flex flex-wrap gap-1">
+          {[...facets.status].map(([status, count]) => (
+            <ToggleChip
+              key={status}
+              className={chip}
+              pressed={statuses.has(status)}
+              onPressedChange={() => toggle(statuses, status, setStatuses)}
+            >
+              <span aria-hidden className="inline-flex">
+                <StepStatusIcon status={status} className="size-3" />
+              </span>
+              {stepStatus(status).label} <span className="font-mono">{count}</span>
+            </ToggleChip>
+          ))}
+        </div>
       </div>
 
       {run.steps.length === 0 ? (
-        <p className="p-4 text-sm text-muted-foreground">Aucune étape pour l'instant.</p>
+        <p className="p-4 text-sm text-muted-foreground">{NO_STEPS_YET}</p>
       ) : (
         <div
           role="table"
@@ -297,47 +346,60 @@ export function RunTimeline({
           aria-rowcount={rows.length + 1}
           className="text-xs"
         >
+          {/* Always in a box of its own: a phone reaches the detail of a step within a screen, and
+              a long run, virtual or not, scrolls in it rather than down the page. */}
           <div
-            role="row"
-            aria-rowindex={1}
-            className={cn(COLUMNS, "items-center border-b py-1.5 text-muted-foreground")}
+            ref={scroller}
+            className="max-h-[60svh] overflow-y-auto @2xl:max-h-[min(36rem,70svh)]"
           >
-            <span role="columnheader" aria-sort={ariaSort("key")}>
-              {header("key", "Étape")}
-            </span>
-            <span role="columnheader">Essais</span>
-            <span role="columnheader" aria-sort={ariaSort("duration")}>
-              {header("duration", "Durée")}
-            </span>
-            <span
-              role="columnheader"
-              aria-sort={ariaSort("start")}
-              className="flex items-center justify-between font-mono"
+            {/* On a touch screen, the target of 44 px of a sort button holds within it: the box of
+                the rows hides for good what sticks out above its top. */}
+            <div
+              ref={measureHeader}
+              role="row"
+              aria-rowindex={1}
+              className={cn(
+                COLUMNS,
+                "sticky top-0 z-20 items-center border-b bg-card py-1.5 text-muted-foreground pointer-coarse:py-[max(0.625rem,10px)]",
+              )}
             >
-              {header("start", "Début")}
-              <span>
-                {duration(new Date(axis.start).toISOString(), new Date(axis.end).toISOString())}
+              <span role="columnheader" aria-sort={sortOf("key")}>
+                {header("key", "Étape")}
               </span>
-            </span>
-          </div>
-          <div ref={scroller} className={cn(virtual && "max-h-[36rem] overflow-y-auto")}>
-            {/* `isolate`: the layer of the gaps rises above the rows, not above the page. */}
+              <span role="columnheader">Essais</span>
+              <span role="columnheader" aria-sort={sortOf("duration")}>
+                {header("duration", "Durée")}
+              </span>
+              <span
+                role="columnheader"
+                aria-sort={sortOf("start")}
+                className={cn(AXIS_CELL, "flex items-center justify-between")}
+              >
+                {header("start", "Début")}
+                <span className="font-mono">{formatMs(axis.end - axis.start)}</span>
+              </span>
+            </div>
+            {/* `isolate`: the layer of the gaps rises above the rows, not above the header. */}
             <div
               className="relative isolate"
               style={virtual ? { height: virtualizer.getTotalSize() } : undefined}
             >
               {axis.marks.length > 0 && rows.length > 0 && (
-                // The folded gaps, drawn once over the rows rather than in each of them.
+                // The folded gaps, drawn once over the rows rather than in each of them; not over
+                // rows of two lines, which they would cross from top to bottom.
                 <div
                   aria-hidden
-                  className={cn(COLUMNS, "pointer-events-none absolute inset-0 z-10")}
+                  className={cn(
+                    COLUMNS,
+                    "pointer-events-none absolute inset-0 z-10 @max-2xl:hidden",
+                  )}
                 >
                   <span className="relative col-start-4 h-full">
                     {axis.marks.map((mark) => (
                       <span
                         key={mark.from}
                         data-gap
-                        className="absolute inset-y-0 w-px bg-border"
+                        className="absolute inset-y-0 w-0 border-l border-dashed border-muted-foreground/40 transition-[left] duration-slow ease-move motion-reduce:transition-none"
                         style={{ left: `${mark.left}%` }}
                       />
                     ))}
@@ -351,9 +413,10 @@ export function RunTimeline({
                   index={index}
                   axis={axis}
                   now={now}
+                  change={changes.get(step.key)}
                   selected={step.key === selected}
                   onSelect={() => onSelect(step.key)}
-                  // Measured: a row is 2rem, which follows the size of the text.
+                  // Measured: a row is as tall as its text, on one line or two.
                   measure={item ? virtualizer.measureElement : undefined}
                   style={
                     item
@@ -362,17 +425,17 @@ export function RunTimeline({
                           top: 0,
                           left: 0,
                           right: 0,
-                          transform: `translateY(${item.start}px)`,
+                          transform: `translateY(${item.start - headerHeight}px)`,
                         }
                       : undefined
                   }
                 />
               ))}
             </div>
+            {rows.length === 0 && (
+              <p className="p-4 text-muted-foreground">Aucune étape avec ces filtres.</p>
+            )}
           </div>
-          {rows.length === 0 && (
-            <p className="p-4 text-muted-foreground">Aucune étape avec ces filtres.</p>
-          )}
         </div>
       )}
       {run.truncated && (
@@ -380,7 +443,7 @@ export function RunTimeline({
           Seules les 2 000 premières étapes sont montrées.
         </p>
       )}
-      <div className="flex flex-wrap gap-3 border-t px-3 py-2 text-[0.7rem] text-muted-foreground">
+      <div className="flex flex-wrap gap-x-3 gap-y-1 border-t px-3 py-2 text-[0.7rem] text-muted-foreground">
         <span className="inline-flex items-center gap-1">
           <i className="inline-block h-2 w-4 rounded-sm bg-status-completed" /> Étape
         </span>
@@ -392,7 +455,12 @@ export function RunTimeline({
           <i className="inline-block h-2 w-4 rounded-sm border border-dashed border-status-waiting" />{" "}
           Attente, jusqu'au délai
         </span>
-        {compress && axis.gaps.length > 0 && <span>≈ : temps compressé</span>}
+        {compress && axis.gaps.length > 0 && (
+          <span className="inline-flex items-center gap-1">
+            <i className="inline-block h-3 w-0 border-l border-dashed border-muted-foreground/70 @max-2xl:hidden" />{" "}
+            Temps compressé entre les étapes
+          </span>
+        )}
         <span>
           Les heures de chaque essai ne sont pas gardées : une barre va du premier essai à la fin.
         </span>
@@ -406,6 +474,7 @@ function StepRow({
   index,
   axis,
   now,
+  change,
   selected,
   onSelect,
   measure,
@@ -416,12 +485,14 @@ function StepRow({
   index: number;
   axis: ReturnType<typeof axisOf>;
   now: number;
+  /** Whether the last read brought it, or moved its status: it flashes once. */
+  change: Change | undefined;
   selected: boolean;
   onSelect: () => void;
   measure?: ((element: HTMLDivElement | null) => void) | undefined;
   style?: CSSProperties;
 }) {
-  const { timeZone } = usePreferences();
+  const timeZone = usePreference((preferences) => preferences.timeZone);
   const started = step.startedAt ? Date.parse(step.startedAt) : null;
   const left = started === null ? 0 : axis.x(started);
   const right = started === null ? 0 : axis.x(endOf(step, now));
@@ -438,6 +509,7 @@ function StepRow({
     <div
       ref={measure}
       data-index={index}
+      data-change={change}
       role="row"
       // The header is row 1.
       aria-rowindex={index + 2}
@@ -453,8 +525,12 @@ function StepRow({
       style={style}
       className={cn(
         COLUMNS,
-        "h-8 cursor-pointer items-center border-b outline-none last:border-0 hover:bg-muted/40 focus-visible:bg-muted/60 focus-visible:inset-ring-2 focus-visible:inset-ring-ring",
-        selected && "bg-accent shadow-[inset_2px_0_0_var(--primary)]",
+        // As tall as the density says, as the rows of the runs; on two lines on a phone, 44 px at
+        // least. No transition on a row: a highlight that fades lags behind the pointer.
+        "group/step min-h-11 cursor-pointer items-center border-b py-1.5 outline-none last:border-0 focus-visible:inset-ring-2 focus-visible:inset-ring-ring data-change:animate-flash @2xl:h-(--row) @2xl:min-h-0 @2xl:py-0",
+        selected
+          ? "bg-selected shadow-[inset_2px_0_0_var(--selected-border)]"
+          : "hover:bg-row-hover focus-visible:bg-row-focus active:bg-row-focus",
       )}
     >
       <span role="cell" className="flex min-w-0 items-center gap-1.5">
@@ -473,19 +549,28 @@ function StepRow({
       <span role="cell" className="font-mono text-muted-foreground">
         {duration(step.startedAt, step.finishedAt, now)}
       </span>
-      <span role="cell" className="relative h-3.5" aria-label={label}>
+      {/* `contain: layout`: the glide of a bar lays out this cell alone, without clipping the
+          marker of now, which overflows it. */}
+      <span
+        role="cell"
+        className={cn(AXIS_CELL, "relative h-1.5 [contain:layout] @2xl:h-3.5")}
+        aria-label={label}
+      >
         {started !== null && (
           <span
             aria-hidden
             className={cn(
-              "absolute top-0 bottom-0 rounded-sm",
+              // The axis rescales with each read of a run that runs, and changes with
+              // « Linéaire »: the bars glide to their place, which shows how. A step that came
+              // grows from its start, once.
+              "absolute top-0 bottom-0 origin-left rounded-sm transition-[left,width] duration-slow ease-move group-data-[change=added]/step:motion-safe:animate-bar-in motion-reduce:transition-none",
               kind === "sleep"
                 ? "bg-[repeating-linear-gradient(135deg,var(--status-sleeping)_0_3px,transparent_3px_6px)] ring-1 ring-status-sleeping"
                 : kind === "wait"
                   ? step.status === "completed"
                     ? "bg-status-waiting/40 ring-1 ring-status-waiting"
                     : "border border-dashed border-status-waiting"
-                  : STATUS_BG[step.status],
+                  : statusClass(step.status).fill,
               role === "emit" && "opacity-60",
             )}
             style={{ left: `${left}%`, width: `max(2px, ${right - left}%)` }}
@@ -494,7 +579,8 @@ function StepRow({
         {!step.finishedAt && started !== null && (
           <span
             aria-hidden
-            className="absolute -top-1 -bottom-1 w-0.5 bg-foreground"
+            // Centred on the time it marks, set off from the bar by a ring of the card.
+            className="absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 bg-foreground ring-2 ring-card transition-[left] duration-slow ease-move motion-reduce:transition-none"
             style={{ left: `${axis.x(now)}%` }}
             title="maintenant"
           />

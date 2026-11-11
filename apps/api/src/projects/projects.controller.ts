@@ -14,6 +14,7 @@ import {
 } from "@nestjs/common";
 import {
   ApiBadGatewayResponse,
+  ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiNoContentResponse,
@@ -44,7 +45,11 @@ import {
 import { z } from "zod";
 
 import { AdminClient, EnvironmentError, EnvironmentErrorFilter } from "#src/projects/admin-client";
+import { stateOf } from "#src/projects/environment-state";
 import { ProjectsService } from "#src/projects/projects.service";
+
+/** The most runs the platform asks for in a page. */
+const MAX_RUNS_PER_PAGE = 100;
 
 const projectParams = z.object({ projectId: z.uuid() });
 const environmentParams = projectParams.extend({ environmentId: z.uuid() });
@@ -54,21 +59,37 @@ const runsQuery = z.object({
   workflow: z.string().optional(),
   status: runStatusSchema.optional(),
   after: z.uuid().optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_RUNS_PER_PAGE).optional(),
 });
 
 const ids = (...names: string[]) =>
   names.map((name) =>
     ApiParam({ name, required: true, schema: { type: "string", format: "uuid" } }),
   );
-/** Documented once for every route that reads an environment. */
-const readsAnEnvironment = [
-  ApiBadGatewayResponse({
-    description: "The environment does not answer, refuses the key, or answers otherwise",
-    standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),
-  }),
-  ApiNotFoundResponse({ description: "No such project, environment, run or step" }),
-];
+const invalid = ApiBadRequestResponse({ description: "An id, a query or a body that is invalid" });
+
+/** A route on a project or one of its environments: 404 when it is not there. */
+const OnAProject = (description: string, ...names: string[]) =>
+  applyDecorators(...ids(...names), invalid, ApiNotFoundResponse({ description }));
+
+/**
+ * A route that relays what the admin API of an environment answers about it. It is not
+ * serialized again: AdminClient.get gives what `schema` read of the answer, and nothing else.
+ */
+const RelaysAnEnvironment = (schema: z.ZodType, id: string, ...more: string[]) =>
+  applyDecorators(
+    OnAProject(
+      "No such project or environment, or no such run or step in it",
+      "projectId",
+      "environmentId",
+      ...more,
+    ),
+    ApiBadGatewayResponse({
+      description: "The environment does not answer, refuses the key, or answers otherwise",
+      standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),
+    }),
+    ApiOkResponse({ standardSchema: schema.meta({ id }) }),
+  );
 
 /**
  * The projects of the platform, their environments, and what each environment's admin API says
@@ -93,13 +114,14 @@ export class ProjectsController {
   @Post()
   @SerializeOptions({ schema: projectSchema })
   @ApiCreatedResponse({ standardSchema: projectSchema.meta({ id: "Project" }) })
+  @invalid
   createProject(@Body({ schema: newProjectSchema }) body: z.output<typeof newProjectSchema>) {
     return this.projects.create(body.name);
   }
 
   @Delete(":projectId")
   @HttpCode(204)
-  @applyDecorators(...ids("projectId"))
+  @OnAProject("No such project", "projectId")
   @ApiNoContentResponse({ description: "Removed, with its environments" })
   async deleteProject(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
@@ -108,7 +130,7 @@ export class ProjectsController {
   }
 
   @Post(":projectId/environments")
-  @applyDecorators(...ids("projectId"))
+  @OnAProject("No such project", "projectId")
   @SerializeOptions({ schema: environmentSchema })
   @ApiCreatedResponse({ standardSchema: environmentSchema.meta({ id: "Environment" }) })
   @ApiConflictResponse({ description: "The project has an environment of that name" })
@@ -121,7 +143,7 @@ export class ProjectsController {
 
   @Delete(":projectId/environments/:environmentId")
   @HttpCode(204)
-  @applyDecorators(...ids("projectId", "environmentId"))
+  @OnAProject("No such environment in this project", "projectId", "environmentId")
   @ApiNoContentResponse({ description: "Removed: the platform forgets its key" })
   async deleteEnvironment(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
@@ -131,44 +153,16 @@ export class ProjectsController {
 
   /** Whether the environment answers, and its runs by status: never a 502, a state. */
   @Get(":projectId/environments/:environmentId/state")
-  @applyDecorators(...ids("projectId", "environmentId"))
+  @OnAProject("No such environment in this project", "projectId", "environmentId")
   @SerializeOptions({ schema: environmentStateSchema })
   @ApiOkResponse({ standardSchema: environmentStateSchema.meta({ id: "EnvironmentState" }) })
   async checkEnvironment(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ): Promise<EnvironmentState> {
-    const target = await this.projects.target(params.projectId, params.environmentId);
+    const target = await this.projects.target(params);
     try {
-      const meta = await this.admin.meta(target);
       // The home page asks every 10 s: from revision 1, the project counts the active runs only.
-      const active = meta.features.includes("workflows.counts");
-      const { workflows } = await this.admin.get(target, "workflows", adminWorkflowsSchema, {
-        query: active ? { counts: "active" } : {},
-      });
-      const runs: Partial<Record<(typeof RUN_STATUSES)[number], number>> = {};
-      const recent = { hours: 24, runs: 0, failed: 0 };
-      for (const workflow of workflows) {
-        for (const [status, count] of Object.entries(workflow.runs)) {
-          const key = status as (typeof RUN_STATUSES)[number];
-          runs[key] = (runs[key] ?? 0) + (count ?? 0);
-        }
-        if (workflow.recent) {
-          recent.hours = workflow.recent.hours;
-          recent.runs += workflow.recent.runs;
-          recent.failed += workflow.recent.failed;
-        }
-      }
-      // What the project answered, not what its meta promised: a project behind a proxy, or
-      // redeployed in between, may answer otherwise.
-      const counted = active && workflows.every((workflow) => workflow.counts === "active");
-      return {
-        state: "up",
-        runs,
-        counts: counted ? "active" : "all",
-        recent: workflows.every((workflow) => workflow.recent) ? recent : null,
-        workflows: workflows.length,
-        revision: meta.revision,
-      };
+      return stateOf(await this.admin.workflows(target));
     } catch (error) {
       if (error instanceof EnvironmentError) {
         return { state: error.problem, message: error.message };
@@ -179,46 +173,37 @@ export class ProjectsController {
 
   /** The revision of the admin API the environment serves, and what it adds. */
   @Get(":projectId/environments/:environmentId/meta")
-  @applyDecorators(...ids("projectId", "environmentId"), ...readsAnEnvironment)
-  @SerializeOptions({ schema: adminMetaSchema })
-  @ApiOkResponse({ standardSchema: adminMetaSchema.meta({ id: "AdminMeta" }) })
+  @RelaysAnEnvironment(adminMetaSchema, "AdminMeta")
   async readEnvironmentMeta(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
-    const target = await this.projects.target(params.projectId, params.environmentId);
-    return this.admin.meta(target);
+    return this.admin.meta(await this.projects.target(params));
   }
 
   /** Its workflows, with the active runs only from revision 1: the full count reads every run. */
   @Get(":projectId/environments/:environmentId/workflows")
-  @applyDecorators(...ids("projectId", "environmentId"), ...readsAnEnvironment)
-  @SerializeOptions({ schema: adminWorkflowsSchema })
-  @ApiOkResponse({ standardSchema: adminWorkflowsSchema.meta({ id: "AdminWorkflows" }) })
+  @RelaysAnEnvironment(adminWorkflowsSchema, "AdminWorkflows")
   async listEnvironmentWorkflows(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
-    const target = await this.projects.target(params.projectId, params.environmentId);
-    const meta = await this.admin.meta(target);
-    return this.admin.get(target, "workflows", adminWorkflowsSchema, {
-      query: meta.features.includes("workflows.counts") ? { counts: "active" } : {},
-    });
+    const { workflows } = await this.admin.workflows(await this.projects.target(params));
+    return { workflows };
   }
 
   /** How its engine is doing: from revision 1, a 502 `outdated` before. */
   @Get(":projectId/environments/:environmentId/engine")
-  @applyDecorators(...ids("projectId", "environmentId"), ...readsAnEnvironment)
-  @SerializeOptions({ schema: adminEngineSchema })
-  @ApiOkResponse({ standardSchema: adminEngineSchema.meta({ id: "AdminEngine" }) })
+  @RelaysAnEnvironment(adminEngineSchema, "AdminEngine")
   async readEnvironmentEngine(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
-    const target = await this.projects.target(params.projectId, params.environmentId);
+    const target = await this.projects.target(params);
     await this.admin.require(target, "engine");
     return this.admin.get(target, "engine", adminEngineSchema);
   }
 
+  /** A 400 of the project, a filter it refuses, is answered as a 400. */
   @Get(":projectId/environments/:environmentId/runs")
-  @applyDecorators(...ids("projectId", "environmentId"), ...readsAnEnvironment)
+  @RelaysAnEnvironment(adminRunsSchema, "AdminRuns")
   @ApiQuery({ name: "workflow", required: false, schema: { type: "string" } })
   @ApiQuery({
     name: "status",
@@ -229,43 +214,41 @@ export class ProjectsController {
   @ApiQuery({
     name: "limit",
     required: false,
-    schema: { type: "integer", minimum: 1, maximum: 100 },
+    schema: { type: "integer", minimum: 1, maximum: MAX_RUNS_PER_PAGE },
   })
-  @SerializeOptions({ schema: adminRunsSchema })
-  @ApiOkResponse({ standardSchema: adminRunsSchema.meta({ id: "AdminRuns" }) })
   async listEnvironmentRuns(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
     @Query({ schema: runsQuery }) query: z.output<typeof runsQuery>,
   ) {
-    const target = await this.projects.target(params.projectId, params.environmentId);
     const filter = Object.fromEntries(
       Object.entries(query)
         .filter(([, value]) => value !== undefined)
         .map(([name, value]) => [name, String(value)]),
     );
-    return this.admin.get(target, "runs", adminRunsSchema, {
+    return this.admin.get(await this.projects.target(params), "runs", adminRunsSchema, {
       query: filter,
-      relayBadRequest: true,
+      on400: "relay",
     });
   }
 
   @Get(":projectId/environments/:environmentId/runs/:runId")
-  @applyDecorators(...ids("projectId", "environmentId", "runId"), ...readsAnEnvironment)
-  @SerializeOptions({ schema: adminRunSchema })
-  @ApiOkResponse({ standardSchema: adminRunSchema.meta({ id: "AdminRun" }) })
+  @RelaysAnEnvironment(adminRunSchema, "AdminRun", "runId")
   async readEnvironmentRun(@Param({ schema: runParams }) params: z.output<typeof runParams>) {
-    const target = await this.projects.target(params.projectId, params.environmentId);
-    return this.admin.get(target, `runs/${params.runId}`, adminRunSchema, { resource: true });
+    return this.admin.get(
+      await this.projects.target(params),
+      `runs/${params.runId}`,
+      adminRunSchema,
+      { on404: "resource" },
+    );
   }
 
   @Get(":projectId/environments/:environmentId/runs/:runId/steps/:key")
-  @applyDecorators(...ids("projectId", "environmentId", "runId"), ...readsAnEnvironment)
+  @RelaysAnEnvironment(adminStepSchema, "AdminStep", "runId")
   @ApiParam({ name: "key", required: true, schema: { type: "string" } })
-  @SerializeOptions({ schema: adminStepSchema })
-  @ApiOkResponse({ standardSchema: adminStepSchema.meta({ id: "AdminStep" }) })
   async readEnvironmentStep(@Param({ schema: stepParams }) params: z.output<typeof stepParams>) {
-    const target = await this.projects.target(params.projectId, params.environmentId);
     const path = `runs/${params.runId}/steps/${encodeURIComponent(params.key)}`;
-    return this.admin.get(target, path, adminStepSchema, { resource: true });
+    return this.admin.get(await this.projects.target(params), path, adminStepSchema, {
+      on404: "resource",
+    });
   }
 }

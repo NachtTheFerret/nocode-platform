@@ -8,7 +8,12 @@ s'ajoutent en modules, validées et sérialisées avec les schémas zod de `@rep
 - `/health` (terminus) et `/docs` (Swagger).
 - Au démarrage : applique les migrations en attente
   ([ADR 0005](../../docs/decisions/0005-migrations.md)).
-- Sécurité : en-têtes de sécurité et protection CSRF de Nest 12.1.
+- Sécurité : en-têtes de sécurité et protection CSRF de Nest 12.1. L'API écoute sur `127.0.0.1`
+  (`HOST`), et ne répond qu'aux requêtes adressées à `localhost`, à un sous-domaine de
+  `localhost`, à une adresse IP ou à un nom d'`ALLOWED_HOSTS` (séparés par des virgules ; un
+  point devant prend les sous-domaines) : une page d'un autre site, que le DNS fait pointer sur la
+  machine (DNS rebinding), reçoit une 403. L'image Docker écoute sur toutes ses interfaces, que
+  seul Caddy atteint, et la pile de production met `ALLOWED_HOSTS` à `SITE_ADDRESS`.
 
 <!-- feature:queue -->
 
@@ -25,22 +30,59 @@ s'ajoutent en modules, validées et sérialisées avec les schémas zod de `@rep
 `projects` et `environments`), et relaie à l'interface ce que l'API d'administration de chaque
 environnement dit de ses runs (`/admin/v1` du projet généré).
 
-- La clé `ADMIN_API_KEY` d'un environnement est scellée en AES-256-GCM avec
-  `ENVIRONMENT_KEYS_SECRET`, qu'écrit `pnpm bootstrap` : une copie de la base ne donne aucune
-  clé. L'API ne la rend jamais, et ne l'ouvre que pour appeler l'environnement.
-- Un appel à un environnement attend 5 s au plus et ne suit pas les redirections, qui pourraient
-  porter la clé ailleurs : il dit où elle mène, pour qu'on donne cette adresse. Sa réponse est lue avec le contrat de `@repo/schemas` (`admin.ts`).
+- L'adresse d'un environnement est en http(s), sans identifiant, `?` ni `#`, de 2 048 caractères
+  au plus ; l'outil en garde l'origine et le chemin. Les adresses locales restent permises.
+- La clé `ADMIN_API_KEY` d'un environnement (32 à 512 caractères ASCII visibles) est scellée en
+  AES-256-GCM avec `ENVIRONMENT_KEYS_SECRET`, qu'écrit `pnpm bootstrap` (en production :
+  `openssl rand -hex 32`, gardé à part de la base ; l'API refuse de démarrer sans lui) : une
+  copie de la base ne donne aucune clé. Le scellé (format `v2`) est lié à l'environnement et à
+  son adresse : changer l'adresse en base, ou copier la clé dans une autre ligne, la rend
+  illisible (erreur 500) au lieu de l'envoyer ailleurs. Une clé scellée en `v1` est encore lue,
+  et scellée de nouveau en `v2` au premier appel. L'API ne rend jamais une clé, ni dans ses
+  réponses ni dans ses messages d'erreur, et ne l'ouvre que pour appeler l'environnement.
+- Un appel à un environnement attend 5 s au plus, réponse comprise, et ne suit pas les
+  redirections, qui pourraient porter la clé ailleurs : il dit où elle mène (origine et chemin),
+  pour qu'on donne cette adresse. Il lit 16 Mo au plus de réponse, décompressée, et annule le
+  reste. Sa réponse est lue avec le contrat de `@repo/schemas` (`admin.ts`). Les pages qui
+  demandent la même chose au même moment partagent un seul appel, par un pool de connexions
+  gardées ouvertes (undici). Ce pool n'a pas de plafond par environnement, comme celui d'undici
+  par défaut : des demandes différentes au même moment ouvrent autant de connexions.
+- L'outil ne se connecte qu'aux adresses que permet `ENVIRONMENT_ADDRESSES` ; une adresse
+  refusée répond 502 `blocked`, avec l'adresse où elle mène et pourquoi, et la page de
+  l'environnement le dit (« Adresse bloquée »). Il le vérifie au moment de la connexion, sur
+  l'adresse où il se connecte, sans résoudre le nom une seconde fois : toutes les adresses d'un
+  nom doivent être permises, et une adresse IP écrite dans l'adresse de l'environnement, que Node
+  joint sans résolution, est vérifiée aussi.
+  - `any` (par défaut) refuse ce qui n'est jamais une API d'administration : le lien local, où
+    les clouds servent les métadonnées de leurs serveurs (`169.254.0.0/16`, `fe80::/10`), les
+    autres adresses de métadonnées et d'agents qu'ils publient (`fd00:ec2::254` et
+    `fd00:ec2::23` chez AWS, `fd20:ce::254` chez Google, `fd00:c1::a9fe:a9fe` et `192.0.0.192`
+    chez Oracle, `100.100.100.200` chez Alibaba, `168.63.129.16` chez Azure), `0.0.0.0/8` et
+    `::`, qui mènent au serveur lui-même, le multicast (`224.0.0.0/4`, `ff00::/8`) et les
+    adresses réservées (`240.0.0.0/4`, dont `255.255.255.255`), ainsi que les formes IPv6 qui
+    portent une de ces adresses IPv4 (`::ffff:a.b.c.d`, `::a.b.c.d`, `64:ff9b::/96`, 6to4).
+  - `public` refuse en plus toute adresse que l'internet n'achemine pas : la boucle locale
+    (`127.0.0.0/8`, `::1`), les réseaux privés (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+    `fc00::/7`), `100.64.0.0/10`, les plages de documentation et de tests, et leurs formes IPv6.
+    Choisissez-le pour un outil sur un serveur dont tous les environnements sont sur internet :
+    une adresse d'environnement ne mène alors ni au serveur ni à son réseau. Gardez `any` quand
+    des environnements tournent sur la machine ou le réseau local. La pile de production
+    (`docker-compose.prod.yml`) ne passe pas encore cette variable à l'API.
 - Ce qui échoue chez lui répond 502, avec son problème : `unreachable`, `refused`, `closed`,
-  `incompatible`, `failed`, ou `outdated` quand le projet sert une révision trop ancienne pour
-  ce qui est demandé. Une 400 du projet sur la liste des runs (un filtre qu'il refuse) repart en
-  400, avec son message ; ailleurs, c'est l'outil qui a fait la requête, et c'est un `failed`.
+  `incompatible`, `failed`, `blocked`, ou `outdated` quand le projet sert une révision trop
+  ancienne pour ce qui est demandé. Une 400 du projet sur la liste des runs (un filtre qu'il
+  refuse) repart en 400, avec le début de son message ; ailleurs, c'est l'outil qui a fait la
+  requête, et c'est un `failed`. Un run ou une étape absents répondent 404, sauf si l'API
+  d'administration est fermée (`closed`), ce que dit sa `meta`.
   `GET …/state` ne répond jamais 502 : il donne l'état de l'environnement, pour l'accueil.
 - L'outil lit d'abord la révision de l'environnement (`meta`, gardée 60 s), et ne lui demande que
   ce qu'elle sait : un projet de révision 0, qui n'a pas de `meta`, répond 404 comme une API
-  fermée, et ses workflows les départagent. À partir de la révision 1, l'état ne compte que les
+  fermée, et une page vide de runs les départage. À partir de la révision 1, l'état ne compte que les
   runs pas finis (`counts=active`) et ce qui s'est passé en 24 h, au lieu de toute la table.
-- Pas de comptes tant que l'outil ne tourne que sur la machine de son propriétaire. Une fois
-  hébergé, il faudra aussi refuser les adresses d'environnement internes à son serveur.
+- Pas de comptes tant que l'outil ne tourne que sur la machine de son propriétaire : la pile de
+  production ne doit pas être publiée avant eux (phase 9) sans un contrôle d'accès devant elle.
+  Une fois hébergé, `ENVIRONMENT_ADDRESSES=public` refuse aussi les adresses d'environnement
+  internes à son serveur (boucle locale, réseau privé).
 
 Une route de plus : un module dans `AppModule`, ses schémas zod dans `@repo/schemas` (avec un
 `.meta({ id })`, le nom du composant OpenAPI), et des noms de méthodes uniques entre les

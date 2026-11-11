@@ -34,6 +34,7 @@
     "pino-http": "catalog:",
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",
+    "undici": "catalog:",
     "zod": "catalog:",
     "zod-openapi": "catalog:"
   },

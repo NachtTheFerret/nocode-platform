@@ -2,7 +2,14 @@
 <html lang="fr" class="dark" style="color-scheme: dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- cover: the safe areas of a notched phone are real; resizes-content: the keyboard of Chrome on
+         Android shrinks the page instead of covering it. Never a maximum scale: the viewer zooms. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <!-- The colour of the browser around the page, as the theme: set again by the script below. -->
+    <meta name="theme-color" content="#0d0e11" />
     <script>
       // Before the first paint, what applyPreferences (src/lib/preferences.ts) applies once the
       // app runs, with the same defaults: the theme, dark unless the viewer chose otherwise, the
@@ -20,10 +27,34 @@
         root.classList.toggle("dark", dark);
         root.style.colorScheme = dark ? "dark" : "light";
         root.dataset.density = saved.density === "comfort" ? "comfort" : "compact";
-        root.style.fontSize =
-          saved.textSize === "small" ? "87.5%" : saved.textSize === "large" ? "100%" : "93.75%";
+        root.dataset.textSize =
+          saved.textSize === "small" || saved.textSize === "large" ? saved.textSize : "medium";
+        var color = root.querySelector('meta[name="theme-color"]');
+        if (color) {
+          color.setAttribute("content", dark ? "#0d0e11" : "#ffffff");
+        }
       })();
     </script>
+    <!-- The two fonts of the console, Latin, from the start: asked for only once a text needs them,
+         they would come after the first page is drawn in another font, and move what they set
+         (a date that wraps in Geist Mono and not in the font before it). The build gives these
+         links and the stylesheet one URL per file. `vite dev` does not: the stylesheet asks for
+         them by their path in the store of pnpm (/@fs/...), so in dev each is fetched twice, and
+         the browser says a preload went unused. -->
+    <link
+      rel="preload"
+      href="./node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="./node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <title>Outil no-code</title>
   </head>
   <body>

@@ -1,6 +1,6 @@
 import { createRouter, type RouterHistory } from "@tanstack/react-router";
 
-import { Loading, NotFound, RouteError } from "#src/components/load-state";
+import { NotFound, PendingPage, RouteError } from "#src/components/load-state";
 import { routeTree } from "#src/routeTree.gen";
 
 /** The browser history by default; tests pass a memory history. */
@@ -11,7 +11,9 @@ export function createAppRouter(history?: RouterHistory) {
     defaultErrorComponent: RouteError,
     defaultNotFoundComponent: NotFound,
     // While a page loads, its code or the check of the session: never a blank page.
-    defaultPendingComponent: Loading,
+    defaultPendingComponent: PendingPage,
+    // Back from a run to its list lands where the list was, not at its top.
+    scrollRestoration: true,
   });
 }
 

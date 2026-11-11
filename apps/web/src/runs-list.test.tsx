@@ -1,7 +1,7 @@
 // The styles of the app: some tests check what a viewer sees of the focus.
 import "./styles.css";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
 import {
@@ -9,12 +9,20 @@ import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
+  getReadEnvironmentEngineMockHandler,
   getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
-import type { AdminRuns } from "#src/api/generated/api.schemas";
-import { getPreferences, setPreferences, setTablePreferences } from "#src/lib/preferences";
+import { POLL_MS } from "#src/lib/polling";
 import {
+  getPreferences,
+  PREFERENCES_KEY,
+  setPreferences,
+  setTablePreferences,
+} from "#src/lib/preferences";
+import {
+  engine,
   LOCAL,
+  manyRuns,
   OTHER_RUN,
   PRODUCTION,
   project,
@@ -25,13 +33,15 @@ import {
   up,
   workflows,
 } from "#src/test-fixtures";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const PRODUCTION_RUN = "0198f0b2-0000-7000-8000-0000000000ee";
-import { mockApi, renderApp } from "#src/testing";
+const NEW_RUN = "0198f0b2-0000-7000-8000-0000000000ff";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   getCheckEnvironmentMockHandler(up),
+  getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
   getReadEnvironmentRunMockHandler(run),
@@ -40,17 +50,7 @@ const worker = mockApi(
 const page = `/projects/${PROJECT}/environments/${LOCAL}/runs`;
 const key = (name: string) =>
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
-
-/** `count` runs like the first of the fixtures, each with its own id. */
-function many(count: number): AdminRuns {
-  return {
-    runs: Array.from({ length: count }, (_, index) => ({
-      ...runs.runs[0]!,
-      id: `0198f0b2-0000-7000-8000-1${String(index).padStart(11, "0")}`,
-    })),
-    next: null,
-  };
-}
+const many = manyRuns;
 
 /** A response the test holds until it calls `release`. */
 function hold() {
@@ -177,24 +177,52 @@ describe("the runs of an environment", () => {
     await expect.element(pane(screen)).not.toBeInTheDocument();
   });
 
-  it("keeps the page where it is when a run is chosen", async () => {
+  it("keeps the page where it is when a run is chosen: a click, j, k, Escape", async () => {
     const list = many(50);
     worker.use(getListEnvironmentRunsMockHandler(list));
     const screen = await renderApp(page);
     const rows = screen.getByRole("table", { name: "Runs" }).getByRole("row");
     await expect.element(rows.nth(50)).toBeInTheDocument();
+    /** Once the router has shown what the URL now says, and the browser has drawn it. */
+    const shown = () =>
+      new Promise<void>((resolve) => {
+        const stop = screen.router.subscribe("onResolved", () => {
+          stop();
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+      });
 
     window.scrollTo(0, 1200);
-    const scrolled = window.scrollY;
-    expect(scrolled).toBeGreaterThan(0);
+    expect(window.scrollY).toBeGreaterThan(0);
+    const top = (row: number) => Math.round(rows.nth(row).element().getBoundingClientRect().top);
+    const before = top(35);
+    let resolved = shown();
     await rows.nth(35).click();
-    await expect
-      .poll(() => screen.router.state.location.search)
-      .toHaveProperty("run", list.runs[34]!.id);
-    // The router resets the scroll once the navigation has rendered.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await resolved;
+    expect(screen.router.state.location.search).toHaveProperty("run", list.runs[34]!.id);
+    // The row stays under the pointer: the pane beside the list may make what is above it taller
+    // (the toolbar wraps), and the browser keeps the row in place.
+    expect(window.scrollY).toBeGreaterThan(0);
+    expect(Math.abs(top(35) - before)).toBeLessThanOrEqual(1);
 
-    expect(window.scrollY).toBe(scrolled);
+    // The keys move the choice in place: the page scrolls only to keep the row in sight.
+    for (const [press, row] of [
+      ["j", 36],
+      ["k", 35],
+    ] as const) {
+      const scrolled = window.scrollY;
+      resolved = shown();
+      key(press);
+      await resolved;
+      expect(screen.router.state.location.search).toHaveProperty("run", list.runs[row - 1]!.id);
+      expect(Math.abs(window.scrollY - scrolled), press).toBeLessThanOrEqual(1);
+    }
+    const scrolled = window.scrollY;
+    resolved = shown();
+    key("Escape");
+    await resolved;
+    expect(screen.router.state.location.search).not.toHaveProperty("run");
+    expect(Math.abs(window.scrollY - scrolled)).toBeLessThanOrEqual(1);
   });
 
   it("says the list loads, not that there is no run, while the list without filters loads", async () => {
@@ -256,10 +284,151 @@ describe("the runs of an environment", () => {
     await expect.element(items.nth(0)).toHaveTextContent("Id");
     expect(getPreferences().tables.runs?.pinned).toEqual(["id", "duration"]);
 
-    // An unpinned column does not go above the pinned ones.
-    await screen.getByRole("button", { name: "Monter Statut" }).click();
-    await expect.element(items.nth(2)).toHaveTextContent("Statut");
+    // An unpinned column does not go above the pinned ones: its arrow says so.
+    await expect
+      .element(screen.getByRole("button", { name: "Monter Statut" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(screen.getByRole("button", { name: "Monter Id" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(screen.getByRole("button", { name: "Descendre Durée" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(screen.getByRole("button", { name: "Descendre Statut" }))
+      .not.toHaveAttribute("aria-disabled", "true");
     await expect.element(headers.nth(2)).toHaveAccessibleName("Statut");
+  });
+
+  it("sizes a column from the keyboard with the arrows of its separator, within its bounds, and keeps the width", async () => {
+    const screen = await renderApp(page);
+    const separator = screen.getByRole("separator", { name: "Largeur de la colonne Workflow" });
+    await expect.element(separator).toBeInTheDocument();
+    const width = Number(separator.element().getAttribute("aria-valuenow"));
+    const saved = () =>
+      JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? "{}").tables?.runs?.sizes?.workflow;
+
+    separator.element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(separator).toHaveAttribute("aria-valuenow", String(width + 16));
+    expect(saved()).toBe(width + 16);
+    const header = screen.getByRole("columnheader", { name: "Workflow" });
+    expect((header.element() as HTMLElement).style.width).toBe(`${width + 16}px`);
+
+    // Never wider than it says it may be, nor narrower.
+    const max = Number(separator.element().getAttribute("aria-valuemax"));
+    setTablePreferences("runs", {
+      order: [],
+      hidden: [],
+      sizes: { workflow: max - 8 },
+      pinned: [],
+    });
+    separator.element().focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await expect.element(separator).toHaveAttribute("aria-valuenow", String(max));
+    expect(saved()).toBe(max);
+    const min = Number(separator.element().getAttribute("aria-valuemin"));
+    setTablePreferences("runs", {
+      order: [],
+      hidden: [],
+      sizes: { workflow: min + 8 },
+      pinned: [],
+    });
+    separator.element().focus();
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    await expect.element(separator).toHaveAttribute("aria-valuenow", String(min));
+  });
+
+  it("gives the rows one stop of Tab and the menu of the row one more, then leaves the table", async () => {
+    worker.use(getListEnvironmentRunsMockHandler({ ...many(3), next: RUN }));
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table.getByRole("row").nth(3)).toBeVisible();
+    const second = many(3).runs[1]!.id;
+    const menuOf = (id: string) =>
+      screen.getByRole("button", { name: `Actions sur le run ${id}` }).element();
+
+    screen
+      .getByRole("button", { name: /Colonnes : afficher/ })
+      .element()
+      .focus();
+    await userEvent.tab();
+    expect(document.activeElement?.getAttribute("data-run")).toBe(many(3).runs[0]!.id);
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.tab();
+    expect(document.activeElement).toBe(menuOf(second));
+    await userEvent.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /Runs plus anciens/ }).element(),
+    );
+
+    // Back in: the row that had the focus, through its menu.
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement).toBe(menuOf(second));
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement?.getAttribute("data-run")).toBe(second);
+  });
+
+  it("goes to the overview with g then o and back with g then r, not when the second key comes a second later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    try {
+      const screen = await renderApp(page);
+      await expect.element(screen.getByRole("table", { name: "Runs" })).toBeVisible();
+      screen.getByRole("heading", { name: "Runs", level: 1 }).element().focus();
+
+      await userEvent.keyboard("g");
+      vi.advanceTimersByTime(1100);
+      await userEvent.keyboard("o");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(screen.router.state.location.pathname).toBe(page);
+
+      await userEvent.keyboard("go");
+      await expect
+        .poll(() => screen.router.state.location.pathname)
+        .toBe(`/projects/${PROJECT}/environments/${LOCAL}`);
+      await expect
+        .poll(() => document.activeElement === document.querySelector("main h1"))
+        .toBe(true);
+      await userEvent.keyboard("gr");
+      await expect.poll(() => screen.router.state.location.pathname).toBe(page);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("goes to the next and the previous run from the buttons of the pane, which stop at the ends", async () => {
+    worker.use(eachRun);
+    const screen = await renderApp(`${page}?run=${RUN}`);
+    const next = pane(screen).getByRole("button", { name: "Run suivant" });
+    const previous = pane(screen).getByRole("button", { name: "Run précédent" });
+    await expect.element(previous).toHaveAttribute("aria-disabled", "true");
+
+    await next.click();
+
+    await expect.poll(() => screen.router.state.location.search).toHaveProperty("run", OTHER_RUN);
+    await expect.element(pane(screen).getByRole("heading", { name: "ship-order" })).toBeVisible();
+    await expect.element(next).toHaveAttribute("aria-disabled", "true");
+    // The focus stays on the button: another press goes on, never into the run.
+    expect(document.activeElement).toBe(next.element());
+    await previous.click();
+    await expect.poll(() => screen.router.state.location.search).toHaveProperty("run", RUN);
+  });
+
+  it("draws the status of a row on the line of the other cells", async () => {
+    const screen = await renderApp(page);
+    const row = screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(1);
+    await expect.element(row).toBeVisible();
+    const middleOf = (text: string) => {
+      const node = [...row.element().querySelectorAll("span, code")].find(
+        (element) => element.childNodes.length === 1 && element.textContent === text,
+      )!;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+
+    expect(Math.abs(middleOf("Échoué") - middleOf("fulfill-order"))).toBeLessThanOrEqual(1);
   });
 
   it("shows new runs on demand instead of pushing the rows away", async () => {
@@ -271,7 +440,7 @@ describe("the runs of an environment", () => {
               runs: [
                 {
                   ...runs.runs[0]!,
-                  id: "0198f0b2-0000-7000-8000-0000000000ff",
+                  id: NEW_RUN,
                   status: "running",
                   finishedAt: null,
                 },
@@ -282,24 +451,79 @@ describe("the runs of an environment", () => {
           : runs,
       ),
     );
+    const clock = pollingClock();
     const screen = await renderApp(page);
-    await expect.element(screen.getByRole("table", { name: "Runs" })).toBeVisible();
+    const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table.getByRole("row").nth(2)).toBeVisible();
+    const top = () => table.getByRole("row").nth(1).element().getBoundingClientRect().top;
+    const before = top();
     setPreferences({ live: 2 });
 
     more = true;
     const pill = screen.getByRole("button", { name: "1 nouveau run : l'afficher" });
-    await expect.element(pill, { timeout: 6000 }).toBeVisible();
+    await clock.until(() => pill.query(), 2000);
     // Said to a screen reader as it comes, not only shown.
     expect(pill.element().closest('[role="status"]')).not.toBeNull();
-    expect(screen.getByRole("table", { name: "Runs" }).getByRole("row").elements()).toHaveLength(3);
+    // Over the top of the table, out of the flow: the row under the pointer stays where it was.
+    expect(Math.abs(top() - before)).toBeLessThanOrEqual(0.5);
+    expect(table.getByRole("row").elements()).toHaveLength(3);
     await pill.click();
+    await expect.poll(() => table.getByRole("row").elements().length).toBe(4);
+    // What it showed is marked a moment, as a change.
+    await expect.element(table.getByRole("row").nth(1)).toHaveAttribute("data-change", "added");
+  });
+
+  it("keeps the pill in sight under the header while the list is scrolled", async () => {
+    let more = false;
+    const list = manyRuns(50);
+    worker.use(
+      getListEnvironmentRunsMockHandler(() =>
+        more ? { runs: [{ ...list.runs[0]!, id: NEW_RUN }, ...list.runs], next: null } : list,
+      ),
+    );
+    const screen = await renderApp(page);
     await expect
-      .poll(() => screen.getByRole("table", { name: "Runs" }).getByRole("row").elements().length)
-      .toBe(4);
+      .element(screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(50))
+      .toBeInTheDocument();
+    window.scrollTo(0, 1200);
+
+    more = true;
+    await screen.getByRole("button", { name: "Relire maintenant" }).click();
+    const pill = screen.getByRole("button", { name: "1 nouveau run : l'afficher" });
+    await expect.element(pill).toBeVisible();
+    const header = document.querySelector("main header")!.getBoundingClientRect();
+    const box = pill.element().getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(header.bottom);
+    expect(box.bottom).toBeLessThan(innerHeight);
+    // Shown, the new run is at the top, in sight.
+    await pill.click();
+    await expect.poll(() => window.scrollY).toBe(0);
+  });
+
+  it("marks a run whose status changed since the last read, for a moment", async () => {
+    let status: "running" | "completed" = "running";
+    worker.use(
+      getListEnvironmentRunsMockHandler(() => ({
+        runs: [{ ...runs.runs[0]!, status, finishedAt: null }],
+        next: null,
+      })),
+    );
+    const screen = await renderApp(page);
+    const row = screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(1);
+    await expect.element(row).toMatchTextContent(/En cours/);
+    expect(row.element().hasAttribute("data-change")).toBe(false);
+
+    status = "completed";
+    await screen.getByRole("button", { name: "Relire maintenant" }).click();
+
+    await expect.element(row).toHaveAttribute("data-change", "changed");
+    await expect.element(row).toMatchTextContent(/Terminé/);
+    await expect
+      .poll(() => row.element().hasAttribute("data-change"), { timeout: 3000 })
+      .toBe(false);
   });
 
   it("says a run that started between two ticks of the clock started, not that it will", async () => {
-    const NEW_RUN = "0198f0b2-0000-7000-8000-0000000000ff";
     let startedAt: string | undefined;
     let more = false;
     worker.use(
@@ -324,13 +548,14 @@ describe("the runs of an environment", () => {
         };
       }),
     );
+    const clock = pollingClock();
     const screen = await renderApp(page);
     await expect.element(screen.getByRole("table", { name: "Runs" })).toBeVisible();
     setPreferences({ live: 2 });
 
     more = true;
     const pill = screen.getByRole("button", { name: "1 nouveau run : l'afficher" });
-    await expect.element(pill, { timeout: 6000 }).toBeVisible();
+    await clock.until(() => pill.query(), 2000);
     await pill.click();
 
     const row = screen
@@ -358,6 +583,33 @@ describe("the runs of an environment", () => {
     expect(screen.router.state.location.pathname).toBe(before);
   });
 
+  it("opens one menu for the run of its button, and gives the focus back to that button", async () => {
+    worker.use(eachRun);
+    const screen = await renderApp(page);
+    const trigger = screen.getByRole("button", { name: `Actions sur le run ${OTHER_RUN}` });
+    await expect.element(trigger).toBeInTheDocument();
+
+    trigger.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(browser.getByRole("menuitem", { name: "Seulement ship-order" }))
+      .toBeVisible();
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(browser.getByRole("menu")).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(trigger.element());
+    // The other run, from its own button: the same menu, for it.
+    await screen.getByRole("button", { name: `Actions sur le run ${RUN}` }).click();
+    await expect
+      .element(browser.getByRole("menuitem", { name: "Seulement fulfill-order" }))
+      .toBeVisible();
+    await browser.getByRole("menuitem", { name: "Seulement fulfill-order" }).click();
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toHaveProperty("workflow", "fulfill-order");
+  });
+
   it("opens the chosen run with Enter from its row", async () => {
     const screen = await renderApp(page);
     await expect.element(screen.getByRole("table", { name: "Runs" })).toBeVisible();
@@ -369,32 +621,48 @@ describe("the runs of an environment", () => {
     await expect.poll(() => screen.router.state.location.pathname).toContain(`/runs/${RUN}`);
   });
 
-  it("keeps the palette above the table: no cell of the list shows through it", async () => {
-    const screen = await renderApp(page);
+  it("keeps the palette and the shortcuts above the table: no cell of the list, pinned or not, shows through them", async () => {
+    // Pinned columns are sticky cells, drawn over the others.
+    localStorage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({ tables: { runs: { pinned: ["status", "workflow"] } } }),
+    );
+    const screen = await renderApp(page, { keepPreferences: true });
     const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table.getByRole("columnheader", { name: /^Statut/ })).toBeVisible();
+    expect(
+      getComputedStyle(table.getByRole("columnheader", { name: /^Statut/ }).element()).position,
+    ).toBe("sticky");
     await table.getByRole("row").nth(1).click();
     await expect
       .element(screen.getByRole("complementary", { name: "Le run choisi" }))
       .toBeVisible();
+
+    /** Points across the whole dialog, near its edges too (inside its rounded corners). */
+    const through = (dialog: Element) => {
+      const box = dialog.getBoundingClientRect();
+      const points = Array.from({ length: 12 }, (_, row) =>
+        Array.from({ length: 12 }, (_, column) => [
+          box.left + 12 + ((box.width - 24) * column) / 11,
+          box.top + 12 + ((box.height - 24) * row) / 11,
+        ]),
+      ).flat();
+      return points.filter(([x, y]) => !dialog.contains(document.elementFromPoint(x!, y!)));
+    };
 
     document.body.dispatchEvent(
       new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
     );
     const palette = screen.getByRole("dialog");
     await expect.element(palette).toBeVisible();
-    const box = palette.element().getBoundingClientRect();
-    // Points across the whole palette, near its edges too (inside its rounded corners).
-    const points = Array.from({ length: 12 }, (_, row) =>
-      Array.from({ length: 12 }, (_, column) => [
-        box.left + 12 + ((box.width - 24) * column) / 11,
-        box.top + 12 + ((box.height - 24) * row) / 11,
-      ]),
-    ).flat();
-    const outside = points.filter(
-      ([x, y]) => !palette.element().contains(document.elementFromPoint(x!, y!)),
-    );
+    expect(through(palette.element())).toEqual([]);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(palette).not.toBeInTheDocument();
 
-    expect(outside).toEqual([]);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }));
+    const shortcuts = screen.getByRole("dialog", { name: "Raccourcis clavier" });
+    await expect.element(shortcuts).toBeVisible();
+    expect(through(shortcuts.element())).toEqual([]);
   });
 
   it("does not move through the runs while j is typed in a field", async () => {
@@ -449,7 +717,7 @@ describe("the runs of an environment", () => {
       .toMatchTextContent(/fulfill-order/);
 
     later = true;
-    await screen.getByRole("button", { name: "Relire maintenant (R)" }).click();
+    await screen.getByRole("button", { name: "Relire maintenant" }).click();
 
     await expect
       .element(screen.getByRole("table", { name: "Runs" }))
@@ -516,7 +784,7 @@ describe("the runs of an environment", () => {
     await expect.element(screen.getByRole("table", { name: "Runs" })).toBeVisible();
 
     down = true;
-    await screen.getByRole("button", { name: "Relire maintenant (R)" }).click();
+    await screen.getByRole("button", { name: "Relire maintenant" }).click();
 
     await expect
       .element(screen.getByText(/la liste est montrée telle qu'elle était/))
@@ -524,6 +792,23 @@ describe("the runs of an environment", () => {
     await expect
       .element(screen.getByRole("table", { name: "Runs" }))
       .toMatchTextContent(/fulfill-order/);
+  });
+
+  it("only closes the panel of the columns on a click outside it, on a row too: no run opens", async () => {
+    const screen = await renderApp(page);
+    const row = screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(1);
+    await expect.element(row).toBeVisible();
+    await screen.getByRole("button", { name: /Colonnes : afficher/ }).click();
+    const panel = screen.getByRole("dialog");
+    await expect.element(panel).toBeVisible();
+    const search = screen.router.state.location.search;
+
+    // Where the row is, whatever covers it.
+    await userEvent.click(row, { force: true });
+
+    await expect.element(panel).not.toBeInTheDocument();
+    expect(screen.router.state.location.search).toEqual(search);
+    expect(pane(screen).elements()).toEqual([]);
   });
 
   it("hides a column from its panel, and keeps it hidden", async () => {
@@ -538,6 +823,12 @@ describe("the runs of an environment", () => {
       .element(screen.getByRole("columnheader", { name: /^Workflow/ }))
       .not.toBeInTheDocument();
     expect(getPreferences().tables.runs?.hidden).toContain("workflow");
+
+    // The page opened again, over what the viewer kept.
+    await screen.unmount();
+    const again = await renderApp(page, { keepPreferences: true });
+    await expect.element(again.getByRole("columnheader", { name: /^Statut/ })).toBeVisible();
+    expect(again.getByRole("columnheader", { name: /^Workflow/ }).elements()).toEqual([]);
   });
 
   it("gives the focus to the heading when the pane closes for a run no longer on the page", async () => {
@@ -645,17 +936,20 @@ describe("the runs of an environment", () => {
         return HttpResponse.json({ statusCode: 404, message: "Not Found" }, { status: 404 });
       }),
     );
+    const clock = pollingClock();
     const screen = await renderApp(`${page}?run=0198f0b2-0000-7000-8000-0000000000dd`);
     const missing = pane(screen).getByText(
       "Cet environnement n'a pas de run avec cet identifiant.",
     );
 
     // A 404 is not retried (lib/runs.ts): it shows at once.
-    await expect.element(missing, { timeout: 1500 }).toBeVisible();
-    const read = calls;
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await expect.element(missing).toBeVisible();
+    expect(calls).toBe(1);
+    // Nor read again at the next intervals of the pane.
+    clock.advance(3 * POLL_MS.run);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
 
-    expect(calls).toBe(read);
+    expect(calls).toBe(1);
     await expect.element(missing).toBeVisible();
   });
 
@@ -686,6 +980,99 @@ describe("the runs of an environment", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("moves the duration of a run that is not finished on page 2 too, the live mode on", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    worker.use(
+      getListEnvironmentRunsMockHandler(() => ({
+        runs: [
+          {
+            ...runs.runs[0]!,
+            status: "running",
+            createdAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+            finishedAt: null,
+          },
+        ],
+        next: null,
+      })),
+    );
+    // Page 2 is not read live: only the clock of the page moves its durations.
+    const screen = await renderApp(`${page}?after=${OTHER_RUN}`);
+    setPreferences({ live: 5 });
+    const elapsed = screen.getByTitle("Jusqu'à maintenant : il n'est pas fini");
+    await expect.element(elapsed).toHaveTextContent("2 min");
+
+    vi.advanceTimersByTime(5 * 60_000);
+
+    await expect.element(elapsed).toHaveTextContent("7 min");
+  });
+
+  it("measures a run that is not finished, in the pane, with the clock of the engine", async () => {
+    // The engine's clock is 40 s behind that of the browser, which the page must not use.
+    const browserNow = Date.now();
+    worker.use(
+      getReadEnvironmentRunMockHandler(() => ({
+        ...run,
+        status: "running",
+        finishedAt: null,
+        error: null,
+        createdAt: new Date(browserNow - 60_000).toISOString(),
+        now: new Date(browserNow - 40_000).toISOString(),
+      })),
+    );
+    const screen = await renderApp(`${page}?run=${RUN}`);
+    const pane = screen.getByRole("complementary", { name: "Le run choisi" });
+    const label = pane.getByText("Durée", { exact: true });
+    await expect.element(label).toBeVisible();
+    await expect.poll(() => label.element().nextElementSibling?.textContent).toBe("20 s");
+  });
+
+  it("clears every filter at once, and opens a run on a double click", async () => {
+    const screen = await renderApp(`${page}?status=failed&workflow=fulfill-order`);
+    const table = screen.getByRole("table", { name: "Runs" });
+    await expect.element(table.getByRole("row").nth(1)).toBeVisible();
+
+    await screen.getByRole("button", { name: "Tout effacer" }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({});
+    expect(screen.getByRole("button", { name: "Tout effacer" }).elements()).toEqual([]);
+
+    await table.getByRole("row").nth(1).dblClick();
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe(`/projects/${PROJECT}/environments/${LOCAL}/runs/${RUN}`);
+  });
+
+  it("says a page past the last run as such, not as an environment with no run", async () => {
+    worker.use(getListEnvironmentRunsMockHandler({ runs: [], next: null }));
+    const screen = await renderApp(`${page}?after=${OTHER_RUN}`);
+
+    await expect.element(screen.getByText("Plus aucun run plus ancien.")).toBeVisible();
+    expect(screen.getByText(/Aucun run pour l'instant/).elements()).toEqual([]);
+  });
+
+  it("puts the columns back as they were from its panel", async () => {
+    localStorage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({ tables: { runs: { hidden: ["workflow"], pinned: ["id"] } } }),
+    );
+    const screen = await renderApp(page, { keepPreferences: true });
+    await expect.element(screen.getByRole("columnheader", { name: /^Statut/ })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: /^Workflow/ }).elements()).toEqual([]);
+
+    await screen.getByRole("button", { name: /Colonnes : afficher/ }).click();
+    await screen.getByRole("button", { name: "Colonnes par défaut" }).click();
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(screen.getByRole("columnheader", { name: /^Workflow/ })).toBeVisible();
+    expect(getPreferences().tables.runs).toBeUndefined();
+    // The first column is again the status, the id no longer pinned before it.
+    expect(screen.getByRole("columnheader").first().element().getAttribute("aria-label")).toBe(
+      "Statut",
+    );
   });
 
   it("stops the live mode and starts it again at the pace the viewer chose", async () => {

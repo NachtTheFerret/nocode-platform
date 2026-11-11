@@ -23,7 +23,8 @@
       "inputs": ["$TURBO_DEFAULT$", ".env"]
     },
     "dev": {
-      "dependsOn": ["generate"]
+      "dependsOn": ["generate"],
+      "env": ["API_PROXY_TARGET"]
     }
   }
 }

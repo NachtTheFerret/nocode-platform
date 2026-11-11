@@ -1,12 +1,26 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useListProjects } from "#src/api/generated/api";
 import { LoadError, Loading } from "#src/components/load-state";
+import { Button } from "#src/components/ui/button";
+import { DialogShell } from "#src/components/ui/dialog";
+import { Kbd } from "#src/components/ui/kbd";
+import { menuItem } from "#src/components/ui/menu";
+import {
+  homeLink,
+  overviewLink,
+  projectLink,
+  runLink,
+  runsLink,
+  settingsLink,
+  useEnvironmentParams,
+} from "#src/lib/links";
 import { setPreferences } from "#src/lib/preferences";
+import { cn } from "#src/lib/utils";
 
 interface Item {
   value: string;
@@ -25,28 +39,31 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Ctrl K: go anywhere by typing. Projects, environments and their pages, the settings, a few
- * actions; and a run id pasted, opened in the environment of the page.
+ * actions; and a run id pasted, opened in the environment of the page. The whole screen of a
+ * phone, where the keyboard of the screen takes half of it; a box high on the page from a tablet.
  */
 export function CommandPalette({
   open,
   onOpenChange,
+  finalFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Where the focus goes when it closes. */
+  finalFocus?: () => HTMLElement | boolean;
 }) {
   const navigate = useNavigate();
   const projects = useListProjects();
-  const { projectId, environmentId } = useParams({ strict: false }) as {
-    projectId?: string;
-    environmentId?: string;
-  };
+  const { projectId, environmentId } = useEnvironmentParams() ?? {};
+  const placeholder = environmentId ? "Projet, action, id de run…" : "Projet, action…";
   const [query, setQuery] = useState("");
   // Closed in any way, it opens empty again: Ctrl K closes it from outside, where the dialog
-  // says nothing of it.
+  // says nothing of it. Emptied as it opens, not as it closes: its list stays still while it
+  // fades out.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (!open) {
+    if (open) {
       setQuery("");
     }
   }
@@ -54,12 +71,12 @@ export function CommandPalette({
   const groups = useMemo<Group[]>(() => {
     const list = projects.data?.projects ?? [];
     const places: Item[] = [
-      { value: "home", label: "Projets", hint: "Page", run: () => navigate({ to: "/" }) },
+      { value: "home", label: "Projets", hint: "Page", run: () => navigate(homeLink()) },
       {
         value: "settings",
         label: "Réglages",
         hint: "Page",
-        run: () => navigate({ to: "/settings" }),
+        run: () => navigate(settingsLink()),
       },
     ];
     for (const project of list) {
@@ -67,7 +84,7 @@ export function CommandPalette({
         value: `project:${project.id}`,
         label: project.name,
         hint: "Projet",
-        run: () => navigate({ to: "/projects/$projectId", params: { projectId: project.id } }),
+        run: () => navigate(projectLink(project.id)),
       });
       for (const environment of project.environments) {
         const ids = { projectId: project.id, environmentId: environment.id };
@@ -76,18 +93,13 @@ export function CommandPalette({
             value: `overview:${environment.id}`,
             label: `${project.name} / ${environment.name}`,
             hint: "Vue d'ensemble",
-            run: () =>
-              navigate({ to: "/projects/$projectId/environments/$environmentId", params: ids }),
+            run: () => navigate(overviewLink(ids)),
           },
           {
             value: `runs:${environment.id}`,
             label: `${project.name} / ${environment.name} › Runs`,
             hint: "Runs",
-            run: () =>
-              navigate({
-                to: "/projects/$projectId/environments/$environmentId/runs",
-                params: ids,
-              }),
+            run: () => navigate(runsLink(ids)),
           },
         );
       }
@@ -141,11 +153,7 @@ export function CommandPalette({
         value: `run:${id}`,
         label: id,
         hint: "Ouvrir ce run ici",
-        run: () =>
-          navigate({
-            to: "/projects/$projectId/environments/$environmentId/runs/$runId",
-            params: ids,
-          }),
+        run: () => navigate(runLink(ids)),
       });
     }
     return [
@@ -156,109 +164,121 @@ export function CommandPalette({
   }, [projects.data, projectId, environmentId, query, navigate]);
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50 transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <Dialog.Viewport className="fixed inset-0 z-50 flex items-start justify-center px-2 pt-[12vh]">
-          <Dialog.Popup
-            aria-label="Palette de commandes"
-            className="flex max-h-[min(34rem,80dvh)] w-full max-w-xl flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
-          >
-            <Autocomplete.Root
-              open
-              inline
-              items={groups}
-              autoHighlight="always"
-              keepHighlight
-              value={query}
-              onValueChange={setQuery}
+    <DialogShell
+      open={open}
+      onOpenChange={onOpenChange}
+      label="Palette de commandes"
+      placement="top"
+      finalFocus={finalFocus}
+      viewportClassName="px-4 max-md:items-stretch max-md:p-0"
+      // Filling the screen of a phone, it fades in place: a scale would zoom the whole screen.
+      className="flex max-h-[min(40rem,85dvh)] max-w-xl flex-col overflow-hidden max-md:h-dvh max-md:max-h-none max-md:max-w-none max-md:rounded-none max-md:border-0 max-md:pt-(--safe-top) max-md:pb-(--safe-bottom) max-md:[--motion-scale:1]"
+    >
+      <Autocomplete.Root
+        open
+        inline
+        items={groups}
+        autoHighlight="always"
+        keepHighlight
+        value={query}
+        onValueChange={setQuery}
+      >
+        <div className="flex shrink-0 items-center gap-2 border-b px-3">
+          <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          {/* The placeholder, short enough for the field of a phone of 320 px (the label says it
+              whole), is drawn over the field: a field that has the focus, as this one always
+              does, cuts its own at a letter, never with an ellipsis. Not in forced colours, which
+              would draw it as typed text, over the field's own that they bring back. */}
+          <span className="relative flex min-w-0 flex-1">
+            <Autocomplete.Input
+              aria-label={
+                environmentId
+                  ? "Chercher un projet, un environnement, une action, ou coller l'id d'un run"
+                  : "Chercher un projet, un environnement ou une action"
+              }
+              placeholder={placeholder}
+              className="peer h-11 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-transparent forced-colors:placeholder:text-[GrayText]"
+            />
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-0 hidden truncate text-sm leading-11 text-muted-foreground peer-placeholder-shown:block forced-colors:hidden! pointer-coarse:text-[length:max(1rem,16px)]"
             >
-              <div className="flex items-center gap-2 border-b px-3">
-                <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <Autocomplete.Input
-                  aria-label={
-                    environmentId
-                      ? "Chercher un projet, un environnement, une action, ou coller l'id d'un run"
-                      : "Chercher un projet, un environnement ou une action"
-                  }
-                  placeholder={
-                    environmentId
-                      ? "Projet, environnement, action… ou l'id d'un run"
-                      : "Projet, environnement, action…"
-                  }
-                  className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                />
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto py-1">
-                {/* Without the projects, what is listed is not all there is. */}
-                {!projects.data && (
-                  <div className="px-3 py-2 text-sm">
-                    {projects.isPending ? (
-                      <Loading>Chargement des projets…</Loading>
-                    ) : (
-                      <LoadError onRetry={projects.refetch}>
-                        Les projets n'ont pas pu se charger.
-                      </LoadError>
-                    )}
-                  </div>
-                )}
-                <Autocomplete.Empty>
-                  {projects.data && (
-                    <p className="px-4 py-6 text-sm text-muted-foreground">Rien ne correspond.</p>
+              {placeholder}
+            </span>
+          </span>
+          {/* A touch screen has no Escape. */}
+          <Dialog.Close render={<Button variant="ghost" size="sm" className="-mr-1 md:hidden" />}>
+            Fermer
+          </Dialog.Close>
+        </div>
+        {/* Its height holds while the projects load and while few things match: the box does not
+            jump under the pointer. Its own scroll never runs on into the page. */}
+        <div className="min-h-[min(14rem,40dvh)] flex-1 scroll-py-2 overflow-y-auto overscroll-contain py-1">
+          {/* Without the projects, what is listed is not all there is. */}
+          {!projects.data && (
+            <div className="px-3 py-2 text-sm">
+              {projects.isPending ? (
+                <Loading>Chargement des projets…</Loading>
+              ) : (
+                <LoadError onRetry={projects.refetch}>
+                  Les projets n'ont pas pu se charger.
+                </LoadError>
+              )}
+            </div>
+          )}
+          <Autocomplete.Empty>
+            {projects.data && (
+              <p className="px-4 py-6 text-sm text-muted-foreground">Rien ne correspond.</p>
+            )}
+          </Autocomplete.Empty>
+          <Autocomplete.List>
+            {(group: Group) => (
+              <Autocomplete.Group key={group.value} items={group.items} className="py-1">
+                <Autocomplete.GroupLabel className="px-3 py-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
+                  {group.value}
+                </Autocomplete.GroupLabel>
+                <Autocomplete.Collection>
+                  {(item: Item) => (
+                    <Autocomplete.Item
+                      key={item.value}
+                      value={item}
+                      onClick={() => {
+                        onOpenChange(false);
+                        void item.run();
+                      }}
+                      className={cn(
+                        menuItem,
+                        "mx-1 grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-3 text-sm",
+                      )}
+                    >
+                      <span
+                        className={
+                          item.value.startsWith("run:") ? "truncate font-mono text-xs" : "truncate"
+                        }
+                      >
+                        {item.label}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{item.hint}</span>
+                    </Autocomplete.Item>
                   )}
-                </Autocomplete.Empty>
-                <Autocomplete.List>
-                  {(group: Group) => (
-                    <Autocomplete.Group key={group.value} items={group.items} className="py-1">
-                      <Autocomplete.GroupLabel className="px-3 py-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
-                        {group.value}
-                      </Autocomplete.GroupLabel>
-                      <Autocomplete.Collection>
-                        {(item: Item) => (
-                          <Autocomplete.Item
-                            key={item.value}
-                            value={item}
-                            onClick={() => {
-                              onOpenChange(false);
-                              void item.run();
-                            }}
-                            // A ring too: the background of the highlighted item is hardly
-                            // lighter than the palette.
-                            className="mx-1 grid cursor-default grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-3 py-1.5 text-sm outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring-1 data-highlighted:inset-ring-ring"
-                          >
-                            <span
-                              className={
-                                item.value.startsWith("run:")
-                                  ? "truncate font-mono text-xs"
-                                  : "truncate"
-                              }
-                            >
-                              {item.label}
-                            </span>
-                            <span className="text-xs text-muted-foreground">{item.hint}</span>
-                          </Autocomplete.Item>
-                        )}
-                      </Autocomplete.Collection>
-                    </Autocomplete.Group>
-                  )}
-                </Autocomplete.List>
-              </div>
-              <div className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground">
-                <span>
-                  <kbd className="rounded border bg-muted px-1 font-mono">↑</kbd>{" "}
-                  <kbd className="rounded border bg-muted px-1 font-mono">↓</kbd> choisir
-                </span>
-                <span>
-                  <kbd className="rounded border bg-muted px-1 font-mono">Entrée</kbd> ouvrir
-                </span>
-                <span>
-                  <kbd className="rounded border bg-muted px-1 font-mono">Échap</kbd> fermer
-                </span>
-              </div>
-            </Autocomplete.Root>
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+                </Autocomplete.Collection>
+              </Autocomplete.Group>
+            )}
+          </Autocomplete.List>
+        </div>
+        {/* Keys a touch screen has not. */}
+        <div className="flex shrink-0 items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground pointer-coarse:hidden">
+          <span>
+            <Kbd>↑</Kbd> <Kbd>↓</Kbd> choisir
+          </span>
+          <span>
+            <Kbd>Entrée</Kbd> ouvrir
+          </span>
+          <span>
+            <Kbd>Échap</Kbd> fermer
+          </span>
+        </div>
+      </Autocomplete.Root>
+    </DialogShell>
   );
 }

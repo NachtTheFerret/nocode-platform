@@ -21,7 +21,9 @@ COPY --from=prune /repo/out/full/ .
 RUN pnpm turbo run build --filter=@repo/api
 
 FROM node:26.13.0-slim
-ENV NODE_ENV=production
+# Every interface of the container: Caddy reaches it over the network of the stack, which
+# publishes no port of the API. Outside a container the API listens on 127.0.0.1.
+ENV NODE_ENV=production HOST=0.0.0.0
 WORKDIR /app
 # Owned by root: the app reads its code, never writes it.
 COPY --from=build /prod/app/package.json ./

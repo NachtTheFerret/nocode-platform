@@ -18,7 +18,10 @@ export const KEYMAP = {
     label: "Ouvrir la palette : aller à un projet, un environnement, un run",
   },
   shortcuts: { keys: "?", label: "Afficher les raccourcis" },
-  sidebar: { keys: "mod+b", label: "Replier ou déplier la barre latérale" },
+  sidebar: {
+    keys: "mod+b",
+    label: "Replier ou déplier la barre latérale ; sur un écran étroit, ouvrir la navigation",
+  },
   home: { keys: "g h", label: "Aller à l'accueil" },
   overview: { keys: "g o", label: "Aller à la vue d'ensemble de l'environnement" },
   runs: { keys: "g r", label: "Aller aux runs de l'environnement" },
@@ -69,6 +72,30 @@ export function keyLabel(keys: string) {
         .join(" "),
     )
     .join(" puis ");
+}
+
+/**
+ * The key of a shortcut as `aria-keyshortcuts` writes it (« Control+K », « R »), for a screen
+ * reader; undefined for a sequence (« g r »), which the attribute cannot say.
+ */
+export function ariaKeyShortcuts(keys: string) {
+  if (keys.includes(" ")) {
+    return undefined;
+  }
+  return keys
+    .split("+")
+    .map((key) =>
+      key === "mod"
+        ? isMac
+          ? "Meta"
+          : "Control"
+        : key === "enter"
+          ? "Enter"
+          : key === "escape"
+            ? "Escape"
+            : key.toUpperCase(),
+    )
+    .join("+");
 }
 
 function typing(target: EventTarget | null) {
@@ -125,8 +152,21 @@ function activates(chord: string, target: EventTarget | null) {
   );
 }
 
+/**
+ * A button disabled while it works keeps the focus (Base UI's `focusableWhenDisabled`), and cancels
+ * every key but Tab so that none of them presses it: that cancel is not an answer to the key.
+ */
+function cancelledByDisabled(event: KeyboardEvent) {
+  return (
+    event.target instanceof HTMLElement && event.target.matches('button[aria-disabled="true"]')
+  );
+}
+
 function onKeyDown(event: KeyboardEvent) {
-  if (event.defaultPrevented || (event.altKey && !altGraph(event))) {
+  if (
+    (event.defaultPrevented && !cancelledByDisabled(event)) ||
+    (event.altKey && !altGraph(event))
+  ) {
     return;
   }
   const chord = chordOf(event);

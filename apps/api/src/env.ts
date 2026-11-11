@@ -8,7 +8,23 @@ import { queueEnv } from "@repo/queue";
 import { createEnv } from "@t3-oss/env-core";
 import { z } from "zod";
 
+/**
+ * A name as the Host header carries it, from an entry of ALLOWED_HOSTS: lowercase, without a
+ * scheme, a path, a port or a final dot. A leading dot stays: it takes the subdomains too.
+ */
+function hostOf(entry: string) {
+  return entry
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/:\d*$/, "")
+    .replace(/\.$/, "");
+}
+
 export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
+  const keysSecret = z
+    .string({ error: "Required in production: openssl rand -hex 32, kept apart from the database" })
+    .regex(/^[0-9a-f]{64}$/, "32 bytes in hex: run pnpm bootstrap");
   return createEnv({
     extends: [
       nodeEnv(runtimeEnv),
@@ -20,11 +36,29 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
     ],
     server: {
       PORT: z.coerce.number().int().default(3000),
-      // Seals the admin keys of the environments of the projects: 32 bytes, in hex.
-      ENVIRONMENT_KEYS_SECRET: z
+      // The interface it listens on: this machine only, as the API has no accounts. The image of
+      // the production stack listens on all of its own, which only Caddy reaches.
+      HOST: z.string().default("127.0.0.1"),
+      // The names it answers under besides localhost and IP addresses, comma separated: the
+      // domain of the site in production. A page under any other name is refused (DNS rebinding).
+      ALLOWED_HOSTS: z
         .string()
-        .regex(/^[0-9a-f]{64}$/, "32 bytes in hex: run pnpm bootstrap")
-        .optional(),
+        .default("")
+        .transform((list) =>
+          list
+            .split(/[\s,]+/)
+            .map(hostOf)
+            .filter(Boolean),
+        ),
+      // The addresses of environments the platform connects to. `any`: all but those no admin API
+      // is at (link-local and cloud metadata, multicast, reserved). `public`: the internet only,
+      // for a platform on a server whose environments are all on the internet; loopback and
+      // private networks are refused too.
+      ENVIRONMENT_ADDRESSES: z.enum(["any", "public"]).default("any"),
+      // Seals the admin keys of the environments of the projects: 32 bytes, in hex. Without it no
+      // environment can be added or read, so production refuses to start.
+      ENVIRONMENT_KEYS_SECRET:
+        runtimeEnv.NODE_ENV === "production" ? keysSecret : keysSecret.optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

@@ -31,8 +31,14 @@ environnement dit de ses runs (`/admin/v1` du projet généré).
 - Un appel à un environnement attend 5 s au plus et ne suit pas les redirections, qui pourraient
   porter la clé ailleurs : il dit où elle mène, pour qu'on donne cette adresse. Sa réponse est lue avec le contrat de `@repo/schemas` (`admin.ts`).
 - Ce qui échoue chez lui répond 502, avec son problème : `unreachable`, `refused`, `closed`,
-  `incompatible` ou `failed`. `GET …/state` ne répond jamais 502 : il donne l'état de
-  l'environnement, pour l'accueil.
+  `incompatible`, `failed`, ou `outdated` quand le projet sert une révision trop ancienne pour
+  ce qui est demandé. Une 400 du projet sur la liste des runs (un filtre qu'il refuse) repart en
+  400, avec son message ; ailleurs, c'est l'outil qui a fait la requête, et c'est un `failed`.
+  `GET …/state` ne répond jamais 502 : il donne l'état de l'environnement, pour l'accueil.
+- L'outil lit d'abord la révision de l'environnement (`meta`, gardée 60 s), et ne lui demande que
+  ce qu'elle sait : un projet de révision 0, qui n'a pas de `meta`, répond 404 comme une API
+  fermée, et ses workflows les départagent. À partir de la révision 1, l'état ne compte que les
+  runs pas finis (`counts=active`) et ce qui s'est passé en 24 h, au lieu de toute la table.
 - Pas de comptes tant que l'outil ne tourne que sur la machine de son propriétaire. Une fois
   hébergé, il faudra aussi refuser les adresses d'environnement internes à son serveur.
 

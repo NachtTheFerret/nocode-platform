@@ -1,0 +1,245 @@
+import { defaultKeymap } from "@codemirror/commands";
+import { json } from "@codemirror/lang-json";
+import {
+  foldAll,
+  foldGutter,
+  foldKeymap,
+  HighlightStyle,
+  syntaxHighlighting,
+  syntaxTree,
+  unfoldAll,
+} from "@codemirror/language";
+import {
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from "@codemirror/search";
+import { Compartment, EditorState } from "@codemirror/state";
+import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
+import { useEffect, useRef } from "react";
+
+// CodeMirror 6, read only: loaded with the page of a run, never with the lists. Its colours are
+// the code tokens of the theme, so that it follows the dark and the light themes; its words are
+// French.
+
+const highlight = HighlightStyle.define([
+  { tag: tags.propertyName, color: "var(--code-key)" },
+  { tag: tags.string, color: "var(--code-string)" },
+  { tag: tags.number, color: "var(--code-number)" },
+  { tag: [tags.bool, tags.null, tags.keyword], color: "var(--code-literal)" },
+  {
+    tag: [tags.punctuation, tags.brace, tags.squareBracket, tags.separator],
+    color: "var(--code-punctuation)",
+  },
+]);
+
+const theme = EditorView.theme({
+  "&": {
+    backgroundColor: "transparent",
+    color: "var(--foreground)",
+    fontSize: "0.78rem",
+  },
+  ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.55" },
+  ".cm-gutters": {
+    backgroundColor: "transparent",
+    color: "var(--muted-foreground)",
+    border: "none",
+  },
+  ".cm-activeLine, .cm-activeLineGutter": {
+    backgroundColor: "color-mix(in oklch, var(--foreground) 5%, transparent)",
+  },
+  ".cm-foldPlaceholder": {
+    backgroundColor: "var(--muted)",
+    border: "none",
+    color: "var(--muted-foreground)",
+    padding: "0 4px",
+  },
+  ".cm-selectionMatch": { backgroundColor: "color-mix(in oklch, var(--primary) 22%, transparent)" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
+    backgroundColor: "color-mix(in oklch, var(--primary) 30%, transparent)",
+  },
+  ".cm-panels": {
+    backgroundColor: "var(--popover)",
+    color: "var(--popover-foreground)",
+    borderColor: "var(--border)",
+  },
+  ".cm-searchMatch": {
+    backgroundColor: "color-mix(in oklch, var(--status-waiting) 35%, transparent)",
+  },
+  ".cm-textfield, .cm-button": { fontSize: "0.75rem" },
+});
+
+/** The words of CodeMirror: its search panel, its folding, what it announces. */
+const FRENCH = EditorState.phrases.of({
+  Find: "Chercher",
+  Replace: "Remplacer",
+  next: "suivant",
+  previous: "précédent",
+  all: "tout",
+  "match case": "respecter la casse",
+  "by word": "mot entier",
+  regexp: "expression régulière",
+  replace: "remplacer",
+  "replace all": "tout remplacer",
+  close: "fermer",
+  "current match": "occurrence en cours",
+  "replaced match on line $": "occurrence remplacée ligne $",
+  "replaced $ matches": "$ occurrences remplacées",
+  "on line": "ligne",
+  "Go to line": "Aller à la ligne",
+  go: "aller",
+  // « Lignes repliées 3 à 12. »
+  "Folded lines": "Lignes repliées",
+  "Unfolded lines": "Lignes dépliées",
+  to: "à",
+  "folded code": "code replié",
+  unfold: "déplier",
+  "Fold line": "Replier la ligne",
+  "Unfold line": "Déplier la ligne",
+});
+
+/** A node of the syntax tree, typed without importing @lezer/common, which is not ours to import. */
+type SyntaxNode = ReturnType<ReturnType<typeof syntaxTree>["resolveInner"]>;
+
+/** The JSON path at a position: `$.input.items[2].sku`, from the syntax tree. */
+function pathAt(state: EditorState, position: number) {
+  const parts: string[] = [];
+  let node: SyntaxNode | null = syntaxTree(state).resolveInner(position, -1);
+  while (node) {
+    const parent: SyntaxNode | null = node.parent;
+    if (node.name === "Property") {
+      const name = node.getChild("PropertyName");
+      if (name) {
+        const key = JSON.parse(state.sliceDoc(name.from, name.to)) as string;
+        parts.unshift(/^[A-Za-z_$][\w$]*$/.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`);
+      }
+    } else if (parent?.name === "Array" && !["[", "]", ","].includes(node.name)) {
+      let index = 0;
+      for (let sibling = node.prevSibling; sibling; sibling = sibling.prevSibling) {
+        if (!["[", "]", ","].includes(sibling.name)) {
+          index += 1;
+        }
+      }
+      parts.unshift(`[${index}]`);
+    }
+    node = parent;
+  }
+  return `$${parts.join("")}`;
+}
+
+export interface EditorHandle {
+  search: () => void;
+  foldAll: () => void;
+  unfoldAll: () => void;
+}
+
+/**
+ * The one change that turns `before` into `after`: what lies between their common start and their
+ * common end. A value read again mostly differs in a few characters (the clock of a run), and
+ * what the change does not touch keeps its folds and its selection.
+ */
+function changeBetween(before: string, after: string) {
+  const shortest = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shortest && before.charCodeAt(start) === after.charCodeAt(start)) {
+    start += 1;
+  }
+  let end = 0;
+  while (
+    end < shortest - start &&
+    before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)
+  ) {
+    end += 1;
+  }
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
+}
+
+export default function CodeViewEditor({
+  text,
+  labelledBy,
+  wrap,
+  onPath,
+  onReady,
+}: {
+  text: string;
+  /** The id of the title of the value: a screen reader names the editor by it. */
+  labelledBy: string;
+  wrap: boolean;
+  onPath: (path: string) => void;
+  onReady: (handle: EditorHandle) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const wrapping = useRef(new Compartment());
+  const latest = useRef({ text, labelledBy, wrap, onPath, onReady });
+  useEffect(() => {
+    latest.current = { text, labelledBy, wrap, onPath, onReady };
+  });
+
+  // One editor for the life of the block: a value read again replaces its text, never the editor,
+  // which keeps its scroll and its search.
+  useEffect(() => {
+    const editor = new EditorView({
+      parent: host.current!,
+      state: EditorState.create({
+        doc: latest.current.text,
+        extensions: [
+          EditorState.readOnly.of(true),
+          FRENCH,
+          lineNumbers(),
+          foldGutter({
+            markerDOM: (open) => {
+              const marker = document.createElement("span");
+              marker.textContent = open ? "▾" : "▸";
+              marker.style.cursor = "pointer";
+              return marker;
+            },
+          }),
+          highlightActiveLine(),
+          highlightSelectionMatches(),
+          json(),
+          syntaxHighlighting(highlight),
+          search({ top: true }),
+          keymap.of([...searchKeymap, ...foldKeymap, ...defaultKeymap]),
+          theme,
+          wrapping.current.of(latest.current.wrap ? EditorView.lineWrapping : []),
+          EditorView.updateListener.of((update) => {
+            if (update.selectionSet) {
+              latest.current.onPath(pathAt(update.state, update.state.selection.main.head));
+            }
+          }),
+          // Named by its title: every value of a page told apart. aria-readonly says the rest.
+          EditorView.contentAttributes.of({
+            "aria-labelledby": latest.current.labelledBy,
+            "aria-readonly": "true",
+          }),
+        ],
+      }),
+    });
+    view.current = editor;
+    latest.current.onReady({
+      search: () => openSearchPanel(editor),
+      foldAll: () => foldAll(editor),
+      unfoldAll: () => unfoldAll(editor),
+    });
+    return () => editor.destroy();
+  }, []);
+
+  useEffect(() => {
+    const editor = view.current;
+    const before = editor?.state.doc.toString();
+    if (editor && before !== undefined && before !== text) {
+      editor.dispatch({ changes: changeBetween(before, text) });
+    }
+  }, [text]);
+
+  useEffect(() => {
+    view.current?.dispatch({
+      effects: wrapping.current.reconfigure(wrap ? EditorView.lineWrapping : []),
+    });
+  }, [wrap]);
+
+  return <div ref={host} className="max-h-[32rem] overflow-auto" />;
+}

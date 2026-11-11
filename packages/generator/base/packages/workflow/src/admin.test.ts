@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 
+import { type SQL, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { createAdmin } from "./admin";
+import { wfEventOccurrences } from "./tables";
 import { testEvent, testWorkflow } from "./testing/fixtures";
 import { useHarness } from "./testing/harness";
 
@@ -26,6 +28,11 @@ const awaitPayment = testWorkflow("await-payment", (ctx) =>
 
 async function engine() {
   return t.engine({ workflows: [ship, other, awaitPayment], events: [paid], roles: false });
+}
+
+/** Puts a run in the state a test reads, by the clock of Postgres. */
+async function setRun(id: string, columns: SQL) {
+  await t.db.execute(sql`update wf.runs set ${columns} where id = ${id}`);
 }
 
 describe("the reads of the admin API", () => {
@@ -135,5 +142,116 @@ describe("the reads of the admin API", () => {
 
     expect(await admin.run(randomUUID())).toBeUndefined();
     expect(await admin.step(id, "nothing")).toBeUndefined();
+  });
+
+  it("counts the failures of the last 24 hours by when they failed, not when they started", async () => {
+    const wf = await engine();
+    const lately = await wf.trigger(other.slug, {});
+    const before = await wf.trigger(other.slug, {});
+    await wf.trigger(other.slug, {});
+    // Woken after a day of sleep, it failed a minute ago.
+    await setRun(
+      lately,
+      sql`status = 'failed', created_at = now() - interval '25 hours', finished_at = now() - interval '1 minute'`,
+    );
+    await setRun(
+      before,
+      sql`status = 'failed', created_at = now() - interval '26 hours', finished_at = now() - interval '25 hours'`,
+    );
+
+    const workflows = await createAdmin(t.db).workflows({ counts: "active" });
+
+    expect(workflows.find((workflow) => workflow.slug === other.slug)).toMatchObject({
+      runs: { pending: 1 },
+      recent: { hours: 24, runs: 1, failed: 1 },
+    });
+  });
+
+  it("says how the engine is doing, each count on the rows it stands for", async () => {
+    const wf = await engine();
+    // A wait an emission answered, then one still open.
+    const answered = await wf.trigger(awaitPayment.slug, {});
+    await wf.execute(answered);
+    await wf.emit(paid.name, { orderId: 1 });
+    await wf.dispatchOnce();
+    await wf.execute(answered);
+    await wf.execute(await wf.trigger(awaitPayment.slug, {}));
+    // Recorded as a table trigger does: no dispatcher has handled it.
+    await t.insertSilently(paid.name, { orderId: 2 });
+    // Asleep, then due a minute ago (overdue), and a second ago (within the catch-up's margin).
+    const late = await wf.trigger(ship.slug, {});
+    const onTime = await wf.trigger(ship.slug, {});
+    await wf.execute(late);
+    await wf.execute(onTime);
+    await setRun(late, sql`wake_at = now() - interval '1 minute'`);
+    await setRun(onTime, sql`wake_at = now() - interval '1 second'`);
+    // Held by two workers, one lease of which ran out a minute ago.
+    for (const [owner, until] of [
+      ["w:1", sql`now() - interval '1 minute'`],
+      ["w:2", sql`now() + interval '1 minute'`],
+      ["x:1", sql`now() + interval '1 minute'`],
+    ] as const) {
+      await setRun(
+        await wf.trigger(other.slug, {}),
+        sql`status = 'running', lease_owner = ${owner}, lease_until = ${until}`,
+      );
+    }
+
+    const state = await createAdmin(t.db).engine();
+
+    const [silent] = await t.db
+      .select({ createdAt: wfEventOccurrences.createdAt })
+      .from(wfEventOccurrences)
+      .where(sql`${wfEventOccurrences.payload} = ${JSON.stringify({ orderId: 2 })}::jsonb`);
+    expect(state).toEqual({
+      now: expect.any(Date),
+      outbox: { pending: 1, oldest: silent?.createdAt },
+      overdue: { seconds: 5, runs: 1, oldest: (await t.runOf(late)).wakeAt },
+      leases: { running: 3, expired: 1 },
+      workers: [
+        { worker: "w", running: 2 },
+        { worker: "x", running: 1 },
+      ],
+      openWaits: 1,
+    });
+  });
+
+  it("gives the worker that holds a running run, and a compensation as one", async () => {
+    const gate = t.gate();
+    const held = testWorkflow("held", async (ctx) => {
+      await ctx.step("hold", async () => {
+        await gate.hold();
+        return 1;
+      });
+    });
+    const refunded = testWorkflow("refunded", async (ctx) => {
+      await ctx.step("charge", async () => 1, { undo: async () => undefined });
+      await ctx.step("ship", async () => {
+        throw new Error("no truck");
+      });
+    });
+    const wf = await t.engine({ workflows: [held, refunded], roles: false });
+    const admin = createAdmin(t.db);
+    const running = await wf.trigger(held.slug, {});
+    const execution = wf.execute(running);
+    await gate.reached;
+
+    const holding = await admin.run(running);
+    const { workers } = await admin.engine();
+    gate.release();
+    await execution;
+    const failed = await wf.trigger(refunded.slug, {});
+    await wf.execute(failed);
+    const steps = (await admin.run(failed))?.steps ?? [];
+
+    expect(holding).toMatchObject({ status: "running", leaseUntil: expect.any(Date) });
+    // A lease is `<worker>:<claim>`.
+    expect(holding?.leaseOwner?.split(":")[0]).toBe(wf.workerId);
+    expect(workers).toEqual([{ worker: wf.workerId, running: 1 }]);
+    expect(Object.fromEntries(steps.map((step) => [step.key, [step.role, step.status]]))).toEqual({
+      charge: ["step", "completed"],
+      ship: ["step", "failed"],
+      "undo:charge": ["undo", "completed"],
+    });
   });
 });

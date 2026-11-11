@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 
 import { type INestApplication, Module } from "@nestjs/common";
+import type { Db } from "@repo/db";
 import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
+import { sql } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { ADMIN_DB } from "#src/admin/admin.module";
+import { DB } from "#src/database";
 import { startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
@@ -13,6 +17,8 @@ import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
 
 const pinged = defineEvent("admin-probe.pinged", z.object({ order: z.int() }));
+const charge = defineEvent("admin-probe.charge", z.object({ order: z.int() }));
+const charged = defineEvent("admin-probe.charged", z.object({ order: z.int() }));
 
 /** A step that gives a date and a bigint, then a long sleep: the run stays asleep. */
 @Workflow({
@@ -29,15 +35,31 @@ class ShipWorkflow implements WorkflowRun<{ order: number }> {
   }
 }
 
+/** An emission, then a step that fails: a row of each role, and an error to summarise. */
+@Workflow({
+  slug: "admin-probe-charge",
+  trigger: { type: "event", event: charge.name },
+  input: charge.schema,
+})
+class ChargeWorkflow implements WorkflowRun<{ order: number }> {
+  async run(ctx: WorkflowContext, input: { order: number }) {
+    await ctx.emit(charged.name, { order: input.order });
+    await ctx.step("charge", async () => {
+      throw new Error("card declined");
+    });
+  }
+}
+
 @Module({
-  imports: [WorkflowsModule.forFeature({ events: [pinged] })],
-  providers: [ShipWorkflow],
+  imports: [WorkflowsModule.forFeature({ events: [pinged, charge, charged] })],
+  providers: [ShipWorkflow, ChargeWorkflow],
 })
 class ProbeModule {}
 
 describe("the admin API", () => {
   let app: INestApplication;
   let runId: string;
+  let failedId: string;
 
   /** With the key of the tests, another one, or none (null). */
   const get = (path: string, key: string | null = KEY) => {
@@ -47,11 +69,24 @@ describe("the admin API", () => {
 
   beforeAll(async () => {
     app = await startApp({ env: { ADMIN_API_KEY: KEY }, imports: [ProbeModule] });
+    // What an earlier pass on this database left of the probes: the counts start from nothing.
+    const db = app.get<Db>(DB);
+    await db.execute(
+      sql`delete from wf.runs where workflow_id in (select id from wf.workflows where slug like 'admin-probe-%')`,
+    );
+    await db.execute(
+      sql`delete from wf.event_occurrences where event_id in (select id from wf.events where name like 'admin-probe.%')`,
+    );
     const engine = app.get<Engine>(ENGINE);
     await engine.sync();
     // Run by hand, so that no worker of the tests decides when it moves.
-    runId = await engine.trigger("admin-probe-ship", { order: 7 });
+    runId = await engine.trigger("admin-probe-ship", { order: 7 }, { idempotencyKey: "order-7" });
     await engine.execute(runId);
+    failedId = await engine.trigger("admin-probe-charge", { order: 9 });
+    await engine.execute(failedId);
+    // A run that an event starts: it knows the emission.
+    await engine.emit(pinged.name, { order: 8 });
+    await engine.dispatchOnce();
   });
 
   afterAll(async () => {
@@ -78,12 +113,17 @@ describe("the admin API", () => {
     expect(ship.runs.sleeping).toBeGreaterThanOrEqual(1);
   });
 
-  it("lists the runs of a workflow, the most recent first", async () => {
+  it("lists the runs of a workflow a page at a time, the most recent first", async () => {
     const { body } = await get("/admin/v1/runs?workflow=admin-probe-ship&limit=1").expect(200);
+    const next = (await get(`/admin/v1/runs?workflow=admin-probe-ship&after=${body.next}`)).body;
+    const pages = [...body.runs, ...next.runs];
 
-    expect(body.runs).toEqual([expect.objectContaining({ id: runId, status: "sleeping" })]);
-    expect(typeof body.runs[0].createdAt).toBe("string");
-    expect(body).toHaveProperty("next");
+    // Two runs made a few milliseconds apart: the clock of Postgres may go back between them, so
+    // their order is not what is checked here, but that the pages take them both, once.
+    expect(pages.map((run: { id: string }) => run.id)).toContain(runId);
+    expect(new Set(pages.map((run: { id: string }) => run.id)).size).toBe(2);
+    expect(Date.parse(pages[0].createdAt)).toBeGreaterThanOrEqual(Date.parse(pages[1].createdAt));
+    expect(next.next).toBeNull();
   });
 
   it("reads a run and its timeline", async () => {
@@ -107,6 +147,140 @@ describe("the admin API", () => {
       input: { order: 7 },
       output: { at: "2026-01-02T03:04:05.000Z", id: "10" },
     });
+  });
+
+  it("says its revision, what it adds, its limits and the clock of Postgres", async () => {
+    const { body } = await get("/admin/v1/meta").expect(200);
+
+    expect(body).toEqual({
+      api: "admin",
+      version: 1,
+      revision: 1,
+      features: ["meta", "workflows.counts", "runs.detail", "engine"],
+      limits: { runs: 100, steps: 2000 },
+      now: expect.any(String),
+    });
+    expect(Math.abs(Date.parse(body.now) - Date.now())).toBeLessThan(60_000);
+  });
+
+  it("counts the active runs only, and what happened in the last 24 hours", async () => {
+    const { body } = await get("/admin/v1/workflows?counts=active").expect(200);
+    const byslug = (slug: string) =>
+      body.workflows.find((workflow: { slug: string }) => workflow.slug === slug);
+
+    expect(byslug("admin-probe-ship")).toMatchObject({
+      counts: "active",
+      recent: { hours: 24, runs: 2, failed: 0 },
+    });
+    // The run triggered by hand sleeps; the one the event started waits for a worker.
+    expect(byslug("admin-probe-ship").runs).toEqual({ sleeping: 1, pending: 1 });
+    // A failed run is finished: it is in `recent`, not in the active counts.
+    expect(byslug("admin-probe-charge").runs).toEqual({});
+    expect(byslug("admin-probe-charge").recent).toMatchObject({ runs: 1, failed: 1 });
+    expect(typeof byslug("admin-probe-charge").lastRunAt).toBe("string");
+    await get("/admin/v1/workflows?counts=some").expect(400);
+  });
+
+  it("gives with a run its key, its trigger, the clock, and the error and role of each step", async () => {
+    const ship = (await get(`/admin/v1/runs/${runId}`).expect(200)).body;
+    const failed = (await get(`/admin/v1/runs/${failedId}`).expect(200)).body;
+    const runs = (await get("/admin/v1/runs?workflow=admin-probe-ship").expect(200)).body.runs;
+    const started = (
+      await get(`/admin/v1/runs/${runs.find((run: { id: string }) => run.id !== runId).id}`)
+    ).body;
+
+    expect(ship).toMatchObject({
+      // As the engine keeps it: under its workflow.
+      idempotencyKey: "admin-probe-ship:order-7",
+      trigger: null,
+      leaseOwner: null,
+      now: expect.any(String),
+    });
+    expect(ship.steps.map((step: { role: string }) => step.role)).toEqual(["step", "sleep"]);
+    expect(failed.steps).toEqual([
+      expect.objectContaining({ role: "emit", status: "completed", error: null }),
+      expect.objectContaining({
+        key: "charge",
+        role: "step",
+        status: "failed",
+        error: { name: "Error", message: "card declined" },
+      }),
+    ]);
+    expect(started.trigger).toEqual({
+      occurrenceId: expect.any(String),
+      event: "admin-probe.pinged",
+      at: expect.any(String),
+    });
+    const step = (await get(`/admin/v1/runs/${failedId}/steps/charge`).expect(200)).body;
+    expect(step.role).toBe("step");
+  });
+
+  it("reads an emission, whose key the URL carries encoded", async () => {
+    const failed = (await get(`/admin/v1/runs/${failedId}`).expect(200)).body;
+    const { key } = failed.steps.find((step: { role: string }) => step.role === "emit");
+    // An emission is numbered after a `#`, which a URL takes for a fragment unless encoded.
+    expect(key).toMatch(/#\d+$/);
+
+    const { body } = await get(
+      `/admin/v1/runs/${failedId}/steps/${encodeURIComponent(key)}`,
+    ).expect(200);
+
+    expect(body).toMatchObject({ key, role: "emit", status: "completed" });
+  });
+
+  it("says how the engine is doing", async () => {
+    const { body } = await get("/admin/v1/engine").expect(200);
+
+    // Other files of the tests share the database: the route is checked for its shape here, and
+    // each count for its value in packages/workflow/src/admin.test.ts, whose tests start from
+    // empty tables.
+    expect(body).toEqual({
+      now: expect.any(String),
+      outbox: { pending: expect.any(Number), oldest: expect.toBeOneOf([null, expect.any(String)]) },
+      overdue: expect.objectContaining({ seconds: 5, runs: expect.any(Number) }),
+      leases: { running: expect.any(Number), expired: expect.any(Number) },
+      workers: expect.any(Array),
+      openWaits: expect.any(Number),
+    });
+  });
+
+  it("counts the workers by worker, not by claim", async () => {
+    const db = app.get<Db>(DB);
+    // Two runs that one worker holds, each under a claim of its own.
+    await db.execute(
+      sql`update wf.runs set status = 'running', lease_owner = 'worker-probe:' || gen_random_uuid(), lease_until = now() + interval '1 minute' where workflow_id in (select id from wf.workflows where slug = 'admin-probe-ship')`,
+    );
+    const { body } = await get("/admin/v1/engine").expect(200);
+    await db.execute(
+      sql`update wf.runs set status = 'sleeping', lease_owner = null, lease_until = null where workflow_id in (select id from wf.workflows where slug = 'admin-probe-ship')`,
+    );
+
+    expect(body.workers).toContainEqual({ worker: "worker-probe", running: 2 });
+  });
+
+  it("reads through a pool of its own: three connections, read only, a statement stopped after 4 s", async () => {
+    const db = app.get<Db>(ADMIN_DB);
+    // The engine runs no role in the tests: nothing else reads while the request does.
+    const admin = vi.spyOn(db.$client, "query");
+    const engine = vi.spyOn(app.get<Db>(DB).$client, "query");
+    try {
+      await get("/admin/v1/engine").expect(200);
+      expect(admin).toHaveBeenCalled();
+      expect(engine).not.toHaveBeenCalled();
+    } finally {
+      admin.mockRestore();
+      engine.mockRestore();
+    }
+
+    expect(db.$client.options.max).toBe(3);
+    const { rows } = await db.execute<{ timeout: string; readOnly: string }>(
+      sql`select current_setting('statement_timeout') as timeout, current_setting('default_transaction_read_only') as "readOnly"`,
+    );
+
+    expect(rows[0]).toEqual({ timeout: "4s", readOnly: "on" });
+    await expect(
+      db.execute(sql`update wf.workflows set enabled = enabled where false`),
+    ).rejects.toMatchObject({ cause: { code: "25006" } });
   });
 
   it("answers 404 for what does not exist, and 400 for what is no id or no limit", async () => {

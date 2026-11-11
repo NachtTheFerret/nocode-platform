@@ -29,4 +29,5 @@ COPY --from=build /prod/app/node_modules ./node_modules
 COPY --from=build /repo/apps/{{APP_NAME}}/dist ./dist
 USER node
 EXPOSE 3000
-CMD ["node", "dist/main.js"]
+# The source maps next to the bundle: a stack trace names the files of the project.
+CMD ["node", "--enable-source-maps", "dist/main.js"]

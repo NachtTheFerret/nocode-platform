@@ -8,11 +8,29 @@ export interface PoolLogger {
   warn(context: object, message: string): void;
 }
 
-export function createDb(url: string, logger?: PoolLogger) {
+/** A pool for a use of its own, beside that of the app. */
+export interface PoolOptions {
+  /** Its connections: ten by default. */
+  max?: number;
+  /** Postgres stops a statement after this long. */
+  statementTimeoutMs?: number;
+  /** Every transaction is read only: a write fails. */
+  readOnly?: boolean;
+}
+
+export function createDb(url: string, logger?: PoolLogger, options: PoolOptions = {}) {
   // A query fails within seconds when no connection comes: a server that never answers (the
   // system would give up after two minutes on Linux), or a pool whose ten stay busy.
   const db = drizzle({
-    connection: { connectionString: url, connectionTimeoutMillis: 5000 },
+    connection: {
+      connectionString: url,
+      connectionTimeoutMillis: 5000,
+      ...(options.max !== undefined && { max: options.max }),
+      ...(options.statementTimeoutMs !== undefined && {
+        statement_timeout: options.statementTimeoutMs,
+      }),
+      ...(options.readOnly && { options: "-c default_transaction_read_only=on" }),
+    },
     relations,
   });
   // Postgres closing an idle connection (a restart): without a listener, the process stops.

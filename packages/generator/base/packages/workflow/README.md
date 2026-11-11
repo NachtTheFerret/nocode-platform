@@ -407,9 +407,11 @@ Les tables s'importent depuis `@repo/workflow/tables`. Leurs migrations sont dan
 
 `admin.ts` (`@repo/workflow/admin`) porte les lectures de l'API d'administration :
 `createAdmin(db)` donne les workflows et leurs runs par statut, les runs par pages, un run et ses
-étapes, une étape et ses valeurs. Elle ne lit que ce que le moteur écrit, sur ses index, et rend
-les valeurs en JSON simple (`readable` : une date en ISO, un `bigint` en chiffres), jamais dans
-l'encodage d'un rejeu.
+étapes, une étape et ses valeurs, et l'état du moteur. Elle ne lit que ce que le moteur écrit, sur
+ses index, et rend les valeurs en JSON simple (`readable` : une date en ISO, un `bigint` en
+chiffres), jamais dans l'encodage d'un rejeu. Les échecs des 24 h se comptent au moment de l'échec
+(`finished_at`), sur un index partiel des seuls runs en échec : un run qui a dormi des jours a
+commencé bien avant.
 
 `runtime.ts` (`@repo/workflow/runtime`) porte ce qu'utilisent les workflows et les blocs :
 `defineBlock` pour un bloc custom, `httpRequest` pour un appel d'étape (avec sa clé d'idempotence),

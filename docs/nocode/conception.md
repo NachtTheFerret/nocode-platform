@@ -554,6 +554,13 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 
 1. L'API d'administration en lecture, dans les projets générés : les workflows, les runs, un run et ses étapes, une étape et ses valeurs. Fait.
 2. Les projets et leurs environnements dans l'outil, puis le visualiseur centralisé. Fait : les tables `projects` et `environments`, la clé de chaque environnement scellée avec `ENVIRONMENT_KEYS_SECRET`, le relais vers `/admin/v1` avec un délai de 5 s et le contrat vérifié (502 et son problème quand l'environnement ne répond pas comme il faut) ; l'accueil, la page d'un projet et celle d'un run, en français, un run en cours relu toutes les 2 s. check-project fait passer les vraies réponses du projet témoin par le contrat de l'outil.
+
+   La refonte de l'interface, décidée par le propriétaire le 10 novembre 2026 : une console sombre, la barre latérale et le panneau qui suit le clavier, au centre un vrai tableau de runs et sa barre de requête, les graphiques en accueil de chaque environnement ; ECharts pour les graphiques, une chronologie en SVG, CodeMirror 6 pour les valeurs. L'API d'administration reste en v1 et s'enrichit par révisions, que l'outil lit dans `GET /admin/v1/meta`. En lots :
+   - Lot 1, fait : la console sur l'API d'aujourd'hui et la révision 1 (`meta`, les comptes des runs pas finis, le run complet avec le rôle et l'erreur de chaque étape, l'état du moteur, un pool à part en lecture seule avec un délai de 4 s, une 400 relayée en 400, les source maps des projets générés).
+   - Lot 2 : la révision 2 (période, version, plusieurs statuts, durée, texte d'erreur, étape, tri, recherche dans l'entrée), la barre de requête, les facettes, les vues enregistrées.
+   - Lot 3 : la révision 3 (lancements par intervalle, percentiles de durée active ou totale, étapes, erreurs regroupées) et les graphiques.
+   - Lot 4 : l'étape 3 ci-dessous, avec des garde-fous de production.
+
 3. Les actions : annuler, mettre en pause et reprendre, réessayer un run échoué depuis l'étape en échec, relancer avec la même entrée, activer et couper un workflow. Annuler ne défait rien ; une pause prend le statut `paused` (accepté par le propriétaire : `status` est un `text` sans contrainte, il n'y a pas de migration). Un run en cours s'arrête à sa prochaine étape, puisque chaque écriture d'un worker vérifie son bail et le statut `running`.
 4. Les runs posés sur la pile de leur définition.
 5. Générer depuis l'outil, en local, par la CLI.

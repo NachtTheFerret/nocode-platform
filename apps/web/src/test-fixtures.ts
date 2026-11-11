@@ -1,18 +1,22 @@
 import type {
+  AdminEngine,
+  AdminMeta,
   AdminRun,
   AdminRuns,
   AdminStep,
   AdminWorkflows,
+  EnvironmentState,
   Project,
 } from "#src/api/generated/api.schemas";
 
 // What the tests of the pages make the API answer: a project with two environments, and the runs
-// of one of them.
+// of one of them, as a project of revision 1 of the admin API gives them.
 
 export const PROJECT = "0198f0b2-0000-7000-8000-000000000001";
 export const LOCAL = "0198f0b2-0000-7000-8000-000000000002";
 export const PRODUCTION = "0198f0b2-0000-7000-8000-000000000003";
 export const RUN = "0198f0b2-0000-7000-8000-000000000004";
+export const OTHER_RUN = "0198f0b2-0000-7000-8000-000000000005";
 
 export const project: Project = {
   id: PROJECT,
@@ -34,15 +38,60 @@ export const project: Project = {
   ],
 };
 
+/** An environment that answers, as a project of revision 1 counts its runs. */
+export const up: Extract<EnvironmentState, { state: "up" }> = {
+  state: "up",
+  runs: { running: 2, waiting: 1 },
+  counts: "active",
+  recent: { hours: 24, runs: 30, failed: 3 },
+  workflows: 2,
+  revision: 1,
+};
+
+export const meta: AdminMeta = {
+  api: "admin",
+  version: 1,
+  revision: 1,
+  features: ["meta", "workflows.counts", "runs.detail", "engine"],
+  limits: { runs: 100, steps: 2000 },
+  now: "2026-11-10T12:00:00.000Z",
+};
+
+export const engine: AdminEngine = {
+  now: "2026-11-10T12:00:00.000Z",
+  outbox: { pending: 2, oldest: "2026-11-10T11:59:59.000Z" },
+  overdue: { seconds: 5, runs: 1, oldest: "2026-11-10T11:58:00.000Z" },
+  leases: { running: 2, expired: 0 },
+  workers: [{ worker: "worker-1", running: 2 }],
+  openWaits: 1,
+};
+
 export const workflows: AdminWorkflows = {
   workflows: [
     {
       slug: "fulfill-order",
-      name: "fulfill-order",
+      name: "Préparer la commande",
       enabled: true,
+      currentVersion: 2,
+      versions: [
+        { version: 1, status: "active", trigger: "event", createdAt: null },
+        { version: 2, status: "active", trigger: "event", createdAt: null },
+      ],
+      runs: { running: 2 },
+      counts: "active",
+      recent: { hours: 24, since: "2026-11-09T12:00:00.000Z", runs: 25, failed: 3 },
+      lastRunAt: "2026-11-10T11:59:00.000Z",
+    },
+    {
+      slug: "ship-order",
+      name: "ship-order",
+      enabled: false,
       currentVersion: 1,
       versions: [{ version: 1, status: "active", trigger: "event", createdAt: null }],
-      runs: { completed: 3, failed: 1 },
+      runs: { waiting: 1 },
+      counts: "active",
+      recent: { hours: 24, since: "2026-11-09T12:00:00.000Z", runs: 5, failed: 0 },
+      lastRunAt: null,
     },
   ],
 };
@@ -57,7 +106,21 @@ const summary = {
   wakeAt: null,
 };
 
-export const runs: AdminRuns = { runs: [summary], next: null };
+export const runs: AdminRuns = {
+  runs: [
+    summary,
+    {
+      ...summary,
+      id: OTHER_RUN,
+      workflow: "ship-order",
+      status: "waiting",
+      createdAt: "2026-11-10T09:00:00.000Z",
+      finishedAt: null,
+      wakeAt: "2026-11-17T09:00:00.000Z",
+    },
+  ],
+  next: null,
+};
 
 export const run: AdminRun = {
   ...summary,
@@ -66,37 +129,78 @@ export const run: AdminRun = {
   error: {
     name: "Error",
     message: "POST https://carrier.example/labels answered 500",
-    stack: "Error: at label",
+    stack: [
+      "Error: POST https://carrier.example/labels answered 500",
+      "    at label (/app/apps/api/src/orders/workflows/fulfill-order.ts:48:13)",
+      "    at executeStep (/app/packages/workflow/src/runner.ts:211:24)",
+      "    at async runStep (/app/packages/workflow/src/runner.ts:168:7)",
+      "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)",
+    ].join("\n"),
   },
   leaseUntil: null,
+  leaseOwner: null,
+  idempotencyKey: "fulfill-order:o-1",
+  trigger: {
+    occurrenceId: "0198f0b2-0000-7000-8000-0000000000aa",
+    event: "order.created",
+    at: "2026-11-10T09:59:59.900Z",
+  },
+  now: "2026-11-10T12:00:00.000Z",
   steps: [
     {
       key: "reserve",
       kind: "step",
+      role: "step",
       status: "completed",
       attempts: 1,
       wakeAt: null,
       startedAt: "2026-11-10T10:00:00.000Z",
       finishedAt: "2026-11-10T10:00:00.040Z",
+      error: null,
     },
     {
       key: "label",
       kind: "step",
+      role: "step",
       status: "failed",
       attempts: 3,
       wakeAt: null,
       startedAt: "2026-11-10T10:00:00.100Z",
       finishedAt: "2026-11-10T10:00:01.200Z",
+      error: { name: "Error", message: "answered 500" },
+    },
+    {
+      key: "undo:reserve",
+      kind: "step",
+      role: "undo",
+      status: "completed",
+      attempts: 1,
+      wakeAt: null,
+      startedAt: "2026-11-10T10:00:01.150Z",
+      finishedAt: "2026-11-10T10:00:01.190Z",
+      error: null,
     },
   ],
   truncated: false,
 };
 
 export const step: AdminStep = {
-  ...run.steps[1]!,
+  key: "label",
+  kind: "step",
+  role: "step",
+  status: "failed",
+  attempts: 3,
+  wakeAt: null,
+  startedAt: "2026-11-10T10:00:00.100Z",
+  finishedAt: "2026-11-10T10:00:01.200Z",
   input: { url: "https://carrier.example/labels" },
   output: null,
-  error: { name: "Error", message: "answered 500", stack: "Error: at label" },
+  error: {
+    name: "Error",
+    message: "answered 500",
+    stack:
+      "Error: answered 500\n    at label (/app/apps/api/src/orders/workflows/fulfill-order.ts:48:13)",
+  },
   event: null,
   match: null,
   matchedOccurrenceId: null,

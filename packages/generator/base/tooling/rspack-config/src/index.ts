@@ -54,6 +54,10 @@ export function defineNestRspackConfig({ appDir, entry, copy = [] }: NestRspackO
     ...defaults,
     entry,
     output: { ...defaults.output, filename: "[name].js" },
+    // A stack trace of the bundle points at the sources: the code of the project, apart from the
+    // engine and the other packages. Node reads the maps with --enable-source-maps, which the Nest
+    // CLI passes in dev and the Dockerfile in production.
+    devtool: "source-map",
     externals: [externals],
     module: {
       ...defaults.module,

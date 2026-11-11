@@ -24,6 +24,27 @@ export type RunStatus = z.infer<typeof runStatusSchema>;
 /** The statuses after which a run never changes again. */
 export const FINAL_STATUSES: readonly RunStatus[] = ["completed", "failed", "cancelled"];
 
+/**
+ * What a revision of version 1 adds, by name. A project of revision 0 has no `meta`: it knows
+ * none of them, and would answer a request for one as if it had not been made.
+ */
+export const ADMIN_FEATURES = ["meta", "workflows.counts", "runs.detail", "engine"] as const;
+export type AdminFeature = (typeof ADMIN_FEATURES)[number];
+
+export const adminMetaSchema = z.object({
+  api: z.literal("admin"),
+  version: z.literal(1),
+  revision: z.int().min(0),
+  /** Names this platform does not know yet are kept as they are: a newer project may add some. */
+  features: z.array(z.string()),
+  limits: z.object({ runs: z.int(), steps: z.int() }),
+  now: instant,
+});
+
+/** A step of the journal for an operator: a compensation and an emission are not steps of the flow. */
+export const STEP_ROLES = ["step", "sleep", "wait", "emit", "undo"] as const;
+export const stepRoleSchema = z.enum(STEP_ROLES);
+
 export const adminWorkflowsSchema = z.object({
   workflows: z.array(
     z.object({
@@ -35,6 +56,13 @@ export const adminWorkflowsSchema = z.object({
         z.object({ version: z.int(), status: z.string(), trigger: z.string(), createdAt: instant }),
       ),
       runs: z.partialRecord(runStatusSchema, z.int()),
+      // Revision 1.
+      counts: z.enum(["all", "active"]).optional(),
+      // The runs started in the last `hours`, and those that failed in them, whenever they started.
+      recent: z
+        .object({ hours: z.int(), since: instant, runs: z.int(), failed: z.int() })
+        .optional(),
+      lastRunAt: instant.optional(),
     }),
   ),
 });
@@ -62,6 +90,9 @@ export const adminStepSummarySchema = z.object({
   wakeAt: instant,
   startedAt: instant,
   finishedAt: instant,
+  // Revision 1.
+  role: stepRoleSchema.optional(),
+  error: z.object({ name: z.string().nullable(), message: z.string().nullable() }).nullish(),
 });
 
 export const adminRunSchema = adminRunSummarySchema.extend({
@@ -71,6 +102,14 @@ export const adminRunSchema = adminRunSummarySchema.extend({
   leaseUntil: instant,
   steps: z.array(adminStepSummarySchema),
   truncated: z.boolean(),
+  // Revision 1.
+  leaseOwner: z.string().nullish(),
+  idempotencyKey: z.string().nullish(),
+  trigger: z
+    .object({ occurrenceId: z.uuid(), event: z.string().nullable(), at: instant })
+    .nullish(),
+  /** The clock of Postgres when it was read: what delays are counted against. */
+  now: instant.optional(),
 });
 
 export const adminStepSchema = adminStepSummarySchema.extend({
@@ -80,8 +119,23 @@ export const adminStepSchema = adminStepSummarySchema.extend({
   event: z.string().nullable(),
   match: value,
   matchedOccurrenceId: z.uuid().nullable(),
+  // Revision 1.
+  role: stepRoleSchema.optional(),
 });
 
+/** Revision 1: how the engine is doing. */
+export const adminEngineSchema = z.object({
+  now: instant,
+  outbox: z.object({ pending: z.int(), oldest: instant }),
+  overdue: z.object({ seconds: z.number(), runs: z.int(), oldest: instant }),
+  leases: z.object({ running: z.int(), expired: z.int() }),
+  workers: z.array(z.object({ worker: z.string(), running: z.int() })),
+  openWaits: z.int(),
+});
+
+export type AdminMeta = z.infer<typeof adminMetaSchema>;
+export type AdminEngine = z.infer<typeof adminEngineSchema>;
+export type StepRole = z.infer<typeof stepRoleSchema>;
 export type AdminWorkflows = z.infer<typeof adminWorkflowsSchema>;
 export type AdminRuns = z.infer<typeof adminRunsSchema>;
 export type AdminRun = z.infer<typeof adminRunSchema>;

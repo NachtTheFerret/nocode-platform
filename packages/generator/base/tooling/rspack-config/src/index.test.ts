@@ -46,3 +46,10 @@ describe("the externals of a Nest app", () => {
     expect(error?.message).toMatch(/tooling .* not a dependency of the app/);
   });
 });
+
+describe("the bundle of a Nest app", () => {
+  it("comes with its source maps, so that a stack trace names the sources", () => {
+    const config = defineNestRspackConfig({ appDir, entry: {} })({}, {} as typeof Rspack);
+    expect(config.devtool).toBe("source-map");
+  });
+});

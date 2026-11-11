@@ -1,20 +1,23 @@
 import { focusManager } from "@tanstack/react-query";
-import { delay, HttpResponse, http } from "msw";
+import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
   getAddEnvironmentMockHandler,
-  getListEnvironmentRunsMockHandler,
-  getListEnvironmentWorkflowsMockHandler,
+  getCheckEnvironmentMockHandler,
   getListProjectsMockHandler,
 } from "#src/api/generated/api.msw";
-import { LOCAL, PRODUCTION, project, PROJECT, RUN, runs, workflows } from "#src/test-fixtures";
+import { LOCAL, PRODUCTION, project, PROJECT, up } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getListEnvironmentWorkflowsMockHandler(workflows),
-  getListEnvironmentRunsMockHandler(runs),
+  getCheckEnvironmentMockHandler(({ params }) =>
+    params.environmentId === LOCAL
+      ? up
+      : { state: "refused", message: "The admin API refuses this key" },
+  ),
 );
 
 const page = `/projects/${PROJECT}`;
@@ -24,98 +27,61 @@ describe("the page of a project", () => {
     focusManager.setFocused(undefined);
   });
 
-  it("shows the runs of its first environment, their status in words", async () => {
+  it("shows each environment, its address, its state and the revision it serves", async () => {
     const screen = await renderApp(page);
+    const main = screen.getByRole("main");
 
-    await expect.element(screen.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
+    await expect.element(main.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
+    await expect.element(main.getByRole("heading", { name: "Local", level: 2 })).toBeVisible();
+    await expect.element(main.getByText("http://localhost:3000")).toBeVisible();
+    await expect.element(main.getByText("révision 1")).toBeVisible();
     await expect
-      .element(screen.getByRole("link", { name: "Local" }))
-      .toHaveAttribute("aria-current", "page");
-    await expect.element(screen.getByRole("link", { name: "fulfill-order" })).toBeVisible();
-    await expect.element(screen.getByRole("cell", { name: "Échoué" })).toBeVisible();
-    await expect.element(screen.getByRole("cell", { name: "1,2 s" })).toBeVisible();
+      .element(main.getByText("Clé refusée : vérifiez la clé ADMIN_API_KEY"))
+      .toBeVisible();
   });
 
-  it("shows the runs of another environment from its tab", async () => {
+  it("names the environment each action of a card acts on", async () => {
+    const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+    await expect.element(main.getByRole("heading", { name: "Production", level: 2 })).toBeVisible();
+
+    await expect
+      .element(main.getByRole("button", { name: "Vue d'ensemble de Production" }))
+      .toBeVisible();
+    await expect
+      .element(main.getByRole("button", { name: "Les runs de Production" }))
+      .toBeVisible();
+    await main.getByRole("button", { name: "Retirer l'environnement Local…" }).click();
+    await expect
+      .element(main.getByRole("button", { name: "Garder l'environnement Local" }))
+      .toBeVisible();
+  });
+
+  it("says when an environment can no longer be checked, without what it served before", async () => {
+    let down = false;
     worker.use(
-      getListEnvironmentRunsMockHandler(({ params }) =>
-        params.environmentId === PRODUCTION
-          ? { runs: [{ ...runs.runs[0]!, workflow: "ship-order", status: "waiting" }], next: null }
-          : runs,
+      http.get("*/projects/:projectId/environments/:environmentId/state", () =>
+        down
+          ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
+          : HttpResponse.json(up),
       ),
     );
     const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+    await expect.element(main.getByText("révision 1").first()).toBeVisible();
 
-    await screen.getByRole("link", { name: "Production" }).click();
+    down = true;
+    // Back to the tab: each environment is checked again.
+    focusManager.setFocused(true);
 
-    await expect.element(screen.getByRole("link", { name: "ship-order" })).toBeVisible();
-    await expect.element(screen.getByText("Attend un événement").last()).toBeVisible();
+    await expect
+      .poll(() => main.getByText("L'outil n'a pas pu vérifier cet environnement").elements().length)
+      .toBe(2);
+    expect(main.getByText("révision 1").elements()).toEqual([]);
+    expect(main.getByText("Workflows", { exact: true }).elements()).toEqual([]);
   });
 
-  it("says what is wrong with an environment that cannot be read", async () => {
-    worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
-        HttpResponse.json(
-          { statusCode: 502, problem: "refused", message: "The admin API refuses this key" },
-          { status: 502 },
-        ),
-      ),
-    );
-    const screen = await renderApp(page);
-
-    await expect.element(screen.getByRole("alert")).toMatchTextContent(/Clé refusée/);
-  });
-
-  it("filters the runs by status, and asks the environment for these only", async () => {
-    const asked: string[] = [];
-    worker.use(
-      getListEnvironmentRunsMockHandler(({ request }) => {
-        asked.push(new URL(request.url).search);
-        return runs;
-      }),
-    );
-    const screen = await renderApp(page);
-    await expect.element(screen.getByRole("link", { name: "fulfill-order" })).toBeVisible();
-
-    await screen.getByRole("combobox", { name: "Statut" }).selectOptions("Échoué");
-
-    await expect.poll(() => asked.at(-1)).toBe("?status=failed");
-  });
-
-  it("offers only the statuses a project filters on today, not the pause still to come", async () => {
-    const screen = await renderApp(page);
-
-    const options = screen.getByRole("combobox", { name: "Statut" }).getByRole("option");
-    await expect.element(options.first()).toBeInTheDocument();
-    const labels = options.elements().map((option) => option.textContent);
-    expect(labels).toContain("Échoué");
-    expect(labels).not.toContain("En pause");
-  });
-
-  it("pages to the older runs", async () => {
-    const asked: string[] = [];
-    worker.use(
-      getListEnvironmentRunsMockHandler(({ request }) => {
-        asked.push(new URL(request.url).search);
-        return { ...runs, next: RUN };
-      }),
-    );
-    const screen = await renderApp(page);
-
-    await screen.getByRole("link", { name: "Runs plus anciens" }).click();
-
-    await expect.poll(() => asked.at(-1)).toBe(`?after=${RUN}`);
-    await expect.element(screen.getByRole("link", { name: "Les plus récents" })).toBeVisible();
-  });
-
-  it("says when an environment has no run yet", async () => {
-    worker.use(getListEnvironmentRunsMockHandler({ runs: [], next: null }));
-    const screen = await renderApp(page);
-
-    await expect.element(screen.getByText("Aucun run pour l'instant.")).toBeVisible();
-  });
-
-  it("adds an environment, and shows it", async () => {
+  it("adds an environment, and opens it", async () => {
     let projects = [{ ...project, environments: [] as typeof project.environments }];
     worker.use(
       getListProjectsMockHandler(() => ({ projects })),
@@ -138,9 +104,7 @@ describe("the page of a project", () => {
       .fill("a-key-of-the-admin-api-for-the-tests-only");
     await screen.getByRole("button", { name: "Ajouter" }).click();
 
-    await expect
-      .element(screen.getByRole("link", { name: "Local" }))
-      .toHaveAttribute("aria-current", "page");
+    await expect.element(screen.getByRole("heading", { name: "Local", level: 1 })).toBeVisible();
   });
 
   it("says a name already taken, and a key too short before asking", async () => {
@@ -162,8 +126,33 @@ describe("the page of a project", () => {
       .fill("a-key-of-the-admin-api-for-the-tests-only");
     await screen.getByRole("button", { name: "Ajouter" }).click();
     await expect
-      .element(screen.getByRole("alert"))
+      .element(screen.getByRole("main").getByRole("alert"))
       .toHaveTextContent("Ce projet a déjà un environnement de ce nom.");
+  });
+
+  it("removes an environment in two clicks", async () => {
+    let projects = [project];
+    let removed = false;
+    worker.use(
+      getListProjectsMockHandler(() => ({ projects })),
+      http.delete("*/projects/:projectId/environments/:environmentId", ({ params }) => {
+        removed = params.environmentId === PRODUCTION;
+        projects = [{ ...project, environments: [project.environments[0]!] }];
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Retirer l'environnement Production…" }).click();
+    await screen.getByRole("button", { name: "Retirer Production" }).click();
+
+    await expect.poll(() => removed).toBe(true);
+    await expect
+      .poll(
+        () =>
+          screen.getByRole("main").getByRole("heading", { name: "Production" }).elements().length,
+      )
+      .toBe(0);
   });
 
   it("keeps the page, and what is typed in it, when the projects fail to load again", async () => {
@@ -174,27 +163,20 @@ describe("the page of a project", () => {
           ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
           : HttpResponse.json({ projects: [project] }),
       ),
-      // It fails after the projects, so that their failure shows first.
-      http.get("*/projects/:projectId/environments/:environmentId/runs", async () => {
-        if (!down) {
-          return HttpResponse.json(runs);
-        }
-        await delay(200);
-        return HttpResponse.json(
-          { statusCode: 502, problem: "unreachable", message: "did not answer" },
-          { status: 502 },
-        );
-      }),
     );
     const screen = await renderApp(page);
-    await expect.element(screen.getByRole("link", { name: "fulfill-order" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("main").getByRole("heading", { name: "Local", level: 2 }))
+      .toBeVisible();
     await screen.getByRole("textbox", { name: "Nom" }).fill("Staging");
 
     down = true;
     // Back to the tab: what is shown is read again.
     focusManager.setFocused(true);
 
-    await expect.element(screen.getByRole("alert")).toMatchTextContent(/Injoignable/);
+    await expect
+      .poll(() => screen.queryClient.getQueryState(getListProjectsQueryKey())?.status)
+      .toBe("error");
     await expect.element(screen.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
     await expect.element(screen.getByRole("textbox", { name: "Nom" })).toHaveValue("Staging");
   });

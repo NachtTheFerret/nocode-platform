@@ -4,12 +4,20 @@ import type { AddressInfo } from "node:net";
 
 import type { INestApplication } from "@nestjs/common";
 import { type Db, environmentsTable, projectsTable } from "@repo/db";
-import type { AdminRun, AdminRuns, AdminStep, AdminWorkflows } from "@repo/schemas";
+import type {
+  AdminEngine,
+  AdminMeta,
+  AdminRun,
+  AdminRuns,
+  AdminStep,
+  AdminWorkflows,
+} from "@repo/schemas";
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { DB } from "#src/database";
+import { AdminClient } from "#src/projects/admin-client";
 import { nowhere, startApp } from "#src/testing";
 
 const SECRET = "ab".repeat(32);
@@ -36,6 +44,33 @@ const workflows: AdminWorkflows = {
     },
   ],
 };
+/** The same workflows, as revision 1 counts them: the active runs, and the last 24 hours. */
+const activeWorkflows: AdminWorkflows = {
+  workflows: workflows.workflows.map((workflow, index) => ({
+    ...workflow,
+    runs: index === 0 ? { running: 1 } : { waiting: 1 },
+    counts: "active",
+    recent: { hours: 24, since: "2026-11-09T10:00:00.000Z", runs: 4 + index, failed: 1 - index },
+    lastRunAt: "2026-11-10T10:00:00.000Z",
+  })),
+};
+const meta: AdminMeta = {
+  api: "admin",
+  version: 1,
+  revision: 1,
+  features: ["meta", "workflows.counts", "runs.detail", "engine"],
+  limits: { runs: 100, steps: 2000 },
+  now: "2026-11-10T10:00:00.000Z",
+};
+const engine: AdminEngine = {
+  now: "2026-11-10T10:00:00.000Z",
+  outbox: { pending: 2, oldest: "2026-11-10T09:59:59.000Z" },
+  overdue: { seconds: 5, runs: 0, oldest: null },
+  leases: { running: 1, expired: 0 },
+  workers: [{ worker: "worker-1", running: 1 }],
+  openWaits: 1,
+};
+
 const summary = {
   id: RUN,
   workflow: "fulfill-order",
@@ -75,8 +110,12 @@ const step: AdminStep = {
   matchedOccurrenceId: null,
 };
 
-/** How the admin API of the test answers: as it should, or as each failure of a real one. */
-let mode: "ok" | "closed" | "garbage" | "redirect" | "silent" = "ok";
+/**
+ * How the admin API of the test answers: as it should, as a project of revision 0 (no `meta`),
+ * as one that refuses what it is sent (400), or as each failure of a real one.
+ */
+let mode: "ok" | "old" | "refuses" | "refuses-all" | "closed" | "garbage" | "redirect" | "silent" =
+  "ok";
 const received: { path: string; query: string; authorization: string | undefined }[] = [];
 const adminApi = createServer((incoming, response) => {
   const url = new URL(incoming.url ?? "/", "http://admin");
@@ -102,8 +141,18 @@ const adminApi = createServer((incoming, response) => {
   if (mode === "garbage") {
     return answer(200, { something: "else" });
   }
+  if (mode === "refuses-all" || (mode === "refuses" && url.pathname === "/admin/v1/runs")) {
+    return answer(400, { statusCode: 400, message: "status: Invalid option" });
+  }
+  const old = mode === "old";
+  if (old && ["/admin/v1/meta", "/admin/v1/engine"].includes(url.pathname)) {
+    return answer(404, { statusCode: 404, message: `Cannot GET ${url.pathname}` });
+  }
+  const active = !old && url.searchParams.get("counts") === "active";
   const routes: Record<string, unknown> = {
-    "/admin/v1/workflows": workflows,
+    "/admin/v1/meta": meta,
+    "/admin/v1/engine": engine,
+    "/admin/v1/workflows": active ? activeWorkflows : workflows,
     "/admin/v1/runs": runs,
     [`/admin/v1/runs/${RUN}`]: run,
     [`/admin/v1/runs/${RUN}/steps/label`]: step,
@@ -149,6 +198,7 @@ describe("the projects of the platform and their environments", () => {
   beforeEach(async () => {
     mode = "ok";
     received.length = 0;
+    app.get(AdminClient).forget();
     await db.delete(projectsTable);
   });
 
@@ -226,12 +276,78 @@ describe("the projects of the platform and their environments", () => {
 
     expect(body).toEqual({
       state: "up",
-      runs: { completed: 5, failed: 1, waiting: 1 },
+      runs: { running: 1, waiting: 1 },
+      counts: "active",
+      recent: { hours: 24, runs: 9, failed: 1 },
       workflows: 2,
+      revision: 1,
     });
     expect(received).toEqual([
-      { path: "/admin/v1/workflows", query: "", authorization: `Bearer ${KEY}` },
+      { path: "/admin/v1/meta", query: "", authorization: `Bearer ${KEY}` },
+      { path: "/admin/v1/workflows", query: "?counts=active", authorization: `Bearer ${KEY}` },
     ]);
+  });
+
+  it("reads a project of revision 0, which has no meta, with all its counts", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    const base = `/projects/${projectId}/environments/${environmentId}`;
+    mode = "old";
+
+    const state = await api().get(`${base}/state`).expect(200);
+    const read = await api().get(`${base}/meta`).expect(200);
+    const engineOf = await api().get(`${base}/engine`).expect(502);
+
+    expect(state.body).toEqual({
+      state: "up",
+      runs: { completed: 5, failed: 1, waiting: 1 },
+      counts: "all",
+      recent: null,
+      workflows: 2,
+      revision: 0,
+    });
+    expect(read.body).toMatchObject({ revision: 0, features: [] });
+    expect(engineOf.body).toMatchObject({ statusCode: 502, problem: "outdated" });
+    // What it said of its revision is kept: the meta is asked once.
+    expect(received.filter((call) => call.path === "/admin/v1/meta")).toHaveLength(1);
+  });
+
+  it("relays the meta and the engine of a project of revision 1", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    const base = `/projects/${projectId}/environments/${environmentId}`;
+
+    const read = await api().get(`${base}/meta`).expect(200);
+    const engineOf = await api().get(`${base}/engine`).expect(200);
+    const workflowsOf = await api().get(`${base}/workflows`).expect(200);
+
+    expect(read.body).toEqual(meta);
+    expect(engineOf.body).toEqual(engine);
+    expect(workflowsOf.body).toEqual(activeWorkflows);
+  });
+
+  it("answers 400 when the project refuses what the platform sends", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    mode = "refuses";
+
+    const { body } = await api()
+      .get(`/projects/${projectId}/environments/${environmentId}/runs?status=failed`)
+      .expect(400);
+
+    expect(body.message).toMatch(/refuses this request: status: Invalid option/);
+  });
+
+  it("keeps a 400 of the project a problem of the environment where the platform made the request", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    mode = "refuses-all";
+
+    const { body } = await api()
+      .get(`/projects/${projectId}/environments/${environmentId}/state`)
+      .expect(200);
+
+    expect(body).toEqual({ state: "failed", message: "The admin API answered 400" });
   });
 
   it.each([
@@ -264,7 +380,7 @@ describe("the projects of the platform and their environments", () => {
       .expect(200);
 
     expect(body).toEqual({ state: "failed", message: expect.stringMatching(/redirect/) });
-    expect(received.map((item) => item.path)).toEqual(["/admin/v1/workflows"]);
+    expect(received.map((item) => item.path)).toEqual(["/admin/v1/meta"]);
   });
 
   it(
@@ -308,7 +424,7 @@ describe("the projects of the platform and their environments", () => {
     expect(read.body).toEqual(run);
     expect(one.body).toEqual(step);
     expect(odd.body.key).toBe("notify.3.send:mail#1");
-    expect(workflowsOf.body).toEqual(workflows);
+    expect(workflowsOf.body).toEqual(activeWorkflows);
   });
 
   it("answers 502 with the problem when the environment cannot be read", async () => {

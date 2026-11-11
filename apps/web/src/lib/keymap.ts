@@ -1,0 +1,191 @@
+import { useEffect, useLayoutEffect, useRef } from "react";
+
+import { getPreferences } from "#src/lib/preferences";
+
+// One keymap for the whole app, written once: the shortcuts sheet lists it, and every page binds
+// its keys through `useShortcut`. A single key (j, g r) never fires while typing in a field, and
+// the viewer can turn them all off (WCAG 2.1.4); a key with Ctrl or ⌘ always works.
+
+export interface Shortcut {
+  /** `mod+k`, `?`, `j`, `g r`: a sequence is two keys within a second. */
+  keys: string;
+  label: string;
+}
+
+export const KEYMAP = {
+  palette: {
+    keys: "mod+k",
+    label: "Ouvrir la palette : aller à un projet, un environnement, un run",
+  },
+  shortcuts: { keys: "?", label: "Afficher les raccourcis" },
+  sidebar: { keys: "mod+b", label: "Replier ou déplier la barre latérale" },
+  home: { keys: "g h", label: "Aller à l'accueil" },
+  overview: { keys: "g o", label: "Aller à la vue d'ensemble de l'environnement" },
+  runs: { keys: "g r", label: "Aller aux runs de l'environnement" },
+  settings: { keys: "g s", label: "Aller aux réglages" },
+  next: { keys: "j", label: "Run suivant de la liste" },
+  previous: { keys: "k", label: "Run précédent de la liste" },
+  open: { keys: "enter", label: "Ouvrir le run choisi en pleine page" },
+  close: { keys: "escape", label: "Fermer le panneau du run" },
+  copy: { keys: "c", label: "Copier l'identifiant du run choisi" },
+  newer: { keys: "[", label: "Page de runs plus récents" },
+  older: { keys: "]", label: "Page de runs plus anciens" },
+  refresh: { keys: "r", label: "Relire maintenant" },
+} satisfies Record<string, Shortcut>;
+
+export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] = [
+  {
+    title: "Partout",
+    keys: ["palette", "shortcuts", "sidebar", "home", "overview", "runs", "settings"],
+  },
+  {
+    title: "Liste des runs",
+    keys: ["next", "previous", "open", "close", "copy", "newer", "older", "refresh"],
+  },
+];
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** How a key reads on this machine: « Ctrl K » or « ⌘ K ». */
+export function keyLabel(keys: string) {
+  return keys
+    .split(" ")
+    .map((chord) =>
+      chord
+        .split("+")
+        .map((key) =>
+          key === "mod"
+            ? isMac
+              ? "⌘"
+              : "Ctrl"
+            : key === "enter"
+              ? "Entrée"
+              : key === "escape"
+                ? "Échap"
+                : key.length === 1
+                  ? key.toUpperCase()
+                  : key,
+        )
+        .join(" "),
+    )
+    .join(" puis ");
+}
+
+function typing(target: EventTarget | null) {
+  // A key sent to the window or the document is not typed in anything.
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return (
+    target.isContentEditable ||
+    ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+    target.closest('[role="dialog"], [role="listbox"], [role="menu"], .cm-editor') !== null
+  );
+}
+
+interface Binding {
+  chords: string[];
+  handler: (event: KeyboardEvent) => void;
+}
+
+const bindings = new Set<Binding>();
+let pending: { chord: string; until: number } | null = null;
+
+/**
+ * AltGr is Ctrl and Alt on Windows: `[` and `]` of a French keyboard come with both. On a Mac,
+ * Option types them (Option Shift 5), and the browser says Alt alone. Such a key is the character
+ * it types, not a shortcut with Ctrl or Alt. The platform is read at each key, which a test
+ * stands in for.
+ */
+function altGraph(event: KeyboardEvent) {
+  return (
+    event.getModifierState?.("AltGraph") ||
+    (event.ctrlKey && event.altKey) ||
+    (/Mac|iPhone|iPad/.test(navigator.platform) &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.key.length === 1)
+  );
+}
+
+function chordOf(event: KeyboardEvent) {
+  const key = event.key === " " ? "space" : event.key.toLowerCase();
+  return (event.ctrlKey || event.metaKey) && !altGraph(event) ? `mod+${key}` : key;
+}
+
+/** Enter and Space belong to the button, link or row that has the focus. */
+function activates(chord: string, target: EventTarget | null) {
+  return (
+    (chord === "enter" || chord === "space") &&
+    target instanceof HTMLElement &&
+    target.closest(
+      'button, a[href], summary, select, [role="button"], [role="row"], [role="option"]',
+    ) !== null
+  );
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (event.defaultPrevented || (event.altKey && !altGraph(event))) {
+    return;
+  }
+  const chord = chordOf(event);
+  if (activates(chord, event.target)) {
+    return;
+  }
+  const withModifier = chord.startsWith("mod+");
+  if (!withModifier && (typing(event.target) || !getPreferences().shortcuts)) {
+    // Escape still closes what a key opened, from a field too.
+    if (chord !== "escape") {
+      return;
+    }
+  }
+  const now = Date.now();
+  const sequence = pending && pending.until > now ? [pending.chord, chord] : null;
+  for (const binding of [...bindings].reverse()) {
+    const { chords } = binding;
+    const matches =
+      chords.length === 2
+        ? sequence !== null && sequence[0] === chords[0] && sequence[1] === chords[1]
+        : chords[0] === chord;
+    if (matches) {
+      pending = null;
+      event.preventDefault();
+      binding.handler(event);
+      return;
+    }
+  }
+  const starts = [...bindings].some(
+    (binding) => binding.chords.length === 2 && binding.chords[0] === chord,
+  );
+  pending = starts ? { chord, until: now + 1000 } : null;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", onKeyDown);
+}
+
+/** Binds a shortcut of the keymap while the component is mounted, the latest binding first. */
+export function useShortcut(
+  shortcut: Shortcut,
+  handler: (event: KeyboardEvent) => void,
+  enabled = true,
+) {
+  const latest = useRef(handler);
+  useLayoutEffect(() => {
+    latest.current = handler;
+  });
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const binding: Binding = {
+      chords: shortcut.keys.split(" "),
+      handler: (event) => latest.current(event),
+    };
+    bindings.add(binding);
+    return () => {
+      bindings.delete(binding);
+    };
+  }, [shortcut.keys, enabled]);
+}

@@ -50,6 +50,7 @@ export const ENVIRONMENT_PROBLEMS = [
   "closed",
   "incompatible",
   "failed",
+  "outdated",
 ] as const;
 export const environmentProblemSchema = z.enum(ENVIRONMENT_PROBLEMS);
 export type EnvironmentProblem = z.infer<typeof environmentProblemSchema>;
@@ -57,9 +58,17 @@ export type EnvironmentProblem = z.infer<typeof environmentProblemSchema>;
 export const environmentStateSchema = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("up"),
-    /** Every run of the environment, by status. */
+    /**
+     * The runs of the environment by status: those that are not finished (`counts: active`), or
+     * all of them for a project of revision 0, which cannot count fewer.
+     */
     runs: z.partialRecord(runStatusSchema, z.int()),
+    counts: z.enum(["all", "active"]),
+    /** What happened in the last hours, from revision 1. */
+    recent: z.object({ hours: z.int(), runs: z.int(), failed: z.int() }).nullable(),
     workflows: z.int(),
+    /** The revision of the admin API v1 the project serves. */
+    revision: z.int(),
   }),
   z.object({ state: environmentProblemSchema, message: z.string() }),
 ]);

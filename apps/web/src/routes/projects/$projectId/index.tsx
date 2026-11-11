@@ -1,277 +1,177 @@
-import { newEnvironmentSchema, RUN_STATUSES, runStatusSchema } from "@repo/schemas";
+import { newEnvironmentSchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { ArrowRight, LayoutDashboard, List, Server } from "lucide-react";
 import { useState } from "react";
-import { z } from "zod";
 
 import {
   addEnvironment,
   deleteEnvironment,
   getListProjectsQueryKey,
-  useListEnvironmentRuns,
-  useListEnvironmentWorkflows,
   useListProjects,
 } from "#src/api/generated/api";
 import type { Environment } from "#src/api/generated/api.schemas";
+import { EnvironmentStateLine, useEnvironmentState } from "#src/components/environment-state";
 import { useAppForm } from "#src/components/form";
 import { LoadError, Loading } from "#src/components/load-state";
-import { Badge } from "#src/components/ui/badge";
+import { isProduction, PageHeader } from "#src/components/page-header";
+import { PageHeading } from "#src/components/page-heading";
+import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
-import {
-  ago,
-  duration,
-  failureOf,
-  RUN_STATUS,
-  retryUnlessEnvironment,
-  runStatus,
-} from "#src/lib/runs";
-
-const search = z.object({
-  /** The environment shown: the first by default. */
-  env: z.uuid().optional(),
-  workflow: z.string().optional(),
-  status: runStatusSchema.optional(),
-  /** The last run of the previous page. */
-  after: z.uuid().optional(),
-});
-type Search = z.infer<typeof search>;
-
-/**
- * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
- * phase 3, step 3): a project before them answers 400 to `status=paused`.
- */
-const FILTERED_STATUSES = RUN_STATUSES.filter((status) => status !== "paused");
+import { cn } from "#src/lib/utils";
 
 export const Route = createFileRoute("/projects/$projectId/")({
-  validateSearch: search,
   component: ProjectPage,
 });
 
 function ProjectPage() {
   const { projectId } = Route.useParams();
-  const query = Route.useSearch();
   const { data, isPending, refetch } = useListProjects();
+  const project = data?.projects.find((candidate) => candidate.id === projectId);
+  const crumbs = [
+    { label: "Projets", link: { to: "/" } as const },
+    { label: project?.name ?? "Projet" },
+  ];
 
   // The heading comes before what loads: it takes the focus after a navigation. The data is tested
   // first: a later read that fails keeps the page, and what is typed in it.
   if (!data) {
     return (
       <>
-        <h1 tabIndex={-1} className="text-2xl font-medium outline-none">
-          Projet
-        </h1>
-        {isPending ? (
-          <Loading>Chargement du projet…</Loading>
-        ) : (
-          <LoadError onRetry={refetch}>Le projet n'a pas pu se charger.</LoadError>
-        )}
+        <PageHeader crumbs={crumbs} />
+        <div className="space-y-4 p-6">
+          <PageHeading>Projet</PageHeading>
+          {isPending ? (
+            <Loading>Chargement du projet…</Loading>
+          ) : (
+            <LoadError onRetry={refetch}>Le projet n'a pas pu se charger.</LoadError>
+          )}
+        </div>
       </>
     );
   }
-  const project = data.projects.find((candidate) => candidate.id === projectId);
   if (!project) {
     return (
       <>
-        <h1 tabIndex={-1} className="text-2xl font-medium outline-none">
-          Projet introuvable
-        </h1>
-        <p>
-          Ce projet n'existe pas, ou plus.{" "}
-          <Link to="/" className="underline underline-offset-4">
-            Revenir aux projets
-          </Link>
-        </p>
+        <PageHeader crumbs={[crumbs[0]!, { label: "Projet introuvable" }]} />
+        <div className="space-y-4 p-6">
+          <PageHeading>Projet introuvable</PageHeading>
+          <p>
+            Ce projet n'existe pas, ou plus.{" "}
+            <Link to="/" className="underline underline-offset-4">
+              Revenir aux projets
+            </Link>
+          </p>
+        </div>
       </>
     );
   }
-  const environment =
-    project.environments.find((candidate) => candidate.id === query.env) ?? project.environments[0];
 
   return (
     <>
       <title>{project.name}</title>
-      <p className="text-sm">
-        <Link to="/" className="text-muted-foreground underline-offset-4 hover:underline">
-          ← Projets
-        </Link>
-      </p>
-      <h1 tabIndex={-1} className="text-2xl font-medium outline-none">
-        {project.name}
-      </h1>
-      {environment ? (
-        <>
-          <nav aria-label="Environnements" className="flex flex-wrap gap-4 border-b text-sm">
-            {project.environments.map((candidate) => (
-              <Link
-                key={candidate.id}
-                to="/projects/$projectId"
-                params={{ projectId }}
-                search={{ env: candidate.id }}
-                aria-current={candidate.id === environment.id ? "page" : undefined}
-                className="-mb-px border-b-2 border-transparent pb-2 aria-[current=page]:border-foreground aria-[current=page]:font-medium"
-              >
-                {candidate.name}
-              </Link>
-            ))}
-          </nav>
-          <Runs
-            // A new environment starts from its first page and no filter.
-            key={environment.id}
-            projectId={projectId}
-            environment={environment}
-            query={query}
-          />
-        </>
-      ) : (
-        <p>
-          Ce projet n'a pas encore d'environnement. Ajoutez celui où il tourne : son adresse, et la
-          clé ADMIN_API_KEY du .env de son API.
-        </p>
-      )}
-      <NewEnvironment projectId={projectId} />
-      {environment && <RemoveEnvironment projectId={projectId} environment={environment} />}
+      <PageHeader crumbs={crumbs} />
+      <div className="grid gap-6 p-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-4">
+          <PageHeading>{project.name}</PageHeading>
+          {project.environments.length === 0 ? (
+            <p>
+              Ce projet n'a pas encore d'environnement. Ajoutez celui où il tourne : son adresse, et
+              la clé ADMIN_API_KEY du .env de son API.
+            </p>
+          ) : (
+            <ul className="grid gap-3 lg:grid-cols-2">
+              {project.environments.map((environment) => (
+                <EnvironmentCard
+                  key={environment.id}
+                  projectId={projectId}
+                  environment={environment}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+        <NewEnvironment projectId={projectId} />
+      </div>
     </>
   );
 }
 
-function Runs({
+function EnvironmentCard({
   projectId,
   environment,
-  query,
 }: {
   projectId: string;
   environment: Environment;
-  query: Search;
 }) {
-  const navigate = useNavigate({ from: "/projects/$projectId/" });
-  const options = { query: { retry: retryUnlessEnvironment } };
-  const workflows = useListEnvironmentWorkflows(projectId, environment.id, options);
-  const runs = useListEnvironmentRuns(
-    projectId,
-    environment.id,
-    { workflow: query.workflow, status: query.status, after: query.after },
-    options,
-  );
-  const filter = (change: Partial<Search>) =>
-    navigate({ search: (previous) => ({ ...previous, ...change, after: undefined }) });
-
+  const state = useEnvironmentState(projectId, environment.id);
+  const params = { projectId, environmentId: environment.id };
+  // A failed check keeps the data of the one before, which no longer holds.
+  const up = !state.isError && state.data?.state === "up" ? state.data : undefined;
   return (
-    <section className="space-y-3" aria-labelledby="runs">
-      <h2 id="runs" className="font-medium">
-        Runs de {environment.name}
-      </h2>
-      <div className="flex flex-wrap gap-3 text-sm">
-        <label className="flex items-center gap-2">
-          Workflow
-          <select
-            className="rounded-md border bg-background px-2 py-1"
-            value={query.workflow ?? ""}
-            onChange={(event) => filter({ workflow: event.target.value || undefined })}
-          >
-            <option value="">Tous</option>
-            {workflows.data?.workflows.map((workflow) => (
-              <option key={workflow.slug} value={workflow.slug}>
-                {workflow.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2">
-          Statut
-          <select
-            className="rounded-md border bg-background px-2 py-1"
-            value={query.status ?? ""}
-            onChange={(event) =>
-              filter({ status: runStatusSchema.safeParse(event.target.value).data })
-            }
-          >
-            <option value="">Tous</option>
-            {FILTERED_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {RUN_STATUS[status].label}
-              </option>
-            ))}
-          </select>
-        </label>
+    <li className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Server aria-hidden className="size-4 text-muted-foreground" />
+        <h2
+          className={cn(
+            "text-base font-semibold",
+            isProduction(environment.name) && "text-status-failed",
+          )}
+        >
+          {environment.name}
+        </h2>
+        <code className="truncate font-mono text-xs text-muted-foreground">{environment.url}</code>
       </div>
-      {runs.isPending ? (
-        <Loading>Chargement des runs…</Loading>
-      ) : runs.isError ? (
-        <LoadError onRetry={runs.refetch}>{failureOf(runs.error)}</LoadError>
-      ) : runs.data.runs.length === 0 ? (
-        <p className="text-muted-foreground">
-          {query.workflow || query.status
-            ? "Aucun run avec ces filtres."
-            : "Aucun run pour l'instant."}
-        </p>
-      ) : (
-        <>
-          <table className="w-full text-left text-sm">
-            <thead className="text-muted-foreground">
-              <tr className="border-b">
-                <th className="py-2 font-normal">Workflow</th>
-                <th className="py-2 font-normal">Version</th>
-                <th className="py-2 font-normal">Statut</th>
-                <th className="py-2 font-normal">Démarré</th>
-                <th className="py-2 font-normal">Durée</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.data.runs.map((run) => {
-                const status = runStatus(run.status);
-                return (
-                  <tr key={run.id} className="border-b">
-                    <td className="py-2">
-                      <Link
-                        to="/projects/$projectId/environments/$environmentId/runs/$runId"
-                        params={{ projectId, environmentId: environment.id, runId: run.id }}
-                        className="underline-offset-4 hover:underline"
-                      >
-                        {run.workflow}
-                      </Link>
-                    </td>
-                    <td className="py-2">{run.version}</td>
-                    <td className="py-2">
-                      <Badge tone={status.tone}>{status.label}</Badge>
-                    </td>
-                    <td className="py-2">{ago(run.createdAt)}</td>
-                    <td className="py-2">{duration(run.createdAt, run.finishedAt)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <div className="flex gap-4 text-sm">
-            {query.after && (
-              <Link
-                to="/projects/$projectId"
-                params={{ projectId }}
-                search={{ ...query, after: undefined }}
-                className="underline underline-offset-4"
-              >
-                Les plus récents
-              </Link>
-            )}
-            {runs.data.next && (
-              <Link
-                to="/projects/$projectId"
-                params={{ projectId }}
-                search={{ ...query, env: environment.id, after: runs.data.next }}
-                className="underline underline-offset-4"
-              >
-                Runs plus anciens
-              </Link>
-            )}
-          </div>
-        </>
-      )}
-    </section>
+      <EnvironmentStateLine
+        state={state.data}
+        isPending={state.isPending}
+        isError={state.isError}
+      />
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <dt>Ajouté</dt>
+        <dd>
+          <Time value={environment.createdAt} />
+        </dd>
+        {up && (
+          <>
+            <dt>Workflows</dt>
+            <dd>{up.workflows}</dd>
+            <dt>API d'administration</dt>
+            <dd>révision {up.revision}</dd>
+          </>
+        )}
+      </dl>
+      {/* Each card has the same actions: their names say which environment they act on. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          nativeButton={false}
+          aria-label={`Vue d'ensemble de ${environment.name}`}
+          render={<Link to="/projects/$projectId/environments/$environmentId" params={params} />}
+        >
+          <LayoutDashboard aria-hidden /> Vue d'ensemble
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          nativeButton={false}
+          aria-label={`Les runs de ${environment.name}`}
+          render={
+            <Link to="/projects/$projectId/environments/$environmentId/runs" params={params} />
+          }
+        >
+          <List aria-hidden /> Runs <ArrowRight aria-hidden />
+        </Button>
+        <RemoveEnvironment projectId={projectId} environment={environment} />
+      </div>
+    </li>
   );
 }
 
 function NewEnvironment({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate({ from: "/projects/$projectId/" });
+  const navigate = useNavigate();
   const form = useAppForm({
     defaultValues: { name: "", url: "", key: "" },
     validators: { onSubmit: newEnvironmentSchema },
@@ -288,12 +188,15 @@ function NewEnvironment({ projectId }: { projectId: string }) {
       });
       await queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
       formApi.reset();
-      await navigate({ search: { env: environment.id } });
+      await navigate({
+        to: "/projects/$projectId/environments/$environmentId",
+        params: { projectId, environmentId: environment.id },
+      });
     },
   });
   return (
-    <section className="space-y-3">
-      <h2 className="font-medium">Ajouter un environnement</h2>
+    <section className="h-fit space-y-3 rounded-xl border bg-card p-4">
+      <h2 className="text-base font-semibold">Ajouter un environnement</h2>
       <form.AppForm>
         <form.Form>
           <form.AppField name="name">
@@ -337,15 +240,14 @@ function RemoveEnvironment({
   environment: Environment;
 }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate({ from: "/projects/$projectId/" });
   const [asked, setAsked] = useState(false);
   const [failed, setFailed] = useState(false);
   return (
-    <section className="space-y-2 text-sm">
+    <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
       {asked ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span>
-            L'outil oublie l'adresse et la clé de {environment.name}. Le projet n'est pas touché.
+        <>
+          <span className="text-muted-foreground">
+            L'outil oublie son adresse et sa clé ; le projet n'est pas touché.
           </span>
           <Button
             variant="destructive"
@@ -355,7 +257,6 @@ function RemoveEnvironment({
               try {
                 await deleteEnvironment(projectId, environment.id);
                 await queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
-                await navigate({ search: {} });
               } catch {
                 setFailed(true);
               }
@@ -363,20 +264,30 @@ function RemoveEnvironment({
           >
             Retirer {environment.name}
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setAsked(false)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Garder l'environnement ${environment.name}`}
+            onClick={() => setAsked(false)}
+          >
             Garder
           </Button>
-        </div>
+        </>
       ) : (
-        <Button variant="outline" size="sm" onClick={() => setAsked(true)}>
-          Retirer l'environnement {environment.name}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Retirer l'environnement ${environment.name}…`}
+          onClick={() => setAsked(true)}
+        >
+          Retirer…
         </Button>
       )}
       {failed && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="w-full text-destructive">
           L'environnement n'a pas pu être retiré : réessayez.
         </p>
       )}
-    </section>
+    </div>
   );
 }

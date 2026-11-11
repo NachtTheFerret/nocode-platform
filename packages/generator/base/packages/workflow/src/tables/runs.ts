@@ -66,5 +66,10 @@ export const wfRuns = wf.table(
     // The list of the runs in the editor. `nullsFirst`, as a plain `order by ... desc` sorts:
     // Drizzle's own default, NULLS LAST, would keep Postgres from reading the order off the index.
     index().on(table.workflowId, table.createdAt.desc().nullsFirst()),
+    // The failures of the last 24 h in the admin API, by when they failed: a run that slept for
+    // days started long before, so its `created_at` cannot bound them.
+    index()
+      .on(table.workflowId, table.finishedAt)
+      .where(sql`${table.status} = 'failed'`),
   ],
 );

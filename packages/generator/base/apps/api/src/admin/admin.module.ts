@@ -1,17 +1,38 @@
-import { Module } from "@nestjs/common";
-import type { Db } from "@repo/db";
+import { Inject, Logger, Module, type OnApplicationShutdown } from "@nestjs/common";
+import { createDb, type Db } from "@repo/db";
 import { createAdmin } from "@repo/workflow/admin";
 
 import { ADMIN, AdminController } from "#src/admin/admin.controller";
 import { AdminKeyGuard } from "#src/admin/admin.guard";
-import { DB } from "#src/database";
+import { type ApiEnv, ENV } from "#src/env";
+
+export const ADMIN_DB = Symbol("ADMIN_DB");
+
+/**
+ * The reads of the admin API go through a pool of their own: few connections, read only, and a
+ * statement stopped after 4 s. A dashboard that asks a lot never takes the connections of the
+ * engine, and a query a client gave up on stops in Postgres too.
+ */
+export const ADMIN_POOL = { max: 3, statementTimeoutMs: 4000, readOnly: true } as const;
 
 /** The admin API of the project: `/admin/v1`, behind ADMIN_API_KEY. */
 @Module({
   controllers: [AdminController],
   providers: [
-    { provide: ADMIN, inject: [DB], useFactory: (db: Db) => createAdmin(db) },
+    {
+      provide: ADMIN_DB,
+      inject: [ENV],
+      useFactory: (env: ApiEnv) =>
+        createDb(env.DATABASE_URL, new Logger("Postgres (admin)"), ADMIN_POOL),
+    },
+    { provide: ADMIN, inject: [ADMIN_DB], useFactory: (db: Db) => createAdmin(db) },
     AdminKeyGuard,
   ],
 })
-export class AdminModule {}
+export class AdminModule implements OnApplicationShutdown {
+  constructor(@Inject(ADMIN_DB) private readonly db: Db) {}
+
+  async onApplicationShutdown() {
+    await this.db.$client.end();
+  }
+}

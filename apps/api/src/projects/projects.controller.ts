@@ -24,6 +24,8 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import {
+  adminEngineSchema,
+  adminMetaSchema,
   adminRunSchema,
   adminRunsSchema,
   adminStepSchema,
@@ -137,15 +139,36 @@ export class ProjectsController {
   ): Promise<EnvironmentState> {
     const target = await this.projects.target(params.projectId, params.environmentId);
     try {
-      const { workflows } = await this.admin.get(target, "workflows", adminWorkflowsSchema);
+      const meta = await this.admin.meta(target);
+      // The home page asks every 10 s: from revision 1, the project counts the active runs only.
+      const active = meta.features.includes("workflows.counts");
+      const { workflows } = await this.admin.get(target, "workflows", adminWorkflowsSchema, {
+        query: active ? { counts: "active" } : {},
+      });
       const runs: Partial<Record<(typeof RUN_STATUSES)[number], number>> = {};
+      const recent = { hours: 24, runs: 0, failed: 0 };
       for (const workflow of workflows) {
         for (const [status, count] of Object.entries(workflow.runs)) {
           const key = status as (typeof RUN_STATUSES)[number];
           runs[key] = (runs[key] ?? 0) + (count ?? 0);
         }
+        if (workflow.recent) {
+          recent.hours = workflow.recent.hours;
+          recent.runs += workflow.recent.runs;
+          recent.failed += workflow.recent.failed;
+        }
       }
-      return { state: "up", runs, workflows: workflows.length };
+      // What the project answered, not what its meta promised: a project behind a proxy, or
+      // redeployed in between, may answer otherwise.
+      const counted = active && workflows.every((workflow) => workflow.counts === "active");
+      return {
+        state: "up",
+        runs,
+        counts: counted ? "active" : "all",
+        recent: workflows.every((workflow) => workflow.recent) ? recent : null,
+        workflows: workflows.length,
+        revision: meta.revision,
+      };
     } catch (error) {
       if (error instanceof EnvironmentError) {
         return { state: error.problem, message: error.message };
@@ -154,6 +177,19 @@ export class ProjectsController {
     }
   }
 
+  /** The revision of the admin API the environment serves, and what it adds. */
+  @Get(":projectId/environments/:environmentId/meta")
+  @applyDecorators(...ids("projectId", "environmentId"), ...readsAnEnvironment)
+  @SerializeOptions({ schema: adminMetaSchema })
+  @ApiOkResponse({ standardSchema: adminMetaSchema.meta({ id: "AdminMeta" }) })
+  async readEnvironmentMeta(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+  ) {
+    const target = await this.projects.target(params.projectId, params.environmentId);
+    return this.admin.meta(target);
+  }
+
+  /** Its workflows, with the active runs only from revision 1: the full count reads every run. */
   @Get(":projectId/environments/:environmentId/workflows")
   @applyDecorators(...ids("projectId", "environmentId"), ...readsAnEnvironment)
   @SerializeOptions({ schema: adminWorkflowsSchema })
@@ -162,7 +198,23 @@ export class ProjectsController {
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
     const target = await this.projects.target(params.projectId, params.environmentId);
-    return this.admin.get(target, "workflows", adminWorkflowsSchema);
+    const meta = await this.admin.meta(target);
+    return this.admin.get(target, "workflows", adminWorkflowsSchema, {
+      query: meta.features.includes("workflows.counts") ? { counts: "active" } : {},
+    });
+  }
+
+  /** How its engine is doing: from revision 1, a 502 `outdated` before. */
+  @Get(":projectId/environments/:environmentId/engine")
+  @applyDecorators(...ids("projectId", "environmentId"), ...readsAnEnvironment)
+  @SerializeOptions({ schema: adminEngineSchema })
+  @ApiOkResponse({ standardSchema: adminEngineSchema.meta({ id: "AdminEngine" }) })
+  async readEnvironmentEngine(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+  ) {
+    const target = await this.projects.target(params.projectId, params.environmentId);
+    await this.admin.require(target, "engine");
+    return this.admin.get(target, "engine", adminEngineSchema);
   }
 
   @Get(":projectId/environments/:environmentId/runs")
@@ -191,7 +243,10 @@ export class ProjectsController {
         .filter(([, value]) => value !== undefined)
         .map(([name, value]) => [name, String(value)]),
     );
-    return this.admin.get(target, "runs", adminRunsSchema, { query: filter });
+    return this.admin.get(target, "runs", adminRunsSchema, {
+      query: filter,
+      relayBadRequest: true,
+    });
   }
 
   @Get(":projectId/environments/:environmentId/runs/:runId")

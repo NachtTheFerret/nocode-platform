@@ -1,8 +1,29 @@
 <!doctype html>
-<html lang="fr">
+<html lang="fr" class="dark" style="color-scheme: dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Before the first paint, what applyPreferences (src/lib/preferences.ts) applies once the
+      // app runs, with the same defaults: the theme, dark unless the viewer chose otherwise, the
+      // density and the size of the text.
+      (function () {
+        var saved = {};
+        try {
+          saved = JSON.parse(localStorage.getItem("nocode.preferences") || "{}") || {};
+        } catch (error) {}
+        var root = document.documentElement;
+        var dark =
+          saved.theme === "light"
+            ? false
+            : saved.theme !== "system" || matchMedia("(prefers-color-scheme: dark)").matches;
+        root.classList.toggle("dark", dark);
+        root.style.colorScheme = dark ? "dark" : "light";
+        root.dataset.density = saved.density === "comfort" ? "comfort" : "compact";
+        root.style.fontSize =
+          saved.textSize === "small" ? "87.5%" : saved.textSize === "large" ? "100%" : "93.75%";
+      })();
+    </script>
     <title>Outil no-code</title>
   </head>
   <body>

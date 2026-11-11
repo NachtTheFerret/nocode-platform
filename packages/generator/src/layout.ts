@@ -162,9 +162,14 @@ const BASE_PREFIXES = new Map([["/admin", "its admin API"]]);
  */
 const BASE_OPERATIONS = new Map([
   ["checkHealth", "its health checks"],
-  ...["adminListWorkflows", "adminListRuns", "adminReadRun", "adminReadStep"].map(
-    (operation): [string, string] => [operation, "its admin API"],
-  ),
+  ...[
+    "adminReadMeta",
+    "adminListWorkflows",
+    "adminListRuns",
+    "adminReadRun",
+    "adminReadStep",
+    "adminReadEngine",
+  ].map((operation): [string, string] => [operation, "its admin API"]),
 ]);
 
 /**

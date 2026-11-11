@@ -21,7 +21,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { DB } from "#src/database";
 import { LOOKUP } from "#src/projects/addresses";
-import { AdminClient } from "#src/projects/admin-client";
+import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { KeyVault } from "#src/projects/key-vault";
 import { nowhere, startApp } from "#src/testing";
 
@@ -138,7 +138,11 @@ let mode:
   | "silent"
   | "stalls"
   | "heavy"
-  | "bomb" = "ok";
+  | "bomb"
+  | "corrupt-gzip"
+  | "corrupt-br"
+  | "cut"
+  | "reset" = "ok";
 const received: { path: string; query: string; authorization: string | undefined }[] = [];
 function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   const url = new URL(incoming.url ?? "/", "http://admin");
@@ -191,6 +195,25 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
       .writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" })
       .end(gzipSync(heavyStep(32)));
   }
+  if ((mode === "corrupt-gzip" || mode === "corrupt-br") && url.pathname.includes("/steps/")) {
+    // Said compressed, sent plain: an answer that came, and that does not decompress.
+    const encoding = mode === "corrupt-gzip" ? "gzip" : "br";
+    return response
+      .writeHead(200, { "content-type": "application/json", "content-encoding": encoding })
+      .end(JSON.stringify(step));
+  }
+  if ((mode === "cut" || mode === "reset") && url.pathname.includes("/steps/")) {
+    // The start of an answer, then, once the platform reads its body, the connection closed (FIN)
+    // or reset (RST).
+    const reset = mode === "reset";
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write('{"key": "label", ');
+    setTimeout(
+      () => (reset ? response.socket?.resetAndDestroy() : response.socket?.destroy()),
+      100,
+    );
+    return;
+  }
   const old = mode === "old";
   if (old && ["/admin/v1/meta", "/admin/v1/engine"].includes(url.pathname)) {
     return answer(404, { statusCode: 404, message: `Cannot GET ${url.pathname}` });
@@ -226,6 +249,14 @@ async function listen(server: Server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** The 5 s of a call, made 200 ms for the test: the call still asks AbortSignal for its 5 s. */
+function shortenTheTimeout() {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  return vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation((ms) => timeout(ms === ADMIN_TIMEOUT_MS ? 200 : ms));
 }
 
 /** A key as the platform sealed it before keys were bound to their environment: format v1. */
@@ -458,6 +489,29 @@ describe("the projects of the platform and their environments", () => {
     expect(received.filter((call) => call.path === "/admin/v1/workflows")).toHaveLength(1);
   });
 
+  it("asks an environment its revision again once a minute has passed", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    const state = () =>
+      api().get(`/projects/${projectId}/environments/${environmentId}/state`).expect(200);
+    const metas = () => received.filter((call) => call.path === "/admin/v1/meta");
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      await state();
+      clock.mockReturnValue(start + 59_000);
+      await state();
+      expect(metas()).toHaveLength(1);
+
+      clock.mockReturnValue(start + 61_000);
+      await state();
+      // A deploy may have changed it: what it serves is read again.
+      expect(metas()).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("relays the meta and the engine of a project of revision 1", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
@@ -576,41 +630,28 @@ describe("the projects of the platform and their environments", () => {
     expect(received.map((item) => item.path)).toEqual(["/admin/v1/meta"]);
   });
 
-  it(
-    "gives up on an environment that does not answer within 5 s",
-    { timeout: 10_000 },
-    async () => {
-      const projectId = await project();
-      const environmentId = await environment(projectId);
-      mode = "silent";
-      const started = Date.now();
-
+  it.each([
+    ["does not answer within 5 s", "silent"],
+    ["starts an answer and never ends it", "stalls"],
+  ] as const)("gives up on an environment that %s", async (_name, answers) => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    mode = answers;
+    const clock = shortenTheTimeout();
+    const started = Date.now();
+    try {
       const { body } = await api()
         .get(`/projects/${projectId}/environments/${environmentId}/state`)
         .expect(200);
 
       expect(body).toEqual({ state: "unreachable", message: expect.stringMatching(/within 5 s/) });
-      expect(Date.now() - started).toBeLessThan(7000);
-    },
-  );
-
-  it(
-    "gives up on an environment that starts an answer and never ends it",
-    { timeout: 10_000 },
-    async () => {
-      const projectId = await project();
-      const environmentId = await environment(projectId);
-      mode = "stalls";
-      const started = Date.now();
-
-      const { body } = await api()
-        .get(`/projects/${projectId}/environments/${environmentId}/state`)
-        .expect(200);
-
-      expect(body).toEqual({ state: "unreachable", message: expect.stringMatching(/within 5 s/) });
-      expect(Date.now() - started).toBeLessThan(7000);
-    },
-  );
+      expect(clock).toHaveBeenCalledWith(5000);
+      // Given up when the signal of the call ran out, not on another timer.
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   it.each([
     ["sent whole", "heavy"],
@@ -631,6 +672,52 @@ describe("the projects of the platform and their environments", () => {
         statusCode: 502,
         problem: "failed",
         message: expect.stringMatching(/larger than 16 MB/),
+      });
+    },
+  );
+
+  it.each([
+    ["gzip", "corrupt-gzip"],
+    ["br", "corrupt-br"],
+  ] as const)(
+    "says an answer that does not decompress (%s) failed, not that the environment is out of reach",
+    async (_encoding, answers) => {
+      const projectId = await project();
+      const environmentId = await environment(projectId);
+      mode = answers;
+
+      const { body } = await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}/steps/label`)
+        .expect(502);
+
+      expect(body).toEqual({
+        statusCode: 502,
+        problem: "failed",
+        message: expect.stringMatching(
+          /^The answer of runs\/.+\/steps\/label cannot be read: (Z_DATA_ERROR|ERR__ERROR_FORMAT_PADDING_2)$/,
+        ),
+      });
+    },
+  );
+
+  it.each([
+    ["closed", "cut"],
+    ["reset", "reset"],
+  ] as const)(
+    "says an environment whose connection is %s halfway through an answer is out of reach",
+    async (_name, answers) => {
+      const projectId = await project();
+      const environmentId = await environment(projectId);
+      mode = answers;
+
+      const { body } = await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}/steps/label`)
+        .expect(502);
+
+      expect(body).toEqual({
+        statusCode: 502,
+        problem: "unreachable",
+        message: `${adminUrl} cannot be reached: ${answers === "cut" ? "UND_ERR_SOCKET" : "ECONNRESET"}`,
       });
     },
   );
@@ -822,6 +909,24 @@ describe("the projects of the platform and their environments", () => {
 
     await api().get(`/projects/${projectId}/environments/${kept}/state`).expect(404);
     expect(await db.select().from(environmentsTable)).toEqual([]);
+  });
+
+  it("removes an environment from its own project only, and answers 404 for what is not there", async () => {
+    const projectId = await project();
+    const otherId = await project("Atelier");
+    const environmentId = await environment(projectId);
+    const missing = "0198f0b2-7f1c-7a3e-9b2d-000000000000";
+
+    await api().delete(`/projects/${otherId}/environments/${environmentId}`).expect(404);
+    await api().delete(`/projects/${projectId}/environments/${missing}`).expect(404);
+    await api().delete(`/projects/${missing}`).expect(404);
+
+    expect((await db.select().from(environmentsTable)).map((row) => row.id)).toEqual([
+      environmentId,
+    ]);
+    expect((await db.select().from(projectsTable)).map((row) => row.id).toSorted()).toEqual(
+      [projectId, otherId].toSorted(),
+    );
   });
 });
 

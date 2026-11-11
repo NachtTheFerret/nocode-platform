@@ -19,7 +19,7 @@ import {
   adminWorkflowsSchema,
   type EnvironmentProblem,
 } from "@repo/schemas";
-import { type Dispatcher, fetch, type Response } from "undici";
+import { type Dispatcher, errors, fetch, type Response } from "undici";
 import type { z } from "zod";
 
 import { type ApiEnv, ENV } from "#src/env";
@@ -71,11 +71,13 @@ export class EnvironmentError extends Error {
 export class EnvironmentErrorFilter implements ExceptionFilter {
   catch(error: EnvironmentError, host: ArgumentsHost) {
     // The response of Express, typed by what is used of it: its types are not a dependency.
-    host
+    const response = host
       .switchToHttp()
-      .getResponse<{ status(code: number): { json(body: unknown): void } }>()
-      .status(502)
-      .json({ statusCode: 502, problem: error.problem, message: error.message });
+      .getResponse<{ err?: unknown; status(code: number): { json(body: unknown): void } }>();
+    // pino-http logs this error with the 502, instead of one of its own that says nothing of the
+    // environment. Its message is the one the caller gets, which never holds the key.
+    response.err = error;
+    response.status(502).json({ statusCode: 502, problem: error.problem, message: error.message });
   }
 }
 
@@ -147,6 +149,19 @@ function causeOf(error: unknown) {
   return typeof cause?.message === "string" ? echo(cause.message) : "no reason given";
 }
 
+/**
+ * A body that stopped coming: the time ran out, or the connection was lost (undici's SocketError,
+ * a system error such as ECONNRESET). A body that does not decompress is neither.
+ */
+function lost(error: unknown) {
+  const cause = (error as { cause?: unknown }).cause;
+  return (
+    isTimeout(error) ||
+    cause instanceof errors.SocketError ||
+    typeof (cause as { syscall?: unknown } | undefined)?.syscall === "string"
+  );
+}
+
 function unreachable(target: AdminTarget, error: unknown) {
   return new EnvironmentError(
     "unreachable",
@@ -202,8 +217,8 @@ function tooLarge() {
   );
 }
 
-/** The body of an answer as text, decompressed, up to MAX_ANSWER_BYTES. */
-async function textOf(target: AdminTarget, response: Response) {
+/** The body of the answer to `path` as text, decompressed, up to MAX_ANSWER_BYTES. */
+async function textOf(target: AdminTarget, path: string, response: Response) {
   if (Number(response.headers.get("content-length")) > MAX_ANSWER_BYTES) {
     await discard(response);
     throw tooLarge();
@@ -216,7 +231,14 @@ async function textOf(target: AdminTarget, response: Response) {
   let size = 0;
   for (;;) {
     const chunk = await reader.read().catch((error: unknown) => {
-      throw unreachable(target, error);
+      if (lost(error)) {
+        throw unreachable(target, error);
+      }
+      // An answer that came and cannot be read: a body that does not decompress (Z_DATA_ERROR…).
+      throw new EnvironmentError(
+        "failed",
+        `The answer of ${path} cannot be read: ${causeOf(error)}`,
+      );
     });
     if (chunk.done) {
       return Buffer.concat(chunks).toString("utf8");
@@ -364,14 +386,14 @@ export class AdminClient implements OnApplicationShutdown {
     }
     if (response.status === 400 && on400 === "relay") {
       // The platform checks what it sends: a project that refuses it does not know it yet.
-      const reason = reasonOf(parse(await textOf(target, response)));
+      const reason = reasonOf(parse(await textOf(target, path, response)));
       throw new BadRequestException(`The admin API refuses this request: ${echo(reason)}`);
     }
     if (!response.ok) {
       await discard(response);
       throw problemOf(response.status, response.headers.get("location"), url);
     }
-    const parsed = schema.safeParse(parse(await textOf(target, response)));
+    const parsed = schema.safeParse(parse(await textOf(target, path, response)));
     if (!parsed.success) {
       throw new EnvironmentError(
         "incompatible",

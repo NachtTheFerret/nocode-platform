@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { runStatusSchema } from "./admin";
+import { adminAppSchema, runStatusSchema } from "./admin";
 
 // The projects of the platform and their environments, as its API and its pages share them.
 
@@ -263,7 +263,8 @@ export const projectsSchema = z.object({ projects: z.array(projectSchema) });
 /**
  * Why an environment does not answer, as the platform tells it apart: no answer in time, a key
  * it refuses, an admin API closed (no ADMIN_API_KEY), an answer the platform cannot read, or
- * another failure of the API; or an address the platform does not connect to (`blocked`).
+ * another failure of the API; or an address the platform does not connect to (`blocked`); or an
+ * address where another application of the project answers (`mismatch`, from revision 2).
  */
 export const ENVIRONMENT_PROBLEMS = [
   "unreachable",
@@ -273,9 +274,127 @@ export const ENVIRONMENT_PROBLEMS = [
   "failed",
   "outdated",
   "blocked",
+  "mismatch",
 ] as const;
 export const environmentProblemSchema = z.enum(ENVIRONMENT_PROBLEMS);
 export type EnvironmentProblem = z.infer<typeof environmentProblemSchema>;
+
+/** What runs of the environment its reader counted: by status, lately, the last failure. */
+const figuresSchema = z.object({
+  /** Not finished: pending, running, asleep, waiting. */
+  active: z.int(),
+  recent: z.object({ hours: z.int(), runs: z.int(), failed: z.int() }).nullable(),
+  lastFailedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** Due for longer than the catch-up allows; null before revision 2. */
+  overdue: z.int().nullable(),
+});
+
+/** How an application of an environment answers, and what its workflows did. */
+export const applicationHealthSchema = z.object({
+  applicationId: z.uuid(),
+  state: z.union([z.literal("up"), environmentProblemSchema]),
+  message: z.string().optional(),
+  /** An API: which application answered (revision 2), and its revision. */
+  self: z.string().nullable(),
+  revision: z.int().nullable(),
+  /** A web app: the status of its page. */
+  http: z.object({ status: z.int() }).nullable(),
+  /** The figures of the workflows its description claims; null when they cannot be told. */
+  figures: figuresSchema.nullable(),
+});
+
+/**
+ * An environment, as the sum of its applications: one list of runs, read through one API (the
+ * reader: the highest revision that answers), split between the applications by the workflows
+ * each one describes. What no description claims is told apart (`unattributed`).
+ */
+export const environmentHealthSchema = z.object({
+  checkedAt: z.iso.datetime({ offset: true }),
+  applications: z.array(applicationHealthSchema),
+  environment: z.discriminatedUnion("state", [
+    z.object({
+      state: z.literal("up"),
+      reader: z.uuid(),
+      revision: z.int(),
+      runs: z.partialRecord(runStatusSchema, z.int()),
+      counts: z.enum(["all", "active"]),
+      recent: z.object({ hours: z.int(), runs: z.int(), failed: z.int() }).nullable(),
+      workflows: z.int(),
+      lastFailedAt: z.iso.datetime({ offset: true }).nullable(),
+      overdue: z
+        .object({
+          runs: z.int(),
+          oldest: z.iso.datetime({ offset: true }).nullable(),
+          workflows: z
+            .array(
+              z.object({
+                slug: z.string(),
+                runs: z.int(),
+                oldest: z.iso.datetime({ offset: true }).nullable(),
+              }),
+            )
+            .nullable(),
+        })
+        .nullable(),
+      outbox: z
+        .object({ pending: z.int(), oldest: z.iso.datetime({ offset: true }).nullable() })
+        .nullable(),
+      unattributed: z.object({
+        workflows: z.array(z.string()),
+        recent: z.object({ runs: z.int(), failed: z.int() }),
+      }),
+    }),
+    /** Every API of the environment failed: the runs cannot be read. */
+    z.object({ state: z.literal("unread"), message: z.string() }),
+    /** No API is deployed there: no runs to read. */
+    z.object({ state: z.literal("none") }),
+  ]),
+  notices: z.array(
+    z.discriminatedUnion("kind", [
+      /** Two applications describe one workflow: the first declared counts it. */
+      z.object({
+        kind: z.literal("claimedTwice"),
+        slug: z.string(),
+        applications: z.array(z.uuid()),
+      }),
+      /** An application describes a durable workflow the database does not know: another base? */
+      z.object({ kind: z.literal("notInDatabase"), applicationId: z.uuid() }),
+    ]),
+  ),
+});
+
+/** The description of each API of an environment: read now, kept from earlier, or none. */
+export const environmentPlanSchema = z.object({
+  applications: z.array(
+    z.object({
+      applicationId: z.uuid(),
+      source: z.enum(["live", "kept", "none"]),
+      readAt: z.iso.datetime({ offset: true }).nullable(),
+      plan: adminAppSchema.nullable(),
+      problem: environmentProblemSchema.optional(),
+    }),
+  ),
+});
+
+/** The key of a box of the Flux: an application, or the database. */
+export const FLUX_BOX = /^(?:app:[0-9a-f-]{36}|database)$/;
+
+/** Where the boxes of the Flux of a project sit, in pixels of the canvas at 100 %. */
+export const fluxLayoutSchema = z.object({
+  boxes: z
+    .record(
+      z.string().regex(FLUX_BOX),
+      z.object({
+        x: z.number().min(-100_000).max(100_000),
+        y: z.number().min(-100_000).max(100_000),
+      }),
+    )
+    .refine((boxes) => Object.keys(boxes).length <= 64, "64 boîtes au plus"),
+});
+
+export const savedFluxLayoutSchema = fluxLayoutSchema.extend({
+  updatedAt: z.iso.datetime({ offset: true }).nullable(),
+});
 
 /** What a connection test found: never a 502, a state, with what answered. */
 export const connectionResultSchema = z.object({
@@ -320,4 +439,7 @@ export type Application = z.infer<typeof applicationSchema>;
 export type Deployment = z.infer<typeof deploymentSchema>;
 export type Environment = z.infer<typeof environmentSchema>;
 export type ConnectionResult = z.infer<typeof connectionResultSchema>;
+export type ApplicationHealth = z.infer<typeof applicationHealthSchema>;
+export type EnvironmentHealth = z.infer<typeof environmentHealthSchema>;
+export type EnvironmentPlan = z.infer<typeof environmentPlanSchema>;
 export type EnvironmentState = z.infer<typeof environmentStateSchema>;

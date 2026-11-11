@@ -49,6 +49,26 @@ pris par les pages de la console).
   l'adresse demande la clé de nouveau, une clé gardée ne part jamais vers une autre adresse. Une
   application web n'a pas de clé. Une application que l'environnement ne déploie plus est oubliée,
   avec sa clé.
+- Les runs d'un environnement sont une seule liste : ses API partagent la base. Une seule les lit,
+  celle de la plus haute révision qui répond, la dernière qui les a lus d'abord à égalité ; si elle
+  échoue comme un environnement échoue, l'outil passe à la suivante, et reprend celle qui a
+  échoué après 30 s. Jamais une API où une autre application répond (`mismatch` : sa `meta` dit
+  un autre identifiant, révision 2). Les routes relayées (`meta`, `workflows`, `engine`, `runs`)
+  passent toutes par elle.
+- `GET …/environments/:id/health` dit comment répond chaque application (une API par sa `meta`,
+  une application web par sa page) et répartit les runs lus une fois entre elles, d'après les
+  workflows que décrit chacune (`GET /admin/v1/app`, révision 2) : un workflow que deux
+  décrivent compte pour la première déclarée (`claimedTwice`), un que personne ne décrit compte à
+  part (`unattributed`), et une application qui décrit un workflow durable que la base ne connaît
+  pas lit sans doute une autre base (`notInDatabase`) : ses chiffres ne sont pas donnés. La
+  réponse est partagée 5 s entre ceux qui la demandent. Jamais 502.
+- `GET …/environments/:id/plan` donne ce que dit chaque API d'elle-même : lu maintenant, sinon la
+  dernière description gardée (`deployments.plan`, jamais un run), avec le problème de la
+  lecture. La description gardée n'est réécrite que si elle change, ou au bout de 5 minutes, et
+  seulement à l'adresse d'où elle a été lue.
+- `GET` et `PUT /projects/:id/layout` gardent où sont les boîtes du Flux, une fois pour le projet
+  (64 au plus, `app:<id>` ou `database`) ; le dernier enregistré gagne, et les boîtes
+  d'applications que le projet n'a plus sont oubliées.
 - `POST /connection-tests` essaie une adresse avant de l'enregistrer : l'API d'administration
   d'une API, avec la clé donnée dans le corps (jamais dans l'adresse) ou celle que l'outil garde
   pour cette application, à sa propre adresse seulement (400 sinon, rien n'est envoyé), lue sans

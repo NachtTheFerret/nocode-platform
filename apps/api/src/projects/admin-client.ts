@@ -12,6 +12,8 @@ import {
   type OnApplicationShutdown,
 } from "@nestjs/common";
 import {
+  type AdminApp,
+  adminAppSchema,
   type AdminFeature,
   type AdminMeta,
   adminMetaSchema,
@@ -36,6 +38,9 @@ export const META_TTL_MS = 60_000;
  * below what would hold the memory and the event loop of the platform. A bigger one is cancelled.
  */
 export const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+
+/** The most the description of an app takes: names and paths, far below this. */
+export const MAX_APP_BYTES = 1024 * 1024;
 
 /** What the platform repeats of what an environment says: a message to show, not a document. */
 const MAX_ECHO = 300;
@@ -214,18 +219,27 @@ async function discard(response: Response) {
   await response.body?.cancel().catch(() => {});
 }
 
-function tooLarge() {
+/**
+ * An answer larger than the platform reads: a failure of the API, or for a route whose answer is
+ * small by its nature (`app`), an answer that does not follow the admin API.
+ */
+function tooLarge(maxBytes: number) {
   return new EnvironmentError(
-    "failed",
-    `The answer is larger than ${MAX_ANSWER_BYTES / 1024 / 1024} MB: the platform reads no more of it`,
+    maxBytes === MAX_ANSWER_BYTES ? "failed" : "incompatible",
+    `The answer is larger than ${maxBytes / 1024 / 1024} MB: the platform reads no more of it`,
   );
 }
 
-/** The body of the answer to `path` as text, decompressed, up to MAX_ANSWER_BYTES. */
-async function textOf(target: AdminTarget, path: string, response: Response) {
-  if (Number(response.headers.get("content-length")) > MAX_ANSWER_BYTES) {
+/** The body of the answer to `path` as text, decompressed, up to `maxBytes`. */
+async function textOf(
+  target: AdminTarget,
+  path: string,
+  response: Response,
+  maxBytes = MAX_ANSWER_BYTES,
+) {
+  if (Number(response.headers.get("content-length")) > maxBytes) {
     await discard(response);
-    throw tooLarge();
+    throw tooLarge(maxBytes);
   }
   if (response.body === null) {
     return "";
@@ -249,9 +263,9 @@ async function textOf(target: AdminTarget, path: string, response: Response) {
     }
     // Counted as it comes out of the decompression: a small body may inflate to gigabytes.
     size += chunk.value.byteLength;
-    if (size > MAX_ANSWER_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel().catch(() => {});
-      throw tooLarge();
+      throw tooLarge(maxBytes);
     }
     chunks.push(chunk.value);
   }
@@ -279,6 +293,8 @@ function reasonOf(body: unknown) {
 @Injectable()
 export class AdminClient implements OnApplicationShutdown {
   private readonly metas = new Map<string, { meta: AdminMeta; until: number }>();
+  /** The descriptions of the apps, by address and key, with when they were read. */
+  private readonly apps = new Map<string, { app: AdminApp; at: number }>();
   /** The calls under way: another caller asking the same thing meanwhile gets the same answer. */
   private readonly inflight = new Map<string, Promise<unknown>>();
   /** Its connections, kept alive between calls, to the addresses ENVIRONMENT_ADDRESSES allows. */
@@ -333,9 +349,37 @@ export class AdminClient implements OnApplicationShutdown {
     return { status: response.status };
   }
 
+  /** What an environment said of its revision lately, without asking it: none once forgotten. */
+  known(target: AdminTarget): AdminMeta | undefined {
+    const known = this.metas.get(idOf(target));
+    return known && known.until > Date.now() ? known.meta : undefined;
+  }
+
+  /**
+   * What the app says it is and does (revision 2), kept a minute as its meta is: its code changes
+   * when it is deployed only. With when it was read.
+   */
+  async app(target: AdminTarget): Promise<{ app: AdminApp; at: Date }> {
+    const id = idOf(target);
+    const known = this.apps.get(id);
+    if (known && known.at + META_TTL_MS > Date.now()) {
+      return { app: known.app, at: new Date(known.at) };
+    }
+    const app = await this.get(target, "app", adminAppSchema, { maxBytes: MAX_APP_BYTES });
+    const at = Date.now();
+    for (const [other, entry] of this.apps) {
+      if (entry.at + META_TTL_MS <= at) {
+        this.apps.delete(other);
+      }
+    }
+    this.apps.set(id, { app, at });
+    return { app, at: new Date(at) };
+  }
+
   /** Forgets what the environments said of their revision: the next call asks again. */
   forget() {
     this.metas.clear();
+    this.apps.clear();
     this.inflight.clear();
   }
 
@@ -373,7 +417,8 @@ export class AdminClient implements OnApplicationShutdown {
       query = {},
       on404 = "closed",
       on400 = "fail",
-    }: { query?: Record<string, string> } & Reading = {},
+      maxBytes = MAX_ANSWER_BYTES,
+    }: { query?: Record<string, string>; maxBytes?: number } & Reading = {},
   ): Promise<z.output<Schema>> {
     const url = new URL(`${target.url}/admin/v1/${path}`);
     for (const [name, value] of Object.entries(query)) {
@@ -381,7 +426,7 @@ export class AdminClient implements OnApplicationShutdown {
     }
     // The parsed answer is shared, never the response, whose body is read once.
     return this.shared(`${idOf(target)} ${url.href} ${on404} ${on400}`, () =>
-      this.read(target, url, path, schema, { on404, on400 }),
+      this.read(target, url, path, schema, { on404, on400 }, maxBytes),
     );
   }
 
@@ -391,6 +436,7 @@ export class AdminClient implements OnApplicationShutdown {
     path: string,
     schema: Schema,
     { on404, on400 }: Required<Reading>,
+    maxBytes: number,
   ): Promise<z.output<Schema>> {
     const response = await call(this.agent, target, url);
     if (response.status === 404 && on404 === "resource") {
@@ -408,7 +454,7 @@ export class AdminClient implements OnApplicationShutdown {
       await discard(response);
       throw problemOf(response.status, response.headers.get("location"), url);
     }
-    const parsed = schema.safeParse(parse(await textOf(target, path, response)));
+    const parsed = schema.safeParse(parse(await textOf(target, path, response, maxBytes)));
     if (!parsed.success) {
       throw new EnvironmentError(
         "incompatible",

@@ -12,10 +12,13 @@ import {
   type Db,
   deploymentsTable,
   environmentsTable,
+  type FluxPosition,
+  fluxLayoutsTable,
   projectsTable,
 } from "@repo/db";
 import {
   type addEnvironmentSchema,
+  type AdminApp,
   type Application,
   type ApplicationType,
   type createProjectSchema,
@@ -27,7 +30,7 @@ import {
   type saveEnvironmentSchema,
   slugOf,
 } from "@repo/schemas";
-import { and, asc, type Column, count, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, type Column, count, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
@@ -66,6 +69,23 @@ const APPLICATION_NAME = "applications_project_id_name_index";
 
 /** Another request took the identifier between the read and the write: so many tries at most. */
 const SLUG_TRIES = 5;
+
+/** A kept description is written again after this long even unchanged: « lue il y a » stays true. */
+const PLAN_REFRESH = "5 minutes";
+
+/** An application deployed in an environment, as the health and the reader of its runs see it. */
+export interface Deployed {
+  deploymentId: string;
+  applicationId: string;
+  slug: string;
+  name: string;
+  type: ApplicationType;
+  url: string;
+  /** For an API: where to call its admin API, its key opened; a key that does not open is an error. */
+  target: () => Promise<AdminTarget>;
+  plan: AdminApp | null;
+  planReadAt: Date | null;
+}
 
 /** The application an environment made before applications were declared deploys. */
 const MAIN_API = { slug: "api", name: "API principale", type: "api" } as const;
@@ -538,6 +558,127 @@ export class ProjectsService {
   }
 
   /**
+   * What an environment deploys, in the order the applications were declared: each address, and
+   * for an API a way to its admin API, its key opened only when it is called.
+   */
+  async deployed({
+    projectId,
+    environmentId,
+  }: {
+    projectId: string;
+    environmentId: string;
+  }): Promise<Deployed[]> {
+    const [environment] = await this.db
+      .select({ id: environmentsTable.id })
+      .from(environmentsTable)
+      .where(
+        and(eq(environmentsTable.id, environmentId), eq(environmentsTable.projectId, projectId)),
+      );
+    if (!environment) {
+      throw new NotFoundException("No such environment in this project");
+    }
+    const rows = await this.db
+      .select({
+        deployment: deploymentsTable,
+        slug: applicationsTable.slug,
+        name: applicationsTable.name,
+        type: applicationsTable.type,
+      })
+      .from(deploymentsTable)
+      .innerJoin(applicationsTable, eq(applicationsTable.id, deploymentsTable.applicationId))
+      .where(eq(deploymentsTable.environmentId, environment.id))
+      .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id));
+    return rows.map(({ deployment, slug, name, type }) => ({
+      deploymentId: deployment.id,
+      applicationId: deployment.applicationId,
+      slug,
+      name,
+      type,
+      url: deployment.url,
+      target: () => this.open(deployment),
+      plan: (deployment.plan as AdminApp | null) ?? null,
+      planReadAt: deployment.planReadAt,
+    }));
+  }
+
+  /**
+   * The admin API of a deployment, its key opened. A key that does not open for this deployment
+   * and its address (its row was changed outside the platform) is never sent: it fails, as an
+   * error of the platform. A key sealed before keys were bound is bound now.
+   */
+  private async open(row: { id: string; url: string; adminKey: string | null }) {
+    if (!row.adminKey) {
+      throw new NotFoundException("No key is kept for this API");
+    }
+    const binding = { deploymentId: row.id, url: row.url };
+    const key = this.vault.open(row.adminKey, binding);
+    if (this.vault.outdated(row.adminKey)) {
+      // Unless changed meanwhile.
+      await this.db
+        .update(deploymentsTable)
+        .set({ adminKey: this.vault.seal(key, binding) })
+        .where(and(eq(deploymentsTable.id, row.id), eq(deploymentsTable.adminKey, row.adminKey)));
+    }
+    return { url: row.url, key };
+  }
+
+  /**
+   * Keeps the last description an app gave, when it changed or was kept long ago. Only while the
+   * deployment is still at the address it was read from: a read that left before the address
+   * changed never writes over what the new address says.
+   */
+  async keepPlan(deploymentId: string, url: string, plan: AdminApp) {
+    const json = JSON.stringify(plan);
+    await this.db
+      .update(deploymentsTable)
+      .set({ plan, planReadAt: sql`now()` })
+      .where(
+        and(
+          eq(deploymentsTable.id, deploymentId),
+          eq(deploymentsTable.url, url),
+          sql`(${deploymentsTable.plan} is distinct from ${json}::jsonb
+            or ${deploymentsTable.planReadAt} is null
+            or ${deploymentsTable.planReadAt} < now() - ${PLAN_REFRESH}::interval)`,
+        ),
+      );
+  }
+
+  /** Where the boxes of the Flux of a project sit, or none placed yet. */
+  async layout(projectId: string) {
+    await this.project(projectId);
+    const [row] = await this.db
+      .select()
+      .from(fluxLayoutsTable)
+      .where(eq(fluxLayoutsTable.projectId, projectId));
+    return { boxes: row?.boxes ?? {}, updatedAt: row?.updatedAt.toISOString() ?? null };
+  }
+
+  /** The whole layout, the last one saved winning; boxes of applications it no longer has left out. */
+  async saveLayout(projectId: string, boxes: Record<string, FluxPosition>) {
+    const applications = new Set(
+      (await this.project(projectId)).applications.map((application) => `app:${application.id}`),
+    );
+    const kept = Object.fromEntries(
+      Object.entries(boxes).filter(([key]) => key === "database" || applications.has(key)),
+    );
+    try {
+      await this.db
+        .insert(fluxLayoutsTable)
+        .values({ projectId, boxes: kept })
+        .onConflictDoUpdate({
+          target: fluxLayoutsTable.projectId,
+          set: { boxes: kept, updatedAt: sql`now()` },
+        });
+    } catch (error) {
+      if (pgCode(error) === FOREIGN_KEY_VIOLATION) {
+        throw new NotFoundException("No such project");
+      }
+      throw error;
+    }
+    return this.layout(projectId);
+  }
+
+  /**
    * The key the platform keeps for an application of an environment, opened to test the address
    * the form shows: at the address it was sealed for only, else a 400 and nothing is sent.
    */
@@ -572,60 +713,6 @@ export class ProjectsService {
       );
     }
     return this.vault.open(row.adminKey, { deploymentId: row.id, url: row.url });
-  }
-
-  /**
-   * Where to call the admin API of an environment, with its key opened for the call: its first
-   * API deployed there. A key that does not open for this deployment and its address (its row was
-   * changed outside the platform) is never sent: it fails, as an error of the platform.
-   */
-  async target({
-    projectId,
-    environmentId,
-  }: {
-    projectId: string;
-    environmentId: string;
-  }): Promise<AdminTarget> {
-    const [environment] = await this.db
-      .select({ id: environmentsTable.id })
-      .from(environmentsTable)
-      .where(
-        and(eq(environmentsTable.id, environmentId), eq(environmentsTable.projectId, projectId)),
-      );
-    if (!environment) {
-      throw new NotFoundException("No such environment in this project");
-    }
-    const [row] = await this.db
-      .select({
-        id: deploymentsTable.id,
-        url: deploymentsTable.url,
-        adminKey: deploymentsTable.adminKey,
-      })
-      .from(deploymentsTable)
-      .innerJoin(applicationsTable, eq(applicationsTable.id, deploymentsTable.applicationId))
-      .where(
-        and(
-          eq(deploymentsTable.environmentId, environment.id),
-          eq(applicationsTable.type, "api"),
-          isNotNull(deploymentsTable.adminKey),
-        ),
-      )
-      .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id))
-      .limit(1);
-    if (!row?.adminKey) {
-      throw new NotFoundException("No API is deployed in this environment");
-    }
-    // The id as the row holds it: the one asked may be the same uuid written in capitals.
-    const binding = { deploymentId: row.id, url: row.url };
-    const key = this.vault.open(row.adminKey, binding);
-    if (this.vault.outdated(row.adminKey)) {
-      // Sealed before keys were bound to their deployment: bound now, unless changed meanwhile.
-      await this.db
-        .update(deploymentsTable)
-        .set({ adminKey: this.vault.seal(key, binding) })
-        .where(and(eq(deploymentsTable.id, row.id), eq(deploymentsTable.adminKey, row.adminKey)));
-    }
-    return { url: row.url, key };
   }
 }
 

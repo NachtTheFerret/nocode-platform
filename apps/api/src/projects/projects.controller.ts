@@ -37,9 +37,12 @@ import {
   applicationSchema,
   createProjectSchema,
   environmentErrorSchema,
+  environmentHealthSchema,
+  environmentPlanSchema,
   environmentSchema,
   type EnvironmentState,
   environmentStateSchema,
+  fluxLayoutSchema,
   newApplicationSchema,
   projectSchema,
   projectsSchema,
@@ -48,10 +51,12 @@ import {
   RUN_STATUSES,
   runStatusSchema,
   saveEnvironmentSchema,
+  savedFluxLayoutSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
 import { AdminClient, EnvironmentError, EnvironmentErrorFilter } from "#src/projects/admin-client";
+import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { stateOf } from "#src/projects/environment-state";
 import { ProjectsService } from "#src/projects/projects.service";
 
@@ -110,6 +115,7 @@ export class ProjectsController {
   constructor(
     @Inject(ProjectsService) private readonly projects: ProjectsService,
     @Inject(AdminClient) private readonly admin: AdminClient,
+    @Inject(EnvironmentHealthService) private readonly health: EnvironmentHealthService,
   ) {}
 
   @Get()
@@ -236,10 +242,9 @@ export class ProjectsController {
   async checkEnvironment(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ): Promise<EnvironmentState> {
-    const target = await this.projects.target(params);
     try {
       // The home page asks every 10 s: from revision 1, the project counts the active runs only.
-      return stateOf(await this.admin.workflows(target));
+      return stateOf(await this.health.read(params, (target) => this.admin.workflows(target)));
     } catch (error) {
       if (error instanceof EnvironmentError) {
         return { state: error.problem, message: error.message };
@@ -254,7 +259,7 @@ export class ProjectsController {
   async readEnvironmentMeta(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
-    return this.admin.meta(await this.projects.target(params));
+    return this.health.read(params, (target) => this.admin.meta(target));
   }
 
   /** Its workflows, with the active runs only from revision 1: the full count reads every run. */
@@ -263,7 +268,7 @@ export class ProjectsController {
   async listEnvironmentWorkflows(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
-    const { workflows } = await this.admin.workflows(await this.projects.target(params));
+    const { workflows } = await this.health.read(params, (target) => this.admin.workflows(target));
     return { workflows };
   }
 
@@ -273,9 +278,10 @@ export class ProjectsController {
   async readEnvironmentEngine(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
-    const target = await this.projects.target(params);
-    await this.admin.require(target, "engine");
-    return this.admin.get(target, "engine", adminEngineSchema);
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "engine");
+      return this.admin.get(target, "engine", adminEngineSchema);
+    });
   }
 
   /** A 400 of the project, a filter it refuses, is answered as a 400. */
@@ -302,20 +308,16 @@ export class ProjectsController {
         .filter(([, value]) => value !== undefined)
         .map(([name, value]) => [name, String(value)]),
     );
-    return this.admin.get(await this.projects.target(params), "runs", adminRunsSchema, {
-      query: filter,
-      on400: "relay",
-    });
+    return this.health.read(params, (target) =>
+      this.admin.get(target, "runs", adminRunsSchema, { query: filter, on400: "relay" }),
+    );
   }
 
   @Get(":projectId/environments/:environmentId/runs/:runId")
   @RelaysAnEnvironment(adminRunSchema, "AdminRun", "runId")
   async readEnvironmentRun(@Param({ schema: runParams }) params: z.output<typeof runParams>) {
-    return this.admin.get(
-      await this.projects.target(params),
-      `runs/${params.runId}`,
-      adminRunSchema,
-      { on404: "resource" },
+    return this.health.read(params, (target) =>
+      this.admin.get(target, `runs/${params.runId}`, adminRunSchema, { on404: "resource" }),
     );
   }
 
@@ -324,8 +326,54 @@ export class ProjectsController {
   @ApiParam({ name: "key", required: true, schema: { type: "string" } })
   async readEnvironmentStep(@Param({ schema: stepParams }) params: z.output<typeof stepParams>) {
     const path = `runs/${params.runId}/steps/${encodeURIComponent(params.key)}`;
-    return this.admin.get(await this.projects.target(params), path, adminStepSchema, {
-      on404: "resource",
-    });
+    return this.health.read(params, (target) =>
+      this.admin.get(target, path, adminStepSchema, { on404: "resource" }),
+    );
+  }
+
+  /**
+   * How each application of the environment answers, and its runs split between them: read by
+   * one API, the next one when it fails. Never a 502: what failed is the state of each.
+   */
+  @Get(":projectId/environments/:environmentId/health")
+  @OnAProject("No such environment in this project", "projectId", "environmentId")
+  @SerializeOptions({ schema: environmentHealthSchema })
+  @ApiOkResponse({ standardSchema: environmentHealthSchema.meta({ id: "EnvironmentHealth" }) })
+  readEnvironmentHealth(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+  ) {
+    return this.health.health(params);
+  }
+
+  /** What each API of the environment says it runs: read now, or kept from its last answer. */
+  @Get(":projectId/environments/:environmentId/plan")
+  @OnAProject("No such environment in this project", "projectId", "environmentId")
+  @SerializeOptions({ schema: environmentPlanSchema })
+  @ApiOkResponse({ standardSchema: environmentPlanSchema.meta({ id: "EnvironmentPlan" }) })
+  readEnvironmentPlan(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+  ) {
+    return this.health.plan(params);
+  }
+
+  /** Where the boxes of the Flux of the project sit: one layout for all its environments. */
+  @Get(":projectId/layout")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: savedFluxLayoutSchema })
+  @ApiOkResponse({ standardSchema: savedFluxLayoutSchema.meta({ id: "FluxLayout" }) })
+  readFluxLayout(@Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>) {
+    return this.projects.layout(projectId);
+  }
+
+  /** The whole layout: the last one saved wins. */
+  @Put(":projectId/layout")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: savedFluxLayoutSchema })
+  @ApiOkResponse({ standardSchema: savedFluxLayoutSchema })
+  saveFluxLayout(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: fluxLayoutSchema }) body: z.output<typeof fluxLayoutSchema>,
+  ) {
+    return this.projects.saveLayout(projectId, body.boxes);
   }
 }

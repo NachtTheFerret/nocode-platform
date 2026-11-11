@@ -127,9 +127,8 @@ export function createEngine(options: EngineOptions): Engine {
   const workerId = options.workerId ?? `worker-${randomUUID()}`;
   const leaseMs = options.leaseMs ?? 30_000;
 
-  const store = new Store(db, workerId, leaseMs, [
-    ...new Set(workflows.map((workflow) => workflow.slug)),
-  ]);
+  // Its kept versions are workflows of their own, with the same slug.
+  const store = new Store(db, workerId, leaseMs, workflows);
   const registry = createRegistry(workflows, events);
   const wakeJob = wakeJobOf(options.app);
   const wakeQueue = createWakeQueue(connection, wakeJob);

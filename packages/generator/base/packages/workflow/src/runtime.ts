@@ -37,6 +37,22 @@ export interface HttpResponse {
 
 const HTTP_TIMEOUT_MS = 30_000;
 
+/** What a failure says of the answer of the service: enough for its reason. */
+const ANSWER_SHOWN = 500;
+
+/**
+ * An address as the journal shows it: without its query, its fragment or its credentials, which
+ * may hold a token. Never throws: it only describes.
+ */
+export function shownUrl(url: string): string {
+  try {
+    const { origin, pathname } = new URL(url);
+    return origin + pathname;
+  } catch {
+    return String(url).replace(/[?#].*$/s, "");
+  }
+}
+
 /** A call of a step: a status that is no success is a failure, for its retries. */
 export async function httpRequest(request: HttpRequest, info: StepInfo): Promise<HttpResponse> {
   const headers: Record<string, string> = { "idempotency-key": info.idempotencyKey };
@@ -68,10 +84,20 @@ export async function httpRequest(request: HttpRequest, info: StepInfo): Promise
     signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
   if (!response.ok) {
-    throw new Error(`${request.method} ${request.url} answered ${response.status}`);
+    // What the service says is the reason of the failure; and a body left unread keeps its
+    // connection from serving the next attempt.
+    const answer = (await response.text().catch(() => "")).trim().slice(0, ANSWER_SHOWN);
+    throw new Error(
+      `${request.method} ${shownUrl(request.url)} answered ${response.status}${answer ? `: ${answer}` : ""}`,
+    );
   }
+  const text = await response.text();
+  // A 204, or a webhook that answers nothing: the service did the work.
   const isJson = response.headers.get("content-type")?.includes("json");
-  return { status: response.status, body: isJson ? await response.json() : await response.text() };
+  return {
+    status: response.status,
+    body: isJson ? (text.trim() === "" ? null : JSON.parse(text)) : text,
+  };
 }
 
 /** What a workflow gives, as JSON: a date becomes the ISO string the response schema expects. */

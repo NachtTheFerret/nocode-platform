@@ -61,7 +61,9 @@ export function checkApps(apps: readonly App[], modules: ReadonlySet<string>): I
       if (other === undefined) {
         servedBy.set(module, app.id);
       } else {
-        report(app, `modules.${index}`, "module_in_two_apps", `${module} is served by ${other}`);
+        const message =
+          other === app.id ? `${module} is listed twice` : `${module} is served by ${other}`;
+        report(app, `modules.${index}`, "module_in_two_apps", message);
       }
       if (![...modules].some((used) => isWithin(used, module))) {
         report(app, `modules.${index}`, "unknown_module", `No document is in ${module}`);

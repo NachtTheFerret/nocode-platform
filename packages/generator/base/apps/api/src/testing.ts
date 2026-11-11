@@ -4,7 +4,7 @@ import request from "supertest";
 import { expect } from "vitest";
 
 import { AppModule } from "#src/app.module";
-import { configureApp } from "#src/app.setup";
+import { APP_OPTIONS, configureApp } from "#src/app.setup";
 import { apiEnv, ENV } from "#src/env";
 
 /** A port where nothing listens: a dependency pointed at it is down. */
@@ -34,7 +34,7 @@ export async function startApp({
       }),
     );
   const moduleRef = await override(builder).compile();
-  const app = configureApp(moduleRef.createNestApplication({ bufferLogs: true }));
+  const app = configureApp(moduleRef.createNestApplication(APP_OPTIONS));
   await app.init();
   return app;
 }

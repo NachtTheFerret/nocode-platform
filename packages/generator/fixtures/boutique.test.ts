@@ -376,10 +376,12 @@ describe("the project generated from the definition", () => {
       expect(await stockOf(db, book.id)).toBe(200);
     });
 
-    it("shows in the journal what each step works on, and never a header", async () => {
+    it("shows in the journal what each step works on, and never a header or a query", async () => {
       const book = await createProduct(db, 5);
+      const path = randomUUID();
 
-      const { status, runId, path } = await runJob("job-journal", book.id);
+      // A token in the query of the address is a secret too.
+      const { status, runId } = await runJob("job-journal", book.id, `${path}?key=a-secret`);
 
       expect(status).toBe("completed");
       const rows = await db.select().from(wfSteps).where(eq(wfSteps.runId, runId));

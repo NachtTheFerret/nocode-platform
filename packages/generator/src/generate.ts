@@ -55,6 +55,12 @@ interface WorkflowVersion {
 /** What was generated last: the point of comparison of the next generation. */
 export interface Versions {
   workflows: Record<string, WorkflowVersion & { kept: WorkflowVersion[] }>;
+  /**
+   * The last version of each workflow the definition no longer has: its runs may still be in the
+   * database, so one created again with its id starts after it. Missing in an older state.
+   */
+  removed?: Record<string, number>;
+  /** Those removed too: one that comes back is still compared with what its emissions hold. */
   events: Record<string, Event>;
 }
 
@@ -85,16 +91,18 @@ export class DefinitionError extends Error {
 const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
 
 /** Two ids that give one variable would overwrite each other. */
-function refuseSameVariable(ids: string[], folder: string): Issue[] {
+function refuseSameVariable(
+  ids: string[],
+  where: (id: string) => Pick<Issue, "document" | "path">,
+): Issue[] {
   const seen = new Map<string, string>();
   const issues: Issue[] = [];
   for (const id of ids) {
     const variable = camelCase(id);
     const other = seen.get(variable);
-    if (other) {
+    if (other && other !== id) {
       issues.push({
-        document: `${folder}/${id}`,
-        path: "id",
+        ...where(id),
         code: "same_variable",
         message: `${id} and ${other} would have the same name in the code`,
       });
@@ -103,6 +111,11 @@ function refuseSameVariable(ids: string[], folder: string): Issue[] {
   }
   return issues;
 }
+
+const asDocument = (folder: string) => (id: string) => ({
+  document: `${folder}/${id}`,
+  path: "id",
+});
 
 /** Groups by module path; the root is the empty string. */
 function byModule<T extends { module?: string | undefined }>(items: T[]) {
@@ -114,6 +127,30 @@ function byModule<T extends { module?: string | undefined }>(items: T[]) {
   return groups;
 }
 
+/**
+ * Every step of a list, however deep: in blocks, branches, `catch`, `finally` and `undo`. Steps
+ * only: a value may be an object with an `op`.
+ */
+function forEachStep(list: Step[], visit: (step: Step) => void) {
+  for (const step of list) {
+    visit(step);
+    if ("steps" in step) {
+      forEachStep(step.steps, visit);
+    }
+    if (step.op === "if") {
+      forEachStep(step.then, visit);
+      forEachStep(step.else ?? [], visit);
+    }
+    if (step.op === "try") {
+      forEachStep(step.catch ?? [], visit);
+      forEachStep(step.finally ?? [], visit);
+    }
+    if ("undo" in step && step.undo) {
+      forEachStep(step.undo.steps, visit);
+    }
+  }
+}
+
 /** The events, blocks and tables a workflow uses: its trigger, and its steps, however deep. */
 function usesOf(workflow: Workflow) {
   const events = new Set<string>();
@@ -122,36 +159,29 @@ function usesOf(workflow: Workflow) {
   if (workflow.trigger.type === "event") {
     events.add(workflow.trigger.event);
   }
-  // Steps only: a value may be an object with an `op`.
-  const visit = (list: Step[]) => {
-    for (const step of list) {
-      if (step.op === "emit" || step.op === "wait_for") {
-        events.add(step.event);
-      }
-      if (step.op === "custom") {
-        blocks.add(step.block);
-      }
-      if (step.op === "db.get" || step.op === "db.insert" || step.op === "db.update") {
-        tables.add(step.table);
-      }
-      if ("steps" in step) {
-        visit(step.steps);
-      }
-      if (step.op === "if") {
-        visit(step.then);
-        visit(step.else ?? []);
-      }
-      if (step.op === "try") {
-        visit(step.catch ?? []);
-        visit(step.finally ?? []);
-      }
-      if ("undo" in step && step.undo) {
-        visit(step.undo.steps);
-      }
+  forEachStep(workflow.steps, (step) => {
+    if (step.op === "emit" || step.op === "wait_for") {
+      events.add(step.event);
     }
-  };
-  visit(workflow.steps);
+    if (step.op === "custom") {
+      blocks.add(step.block);
+    }
+    if (step.op === "db.get" || step.op === "db.insert" || step.op === "db.update") {
+      tables.add(step.table);
+    }
+  });
   return { events, blocks, tables };
+}
+
+/**
+ * Two steps whose ids share a camelCase, such as `items_1` and `items1`, would declare one local
+ * twice where they are side by side, and the code would not compile. Refused wherever they are:
+ * a rule the editor can tell.
+ */
+function refuseSameLocal(workflow: Workflow): Issue[] {
+  const ids: string[] = [];
+  forEachStep(workflow.steps, (step) => ids.push(step.id));
+  return refuseSameVariable(ids, () => ({ document: `workflows/${workflow.id}`, path: "steps" }));
 }
 
 /** One workflow to write: its last version, or one kept for the runs that may replay it. */
@@ -184,20 +214,21 @@ export function generate(
   const refused = [
     ...refuseSameVariable(
       tables.map((t) => t.id),
-      "data",
+      asDocument("data"),
     ),
     ...refuseSameVariable(
       events.map((e) => e.id),
-      "events",
+      asDocument("events"),
     ),
     ...refuseSameVariable(
       workflows.map((w) => w.id),
-      "workflows",
+      asDocument("workflows"),
     ),
     ...refuseSameVariable(
       blocks.map((b) => b.id),
-      "blocks",
+      asDocument("blocks"),
     ),
+    ...workflows.flatMap(refuseSameLocal),
     ...refusePlaces([
       { folder: "events", items: events },
       { folder: "workflows", items: workflows },
@@ -225,9 +256,17 @@ export function generate(
   const appOf = (module: string | undefined) => servingApp(apps, module).id;
 
   // The versions first: a kept version is code too, which uses events, blocks and tables.
+  const removed: Record<string, number> = { ...previous.removed };
+  for (const [id, last] of Object.entries(previous.workflows)) {
+    removed[id] = last.version;
+  }
+  for (const workflow of workflows) {
+    delete removed[workflow.id];
+  }
   const versions: Versions = {
     workflows: {},
-    events: Object.fromEntries(events.map((event) => [event.id, event])),
+    removed,
+    events: { ...previous.events, ...Object.fromEntries(events.map((event) => [event.id, event])) },
   };
   const toWrite: ToWrite[] = [];
   for (const workflow of workflows) {
@@ -237,7 +276,9 @@ export function generate(
       last && breaking
         ? [...last.kept, { version: last.version, definition: last.definition }]
         : (last?.kept ?? []);
-    const version = last ? last.version + (breaking ? 1 : 0) : 1;
+    // Back after a removal: its old runs, and those its event created meanwhile, keep no code.
+    const gone = previous.removed?.[workflow.id];
+    const version = last ? last.version + (breaking ? 1 : 0) : gone === undefined ? 1 : gone + 1;
     versions.workflows[workflow.id] = { version, definition: workflow, kept };
     // Where the workflow is now: its old versions run in the same app, for the same runs.
     const app = appOf(workflow.module);

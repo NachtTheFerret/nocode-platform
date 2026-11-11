@@ -368,6 +368,36 @@ describe("generate", () => {
     });
   });
 
+  it("refuses two steps of a workflow whose ids would be one name in the code", () => {
+    const documents = boutique();
+    byId(documents.workflows, "create-order").steps.push(
+      { id: "items_1", op: "loop", items: [1], as: "x", steps: [] },
+      { id: "items1", op: "loop", items: [1], as: "y", steps: [] },
+    );
+
+    // Both loops would declare `const items1Items`.
+    expect(issuesOf(() => generate(documents))).toEqual([
+      {
+        document: "workflows/create-order",
+        path: "steps",
+        code: "same_variable",
+        message: "items1 and items_1 would have the same name in the code",
+      },
+    ]);
+  });
+
+  it("journals the address of a call without its query: a token may be in it", () => {
+    const ship = contentOf(
+      generate(boutique()).files,
+      `${ORDERS}/shipping/workflows/ship-order.ts`,
+    );
+
+    expect(ship).toContain(
+      'input: () => ({ method: "POST", url: shownUrl("https://carrier.example/labels")',
+    );
+    expect(ship).toMatch(/import \{[^}]*\bshownUrl\b[^}]*\} from "@repo\/workflow\/runtime"/);
+  });
+
   it("refuses two ids that would be one variable", () => {
     const documents = boutique();
     documents.tables.push(
@@ -1534,6 +1564,41 @@ describe("the versions of a workflow", () => {
     );
   });
 
+  it("goes on from its last version when a workflow comes back: the runs of the old ones remain", () => {
+    const first = generate(boutique()).versions;
+    const breaking = boutique();
+    fulfil(breaking).steps = [step("other")];
+    const second = generate(breaking, first).versions;
+    const without = boutique();
+    without.workflows = without.workflows.filter(
+      (workflow: Json) => workflow.id !== "fulfill-order",
+    );
+    // Gone for two generations: the second must not forget it either.
+    const third = generate(without, second).versions;
+    const fourth = generate(without, third).versions;
+
+    const back = generate(boutique(), fourth);
+
+    // Neither version 1 nor 2: the database has their runs, and would give them this code.
+    expect(back.versions.workflows["fulfill-order"]).toMatchObject({ version: 3, kept: [] });
+    expect(contentOf(back.files, `${ORDERS}/workflows/fulfill-order.ts`)).toContain("version: 3");
+    expect(back.files.map((file) => file.path)).not.toContain(
+      `${ORDERS}/workflows/fulfill-order.v1.ts`,
+    );
+  });
+
+  it("refuses an event that comes back in a way its emissions under way cannot be read", () => {
+    const first = boutique();
+    first.events.push({ id: "note.added", version: 1, payload: { id: { type: "uuid" } } });
+    const removed = generate(boutique(), generate(first).versions).versions;
+    const back = boutique();
+    back.events.push({ id: "note.added", version: 1, payload: { id: { type: "string" } } });
+
+    expect(issuesOf(() => generate(back, removed))).toContainEqual(
+      expect.objectContaining({ document: "events/note.added", code: "breaking_event" }),
+    );
+  });
+
   it("never versions a workflow run in a request: no run outlives it", () => {
     const { versions } = generate(boutique());
     const documents = boutique();
@@ -1576,6 +1641,12 @@ describe("compareWorkflows", () => {
       "a value read after a transaction that already gave it",
       [save, tell],
       [save, tell, { ...tell, id: "tell_again" }],
+    ],
+    // An expression is journaled: a run that went through the condition reads it back.
+    [
+      "a condition that is another expression",
+      [{ id: "a", op: "if", cond: { expr: "input.a > 1" }, then: [] }],
+      [{ id: "a", op: "if", cond: { expr: "input.a > 2" }, then: [] }],
     ],
   ])("accepts %s", (_name, before, after) => {
     expect(compareWorkflows(durable(before), durable(after))).toEqual([]);
@@ -1645,6 +1716,25 @@ describe("compareWorkflows", () => {
       [save, step("pause")],
       [save, step("pause"), tell],
       "now gives added",
+    ],
+    // A reference is read again on replay: a run that went through `then` would take `else`.
+    [
+      "a condition on another reference",
+      [{ id: "a", op: "if", cond: { ref: "input.a" }, then: [step("b")] }],
+      [{ id: "a", op: "if", cond: { ref: "input.b" }, then: [step("b")] }],
+      "changed its cond",
+    ],
+    [
+      "a condition that becomes an expression",
+      [{ id: "a", op: "if", cond: { ref: "input.a" }, then: [] }],
+      [{ id: "a", op: "if", cond: { expr: "input.a > 1" }, then: [] }],
+      "changed its cond",
+    ],
+    [
+      "a loop over other items",
+      [{ id: "a", op: "loop", items: { ref: "input.a" }, as: "x", steps: [step("b")] }],
+      [{ id: "a", op: "loop", items: { ref: "input.b" }, as: "x", steps: [step("b")] }],
+      "changed its items",
     ],
   ])("refuses %s", (_name, before, after, reason) => {
     const changes = compareWorkflows(durable(before), durable(after));

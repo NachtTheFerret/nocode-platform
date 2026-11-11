@@ -1,5 +1,6 @@
 import type { Event, Step, Workflow } from "@repo/definition";
 
+import { containsExpr } from "./source";
 import { transactionOutputs } from "./workflow";
 
 /** Why a run under way could not go on with the new version. */
@@ -54,6 +55,20 @@ function compareSteps(
         changes.push({ path: here, reason: `The step ${step.id} changed its ${key}` });
       }
     }
+    // What decides the branch or the turns of a loop is read again on replay: another one would
+    // take a run that went through `then` into `else`, or give the outputs of a turn to another
+    // item. Not an expression for another: it is journaled, and the replay reads it back.
+    const decides = step.op === "if" ? "cond" : step.op === "loop" ? "items" : undefined;
+    if (decides) {
+      const before = setting(step, decides);
+      const after = setting(candidate, decides);
+      if (
+        JSON.stringify(before) !== JSON.stringify(after) &&
+        !(containsExpr(before) && containsExpr(after))
+      ) {
+        changes.push({ path: here, reason: `The step ${step.id} changed its ${decides}` });
+      }
+    }
     if (step.op === "transaction" && candidate.op === "transaction") {
       // Its journal holds only the values read outside it when the run went through it.
       const recorded = new Set(transactionOutputs(comparison.previous, step));
@@ -89,8 +104,9 @@ function compareSteps(
 /**
  * What stops a run under way from replaying on the new version. Adding steps at the end is fine,
  * and so is changing the settings of a step: what it has already done stays in the journal. Not
- * a value a transaction now gives: its journal holds only what was read outside it. A workflow
- * run in a request has no run under way, whatever it becomes.
+ * a value a transaction now gives: its journal holds only what was read outside it, nor the
+ * condition of an `if` or the items of a loop, read again unless an expression. A workflow run in
+ * a request has no run under way, whatever it becomes.
  */
 export function compareWorkflows(previous: Workflow, next: Workflow): BreakingChange[] {
   if (previous.trigger.type === "http") {

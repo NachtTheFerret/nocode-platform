@@ -60,7 +60,12 @@ function removeProject() {
   if (!existsSync(PROJECT)) {
     return;
   }
-  if (existsSync(join(PROJECT, "docker/compose.yaml"))) {
+  // Compose cannot read its file without the .env of `pnpm bootstrap`, and before it there is
+  // no container: a run that failed earlier must not make the next one fail here.
+  if (
+    existsSync(join(PROJECT, "docker/compose.yaml")) &&
+    existsSync(join(PROJECT, "docker/.env"))
+  ) {
     run("docker compose -f docker/compose.yaml down -v --remove-orphans");
   }
   if (process.platform === "win32") {

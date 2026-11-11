@@ -3,9 +3,19 @@ import { z } from "zod";
 import { eventName, type Fields, fieldsSchema, identifier, slug } from "./fields";
 import { type Value, valueSchema } from "./values";
 
+const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/;
+const DURATION_UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+/** The longest the engine waits, as it says: Postgres cannot add much more to a date. */
+const MAX_DURATION_MS = 100 * 365 * 86_400_000;
+
 const durationSchema = z
   .string()
-  .regex(/^\d+(\.\d+)?(ms|s|m|h|d)$/, "Expected a duration such as 300ms, 5s, 2h");
+  .regex(DURATION, "Expected a duration such as 300ms, 5s, 2h")
+  .refine((duration) => {
+    const match = DURATION.exec(duration);
+    const unit = DURATION_UNITS[match?.[2] as keyof typeof DURATION_UNITS];
+    return !match || Number(match[1]) * unit <= MAX_DURATION_MS;
+  }, "Expected a duration of 36500d (100 years) at most");
 
 const failureStatus = z.int().min(400).max(599);
 
@@ -194,10 +204,32 @@ const comparison = z.union([
   z.strictObject({ ne: valueSchema }),
 ]);
 
-const where = z.record(identifier, z.union([comparison, valueSchema]));
+/** A literal that holds one of `keys` is a mistyped operator, which the generator would misread. */
+const literalWithout = (keys: string[], error: string, abort = false) =>
+  valueSchema.refine(
+    (value) =>
+      value === null ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      !keys.some((key) => key in value),
+    { error, abort },
+  );
 
+// Not aborted: `{ gte, lte }` fails every option, and only this one says why.
+const where = z.record(
+  identifier,
+  z.union([
+    comparison,
+    literalWithout(
+      ["gte", "gt", "lte", "lt", "ne"],
+      "One comparison alone: gte, gt, lte, lt or ne",
+    ),
+  ]),
+);
+
+// Aborted: the operator's own option then says which key is one too many.
 const assignment = z.union([
   z.strictObject({ increment: valueSchema }),
   z.strictObject({ decrement: valueSchema }),
-  valueSchema,
+  literalWithout(["increment", "decrement"], "One of increment or decrement, alone", true),
 ]);

@@ -11,7 +11,7 @@ import type {
   WorkflowContext,
   WorkflowDb,
 } from "./context";
-import { toMilliseconds } from "./duration";
+import { MAX_DURATION_MS, toMilliseconds } from "./duration";
 import type { ExecutionOutcome, EngineLogger } from "./engine";
 import { swallowedStatement, WorkflowError } from "./errors";
 import { type FaultPoint, type Faults, SimulatedCrash } from "./faults";
@@ -413,8 +413,11 @@ class DurableContext implements WorkflowContext {
 
     if (attempts < (options.attempts ?? 1)) {
       // A retry is a sleep: the run is only claimed again when this is due, which is what spaces
-      // the attempts.
-      const wakeInMs = toMilliseconds(options.backoff ?? "1s") * 2 ** (attempts - 1);
+      // the attempts. Doubled each time, but no further than Postgres can add to a date.
+      const wakeInMs = Math.min(
+        toMilliseconds(options.backoff ?? "1s") * 2 ** (attempts - 1),
+        MAX_DURATION_MS,
+      );
       await this.guarded(async (tx) => {
         await this.store.writeStep(tx, this.runId, key, {
           status: "pending",

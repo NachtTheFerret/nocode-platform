@@ -154,16 +154,29 @@ export class Store {
   private readonly workerId: string;
   private readonly leaseMs: number;
   /**
-   * The runs of the workflows of this engine. Another app may share the database: what it runs
-   * is due in Postgres all the same, and its own catch-up wakes it.
+   * The runs this engine has the code for: of its workflows, at one of its versions. Another app
+   * may share the database: what it runs is due in Postgres all the same, and its own catch-up
+   * wakes it. A run of a version no app has the code for any more is left alone: woken, it would
+   * not be claimed, stay due, and fill every batch of the catch-up before the runs it can take.
    */
   private readonly own: SQL;
 
-  constructor(db: WorkflowDb, workerId: string, leaseMs: number, slugs: readonly string[]) {
+  constructor(
+    db: WorkflowDb,
+    workerId: string,
+    leaseMs: number,
+    workflows: readonly Pick<WorkflowDefinition, "slug" | "version">[],
+  ) {
     this.db = db;
     this.workerId = workerId;
     this.leaseMs = leaseMs;
-    this.own = sql`workflow_id in (select id from wf.workflows where slug = any(${sql.param(slugs)}::text[]))`;
+    const slugs = workflows.map((workflow) => workflow.slug);
+    const versions = workflows.map((workflow) => workflow.version);
+    this.own = sql`(workflow_id, version) in (
+      select w.id, k.version
+      from unnest(${sql.param(slugs)}::text[], ${sql.param(versions)}::int[]) k(slug, version)
+      join wf.workflows w using (slug)
+    )`;
   }
 
   transaction<T>(work: (tx: WorkflowDb) => Promise<T>): Promise<T> {

@@ -7,12 +7,12 @@ import { type Db, migrateExclusively } from "@repo/db";
 import type { Engine } from "@repo/workflow";
 
 import { AppModule } from "#src/app.module";
-import { configureApp, createOpenApiDocument } from "#src/app.setup";
+import { APP_OPTIONS, configureApp, createOpenApiDocument } from "#src/app.setup";
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
 import { ENGINE } from "#src/workflows/workflows.module";
 
-const app = configureApp(await NestFactory.create(AppModule, { bufferLogs: true }));
+const app = configureApp(await NestFactory.create(AppModule, APP_OPTIONS));
 app.enableShutdownHooks();
 
 const logger = new Logger("Startup");

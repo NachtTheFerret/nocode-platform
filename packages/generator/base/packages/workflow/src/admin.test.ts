@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type SQL, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { createAdmin } from "./admin";
+import { createAdmin, MAX_STEPS } from "./admin";
 import { wfEventOccurrences } from "./tables";
 import { testEvent, testWorkflow } from "./testing/fixtures";
 import { useHarness } from "./testing/harness";
@@ -105,6 +105,25 @@ describe("the reads of the admin API", () => {
     ]);
     expect(run?.steps[0]).not.toHaveProperty("output");
     expect(run?.truncated).toBe(false);
+  });
+
+  it("gives the first steps of a long timeline, and says when it leaves some out", async () => {
+    const wf = await engine();
+    const id = await wf.trigger(other.slug, {});
+    const addSteps = (from: number, to: number) =>
+      t.db.execute(sql`
+        insert into wf.steps (run_id, step_key, kind, status)
+        select ${id}, 's' || g, 'step', 'completed' from generate_series(${from}::int, ${to}::int) g
+      `);
+    const admin = createAdmin(t.db);
+
+    await addSteps(1, MAX_STEPS);
+    const whole = await admin.run(id);
+    await addSteps(MAX_STEPS + 1, MAX_STEPS + 1);
+    const cut = await admin.run(id);
+
+    expect([whole?.steps.length, whole?.truncated]).toEqual([MAX_STEPS, false]);
+    expect([cut?.steps.length, cut?.truncated]).toEqual([MAX_STEPS, true]);
   });
 
   it("reads one step, with what it worked on and what it gave, as plain JSON", async () => {

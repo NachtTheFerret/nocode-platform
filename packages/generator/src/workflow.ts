@@ -296,8 +296,9 @@ export function workflowSource(
   }
 
   /**
-   * What the journal shows of the settings of a step, resolved. Never the headers of a call:
-   * they often hold a token, and the journal is read by whoever looks at the runs.
+   * What the journal shows of the settings of a step, resolved. Never the headers of a call, nor
+   * the query or the credentials of its address: they often hold a token, and the journal is
+   * read by whoever looks at the runs.
    */
   function journalInput(step: StepOf<EffectOp>) {
     const record = (item: object) => object(item as Record<string, Value>);
@@ -310,7 +311,8 @@ export function workflowSource(
         return `{ where: ${record(step.where)}, set: ${record(step.set)} }`;
       case "http.request": {
         const body = step.body === undefined ? "" : `, body: ${value(step.body)}`;
-        return `{ method: ${json(step.method)}, url: ${value(step.url)}${body} }`;
+        const shown = imports.add(RUNTIME_IMPORT, "shownUrl");
+        return `{ method: ${json(step.method)}, url: ${shown}(${value(step.url)})${body} }`;
       }
       case "custom":
         return record(step.input);

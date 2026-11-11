@@ -34,7 +34,7 @@ applications du propriétaire, et on la modifie directement ici.
   qu'eux seuls lisent (leur configuration, `.env.example`) : `pnpm bootstrap` n'y écrit donc pas de
   `packages/workflow/.env`. `check-project` les garde et les fait tourner. Ce moteur évolue
   indépendamment de celui de la plateforme. Il porte aussi ce que le code généré utilise :
-  `defineBlock`, `httpRequest` et `toResponse` (`@repo/workflow/runtime`).
+  `defineBlock`, `httpRequest`, `shownUrl` et `toResponse` (`@repo/workflow/runtime`).
 - **Deux fichiers changent de nom en sortant :** `gitignore` et `oxlint-config.ts`, qui
   s'appliqueraient sinon à la plateforme.
 - **`{{PROJECT_NAME}}` et `{{PROJECT_TITLE}}`** reçoivent le nom du projet (`name` de
@@ -86,11 +86,11 @@ l'application ne déclare pas l'événement qui le démarre.
 
 **Chaque application a son moteur, qui ne prend que les runs de ses workflows**, réveillés par sa
 propre file (`wf-wake-<id>`). Le slug d'un workflow est unique dans le projet : le moteur reconnaît
-les runs de son application à leur slug. Un événement passe d'une application à l'autre par la
-base : le dispatcher qui le traite crée les runs de toutes les applications, réveille ceux de la
-sienne, et le rattrapage des autres réveille les leurs (en une seconde). Les migrations
-s'appliquent au démarrage d'une seule application à la fois, sous un verrou Postgres. Les tests des
-applications passent l'un après l'autre : ils partagent la base de test.
+les runs de son application à leur slug et à leur version. Un événement passe d'une application à
+l'autre par la base : le dispatcher qui le traite crée les runs de toutes les applications,
+réveille ceux de la sienne, et le rattrapage des autres réveille les leurs (en une seconde). Les
+migrations s'appliquent au démarrage d'une seule application à la fois, sous un verrou Postgres.
+Les tests des applications passent l'un après l'autre : ils partagent la base de test.
 
 **Les workflows sont des classes Nest.** Chacune est décorée `@Workflow({ slug, trigger, input })`
 et implémente `run(ctx, input)` ; son module la déclare dans ses `providers`, et elle peut recevoir
@@ -174,7 +174,8 @@ flowchart LR
 
 **Le journal montre ce sur quoi chaque étape travaille** (`steps.input`) : les filtres d'un
 `db.get`, les valeurs d'un `db.insert` ou d'un `db.update`, la méthode, l'URL et le corps d'un
-`http.request`, les entrées d'un bloc. Jamais les `headers`, qui portent souvent un jeton. Ces
+`http.request`, les entrées d'un bloc. Jamais les `headers`, qui portent souvent un jeton, ni la
+query, le fragment ou les identifiants de l'URL (`shownUrl`), pour la même raison. Ces
 valeurs sont recalculées pour le journal : une expression qui n'est pas pure (un tirage aléatoire,
 l'heure) peut y montrer une autre valeur que celle utilisée.
 
@@ -183,6 +184,11 @@ Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps 
 réponse, un champ facultatif (une colonne ou une entrée facultative, un champ qui vaut `null` par
 défaut, une sortie qu'une étape `code` peut omettre) peut être `null` ou absent : une requête qui
 omet une entrée facultative que la réponse renvoie reçoit une réponse valide, pas une 500.
+
+Une route sans paramètre répond avant une route à paramètre qui pourrait la prendre
+(`/orders/latest` avant `/orders/:id`, `/health` avant `/:slug`), quel que soit l'ordre des
+workflows et des modules : chaque application est créée avec
+`routeResolutionStrategy: "specificity"` (`APP_OPTIONS`, dans `app.setup.ts` de la base).
 
 ## Les versions
 
@@ -193,10 +199,12 @@ omet une entrée facultative que la réponse renvoie reçoit une réponse valide
 | Ajouter une étape à la fin, modifier une durée, des valeurs, `retry`…                             | Même version : un run en cours peut continuer                           |
 | Retirer, déplacer, remplacer une étape ; changer son `op`, sa `table`, son `block` ou son `event` | Nouvelle version, l'ancienne reste dans le code                         |
 | Ajouter une étape dans un bloc                                                                    | Nouvelle version : au rejeu, elle passerait avant les suivantes         |
+| Changer la condition d'un `if` ou les éléments d'une boucle, sauf d'une expression à une autre    | Nouvelle version : au rejeu, le run prendrait une autre branche         |
+| Retirer un workflow, puis le recréer avec le même `id`                                            | Nouvelle version, après la dernière : la base a les runs des anciennes  |
 | Lire après une transaction une valeur qu'elle ne rendait pas                                      | Nouvelle version : ses runs en cours ne l'ont pas gardée                |
 | Changer le déclencheur d'un workflow durable, même vers HTTP                                      | Nouvelle version : ses runs en cours gardent l'ancienne                 |
 | Workflow HTTP à la génération précédente, même devenu durable                                     | Jamais de version : aucun run ne dure                                   |
-| Événement : autre chose qu'ajouter un champ optionnel                                             | Refusé                                                                  |
+| Événement : autre chose qu'ajouter un champ optionnel, même retiré puis remis                     | Refusé                                                                  |
 | Retirer un événement, un bloc ou une table qu'une ancienne version utilise                        | Refusé, sur le document retiré : l'ancienne version ne compilerait plus |
 
 L'ancienne version reste dans le même module, comme une classe à part : `FulfillOrderWorkflowV1`,

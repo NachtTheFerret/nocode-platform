@@ -4,6 +4,57 @@ import { runStatusSchema } from "./admin";
 
 // The projects of the platform and their environments, as its API and its pages share them.
 
+/** The longest identifier: it goes in the addresses of the console. */
+export const SLUG_MAX = 50;
+
+/**
+ * An identifier in the addresses of the console, as a slug of a definition: lowercase letters,
+ * digits and dashes, a letter first, no dash last. Copied from packages/definition/src/fields.ts:
+ * this package depends on zod only.
+ */
+export const SLUG_PATTERN = /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/** Taken by pages of the console: `/projects/new`, `…/environments/new`. */
+export const RESERVED_SLUGS: readonly string[] = ["new"];
+
+const trimDashes = (text: string) => text.replace(/^-+|-+$/g, "");
+
+/**
+ * The identifier a name gives: its letters without accents, in lowercase, and its digits, the rest
+ * a dash, at most `SLUG_MAX` long; `fallback` for a name with none of them, and before one that
+ * starts with a digit. The migration applications-from-environments does the same in SQL
+ * (`pg_temp.slug_of`): apps/api/src/projects/migration.test.ts checks that the two agree.
+ */
+export function slugOf(name: string, fallback: string) {
+  const cleaned = trimDashes(
+    name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[Œœ]/g, "oe")
+      .replace(/[Ææ]/g, "ae")
+      .replace(/ß/g, "ss")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-"),
+  );
+  const slug = trimDashes(cleaned.slice(0, SLUG_MAX));
+  if (slug === "") {
+    return fallback;
+  }
+  return /^[0-9]/.test(slug) ? trimDashes(`${fallback}-${slug}`.slice(0, SLUG_MAX)) : slug;
+}
+
+/**
+ * The first of `base`, `base-2`, `base-3`… that is neither taken nor reserved, at most `SLUG_MAX`
+ * long, as the migration numbers the identifiers two names share.
+ */
+export function freeSlug(base: string, taken: ReadonlySet<string>) {
+  let slug = base;
+  for (let n = 2; RESERVED_SLUGS.includes(slug) || taken.has(slug); n += 1) {
+    slug = `${base.slice(0, SLUG_MAX - 1 - String(n).length).replace(/-+$/, "")}-${n}`;
+  }
+  return slug;
+}
+
 export const newProjectSchema = z.object({
   name: z.string().trim().min(1, "Donnez un nom au projet").max(100, "100 caractères au plus"),
 });

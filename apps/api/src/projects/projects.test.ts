@@ -6,7 +6,13 @@ import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 
 import type { INestApplication } from "@nestjs/common";
-import { type Db, environmentsTable, projectsTable } from "@repo/db";
+import {
+  applicationsTable,
+  type Db,
+  deploymentsTable,
+  environmentsTable,
+  projectsTable,
+} from "@repo/db";
 import type {
   AdminEngine,
   AdminMeta,
@@ -295,11 +301,12 @@ describe("the projects of the platform and their environments", () => {
     return body.id as string;
   }
 
+  /** Where an environment deploys its API: its address and its sealed key. */
   async function rowOf(environmentId: string) {
     const [row] = await db
       .select()
-      .from(environmentsTable)
-      .where(eq(environmentsTable.id, environmentId));
+      .from(deploymentsTable)
+      .where(eq(deploymentsTable.environmentId, environmentId));
     return row!;
   }
 
@@ -348,9 +355,9 @@ describe("the projects of the platform and their environments", () => {
     ]);
     expect(JSON.stringify(body)).not.toContain(KEY);
     const row = await rowOf(environmentId);
-    // Sealed, and bound to its environment: a copy of the database gives no key.
+    // Sealed, and bound to its deployment: a copy of the database gives no key.
     expect(row.adminKey).not.toContain(KEY);
-    expect(row.adminKey.startsWith("v2.")).toBe(true);
+    expect(row.adminKey?.startsWith("v2.")).toBe(true);
   });
 
   it("keeps an address as its origin and its path, normalized", async () => {
@@ -809,13 +816,14 @@ describe("the projects of the platform and their environments", () => {
     const environmentId = await environment(projectId);
     // Stored before keys were checked: a line break makes it no header value.
     const broken = `${KEY}\n${KEY}`;
+    const deployment = await rowOf(environmentId);
     const sealed = app
       .get(KeyVault)
-      .seal(broken, { environmentId, url: (await rowOf(environmentId)).url });
+      .seal(broken, { deploymentId: deployment.id, url: deployment.url });
     await db
-      .update(environmentsTable)
+      .update(deploymentsTable)
       .set({ adminKey: sealed })
-      .where(eq(environmentsTable.id, environmentId));
+      .where(eq(deploymentsTable.id, deployment.id));
     const base = `/projects/${projectId}/environments/${environmentId}`;
 
     const state = await api().get(`${base}/state`).expect(200);
@@ -826,20 +834,20 @@ describe("the projects of the platform and their environments", () => {
     expect(JSON.stringify(listed.body)).not.toContain(KEY);
   });
 
-  it("opens a key for the environment and the address it was sealed for, and no other", async () => {
+  it("opens a key for the deployment and the address it was sealed for, and no other", async () => {
     const projectId = await project();
     const moved = await environment(projectId);
     const production = await environment(projectId, { name: "Production" });
     const other = await environment(projectId, { name: "Staging" });
     // Someone who can write the table, without the secret: an address changed, a key copied.
     await db
-      .update(environmentsTable)
+      .update(deploymentsTable)
       .set({ url: elsewhereUrl })
-      .where(eq(environmentsTable.id, moved));
+      .where(eq(deploymentsTable.environmentId, moved));
     await db
-      .update(environmentsTable)
+      .update(deploymentsTable)
       .set({ adminKey: (await rowOf(production)).adminKey })
-      .where(eq(environmentsTable.id, other));
+      .where(eq(deploymentsTable.environmentId, other));
 
     await api().get(`/projects/${projectId}/environments/${moved}/state`).expect(500);
     await api().get(`/projects/${projectId}/environments/${other}/state`).expect(500);
@@ -852,9 +860,9 @@ describe("the projects of the platform and their environments", () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
     await db
-      .update(environmentsTable)
+      .update(deploymentsTable)
       .set({ adminKey: sealedInVersion1(KEY) })
-      .where(eq(environmentsTable.id, environmentId));
+      .where(eq(deploymentsTable.environmentId, environmentId));
 
     const { body } = await api()
       .get(`/projects/${projectId}/environments/${environmentId}/state`)
@@ -862,7 +870,7 @@ describe("the projects of the platform and their environments", () => {
 
     expect(body.state).toBe("up");
     expect(received[0]?.authorization).toBe(`Bearer ${KEY}`);
-    expect((await rowOf(environmentId)).adminKey.startsWith("v2.")).toBe(true);
+    expect((await rowOf(environmentId)).adminKey?.startsWith("v2.")).toBe(true);
   });
 
   // A uuid in capitals is the same uuid: the route takes it, and Postgres finds the row.
@@ -882,9 +890,9 @@ describe("the projects of the platform and their environments", () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
     await db
-      .update(environmentsTable)
+      .update(deploymentsTable)
       .set({ adminKey: sealedInVersion1(KEY) })
-      .where(eq(environmentsTable.id, environmentId));
+      .where(eq(deploymentsTable.environmentId, environmentId));
 
     await api()
       .get(`/projects/${projectId}/environments/${environmentId.toUpperCase()}/state`)
@@ -895,7 +903,7 @@ describe("the projects of the platform and their environments", () => {
 
     // Up: the key opened, and the admin API took it.
     expect(body.state).toBe("up");
-    expect((await rowOf(environmentId)).adminKey.startsWith("v2.")).toBe(true);
+    expect((await rowOf(environmentId)).adminKey?.startsWith("v2.")).toBe(true);
   });
 
   it("removes an environment, and a project with its environments", async () => {
@@ -909,6 +917,85 @@ describe("the projects of the platform and their environments", () => {
 
     await api().get(`/projects/${projectId}/environments/${kept}/state`).expect(404);
     expect(await db.select().from(environmentsTable)).toEqual([]);
+    // With the project, its applications, and where each environment deployed them.
+    expect(await db.select().from(applicationsTable)).toEqual([]);
+    expect(await db.select().from(deploymentsTable)).toEqual([]);
+  });
+
+  it("deploys the API of the project in each environment, which it declares once", async () => {
+    const projectId = await project();
+    const [local, production] = await Promise.all([
+      environment(projectId),
+      environment(projectId, { name: "Production" }),
+    ]);
+
+    const applications = await db
+      .select()
+      .from(applicationsTable)
+      .where(eq(applicationsTable.projectId, projectId));
+    const deployments = await db.select().from(deploymentsTable);
+
+    // Two environments at once: one application, deployed in both, each key sealed for its row.
+    expect(applications).toEqual([
+      expect.objectContaining({ slug: "api", name: "API principale", type: "api" }),
+    ]);
+    const mainApi = applications[0]!.id;
+    expect(new Set(deployments.map((row) => `${row.environmentId} ${row.applicationId}`))).toEqual(
+      new Set([`${local} ${mainApi}`, `${production} ${mainApi}`]),
+    );
+    expect(deployments).toHaveLength(2);
+    for (const row of deployments) {
+      expect(app.get(KeyVault).open(row.adminKey!, { deploymentId: row.id, url: row.url })).toBe(
+        KEY,
+      );
+      expect(row.keySetAt).toBeInstanceOf(Date);
+    }
+  });
+
+  it("gives each project and each environment an identifier of its own, from its name", async () => {
+    const first = await project("Café");
+    const second = await project("Cafe");
+    const reserved = await project("New");
+    const [local, again] = [
+      await environment(first, { name: "Pré-prod" }),
+      await environment(first, { name: "Pre prod" }),
+    ];
+    // Within its project only: another project may use it.
+    const elsewhere = await environment(second, { name: "Pré-prod" });
+
+    const slugOf = async (table: typeof projectsTable | typeof environmentsTable, id: string) =>
+      (await db.select({ slug: table.slug }).from(table).where(eq(table.id, id)))[0]?.slug;
+
+    expect([
+      await slugOf(projectsTable, first),
+      await slugOf(projectsTable, second),
+      await slugOf(projectsTable, reserved),
+    ]).toEqual(["cafe", "cafe-2", "new-2"]);
+    expect([
+      await slugOf(environmentsTable, local),
+      await slugOf(environmentsTable, again),
+      await slugOf(environmentsTable, elsewhere),
+    ]).toEqual(["pre-prod", "pre-prod-2", "pre-prod"]);
+  });
+
+  it("gives two projects made at once identifiers of their own", async () => {
+    const ids = await Promise.all(
+      ["Boutique", "Boutique", "Boutique"].map((name) => project(name)),
+    );
+
+    const slugs = await Promise.all(
+      ids.map(
+        async (id) =>
+          (
+            await db
+              .select({ slug: projectsTable.slug })
+              .from(projectsTable)
+              .where(eq(projectsTable.id, id))
+          )[0]!.slug,
+      ),
+    );
+
+    expect(slugs.toSorted()).toEqual(["boutique", "boutique-2", "boutique-3"]);
   });
 
   it("removes an environment from its own project only, and answers 404 for what is not there", async () => {

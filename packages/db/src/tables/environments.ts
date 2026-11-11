@@ -4,8 +4,8 @@ import { snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-co
 import { projectsTable } from "./projects";
 
 /**
- * Where a project runs: on the machine of its developer, on a server. The platform reads its runs
- * through its admin API, at `url`, with its key.
+ * Where a project runs: on the machine of its developer, on a server. Each application of the
+ * project is deployed there at an address of its own, or not at all (`deploymentsTable`).
  */
 export const environmentsTable = snakeCase.table(
   "environments",
@@ -16,15 +16,15 @@ export const environmentsTable = snakeCase.table(
     projectId: uuid()
       .notNull()
       .references(() => projectsTable.id, { onDelete: "cascade" }),
+    /** In the addresses of the console, within its project: chosen at creation, fixed afterwards. */
+    slug: text().notNull(),
     name: text().notNull(),
-    /** The address of one of its APIs, without /admin/v1. */
-    url: text().notNull(),
-    /**
-     * Its ADMIN_API_KEY, sealed with ENVIRONMENT_KEYS_SECRET (AES-256-GCM): a copy of the
-     * database gives no key. Opened only to call the environment, never sent to a browser.
-     */
-    adminKey: text().notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [uniqueIndex().on(table.projectId, table.name)],
+  (table) => [
+    uniqueIndex().on(table.projectId, table.name),
+    uniqueIndex().on(table.projectId, table.slug),
+    // What the deployments point to, with their project: never an environment of another project.
+    uniqueIndex().on(table.projectId, table.id),
+  ],
 );

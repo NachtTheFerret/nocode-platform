@@ -1,0 +1,107 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "d79f8338-b093-4b66-96bd-40fab8a08258",
+  "prevIds": [
+    "1886fef8-fa5c-4a5e-9279-50c777b82609"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environments",
+        "url"
+      ],
+      "writes": [
+        "s|col|public.environments.url",
+        "n|col|public.environments.url",
+        "e|col|public.environments.url"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environments",
+        "admin_key"
+      ],
+      "writes": [
+        "s|col|public.environments.admin_key",
+        "n|col|public.environments.admin_key",
+        "e|col|public.environments.admin_key"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environments",
+        "slug"
+      ],
+      "writes": [
+        "s|colprop|public.environments.slug.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.environments.slug"
+      ],
+      "sqlHash": "c34e0424ac92f4e9"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "projects",
+        "slug"
+      ],
+      "writes": [
+        "s|colprop|public.projects.slug.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.projects",
+        "n|sch|public",
+        "n|col|public.projects.slug"
+      ],
+      "sqlHash": "7f40efb4204739c7"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environments\",\"url\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"environments\",\"admin_key\"]"
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"environments\",\"slug\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"projects\",\"slug\"]",
+      "set": {
+        "notNull": true
+      }
+    }
+  ]
+}

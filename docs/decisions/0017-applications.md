@@ -1,0 +1,60 @@
+# 0017 — Les applications d'un projet dans l'outil
+
+- Date : 11 novembre 2026
+- Statut : acceptée
+
+## Contexte
+
+Le propriétaire a décidé de ranger la console en Projet → Environnement → Applications (lot
+« Console par application », `docs/nocode/conception.md`, section 7). Jusque-là, un environnement
+gardait une adresse et une clé : celles d'une de ses API. Un projet généré peut en avoir plusieurs,
+plus des applications web, et chacune a sa propre adresse et sa propre `ADMIN_API_KEY` dans
+chaque environnement.
+
+## Décision
+
+- Un projet a des **applications** (`applications`), déclarées à la main tant que l'outil ne lit
+  pas la définition : un identifiant (celui de `apps/<id>.json`, que l'API d'administration
+  donne), un nom et un type (`api` ou `web`), fixés à la création, sauf le nom.
+- Un **déploiement** (`deployments`) est une application dans un environnement : son adresse,
+  et pour une API sa clé scellée et la dernière description qu'elle a donnée (`GET
+  /admin/v1/app`, jamais un run). Pas de ligne : l'environnement ne la déploie pas (« non
+  déployée »). Ses clés étrangères portent le projet des deux côtés : un environnement ne peut
+  pas déployer l'application d'un autre projet, la base elle-même le refuse.
+- La clé est scellée liée au **déploiement** et à son adresse (`${id}\n${url}`, format `v2`).
+- Projets et environnements ont un **identifiant** pour les adresses de la console, tiré du nom
+  à la création (`slugOf` de `@repo/schemas`), numéroté s'il est pris (`cafe`, `cafe-2`), jamais
+  `new`, puis fixé.
+- La disposition du Flux est gardée une fois par projet (`flux_layouts`).
+
+## La migration des environnements existants
+
+Trois migrations dans l'ordre : drizzle-kit ajoute les tables et les identifiants (vides), une
+migration **écrite à la main** déplace les lignes, puis drizzle-kit rend les identifiants
+obligatoires et retire l'adresse et la clé des environnements. C'est la seule exception à « on ne
+modifie pas `packages/db/migrations` », approuvée par le propriétaire le 11 novembre 2026 :
+drizzle-kit ajoute et retire des colonnes, il ne déplace pas de lignes. Elle est faite par
+`drizzle-kit generate --custom`, qui en garde le snapshot.
+
+- Chaque projet qui a des environnements reçoit l'application `api` « API principale ».
+- Chaque environnement devient son déploiement, **avec l'id de l'environnement** : une clé
+  scellée pour `${environnement}\n${url}` s'ouvre pour le déploiement telle quelle (le SQL ne
+  peut pas sceller de nouveau, le secret n'est que dans l'API). Une clé `v1` reste lue, et
+  scellée en `v2` à son premier usage, comme avant.
+- Les identifiants sont calculés en SQL par la même règle que `slugOf`, les plus anciens
+  d'abord.
+
+`apps/api/src/projects/migration.test.ts` joue ces migrations sur des lignes faites comme avant
+elles. C'est une exception à ADR 0005 (« les tests ne migrent pas eux-mêmes ») : il joue leur SQL
+dans un schéma propre au processus, dans une transaction annulée à la fin, jamais par le
+migrateur de Drizzle, et ne touche pas aux tables que les autres tests partagent.
+
+## Conséquences
+
+- L'API migre au démarrage, sans retour en arrière : avant de livrer cette version, copier la
+  base de l'outil (README, « Livraison »).
+- Tant que la console ne déclare pas les applications, un environnement ajouté déploie la
+  première API du projet, déclarée `api` « API principale » s'il n'en a pas, et l'API de l'outil
+  répond comme avant.
+- La révision 2 de l'API d'administration dit quelle application répond : une adresse qui mène à
+  une autre application que celle déclarée se verra.

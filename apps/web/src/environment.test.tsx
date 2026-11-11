@@ -9,7 +9,7 @@ import {
   getReadEnvironmentEngineMockHandler,
 } from "#src/api/generated/api.msw";
 import { POLL_MS } from "#src/lib/polling";
-import { engine, LOCAL, project, PROJECT, runs, up, workflows } from "#src/test-fixtures";
+import { engine, project, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -20,7 +20,7 @@ const worker = mockApi(
   getListEnvironmentRunsMockHandler(runs),
 );
 
-const page = `/projects/${PROJECT}/environments/${LOCAL}`;
+const page = `/projects/boutique/environments/local`;
 
 describe("the overview of an environment", () => {
   it("counts what needs a look, as the project counted it", async () => {
@@ -246,7 +246,7 @@ describe("the overview of an environment", () => {
 
   it("says an environment the project does not have, with the way home", async () => {
     const screen = await renderApp(
-      `/projects/${PROJECT}/environments/0198f0b2-0000-7000-8000-0000000000ff`,
+      `/projects/boutique/environments/0198f0b2-0000-7000-8000-0000000000ff`,
     );
 
     await expect
@@ -266,7 +266,7 @@ describe("the overview of an environment", () => {
       }),
     );
     const screen = await renderApp(
-      `/projects/${PROJECT}/environments/0198f0b2-0000-7000-8000-0000000000ff`,
+      `/projects/boutique/environments/0198f0b2-0000-7000-8000-0000000000ff`,
     );
     const crumbs = screen.getByRole("navigation", { name: "Fil d'Ariane" });
 
@@ -285,7 +285,7 @@ describe("the overview of an environment", () => {
 
   it("says « Environnement introuvable » in the crumbs of the runs of an environment the project does not have", async () => {
     const screen = await renderApp(
-      `/projects/${PROJECT}/environments/0198f0b2-0000-7000-8000-0000000000ff/runs`,
+      `/projects/boutique/environments/0198f0b2-0000-7000-8000-0000000000ff/runs`,
     );
 
     await expect

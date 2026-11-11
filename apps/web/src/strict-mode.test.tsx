@@ -16,9 +16,7 @@ import {
 } from "#src/api/generated/api.msw";
 import {
   engine,
-  LOCAL,
   OTHER_RUN,
-  PROJECT,
   project,
   RUN,
   run,
@@ -44,7 +42,7 @@ mockApi(
   getReadEnvironmentStepMockHandler(step),
 );
 
-const environment = `/projects/${PROJECT}/environments/${LOCAL}`;
+const environment = `/projects/boutique/environments/local`;
 const key = (name: string, init: KeyboardEventInit = {}) =>
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, ...init }));
 
@@ -64,7 +62,7 @@ describe("in StrictMode", () => {
     for (const [path, heading] of [
       ["/", "Projets"],
       ["/settings", "Réglages"],
-      [`/projects/${PROJECT}`, "Boutique"],
+      [`/projects/boutique`, "Boutique"],
       [environment, "Local"],
       [`${environment}/runs`, "Runs"],
       [`${environment}/runs/${RUN}?step=label`, /fulfill-order/],

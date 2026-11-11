@@ -17,7 +17,7 @@ import {
   overviewLink,
   runsLink,
   settingsLink,
-  useEnvironmentParams,
+  useEnvironmentSlugs,
 } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
 import {
@@ -147,7 +147,7 @@ function Layout() {
   // The live region of the notices, there before the first one.
   useEffect(prepareAnnouncements, []);
   const navigate = useNavigate();
-  const environment = useEnvironmentParams();
+  const environment = useEnvironmentSlugs();
   // From the drawer, the palette opens once the drawer is gone: its focus trap would hold it.
   useShortcut(KEYMAP.palette, () =>
     navigation.isOpen

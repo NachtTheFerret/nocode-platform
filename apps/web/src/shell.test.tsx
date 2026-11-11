@@ -18,19 +18,7 @@ import {
 } from "#src/api/generated/api.msw";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { PROBLEM_SHORT } from "#src/lib/runs";
-import {
-  engine,
-  LOCAL,
-  PRODUCTION,
-  PROJECT,
-  project,
-  RUN,
-  run,
-  runs,
-  step,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { engine, LOCAL, project, RUN, run, runs, step, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -57,7 +45,7 @@ async function screenOf(width: number, height: number) {
   onTestFinished(() => browser.viewport(1280, 800));
 }
 
-const overview = `/projects/${PROJECT}/environments/${LOCAL}`;
+const overview = `/projects/boutique/environments/local`;
 
 /** What `--header-h` comes to here: the height every sticky offset reads. */
 function headerHeight() {
@@ -157,7 +145,7 @@ describe("the navigation on a phone", () => {
 
   it("keeps the page behind it where it was, and where it was once it is gone", async () => {
     await screenOf(390, 500);
-    const screen = await renderApp(`/projects/${PROJECT}`);
+    const screen = await renderApp(`/projects/boutique`);
     const heading = screen.getByRole("heading", { name: "Boutique", level: 1 });
     await expect.element(heading).toBeVisible();
     // Down the page: the drawer must not take it back to its top.
@@ -402,7 +390,7 @@ describe("the sidebar on a touch screen", () => {
 
 describe("an environment that refuses its key", () => {
   it("says it in French, gives the detail of the API, and the ways to mend it, not to its runs", async () => {
-    const screen = await renderApp(`/projects/${PROJECT}/environments/${PRODUCTION}`);
+    const screen = await renderApp(`/projects/boutique/environments/production`);
     const alert = screen.getByRole("main").getByRole("alert");
     await expect.element(alert).toBeVisible();
 
@@ -415,7 +403,7 @@ describe("an environment that refuses its key", () => {
   });
 
   it("offers no way to runs that could only fail to load", async () => {
-    const screen = await renderApp(`/projects/${PROJECT}/environments/${PRODUCTION}`);
+    const screen = await renderApp(`/projects/boutique/environments/production`);
     await expect.element(screen.getByRole("main").getByRole("alert")).toBeVisible();
 
     expect(screen.getByRole("link", { name: "Tous les runs" }).elements()).toEqual([]);
@@ -521,7 +509,7 @@ describe("the pages of the shell", () => {
       await screenOf(width, 800);
       for (const [path, title] of [
         ["/", "Projets"],
-        [`/projects/${PROJECT}`, "Boutique"],
+        [`/projects/boutique`, "Boutique"],
         ["/settings", "Réglages"],
         ["/an/old/link", "Page introuvable"],
       ] as const) {
@@ -581,7 +569,7 @@ describe("the frame of a page", () => {
     { path: "/", heading: /^Projets$/, column: "console" },
     { path: "/settings", heading: /^Réglages$/, column: "narrow" },
     { path: "/nulle-part", heading: /^Page introuvable$/, column: "narrow" },
-    { path: `/projects/${PROJECT}`, heading: /^Boutique$/, column: "console" },
+    { path: `/projects/boutique`, heading: /^Boutique$/, column: "console" },
     { path: overview, heading: /^Local$/, column: "console" },
     { path: `${overview}/runs`, heading: /^Runs$/, column: "console" },
     { path: `${overview}/runs?run=${RUN}`, heading: /^Runs$/, column: "console" },

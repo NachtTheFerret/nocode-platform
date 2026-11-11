@@ -1,10 +1,13 @@
 import type { RunStatus } from "@repo/schemas";
+import { useNavigate } from "@tanstack/react-router";
+import { useEffect } from "react";
 
 import { useCheckEnvironment, useListProjects } from "#src/api/generated/api";
 import type { EnvironmentState } from "#src/api/generated/api.schemas";
 import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
 import { healthOf } from "#src/lib/environment";
 import { formatCount, plural } from "#src/lib/format";
+import { type EnvironmentPlace, placeOf } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 
@@ -21,9 +24,10 @@ const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
  * How an environment is doing, read every 10 s: the sidebar, the home page, the project page and
  * the overview ask with the same options, so one query serves them all. `healthOf` says it.
  */
-export function useEnvironmentState(projectId: string, environmentId: string) {
-  return useCheckEnvironment(projectId, environmentId, {
-    query: { refetchInterval: POLL_MS.environment },
+/** The state of an environment, read every 10 s once its place is known. */
+export function useEnvironmentState(place: EnvironmentPlace | undefined) {
+  return useCheckEnvironment(place?.projectId ?? "", place?.environmentId ?? "", {
+    query: { enabled: place !== undefined, refetchInterval: POLL_MS.environment },
   });
 }
 
@@ -82,12 +86,57 @@ export function EnvironmentStateLine({
 }
 
 /**
- * The project and the environment of a page, from the list the sidebar reads too; `missing` once
- * that list is read without the environment.
+ * The project of a page, by the identifier of its address, from the list the sidebar reads too;
+ * `missing` once that list is read without it. An id in its place (a link of before identifiers)
+ * finds it too, and the address is written again with its identifier.
  */
-export function useEnvironmentOf(projectId: string, environmentId: string) {
+export function useProjectOf(projectRef: string) {
   const projects = useListProjects();
-  const project = projects.data?.projects.find((candidate) => candidate.id === projectId);
-  const environment = project?.environments.find((candidate) => candidate.id === environmentId);
-  return { projects, project, environment, missing: projects.data !== undefined && !environment };
+  const project = projects.data?.projects.find(
+    (candidate) => candidate.slug === projectRef || candidate.id === projectRef,
+  );
+  const navigate = useNavigate();
+  const slug = project && project.slug !== projectRef ? project.slug : undefined;
+  useEffect(() => {
+    if (slug) {
+      void navigate({
+        to: ".",
+        params: (previous: Record<string, string>) => ({ ...previous, project: slug }),
+        search: (previous: object) => previous,
+        replace: true,
+      } as never);
+    }
+  }, [navigate, slug]);
+  return { projects, project, missing: projects.data !== undefined && !project };
+}
+
+/**
+ * The project and the environment of a page, by the identifiers of its address, and its place
+ * (identifiers and ids); `missing` once the list is read without the environment. Ids in their
+ * place find them too, and the address is written again with their identifiers.
+ */
+export function usePlace(projectRef: string, environmentRef: string) {
+  const { projects, project } = useProjectOf(projectRef);
+  const environment = project?.environments.find(
+    (candidate) => candidate.slug === environmentRef || candidate.id === environmentRef,
+  );
+  const navigate = useNavigate();
+  const slug = environment && environment.slug !== environmentRef ? environment.slug : undefined;
+  useEffect(() => {
+    if (slug) {
+      void navigate({
+        to: ".",
+        params: (previous: Record<string, string>) => ({ ...previous, environment: slug }),
+        search: (previous: object) => previous,
+        replace: true,
+      } as never);
+    }
+  }, [navigate, slug]);
+  return {
+    projects,
+    project,
+    environment,
+    place: project && environment ? placeOf(project, environment) : undefined,
+    missing: projects.data !== undefined && !environment,
+  };
 }

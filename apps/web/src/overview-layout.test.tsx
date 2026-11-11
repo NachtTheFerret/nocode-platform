@@ -15,7 +15,7 @@ import {
 } from "#src/api/generated/api.msw";
 import type { AdminWorkflows } from "#src/api/generated/api.schemas";
 import { setPreferences } from "#src/lib/preferences";
-import { engine, LOCAL, manyRuns, PROJECT, project, up, workflows } from "#src/test-fixtures";
+import { engine, manyRuns, project, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 /** Five workflows, one of them with three kinds of active runs: as wide as a table gets. */
@@ -44,7 +44,7 @@ const worker = mockApi(
   getListEnvironmentRunsMockHandler(manyRuns(8)),
 );
 
-const page = `/projects/${PROJECT}/environments/${LOCAL}`;
+const page = `/projects/boutique/environments/local`;
 
 /** The screen of the test, `width` by `height`, until the test ends. */
 async function screenOf(width: number, height = 900) {

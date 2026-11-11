@@ -8,7 +8,7 @@ import type { UpState } from "#src/components/overview/tiles";
 import { Panel, PanelQuery } from "#src/components/panel";
 import { RunStatusIcon } from "#src/components/status";
 import { Elapsed, Time } from "#src/components/time";
-import { type EnvironmentIds, runLink } from "#src/lib/links";
+import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 
 /** The failures listed: the last ones, not a history. */
@@ -39,7 +39,7 @@ function ghostOf(state: UpState): AdminRuns {
  * when the panel is wide (a run a line across 70rem is hard to follow to its date); a run on two
  * lines when its own box is narrow: the workflow, then when and how long, under it.
  */
-export function RecentFailures({ ids, state }: { ids: EnvironmentIds; state: UpState }) {
+export function RecentFailures({ ids, state }: { ids: EnvironmentPlace; state: UpState }) {
   const runs = useListEnvironmentRuns(
     ids.projectId,
     ids.environmentId,

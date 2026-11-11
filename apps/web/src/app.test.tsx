@@ -35,7 +35,6 @@ import {
   engine,
   LOCAL,
   PRODUCTION,
-  PROJECT,
   project,
   run,
   runs,
@@ -348,7 +347,7 @@ describe("the shell", () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const screen = await renderApp(`/projects/${PROJECT}`);
+    const screen = await renderApp(`/projects/boutique`);
     await expect.element(screen.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
     const press = (key: string) =>
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
@@ -445,7 +444,7 @@ describe("the shell", () => {
       .element(screen.getByRole("option", { name: /Projet$/ }))
       .toHaveAttribute("data-highlighted");
     await userEvent.keyboard("{Enter}");
-    await expect.poll(() => screen.router.state.location.pathname).toBe(`/projects/${PROJECT}`);
+    await expect.poll(() => screen.router.state.location.pathname).toBe(`/projects/boutique`);
 
     ctrlK();
     await screen.getByRole("combobox").fill("Local › Runs");
@@ -456,7 +455,7 @@ describe("the shell", () => {
 
     await expect
       .poll(() => screen.router.state.location.pathname)
-      .toBe(`/projects/${PROJECT}/environments/${LOCAL}/runs`);
+      .toBe(`/projects/boutique/environments/local/runs`);
   });
 
   it("says to open an environment first when a run id is pasted elsewhere", async () => {
@@ -630,11 +629,11 @@ describe("the title of the tab", () => {
       getReadEnvironmentRunMockHandler(run),
       getReadEnvironmentStepMockHandler(step),
     );
-    const environment = `/projects/${PROJECT}/environments/${LOCAL}`;
+    const environment = `/projects/boutique/environments/local`;
     for (const [path, title] of [
       ["/", "Projets"],
       ["/settings", "Réglages"],
-      [`/projects/${PROJECT}`, "Boutique"],
+      [`/projects/boutique`, "Boutique"],
       [environment, "Local · Boutique"],
       [`${environment}/runs`, "Runs · Local"],
       [`${environment}/runs/${run.id}`, "fulfill-order · Échoué"],
@@ -755,7 +754,14 @@ describe("the home page", () => {
   });
 
   it("creates a project and opens its page", async () => {
-    const created: Project = { ...project, id: PRODUCTION, name: "Support", environments: [] };
+    const created: Project = {
+      ...project,
+      id: PRODUCTION,
+      slug: "support",
+      name: "Support",
+      applications: [],
+      environments: [],
+    };
     let projects = [project];
     worker.use(
       getListProjectsMockHandler(() => ({ projects })),
@@ -775,7 +781,14 @@ describe("the home page", () => {
   });
 
   it("opens the page of a project just created though the list cannot be read again", async () => {
-    const created: Project = { ...project, id: PRODUCTION, name: "Support", environments: [] };
+    const created: Project = {
+      ...project,
+      id: PRODUCTION,
+      slug: "support",
+      name: "Support",
+      applications: [],
+      environments: [],
+    };
     let reads = 0;
     worker.use(
       http.get("*/projects", () => {
@@ -825,7 +838,14 @@ describe("the home page", () => {
   );
 
   it("creates a project once, however many times its form is sent while it waits", async () => {
-    const created: Project = { ...project, id: PRODUCTION, name: "Support", environments: [] };
+    const created: Project = {
+      ...project,
+      id: PRODUCTION,
+      slug: "support",
+      name: "Support",
+      applications: [],
+      environments: [],
+    };
     let posts = 0;
     let answer = () => {};
     onTestFinished(() => answer());

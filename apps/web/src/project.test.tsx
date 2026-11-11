@@ -15,16 +15,7 @@ import {
   getReadEnvironmentEngineMockHandler,
 } from "#src/api/generated/api.msw";
 import { setPreferences } from "#src/lib/preferences";
-import {
-  engine,
-  LOCAL,
-  PRODUCTION,
-  project,
-  PROJECT,
-  runs,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { engine, LOCAL, PRODUCTION, project, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -40,7 +31,7 @@ const worker = mockApi(
   getListEnvironmentRunsMockHandler(runs),
 );
 
-const page = `/projects/${PROJECT}`;
+const page = `/projects/boutique`;
 
 /** The entrances by `settle` running on the page. */
 const settling = () =>

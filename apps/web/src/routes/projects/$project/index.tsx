@@ -4,14 +4,13 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, LayoutDashboard, List, Server } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
-import {
-  addEnvironment,
-  deleteEnvironment,
-  getListProjectsQueryKey,
-  useListProjects,
-} from "#src/api/generated/api";
+import { addEnvironment, deleteEnvironment, getListProjectsQueryKey } from "#src/api/generated/api";
 import type { Environment, Projects } from "#src/api/generated/api.schemas";
-import { EnvironmentStateLine, useEnvironmentState } from "#src/components/environment-state";
+import {
+  EnvironmentStateLine,
+  useEnvironmentState,
+  useProjectOf,
+} from "#src/components/environment-state";
 import { useAppForm } from "#src/components/form";
 import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
@@ -22,17 +21,16 @@ import { Button, buttonVariants } from "#src/components/ui/button";
 import { upOf } from "#src/lib/environment";
 import { handOffFocus, pageHeading } from "#src/lib/focus";
 import { formatCount } from "#src/lib/format";
-import { homeLink, overviewLink, runsLink } from "#src/lib/links";
+import { homeLink, overviewLink, placeOf, runsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
-export const Route = createFileRoute("/projects/$projectId/")({
+export const Route = createFileRoute("/projects/$project/")({
   component: ProjectPage,
 });
 
 function ProjectPage() {
-  const { projectId } = Route.useParams();
-  const projects = useListProjects();
-  const project = projects.data?.projects.find((candidate) => candidate.id === projectId);
+  const params = Route.useParams();
+  const { projects, project } = useProjectOf(params.project);
 
   // The heading comes before what loads: it takes the focus after a navigation. The data is tested
   // first: a later read that fails keeps the page, and what is typed in it.
@@ -92,15 +90,11 @@ function ProjectPage() {
             // confirmation of a removal grows its own card, never the one beside it.
             <ul className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-3">
               {project.environments.map((environment) => (
-                <EnvironmentCard
-                  key={environment.id}
-                  projectId={projectId}
-                  environment={environment}
-                />
+                <EnvironmentCard key={environment.id} project={project} environment={environment} />
               ))}
             </ul>
           )}
-          <NewEnvironment projectId={projectId} />
+          <NewEnvironment project={project} />
         </div>
       </PageBody>
     </>
@@ -108,14 +102,14 @@ function ProjectPage() {
 }
 
 function EnvironmentCard({
-  projectId,
+  project,
   environment,
 }: {
-  projectId: string;
+  project: { id: string; slug: string };
   environment: Environment;
 }) {
-  const state = useEnvironmentState(projectId, environment.id);
-  const ids = { projectId, environmentId: environment.id };
+  const ids = placeOf(project, environment);
+  const state = useEnvironmentState(ids);
   const up = upOf(state);
   const card = useRef<HTMLLIElement>(null);
   // Removed with the focus in it (« Retirer X »): the heading of the page takes it, never the
@@ -183,13 +177,17 @@ function EnvironmentCard({
         >
           <List aria-hidden /> Runs <ArrowRight aria-hidden />
         </Button>
-        <RemoveEnvironment projectId={projectId} environment={environment} />
+        <RemoveEnvironment projectId={project.id} environment={environment} />
       </div>
     </li>
   );
 }
 
-function NewEnvironment({ projectId }: { projectId: string }) {
+function NewEnvironment({
+  project: { id: projectId, slug },
+}: {
+  project: { id: string; slug: string };
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const form = useAppForm({
@@ -221,7 +219,7 @@ function NewEnvironment({ projectId }: { projectId: string }) {
       );
       void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
       formApi.reset();
-      await navigate(overviewLink({ projectId, environmentId: environment.id }));
+      await navigate(overviewLink({ project: slug, environment: environment.slug }));
     },
   });
   return (

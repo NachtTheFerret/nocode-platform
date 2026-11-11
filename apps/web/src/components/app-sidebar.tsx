@@ -25,7 +25,7 @@ import { Kbd } from "#src/components/ui/kbd";
 import { healthOf, upOf } from "#src/lib/environment";
 import { countOf, plural } from "#src/lib/format";
 import { ariaKeyShortcuts, keyLabel, KEYMAP } from "#src/lib/keymap";
-import { overviewLink, projectLink, runsLink, useEnvironmentParams } from "#src/lib/links";
+import { overviewLink, placeOf, projectLink, runsLink, useEnvironmentSlugs } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
 import {
   closeNavigation,
@@ -172,7 +172,7 @@ function SidebarContent({
   onOpenShortcuts,
 }: Opens & { rail: boolean; inDrawer?: boolean }) {
   const projects = useListProjects();
-  const params = useEnvironmentParams();
+  const params = useEnvironmentSlugs();
   const item = rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1.5";
 
   return (
@@ -252,7 +252,7 @@ function SidebarContent({
               <ProjectEntry
                 key={project.id}
                 project={project}
-                current={params?.projectId === project.id}
+                current={params?.project === project.slug}
               />
             ))}
           </ul>
@@ -324,7 +324,7 @@ function ProjectEntry({ project, current }: { project: Project; current: boolean
   return (
     <li className="flex flex-col gap-0.5">
       <Link
-        {...projectLink(project.id)}
+        {...projectLink(project.slug)}
         activeOptions={{ exact: true }}
         className={cn(
           "flex items-center gap-2 rounded-md px-2 py-1.5 font-medium hover:bg-sidebar-accent active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
@@ -340,11 +340,7 @@ function ProjectEntry({ project, current }: { project: Project; current: boolean
       {project.environments.length > 0 && (
         <ul className="flex flex-col gap-0.5">
           {project.environments.map((environment) => (
-            <EnvironmentEntry
-              key={environment.id}
-              projectId={project.id}
-              environment={environment}
-            />
+            <EnvironmentEntry key={environment.id} project={project} environment={environment} />
           ))}
         </ul>
       )}
@@ -357,19 +353,19 @@ function ProjectEntry({ project, current }: { project: Project; current: boolean
  * away from anywhere, on the same line, so that no line moves when another page opens.
  */
 function EnvironmentEntry({
-  projectId,
+  project,
   environment,
 }: {
-  projectId: string;
+  project: { id: string; slug: string };
   environment: Environment;
 }) {
+  const ids = placeOf(project, environment);
   // The same query as the home page and the overview: one read for all of them.
-  const state = useEnvironmentState(projectId, environment.id);
+  const state = useEnvironmentState(ids);
   const health = healthOf(state);
   // A failed check keeps the data of the one before: its failures are no longer known.
   const up = upOf(state);
   const failed = up?.recent?.failed;
-  const ids = { projectId, environmentId: environment.id };
   const Icon =
     health.kind === "up" ? CircleCheck : health.kind === "checking" ? CircleDashed : CircleX;
   const tone =

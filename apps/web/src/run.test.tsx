@@ -39,7 +39,7 @@ const worker = mockApi(
   getReadEnvironmentStepMockHandler(step),
 );
 
-const page = `/projects/${PROJECT}/environments/${LOCAL}/runs/${RUN}`;
+const page = `/projects/boutique/environments/local/runs/${RUN}`;
 const runPath = "*/projects/:projectId/environments/:environmentId/runs/:runId";
 const stepPath = `${runPath}/steps/:key`;
 const iso = (time: number) => new Date(time).toISOString();
@@ -741,7 +741,7 @@ describe("the page of a run", () => {
         return HttpResponse.json(run);
       }),
     );
-    const screen = await renderApp(`/projects/${PROJECT}`);
+    const screen = await renderApp(`/projects/boutique`);
     await expect.element(screen.getByRole("heading", { level: 1, name: "Boutique" })).toBeVisible();
 
     screen.router.history.push(page);
@@ -854,9 +854,7 @@ describe("the page of a run", () => {
     const back = screen.getByRole("link", { name: "Revenir aux runs" });
 
     await expect.element(back, { timeout: 1500 }).toBeVisible();
-    expect(back.element().getAttribute("href")).toBe(
-      `/projects/${PROJECT}/environments/${LOCAL}/runs`,
-    );
+    expect(back.element().getAttribute("href")).toBe(`/projects/boutique/environments/local/runs`);
     expect(screen.getByRole("link", { name: "Dans la liste" }).query()).toBeNull();
   });
 
@@ -866,7 +864,7 @@ describe("the page of a run", () => {
         HttpResponse.json({ statusCode: 400, message: "runId: Invalid UUID" }, { status: 400 }),
       ),
     );
-    const screen = await renderApp(`/projects/${PROJECT}/environments/${LOCAL}/runs/0198f0b2`);
+    const screen = await renderApp(`/projects/boutique/environments/local/runs/0198f0b2`);
 
     await expect
       .element(
@@ -915,9 +913,7 @@ describe("the page of a run", () => {
         return workflows;
       }),
     );
-    const screen = await renderApp(
-      `/projects/${PROJECT}/environments/${LOCAL}/runs/..%2Fworkflows`,
-    );
+    const screen = await renderApp(`/projects/boutique/environments/local/runs/..%2Fworkflows`);
 
     await expect
       .element(
@@ -1008,14 +1004,14 @@ describe("the timeline of a run", () => {
         workflow: params.runId === OTHER_RUN ? "ship-order" : run.workflow,
       })),
     );
-    const runsPage = `/projects/${PROJECT}/environments/${LOCAL}/runs`;
+    const runsPage = `/projects/boutique/environments/local/runs`;
     const screen = await renderApp(`${runsPage}/${OTHER_RUN}`);
     await expect
       .element(screen.getByRole("heading", { name: /ship-order/, level: 1 }))
       .toBeVisible();
     await screen.router.navigate({
-      to: "/projects/$projectId/environments/$environmentId/runs/$runId",
-      params: { projectId: PROJECT, environmentId: LOCAL, runId: RUN },
+      to: "/projects/$project/environments/$environment/runs/$runId",
+      params: { project: "boutique", environment: "local", runId: RUN },
     });
     await expect
       .element(screen.getByRole("heading", { name: /fulfill-order/, level: 1 }))

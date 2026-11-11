@@ -4,7 +4,7 @@ import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router"
 import { z } from "zod";
 
 import { useListEnvironmentRuns, useListEnvironmentWorkflows } from "#src/api/generated/api";
-import { useEnvironmentOf } from "#src/components/environment-state";
+import { usePlace } from "#src/components/environment-state";
 import { Loading, QueryState, StaleNotice } from "#src/components/load-state";
 import { PageBody, pageColumn, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
@@ -22,7 +22,7 @@ import { useHeldRows } from "#src/components/runs/use-held-rows";
 import { useRunsKeys } from "#src/components/runs/use-runs-keys";
 import { useChanged, useChanges } from "#src/lib/changes";
 import { focusPageHeading, focusRun, runElement } from "#src/lib/focus";
-import { runLink } from "#src/lib/links";
+import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { usePhone } from "#src/lib/media";
 import { usePreference } from "#src/lib/preferences";
 import { retryUnlessEnvironment } from "#src/lib/runs";
@@ -38,7 +38,7 @@ const search = z.object({
 });
 
 // In `runs/index.tsx`: the page of a run is `runs/$runId/`.
-export const Route = createFileRoute("/projects/$projectId/environments/$environmentId/runs/")({
+export const Route = createFileRoute("/projects/$project/environments/$environment/runs/")({
   validateSearch: search,
   // Another environment is another list: nothing of the previous one stays, not even its rows
   // shown while the new ones load.
@@ -53,7 +53,7 @@ export const Route = createFileRoute("/projects/$projectId/environments/$environ
  * from 1280 px.
  */
 function RunsPage() {
-  const { projectId, environmentId } = Route.useParams();
+  const params = Route.useParams();
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const router = useRouter();
@@ -62,8 +62,10 @@ function RunsPage() {
   const pace = usePreference((preferences) => preferences.live);
   const pageSize = usePreference((preferences) => preferences.pageSize);
   const phone = usePhone();
-  const { project, environment, missing } = useEnvironmentOf(projectId, environmentId);
-  const ids = { projectId, environmentId };
+  const { project, environment, missing, place } = usePlace(params.project, params.environment);
+  // Its ids once the list of the projects names them: the address gives the identifiers.
+  const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
+  const { projectId, environmentId } = ids;
 
   const live = pace > 0 && query.after === undefined;
   const runs = useListEnvironmentRuns(
@@ -77,6 +79,7 @@ function RunsPage() {
     },
     {
       query: {
+        enabled: place !== undefined,
         retry: retryUnlessEnvironment,
         placeholderData: keepPreviousData,
         refetchInterval: live ? pace * 1000 : false,
@@ -84,7 +87,7 @@ function RunsPage() {
     },
   );
   const workflows = useListEnvironmentWorkflows(projectId, environmentId, {
-    query: { retry: retryUnlessEnvironment },
+    query: { enabled: place !== undefined, retry: retryUnlessEnvironment },
   });
 
   const listKey = JSON.stringify([
@@ -167,7 +170,8 @@ function RunsPage() {
 
   // The pane opens with a short slide, never as it goes to another run, nor on a page that opens
   // with it (a link): a phone has none.
-  const peeking = query.run !== undefined && !phone;
+  // Once the place is known: the pane reads the run by the ids of the environment.
+  const peeking = query.run !== undefined && !phone && place !== undefined;
   const opened = useChanged(peeking) && peeking;
 
   const crumbs = environmentCrumbs(
@@ -293,8 +297,7 @@ function RunsPage() {
             )}
           >
             <RunPeek
-              projectId={projectId}
-              environmentId={environmentId}
+              place={ids}
               runId={query.run!}
               onClose={close}
               onMove={(by) => move(by, { focus: false })}

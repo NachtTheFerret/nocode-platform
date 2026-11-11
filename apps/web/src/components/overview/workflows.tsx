@@ -9,7 +9,7 @@ import { Panel, PanelQuery } from "#src/components/panel";
 import { RunStatusLabel, STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { countOf, formatCount } from "#src/lib/format";
-import { type EnvironmentIds, runsLink } from "#src/lib/links";
+import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 
@@ -42,7 +42,7 @@ function ghostOf(state: UpState): AdminWorkflows {
  * tablet, or a laptop beside the sidebar, has less. Both are drawn, the other hidden by the width
  * of the panel: nothing to measure, nothing that swaps after a frame.
  */
-export function Workflows({ ids, state }: { ids: EnvironmentIds; state: UpState }) {
+export function Workflows({ ids, state }: { ids: EnvironmentPlace; state: UpState }) {
   const workflows = useListEnvironmentWorkflows(ids.projectId, ids.environmentId, {
     query: environmentQuery,
   });
@@ -108,7 +108,7 @@ function Counts({ counts }: { counts: [string, number][] }) {
  * A card a workflow, one column, two from 42rem. The slug is the link to its runs, and the whole
  * card its target (a stretched link): a tap anywhere on it goes there.
  */
-function WorkflowCards({ data, ids }: { data: AdminWorkflows; ids: EnvironmentIds }) {
+function WorkflowCards({ data, ids }: { data: AdminWorkflows; ids: EnvironmentPlace }) {
   const { active, lastRun } = givenOf(data);
   return (
     <ul aria-label="Workflows" className="grid grid-cols-1 gap-3 p-4 @2xl:grid-cols-2 @4xl:hidden">
@@ -178,7 +178,7 @@ function WorkflowCards({ data, ids }: { data: AdminWorkflows; ids: EnvironmentId
  * and the active runs': as wide as that makes them, the table fits its panel at that width; a
  * workflow of the project too long for it scrolls in its box, at any width, not as data comes.
  */
-function WorkflowsTable({ data, ids }: { data: AdminWorkflows; ids: EnvironmentIds }) {
+function WorkflowsTable({ data, ids }: { data: AdminWorkflows; ids: EnvironmentPlace }) {
   const { active, lastRun } = givenOf(data);
   return (
     <div className="hidden overflow-x-auto @4xl:block">

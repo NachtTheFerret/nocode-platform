@@ -339,7 +339,7 @@ describe("a preference", () => {
 
 describe("the title of the tab", () => {
   it("is the page's, and the only one", async () => {
-    await renderApp(`/projects/${PROJECT}/environments/${LOCAL}/runs`);
+    await renderApp(`/projects/boutique/environments/local/runs`);
 
     await expect.poll(() => document.title).toBe("Runs · Local");
     // The page of the test runner has a title of its own.
@@ -354,8 +354,8 @@ describe("the title of the tab", () => {
     worker.use(getReadEnvironmentRunMockHandler({ ...run, steps: undefined as never }));
     for (const [path, title] of [
       [`/projects/${LOCAL}`, "Projet introuvable"],
-      [`/projects/${PROJECT}/environments/${PROJECT}`, "Environnement introuvable · Boutique"],
-      [`/projects/${PROJECT}/environments/${LOCAL}/runs/${RUN}`, "Erreur"],
+      [`/projects/boutique/environments/${PROJECT}`, "Environnement introuvable · Boutique"],
+      [`/projects/boutique/environments/local/runs/${RUN}`, "Erreur"],
     ] as const) {
       const screen = await renderApp(path);
       await expect.poll(() => document.title, { timeout: 2000 }).toBe(title);
@@ -407,7 +407,7 @@ describe("a copy", () => {
 
 describe("the way back", () => {
   it("lands where the list was, not at its top", async () => {
-    const screen = await renderApp(`/projects/${PROJECT}/environments/${LOCAL}/runs`);
+    const screen = await renderApp(`/projects/boutique/environments/local/runs`);
     const rows = screen.getByRole("table", { name: "Runs" }).getByRole("row");
     await expect.element(rows.nth(60)).toBeInTheDocument();
     window.scrollTo(0, 900);

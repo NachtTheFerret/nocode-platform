@@ -92,6 +92,7 @@ export const PROBLEM: Record<EnvironmentProblem, string> = {
   failed: "L'API du projet a échoué",
   outdated: "Version ancienne de l'API d'administration : régénérez le projet",
   blocked: "Adresse bloquée : l'outil ne se connecte pas à cette adresse",
+  mismatch: "Une autre application répond à cette adresse",
 };
 
 /**
@@ -106,6 +107,7 @@ export const PROBLEM_SHORT: Record<EnvironmentProblem, string> = {
   failed: "API en échec",
   outdated: "Version ancienne",
   blocked: "Adresse bloquée",
+  mismatch: "Autre application",
 };
 
 /** A run the environment does not have (404), on its page and in the side pane. */

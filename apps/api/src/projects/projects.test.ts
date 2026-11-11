@@ -13,13 +13,15 @@ import {
   environmentsTable,
   projectsTable,
 } from "@repo/db";
-import type {
-  AdminEngine,
-  AdminMeta,
-  AdminRun,
-  AdminRuns,
-  AdminStep,
-  AdminWorkflows,
+import {
+  ADMIN_FEATURES,
+  type AdminApp,
+  type AdminEngine,
+  type AdminMeta,
+  type AdminRun,
+  type AdminRuns,
+  type AdminStep,
+  type AdminWorkflows,
 } from "@repo/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
@@ -28,7 +30,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DB } from "#src/database";
 import { LOOKUP } from "#src/projects/addresses";
 import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
+import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { KeyVault } from "#src/projects/key-vault";
+import { ProjectsService } from "#src/projects/projects.service";
 import { nowhere, startApp } from "#src/testing";
 
 const SECRET = "ab".repeat(32);
@@ -224,6 +228,20 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   if (mode === "shipping" && url.pathname === "/admin/v1/meta") {
     return answer(200, { ...meta, revision: 2, app: { id: "shipping" } });
   }
+  // An API of revision 2 of the app named in the path: it says which app it is, and describes it.
+  const revision2 = /^\/r2\/([a-z]+)(\/admin\/v1\/.*)$/.exec(url.pathname);
+  const path = revision2 ? revision2[2]! : decodeURIComponent(url.pathname);
+  if (revision2 && path === "/admin/v1/meta") {
+    return answer(200, {
+      ...meta,
+      revision: 2,
+      features: [...ADMIN_FEATURES],
+      app: { id: revision2[1] },
+    });
+  }
+  if (revision2 && path === "/admin/v1/app") {
+    return answer(200, descriptionOf(revision2[1]!));
+  }
   const old = mode === "old";
   if (old && ["/admin/v1/meta", "/admin/v1/engine"].includes(url.pathname)) {
     return answer(404, { statusCode: 404, message: `Cannot GET ${url.pathname}` });
@@ -238,7 +256,7 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
     [`/admin/v1/runs/${RUN}/steps/label`]: step,
     [`/admin/v1/runs/${RUN}/steps/notify.3.send:mail#1`]: { ...step, key: "notify.3.send:mail#1" },
   };
-  const body = routes[decodeURIComponent(url.pathname)];
+  const body = routes[path];
   const send = () =>
     body === undefined
       ? answer(404, { statusCode: 404, message: "No such run" })
@@ -247,6 +265,39 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   return mode === "slow" ? setTimeout(send, 100) : send();
 }
 const adminApi = createServer(serveAdminApi);
+
+/** What an app of revision 2 says it runs: `api` fulfils orders, `shipping` ships them. */
+function descriptionOf(app: string): AdminApp {
+  const workflow = (slug: string, inRequest = false) => ({
+    slug,
+    name: slug,
+    version: 1,
+    inRequest,
+    versions: [
+      {
+        version: 1,
+        trigger: inRequest
+          ? { type: "http", method: "POST", path: "/orders" }
+          : { type: "event", event: "order.created" },
+        emits: [],
+        waits: [],
+      },
+    ],
+  });
+  return {
+    id: app,
+    port: app === "api" ? 3000 : 3001,
+    serves:
+      app === "api" ? { root: true, modules: [] } : { root: false, modules: ["orders/shipping"] },
+    workflows:
+      app === "api"
+        ? [workflow("create-order", true), workflow("fulfill-order")]
+        : app === "shipping"
+          ? [workflow("ship-order")]
+          : [workflow("elsewhere-only")],
+    events: [{ name: "order.created", label: "Commande créée" }],
+  };
+}
 
 /** Another host, which must never receive a key that was not sealed for it. */
 const elsewhere: string[] = [];
@@ -1413,6 +1464,296 @@ describe("the projects of the platform and their environments", () => {
       // No key for a page: it is no admin API.
       expect(elsewhere).toEqual([""]);
       expect(received.at(-1)?.authorization).toBeUndefined();
+    });
+  });
+
+  describe("the health of each application, the reader of the runs, the kept descriptions", () => {
+    /** An address where nothing listens: a server closed as soon as it had its port. */
+    async function closedUrl() {
+      const server = createServer();
+      const url = await listen(server);
+      await promisify(server.close.bind(server))();
+      return url;
+    }
+
+    /** A project whose environment deploys these applications at these addresses. */
+    async function deployedAt(applications: { slug: string; type?: "api" | "web"; url: string }[]) {
+      const { body } = await api()
+        .post("/projects")
+        .send({
+          name: "Boutique",
+          applications: applications.map(({ slug, type = "api" }) => ({ slug, name: slug, type })),
+          environment: {
+            name: "Local",
+            deployments: applications.map(({ slug, type = "api", url }) => ({
+              application: slug,
+              deployed: true,
+              url,
+              ...(type === "api" ? { key: KEY } : {}),
+            })),
+          },
+        })
+        .expect(201);
+      const idOf = (slug: string) =>
+        body.applications.find((application: { slug: string }) => application.slug === slug)
+          .id as string;
+      return {
+        projectId: body.id as string,
+        environmentId: body.environments[0].id as string,
+        idOf,
+      };
+    }
+
+    beforeEach(() => {
+      app.get(EnvironmentHealthService).forget();
+    });
+
+    it("says how each application answers, and splits the runs between them by their workflows", async () => {
+      const { projectId, environmentId, idOf } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+        { slug: "shipping", url: `${adminUrl}/r2/shipping` },
+        { slug: "site", type: "web", url: elsewhereUrl },
+      ]);
+
+      const { body } = await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/health`)
+        .expect(200);
+
+      expect(body.applications).toEqual([
+        {
+          applicationId: idOf("api"),
+          state: "up",
+          self: "api",
+          revision: 2,
+          http: null,
+          figures: {
+            active: 1,
+            recent: { hours: 24, runs: 4, failed: 1 },
+            lastFailedAt: null,
+            overdue: null,
+          },
+        },
+        {
+          applicationId: idOf("shipping"),
+          state: "up",
+          self: "shipping",
+          revision: 2,
+          http: null,
+          figures: {
+            active: 1,
+            recent: { hours: 24, runs: 5, failed: 0 },
+            lastFailedAt: null,
+            overdue: null,
+          },
+        },
+        {
+          applicationId: idOf("site"),
+          state: "up",
+          self: null,
+          revision: null,
+          http: { status: 200 },
+          figures: null,
+        },
+      ]);
+      // One list for the environment, read once: the parts add up to it.
+      expect(body.environment).toMatchObject({
+        state: "up",
+        reader: idOf("api"),
+        revision: 2,
+        runs: { running: 1, waiting: 1 },
+        recent: { hours: 24, runs: 9, failed: 1 },
+        workflows: 2,
+        outbox: { pending: 2 },
+        unattributed: { workflows: [], recent: { runs: 0, failed: 0 } },
+      });
+      expect(body.notices).toEqual([]);
+      expect(received.filter((call) => call.path.endsWith("/workflows"))).toHaveLength(1);
+    });
+
+    it("reads the runs through the next API when one fails, and the state tells it", async () => {
+      const { projectId, environmentId, idOf } = await deployedAt([
+        { slug: "api", url: await closedUrl() },
+        { slug: "shipping", url: adminUrl },
+      ]);
+      const base = `/projects/${projectId}/environments/${environmentId}`;
+
+      const listed = await api().get(`${base}/runs`).expect(200);
+      const health = await api().get(`${base}/health`).expect(200);
+
+      expect(listed.body).toEqual(runs);
+      expect(health.body.applications.map((item: { state: string }) => item.state)).toEqual([
+        "unreachable",
+        "up",
+      ]);
+      expect(health.body.environment).toMatchObject({ state: "up", reader: idOf("shipping") });
+    });
+
+    it("never reads the runs where another application answers", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/shipping` },
+      ]);
+      const base = `/projects/${projectId}/environments/${environmentId}`;
+
+      const health = await api().get(`${base}/health`).expect(200);
+      const listed = await api().get(`${base}/runs`).expect(502);
+
+      expect(health.body.applications[0]).toMatchObject({ state: "mismatch", self: "shipping" });
+      expect(health.body.environment).toMatchObject({ state: "unread" });
+      expect(listed.body).toMatchObject({ problem: "mismatch" });
+      expect(received.some((call) => call.path.endsWith("/runs"))).toBe(false);
+    });
+
+    it("says when no API is deployed, and counts the workflows no description claims apart", async () => {
+      const none = await deployedAt([{ slug: "site", type: "web", url: elsewhereUrl }]);
+      // An API of revision 1 gives no description: its workflows are nobody's.
+      const old = await deployedAt([{ slug: "api", url: adminUrl }]);
+
+      const nothing = await api()
+        .get(`/projects/${none.projectId}/environments/${none.environmentId}/health`)
+        .expect(200);
+      const unclaimed = await api()
+        .get(`/projects/${old.projectId}/environments/${old.environmentId}/health`)
+        .expect(200);
+
+      expect(nothing.body.environment).toEqual({ state: "none" });
+      expect(nothing.body.applications).toEqual([
+        expect.objectContaining({ state: "up", http: { status: 200 } }),
+      ]);
+      expect(unclaimed.body.applications[0]).toMatchObject({
+        state: "up",
+        revision: 1,
+        figures: null,
+      });
+      expect(unclaimed.body.environment.unattributed).toEqual({
+        workflows: ["fulfill-order", "ship-order"],
+        recent: { runs: 9, failed: 1 },
+      });
+    });
+
+    it("tells an application that reads another database by a durable workflow the list does not know", async () => {
+      const { projectId, environmentId, idOf } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+        { slug: "other", url: `${adminUrl}/r2/other` },
+      ]);
+
+      const { body } = await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/health`)
+        .expect(200);
+
+      expect(body.notices).toEqual([{ kind: "notInDatabase", applicationId: idOf("other") }]);
+      expect(body.applications[1]).toMatchObject({ state: "up", figures: null });
+    });
+
+    it("shares one health between the callers of the same 5 s", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const path = `/projects/${projectId}/environments/${environmentId}/health`;
+
+      await Promise.all([api().get(path).expect(200), api().get(path).expect(200)]);
+      await api().get(path).expect(200);
+
+      expect(received.filter((call) => call.path.endsWith("/workflows"))).toHaveLength(1);
+    });
+
+    it("gives the description each API gave, live, then kept when it no longer answers", async () => {
+      const { projectId, environmentId, idOf } = await deployedAt([
+        { slug: "shipping", url: `${adminUrl}/r2/shipping` },
+      ]);
+      const path = `/projects/${projectId}/environments/${environmentId}/plan`;
+
+      const live = await api().get(path).expect(200);
+      mode = "closed";
+      app.get(AdminClient).forget();
+      const kept = await api().get(path).expect(200);
+
+      expect(live.body.applications).toEqual([
+        {
+          applicationId: idOf("shipping"),
+          source: "live",
+          readAt: expect.any(String),
+          plan: descriptionOf("shipping"),
+        },
+      ]);
+      expect(kept.body.applications).toEqual([
+        {
+          applicationId: idOf("shipping"),
+          source: "kept",
+          readAt: expect.any(String),
+          plan: descriptionOf("shipping"),
+          problem: "closed",
+        },
+      ]);
+    });
+
+    it("writes a kept description when it changes or was read long ago, at its address only", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "shipping", url: `${adminUrl}/r2/shipping` },
+      ]);
+      const path = `/projects/${projectId}/environments/${environmentId}/plan`;
+      const readAt = async () =>
+        (await db.select({ at: deploymentsTable.planReadAt }).from(deploymentsTable))[0]?.at;
+
+      await api().get(path).expect(200);
+      const first = await readAt();
+      app.get(AdminClient).forget();
+      await api().get(path).expect(200);
+      const same = await readAt();
+      await db.update(deploymentsTable).set({ planReadAt: sql`now() - interval '10 minutes'` });
+      app.get(AdminClient).forget();
+      await api().get(path).expect(200);
+      const refreshed = await readAt();
+      // A read that left from the old address writes nothing once the address changed.
+      const [row] = await db.select().from(deploymentsTable);
+      await app
+        .get(ProjectsService)
+        .keepPlan(row!.id, elsewhereUrl, { ...descriptionOf("shipping"), port: 9999 });
+
+      expect(same).toEqual(first);
+      expect(refreshed!.getTime()).toBeGreaterThan(first!.getTime());
+      const [kept] = await db.select({ plan: deploymentsTable.plan }).from(deploymentsTable);
+      expect((kept!.plan as AdminApp).port).toBe(3001);
+    });
+
+    it("keeps one layout of the Flux for the project, without boxes of applications it does not have", async () => {
+      const { projectId, idOf } = await deployedAt([{ slug: "api", url: adminUrl }]);
+      const path = `/projects/${projectId}/layout`;
+      const stranger = "0198f0b2-0000-7000-8000-00000000abcd";
+
+      const empty = await api().get(path).expect(200);
+      const saved = await api()
+        .put(path)
+        .send({
+          boxes: {
+            [`app:${idOf("api")}`]: { x: 10, y: 20 },
+            [`app:${stranger}`]: { x: 0, y: 0 },
+            database: { x: -5.5, y: 300 },
+          },
+        })
+        .expect(200);
+      await api()
+        .put(path)
+        .send({ boxes: { elsewhere: { x: 0, y: 0 } } })
+        .expect(400);
+      await api()
+        .put(path)
+        .send({ boxes: { database: { x: 200_000, y: 0 } } })
+        .expect(400);
+      const many = Object.fromEntries(
+        Array.from({ length: 65 }, (_, index) => [
+          `app:0198f0b2-0000-7000-8000-${String(index).padStart(12, "0")}`,
+          { x: 0, y: 0 },
+        ]),
+      );
+      await api().put(path).send({ boxes: many }).expect(400);
+      await api().get(`/projects/${stranger}/layout`).expect(404);
+
+      expect(empty.body).toEqual({ boxes: {}, updatedAt: null });
+      expect(saved.body).toEqual({
+        boxes: { [`app:${idOf("api")}`]: { x: 10, y: 20 }, database: { x: -5.5, y: 300 } },
+        updatedAt: expect.any(String),
+      });
+      expect((await api().get(path).expect(200)).body).toEqual(saved.body);
     });
   });
 });

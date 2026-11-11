@@ -24,7 +24,7 @@ import type { EditorHandle } from "#src/components/code-view-editor";
 import { CopyButton } from "#src/components/copy-button";
 import { highlightJson } from "#src/components/json-preview";
 import { IconButton } from "#src/components/ui/icon-button";
-import { MenuPopup, menuItem } from "#src/components/ui/menu";
+import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { copyAndAnnounce } from "#src/lib/clipboard";
 import { countOf, sizeOf } from "#src/lib/format";
 import { usePhone } from "#src/lib/media";
@@ -160,8 +160,7 @@ export function CodeView({
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           <CopyButton value={text} label="Copier la valeur" />
-          <Menu.Root
-            modal={false}
+          <MenuRoot
             onOpenChange={(open) => {
               if (open) {
                 setCompact(!(toolbar.current?.checkVisibility() ?? false));
@@ -201,7 +200,7 @@ export function CodeView({
                 <Minimize2 aria-hidden /> Copier sans espaces
               </Menu.Item>
             </MenuPopup>
-          </Menu.Root>
+          </MenuRoot>
         </div>
       </div>
       <Suspense fallback={<CodeFallback text={text} lines={lines} wrap={wrap} />}>

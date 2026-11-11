@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { httpRequest, shownUrl } from "./runtime";
 
@@ -14,11 +14,20 @@ const ANSWERS: Record<string, [number, Record<string, string>, string]> = {
   "/long": [422, { "content-type": "text/plain" }, "x".repeat(10_000)],
 };
 
+/** Resolved once the client lets go of the answer of /endless, which never ends. */
+let endlessClosed = Promise.withResolvers<void>();
+
 /** A service that keeps the headers of the last request it got. */
 let received: IncomingHttpHeaders = {};
 const server = createServer((request, response) => {
   received = request.headers;
-  const answer = ANSWERS[new URL(request.url ?? "/", "http://service").pathname];
+  const path = new URL(request.url ?? "/", "http://service").pathname;
+  if (path === "/endless") {
+    response.writeHead(503, { "content-type": "text/plain" }).write("z".repeat(1024));
+    response.on("close", () => endlessClosed.resolve());
+    return;
+  }
+  const answer = ANSWERS[path];
   if (answer) {
     const [status, headers, body] = answer;
     response.writeHead(status, headers).end(body);
@@ -38,6 +47,45 @@ afterAll(() => {
   server.closeAllConnections();
   server.close();
 });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/**
+ * The next call answers 500 with `chunks`, each given only once it is asked for: what it says is
+ * how far the answer was read, and whether it was let go. An error breaks the answer off there, as
+ * a connection that drops or the delay that runs out.
+ */
+function refusedAnswer(chunks: (Uint8Array | Error)[]) {
+  const read = { bytes: 0, cancelled: false };
+  let next = 0;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[next++];
+        if (chunk === undefined) {
+          controller.close();
+          return;
+        }
+        if (chunk instanceof Error) {
+          controller.error(chunk);
+          return;
+        }
+        read.bytes += chunk.length;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        read.cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(body, { status: 500, headers: { "content-type": "text/plain" } }),
+  );
+  return read;
+}
 
 describe("httpRequest", () => {
   it("sends no header for a value the run does not have", async () => {
@@ -121,6 +169,99 @@ describe("httpRequest", () => {
       { idempotencyKey: "k", attempt: 1 },
     ).catch((error: Error) => error.message);
     expect(long).toBe(`POST ${url}long answered 422: ${"x".repeat(500)}`);
+  });
+
+  // A service may answer megabytes, or never end: the worker keeps none of it in memory, and lets
+  // its connection go.
+  it("reads a refused answer of 10 MB no further than its failure shows, and lets the rest go", async () => {
+    const chunk = new Uint8Array(64 * 1024).fill("y".charCodeAt(0));
+    const read = refusedAnswer(Array.from({ length: 160 }, () => chunk));
+
+    const failure = await httpRequest(
+      { method: "POST", url: `${url}huge`, body: {} },
+      { idempotencyKey: "k", attempt: 1 },
+    ).catch((error: Error) => error.message);
+
+    expect(failure).toBe(`POST ${url}huge answered 500: ${"y".repeat(500)}`);
+    expect(read.bytes).toBe(chunk.length);
+    expect(read.cancelled).toBe(true);
+  });
+
+  it("fails at once on a refused answer that never ends, and frees its connection", async () => {
+    endlessClosed = Promise.withResolvers<void>();
+    const started = performance.now();
+
+    const failure = await httpRequest(
+      { method: "GET", url: `${url}endless` },
+      { idempotencyKey: "k", attempt: 1 },
+    ).catch((error: Error) => error.message);
+
+    expect(failure).toBe(`GET ${url}endless answered 503: ${"z".repeat(500)}`);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    await endlessClosed.promise;
+  }, 5_000);
+
+  // Where a chunk ends, or the read stops, inside a character: never a replacement character, nor
+  // half of an emoji (of a pair of UTF-16, or an emoji without its skin tone).
+  it("keeps the characters of a refused answer whole, wherever its chunks and its cut fall", async () => {
+    const failureOf = async (text: string, cuts: number[]) => {
+      const bytes = new TextEncoder().encode(text);
+      refusedAnswer(
+        [...cuts, bytes.length].map((end, index) => bytes.subarray(cuts[index - 1] ?? 0, end)),
+      );
+      return httpRequest(
+        { method: "GET", url: `${url}text` },
+        { idempotencyKey: "k", attempt: 1 },
+      ).catch((error: Error) => error.message);
+    };
+    const answered = `GET ${url}text answered 500: `;
+
+    // A chunk ends inside the 500th « é », of two bytes.
+    expect(await failureOf("é".repeat(700), [999])).toBe(answered + "é".repeat(500));
+    // The 500th character is the first half of an emoji in UTF-16, and a chunk ends inside one.
+    expect(await failureOf(`${"a".repeat(301)}${"😀".repeat(300)}`, [1002])).toBe(
+      answered + "a".repeat(301) + "😀".repeat(199),
+    );
+    // The read stops at its 2 004 bytes inside the skin tone of an emoji: left out with it.
+    expect(await failureOf(`aaaaa${"👍🏽".repeat(300)}`, [1001])).toBe(
+      answered + "aaaaa" + "👍🏽".repeat(249),
+    );
+  });
+
+  // Only the bytes left unread may go on with the last character read: a failure shows the whole
+  // of what came otherwise.
+  describe("shows the whole of a refused answer", () => {
+    const encoded = (text: string) => new TextEncoder().encode(text);
+    const failureOf = (...chunks: (Uint8Array | Error)[]) => {
+      refusedAnswer(chunks);
+      return httpRequest(
+        { method: "GET", url: `${url}text` },
+        { idempotencyKey: "k", attempt: 1 },
+      ).catch((error: Error) => error.message);
+    };
+    const answered = (text: string) => `GET ${url}text answered 500: ${text}`;
+
+    it("that breaks off: the connection drops, or the delay runs out", async () => {
+      expect
+        .soft(await failureOf(encoded("Bad request"), new TypeError("terminated")))
+        .toBe(answered("Bad request"));
+      expect
+        .soft(
+          await failureOf(
+            encoded('{"error":"quota exceeded"}'),
+            new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+          ),
+        )
+        .toBe(answered('{"error":"quota exceeded"}'));
+    });
+
+    it("of 500 characters then a space, or of 2 000 bytes that end it", async () => {
+      const five = "x".repeat(500);
+      expect.soft(await failureOf(encoded(`${five} `), encoded("and more"))).toBe(answered(five));
+      expect.soft(await failureOf(encoded(`${five}\n`))).toBe(answered(five));
+      expect.soft(await failureOf(encoded("😀".repeat(500)))).toBe(answered("😀".repeat(500)));
+      expect.soft(await failureOf(encoded("👍🏽".repeat(250)))).toBe(answered("👍🏽".repeat(250)));
+    });
   });
 
   it("leaves the query of the address out of its failure: a token may be in it", async () => {

@@ -1590,7 +1590,12 @@ describe("the versions of a workflow", () => {
   it("refuses an event that comes back in a way its emissions under way cannot be read", () => {
     const first = boutique();
     first.events.push({ id: "note.added", version: 1, payload: { id: { type: "uuid" } } });
-    const removed = generate(boutique(), generate(first).versions).versions;
+    // Gone for two generations: it stays in the state all the same.
+    const removed = generate(
+      boutique(),
+      generate(boutique(), generate(first).versions).versions,
+    ).versions;
+    expect(removed.events["note.added"]).toBeDefined();
     const back = boutique();
     back.events.push({ id: "note.added", version: 1, payload: { id: { type: "string" } } });
 

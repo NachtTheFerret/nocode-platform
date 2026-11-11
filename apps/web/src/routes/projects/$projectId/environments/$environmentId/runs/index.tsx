@@ -62,7 +62,7 @@ function RunsPage() {
   const pace = usePreference((preferences) => preferences.live);
   const pageSize = usePreference((preferences) => preferences.pageSize);
   const phone = usePhone();
-  const { project, environment } = useEnvironmentOf(projectId, environmentId);
+  const { project, environment, missing } = useEnvironmentOf(projectId, environmentId);
   const ids = { projectId, environmentId };
 
   const live = pace > 0 && query.after === undefined;
@@ -172,7 +172,7 @@ function RunsPage() {
 
   const crumbs = environmentCrumbs(
     ids,
-    { project: project?.name, environment: environment?.name },
+    { project: project?.name, environment: environment?.name, missing },
     { label: "Runs" },
   );
   const liveToggle = <LiveToggle reading={live} />;

@@ -23,13 +23,17 @@ export const Route = createFileRoute("/projects/$projectId/environments/$environ
 
 function EnvironmentPage() {
   const { projectId, environmentId } = Route.useParams();
-  const { projects, project, environment } = useEnvironmentOf(projectId, environmentId);
+  const { projects, project, environment, missing } = useEnvironmentOf(projectId, environmentId);
   const state = useEnvironmentState(projectId, environmentId);
   const ids = { projectId, environmentId };
-  const crumbs = environmentCrumbs(ids, { project: project?.name, environment: environment?.name });
+  const crumbs = environmentCrumbs(ids, {
+    project: project?.name,
+    environment: environment?.name,
+    missing,
+  });
 
   if (!environment) {
-    const title = projects.data ? "Environnement introuvable" : "Environnement";
+    const title = missing ? "Environnement introuvable" : "Environnement";
     return (
       <>
         <PageTitle parts={[title, project?.name]} />

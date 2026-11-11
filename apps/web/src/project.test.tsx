@@ -9,10 +9,22 @@ import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
   getAddEnvironmentMockHandler,
   getCheckEnvironmentMockHandler,
+  getListEnvironmentRunsMockHandler,
+  getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
+  getReadEnvironmentEngineMockHandler,
 } from "#src/api/generated/api.msw";
 import { setPreferences } from "#src/lib/preferences";
-import { LOCAL, PRODUCTION, project, PROJECT, up } from "#src/test-fixtures";
+import {
+  engine,
+  LOCAL,
+  PRODUCTION,
+  project,
+  PROJECT,
+  runs,
+  up,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -22,6 +34,10 @@ const worker = mockApi(
       ? up
       : { state: "refused", message: "The admin API refuses this key" },
   ),
+  // The overview of an environment just added, which the page opens.
+  getReadEnvironmentEngineMockHandler(engine),
+  getListEnvironmentWorkflowsMockHandler(workflows),
+  getListEnvironmentRunsMockHandler(runs),
 );
 
 const page = `/projects/${PROJECT}`;

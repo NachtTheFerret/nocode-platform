@@ -9,16 +9,7 @@ import {
   getReadEnvironmentEngineMockHandler,
 } from "#src/api/generated/api.msw";
 import { POLL_MS } from "#src/lib/polling";
-import {
-  engine,
-  LOCAL,
-  OTHER_RUN,
-  project,
-  PROJECT,
-  runs,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { engine, LOCAL, project, PROJECT, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -153,9 +144,11 @@ describe("the overview of an environment", () => {
     await expect.element(failures.getByText("fulfill-order")).toBeVisible();
     await expect.element(table.getByText("fulfill-order")).toBeVisible();
 
+    // A run of its own: the list already has the others.
+    const paid = "0198f0b2-0000-7000-8000-000000000006";
     worker.use(
       getListEnvironmentRunsMockHandler({
-        runs: [{ ...runs.runs[0]!, id: OTHER_RUN, workflow: "pay-order" }, ...runs.runs],
+        runs: [{ ...runs.runs[0]!, id: paid, workflow: "pay-order" }, ...runs.runs],
         next: null,
       }),
       getListEnvironmentWorkflowsMockHandler({
@@ -260,5 +253,47 @@ describe("the overview of an environment", () => {
       .element(screen.getByRole("heading", { name: "Environnement introuvable", level: 1 }))
       .toBeVisible();
     await expect.element(screen.getByRole("link", { name: "Revenir aux projets" })).toBeVisible();
+  });
+
+  // As the crumb of a project that is not there, and the title of the tab: not a name that is
+  // still on its way.
+  it("says « Environnement introuvable » in its crumb once the projects are read, and only then", async () => {
+    const read = Promise.withResolvers<void>();
+    worker.use(
+      http.get("*/projects", async () => {
+        await read.promise;
+        return HttpResponse.json({ projects: [project] });
+      }),
+    );
+    const screen = await renderApp(
+      `/projects/${PROJECT}/environments/0198f0b2-0000-7000-8000-0000000000ff`,
+    );
+    const crumbs = screen.getByRole("navigation", { name: "Fil d'Ariane" });
+
+    await expect.element(crumbs.getByText("Environnement", { exact: true })).toBeVisible();
+    expect(screen.getByText(/introuvable/).query()).toBeNull();
+
+    read.resolve();
+    await expect
+      .element(screen.getByRole("heading", { name: "Environnement introuvable", level: 1 }))
+      .toBeVisible();
+    await expect
+      .element(crumbs.getByText("Environnement introuvable", { exact: true }))
+      .toBeVisible();
+    expect(crumbs.getByText("Environnement", { exact: true }).query()).toBeNull();
+  });
+
+  it("says « Environnement introuvable » in the crumbs of the runs of an environment the project does not have", async () => {
+    const screen = await renderApp(
+      `/projects/${PROJECT}/environments/0198f0b2-0000-7000-8000-0000000000ff/runs`,
+    );
+
+    await expect
+      .element(
+        screen
+          .getByRole("navigation", { name: "Fil d'Ariane" })
+          .getByRole("link", { name: "Environnement introuvable" }),
+      )
+      .toBeVisible();
   });
 });

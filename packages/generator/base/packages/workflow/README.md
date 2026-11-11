@@ -422,7 +422,12 @@ commencé bien avant. Les runs de tous les workflows se lisent par pages sur l'i
 `defineBlock` pour un bloc custom, `httpRequest` pour un appel d'étape (avec sa clé d'idempotence),
 `shownUrl` pour l'URL d'un appel dans le journal, sans sa query, `toResponse` pour une réponse JSON.
 Un appel réussi sans corps rend `null` ; un appel refusé échoue avec son statut et le début de ce
-que le service a répondu.
+que le service a répondu, ses 500 premiers caractères : la réponse n'est lue que jusque-là, puis
+abandonnée, ce qui libère sa connexion ; une réponse de plusieurs mégaoctets, ou sans fin, ne reste
+pas en mémoire, et l'appel échoue dès ces caractères reçus. Une réponse coupée en route montre tout
+ce qui en est arrivé. La lecture s'arrête aussi à 2 004 octets, de quoi lire 501 caractères d'un
+point de code chacun : une écriture dont les caractères en prennent plusieurs (le devanagari, les
+émojis composés) en montre moins.
 
 Une app bundlée par Rspack doit aussi déclarer les dépendances externes de ce package.
 

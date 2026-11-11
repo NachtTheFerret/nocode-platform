@@ -37,8 +37,67 @@ export interface HttpResponse {
 
 const HTTP_TIMEOUT_MS = 30_000;
 
-/** What a failure says of the answer of the service: enough for its reason. */
+/** What a failure says of the answer of the service: enough for its reason, in characters. */
 const ANSWER_SHOWN = 500;
+
+/**
+ * What is read of it at most: one character more than it shows, of one code point, 4 bytes each at
+ * most. Text of one code point a character shows its ANSWER_SHOWN characters whole, or all of an
+ * answer that ends sooner; a script of several (combining marks, emoji sequences) shows fewer.
+ */
+const ANSWER_READ = (ANSWER_SHOWN + 1) * 4;
+
+/** Characters as a reader counts them: an emoji and its skin tone are one. */
+const graphemes = new Intl.Segmenter();
+
+const charactersOf = (text: string) =>
+  Array.from(graphemes.segment(text), ({ segment }) => segment);
+
+/**
+ * The start of a refused answer, as its failure shows it: read as far as ANSWER_SHOWN characters
+ * go and no further, since a service may answer megabytes, or never end; then the rest is let go,
+ * which frees the connection (an answer read to its end keeps it for the next attempt). A
+ * character cut by a chunk or by the end of the read is left out whole: never a replacement
+ * character, nor half of an emoji. An answer that breaks off says what it said so far, to its last
+ * character.
+ */
+async function answerStart(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return "";
+  }
+  const decoder = new TextDecoder();
+  let text = "";
+  let left = ANSWER_READ;
+  let ended = false;
+  try {
+    // One character more than it shows, counted as it shows them (without the spaces around): the
+    // last one shown is then whole.
+    while (left > 0 && charactersOf(text.trim()).length <= ANSWER_SHOWN) {
+      const { done, value } = await reader.read();
+      if (done) {
+        text += decoder.decode();
+        ended = true;
+        break;
+      }
+      const bytes = value.subarray(0, left);
+      left -= bytes.length;
+      // A sequence cut by the chunk waits in the decoder for the rest of its bytes.
+      text += decoder.decode(bytes, { stream: true });
+    }
+  } catch {
+    // Broken off (the connection, the delay): what came is all there is.
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const characters = charactersOf(text.trimStart());
+  // Stopped by the bytes it reads at most, short of the end, the last character read may go on in
+  // the bytes left unread. Stopped by the characters, the one more makes the last shown whole.
+  if (left === 0 && !ended) {
+    characters.pop();
+  }
+  return characters.slice(0, ANSWER_SHOWN).join("").trimEnd();
+}
 
 /**
  * An address as the journal shows it: without its query, its fragment or its credentials, which
@@ -84,9 +143,8 @@ export async function httpRequest(request: HttpRequest, info: StepInfo): Promise
     signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
   if (!response.ok) {
-    // What the service says is the reason of the failure; and a body left unread keeps its
-    // connection from serving the next attempt.
-    const answer = (await response.text().catch(() => "")).trim().slice(0, ANSWER_SHOWN);
+    // What the service says is the reason of the failure.
+    const answer = await answerStart(response);
     throw new Error(
       `${request.method} ${shownUrl(request.url)} answered ${response.status}${answer ? `: ${answer}` : ""}`,
     );

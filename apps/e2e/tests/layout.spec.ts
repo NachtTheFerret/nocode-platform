@@ -1,8 +1,8 @@
-import { type Page } from "@playwright/test";
+import { type Locator, type Page } from "@playwright/test";
 
 import { RUN, STEP, SYNC } from "#fixtures/data";
 import { measureContrast } from "#tests/contrast";
-import { expect, type Paths, settled, test } from "#tests/fixtures";
+import { expect, type Paths, settled, still, test } from "#tests/fixtures";
 import { expectLayout } from "#tests/layout-checks";
 
 // Every page of the console, over the fixed data, at the width of each project (phone, tablets,
@@ -357,3 +357,262 @@ for (const turned of [false, true]) {
     });
   });
 }
+
+/** A menu or a popover of the console: where it is, how it opens, and what a click acts on next. */
+interface Popup {
+  name: string;
+  path: (paths: Paths) => string;
+  trigger: (page: Page) => Locator;
+  popup: (page: Page) => Locator;
+  /** A click on a row of the page, and what shows it acted. */
+  act: (page: Page) => Promise<void>;
+}
+
+const clickRun = async (page: Page) => {
+  await page.getByRole("table", { name: "Runs" }).getByRole("row").nth(5).click();
+  await expect(page).toHaveURL(/[?&]run=/);
+};
+
+const POPUPS: Popup[] = [
+  {
+    name: "the menu of a filter",
+    path: (paths) => paths.runs(),
+    trigger: (page) => page.getByRole("button", { name: /^Statut/ }),
+    popup: (page) => page.getByRole("menu"),
+    act: clickRun,
+  },
+  {
+    name: "the menu of a row",
+    path: (paths) => paths.runs(),
+    trigger: (page) => page.getByRole("button", { name: /^Actions sur le run/ }).first(),
+    popup: (page) => page.getByRole("menu"),
+    act: clickRun,
+  },
+  {
+    name: "the panel of the columns",
+    path: (paths) => paths.runs(),
+    trigger: (page) => page.getByRole("button", { name: /^Colonnes/ }),
+    popup: (page) => page.getByRole("dialog"),
+    act: clickRun,
+  },
+  {
+    name: "the menu of a value",
+    path: (paths) => paths.run(RUN.failed, STEP.failed),
+    trigger: (page) => page.getByRole("button", { name: "Plus d'actions sur la valeur" }).first(),
+    popup: (page) => page.getByRole("menu"),
+    act: async (page) => {
+      await page
+        .getByRole("table", { name: "Étapes du run" })
+        .getByRole("row")
+        .filter({ hasText: STEP.undo })
+        .first()
+        .click();
+      await expect(page.getByRole("heading", { level: 2, name: STEP.undo })).toBeVisible();
+    },
+  },
+];
+
+const scrollOf = (page: Page) => page.evaluate(() => window.scrollY);
+
+/** A point of the page over neither the popup nor the sidebar: where a wheel scrolls the page. */
+async function pointBeside(page: Page, popup: Locator) {
+  const box = (await popup.boundingBox())!;
+  const main = (await page.locator("main").boundingBox())!;
+  const { height } = page.viewportSize()!;
+  const x = main.x + 24;
+  const y = [height - 24, 24].find(
+    (candidate) =>
+      x < box.x || x > box.x + box.width || candidate < box.y || candidate > box.y + box.height,
+  );
+  return { x, y: y ?? height - 24 };
+}
+
+/**
+ * A page of a Chromium that draws its scroll bars, as on a desktop: Playwright hides them in a
+ * headless one (`--hide-scrollbars`), and a describe cannot change how its worker launches it.
+ */
+const withScrollBars = test.extend({
+  context: async ({ playwright, baseURL, viewport }, provide) => {
+    const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
+    await provide(await browser.newContext({ baseURL, viewport }));
+    await browser.close();
+  },
+});
+
+/** How the viewer scrolls the page with a popup open, on the projects whose engine lets them. */
+const SCROLLS: {
+  by: string;
+  on: string[];
+  why: string;
+  scroll: (page: Page, popup: Locator) => Promise<void>;
+}[] = [
+  {
+    by: "the wheel",
+    on: ["desktop", "desktop-firefox"],
+    why: "WebKit mobile has no wheel",
+    scroll: async (page, popup) => {
+      const { x, y } = await pointBeside(page, popup);
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, 500);
+    },
+  },
+  {
+    by: "a key",
+    on: ["desktop-firefox", "ipad"],
+    why: "Chromium keeps the keys of a popup to it: they never scroll the page",
+    scroll: (page) => page.keyboard.press("PageDown"),
+  },
+  {
+    by: "the scroll bar",
+    on: ["desktop"],
+    why: "a scroll bar that a pointer presses: Chromium, which draws it here",
+    scroll: async (page) => {
+      const { inner, client } = await page.evaluate(() => ({
+        inner: window.innerWidth,
+        client: document.documentElement.clientWidth,
+      }));
+      expect(inner - client, "a scroll bar the pointer presses").toBeGreaterThan(0);
+      // On its track, low, under its thumb: the page goes down a screen.
+      await page.mouse.move((inner + client) / 2, page.viewportSize()!.height - 40);
+      await page.mouse.down();
+      await page.mouse.up();
+    },
+  },
+];
+
+// A menu or a popover follows its trigger, and the page keeps its scroll bar while one is open (it
+// is not modal): the viewer scrolling the page closes it, as it does a native select; else it went
+// off the screen with its trigger, open behind its clear backdrop, and the next click, on a row say,
+// only closed it. The page that moves by itself leaves it open (`web/runs-list.test.tsx`). A phone
+// has no wheel, and the touch that starts a swipe closes it.
+test.describe("a menu or a popover open as the page scrolls", () => {
+  only("on a desktop and the iPad", "desktop", "ipad");
+
+  for (const { by, on, why, scroll } of SCROLLS) {
+    test.describe(`by ${by}`, () => {
+      test.skip(({ projectName }) => !on.includes(projectName), why);
+      (by === "the scroll bar" ? withScrollBars : test)(
+        `closes when ${by} scrolls the page, and the next click acts`,
+        async ({ page, paths, openConsole }) => {
+          for (const { name, path, trigger, popup, act } of POPUPS) {
+            await openConsole(path(paths));
+            const room = await page.evaluate(
+              () => document.documentElement.scrollHeight - window.innerHeight,
+            );
+            expect(room, `${name}: a page that scrolls`).toBeGreaterThan(100);
+            await trigger(page).click();
+            await expect(popup(page), name).toBeVisible();
+            await still(page);
+            await scroll(page, popup(page));
+            await expect
+              .poll(() => scrollOf(page), `${name}: the page scrolled`)
+              .toBeGreaterThan(0);
+            await expect(popup(page), `${name}: closed by the scroll`).toHaveCount(0);
+            await act(page);
+          }
+        },
+      );
+    });
+  }
+
+  test("keeps a menu or a popover opened on a scrolled page open, by a click or the keyboard: neither it nor its first item scrolls the page", async ({
+    page,
+    paths,
+    openConsole,
+  }) => {
+    for (const { name, path, trigger: triggerOf, popup } of [
+      ...POPUPS,
+      // The last row of the list, at the bottom of the screen: its menu opens over it.
+      {
+        ...POPUPS[1]!,
+        name: "the menu of the last row",
+        trigger: (page: Page) => page.getByRole("button", { name: /^Actions sur le run/ }).last(),
+      },
+    ]) {
+      await openConsole(path(paths));
+      const trigger = triggerOf(page);
+      // As low in the screen as the page lets it, the page scrolled: a trigger at its top stays
+      // in sight under the top of the screen.
+      await trigger.evaluate((element) => {
+        const { top, bottom } = element.getBoundingClientRect();
+        const low = bottom - window.innerHeight + 24;
+        window.scrollBy(0, low > 0 ? low : Math.min(top - 64, 120));
+      });
+      await still(page);
+      const before = await scrollOf(page);
+      expect(before, `${name}: a scrolled page`).toBeGreaterThan(0);
+
+      await trigger.click();
+      await expect(popup(page), `${name}, by a click`).toBeVisible();
+      await still(page);
+      expect(await scrollOf(page), `${name}, by a click`).toBe(before);
+      await expect(popup(page), `${name}, by a click`).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(popup(page)).toHaveCount(0);
+
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      await expect(popup(page), `${name}, by the keyboard`).toBeVisible();
+      // Its first item has the focus.
+      await expect
+        .poll(() => popup(page).evaluate((element) => element.contains(document.activeElement)))
+        .toBe(true);
+      await still(page);
+      expect(await scrollOf(page), `${name}, by the keyboard`).toBe(before);
+      await expect(popup(page), `${name}, by the keyboard`).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(popup(page)).toHaveCount(0);
+    }
+  });
+
+  test("keeps a menu open while its list scrolls inside it, or a scroller of the page scrolls", async ({
+    page,
+    paths,
+    openConsole,
+    projectName,
+  }) => {
+    // Short: the list of a filter scrolls inside its menu; at 1024 px and under, the table of the
+    // runs scrolls sideways.
+    await page.setViewportSize({ width: Math.min(page.viewportSize()!.width, 1024), height: 300 });
+    await openConsole(paths.runs());
+    const menu = page.getByRole("menu");
+
+    await page.getByRole("button", { name: /^Statut/ }).click();
+    await expect(menu).toBeVisible();
+    await still(page);
+    expect(
+      await menu.evaluate((element) => element.scrollHeight > element.clientHeight),
+      "a list that scrolls",
+    ).toBe(true);
+    if (projectName === "ipad") {
+      await menu.evaluate((element) => element.scrollBy(0, 200));
+    } else {
+      const box = (await menu.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, 200);
+    }
+    await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await still(page);
+    expect(await scrollOf(page), "the page stays").toBe(0);
+    await expect(menu, "the menu of a filter, its list scrolled").toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+
+    await page
+      .getByRole("button", { name: /^Actions sur le run/ })
+      .first()
+      .click();
+    await expect(menu).toBeVisible();
+    const scrolled = await page.getByRole("table", { name: "Runs" }).evaluate((table) => {
+      let scroller = table.parentElement;
+      while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowX)) {
+        scroller = scroller.parentElement;
+      }
+      scroller!.scrollBy(120, 0);
+      return scroller!.scrollLeft;
+    });
+    expect(scrolled, "a table that scrolls sideways").toBeGreaterThan(0);
+    await still(page);
+    await expect(menu, "the menu of a row, its table scrolled sideways").toBeVisible();
+  });
+});

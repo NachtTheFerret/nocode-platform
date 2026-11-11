@@ -14,13 +14,14 @@ import {
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentRunMockHandler,
+  getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
 import { CopyButton } from "#src/components/copy-button";
 import { PageHeader } from "#src/components/page-header";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { IconButton } from "#src/components/ui/icon-button";
-import { MenuPopup, menuItem } from "#src/components/ui/menu";
+import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { Segmented } from "#src/components/ui/segmented";
 import {
   applyPreferences,
@@ -30,7 +31,17 @@ import {
   setPreferences,
   usePreference,
 } from "#src/lib/preferences";
-import { LOCAL, manyRuns, PROJECT, project, RUN, run, up, workflows } from "#src/test-fixtures";
+import {
+  LOCAL,
+  manyRuns,
+  PROJECT,
+  project,
+  RUN,
+  run,
+  step,
+  up,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -39,6 +50,8 @@ const worker = mockApi(
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(manyRuns(60)),
   getReadEnvironmentRunMockHandler(run),
+  // The failed step a run opens on.
+  getReadEnvironmentStepMockHandler(step),
 );
 
 afterEach(() => {
@@ -162,12 +175,12 @@ describe("the theme", () => {
 
 function RowMenu() {
   return (
-    <Menu.Root>
+    <MenuRoot>
       <Menu.Trigger render={<Button variant="outline" />}>Actions</Menu.Trigger>
       <MenuPopup>
         <Menu.Item className={menuItem}>Copier l'identifiant</Menu.Item>
       </MenuPopup>
-    </Menu.Root>
+    </MenuRoot>
   );
 }
 

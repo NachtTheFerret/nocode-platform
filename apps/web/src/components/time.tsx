@@ -1,19 +1,21 @@
-import { usePreferences } from "#src/lib/preferences";
-import { duration } from "#src/lib/runs";
-import { describe, useNow } from "#src/lib/time";
+import { usePreference } from "#src/lib/preferences";
+import { describe, duration, useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 /**
  * A date as the viewer chose to read it, relative or absolute; its full value, local and UTC to
- * the millisecond, in its tooltip and its `dateTime`.
+ * the millisecond, in its tooltip and its `dateTime`. On one line, unless `className` lets it wrap
+ * (`whitespace-normal`: between the date and the hour, in a narrow fact).
  */
 export function Time({ value, className }: { value: string | null; className?: string }) {
-  const preferences = usePreferences();
+  // Only what a date reads by: a column resized or the live mode turned off draws no date again.
+  const dates = usePreference((preferences) => preferences.dates);
+  const timeZone = usePreference((preferences) => preferences.timeZone);
   const now = useNow();
   if (value === null) {
     return <span className="text-muted-foreground">—</span>;
   }
-  const { shown, title } = describe(value, preferences, now);
+  const { shown, title } = describe(value, { dates, timeZone }, now);
   return (
     <time dateTime={value} title={title} className={cn("whitespace-nowrap", className)}>
       {shown}

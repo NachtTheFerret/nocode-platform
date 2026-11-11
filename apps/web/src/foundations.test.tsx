@@ -1,0 +1,382 @@
+// What every page stands on: the size of the text and of the targets, how words wrap, the colours
+// of production, the motion of popups and dialogs, the title of the tab, the one live region of
+// the copies, and the scroll kept on the way back.
+import "./styles.css";
+import { Menu } from "@base-ui/react/menu";
+import { X } from "lucide-react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render } from "vitest-browser-react";
+import { userEvent } from "vitest/browser";
+
+import {
+  getCheckEnvironmentMockHandler,
+  getListEnvironmentRunsMockHandler,
+  getListEnvironmentWorkflowsMockHandler,
+  getListProjectsMockHandler,
+  getReadEnvironmentRunMockHandler,
+} from "#src/api/generated/api.msw";
+import { CopyButton } from "#src/components/copy-button";
+import { PageHeader } from "#src/components/page-header";
+import { Button } from "#src/components/ui/button";
+import { DialogShell } from "#src/components/ui/dialog";
+import { IconButton } from "#src/components/ui/icon-button";
+import { MenuPopup, menuItem } from "#src/components/ui/menu";
+import { Segmented } from "#src/components/ui/segmented";
+import {
+  applyPreferences,
+  DEFAULT_PREFERENCES,
+  getPreferences,
+  resetPreferences,
+  setPreferences,
+  usePreference,
+} from "#src/lib/preferences";
+import { LOCAL, manyRuns, PROJECT, project, run, up, workflows } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+mockApi(
+  getListProjectsMockHandler({ projects: [project] }),
+  getCheckEnvironmentMockHandler(up),
+  getListEnvironmentWorkflowsMockHandler(workflows),
+  getListEnvironmentRunsMockHandler(manyRuns(60)),
+  getReadEnvironmentRunMockHandler(run),
+);
+
+afterEach(() => {
+  resetPreferences();
+  applyPreferences(getPreferences());
+  delete document.documentElement.dataset.motionOff;
+  vi.restoreAllMocks();
+});
+
+const transitions = () =>
+  document.getAnimations().filter((animation) => animation instanceof CSSTransition);
+
+/** The transitions of `element` and of what is inside it. */
+const within = (element: Element) =>
+  transitions().filter((transition) =>
+    element.contains((transition.effect as KeyframeEffect | null)?.target ?? null),
+  );
+
+describe("the text and the targets", () => {
+  it("sizes the text from the choice of the viewer, in the style sheet", () => {
+    const sizes = (["small", "medium", "large"] as const).map((textSize) => {
+      applyPreferences({ ...DEFAULT_PREFERENCES, textSize });
+      return getComputedStyle(document.documentElement).fontSize;
+    });
+
+    expect(sizes).toEqual(["14px", "15px", "16px"]);
+    expect(document.documentElement.style.fontSize).toBe("");
+  });
+
+  it("gives an icon button a target of 24 px at least, whatever the size of the text", async () => {
+    applyPreferences({ ...DEFAULT_PREFERENCES, textSize: "small" });
+    const screen = await render(
+      <IconButton label="Fermer">
+        <X aria-hidden />
+      </IconButton>,
+    );
+
+    const box = screen.getByRole("button", { name: "Fermer" }).element().getBoundingClientRect();
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
+  });
+
+  it("names an icon button by its label, and gives its key from the keymap", async () => {
+    const screen = await render(
+      <IconButton label="Relire maintenant" shortcut="refresh">
+        <X aria-hidden />
+      </IconButton>,
+    );
+
+    const button = screen.getByRole("button", { name: "Relire maintenant", exact: true });
+    await expect.element(button).toHaveAttribute("title", "Relire maintenant (R)");
+    await expect.element(button).toHaveAttribute("aria-keyshortcuts", "R");
+  });
+});
+
+describe("a long word", () => {
+  it("never squeezes a column of a table below its longest word", async () => {
+    const screen = await render(
+      <div style={{ width: 200 }}>
+        <table>
+          <tbody>
+            <tr>
+              <td>fulfill-order</td>
+              <td>Déclencheur</td>
+              <td>12345</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>,
+    );
+
+    for (const cell of screen.container.querySelectorAll("td")) {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      // One line each: a word is never cut letter by letter to make the table fit.
+      expect(range.getClientRects(), cell.textContent ?? "").toHaveLength(1);
+    }
+  });
+
+  it("still wraps when nothing else can, instead of widening the page", async () => {
+    const screen = await render(<p style={{ width: 120 }}>{"x".repeat(80)}</p>);
+
+    const paragraph = screen.container.querySelector("p")!;
+    expect(paragraph.scrollWidth).toBeLessThanOrEqual(120);
+  });
+
+  it("keeps the scroll bar of the page in its place", () => {
+    expect(getComputedStyle(document.documentElement).scrollbarGutter).toBe("stable");
+  });
+});
+
+describe("production", () => {
+  it("is marked in a colour of its own, never in the red of a failure", async () => {
+    const screen = await render(
+      <>
+        <PageHeader crumbs={[{ label: "Production" }]} environment="Production" />
+        <span className="text-status-failed">Échoué</span>
+      </>,
+    );
+
+    const badge = screen.getByText("Production", { exact: true }).last().element();
+    const failed = screen.getByText("Échoué").element();
+    expect(getComputedStyle(badge).color).not.toBe(getComputedStyle(failed).color);
+    expect(getComputedStyle(badge).color).not.toBe(getComputedStyle(document.body).color);
+  });
+});
+
+describe("the theme", () => {
+  it("is drawn at once: no control fades to it on its own", async () => {
+    applyPreferences({ ...DEFAULT_PREFERENCES, theme: "dark" });
+    const screen = await render(<Button variant="outline">Réessayer</Button>);
+    await expect.element(screen.getByRole("button")).toBeVisible();
+
+    applyPreferences({ ...DEFAULT_PREFERENCES, theme: "light" });
+
+    expect(transitions()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(transitions()).toEqual([]);
+    expect(document.documentElement.dataset.switching).toBeUndefined();
+  });
+});
+
+function RowMenu() {
+  return (
+    <Menu.Root>
+      <Menu.Trigger render={<Button variant="outline" />}>Actions</Menu.Trigger>
+      <MenuPopup>
+        <Menu.Item className={menuItem}>Copier l'identifiant</Menu.Item>
+      </MenuPopup>
+    </Menu.Root>
+  );
+}
+
+describe("a menu", () => {
+  it("comes in with a short fade from its trigger, opened with a pointer", async () => {
+    const screen = await render(<RowMenu />);
+
+    await screen.getByRole("button", { name: "Actions" }).click();
+
+    const popup = screen.getByRole("menu");
+    await expect.element(popup).toBeVisible();
+    const moving = within(popup.element());
+    expect(moving.map((transition) => transition.transitionProperty).toSorted()).toEqual([
+      "opacity",
+      "scale",
+    ]);
+    expect(
+      moving.every((transition) => Number(transition.effect?.getTiming().duration) <= 150),
+    ).toBe(true);
+  });
+
+  it("opens at once from the keyboard, and closes at once with Escape", async () => {
+    const screen = await render(<RowMenu />);
+    screen.getByRole("button", { name: "Actions" }).element().focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    const popup = screen.getByRole("menu");
+    await expect.element(popup).toHaveAttribute("data-instant");
+    expect(within(popup.element())).toEqual([]);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(popup).not.toBeInTheDocument();
+  });
+});
+
+describe("a segmented control", () => {
+  it("shows the focus ring of an option at once: only the colours of a choice fade", async () => {
+    await render(
+      <Segmented
+        label="Thème"
+        value="dark"
+        options={[
+          { value: "dark", label: "Sombre" },
+          { value: "light", label: "Clair" },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+
+    await userEvent.tab();
+
+    expect(document.activeElement?.textContent).toBe("Sombre");
+    expect(transitions().map((transition) => transition.transitionProperty)).not.toContain(
+      "box-shadow",
+    );
+  });
+});
+
+describe("a dialog", () => {
+  it("comes in with a short fade the first time too, though it mounts already open", async () => {
+    // As the palette and the sheet of shortcuts do: their code loads as they are first asked for.
+    const screen = await render(
+      <DialogShell open onOpenChange={() => {}} label="Palette">
+        <p>Dedans</p>
+      </DialogShell>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Palette" });
+    await expect.element(dialog).toBeInTheDocument();
+    const backdrop = document.querySelector(".motion-backdrop")!;
+    expect(
+      within(dialog.element())
+        .map((transition) => transition.transitionProperty)
+        .toSorted(),
+    ).toEqual(["opacity", "scale"]);
+    expect(within(backdrop).map((transition) => transition.transitionProperty)).toEqual([
+      "opacity",
+    ]);
+    expect(
+      within(dialog.element()).every(
+        (transition) => Number(transition.effect?.getTiming().duration) <= 150,
+      ),
+    ).toBe(true);
+    // And the focus in it from the first frame: typing is never held back.
+    await expect.element(dialog).toHaveFocus();
+  });
+
+  it("closes at once from the keyboard: a key typed next never lands in it", async () => {
+    let open = true;
+    const screen = await render(
+      <DialogShell open onOpenChange={(next) => (open = next)} label="Palette">
+        <input aria-label="Chercher" autoFocus />
+      </DialogShell>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Palette" });
+    await expect.element(dialog).toBeVisible();
+    // Its focus in it, as a viewer would type.
+    await expect.element(screen.getByRole("textbox", { name: "Chercher" })).toHaveFocus();
+    const element = dialog.element();
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.poll(() => open).toBe(false);
+    await screen.rerender(
+      <DialogShell open={false} onOpenChange={(next) => (open = next)} label="Palette">
+        <input aria-label="Chercher" />
+      </DialogShell>,
+    );
+    // Marked to go at once, or already gone (a busy machine may draw a frame in between).
+    expect(element.hasAttribute("data-instant") || !element.isConnected).toBe(true);
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(transitions()).toEqual([]);
+  });
+
+  it("fades out, its backdrop with it, when closed with a pointer", async () => {
+    let open = true;
+    const shell = (isOpen: boolean) => (
+      <DialogShell open={isOpen} onOpenChange={(next) => (open = next)} label="Palette">
+        <p>Dedans</p>
+      </DialogShell>
+    );
+    const screen = await render(shell(true));
+    const dialog = screen.getByRole("dialog", { name: "Palette" });
+    await expect.element(dialog).toBeVisible();
+    // Past its entrance.
+    await expect.poll(transitions).toEqual([]);
+
+    await userEvent.click(document.body, { position: { x: 5, y: 5 } });
+    expect(open).toBe(false);
+    await screen.rerender(shell(false));
+
+    expect(dialog.element().hasAttribute("data-instant")).toBe(false);
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
+});
+
+describe("a preference", () => {
+  it("renders again only the components that read it", async () => {
+    let renders = 0;
+    function Theme() {
+      const theme = usePreference((preferences) => preferences.theme);
+      return <span ref={() => void (renders += 1)}>{theme}</span>;
+    }
+    const screen = await render(<Theme />);
+    await expect.element(screen.getByText("dark")).toBeVisible();
+    const before = renders;
+
+    setPreferences({ live: 0, tables: { runs: { order: [], hidden: [], sizes: {}, pinned: [] } } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(renders).toBe(before);
+
+    setPreferences({ theme: "light" });
+    await expect.element(screen.getByText("light")).toBeVisible();
+  });
+});
+
+describe("the title of the tab", () => {
+  it("is the page's, and the only one", async () => {
+    await renderApp(`/projects/${PROJECT}/environments/${LOCAL}/runs`);
+
+    await expect.poll(() => document.title).toBe("Runs · Local");
+    // The page of the test runner has a title of its own.
+    const titles = [...document.querySelectorAll("title")]
+      .map((title) => title.textContent)
+      .filter((title) => title !== "Vitest Browser Tester");
+    expect(titles).toEqual(["Runs · Local"]);
+  });
+});
+
+describe("a copy", () => {
+  it("says it in the one live region of the page, and shows it on its button", async () => {
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const screen = await render(
+      <>
+        <CopyButton value="0198f0b2" label="Copier l'identifiant" />
+        <CopyButton value="label" label="Copier la clé" />
+      </>,
+    );
+
+    await screen.getByRole("button", { name: "Copier l'identifiant" }).click();
+
+    expect(writeText).toHaveBeenCalledWith("0198f0b2");
+    await expect
+      .element(screen.getByRole("button", { name: "Copier l'identifiant" }))
+      .toHaveAttribute("data-state", "copied");
+    // One region for the page, none per button.
+    expect(screen.container.querySelectorAll('[role="status"]')).toHaveLength(0);
+    const regions = [...document.querySelectorAll('[role="status"][aria-live="polite"]')];
+    expect(regions).toHaveLength(1);
+    await expect.poll(() => regions[0]!.textContent).toBe("Copié");
+  });
+});
+
+describe("the way back", () => {
+  it("lands where the list was, not at its top", async () => {
+    const screen = await renderApp(`/projects/${PROJECT}/environments/${LOCAL}/runs`);
+    const rows = screen.getByRole("table", { name: "Runs" }).getByRole("row");
+    await expect.element(rows.nth(60)).toBeInTheDocument();
+    window.scrollTo(0, 900);
+    const scrolled = window.scrollY;
+    expect(scrolled).toBeGreaterThan(0);
+
+    await rows.nth(40).dblClick();
+    await expect
+      .element(screen.getByRole("heading", { name: /fulfill-order/, level: 1 }))
+      .toBeVisible();
+    screen.router.history.back();
+
+    await expect.element(rows.nth(60)).toBeInTheDocument();
+    await expect.poll(() => window.scrollY).toBe(scrolled);
+  });
+});

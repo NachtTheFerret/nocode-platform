@@ -55,6 +55,24 @@ function read(): Preferences {
   }
 }
 
+/**
+ * `next`, with what did not change kept from `before`: a reader of one part of the preferences
+ * (a theme, the layout of one table) renders again only when that part changes.
+ */
+function share(before: Preferences, next: Preferences): Preferences {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  if (same(before, next)) {
+    return before;
+  }
+  const tables = Object.fromEntries(
+    Object.entries(next.tables).map(([id, table]) => {
+      const kept = before.tables[id];
+      return [id, kept && same(kept, table) ? kept : table];
+    }),
+  );
+  return { ...next, tables: same(before.tables, tables) ? before.tables : tables };
+}
+
 // Through `read`: a browser that refuses the site its storage throws on `localStorage` itself.
 let current = read();
 const listeners = new Set<() => void>();
@@ -69,7 +87,7 @@ function notify() {
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key === PREFERENCES_KEY || event.key === null) {
-      current = read();
+      current = share(current, read());
       notify();
     }
   });
@@ -85,12 +103,21 @@ export function usePreferences() {
   return useSyncExternalStore(subscribe, () => current);
 }
 
+/**
+ * One preference, or one part of them: the component renders again only when it changes. `select`
+ * picks a value or a part as it is (`(p) => p.tables.runs`), never one it builds: a new object at
+ * each read would never be the same.
+ */
+export function usePreference<T>(select: (preferences: Preferences) => T): T {
+  return useSyncExternalStore(subscribe, () => select(current));
+}
+
 export function getPreferences() {
   return current;
 }
 
 export function setPreferences(change: Partial<Preferences>) {
-  current = preferencesSchema.parse({ ...current, ...change });
+  current = share(current, preferencesSchema.parse({ ...current, ...change }));
   try {
     localStorage.setItem(PREFERENCES_KEY, JSON.stringify(current));
   } catch {
@@ -113,16 +140,35 @@ export function setTablePreferences(table: string, change: Partial<ColumnPrefere
   setPreferences({ tables: { ...current.tables, [table]: { ...before, ...change } } });
 }
 
-/** Relative to the size the browser sets, which the viewer may have raised. */
-const TEXT_SIZES = { small: "87.5%", medium: "93.75%", large: "100%" } as const;
+/** The background of each theme in sRGB (`--background` of styles.css), for the browser around it. */
+const THEME_COLOR = { dark: "#0d0e11", light: "#ffffff" } as const;
 
-/** Applies the theme, the density and the size of the text to the page. */
+/**
+ * Applies the theme, the density and the size of the text to the page; styles.css sizes the text
+ * from `data-text-size`, one step larger on a touch screen.
+ */
 export function applyPreferences(preferences: Preferences, root = document.documentElement) {
   const dark =
     preferences.theme === "dark" ||
     (preferences.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  // A new theme is drawn at once: without this, every control with a colour transition would
+  // fade to it on its own while the rest of the page snaps.
+  const switching = root.classList.contains("dark") !== dark;
+  if (switching) {
+    root.dataset.switching = "";
+  }
   root.classList.toggle("dark", dark);
   root.style.colorScheme = dark ? "dark" : "light";
   root.dataset.density = preferences.density;
-  root.style.fontSize = TEXT_SIZES[preferences.textSize];
+  root.dataset.textSize = preferences.textSize;
+  // A size set inline (an older first script) would win over the one styles.css gives.
+  root.style.removeProperty("font-size");
+  root
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", THEME_COLOR[dark ? "dark" : "light"]);
+  if (switching) {
+    // The new colours are computed while transitions are off, then they are on again.
+    void getComputedStyle(root.ownerDocument.body ?? root).color;
+    setTimeout(() => delete root.dataset.switching, 0);
+  }
 }

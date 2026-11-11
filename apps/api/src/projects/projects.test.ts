@@ -1,6 +1,9 @@
+import { createCipheriv, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { type AddressInfo, isIP, type LookupFunction } from "node:net";
+import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 
 import type { INestApplication } from "@nestjs/common";
 import { type Db, environmentsTable, projectsTable } from "@repo/db";
@@ -12,17 +15,20 @@ import type {
   AdminStep,
   AdminWorkflows,
 } from "@repo/schemas";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DB } from "#src/database";
+import { LOOKUP } from "#src/projects/addresses";
 import { AdminClient } from "#src/projects/admin-client";
+import { KeyVault } from "#src/projects/key-vault";
 import { nowhere, startApp } from "#src/testing";
 
 const SECRET = "ab".repeat(32);
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
 const RUN = "0198f0b2-7f1c-7a3e-9b2d-4c5e6f708192";
+const MEGABYTE = 1024 * 1024;
 
 const workflows: AdminWorkflows = {
   workflows: [
@@ -110,14 +116,31 @@ const step: AdminStep = {
   matchedOccurrenceId: null,
 };
 
+/** A step whose output weighs `megabytes`, as JSON: a value the platform must not hold whole. */
+const heavyStep = (megabytes: number) =>
+  Buffer.from(JSON.stringify({ ...step, output: "x".repeat(megabytes * MEGABYTE) }));
+
 /**
  * How the admin API of the test answers: as it should, as a project of revision 0 (no `meta`),
  * as one that refuses what it is sent (400), or as each failure of a real one.
  */
-let mode: "ok" | "old" | "refuses" | "refuses-all" | "closed" | "garbage" | "redirect" | "silent" =
-  "ok";
+let mode:
+  | "ok"
+  | "slow"
+  | "old"
+  | "refuses"
+  | "refuses-at-length"
+  | "refuses-all"
+  | "refuses-loudly"
+  | "closed"
+  | "garbage"
+  | "redirect"
+  | "silent"
+  | "stalls"
+  | "heavy"
+  | "bomb" = "ok";
 const received: { path: string; query: string; authorization: string | undefined }[] = [];
-const adminApi = createServer((incoming, response) => {
+function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   const url = new URL(incoming.url ?? "/", "http://admin");
   received.push({
     path: decodeURIComponent(url.pathname),
@@ -129,20 +152,44 @@ const adminApi = createServer((incoming, response) => {
   if (mode === "silent") {
     return;
   }
+  if (mode === "stalls") {
+    // The headers, the start of a body, then nothing: the timeout must cover the body too.
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write('{"workflows": [');
+    return;
+  }
   if (mode === "redirect") {
-    return response.writeHead(302, { location: "/elsewhere" }).end();
+    return response.writeHead(302, { location: "/elsewhere?token=a-secret#part" }).end();
   }
   if (mode === "closed") {
     return answer(404, { statusCode: 404, message: "Not Found" });
   }
   if (incoming.headers.authorization !== `Bearer ${KEY}`) {
-    return answer(401, { statusCode: 401, message: "A key of the admin API is expected" });
+    // Loudly: a body bigger than what a client buffers on its own, so that an unread one holds
+    // its connection.
+    const message = mode === "refuses-loudly" ? "x".repeat(MEGABYTE) : "A key is expected";
+    return answer(401, { statusCode: 401, message });
   }
   if (mode === "garbage") {
     return answer(200, { something: "else" });
   }
   if (mode === "refuses-all" || (mode === "refuses" && url.pathname === "/admin/v1/runs")) {
     return answer(400, { statusCode: 400, message: "status: Invalid option" });
+  }
+  if (mode === "refuses-at-length" && url.pathname === "/admin/v1/runs") {
+    return answer(400, { statusCode: 400, message: "x".repeat(5000) });
+  }
+  if (mode === "heavy" && url.pathname.includes("/steps/")) {
+    const body = heavyStep(20);
+    return response
+      .writeHead(200, { "content-type": "application/json", "content-length": body.length })
+      .end(body);
+  }
+  if (mode === "bomb" && url.pathname.includes("/steps/")) {
+    // A few hundred kilobytes that inflate to 32 MB, sent with no length.
+    return response
+      .writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" })
+      .end(gzipSync(heavyStep(32)));
   }
   const old = mode === "old";
   if (old && ["/admin/v1/meta", "/admin/v1/engine"].includes(url.pathname)) {
@@ -159,17 +206,47 @@ const adminApi = createServer((incoming, response) => {
     [`/admin/v1/runs/${RUN}/steps/notify.3.send:mail#1`]: { ...step, key: "notify.3.send:mail#1" },
   };
   const body = routes[decodeURIComponent(url.pathname)];
-  return body === undefined
-    ? answer(404, { statusCode: 404, message: "No such run" })
-    : answer(200, body);
+  const send = () =>
+    body === undefined
+      ? answer(404, { statusCode: 404, message: "No such run" })
+      : answer(200, body);
+  // Slow: requests made together are still in flight together.
+  return mode === "slow" ? setTimeout(send, 100) : send();
+}
+const adminApi = createServer(serveAdminApi);
+
+/** Another host, which must never receive a key that was not sealed for it. */
+const elsewhere: string[] = [];
+const elsewhereApi = createServer((incoming, response) => {
+  elsewhere.push(incoming.headers.authorization ?? "");
+  response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(meta));
 });
+
+async function listen(server: Server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** A key as the platform sealed it before keys were bound to their environment: format v1. */
+function sealedInVersion1(key: string) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(SECRET, "hex"), nonce);
+  const sealed = Buffer.concat([cipher.update(key, "utf8"), cipher.final()]);
+  return [
+    "v1",
+    ...[nonce, cipher.getAuthTag(), sealed].map((part) => part.toString("base64")),
+  ].join(".");
+}
 
 describe("the projects of the platform and their environments", () => {
   let app: INestApplication;
   let db: Db;
   let adminUrl: string;
+  let elsewhereUrl: string;
 
   const api = () => request(app.getHttpServer());
+  const connections = promisify(adminApi.getConnections.bind(adminApi));
 
   async function project(name = "Boutique") {
     const { body } = await api().post("/projects").send({ name }).expect(201);
@@ -187,25 +264,40 @@ describe("the projects of the platform and their environments", () => {
     return body.id as string;
   }
 
+  async function rowOf(environmentId: string) {
+    const [row] = await db
+      .select()
+      .from(environmentsTable)
+      .where(eq(environmentsTable.id, environmentId));
+    return row!;
+  }
+
   beforeAll(async () => {
-    adminApi.listen(0, "127.0.0.1");
-    await once(adminApi, "listening");
-    adminUrl = `http://127.0.0.1:${(adminApi.address() as AddressInfo).port}`;
-    app = await startApp({ env: { ENVIRONMENT_KEYS_SECRET: SECRET } });
+    adminUrl = await listen(adminApi);
+    elsewhereUrl = await listen(elsewhereApi);
+    // Its fake admin APIs are on this machine, which `public` refuses.
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET, ENVIRONMENT_ADDRESSES: "any" },
+    });
+    // Listening once: supertest would bind a server per request, one request after the other.
+    await app.listen(0, "127.0.0.1");
     db = app.get<Db>(DB);
   });
 
   beforeEach(async () => {
     mode = "ok";
     received.length = 0;
+    elsewhere.length = 0;
     app.get(AdminClient).forget();
     await db.delete(projectsTable);
   });
 
   afterAll(async () => {
     await app.close();
-    adminApi.closeAllConnections();
-    adminApi.close();
+    for (const server of [adminApi, elsewhereApi]) {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it("creates a project and its environments, and never gives back a key", async () => {
@@ -224,13 +316,20 @@ describe("the projects of the platform and their environments", () => {
       }),
     ]);
     expect(JSON.stringify(body)).not.toContain(KEY);
-    const [row] = await db
-      .select({ adminKey: environmentsTable.adminKey })
-      .from(environmentsTable)
-      .where(eq(environmentsTable.id, environmentId));
-    // Sealed: a copy of the database gives no key.
-    expect(row?.adminKey).not.toContain(KEY);
-    expect(row?.adminKey.startsWith("v1.")).toBe(true);
+    const row = await rowOf(environmentId);
+    // Sealed, and bound to its environment: a copy of the database gives no key.
+    expect(row.adminKey).not.toContain(KEY);
+    expect(row.adminKey.startsWith("v2.")).toBe(true);
+  });
+
+  it("keeps an address as its origin and its path, normalized", async () => {
+    const projectId = await project();
+    const port = new URL(adminUrl).port;
+    await environment(projectId, { url: `HTTP://127.0.0.1:${port}/api/../admin/v1/` });
+
+    const { body } = await api().get("/projects").expect(200);
+
+    expect(body.projects[0].environments[0].url).toBe(adminUrl);
   });
 
   it.each([
@@ -241,9 +340,40 @@ describe("the projects of the platform and their environments", () => {
       { name: "Local", url: "http://localhost:3000", key: "short" },
     ],
     [
+      "an environment whose key holds a line break",
+      "environments",
+      { name: "Local", url: "http://localhost:3000", key: `${KEY}\n${KEY}` },
+    ],
+    [
+      "an environment whose key is too long",
+      "environments",
+      { name: "Local", url: "http://localhost:3000", key: "k".repeat(513) },
+    ],
+    [
       "an environment at an address that is no http",
       "environments",
       { name: "Local", url: "ftp://host", key: KEY },
+    ],
+    [
+      "an environment at an address with credentials",
+      "environments",
+      { name: "Local", url: "http://user:password@localhost:3000", key: KEY },
+    ],
+    [
+      // The suffix /admin/v1/<what is read> would go in the query, and the path be anything.
+      "an environment at an address with a query",
+      "environments",
+      { name: "Local", url: "http://localhost:3000/latest/meta-data?", key: KEY },
+    ],
+    [
+      "an environment at an address with a fragment",
+      "environments",
+      { name: "Local", url: "http://169.254.169.254/latest/meta-data/#", key: KEY },
+    ],
+    [
+      "an environment at an address too long",
+      "environments",
+      { name: "Local", url: `http://localhost:3000/${"a".repeat(2048)}`, key: KEY },
     ],
     [
       "an environment without a name",
@@ -255,6 +385,20 @@ describe("the projects of the platform and their environments", () => {
 
     await api().post(target).send(payload).expect(400);
   });
+
+  it.each(["", "pas une adresse"])(
+    "refuses an environment at %j, which is no address, with the message of the field",
+    async (url) => {
+      const projectId = await project();
+
+      const { body } = await api()
+        .post(`/projects/${projectId}/environments`)
+        .send({ name: "Local", url, key: KEY })
+        .expect(400);
+
+      expect(body.message).toEqual(["url: Une adresse en http:// ou https://"]);
+    },
+  );
 
   it("refuses two environments of one name in a project", async () => {
     const projectId = await project();
@@ -310,6 +454,8 @@ describe("the projects of the platform and their environments", () => {
     expect(engineOf.body).toMatchObject({ statusCode: 502, problem: "outdated" });
     // What it said of its revision is kept: the meta is asked once.
     expect(received.filter((call) => call.path === "/admin/v1/meta")).toHaveLength(1);
+    // Told from a closed API by an empty page of runs, not by counting every run twice.
+    expect(received.filter((call) => call.path === "/admin/v1/workflows")).toHaveLength(1);
   });
 
   it("relays the meta and the engine of a project of revision 1", async () => {
@@ -326,6 +472,30 @@ describe("the projects of the platform and their environments", () => {
     expect(workflowsOf.body).toEqual(activeWorkflows);
   });
 
+  it("asks an environment once what several pages ask it at the same time", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    const base = `/projects/${projectId}/environments/${environmentId}`;
+    // Connections to Postgres open beforehand: opening one takes longer than the answers wait.
+    await Promise.all([1, 2, 3].map(() => db.execute(sql`select pg_sleep(0.05)`)));
+    mode = "slow";
+
+    const [state, workflowsOf, engineOf] = await Promise.all([
+      api().get(`${base}/state`).expect(200),
+      api().get(`${base}/workflows`).expect(200),
+      api().get(`${base}/engine`).expect(200),
+    ]);
+
+    expect(state.body).toMatchObject({ state: "up", workflows: 2 });
+    expect(workflowsOf.body).toEqual(activeWorkflows);
+    expect(engineOf.body).toEqual(engine);
+    expect(received.map((call) => `${call.path}${call.query}`).toSorted()).toEqual([
+      "/admin/v1/engine",
+      "/admin/v1/meta",
+      "/admin/v1/workflows?counts=active",
+    ]);
+  });
+
   it("answers 400 when the project refuses what the platform sends", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
@@ -336,6 +506,19 @@ describe("the projects of the platform and their environments", () => {
       .expect(400);
 
     expect(body.message).toMatch(/refuses this request: status: Invalid option/);
+  });
+
+  it("repeats no more than the start of a refusal", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    mode = "refuses-at-length";
+
+    const { body } = await api()
+      .get(`/projects/${projectId}/environments/${environmentId}/runs`)
+      .expect(400);
+
+    expect(body.message).toMatch(/refuses this request: x+…$/);
+    expect(body.message.length).toBeLessThan(400);
   });
 
   it("keeps a 400 of the project a problem of the environment where the platform made the request", async () => {
@@ -351,13 +534,20 @@ describe("the projects of the platform and their environments", () => {
   });
 
   it.each([
-    ["refuses the key", { key: "another-key-of-the-admin-api-entirely" }, "ok", "refused"],
-    ["has its admin API closed", {}, "closed", "closed"],
-    ["answers out of the contract", {}, "garbage", "incompatible"],
-    ["is not there", { url: `http://${nowhere}` }, "ok", "unreachable"],
+    ["refuses the key", { key: "another-key-of-the-admin-api-entirely" }, "ok", "refused", /./],
+    ["has its admin API closed", {}, "closed", "closed", /./],
+    ["answers out of the contract", {}, "garbage", "incompatible", /./],
+    // A connection tried, and refused: not a port that fetch refuses on its own (a bad port).
+    [
+      "is not there",
+      { url: `http://${nowhere}` },
+      "ok",
+      "unreachable",
+      /cannot be reached: ECONNREFUSED$/,
+    ],
   ] as const)(
     "says what is wrong with an environment that %s",
-    async (_name, options, answers, state) => {
+    async (_name, options, answers, state, message) => {
       const projectId = await project();
       const environmentId = await environment(projectId, options);
       mode = answers;
@@ -366,11 +556,11 @@ describe("the projects of the platform and their environments", () => {
         .get(`/projects/${projectId}/environments/${environmentId}/state`)
         .expect(200);
 
-      expect(body).toEqual({ state, message: expect.any(String) });
+      expect(body).toEqual({ state, message: expect.stringMatching(message) });
     },
   );
 
-  it("does not follow a redirect, which could carry the key elsewhere", async () => {
+  it("does not follow a redirect, which could carry the key elsewhere, and says where it leads", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
     mode = "redirect";
@@ -380,6 +570,9 @@ describe("the projects of the platform and their environments", () => {
       .expect(200);
 
     expect(body).toEqual({ state: "failed", message: expect.stringMatching(/redirect/) });
+    // Its address and path, not what its query or fragment carry.
+    expect(body.message).toContain(`${adminUrl}/elsewhere`);
+    expect(body.message).not.toContain("a-secret");
     expect(received.map((item) => item.path)).toEqual(["/admin/v1/meta"]);
   });
 
@@ -400,6 +593,62 @@ describe("the projects of the platform and their environments", () => {
       expect(Date.now() - started).toBeLessThan(7000);
     },
   );
+
+  it(
+    "gives up on an environment that starts an answer and never ends it",
+    { timeout: 10_000 },
+    async () => {
+      const projectId = await project();
+      const environmentId = await environment(projectId);
+      mode = "stalls";
+      const started = Date.now();
+
+      const { body } = await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/state`)
+        .expect(200);
+
+      expect(body).toEqual({ state: "unreachable", message: expect.stringMatching(/within 5 s/) });
+      expect(Date.now() - started).toBeLessThan(7000);
+    },
+  );
+
+  it.each([
+    ["sent whole", "heavy"],
+    ["compressed, that inflates beyond it", "bomb"],
+  ] as const)(
+    "refuses an answer larger than 16 MB, %s",
+    { timeout: 20_000 },
+    async (_name, answers) => {
+      const projectId = await project();
+      const environmentId = await environment(projectId);
+      mode = answers;
+
+      const { body } = await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}/steps/label`)
+        .expect(502);
+
+      expect(body).toEqual({
+        statusCode: 502,
+        problem: "failed",
+        message: expect.stringMatching(/larger than 16 MB/),
+      });
+    },
+  );
+
+  it("lets go of the connection of an answer it does not read", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId, {
+      key: "another-key-of-the-admin-api-entirely",
+    });
+    mode = "refuses-loudly";
+
+    for (let poll = 0; poll < 20; poll += 1) {
+      await api().get(`/projects/${projectId}/environments/${environmentId}/state`).expect(200);
+    }
+
+    // Each refusal read or cancelled: the connections are reused or closed, not held.
+    await vi.waitFor(async () => expect(await connections()).toBeLessThan(5), { timeout: 2000 });
+  });
 
   it("relays the runs with their filters, a run, and a step whose key has to be encoded", async () => {
     const projectId = await project();
@@ -440,6 +689,18 @@ describe("the projects of the platform and their environments", () => {
     expect(body).toEqual({ statusCode: 502, problem: "refused", message: expect.any(String) });
   });
 
+  it("says a closed admin API when a run is asked of it, not a missing run", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    mode = "closed";
+
+    const { body } = await api()
+      .get(`/projects/${projectId}/environments/${environmentId}/runs/${RUN}`)
+      .expect(502);
+
+    expect(body).toEqual({ statusCode: 502, problem: "closed", message: expect.any(String) });
+  });
+
   it("answers 404 for a run the environment does not have, a project or an environment that does not exist", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
@@ -456,6 +717,100 @@ describe("the projects of the platform and their environments", () => {
       .expect(404);
   });
 
+  it("never puts a key in what it answers, even one that cannot be sent", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    // Stored before keys were checked: a line break makes it no header value.
+    const broken = `${KEY}\n${KEY}`;
+    const sealed = app
+      .get(KeyVault)
+      .seal(broken, { environmentId, url: (await rowOf(environmentId)).url });
+    await db
+      .update(environmentsTable)
+      .set({ adminKey: sealed })
+      .where(eq(environmentsTable.id, environmentId));
+    const base = `/projects/${projectId}/environments/${environmentId}`;
+
+    const state = await api().get(`${base}/state`).expect(200);
+    const listed = await api().get(`${base}/runs`).expect(502);
+
+    expect(state.body.state).not.toBe("up");
+    expect(JSON.stringify(state.body)).not.toContain(KEY);
+    expect(JSON.stringify(listed.body)).not.toContain(KEY);
+  });
+
+  it("opens a key for the environment and the address it was sealed for, and no other", async () => {
+    const projectId = await project();
+    const moved = await environment(projectId);
+    const production = await environment(projectId, { name: "Production" });
+    const other = await environment(projectId, { name: "Staging" });
+    // Someone who can write the table, without the secret: an address changed, a key copied.
+    await db
+      .update(environmentsTable)
+      .set({ url: elsewhereUrl })
+      .where(eq(environmentsTable.id, moved));
+    await db
+      .update(environmentsTable)
+      .set({ adminKey: (await rowOf(production)).adminKey })
+      .where(eq(environmentsTable.id, other));
+
+    await api().get(`/projects/${projectId}/environments/${moved}/state`).expect(500);
+    await api().get(`/projects/${projectId}/environments/${other}/state`).expect(500);
+
+    expect(elsewhere).toEqual([]);
+    expect(received).toEqual([]);
+  });
+
+  it("opens a key sealed before keys were bound, and binds it", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    await db
+      .update(environmentsTable)
+      .set({ adminKey: sealedInVersion1(KEY) })
+      .where(eq(environmentsTable.id, environmentId));
+
+    const { body } = await api()
+      .get(`/projects/${projectId}/environments/${environmentId}/state`)
+      .expect(200);
+
+    expect(body.state).toBe("up");
+    expect(received[0]?.authorization).toBe(`Bearer ${KEY}`);
+    expect((await rowOf(environmentId)).adminKey.startsWith("v2.")).toBe(true);
+  });
+
+  // A uuid in capitals is the same uuid: the route takes it, and Postgres finds the row.
+  it("reads an environment whose id is written in capitals", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    const base = `/projects/${projectId}/environments/${environmentId.toUpperCase()}`;
+
+    const state = await api().get(`${base}/state`).expect(200);
+    const listed = await api().get(`${base}/runs`).expect(200);
+
+    expect(state.body.state).toBe("up");
+    expect(listed.body).toEqual(runs);
+  });
+
+  it("binds a key sealed before keys were bound to its environment, whatever case its id was read in", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    await db
+      .update(environmentsTable)
+      .set({ adminKey: sealedInVersion1(KEY) })
+      .where(eq(environmentsTable.id, environmentId));
+
+    await api()
+      .get(`/projects/${projectId}/environments/${environmentId.toUpperCase()}/state`)
+      .expect(200);
+    const { body } = await api()
+      .get(`/projects/${projectId}/environments/${environmentId}/state`)
+      .expect(200);
+
+    // Up: the key opened, and the admin API took it.
+    expect(body.state).toBe("up");
+    expect((await rowOf(environmentId)).adminKey.startsWith("v2.")).toBe(true);
+  });
+
   it("removes an environment, and a project with its environments", async () => {
     const projectId = await project();
     const kept = await environment(projectId, { name: "Production" });
@@ -468,4 +823,140 @@ describe("the projects of the platform and their environments", () => {
     await api().get(`/projects/${projectId}/environments/${kept}/state`).expect(404);
     expect(await db.select().from(environmentsTable)).toEqual([]);
   });
+});
+
+/** The names of the tests, resolved as a DNS would: each address of a name must be checked. */
+const NAMES: Record<string, string[]> = {
+  "here.test": ["127.0.0.1"],
+  "metadata.test": ["169.254.169.254"],
+  "mixed.test": ["127.0.0.1", "169.254.169.254"],
+};
+const lookupOfTests: LookupFunction = (hostname, options, callback) => {
+  const addresses = NAMES[hostname]?.map((address) => ({ address, family: isIP(address) }));
+  if (addresses === undefined) {
+    const missing = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
+      code: "ENOTFOUND",
+    });
+    callback(missing, "");
+  } else if (options.all) {
+    callback(null, addresses);
+  } else {
+    callback(null, addresses[0]!.address, addresses[0]!.family);
+  }
+};
+
+describe("the addresses of environments the platform connects to", () => {
+  // An app under each setting, and an admin API on this machine that counts its connections.
+  let anyApp: INestApplication;
+  let publicApp: INestApplication;
+  let port: string;
+  let connections = 0;
+  const server = createServer(serveAdminApi).on("connection", () => {
+    connections += 1;
+  });
+
+  beforeAll(async () => {
+    port = new URL(await listen(server)).port;
+    [anyApp, publicApp] = await Promise.all([
+      startApp({
+        env: { ENVIRONMENT_KEYS_SECRET: SECRET, ENVIRONMENT_ADDRESSES: "any" },
+        override: (builder) => builder.overrideProvider(LOOKUP).useValue(lookupOfTests),
+      }),
+      startApp({ env: { ENVIRONMENT_KEYS_SECRET: SECRET, ENVIRONMENT_ADDRESSES: "public" } }),
+    ]);
+    await Promise.all([anyApp.listen(0, "127.0.0.1"), publicApp.listen(0, "127.0.0.1")]);
+  });
+
+  beforeEach(async () => {
+    mode = "ok";
+    connections = 0;
+    await anyApp.get<Db>(DB).delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await Promise.all([anyApp.close(), publicApp.close()]);
+    server.closeAllConnections();
+    server.close();
+  });
+
+  /** An environment at `url`, added through `app`: its state, and the answer to its runs. */
+  async function read(app: INestApplication, url: string) {
+    const api = () => request(app.getHttpServer());
+    const { body: project } = await api().post("/projects").send({ name: "Boutique" }).expect(201);
+    const { body: environment } = await api()
+      .post(`/projects/${project.id}/environments`)
+      .send({ name: "Local", url, key: KEY })
+      .expect(201);
+    const base = `/projects/${project.id}/environments/${environment.id}`;
+    const { body: state } = await api().get(`${base}/state`).expect(200);
+    const runs = await api().get(`${base}/runs`);
+    return { state, runs };
+  }
+
+  it("reaches an environment of this machine under any, by its address or a name, and refuses it under public, saying why", async () => {
+    const byAddress = await read(anyApp, `http://127.0.0.1:${port}`);
+    const byName = await read(anyApp, `http://here.test:${port}`);
+    expect(byAddress.state).toMatchObject({ state: "up" });
+    expect(byName.state).toMatchObject({ state: "up" });
+    expect(connections).toBeGreaterThan(0);
+    connections = 0;
+
+    const { state, runs } = await read(publicApp, `http://127.0.0.1:${port}`);
+
+    expect(state).toEqual({
+      state: "blocked",
+      message: `http://127.0.0.1:${port} leads to 127.0.0.1, an address the platform does not connect to: loopback (127.0.0.0/8), this server, refused as ENVIRONMENT_ADDRESSES is public`,
+    });
+    expect(runs.status).toBe(502);
+    expect(runs.body).toEqual({ statusCode: 502, problem: "blocked", message: state.message });
+    expect(connections).toBe(0);
+  });
+
+  it("refuses under public a name of this machine, as the system resolves it", async () => {
+    const { state } = await read(publicApp, `http://localhost:${port}`);
+
+    expect(state.state).toBe("blocked");
+    expect(state.message).toMatch(
+      /^http:\/\/localhost:\d+ leads to (::1|127\.0\.0\.1), an address the platform does not connect to: loopback/,
+    );
+    expect(connections).toBe(0);
+  });
+
+  it.each([
+    // What is typed, what the platform keeps of it, and where it leads.
+    [
+      "a name that resolves to it",
+      "http://metadata.test",
+      "http://metadata.test",
+      "169.254.169.254",
+      "",
+    ],
+    [
+      "a name that resolves to it and to this machine",
+      "http://mixed.test:PORT",
+      "http://mixed.test:PORT",
+      "169.254.169.254",
+      "",
+    ],
+    [
+      "its IPv4-mapped form",
+      "http://[::ffff:169.254.169.254]/",
+      "http://[::ffff:a9fe:a9fe]",
+      "::ffff:a9fe:a9fe",
+      "the IPv4-mapped form of 169.254.169.254, ",
+    ],
+  ])(
+    "refuses under any the metadata address of the cloud, reached by %s, without a connection",
+    async (_name, typed, kept, address, form) => {
+      const { state, runs } = await read(anyApp, typed.replace("PORT", port));
+
+      expect(state).toEqual({
+        state: "blocked",
+        message: `${kept.replace("PORT", port)} leads to ${address}, an address the platform does not connect to: ${form}link-local (169.254.0.0/16), where clouds serve the metadata of their servers`,
+      });
+      expect(runs.body).toEqual({ statusCode: 502, problem: "blocked", message: state.message });
+      expect(JSON.stringify([state, runs.body])).not.toContain(KEY);
+      expect(connections).toBe(0);
+    },
+  );
 });

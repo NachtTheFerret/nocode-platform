@@ -16,7 +16,8 @@ export function PageHeading({ children, className }: { children: ReactNode; clas
     const element = heading.current;
     if (focusPending) {
       focusPending = false;
-      element?.focus();
+      // Where the page is scrolled stays: the router may have restored it.
+      element?.focus({ preventScroll: true });
     }
     return () => {
       if (element && document.activeElement === element) {

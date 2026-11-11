@@ -5,6 +5,16 @@ import { playwright } from "@vitest/browser-playwright";
 import { msw } from "msw/vite";
 import { defineConfig } from "vitest/config";
 
+// Same paths as behind Caddy in production. /api goes to the API of dev, or to the one
+// API_PROXY_TARGET names (the e2e starts its own). An IP: the API listens on 127.0.0.1, which
+// `localhost` may not resolve to.
+const proxy = {
+  "/api": {
+    target: process.env.API_PROXY_TARGET || "http://127.0.0.1:3000",
+    rewrite: (path: string) => path.replace(/^\/api/, ""),
+  },
+};
+
 export default defineConfig({
   plugins: [
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
@@ -24,18 +34,18 @@ export default defineConfig({
     // browser test, which then holds two copies of React).
     entries: ["index.html", "src/**/*.{ts,tsx}"],
   },
-  server: {
-    // Same paths as behind Caddy in production; `vite preview` uses them too.
-    proxy: {
-      "/api": { target: "http://localhost:3000", rewrite: (path) => path.replace(/^\/api/, "") },
-    },
-  },
+  server: { proxy },
+  preview: { proxy },
   test: {
+    // No CI runs here: a stray `.only` would skip the rest of its file without a word.
+    allowOnly: false,
     browser: {
       enabled: true,
       headless: true,
       provider: playwright(),
       instances: [{ browser: "chromium" }],
+      // A laptop, not the default 414 px: the phone layout is tested where a test asks for it.
+      viewport: { width: 1280, height: 800 },
     },
   },
 });

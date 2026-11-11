@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { Button } from "#src/components/ui/button";
@@ -15,7 +16,6 @@ import {
 import { describe, useNow } from "#src/lib/time";
 
 export const Route = createFileRoute("/settings/")({
-  head: () => ({ meta: [{ title: "Réglages" }] }),
   component: SettingsPage,
 });
 
@@ -30,17 +30,15 @@ function SettingsPage() {
 
   return (
     <>
-      <PageHeader crumbs={[{ label: "Réglages" }]} />
-      <div className="mx-auto max-w-3xl space-y-6 p-6">
-        <div className="flex flex-wrap items-center gap-3">
+      <PageTitle parts={["Réglages"]} />
+      <PageHeader width="narrow" crumbs={[{ label: "Réglages" }]} />
+      <PageBody width="narrow" className="gap-6">
+        {/* The button at the end of the line of the title; at the start of its own when it goes
+            under it: the note grows to push it, which no margin does once it has wrapped. */}
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
           <PageHeading>Réglages</PageHeading>
-          <span className="text-sm text-muted-foreground">Gardés dans ce navigateur.</span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="ml-auto"
-            onClick={() => resetPreferences()}
-          >
+          <span className="grow text-sm text-muted-foreground">Gardés dans ce navigateur.</span>
+          <Button variant="outline" size="sm" onClick={() => resetPreferences()}>
             <RotateCcw aria-hidden /> Tout réinitialiser
           </Button>
         </div>
@@ -97,7 +95,17 @@ function SettingsPage() {
           </Setting>
           <Setting
             label="Fuseau"
-            hint="Une date montre toujours sa valeur exacte, locale et UTC, au survol."
+            hint={
+              <>
+                {/* A finger has no tooltip: what shows the exact value then. */}
+                <span className="[@media(hover:none)]:hidden">
+                  Au survol, une date montre toujours sa valeur exacte, locale et UTC.
+                </span>
+                <span className="[@media(hover:hover)]:hidden">
+                  Le format « Absolues » montre chaque date exacte, dans ce fuseau.
+                </span>
+              </>
+            }
           >
             <Segmented
               label="Fuseau des dates"
@@ -167,7 +175,7 @@ function SettingsPage() {
             />
           </Setting>
         </Section>
-      </div>
+      </PageBody>
     </>
   );
 }
@@ -183,14 +191,28 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Setting({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/**
+ * A setting: its name and what it does, its control beside them when the row has room, under them
+ * otherwise, as wide as the row on a phone. The choices of a control never wrap.
+ */
+function Setting({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-      <div className="min-w-48 flex-1">
+      <div className="min-w-0 grow basis-48">
         <div className="text-sm font-medium">{label}</div>
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       </div>
-      {children}
+      <div className="max-w-full shrink-0 max-sm:w-full max-sm:[&>[role=group]]:flex max-sm:[&>[role=group]>button]:flex-1">
+        {children}
+      </div>
     </div>
   );
 }

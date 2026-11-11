@@ -1,13 +1,41 @@
+import { Drawer } from "@base-ui/react/drawer";
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Menu } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { pageColumn, type PageWidth } from "#src/components/page-frame";
+import { buttonVariants } from "#src/components/ui/button";
+import { IconButton } from "#src/components/ui/icon-button";
+import { type EnvironmentIds, homeLink, overviewLink, projectLink, runsLink } from "#src/lib/links";
+import { navigation } from "#src/lib/navigation";
 import { cn } from "#src/lib/utils";
 
 export interface Crumb {
   label: ReactNode;
   /** A link, but the last crumb, which is the page. */
   link?: LinkProps;
+}
+
+/**
+ * The crumbs of a page of an environment: Projets › its project › it, then `tail`. A name not
+ * read yet says what it stands for.
+ */
+export function environmentCrumbs(
+  ids: EnvironmentIds,
+  names: { project?: string | undefined; environment?: string | undefined },
+  ...tail: Crumb[]
+): Crumb[] {
+  return [
+    { label: "Projets", link: homeLink() },
+    { label: names.project ?? "Projet", link: projectLink(ids.projectId) },
+    { label: names.environment ?? "Environnement", link: overviewLink(ids) },
+    ...tail,
+  ];
+}
+
+/** The crumb of the runs of an environment, under it. */
+export function runsCrumb(ids: EnvironmentIds): Crumb {
+  return { label: "Runs", link: runsLink(ids) };
 }
 
 /**
@@ -20,62 +48,175 @@ export function isProduction(name: string) {
 }
 
 /**
- * The bar at the top of a page: where it is, as links, and what acts on it. The environment of
- * the page shows its name; a production one stands out.
+ * Next to the name of an environment named like a production one, in a list: a mark in a colour
+ * of its own, never the red of a failure, which a healthy production would wear for nothing.
+ */
+export function ProductionMark({ name }: { name: string }) {
+  return isProduction(name) ? (
+    <span className="rounded border border-production/50 px-1 font-mono text-[0.68rem] font-medium tracking-wider text-production uppercase">
+      prod
+    </span>
+  ) : null;
+}
+
+/**
+ * The bar at the top of a page, on one line at every width, the height every sticky offset reads
+ * (`--header-h`): below `lg`, the button of the navigation; where the page is, as links, cut to
+ * the parent and the page on a phone; the environment of the page, a production one standing out;
+ * what acts on it. The bar spans the page; its line takes the column of the body (`width`, the
+ * same as the body's: every page of the console has one), whose gutters it has: from `lg`, the
+ * crumbs start over the heading.
  */
 export function PageHeader({
   crumbs,
   environment,
   actions,
+  width = "wide",
 }: {
   crumbs: Crumb[];
   environment?: string;
   actions?: ReactNode;
+  width?: PageWidth;
 }) {
   return (
-    <header className="sticky top-0 z-10 flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background/90 px-4 py-1.5 backdrop-blur">
-      <nav aria-label="Fil d'Ariane" className="min-w-0">
-        <ol className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
-          {crumbs.map((crumb, index) => {
-            const last = index === crumbs.length - 1;
-            return (
-              <li key={index} className="flex min-w-0 items-center gap-1">
-                {index > 0 && (
-                  <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                )}
-                {crumb.link && !last ? (
-                  <Link
-                    {...crumb.link}
-                    className="truncate text-muted-foreground hover:text-foreground"
-                  >
-                    {crumb.label}
-                  </Link>
-                ) : (
-                  <span
-                    aria-current={last ? "page" : undefined}
-                    className={cn("truncate", last && "font-medium")}
-                  >
-                    {crumb.label}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-      {environment && (
-        <span
-          className={cn(
-            "rounded border px-1.5 py-0.5 font-mono text-[0.7rem] font-medium tracking-wider uppercase",
-            isProduction(environment)
-              ? "border-status-failed/50 bg-status-failed/10 text-status-failed"
-              : "border-status-completed/40 text-status-completed",
-          )}
+    // Opaque: a blur would be computed again on every frame of a scroll, for a shade hardly seen.
+    // What it holds is always in sight: the scroll padding of the page, which keeps what the
+    // keyboard reaches out from under it, must not take the page back to its top when one of its
+    // controls takes the focus (their static place is up there).
+    <header className="sticky top-0 z-10 h-(--header-h) border-b bg-background pt-(--safe-top) [&_*]:scroll-mt-[calc(var(--header-h)*-1)]">
+      <div
+        className={cn(
+          "flex h-full items-center gap-2 pr-4 pl-2 md:gap-3 md:pr-6 lg:pl-6",
+          pageColumn[width],
+        )}
+      >
+        <Drawer.Trigger
+          handle={navigation}
+          data-navigation-trigger=""
+          render={
+            <IconButton
+              size="icon-sm"
+              label="Ouvrir la navigation"
+              shortcut="sidebar"
+              className="lg:hidden"
+            />
+          }
         >
-          {environment}
-        </span>
-      )}
-      <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>
+          <Menu aria-hidden />
+        </Drawer.Trigger>
+        {/* On a touch screen, where `calc-size()` is not known, a name cut to 24 px has a target
+            that sticks out 10 px on each side: on a phone, past the gap of 8 px, it would take the
+            last pixels of the button before it. */}
+        <nav
+          aria-label="Fil d'Ariane"
+          className="min-w-0 flex-1 max-md:pointer-coarse:not-supports-[width:calc-size(auto,size)]:ml-[calc(11px-0.5rem)]"
+        >
+          <ol className="flex min-w-0 items-center gap-1 text-sm">
+            {crumbs.map((crumb, index) => {
+              const last = index === crumbs.length - 1;
+              // On a phone, the parent and the page: the drawer has the rest.
+              const parent = index === crumbs.length - 2;
+              // Cut with an ellipsis when the bar is short of room: whole in its tooltip.
+              const title = typeof crumb.label === "string" ? crumb.label : undefined;
+              return (
+                <li
+                  key={index}
+                  className={cn(
+                    "flex items-center gap-1",
+                    last && "min-w-0",
+                    // Each crumb as wide as its name. Those before the page give way four times as
+                    // fast as it does, down to a width of their own: a shrink factor under 1 would
+                    // leave the page sticking out of the screen once the others are at their
+                    // minimum (flexbox takes only that share of the space missing). On a touch
+                    // screen, a name keeps 44 px of it, or all of it when it is shorter (where
+                    // `calc-size()` is not known, the 24 px of a mouse): never wider than itself,
+                    // which would leave a gap after it.
+                    !last &&
+                      (index === 0
+                        ? "max-w-[12rem] min-w-[max(1.5rem,24px)] shrink-[4] pointer-coarse:min-w-[calc-size(max-content,min(size,2.75rem))]"
+                        : // With its chevron, which the parent drops on a phone.
+                          "max-w-[12rem] min-w-[max(1.5rem,24px)] shrink-[4] md:min-w-[calc(max(1.5rem,24px)+1.125rem)] pointer-coarse:min-w-[calc-size(max-content,min(size,2.75rem))] md:pointer-coarse:min-w-[calc-size(max-content,min(size,3.875rem))]"),
+                    !last && !parent && "max-md:hidden",
+                  )}
+                >
+                  {index > 0 && (
+                    <ChevronRight
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground",
+                        parent && "max-md:hidden",
+                      )}
+                    />
+                  )}
+                  {crumb.link && !last ? (
+                    <Link
+                      {...crumb.link}
+                      title={title}
+                      // As wide as its name, the same gap on each side of a chevron; its target
+                      // (24 px with a mouse, 44 px on a touch screen) is drawn around it, in the
+                      // middle, and takes no room: a short name has no blank beside it. Its name is
+                      // cut with an ellipsis inside it, which would cut the target too. Pressed, it
+                      // shows it at once (a tap has no hover).
+                      className="hit-area block min-w-0 leading-[max(1.5rem,24px)] text-muted-foreground transition-colors hover:text-foreground active:text-foreground active:transition-none"
+                    >
+                      <span className="block truncate">{crumb.label}</span>
+                    </Link>
+                  ) : (
+                    <span
+                      aria-current={last ? "page" : undefined}
+                      title={title}
+                      className={cn("truncate", last && "font-medium")}
+                    >
+                      {crumb.label}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+        {environment && (
+          <span
+            title={`Environnement ${environment}`}
+            className={cn(
+              "max-w-[7rem] shrink-0 truncate rounded border px-1.5 py-0.5 font-mono text-[0.7rem] font-medium tracking-wider uppercase",
+              isProduction(environment)
+                ? "border-production/50 bg-production/10 text-production"
+                : "border-status-completed/40 text-status-completed",
+            )}
+          >
+            {environment}
+          </span>
+        )}
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      </div>
     </header>
+  );
+}
+
+/**
+ * A link of the header to another page: its icon and its name, the icon alone on a phone (the
+ * name stays, for a screen reader), so that two of them and the crumbs hold on one line at 360 px.
+ */
+export function HeaderAction({
+  icon,
+  label,
+  link,
+}: {
+  icon: ReactNode;
+  label: string;
+  link: LinkProps;
+}) {
+  return (
+    <Link
+      {...link}
+      className={cn(
+        buttonVariants({ variant: "outline", size: "sm" }),
+        "max-md:size-11 max-md:px-0",
+      )}
+    >
+      {icon}
+      <span className="max-md:sr-only">{label}</span>
+    </Link>
   );
 }

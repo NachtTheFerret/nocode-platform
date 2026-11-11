@@ -122,6 +122,17 @@ export const runs: AdminRuns = {
   next: null,
 };
 
+/** A page of `count` runs like the first of `runs`, each with an id of its own. */
+export function manyRuns(count: number): AdminRuns {
+  return {
+    runs: Array.from({ length: count }, (_, index) => ({
+      ...runs.runs[0]!,
+      id: `0198f0b2-0000-7000-8000-1${String(index).padStart(11, "0")}`,
+    })),
+    next: null,
+  };
+}
+
 export const run: AdminRun = {
   ...summary,
   input: { order_id: "o-1" },

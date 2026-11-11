@@ -4,9 +4,14 @@ import { Logger } from "nestjs-pino";
 import type { z } from "zod";
 import { createSchema } from "zod-openapi";
 
+import { type ApiEnv, ENV } from "#src/env";
+import { hostCheck } from "#src/host-check";
+
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: INestApplication) {
   app.useLogger(app.get(Logger));
+  // Before the routes: the API has no accounts, and a page renamed to reach it reads nothing.
+  app.use(hostCheck(app.get<ApiEnv>(ENV).ALLOWED_HOSTS));
   app.useSecurityHeaders();
   app.enableCsrfProtection();
   return app;

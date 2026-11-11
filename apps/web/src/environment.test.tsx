@@ -1,6 +1,5 @@
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { userEvent } from "vitest/browser";
 
 import {
   getCheckEnvironmentMockHandler,
@@ -9,7 +8,7 @@ import {
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
 } from "#src/api/generated/api.msw";
-import { STATE_INTERVAL_MS } from "#src/components/app-sidebar";
+import { POLL_MS } from "#src/lib/polling";
 import {
   engine,
   LOCAL,
@@ -39,25 +38,56 @@ describe("the overview of an environment", () => {
 
     await expect.element(main.getByRole("heading", { name: "Local", level: 1 })).toBeVisible();
     await expect.element(main.getByText("API d'administration v1, révision 1")).toBeVisible();
+    /** The number of a tile, alone: « 3 » must not pass for 13, 23 or 30. */
     const tile = (label: string) =>
-      main.getByText(label, { exact: true }).first().element().parentElement!;
+      [...main.element().querySelectorAll("dt")]
+        // Its label as read: « 24 h » holds a no-break space.
+        .find((term) => term.textContent?.replace(/\s+/g, " ").trim() === label)
+        ?.nextElementSibling?.textContent?.trim();
     await expect.element(main.getByText("Échoués en 24 h")).toBeVisible();
-    expect(tile("Échoués en 24 h").textContent).toContain("3");
-    expect(tile("Lancés en 24 h").textContent).toContain("30");
-    expect(tile("En cours").textContent).toContain("2");
+    expect(tile("Échoués en 24 h")).toBe("3");
+    expect(tile("Lancés en 24 h")).toBe("30");
+    expect(tile("En cours")).toBe("2");
+    expect(tile("En file")).toBe("0");
+    expect(tile("Dormants")).toBe("1");
+    expect(tile("En pause")).toBe("0");
     await expect.element(main.getByText("1 en attente, 0 en sommeil")).toBeVisible();
   });
 
   it("shows how the engine is doing: its outbox, its late wake-ups, its leases, its workers", async () => {
     const screen = await renderApp(page);
     const section = screen.getByRole("region", { name: "Moteur" });
+    const value = (label: string) =>
+      section.getByText(label, { exact: true }).element().nextElementSibling?.textContent;
 
-    await expect.element(section.getByText("Émissions à distribuer")).toBeVisible();
-    expect(
-      section.getByText("Émissions à distribuer").element().nextElementSibling?.textContent,
-    ).toMatch(/^2/);
-    await expect.element(section.getByText("2 en cours")).toBeVisible();
-    await expect.element(section.getByText(/worker-1 \(2\)/)).toBeVisible();
+    await expect.element(section.getByText("worker-1")).toBeVisible();
+    expect(value("Émissions à distribuer")).toMatch(/^2la plus vieille il y a 1 seconde$/);
+    expect(value("Réveils en retard (plus de 5 s)")).toMatch(/^1dû il y a 2 minutes$/);
+    expect(value("Baux en cours")).toBe("2");
+    expect(value("Attentes ouvertes")).toBe("1");
+    await expect.element(section.getByRole("listitem")).toHaveTextContent("worker-1 · 2 runs");
+  });
+
+  it("lists every worker that holds a run, one a line, its whole id", async () => {
+    const long = "worker-5f2c9a1e-7b3d-4e8a-9c0f-2a1b3c4d5e6f";
+    worker.use(
+      getReadEnvironmentEngineMockHandler({
+        ...engine,
+        workers: [
+          { worker: long, running: 3 },
+          { worker: "worker-2", running: 1 },
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+    const workers = screen.getByRole("region", { name: "Moteur" }).getByRole("listitem");
+
+    await expect.element(workers.first()).toHaveTextContent(`${long} · 3 runs`);
+    await expect.element(workers.nth(1)).toHaveTextContent("worker-2 · 1 run");
+    // Read in full, not only in a tooltip that a touch screen cannot open.
+    const id = workers.first().getByText(long).element();
+    expect(id.scrollWidth).toBeLessThanOrEqual(id.clientWidth);
+    expect(id.closest("[title]")).toBeNull();
   });
 
   it("says a project of revision 0 gives no state of its engine", async () => {
@@ -84,7 +114,7 @@ describe("the overview of an environment", () => {
       }),
     );
     const screen = await renderApp(page);
-    const table = screen.getByRole("region", { name: "Workflows" });
+    const table = screen.getByRole("table", { name: "Workflows" });
 
     await expect.element(table.getByText("fulfill-order")).toBeVisible();
     await expect.element(table.getByText("Runs par statut")).toBeVisible();
@@ -99,7 +129,7 @@ describe("the overview of an environment", () => {
     });
     const screen = await renderApp(page);
     const failures = screen.getByRole("region", { name: "Derniers échecs" });
-    const table = screen.getByRole("region", { name: "Workflows" });
+    const table = screen.getByRole("table", { name: "Workflows" });
     await expect.element(failures.getByText("fulfill-order")).toBeVisible();
     await expect.element(table.getByText("fulfill-order")).toBeVisible();
 
@@ -112,7 +142,7 @@ describe("the overview of an environment", () => {
         workflows: [...workflows.workflows, { ...workflows.workflows[1]!, slug: "pay-order" }],
       }),
     );
-    vi.advanceTimersByTime(STATE_INTERVAL_MS);
+    vi.advanceTimersByTime(POLL_MS.environment);
 
     await expect.element(failures.getByText("pay-order")).toBeVisible();
     await expect.element(table.getByText("pay-order")).toBeVisible();
@@ -120,7 +150,7 @@ describe("the overview of an environment", () => {
 
   it("lists the workflows, their versions, their active runs and their last 24 hours", async () => {
     const screen = await renderApp(page);
-    const table = screen.getByRole("region", { name: "Workflows" });
+    const table = screen.getByRole("table", { name: "Workflows" });
 
     await expect.element(table.getByText("fulfill-order")).toBeVisible();
     await expect.element(table.getByText("Préparer la commande")).toBeVisible();
@@ -150,29 +180,25 @@ describe("the overview of an environment", () => {
     expect(asked).toContain("status=failed");
   });
 
-  it("gives the focus to the heading of a section that loads on a retry", async () => {
-    let asked = 0;
+  it("says a project with no workflow and no failure, rather than show empty blocks", async () => {
     worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/workflows", () => {
-        asked += 1;
-        return asked === 1
-          ? HttpResponse.json(
-              { statusCode: 502, problem: "unreachable", message: "did not answer" },
-              { status: 502 },
-            )
-          : HttpResponse.json(workflows);
-      }),
+      getListEnvironmentWorkflowsMockHandler({ workflows: [] }),
+      getListEnvironmentRunsMockHandler({ runs: [], next: null }),
     );
     const screen = await renderApp(page);
-    const table = screen.getByRole("region", { name: "Workflows" });
-    const retry = table.getByRole("button", { name: "Réessayer" });
-    await expect.element(retry).toBeVisible();
 
-    retry.element().focus();
-    await userEvent.keyboard("{Enter}");
-
-    await expect.element(table.getByText("fulfill-order")).toBeVisible();
-    await expect.poll(() => document.activeElement?.id).toBe("workflows");
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Workflows" })
+          .getByText("Aucun workflow : le projet n'en a synchronisé aucun."),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("region", { name: "Derniers échecs" }).getByText("Aucun run échoué."),
+      )
+      .toBeVisible();
   });
 
   it("says what is wrong with an environment that cannot be read", async () => {
@@ -186,6 +212,23 @@ describe("the overview of an environment", () => {
     await expect
       .element(screen.getByRole("main").getByRole("alert"))
       .toMatchTextContent(/API d'administration fermée/);
+  });
+
+  it("says the platform does not connect to the address of an environment, and why", async () => {
+    const message =
+      "http://169.254.169.254 leads to 169.254.169.254, an address the platform does not connect to: link-local (169.254.0.0/16), where clouds serve the metadata of their servers";
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/state", () =>
+        HttpResponse.json({ state: "blocked", message }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const alert = screen.getByRole("main").getByRole("alert");
+
+    await expect
+      .element(alert)
+      .toMatchTextContent(/Adresse bloquée : l'outil ne se connecte pas à cette adresse/);
+    await expect.element(alert).toMatchTextContent(message);
   });
 
   it("says an environment the project does not have, with the way home", async () => {

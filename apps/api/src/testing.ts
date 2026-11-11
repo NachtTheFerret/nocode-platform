@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { type AddressInfo, createServer } from "node:net";
+
 import type { INestApplication, Type } from "@nestjs/common";
 import { Test, type TestingModuleBuilder } from "@nestjs/testing";
 import request from "supertest";
@@ -7,8 +10,23 @@ import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
 import { apiEnv, ENV } from "#src/env";
 
-/** A port where nothing listens: a dependency pointed at it is down. */
-export const nowhere = "127.0.0.1:1";
+/**
+ * A port of this machine nothing listens on, opened and closed for the tests: one the system
+ * hands out, never a port that fetch refuses on its own without a connection (1, 9 and the other
+ * "bad ports"), so that a connection is tried and refused.
+ */
+async function closedPort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
+/** Where nothing listens: a dependency pointed at it is down. */
+export const nowhere = `127.0.0.1:${await closedPort()}`;
 
 /**
  * The app as the tests run it: `env` over that of the .env, `controllers` added for the test,

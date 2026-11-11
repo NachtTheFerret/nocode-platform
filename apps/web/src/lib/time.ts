@@ -1,10 +1,10 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 
+import { formatMs } from "#src/lib/format";
 import type { Preferences } from "#src/lib/preferences";
-import { ago } from "#src/lib/runs";
 
-// Dates as a viewer chose to read them: relative or absolute, local or UTC. Every relative date of
-// the page is moved on by one clock, not one timer each.
+// Dates and durations as a viewer chose to read them: relative or absolute, local or UTC. Every
+// relative date of the page is moved on by one clock, not one timer each.
 
 const TICK_MS = 15_000;
 /**
@@ -43,11 +43,24 @@ function snapshot() {
   return now;
 }
 
-/** Moves the clock on when it lags, and every date of the page with it. */
+/** Set by a catch-up until its task ends: a render that a catch-up caused does not catch up again. */
+let caughtUp = false;
+
+/**
+ * Moves the clock on when it lags, and every date of the page with it; once per task at most. A
+ * render of half a second (a large value, a slow phone) would otherwise lag again behind the tick
+ * it caused, tick again, synchronously, and so on until React gives up (« Maximum update depth »).
+ */
 function catchUp() {
-  if (now === undefined || Date.now() - now >= LAG_MS) {
-    tick();
+  if (caughtUp || (now !== undefined && Date.now() - now < LAG_MS)) {
+    return;
   }
+  caughtUp = true;
+  // A timer, not a frame: it still runs in a tab in the background.
+  setTimeout(() => {
+    caughtUp = false;
+  });
+  tick();
 }
 
 /**
@@ -59,6 +72,28 @@ export function useNow() {
   // Before the paint: the dates the move renders again are drawn once, at the right time.
   useLayoutEffect(catchUp);
   return value;
+}
+
+const still = () => () => {};
+const none = () => 0;
+
+/**
+ * The clock of the engine: the time of Postgres that an answer of the admin API carries (`now`),
+ * which every delay of the engine follows; the clock of the page only when the answer has none.
+ * With it, nothing re-renders on the ticks of the page: the time moves on with each read.
+ */
+export function useEngineNow(serverNow: string | null | undefined) {
+  const engine = serverNow ? Date.parse(serverNow) : null;
+  const clock = useSyncExternalStore(
+    engine === null ? subscribe : still,
+    engine === null ? snapshot : none,
+  );
+  useLayoutEffect(() => {
+    if (engine === null) {
+      catchUp();
+    }
+  });
+  return engine ?? clock;
 }
 
 const formats = new Map<string, Intl.DateTimeFormat>();
@@ -90,10 +125,54 @@ export function absolute(
 }
 
 /** What a date reads as, by the preferences, and its full value for a tooltip. */
-export function describe(iso: string, preferences: Preferences, at = Date.now()) {
+export function describe(
+  iso: string,
+  preferences: Pick<Preferences, "dates" | "timeZone">,
+  at = Date.now(),
+) {
   const shown =
     preferences.dates === "relative" ? ago(iso, at) : absolute(iso, preferences.timeZone);
   const local = absolute(iso, "local", { milliseconds: true });
   const utc = absolute(iso, "utc", { milliseconds: true });
   return { shown, title: `${local} · ${utc} · ${iso}` };
+}
+
+const relative = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
+const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["second", 60],
+  ["minute", 60],
+  ["hour", 24],
+  ["day", 30],
+  ["month", 12],
+  ["year", Number.POSITIVE_INFINITY],
+];
+
+/** « il y a 3 min » */
+export function ago(iso: string | null, now = Date.now()) {
+  if (iso === null) {
+    return "—";
+  }
+  let amount = (Date.parse(iso) - now) / 1000;
+  for (const [unit, size] of STEPS) {
+    // Rounded first: 59.6 seconds is a minute, not « 60 secondes ».
+    const rounded = Math.round(amount);
+    if (Math.abs(rounded) < size) {
+      return relative.format(rounded, unit);
+    }
+    amount /= size;
+  }
+  return iso;
+}
+
+/** The milliseconds between two dates, until now for what is not finished. */
+export function milliseconds(from: string | null, to: string | null, now = Date.now()) {
+  return from === null
+    ? null
+    : Math.max(0, (to === null ? now : Date.parse(to)) - Date.parse(from));
+}
+
+/** « 40 ms », « 1,2 s », « 3 min », « 1 h 5 min »: until now for what is not finished. */
+export function duration(from: string | null, to: string | null, now = Date.now()) {
+  const ms = milliseconds(from, to, now);
+  return ms === null ? "—" : formatMs(ms);
 }

@@ -1,0 +1,61 @@
+import { keepPreviousData } from "@tanstack/react-query";
+
+import { useReadEnvironmentRun, useReadEnvironmentStep } from "#src/api/generated/api";
+import { POLL_MS } from "#src/lib/polling";
+import { isClientError, isFinal, isMoving, retryUnlessEnvironment } from "#src/lib/runs";
+
+// The reads of a run and of its steps, with the one rule of how often each is read again: the page
+// of the run and the side pane of the list share them (and their cache), so they never disagree.
+
+/**
+ * A run, read again every 2 s until it is finished. A run the platform refused (a 4xx: one the
+ * environment does not have, a malformed id) is not asked again: it would not come.
+ */
+export function useRun(projectId: string, environmentId: string, runId: string) {
+  return useReadEnvironmentRun(projectId, environmentId, runId, {
+    query: {
+      retry: retryUnlessEnvironment,
+      refetchInterval: (query) =>
+        (query.state.data && isFinal(query.state.data.status)) || isClientError(query.state.error)
+          ? false
+          : POLL_MS.run,
+    },
+  });
+}
+
+/**
+ * A step of a run, as its summary in the run says it is. One that moves is read again with its
+ * run, and once more after: the read that finds it ended may come before that of the run, which
+ * then reads it no more. While another step of the same run loads, the one shown stays (dimmed by
+ * the page, `isPlaceholderData`): the page keeps its height instead of collapsing to a line.
+ */
+export function useStep(
+  ids: { projectId: string; environmentId: string; runId: string },
+  stepKey: string,
+  summary: { status: string } | undefined,
+  runStatus: string,
+) {
+  const moving = summary !== undefined && isMoving(summary.status) && !isFinal(runStatus);
+  // The key is a segment of the path: an emission's `#1` would be cut off as a fragment, and a `/`
+  // or a `?` would read another path.
+  const step = useReadEnvironmentStep(
+    ids.projectId,
+    ids.environmentId,
+    ids.runId,
+    encodeURIComponent(stepKey),
+    {
+      query: {
+        retry: retryUnlessEnvironment,
+        placeholderData: keepPreviousData,
+        refetchInterval: (query) =>
+          moving ||
+          (summary !== undefined &&
+            query.state.data !== undefined &&
+            query.state.data.status !== summary.status)
+            ? POLL_MS.run
+            : false,
+      },
+    },
+  );
+  return { step, moving };
+}

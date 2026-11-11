@@ -18,7 +18,7 @@ import {
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 // CodeMirror 6, read only: loaded with the page of a run, never with the lists. Its colours are
 // the code tokens of the theme, so that it follows the dark and the light themes; its words are
@@ -35,19 +35,38 @@ const highlight = HighlightStyle.define([
   },
 ]);
 
+/**
+ * The editor in the colours of the console, dark or light alike: every surface CodeMirror would
+ * draw in its light defaults (its field and buttons of search, its caret, its focus outline, its
+ * gutter border) reads a token of the theme instead. It scrolls itself, both ways, up to
+ * `--code-max-h` (set by the block): a scroll bar sideways stays in sight under a tall value.
+ */
 const theme = EditorView.theme({
   "&": {
     backgroundColor: "transparent",
     color: "var(--foreground)",
-    fontSize: "0.78rem",
+    fontSize: "var(--code-size)",
+    maxHeight: "var(--code-max-h, 32rem)",
   },
-  ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.55" },
-  ".cm-gutters": {
+  // The block shows the focus, as a field does: no dotted outline inside it.
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": {
+    fontFamily: "var(--font-mono)",
+    lineHeight: "var(--code-leading)",
+    overflow: "auto",
+  },
+  ".cm-content": { caretColor: "var(--foreground)" },
+  ".cm-gutters, .cm-gutters.cm-gutters-before": {
     backgroundColor: "transparent",
     color: "var(--muted-foreground)",
     border: "none",
   },
-  ".cm-activeLine, .cm-activeLineGutter": {
+  // A marker as wide as the text sets it, whatever the glyph: the text shown while the editor
+  // loads is placed at the same offset.
+  ".cm-foldGutter span": { display: "inline-block", minWidth: "1rem", textAlign: "center" },
+  // The line of the caret once the value has the focus, not line 1 of every value at rest.
+  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "transparent" },
+  "&.cm-focused .cm-activeLine, &.cm-focused .cm-activeLineGutter": {
     backgroundColor: "color-mix(in oklch, var(--foreground) 5%, transparent)",
   },
   ".cm-foldPlaceholder": {
@@ -57,18 +76,77 @@ const theme = EditorView.theme({
     padding: "0 4px",
   },
   ".cm-selectionMatch": { backgroundColor: "color-mix(in oklch, var(--primary) 22%, transparent)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
     backgroundColor: "color-mix(in oklch, var(--primary) 30%, transparent)",
   },
-  ".cm-panels": {
-    backgroundColor: "var(--popover)",
-    color: "var(--popover-foreground)",
-    borderColor: "var(--border)",
+  ".cm-panels": { backgroundColor: "var(--popover)", color: "var(--popover-foreground)" },
+  ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
+  ".cm-panel.cm-search": { padding: "4px 32px 6px 8px" },
+  ".cm-panel.cm-search label": {
+    fontSize: "0.75rem",
+    color: "var(--muted-foreground)",
+    display: "inline-flex",
+    alignItems: "center",
+  },
+  ".cm-panel.cm-search input[type=checkbox]": { accentColor: "var(--primary)" },
+  ".cm-panel.cm-search [name=close]": {
+    top: "4px",
+    right: "6px",
+    color: "var(--muted-foreground)",
+    fontSize: "1rem",
+    lineHeight: "1",
+    padding: "2px 4px",
+    borderRadius: "var(--radius-sm)",
+    cursor: "pointer",
+  },
+  ".cm-panel.cm-search [name=close]:hover": { color: "var(--foreground)" },
+  ".cm-textfield": {
+    fontSize: "0.75rem",
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+    border: "1px solid var(--input)",
+    borderRadius: "var(--radius-sm)",
+    padding: "2px 6px",
+    outline: "none",
+  },
+  ".cm-textfield:focus": {
+    borderColor: "var(--ring)",
+    boxShadow: "0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent)",
+  },
+  ".cm-button, .cm-button:active": {
+    fontSize: "0.75rem",
+    backgroundImage: "none",
+    backgroundColor: "var(--secondary)",
+    color: "var(--secondary-foreground)",
+    border: "1px solid var(--input)",
+    borderRadius: "var(--radius-sm)",
+    padding: "2px 8px",
+    cursor: "pointer",
+  },
+  ".cm-button:hover": {
+    backgroundColor: "color-mix(in oklch, var(--secondary), var(--foreground) 8%)",
+  },
+  ".cm-button:focus-visible, .cm-panel.cm-search [name=close]:focus-visible": {
+    outline: "2px solid var(--ring)",
+    outlineOffset: "1px",
   },
   ".cm-searchMatch": {
     backgroundColor: "color-mix(in oklch, var(--status-waiting) 35%, transparent)",
   },
-  ".cm-textfield, .cm-button": { fontSize: "0.75rem" },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "color-mix(in oklch, var(--status-waiting) 65%, transparent)",
+  },
+  // A finger needs a wider fold marker than a mouse, and a whole label to tick a box: the box
+  // itself keeps its size (styles.css makes the fields of the search panel 44 px tall).
+  "@media (pointer: coarse)": {
+    ".cm-foldGutter .cm-gutterElement": { minWidth: "1.5rem" },
+    ".cm-panel.cm-search label": { minHeight: "2.75rem" },
+    ".cm-panel.cm-search input[type=checkbox]": {
+      minHeight: "auto",
+      width: "1.125rem",
+      height: "1.125rem",
+    },
+  },
 });
 
 /** The words of CodeMirror: its search panel, its folding, what it announces. */
@@ -179,8 +257,10 @@ export default function CodeViewEditor({
   });
 
   // One editor for the life of the block: a value read again replaces its text, never the editor,
-  // which keeps its scroll and its search.
-  useEffect(() => {
+  // which keeps its scroll and its search. Made before the browser paints: its text, which stood in
+  // for it while its code loaded, is gone by then, and a frame of an empty block would pull up all
+  // that is under it.
+  useLayoutEffect(() => {
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -193,7 +273,6 @@ export default function CodeViewEditor({
             markerDOM: (open) => {
               const marker = document.createElement("span");
               marker.textContent = open ? "▾" : "▸";
-              marker.style.cursor = "pointer";
               return marker;
             },
           }),
@@ -211,9 +290,12 @@ export default function CodeViewEditor({
             }
           }),
           // Named by its title: every value of a page told apart. aria-readonly says the rest.
+          // Read only, it stays editable for the caret (the path under it) and the selection:
+          // `inputmode` keeps a touch screen from opening its keyboard on a tap.
           EditorView.contentAttributes.of({
             "aria-labelledby": latest.current.labelledBy,
             "aria-readonly": "true",
+            inputmode: "none",
           }),
         ],
       }),
@@ -241,5 +323,5 @@ export default function CodeViewEditor({
     });
   }, [wrap]);
 
-  return <div ref={host} className="max-h-[32rem] overflow-auto" />;
+  return <div ref={host} />;
 }

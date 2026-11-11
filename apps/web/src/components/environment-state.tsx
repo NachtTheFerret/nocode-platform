@@ -2,24 +2,28 @@ import type { RunStatus } from "@repo/schemas";
 
 import { useCheckEnvironment, useListProjects } from "#src/api/generated/api";
 import type { EnvironmentState } from "#src/api/generated/api.schemas";
-import { STATE_INTERVAL_MS } from "#src/components/app-sidebar";
 import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
-import { PROBLEM } from "#src/lib/runs";
+import { healthOf } from "#src/lib/environment";
+import { formatCount, plural } from "#src/lib/format";
+import { POLL_MS } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 
 /** The runs that need someone to look at them, first. */
 const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
-  { status: "running", label: (n) => `${n} en cours` },
-  { status: "waiting", label: (n) => `${n} en attente d'un événement` },
-  { status: "sleeping", label: (n) => `${n} en sommeil` },
-  { status: "paused", label: (n) => `${n} en pause` },
-  { status: "pending", label: (n) => `${n} en file` },
+  { status: "running", label: (n) => `${formatCount(n)} en cours` },
+  { status: "waiting", label: (n) => `${formatCount(n)} en attente d'un événement` },
+  { status: "sleeping", label: (n) => `${formatCount(n)} en sommeil` },
+  { status: "paused", label: (n) => `${formatCount(n)} en pause` },
+  { status: "pending", label: (n) => `${formatCount(n)} en file` },
 ];
 
-/** How an environment is doing, read every 10 s, as the sidebar reads it (one query for both). */
+/**
+ * How an environment is doing, read every 10 s: the sidebar, the home page, the project page and
+ * the overview ask with the same options, so one query serves them all. `healthOf` says it.
+ */
 export function useEnvironmentState(projectId: string, environmentId: string) {
   return useCheckEnvironment(projectId, environmentId, {
-    query: { refetchInterval: STATE_INTERVAL_MS },
+    query: { refetchInterval: POLL_MS.environment },
   });
 }
 
@@ -38,20 +42,18 @@ export function EnvironmentStateLine({
   isError: boolean;
   className?: string;
 }) {
-  // A failed check says so, whatever the previous one said.
-  if (isError) {
+  const health = healthOf({ data: isPending ? undefined : state, isError });
+  if (health.kind !== "up" || state?.state !== "up") {
     return (
-      <span className={cn("text-sm text-status-failed", className)}>
-        L'outil n'a pas pu vérifier cet environnement
+      <span
+        className={cn(
+          "text-sm",
+          health.tone === "danger" ? "text-status-failed" : "text-muted-foreground",
+          className,
+        )}
+      >
+        {health.text}
       </span>
-    );
-  }
-  if (isPending || !state) {
-    return <span className={cn("text-sm text-muted-foreground", className)}>Vérification…</span>;
-  }
-  if (state.state !== "up") {
-    return (
-      <span className={cn("text-sm text-status-failed", className)}>{PROBLEM[state.state]}</span>
     );
   }
   const counts = COUNTED.filter(({ status }) => (state.runs[status] ?? 0) > 0);
@@ -62,8 +64,8 @@ export function EnvironmentStateLine({
         <span className={cn("inline-flex items-center gap-1", STATUS_TEXT.failed)}>
           <RunStatusIcon status="failed" />
           {state.recent
-            ? `${failed} ${failed > 1 ? "échoués" : "échoué"} en ${state.recent.hours} h`
-            : `${failed} ${failed > 1 ? "échoués" : "échoué"}`}
+            ? `${formatCount(failed)} ${plural(failed, "échoué")} en ${state.recent.hours} h`
+            : `${formatCount(failed)} ${plural(failed, "échoué")}`}
         </span>
       )}
       {counts.map(({ status, label }) => (

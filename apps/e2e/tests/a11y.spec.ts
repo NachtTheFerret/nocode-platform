@@ -1,0 +1,131 @@
+import { type Page } from "@playwright/test";
+
+import { RUN } from "#fixtures/data";
+import { expectAccessible } from "#tests/accessibility";
+import { expect, type Paths, still, test } from "#tests/fixtures";
+
+// The automatic accessibility checks of axe-core (WCAG 2.0 to 2.2, A and AA) over the pages the
+// layout checks visit and the popups the viewer opens on them, in both themes, at the width of
+// each project: no violation at all, but the false positives accessibility.ts lists, each one
+// with its reason.
+
+const widthOf = (page: Page) => page.viewportSize()!.width;
+
+/** A tap on a touch screen, a click with a mouse. */
+async function press(page: Page, name: string | RegExp) {
+  const control = page.getByRole("button", { name }).first();
+  if (test.info().project.use.hasTouch) {
+    await control.tap();
+  } else {
+    await control.click();
+  }
+}
+
+const PAGES: { name: string; path: (paths: Paths) => string }[] = [
+  { name: "home", path: (paths) => paths.home },
+  { name: "project", path: (paths) => paths.shop },
+  { name: "project with long names", path: (paths) => paths.long },
+  { name: "overview", path: (paths) => paths.environment("local") },
+  { name: "overview of a refused key", path: (paths) => paths.environment("production") },
+  {
+    name: "overview of an unreachable environment",
+    path: (paths) => paths.environment("unreachable"),
+  },
+  { name: "runs", path: (paths) => paths.runs() },
+  { name: "runs with one chosen", path: (paths) => paths.runs({ run: RUN.failed }) },
+  { name: "failed run", path: (paths) => paths.run(RUN.failed) },
+  { name: "settings", path: (paths) => paths.settings },
+  { name: "page not found", path: () => "/nowhere" },
+];
+
+interface Opened {
+  name: string;
+  path: (paths: Paths) => string;
+  /** The widths it shows at. */
+  applies?: (width: number) => boolean;
+  /** Opens it, and waits until it is there. */
+  open: (page: Page) => Promise<void>;
+}
+
+const OPENED: Opened[] = [
+  {
+    name: "the palette",
+    path: (paths) => paths.runs(),
+    open: async (page) => {
+      await page.keyboard.press("Control+k");
+      await expect(page.getByRole("combobox")).toBeFocused();
+    },
+  },
+  {
+    name: "the sheet of shortcuts",
+    path: (paths) => paths.runs(),
+    open: async (page) => {
+      await page.keyboard.press("?");
+      await expect(page.getByRole("dialog", { name: "Raccourcis clavier" })).toBeVisible();
+    },
+  },
+  {
+    name: "the menu of a filter",
+    path: (paths) => paths.runs(),
+    open: async (page) => {
+      await press(page, /^Statut/);
+      await expect(page.getByRole("menu")).toBeVisible();
+    },
+  },
+  {
+    name: "the panel of the columns",
+    path: (paths) => paths.runs(),
+    applies: (width) => width >= 768,
+    open: async (page) => {
+      await press(page, /^Colonnes/);
+      await expect(page.getByRole("dialog")).toBeVisible();
+    },
+  },
+  {
+    name: "the menu of a row",
+    path: (paths) => paths.runs(),
+    open: async (page) => {
+      await press(page, /^Actions sur le run/);
+      await expect(page.getByRole("menu")).toBeVisible();
+    },
+  },
+  {
+    name: "the navigation drawer",
+    path: (paths) => paths.environment("local"),
+    applies: (width) => width < 1024,
+    open: async (page) => {
+      await press(page, "Ouvrir la navigation");
+      await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+    },
+  },
+  {
+    name: "the confirmation of a removal",
+    path: (paths) => paths.shop,
+    open: async (page) => {
+      await press(page, "Retirer l'environnement Local…");
+      await expect(page.getByRole("button", { name: "Retirer Local" })).toBeFocused();
+    },
+  },
+];
+
+for (const theme of ["dark", "light"] as const) {
+  test.describe(`in the ${theme} theme`, () => {
+    for (const { name, path } of PAGES) {
+      test(`${name} passes the checks of axe`, async ({ page, paths, openConsole }) => {
+        await openConsole(path(paths), { preferences: { theme } });
+        await expectAccessible(page, `${name}, ${theme}`);
+      });
+    }
+
+    for (const { name, path, applies, open } of OPENED) {
+      test(`${name}, open, passes the checks of axe`, async ({ page, paths, openConsole }) => {
+        test.skip(applies !== undefined && !applies(widthOf(page)), "not at this width");
+        await openConsole(path(paths), { preferences: { theme } });
+        await open(page);
+        // Its entrance over: axe reads the colours as they end.
+        await still(page);
+        await expectAccessible(page, `${name}, ${theme}`);
+      });
+    }
+  });
+}

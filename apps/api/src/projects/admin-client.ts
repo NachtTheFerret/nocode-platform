@@ -1,27 +1,47 @@
 import { createHash } from "node:crypto";
+import type { LookupFunction } from "node:net";
 
 import {
   type ArgumentsHost,
   BadRequestException,
   Catch,
   type ExceptionFilter,
+  Inject,
   Injectable,
   NotFoundException,
+  type OnApplicationShutdown,
 } from "@nestjs/common";
 import {
   type AdminFeature,
   type AdminMeta,
   adminMetaSchema,
+  adminRunsSchema,
   adminWorkflowsSchema,
   type EnvironmentProblem,
 } from "@repo/schemas";
+import { type Dispatcher, fetch, type Response } from "undici";
 import type { z } from "zod";
+
+import { type ApiEnv, ENV } from "#src/env";
+import { environmentAgent, LOOKUP, RefusedAddress } from "#src/projects/addresses";
 
 /** Long enough for a server far away, short enough for a page that waits on it. */
 export const ADMIN_TIMEOUT_MS = 5000;
 
 /** How long the platform trusts what an environment said of its revision: a deploy may change it. */
 export const META_TTL_MS = 60_000;
+
+/**
+ * The most the platform reads of one answer, decompressed: far above a run of 2000 steps, far
+ * below what would hold the memory and the event loop of the platform. A bigger one is cancelled.
+ */
+export const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+
+/** What the platform repeats of what an environment says: a message to show, not a document. */
+const MAX_ECHO = 300;
+
+/** A workflow no project has, as a slug starts with a letter: an empty page of runs. */
+const NO_WORKFLOW = "-";
 
 /** What a project of revision 0 is, which has no `meta`: version 1 and nothing added. */
 function revisionZero(): AdminMeta {
@@ -65,39 +85,221 @@ export interface AdminTarget {
   key: string;
 }
 
+/** What an answer other than 2xx means, for a call. */
+export interface Reading {
+  /** A 404: the admin API is closed (`closed`), or the run or step asked for is not there. */
+  on404?: "closed" | "resource";
+  /** A 400: the platform's own request was refused (`fail`), or the caller's, sent back (`relay`). */
+  on400?: "fail" | "relay";
+}
+
+/** At most `MAX_ECHO` characters of `text`. */
+function echo(text: string) {
+  return text.length > MAX_ECHO ? `${text.slice(0, MAX_ECHO)}…` : text;
+}
+
+/** Where a redirect leads: its address and path, as its query or fragment may carry anything. */
+function destinationOf(location: string | null, from: URL) {
+  if (location === null) {
+    return "no address";
+  }
+  try {
+    const { origin, pathname } = new URL(location, from);
+    return echo(`${origin}${pathname}`);
+  } catch {
+    return "an address that is none";
+  }
+}
+
+/**
+ * The problem of an answer whose status is not 2xx, the same on every route; `from` is what was
+ * asked, against which a redirect is read.
+ */
+export function problemOf(status: number, location: string | null, from: URL) {
+  if (status === 401) {
+    return new EnvironmentError("refused", "The admin API refuses this key");
+  }
+  if (status === 404) {
+    return new EnvironmentError("closed", "The admin API is closed: no ADMIN_API_KEY in its .env");
+  }
+  if (status >= 300 && status < 400) {
+    return new EnvironmentError(
+      "failed",
+      `The admin API answered ${status}, a redirect to ${destinationOf(location, from)}: the platform does not follow it, give the address it redirects to`,
+    );
+  }
+  return new EnvironmentError("failed", `The admin API answered ${status}`);
+}
+
+function isTimeout(error: unknown) {
+  return error instanceof DOMException && error.name === "TimeoutError";
+}
+
+/**
+ * What fetch says of a failed connection: the code of the system error under it (ECONNREFUSED,
+ * ENOTFOUND…). Never the message of the error itself, which may quote the request, key included.
+ */
+function causeOf(error: unknown) {
+  const cause = (error as { cause?: { code?: unknown; message?: unknown } }).cause;
+  if (typeof cause?.code === "string") {
+    return cause.code;
+  }
+  return typeof cause?.message === "string" ? echo(cause.message) : "no reason given";
+}
+
+function unreachable(target: AdminTarget, error: unknown) {
+  return new EnvironmentError(
+    "unreachable",
+    isTimeout(error)
+      ? `${target.url} did not answer within ${ADMIN_TIMEOUT_MS / 1000} s`
+      : `${target.url} cannot be reached: ${causeOf(error)}`,
+  );
+}
+
+/** An address the platform does not connect to: where the address of the environment led, and why. */
+function blocked(target: AdminTarget, { address, reason }: RefusedAddress) {
+  return new EnvironmentError(
+    "blocked",
+    `${target.url} leads to ${address}, an address the platform does not connect to: ${reason}`,
+  );
+}
+
+async function call(dispatcher: Dispatcher, target: AdminTarget, url: URL) {
+  try {
+    return await fetch(url, {
+      dispatcher,
+      headers: { authorization: `Bearer ${target.key}`, accept: "application/json" },
+      // It covers the body too: an answer that stalls halfway is an environment that does not answer.
+      signal: AbortSignal.timeout(ADMIN_TIMEOUT_MS),
+      // A redirect could carry the key to another host: it is not followed, but said.
+      redirect: "manual",
+    });
+  } catch (error) {
+    const cause = (error as { cause?: unknown }).cause;
+    if (cause instanceof RefusedAddress) {
+      throw blocked(target, cause);
+    }
+    if (isTimeout(error) || cause !== undefined) {
+      throw unreachable(target, error);
+    }
+    // No connection was tried: the request itself could not be made, a key unfit for a header.
+    throw new EnvironmentError(
+      "failed",
+      "The platform could not make the request: give the key of this environment again",
+    );
+  }
+}
+
+/** Lets go of an answer that is not read: its connection is closed, not held until collected. */
+async function discard(response: Response) {
+  await response.body?.cancel().catch(() => {});
+}
+
+function tooLarge() {
+  return new EnvironmentError(
+    "failed",
+    `The answer is larger than ${MAX_ANSWER_BYTES / 1024 / 1024} MB: the platform reads no more of it`,
+  );
+}
+
+/** The body of an answer as text, decompressed, up to MAX_ANSWER_BYTES. */
+async function textOf(target: AdminTarget, response: Response) {
+  if (Number(response.headers.get("content-length")) > MAX_ANSWER_BYTES) {
+    await discard(response);
+    throw tooLarge();
+  }
+  if (response.body === null) {
+    return "";
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const chunk = await reader.read().catch((error: unknown) => {
+      throw unreachable(target, error);
+    });
+    if (chunk.done) {
+      return Buffer.concat(chunks).toString("utf8");
+    }
+    // Counted as it comes out of the decompression: a small body may inflate to gigabytes.
+    size += chunk.value.byteLength;
+    if (size > MAX_ANSWER_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    chunks.push(chunk.value);
+  }
+}
+
+/** JSON, or undefined for what is not. */
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why a project refused a request, from the `message` of its answer. */
+function reasonOf(body: unknown) {
+  const message = (body as { message?: unknown } | null | undefined)?.message;
+  if (message === undefined) {
+    return "no reason given";
+  }
+  return typeof message === "string" ? message : JSON.stringify(message);
+}
+
 /** The calls of the platform to the admin API of an environment, version 1. */
 @Injectable()
-export class AdminClient {
+export class AdminClient implements OnApplicationShutdown {
   private readonly metas = new Map<string, { meta: AdminMeta; until: number }>();
+  /** The calls under way: another caller asking the same thing meanwhile gets the same answer. */
+  private readonly inflight = new Map<string, Promise<unknown>>();
+  /** Its connections, kept alive between calls, to the addresses ENVIRONMENT_ADDRESSES allows. */
+  private readonly agent: Dispatcher;
+
+  constructor(@Inject(ENV) env: ApiEnv, @Inject(LOOKUP) lookup: LookupFunction) {
+    this.agent = environmentAgent(env.ENVIRONMENT_ADDRESSES, lookup);
+  }
+
+  /** Once the server no longer takes requests: the calls under way end, then their connections. */
+  async onApplicationShutdown() {
+    await this.agent.close();
+  }
 
   /**
    * The revision of the environment and what it adds. A project of revision 0 answers 404 to
-   * `meta`, as an admin API that is closed does to everything: its workflows tell them apart.
+   * `meta`, as an admin API that is closed does to everything: an empty page of runs tells them
+   * apart.
    */
   async meta(target: AdminTarget): Promise<AdminMeta> {
-    // The key is part of the address: another key may reach another project behind a proxy.
-    const id = `${target.url} ${createHash("sha256").update(target.key).digest("hex")}`;
+    const id = idOf(target);
     const known = this.metas.get(id);
     if (known && known.until > Date.now()) {
       return known.meta;
     }
-    let meta: AdminMeta;
-    try {
-      meta = await this.get(target, "meta", adminMetaSchema);
-    } catch (error) {
-      if (!(error instanceof EnvironmentError) || error.problem !== "closed") {
-        throw error;
+    return this.shared(`${id} meta`, async () => {
+      let meta: AdminMeta;
+      try {
+        meta = await this.get(target, "meta", adminMetaSchema);
+      } catch (error) {
+        if (!(error instanceof EnvironmentError) || error.problem !== "closed") {
+          throw error;
+        }
+        await this.get(target, "runs", adminRunsSchema, {
+          query: { workflow: NO_WORKFLOW, limit: "1" },
+        });
+        meta = revisionZero();
       }
-      await this.get(target, "workflows", adminWorkflowsSchema);
-      meta = revisionZero();
-    }
-    this.metas.set(id, { meta, until: Date.now() + META_TTL_MS });
-    return meta;
+      this.remember(id, meta);
+      return meta;
+    });
   }
 
   /** Forgets what the environments said of their revision: the next call asks again. */
   forget() {
     this.metas.clear();
+    this.inflight.clear();
   }
 
   /** The meta of the environment if it serves `feature`; an EnvironmentError `outdated` otherwise. */
@@ -113,71 +315,63 @@ export class AdminClient {
   }
 
   /**
-   * GETs `path` under /admin/v1, and gives the answer once `schema` reads it. `resource`: a 404
-   * means that this run or step does not exist, rather than an admin API closed.
+   * Its workflows, with its meta: from revision 1, the active runs only, as the full count reads
+   * every run. The state of the environment and its overview both ask this, at the same time.
    */
+  async workflows(target: AdminTarget) {
+    const meta = await this.meta(target);
+    const active = meta.features.includes("workflows.counts");
+    const { workflows } = await this.get(target, "workflows", adminWorkflowsSchema, {
+      query: active ? { counts: "active" } : {},
+    });
+    return { meta, active, workflows };
+  }
+
+  /** GETs `path` under /admin/v1, and gives the answer once `schema` reads it. */
   async get<Schema extends z.ZodType>(
     target: AdminTarget,
     path: string,
     schema: Schema,
     {
       query = {},
-      resource = false,
-      relayBadRequest = false,
-    }: {
-      query?: Record<string, string>;
-      resource?: boolean;
-      /** A 400 says the caller's request is refused, as a 400: for what the caller chose. */
-      relayBadRequest?: boolean;
-    } = {},
+      on404 = "closed",
+      on400 = "fail",
+    }: { query?: Record<string, string> } & Reading = {},
   ): Promise<z.output<Schema>> {
     const url = new URL(`${target.url}/admin/v1/${path}`);
     for (const [name, value] of Object.entries(query)) {
       url.searchParams.set(name, value);
     }
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        headers: { authorization: `Bearer ${target.key}`, accept: "application/json" },
-        signal: AbortSignal.timeout(ADMIN_TIMEOUT_MS),
-        // A redirect could carry the key to another host: it is not followed, but said.
-        redirect: "manual",
-      });
-    } catch (error) {
-      const timedOut = error instanceof DOMException && error.name === "TimeoutError";
-      throw new EnvironmentError(
-        "unreachable",
-        timedOut
-          ? `${target.url} did not answer within ${ADMIN_TIMEOUT_MS / 1000} s`
-          : `${target.url} cannot be reached: ${causeOf(error)}`,
-      );
+    // The parsed answer is shared, never the response, whose body is read once.
+    return this.shared(`${idOf(target)} ${url.href} ${on404} ${on400}`, () =>
+      this.read(target, url, path, schema, { on404, on400 }),
+    );
+  }
+
+  private async read<Schema extends z.ZodType>(
+    target: AdminTarget,
+    url: URL,
+    path: string,
+    schema: Schema,
+    { on404, on400 }: Required<Reading>,
+  ): Promise<z.output<Schema>> {
+    const response = await call(this.agent, target, url);
+    if (response.status === 404 && on404 === "resource") {
+      await discard(response);
+      // A closed admin API answers 404 to everything: its meta, kept a minute, tells them apart.
+      await this.meta(target);
+      throw new NotFoundException(`Nothing at ${path} in this environment`);
     }
-    if (response.status === 400 && relayBadRequest) {
+    if (response.status === 400 && on400 === "relay") {
       // The platform checks what it sends: a project that refuses it does not know it yet.
-      const body = (await response.json().catch(() => ({}))) as { message?: unknown };
-      const message =
-        typeof body.message === "string" ? body.message : JSON.stringify(body.message ?? null);
-      throw new BadRequestException(`The admin API refuses this request: ${message}`);
-    }
-    if (response.status === 401) {
-      throw new EnvironmentError("refused", "The admin API refuses this key");
-    }
-    if (response.status === 404) {
-      if (resource) {
-        throw new NotFoundException(`Nothing at ${path} in this environment`);
-      }
-      throw new EnvironmentError("closed", "The admin API is closed: no ADMIN_API_KEY in its .env");
-    }
-    if (response.status >= 300 && response.status < 400) {
-      throw new EnvironmentError(
-        "failed",
-        `The admin API answered ${response.status}, a redirect to ${response.headers.get("location")}: the platform does not follow it, give the address it redirects to`,
-      );
+      const reason = reasonOf(parse(await textOf(target, response)));
+      throw new BadRequestException(`The admin API refuses this request: ${echo(reason)}`);
     }
     if (!response.ok) {
-      throw new EnvironmentError("failed", `The admin API answered ${response.status}`);
+      await discard(response);
+      throw problemOf(response.status, response.headers.get("location"), url);
     }
-    const parsed = schema.safeParse(await response.json().catch(() => undefined));
+    const parsed = schema.safeParse(parse(await textOf(target, response)));
     if (!parsed.success) {
       throw new EnvironmentError(
         "incompatible",
@@ -186,10 +380,35 @@ export class AdminClient {
     }
     return parsed.data;
   }
+
+  private shared<T>(id: string, run: () => Promise<T>): Promise<T> {
+    const pending = this.inflight.get(id);
+    if (pending) {
+      return pending as Promise<T>;
+    }
+    const started: Promise<T> = run().finally(() => {
+      // Unless forgotten meanwhile, and asked again.
+      if (this.inflight.get(id) === started) {
+        this.inflight.delete(id);
+      }
+    });
+    this.inflight.set(id, started);
+    return started;
+  }
+
+  /** Keeps a meta for META_TTL_MS, and forgets those past theirs: removed environments, old keys. */
+  private remember(id: string, meta: AdminMeta) {
+    const now = Date.now();
+    for (const [known, entry] of this.metas) {
+      if (entry.until <= now) {
+        this.metas.delete(known);
+      }
+    }
+    this.metas.set(id, { meta, until: now + META_TTL_MS });
+  }
 }
 
-/** What fetch says of a failed connection: its cause holds the system error. */
-function causeOf(error: unknown) {
-  const cause = (error as { cause?: { code?: string; message?: string } }).cause;
-  return cause?.code ?? cause?.message ?? (error instanceof Error ? error.message : String(error));
+/** An environment as the caches know it. The key is part of it: another key may reach another project behind a proxy. */
+function idOf(target: AdminTarget) {
+  return `${target.url} ${createHash("sha256").update(target.key).digest("hex")}`;
 }

@@ -1,9 +1,26 @@
-import type { AdminRun, EnvironmentProblem, RunStatus, StepRole } from "@repo/schemas";
+import {
+  type AdminRun,
+  type EnvironmentProblem,
+  FINAL_STATUSES,
+  type RunStatus,
+  type StepRole,
+} from "@repo/schemas";
+
+import { plural } from "#src/lib/format";
+import { absolute, ago } from "#src/lib/time";
 
 // The words of the runs, in French, in one place: the statuses, the problems of an environment,
-// the dates and the durations.
+// why a run is where it is.
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "danger";
+
+/**
+ * `record[key]` when the record has it as its own: a string from the API (a step status is any
+ * string) never reaches a member of every object, `constructor` or `__proto__`.
+ */
+export function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
 
 export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
   pending: { label: "En file", tone: "neutral" },
@@ -17,11 +34,11 @@ export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
 };
 
 /** A status the engine adds one day reads as itself, rather than breaking the page. */
-export function runStatus(status: string) {
-  return RUN_STATUS[status as RunStatus] ?? { label: status, tone: "neutral" as const };
+export function runStatus(status: string): { label: string; tone: Tone } {
+  return own(RUN_STATUS, status) ?? { label: status, tone: "neutral" };
 }
 
-export const STEP_STATUS: Record<string, { label: string; tone: Tone }> = {
+const STEP_STATUS: Record<string, { label: string; tone: Tone }> = {
   pending: { label: "En attente", tone: "neutral" },
   running: { label: "En cours", tone: "info" },
   completed: { label: "Fait", tone: "success" },
@@ -29,11 +46,20 @@ export const STEP_STATUS: Record<string, { label: string; tone: Tone }> = {
   skipped: { label: "Ignoré", tone: "neutral" },
 };
 
-export const STEP_KIND: Record<string, string> = {
-  step: "Étape",
-  sleep: "Pause",
-  wait: "Attente d'un événement",
-};
+/** The status of a step: any string the project sends, read as itself when it is not known. */
+export function stepStatus(status: string): { label: string; tone: Tone } {
+  return own(STEP_STATUS, status) ?? { label: status, tone: "neutral" };
+}
+
+/** A run that will not move any more: completed, failed or cancelled. */
+export function isFinal(status: string) {
+  return FINAL_STATUSES.includes(status as RunStatus);
+}
+
+/** A step that has not ended yet: queued, or running. */
+export function isMoving(status: string) {
+  return status === "pending" || status === "running";
+}
 
 /** What a row of the journal stands for: compensations and emissions are rows too. */
 export const STEP_ROLE: Record<StepRole, string> = {
@@ -65,7 +91,14 @@ export const PROBLEM: Record<EnvironmentProblem, string> = {
   incompatible: "Réponse illisible : le projet suit une autre version de l'API d'administration",
   failed: "L'API du projet a échoué",
   outdated: "Version ancienne de l'API d'administration : régénérez le projet",
+  blocked: "Adresse bloquée : l'outil ne se connecte pas à cette adresse",
 };
+
+/** A run the environment does not have (404), on its page and in the side pane. */
+export const NO_SUCH_RUN = "Cet environnement n'a pas de run avec cet identifiant.";
+
+/** A run whose journal has no row yet, in its timeline and in the side pane. */
+export const NO_STEPS_YET = "Aucune étape pour l'instant.";
 
 /** The problem of an environment, when the platform answered 502 for it. */
 export function problemOf(error: unknown): EnvironmentProblem | undefined {
@@ -79,9 +112,17 @@ export function failureOf(error: unknown) {
   return problem ? PROBLEM[problem] : "L'outil n'a pas pu lire cet environnement.";
 }
 
+/**
+ * The HTTP status of a failed read. The generated hooks type their error as unknown here: the
+ * `retry` of these queries takes any error, and the hooks infer their error type from it.
+ */
+export function statusOf(error: unknown) {
+  return (error as { status?: number } | null)?.status;
+}
+
 /** A 4xx: the platform refused the request itself (a run it does not have, a malformed id). */
 export function isClientError(error: unknown) {
-  const status = (error as { status?: number } | null)?.status;
+  const status = statusOf(error);
   return typeof status === "number" && status >= 400 && status < 500;
 }
 
@@ -93,77 +134,8 @@ export function retryUnlessEnvironment(failureCount: number, error: unknown) {
   return problemOf(error) === undefined && !isClientError(error) && failureCount < 3;
 }
 
-const relative = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
-const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
-  ["second", 60],
-  ["minute", 60],
-  ["hour", 24],
-  ["day", 30],
-  ["month", 12],
-  ["year", Number.POSITIVE_INFINITY],
-];
-
-/** « il y a 3 min » */
-export function ago(iso: string | null, now = Date.now()) {
-  if (iso === null) {
-    return "—";
-  }
-  let amount = (Date.parse(iso) - now) / 1000;
-  for (const [unit, size] of STEPS) {
-    // Rounded first: 59.6 seconds is a minute, not « 60 secondes ».
-    const rounded = Math.round(amount);
-    if (Math.abs(rounded) < size) {
-      return relative.format(rounded, unit);
-    }
-    amount /= size;
-  }
-  return iso;
-}
-
-const decimal = new Intl.NumberFormat("fr", { maximumFractionDigits: 1 });
-const kilobytes = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
-
-/** « 812 o », « 4,2 ko » : never « 0 ko » for a value that has bytes. */
-export function sizeOf(bytes: number) {
-  return bytes < 1000 ? `${bytes} o` : `${kilobytes.format(bytes / 1000)} ko`;
-}
-
-/** The milliseconds between two dates, until now for what is not finished. */
-export function milliseconds(from: string | null, to: string | null, now = Date.now()) {
-  return from === null
-    ? null
-    : Math.max(0, (to === null ? now : Date.parse(to)) - Date.parse(from));
-}
-
-/** « 40 ms », « 1,2 s », « 3 min », « 1 h 5 min »: until now for what is not finished. */
-export function duration(from: string | null, to: string | null, now = Date.now()) {
-  if (from === null) {
-    return "—";
-  }
-  const ms = (to === null ? now : Date.parse(to)) - Date.parse(from);
-  if (ms < 1000) {
-    return `${Math.max(0, Math.round(ms))} ms`;
-  }
-  // To the tenth, as it shows: 59.96 seconds is a minute, not « 60 s ».
-  const seconds = Math.round(ms / 100) / 10;
-  if (seconds < 60) {
-    return `${decimal.format(seconds)} s`;
-  }
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) {
-    return `${minutes} min`;
-  }
-  const rest = minutes % 60;
-  return rest === 0 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60)} h ${rest} min`;
-}
-
-const clocks = {
-  local: new Intl.DateTimeFormat("fr", { dateStyle: "short", timeStyle: "medium" }),
-  utc: new Intl.DateTimeFormat("fr", { dateStyle: "short", timeStyle: "medium", timeZone: "UTC" }),
-};
-
 /** The worker of a lease, which the engine writes `<worker>:<claim>`. */
-export function workerOf(leaseOwner: string) {
+function workerOf(leaseOwner: string) {
   return leaseOwner.replace(/:[^:]*$/, "");
 }
 
@@ -180,8 +152,7 @@ export function diagnosis(
   const open = [...run.steps]
     .reverse()
     .find((step) => !["completed", "skipped"].includes(step.status));
-  const at = (iso: string) =>
-    clocks[timeZone].format(new Date(iso)) + (timeZone === "utc" ? " UTC" : "");
+  const at = (iso: string) => absolute(iso, timeZone);
   const late = (iso: string | null) => iso !== null && Date.parse(iso) < now - 5000;
   switch (run.status) {
     case "pending":
@@ -233,7 +204,7 @@ export function diagnosis(
       return {
         tone: "danger",
         text: failed
-          ? `Échoué à l'étape ${failed.key} après ${failed.attempts} essai${failed.attempts > 1 ? "s" : ""} : ${message}`
+          ? `Échoué à l'étape ${failed.key} après ${failed.attempts} ${plural(failed.attempts, "essai")} : ${message}`
           : `Échoué : ${message}`,
       };
     }

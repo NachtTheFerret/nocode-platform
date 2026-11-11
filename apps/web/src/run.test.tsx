@@ -1,7 +1,7 @@
 // The styles of the app: the rows of the timeline are as tall as they say (2rem).
 import "./styles.css";
 import { delay, HttpResponse, http } from "msw";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { page as browser, userEvent } from "vitest/browser";
 
@@ -13,10 +13,11 @@ import {
 } from "#src/api/generated/api.msw";
 import type { AdminRun } from "#src/api/generated/api.schemas";
 import { JsonPreview } from "#src/components/json-preview";
-import { axisOf } from "#src/components/run-timeline";
+import { axisOf, RunTimeline } from "#src/components/run-timeline";
+import { POLL_MS } from "#src/lib/polling";
 import { applyPreferences, getPreferences } from "#src/lib/preferences";
 import { LOCAL, project, PROJECT, RUN, run, step, up } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
@@ -29,7 +30,6 @@ const page = `/projects/${PROJECT}/environments/${LOCAL}/runs/${RUN}`;
 const runPath = "*/projects/:projectId/environments/:environmentId/runs/:runId";
 const stepPath = `${runPath}/steps/:key`;
 const iso = (time: number) => new Date(time).toISOString();
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The section of the page that holds a value, by the title of its block. */
 const blockOf = (title: string) =>
@@ -60,7 +60,8 @@ describe("the page of a run", () => {
     await expect.element(timeline.getByRole("img", { name: "Compensation" })).toBeVisible();
     const chips = screen.getByRole("group", { name: "Rôle des étapes" }).getByRole("button");
     await expect.element(chips.first()).toMatchTextContent(/Étape/);
-    await screen.getByRole("button", { name: /Compensation 1/ }).click();
+    // Named by its word and its count: its icon is only seen.
+    await screen.getByRole("button", { name: "Compensation 1", exact: true }).click();
     await expect.poll(() => timeline.getByRole("row").elements().length).toBe(2);
     // The chip clicked stays under the pointer: the chips keep their order.
     await expect.element(chips.first()).toMatchTextContent(/Étape/);
@@ -149,10 +150,12 @@ describe("the page of a run", () => {
         return { ...step, key: "reserve", status: "completed", error: null, output: { count: 1 } };
       }),
     );
+    const clock = pollingClock();
     const screen = await renderApp(`${page}?step=reserve`);
 
     await expect.element(screen.getByText("Ce sur quoi elle a travaillé")).toBeVisible();
-    await expect.element(screen.getByText("Ce qu'elle a rendu"), { timeout: 6000 }).toBeVisible();
+    await clock.until(() => screen.getByText("Ce qu'elle a rendu").query(), POLL_MS.run);
+    expect(runReads).toBeGreaterThan(1);
   });
 
   it("measures a step that runs with the clock of the engine, as its timeline does", async () => {
@@ -278,17 +281,26 @@ describe("the page of a run", () => {
         };
       }),
     );
+    const clock = pollingClock();
     const screen = await renderApp(page);
     const values = screen.getByRole("region", { name: "Valeurs du run" });
     await values.getByRole("button", { name: "Réponse brute de l'API" }).click();
     await expect.poll(() => values.element().querySelector(".cm-editor")).toBeTruthy();
     const folds = () => values.element().querySelectorAll(".cm-foldPlaceholder").length;
+    /** How many answers of the run the page has taken in. */
+    const taken = () =>
+      screen.queryClient
+        .getQueryCache()
+        .getAll()
+        .filter((query) => JSON.stringify(query.queryKey).includes(RUN))
+        .reduce((most, query) => Math.max(most, query.state.dataUpdateCount), 0);
 
     await values.getByRole("button", { name: "Tout replier" }).click();
     await expect.poll(folds).toBeGreaterThan(0);
-    const before = reads;
-    await expect.poll(() => reads, { timeout: 5000 }).toBeGreaterThan(before);
-    await pause(300);
+    const before = taken();
+    // Two answers more, each with another clock of Postgres: the raw answer changed under the folds.
+    await clock.until(() => taken() > before + 1, POLL_MS.run);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
 
     expect(folds()).toBeGreaterThan(0);
   });
@@ -351,6 +363,11 @@ describe("the page of a run", () => {
     const [width, height] = [window.innerWidth, window.innerHeight];
     await browser.viewport(1280, 800);
     onTestFinished(() => browser.viewport(width, height));
+    // Room to scroll: the timeline is a box of its own, and the page under it is short.
+    document.body.style.paddingBottom = "100vh";
+    onTestFinished(() => {
+      document.body.style.removeProperty("padding-bottom");
+    });
     const screen = await renderApp(page);
     const timeline = screen.getByRole("table", { name: "Étapes du run" });
     await expect.element(timeline.getByRole("row").nth(2)).toBeVisible();
@@ -480,6 +497,90 @@ describe("the page of a run", () => {
     await expect.element(screen.getByText("Ce qu'elle a rendu")).toBeVisible();
   });
 
+  it("keeps the blocks of a step, dimmed, while the next one loads, instead of a line", async () => {
+    worker.use(
+      getReadEnvironmentStepMockHandler(async ({ params }) => {
+        if (params.key === "reserve") {
+          await delay(400);
+        }
+        return {
+          ...step,
+          key: String(params.key),
+          status: "completed",
+          error: null,
+          input: { step: String(params.key) },
+        };
+      }),
+    );
+    const screen = await renderApp(`${page}?step=label`);
+    const input = () => blockOf("Ce sur quoi elle a travaillé");
+    await expect.poll(() => input()?.textContent).toContain('"label"');
+
+    await screen.getByRole("table", { name: "Étapes du run" }).getByRole("row").nth(1).click();
+
+    await expect.element(screen.getByRole("heading", { name: "reserve", level: 2 })).toBeVisible();
+    expect(input()?.closest("[aria-busy]")).toBeTruthy();
+    expect(screen.getByText("Chargement de l'étape…").query()).toBeNull();
+    await expect.poll(() => input()?.textContent, { timeout: 2000 }).toContain('"reserve"');
+    expect(input()?.closest("[aria-busy]")).toBeNull();
+  });
+
+  it("says the error of the run once, when it is that of the step shown", async () => {
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        error: {
+          name: "Error",
+          message: "answered 500",
+          stack: (run.error as { stack: string }).stack,
+        },
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await expect
+      .element(screen.getByText(/Erreur du run : la même que celle de l'étape/))
+      .toBeVisible();
+    expect(screen.getByRole("heading", { name: "Erreur du run" }).query()).toBeNull();
+    await screen.getByRole("button", { name: "L'afficher ici aussi" }).click();
+    await expect.element(screen.getByRole("heading", { name: "Erreur du run" })).toBeVisible();
+  });
+
+  it("says a run received no input, rather than show an editor of « null »", async () => {
+    worker.use(getReadEnvironmentRunMockHandler({ ...run, input: null }));
+    const screen = await renderApp(page);
+
+    await expect.element(screen.getByText("Ce run n'a pas reçu d'entrée.")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Entrée" }).query()).toBeNull();
+  });
+
+  it("marks a step that a read brought, and none at the first read", async () => {
+    let reads = 0;
+    worker.use(
+      getReadEnvironmentRunMockHandler(() => {
+        reads += 1;
+        return {
+          ...run,
+          status: "running",
+          finishedAt: null,
+          error: null,
+          steps: run.steps.slice(0, reads === 1 ? 1 : 2),
+        };
+      }),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const timeline = screen.getByRole("table", { name: "Étapes du run" });
+    await expect.element(timeline.getByRole("row").nth(1)).toBeVisible();
+
+    expect(timeline.element().querySelectorAll("[data-change]")).toHaveLength(0);
+    await clock.until(
+      () =>
+        /label/.test(timeline.element().querySelector('[data-change="added"]')?.textContent ?? ""),
+      POLL_MS.run,
+    );
+  });
+
   it("says when the journal kept nothing of a step", async () => {
     worker.use(
       getReadEnvironmentStepMockHandler({ ...step, input: null, output: null, error: null }),
@@ -508,12 +609,74 @@ describe("the page of a run", () => {
           : { ...run, status: "completed", error: null };
       }),
     );
+    const clock = pollingClock();
     const screen = await renderApp(page);
 
     await expect.element(screen.getByText(/En cours par worker-9/)).toBeVisible();
-    await expect
-      .element(screen.getByText("Terminé", { exact: true }).first(), { timeout: 5000 })
-      .toBeVisible();
+    // Not read again before its interval.
+    expect(reads).toBe(1);
+    clock.advance(POLL_MS.run);
+    await expect.element(screen.getByText("Terminé", { exact: true }).first()).toBeVisible();
+    expect(reads).toBe(2);
+    // Finished: read no more.
+    clock.advance(3 * POLL_MS.run);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(reads).toBe(2);
+  });
+
+  it("keeps the focus a navigation gave its heading as the run arrives", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(() => release());
+    worker.use(
+      http.get(runPath, async () => {
+        await held;
+        return HttpResponse.json(run);
+      }),
+    );
+    const screen = await renderApp(`/projects/${PROJECT}`);
+    await expect.element(screen.getByRole("heading", { level: 1, name: "Boutique" })).toBeVisible();
+
+    screen.router.history.push(page);
+
+    const heading = screen.getByRole("heading", { level: 1 });
+    await expect.element(heading).toMatchTextContent(/^Run /);
+    await expect.element(heading).toHaveFocus();
+    release();
+    await expect.element(heading).toMatchTextContent(/^fulfill-order/);
+    await expect.element(heading).toHaveFocus();
+  });
+
+  it("settles the status of the run as a read changes it, and not at the first read", async () => {
+    let reads = 0;
+    worker.use(
+      getReadEnvironmentRunMockHandler(() => {
+        reads += 1;
+        return reads === 1
+          ? { ...run, status: "running", finishedAt: null, error: null }
+          : { ...run, status: "completed", error: null };
+      }),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    // The motion of the app, which the other tests turn off.
+    delete document.documentElement.dataset.motionOff;
+    const settling = () =>
+      document
+        .getAnimations()
+        .filter(
+          (animation): animation is CSSAnimation =>
+            animation instanceof CSSAnimation && animation.animationName === "settle",
+        )
+        .map((animation) => ((animation.effect as KeyframeEffect).target as Element).textContent);
+    await expect.element(screen.getByText("En cours", { exact: true }).first()).toBeVisible();
+    expect(settling()).toEqual([]);
+
+    clock.advance(POLL_MS.run);
+
+    await expect.poll(settling).toEqual(["Terminé"]);
   });
 
   it("keeps the run when reading it again fails, says so, and reads it again", async () => {
@@ -533,17 +696,18 @@ describe("the page of a run", () => {
         return HttpResponse.json({ ...run, status: "completed", error: null });
       }),
     );
+    const clock = pollingClock();
     const screen = await renderApp(page);
     await expect.element(screen.getByText("En cours", { exact: true }).first()).toBeVisible();
 
     const notice = screen.getByText(/Le run n'a pas pu être relu/);
-    await expect.element(notice, { timeout: 5000 }).toBeVisible();
+    clock.advance(POLL_MS.run);
+    await expect.element(notice).toBeVisible();
     await expect
       .element(screen.getByRole("heading", { name: /fulfill-order/, level: 1 }))
       .toBeVisible();
-    await expect
-      .element(screen.getByText("Terminé", { exact: true }).first(), { timeout: 5000 })
-      .toBeVisible();
+    clock.advance(POLL_MS.run);
+    await expect.element(screen.getByText("Terminé", { exact: true }).first()).toBeVisible();
     await expect.element(notice).not.toBeInTheDocument();
   });
 
@@ -555,15 +719,34 @@ describe("the page of a run", () => {
         return HttpResponse.json({ statusCode: 404, message: "Nothing" }, { status: 404 });
       }),
     );
+    const clock = pollingClock();
     const screen = await renderApp(page);
     const heading = screen.getByRole("heading", { name: "Run introuvable" });
 
-    await expect.element(heading, { timeout: 1500 }).toBeVisible();
-    const read = calls;
-    await pause(2500);
-
-    expect(calls).toBe(read);
     await expect.element(heading).toBeVisible();
+    // Once: a 4xx is not asked again, neither at once nor at the next intervals.
+    expect(calls).toBe(1);
+    clock.advance(3 * POLL_MS.run);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    expect(calls).toBe(1);
+    await expect.element(heading).toBeVisible();
+  });
+
+  it("offers the list of the runs for a run that is not there, not its row in it", async () => {
+    worker.use(
+      http.get(runPath, () =>
+        HttpResponse.json({ statusCode: 404, message: "Nothing" }, { status: 404 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const back = screen.getByRole("link", { name: "Revenir aux runs" });
+
+    await expect.element(back, { timeout: 1500 }).toBeVisible();
+    expect(back.element().getAttribute("href")).toBe(
+      `/projects/${PROJECT}/environments/${LOCAL}/runs`,
+    );
+    expect(screen.getByRole("link", { name: "Dans la liste" }).query()).toBeNull();
   });
 
   it("says a link whose run id is not one, without blaming the environment", async () => {
@@ -616,12 +799,139 @@ describe("the page of a run", () => {
 });
 
 // The pane of the list shows the values of a run so, and sends to this page for the rest.
+describe("the timeline of a run", () => {
+  const timeline = () =>
+    render(
+      <RunTimeline
+        run={{
+          ...run,
+          truncated: true,
+          steps: [
+            ...run.steps,
+            { ...run.steps[0]!, key: "notify", status: "running", finishedAt: null },
+          ],
+        }}
+        now={Date.parse("2026-11-10T12:00:00.000Z")}
+        selected={undefined}
+        onSelect={() => {}}
+      />,
+    );
+  it("filters its steps by key and by status, and says when none is left", async () => {
+    const screen = await timeline();
+    const table = screen.getByRole("table", { name: "Étapes du run" });
+    await expect.element(table.getByRole("row").nth(4)).toBeVisible();
+
+    await screen.getByRole("searchbox", { name: "Filtrer les étapes par leur clé" }).fill("res");
+    await expect.poll(() => table.getByRole("row").elements().length).toBe(3);
+    expect(table.element().textContent).toContain("undo:reserve");
+    await screen.getByRole("searchbox", { name: "Filtrer les étapes par leur clé" }).fill("");
+
+    const statuses = screen.getByRole("group", { name: "Statut des étapes" });
+    await statuses.getByRole("button", { name: /^Échoué/ }).click();
+    await expect.poll(() => table.getByRole("row").elements().length).toBe(2);
+    expect(table.getByRole("row").nth(1).element().textContent).toMatch(/^label/);
+
+    await screen.getByRole("searchbox", { name: "Filtrer les étapes par leur clé" }).fill("zzz");
+    await expect.element(screen.getByText("Aucune étape avec ces filtres.")).toBeVisible();
+    // A run given in part says so.
+    await expect
+      .element(screen.getByText("Seules les 2 000 premières étapes sont montrées."))
+      .toBeVisible();
+  });
+
+  it("sorts its steps by key, by duration and by start, and says the order", async () => {
+    const screen = await timeline();
+    const table = screen.getByRole("table", { name: "Étapes du run" });
+    await expect.element(table.getByRole("row").nth(4)).toBeVisible();
+    const header = (name: string) =>
+      table.getByRole("columnheader").filter({ hasText: name }).element();
+    expect(header("Début").getAttribute("aria-sort")).toBe("ascending");
+
+    await screen.getByRole("button", { name: "Trier par Étape" }).click();
+    expect(header("Étape").getAttribute("aria-sort")).toBe("ascending");
+    expect(header("Début").getAttribute("aria-sort")).toBeNull();
+    const byKey = table
+      .getByRole("row")
+      .elements()
+      .slice(1)
+      .map((row) => row.textContent ?? "");
+    expect(byKey.map((text) => text.slice(0, 5))).toEqual(
+      [...byKey].sort((a, b) => a.localeCompare(b)).map((text) => text.slice(0, 5)),
+    );
+    await screen.getByRole("button", { name: "Trier par Étape" }).click();
+    expect(header("Étape").getAttribute("aria-sort")).toBe("descending");
+
+    // The longest first: the step still running, for two hours by the clock of the engine; then
+    // the one that failed after three attempts.
+    await screen.getByRole("button", { name: "Trier par Durée" }).click();
+    expect(header("Durée").getAttribute("aria-sort")).toBe("descending");
+    expect(table.getByRole("row").nth(1).element().textContent).toMatch(/^notify/);
+    expect(table.getByRole("row").nth(2).element().textContent).toMatch(/^label/);
+  });
+});
+
+describe("a value of a step", () => {
+  it("downloads as <run>-<key>-input.json, a key that holds a path, spaces or a # made safe", async () => {
+    const key = "../orders/a b:c#1";
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        steps: [...run.steps, { ...run.steps[0]!, key }],
+      }),
+      getReadEnvironmentStepMockHandler({ ...step, key, input: { order: 1 } }),
+    );
+    const files: { name: string; type: string }[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      files.push({ name: "", type: (blob as Blob).type });
+      return "blob:value";
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      files.at(-1)!.name = this.download;
+    });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const screen = await renderApp(`${page}?step=${encodeURIComponent(key)}`);
+    await expect
+      .poll(() => blockOf("Ce sur quoi elle a travaillé")?.querySelector(".cm-content"))
+      .toBeTruthy();
+    const block = blockOf("Ce sur quoi elle a travaillé")!;
+
+    await userEvent.click(block.querySelector(`[aria-label="Plus d'actions sur la valeur"]`)!);
+    await screen.getByRole("menuitem", { name: "Télécharger en JSON" }).click();
+
+    expect(files).toEqual([
+      { name: `${RUN.slice(0, 8)}-.._orders_a_b_c_1-input.json`, type: "application/json" },
+    ]);
+    expect(files[0]!.name).not.toMatch(/[/\\]/);
+  });
+});
+
 describe("the preview of a value", () => {
   it("says how much of a value it leaves out, in bytes, never « 0 ko »", async () => {
     // 4,300 characters once in JSON, its quotes included: 300 left out.
     const screen = await render(<JsonPreview value={"x".repeat(4298)} />);
 
     await expect.element(screen.getByText("… 300 o de plus, sur la page du run.")).toBeVisible();
+  });
+
+  it("writes a value out once, not on each render of the list around it", async () => {
+    let written = 0;
+    const value = {
+      toJSON: () => {
+        written += 1;
+        return { order_id: "o-1" };
+      },
+    };
+    const screen = await render(<JsonPreview value={value} wrap />);
+    await expect.element(screen.getByText(/order_id/)).toBeVisible();
+
+    await screen.rerender(<JsonPreview value={value} wrap />);
+    await screen.rerender(<JsonPreview value={value} />);
+
+    expect(written).toBe(1);
   });
 
   it("counts the bytes of what it leaves out, not its characters", async () => {

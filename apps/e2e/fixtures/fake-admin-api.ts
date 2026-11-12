@@ -6,7 +6,7 @@
 //   /closed/admin/v1/…        no ADMIN_API_KEY on the project: 404 to everything;
 //   /garbage/…                a web page where the admin API should be: 200, not JSON;
 //   /live/<scope>/admin/v1/…  revision 1, plus the runs a test adds (POST …/control/runs);
-//   /r2/<app>/admin/v1/…      revision 2, the app `<app>` of DESCRIPTIONS: who it is, what it
+//   /r2/<app>/admin/v1/…      revision 3, the app `<app>` of DESCRIPTIONS: who it is, what it
 //                             serves, its workflows and their events (GET …/app).
 // Each prefix keeps a journal of what it was asked (GET <prefix>/control/requests), which
 // POST <prefix>/control/reset clears with the added runs. GET /health says it is up.
@@ -217,15 +217,97 @@ function engine(runs: readonly FakeRun[], revision = 1) {
   };
 }
 
+/** Several values of a parameter, with commas (revision 3), or one; none when it is not there. */
+function listOf(query: URLSearchParams, name: string, revision: number) {
+  const value = query.get(name);
+  if (value === null) {
+    return null;
+  }
+  const parts = revision >= 3 ? value.split(",") : [value];
+  if (parts.some((part) => part === "")) {
+    throw new Refusal(400, `${name}: One value, or several with commas`);
+  }
+  return parts;
+}
+
+/** How long a run lasted, or lasts so far. */
+const durationOf = (run: FakeRun) => (run.finishedAt ?? NOW) - run.createdAt;
+
+/**
+ * The conditions of a filter of runs, as packages/workflow's admin reads them: before revision 3,
+ * one workflow and one status only, the rest of the query unread.
+ */
+function conditionsOf(query: URLSearchParams, revision: number) {
+  const workflows = listOf(query, "workflow", revision);
+  const statuses = listOf(query, "status", revision);
+  for (const status of statuses ?? []) {
+    if (!(RUN_STATUSES as readonly string[]).includes(status)) {
+      throw new Refusal(400, `status: Invalid option: expected one of ${RUN_STATUSES.join("|")}`);
+    }
+  }
+  const at = (name: string) => {
+    const value = revision >= 3 ? query.get(name) : null;
+    if (value === null) {
+      return null;
+    }
+    const time = Date.parse(value);
+    if (Number.isNaN(time)) {
+      throw new Refusal(400, `${name}: Invalid ISO datetime`);
+    }
+    return time;
+  };
+  const number = (name: string) => {
+    const value = revision >= 3 ? query.get(name) : null;
+    if (value === null) {
+      return null;
+    }
+    if (!/^\d+$/.test(value)) {
+      throw new Refusal(400, `${name}: Expected a number`);
+    }
+    return Number(value);
+  };
+  const text = (name: string) =>
+    revision >= 3 ? (query.get(name)?.toLocaleLowerCase("fr") ?? null) : null;
+  const filter = {
+    workflows,
+    statuses,
+    version: number("version"),
+    from: at("from"),
+    to: at("to"),
+    minDuration: number("minDuration"),
+    maxDuration: number("maxDuration"),
+    error: text("error"),
+    step: revision >= 3 ? query.get("step") : null,
+    input: text("input"),
+  };
+  /** Whether a run is kept, all conditions but those of the dimension a facet counts by. */
+  return (run: FakeRun, but?: "workflow" | "status" | "version") =>
+    (filter.workflows === null || but === "workflow" || filter.workflows.includes(run.workflow)) &&
+    (filter.statuses === null || but === "status" || filter.statuses.includes(run.status)) &&
+    (filter.version === null || but === "version" || run.version === filter.version) &&
+    (filter.from === null || run.createdAt >= filter.from) &&
+    (filter.to === null || run.createdAt < filter.to) &&
+    (filter.minDuration === null || durationOf(run) >= filter.minDuration) &&
+    (filter.maxDuration === null || durationOf(run) <= filter.maxDuration) &&
+    (filter.error === null ||
+      JSON.stringify(run.error ?? null)
+        .toLocaleLowerCase("fr")
+        .includes(filter.error)) &&
+    (filter.input === null ||
+      JSON.stringify(run.input).toLocaleLowerCase("fr").includes(filter.input)) &&
+    (filter.step === null || run.steps.some((step) => step.key === filter.step));
+}
+
 /** The runs, the most recent first, a page at a time, as packages/workflow's admin reads them. */
-function listRuns(runs: readonly FakeRun[], query: URLSearchParams) {
-  const workflow = query.get("workflow");
-  const status = query.get("status");
+function listRuns(runs: readonly FakeRun[], query: URLSearchParams, revision: number) {
+  const keeps = conditionsOf(query, revision);
+  const sort = revision >= 3 ? (query.get("sort") ?? "createdAt") : "createdAt";
+  const order = revision >= 3 ? (query.get("order") ?? "desc") : "desc";
   const after = query.get("after");
   const limitText = query.get("limit");
   const limit = limitText === null ? 50 : Number(limitText);
-  if (status !== null && !(RUN_STATUSES as readonly string[]).includes(status)) {
-    throw new Refusal(400, `status: Invalid option: expected one of ${RUN_STATUSES.join("|")}`);
+  if (!["createdAt", "duration"].includes(sort) || !["asc", "desc"].includes(order)) {
+    throw new Refusal(400, "sort, order: Invalid option");
   }
   if (after !== null && !UUID.test(after)) {
     throw new Refusal(400, "after: Invalid UUID");
@@ -233,24 +315,41 @@ function listRuns(runs: readonly FakeRun[], query: URLSearchParams) {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_RUNS) {
     throw new Refusal(400, `limit: from 1 to ${MAX_RUNS}`);
   }
-  let list = runs.filter(
-    (item) =>
-      (workflow === null || item.workflow === workflow) &&
-      (status === null || item.status === status),
-  );
+  const value = (run: FakeRun) => (sort === "duration" ? durationOf(run) : run.createdAt);
+  const sign = order === "desc" ? -1 : 1;
+  const compare = (a: FakeRun, b: FakeRun) =>
+    sign * (value(a) - value(b)) || sign * (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  // The fixtures come the most recent first: only another order sorts them again.
+  let list = runs.filter((run) => keeps(run));
+  if (sort !== "createdAt" || order !== "desc") {
+    list = list.toSorted(compare);
+  }
   if (after !== null) {
     // From where the run of the cursor is; a cursor that names no run gives nothing, as in SQL.
     const cursor = runs.find((item) => item.id === after);
-    list = cursor
-      ? list.filter(
-          (item) =>
-            item.createdAt < cursor.createdAt ||
-            (item.createdAt === cursor.createdAt && item.id < cursor.id),
-        )
-      : [];
+    list = cursor ? list.filter((item) => compare(item, cursor) > 0) : [];
   }
   const page = list.slice(0, limit);
   return { runs: page.map(summary), next: list.length > limit ? page.at(-1)!.id : null };
+}
+
+/** Revision 3: how many runs a filter keeps, by status, workflow and version. */
+function facets(runs: readonly FakeRun[], query: URLSearchParams) {
+  const keeps = conditionsOf(query, 3);
+  const count = (but: "workflow" | "status" | "version", of: (run: FakeRun) => string) => {
+    const counts: Record<string, number> = {};
+    for (const run of runs) {
+      if (keeps(run, but)) {
+        counts[of(run)] = (counts[of(run)] ?? 0) + 1;
+      }
+    }
+    return counts;
+  };
+  return {
+    status: count("status", (run) => run.status),
+    workflow: count("workflow", (run) => run.workflow),
+    version: count("version", (run) => String(run.version)),
+  };
 }
 
 function readRun(run: FakeRun, revision: number) {
@@ -518,7 +617,8 @@ export function openApiOf(app: string) {
 /** Answers a GET under /admin/v1, `path` its segments, still encoded. */
 function admin(request: IncomingMessage, path: string[], query: URLSearchParams, prefix: string) {
   const app = prefix.startsWith("r2/") ? prefix.slice("r2/".length) : undefined;
-  const revision = app !== undefined ? 2 : prefix === "old" ? 0 : 1;
+  // An app of the Flux serves the latest revision: 3, its filters of the runs and their facets.
+  const revision = app !== undefined ? 3 : prefix === "old" ? 0 : 1;
   const runs = runsOf(prefix);
   const method = request.method ?? "GET";
   const route = `/admin/v1/${path.join("/")}`;
@@ -534,6 +634,7 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
     ((parts.length === 1 && ["workflows", "runs"].includes(parts[0]!)) ||
       (revision >= 1 && parts.length === 1 && ["meta", "engine"].includes(parts[0]!)) ||
       (revision >= 2 && parts.length === 1 && parts[0] === "app") ||
+      (revision >= 3 && parts.length === 2 && parts[0] === "runs" && parts[1] === "facets") ||
       (parts[0] === "runs" &&
         (parts.length === 2 || (parts.length === 4 && parts[2] === "steps"))));
   if (!known) {
@@ -556,6 +657,7 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
         ...(revision >= 2
           ? ["meta.app", "app", "workflows.lastFailedAt", "engine.overdue.workflows"]
           : []),
+        ...(revision >= 3 ? ["runs.filters", "runs.facets"] : []),
       ],
       limits: { runs: MAX_RUNS, steps: MAX_STEPS },
       now: iso(NOW),
@@ -576,7 +678,10 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
     return workflows(runs, revision, query);
   }
   if (id === undefined) {
-    return listRuns(runs, query);
+    return listRuns(runs, query, revision);
+  }
+  if (id === "facets") {
+    return facets(runs, query);
   }
   if (!UUID.test(id)) {
     throw new Refusal(400, "id: Invalid UUID");

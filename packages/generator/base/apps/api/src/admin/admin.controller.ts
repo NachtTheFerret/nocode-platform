@@ -1,4 +1,5 @@
 import {
+  applyDecorators,
   Controller,
   Get,
   Inject,
@@ -21,6 +22,7 @@ import {
   type Admin,
   ADMIN_FEATURES,
   MAX_RUNS,
+  RUN_SORTS,
   RUN_STATUSES,
   STEP_ROLES,
   WORKFLOW_COUNTS,
@@ -113,12 +115,103 @@ const runSummary = z.object({
   finishedAt: instant,
   wakeAt: instant,
 });
-const runsQuery = z.object({
-  workflow: z.string().optional(),
-  status: runStatus.optional(),
+/** Several values of a query parameter, written with commas: `status=failed,running`. */
+const listOf = <Item extends z.ZodType>(item: Item) =>
+  z.string().transform((value, ctx) => {
+    const parsed = z
+      .array(item)
+      .min(1)
+      .safeParse(value.split(",").filter((part) => part !== ""));
+    if (!parsed.success) {
+      ctx.addIssue({ code: "custom", message: "One value, or several with commas" });
+      return z.NEVER;
+    }
+    return parsed.data;
+  });
+const at = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
+const milliseconds = z.coerce.number().int().min(0);
+const words = z.string().trim().min(1).max(200);
+
+/** Which runs (revision 3: several workflows and statuses, and every other condition). */
+const conditionsQuery = z.object({
+  workflow: listOf(z.string().min(1)).optional(),
+  status: listOf(runStatus).optional(),
+  version: z.coerce.number().int().min(1).optional(),
+  from: at.optional(),
+  to: at.optional(),
+  minDuration: milliseconds.optional(),
+  maxDuration: milliseconds.optional(),
+  error: words.optional(),
+  step: z.string().min(1).max(500).optional(),
+  input: words.optional(),
+});
+const runsQuery = conditionsQuery.extend({
+  sort: z.enum(RUN_SORTS).default("createdAt"),
+  order: z.enum(["asc", "desc"]).default("desc"),
   after: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(MAX_RUNS).default(50),
 });
+const facetsResponse = z
+  .object({
+    status: z.partialRecord(runStatus, z.int()),
+    workflow: z.record(z.string(), z.int()),
+    version: z.record(z.string(), z.int()),
+  })
+  .meta({ id: "AdminRunFacets" });
+
+/** The parameters of a filter of runs, as OpenAPI says them. */
+const CONDITIONS = [
+  ApiQuery({
+    name: "workflow",
+    required: false,
+    description: "One slug, or several with commas",
+    schema: { type: "string" },
+  }),
+  ApiQuery({
+    name: "status",
+    required: false,
+    description: `One status, or several with commas: ${RUN_STATUSES.join(", ")}`,
+    schema: { type: "string" },
+  }),
+  ApiQuery({ name: "version", required: false, schema: { type: "integer", minimum: 1 } }),
+  ApiQuery({
+    name: "from",
+    required: false,
+    description: "Started at this instant or after",
+    schema: { type: "string", format: "date-time" },
+  }),
+  ApiQuery({
+    name: "to",
+    required: false,
+    description: "Started before this instant",
+    schema: { type: "string", format: "date-time" },
+  }),
+  ApiQuery({
+    name: "minDuration",
+    required: false,
+    description: "In milliseconds, to its end or to now",
+    schema: { type: "integer", minimum: 0 },
+  }),
+  ApiQuery({ name: "maxDuration", required: false, schema: { type: "integer", minimum: 0 } }),
+  ApiQuery({
+    name: "error",
+    required: false,
+    description: "Words of its error, whatever their case",
+    schema: { type: "string" },
+  }),
+  ApiQuery({
+    name: "step",
+    required: false,
+    description: "It has a step of this key",
+    schema: { type: "string" },
+  }),
+  ApiQuery({
+    name: "input",
+    required: false,
+    description: "Words of its input, whatever their case",
+    schema: { type: "string" },
+  }),
+];
 const runsResponse = z
   .object({ runs: z.array(runSummary), next: z.uuid().nullable() })
   .meta({ id: "AdminRuns" });
@@ -245,8 +338,9 @@ export class AdminController {
   }
 
   @Get("runs")
-  @ApiQuery({ name: "workflow", required: false, schema: { type: "string" } })
-  @ApiQuery({ name: "status", required: false, schema: { type: "string", enum: RUN_STATUSES } })
+  @applyDecorators(...CONDITIONS)
+  @ApiQuery({ name: "sort", required: false, schema: { type: "string", enum: [...RUN_SORTS] } })
+  @ApiQuery({ name: "order", required: false, schema: { type: "string", enum: ["asc", "desc"] } })
   @ApiQuery({ name: "after", required: false, schema: { type: "string", format: "uuid" } })
   @ApiQuery({
     name: "limit",
@@ -257,6 +351,17 @@ export class AdminController {
   @ApiOkResponse({ standardSchema: runsResponse })
   async adminListRuns(@Query({ schema: runsQuery }) query: z.output<typeof runsQuery>) {
     return toResponse(await this.admin.runs(query));
+  }
+
+  /** Revision 3: how many runs a filter keeps by status, workflow and version. */
+  @Get("runs/facets")
+  @applyDecorators(...CONDITIONS)
+  @SerializeOptions({ schema: facetsResponse })
+  @ApiOkResponse({ standardSchema: facetsResponse })
+  async adminRunFacets(
+    @Query({ schema: conditionsQuery }) query: z.output<typeof conditionsQuery>,
+  ) {
+    return toResponse(await this.admin.facets(query));
   }
 
   @Get("runs/:id")

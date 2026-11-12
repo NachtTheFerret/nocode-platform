@@ -15,6 +15,7 @@ import {
   adminEngineSchema,
   adminMetaSchema,
   adminRunSchema,
+  adminRunFacetsSchema,
   adminRunsSchema,
   adminStepSchema,
   adminWorkflowsSchema,
@@ -148,6 +149,27 @@ describe("the admin API, as the platform reads it", () => {
     }
   });
 
+  it("filters the runs and counts their facets in the shape the platform expects (revision 3)", async () => {
+    const filtered = adminRunsSchema.parse(
+      (
+        await get(
+          "/admin/v1/runs?workflow=contract-probe,nothing&status=waiting,failed&step=flaky&sort=duration&order=asc",
+        )
+      ).body,
+    );
+    const none = adminRunsSchema.parse(
+      (await get("/admin/v1/runs?workflow=contract-probe&error=no%20such%20words")).body,
+    );
+    const facets = adminRunFacetsSchema.parse(
+      (await get("/admin/v1/runs/facets?workflow=contract-probe")).body,
+    );
+
+    expect(filtered.runs.map((item) => item.id)).toContain(runId);
+    expect(none.runs).toEqual([]);
+    expect(facets.status.waiting).toBeGreaterThanOrEqual(1);
+    expect(facets.workflow["contract-probe"]).toBeGreaterThanOrEqual(1);
+  });
+
   it("serves the revision the platform knows, with every feature it reads", async () => {
     const meta = adminMetaSchema.parse((await get("/admin/v1/meta")).body);
     const active = adminWorkflowsSchema.parse(
@@ -156,7 +178,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(2);
+    expect(meta.revision).toBe(3);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     expect(engine.overdue.workflows).toEqual(expect.any(Array));

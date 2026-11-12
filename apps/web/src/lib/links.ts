@@ -44,6 +44,10 @@ export const newProjectLink = () => linkOptions({ to: "/projects/new" });
 export const projectLink = (project: string) =>
   linkOptions({ to: "/projects/$project", params: { project } });
 
+/** The settings of a project: its name, its applications, its deletion. */
+export const projectSettingsLink = (project: string, hash?: string) =>
+  linkOptions({ to: "/projects/$project/settings", params: { project }, hash });
+
 /** The guided page of a new environment of a project. */
 export const newEnvironmentLink = (project: string) =>
   linkOptions({ to: "/projects/$project/environments/new", params: { project } });

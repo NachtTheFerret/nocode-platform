@@ -68,6 +68,17 @@ export const overviewLink = ({ project, environment }: EnvironmentSlugs) =>
     params: { project, environment },
   });
 
+/** The workflows of an environment, filtered. */
+export const workflowsLink = (
+  { project, environment }: EnvironmentSlugs,
+  search: { show?: "failing" | "late" | "disabled"; app?: string } = {},
+) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/workflows",
+    params: { project, environment },
+    search,
+  });
+
 /** The runs of an environment, filtered, or with a run open beside them. */
 export const runsLink = (
   { project, environment }: EnvironmentSlugs,

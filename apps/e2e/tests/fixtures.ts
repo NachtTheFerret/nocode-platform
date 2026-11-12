@@ -38,6 +38,7 @@ export function pathsOf(fixture: E2eFixture) {
     long: `/projects/${fixture.long.id}`,
     longEnvironment: `/projects/${fixture.long.id}/environments/${fixture.long.environment}`,
     environment,
+    workflows: (name: ShopEnvironment = "local") => `${environment(name)}/workflows`,
     runs: (search: Record<string, string> = {}, name: ShopEnvironment = "local") => {
       const query = new URLSearchParams(search).toString();
       return `${environment(name)}/runs${query ? `?${query}` : ""}`;

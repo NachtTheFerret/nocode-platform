@@ -75,7 +75,7 @@ const page = "/projects/boutique/environments/local";
 describe("the dashboard of an environment", () => {
   it("says how the environment does: its applications, its failures and the workflows that failed, what is late", async () => {
     const screen = await renderApp(page);
-    const band = screen.getByRole("region", { name: "Santé de Local" });
+    const band = screen.getByRole("region", { name: "Santé" });
 
     await expect.element(band.getByText("1 sur 2 répondent")).toBeVisible();
     await expect.element(band.getByText("2 en 24 h")).toBeVisible();
@@ -101,7 +101,7 @@ describe("the dashboard of an environment", () => {
     await expect
       .element(
         screen
-          .getByRole("region", { name: "Santé de Local" })
+          .getByRole("region", { name: "Santé" })
           .getByText("fulfill-order, label-order et 2 autres"),
       )
       .toBeVisible();
@@ -128,7 +128,7 @@ describe("the dashboard of an environment", () => {
 
   it("breaks the runs down by application, in a section that opens", async () => {
     const screen = await renderApp(page);
-    const runsSection = screen.getByRole("region", { name: "Runs de Local" });
+    const runsSection = screen.getByRole("region", { name: "Runs" });
 
     await runsSection.getByText("Par application").click();
 
@@ -187,10 +187,10 @@ describe("the dashboard of an environment", () => {
       }),
     );
     const screen = await renderApp(page);
-    const band = screen.getByRole("region", { name: "Santé de Local" });
+    const band = screen.getByRole("region", { name: "Santé" });
 
     await expect.element(band.getByText("Applications")).toBeVisible();
     expect(band.getByText("Échecs").elements()).toEqual([]);
-    expect(screen.getByRole("region", { name: "Runs de Local" }).elements()).toEqual([]);
+    expect(screen.getByRole("region", { name: "Runs" }).elements()).toEqual([]);
   });
 });

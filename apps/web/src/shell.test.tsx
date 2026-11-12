@@ -313,7 +313,7 @@ describe("the header", () => {
     await screenOf(360, 740);
     const screen = await renderApp(overview);
     await expect
-      .element(screen.getByRole("heading", { name: "Tableau de bord de Local", level: 1 }))
+      .element(screen.getByRole("heading", { name: "Tableau de bord", level: 1 }))
       .toBeVisible();
     // In the main landmark, a header is no banner.
     const header = screen.getByRole("main").element().querySelector("header")!;
@@ -329,7 +329,7 @@ describe("the header", () => {
     await expect.element(crumbs.getByText("Tableau de bord")).toBeVisible();
     expect(crumbs.getByRole("link", { name: "Projets" }).elements()).toEqual([]);
     await expect
-      .element(screen.getByRole("link", { name: "Réglages de Local" }).first())
+      .element(screen.getByRole("main").getByRole("link", { name: "Réglages" }))
       .toBeVisible();
     // Everything in it is inside it, nothing pushed out at the right.
     for (const element of header.querySelectorAll("a, button, [aria-current]")) {
@@ -441,7 +441,7 @@ describe("an environment that refuses its key", () => {
     expect(text).toMatch(/^Clé refusée : vérifiez la clé ADMIN_API_KEY/);
     expect(text).toContain("Détail technique : The admin API refuses this key");
     await expect.element(alert.getByRole("button", { name: "Réessayer" })).toBeVisible();
-    await alert.getByRole("link", { name: "Réglages de Production" }).click();
+    await alert.getByRole("link", { name: "Ouvrir les réglages" }).click();
     await expect
       .element(
         screen.getByRole("heading", { name: "Modifier l'environnement Production", level: 1 }),
@@ -597,7 +597,7 @@ describe("the frame of a page", () => {
     { path: "/settings", heading: /^Réglages$/, column: "narrow" },
     { path: "/nulle-part", heading: /^Page introuvable$/, column: "narrow" },
     { path: `/projects/boutique`, heading: /^Boutique$/, column: "console" },
-    { path: overview, heading: /^Tableau de bord de Local$/, column: "console" },
+    { path: overview, heading: /^Tableau de bord$/, column: "console" },
     { path: `${overview}/runs`, heading: /^Runs$/, column: "console" },
     { path: `${overview}/runs?run=${RUN}`, heading: /^Runs$/, column: "console" },
     { path: `${overview}/runs/${RUN}`, heading: /^fulfill-order/, column: "console" },

@@ -151,10 +151,7 @@ for (const [name, problem] of PROBLEMS) {
     await expect(page.getByRole("button", { name: "Réessayer" })).toBeVisible();
     // Where a key or an address is mended.
     await expect(
-      page
-        .getByRole("main")
-        .getByRole("alert")
-        .getByRole("link", { name: `Réglages de ${SHOP.environments[name].name}` }),
+      page.getByRole("main").getByRole("alert").getByRole("link", { name: "Ouvrir les réglages" }),
     ).toBeVisible();
     // No way to runs that could only fail to load.
     await expect(page.getByRole("link", { name: "Tous les runs" })).toHaveCount(0);
@@ -219,10 +216,10 @@ test("makes an environment on its page, tests it, changes it and deletes it", as
     await expect(page.getByText(/^Répond · révision 1 · \d+ ms$/)).toBeVisible();
     await page.getByRole("button", { name: "Créer l'environnement" }).click();
 
-    // Its dashboard, which reads it through the key just sealed.
-    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1, name })).toBeFocused();
-    await page.getByRole("link", { name: `Réglages de ${name}` }).click();
+    // Its dashboard, which reads it through the key just sealed; the switch names it.
+    await expect(page).toHaveURL(/\/environments\/essai-/);
+    await expect(page.getByRole("heading", { level: 1, name: "Tableau de bord" })).toBeFocused();
+    await page.locator("main header").getByRole("link", { name: "Réglages", exact: true }).click();
     await expect(page.getByText(/^Clé enregistrée/)).toBeVisible();
     await page.getByRole("textbox", { name: "Nom" }).fill(`${name} 2`);
     await page.getByRole("button", { name: "Enregistrer", exact: true }).click();

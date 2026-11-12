@@ -619,7 +619,7 @@ test.describe("the header on a touch screen", () => {
   }) => {
     test.skip(!hasTouch, "a touch screen");
     for (const [path, name] of [
-      [paths.environment("local"), "Réglages de Local"],
+      [paths.environment("local"), "Réglages"],
       [paths.run(RUN.failed), "Dans la liste"],
     ] as const) {
       await openConsole(path);

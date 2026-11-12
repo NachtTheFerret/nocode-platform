@@ -10,6 +10,7 @@ import {
   Plus,
   Server,
   Settings2,
+  Workflow,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -27,6 +28,7 @@ import {
   projectLink,
   projectSettingsLink,
   runsLink,
+  workflowsLink,
 } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 import { usePreference } from "#src/lib/preferences";
@@ -112,7 +114,8 @@ function PlaceLink({
     | ReturnType<typeof projectLink>
     | ReturnType<typeof projectSettingsLink>
     | ReturnType<typeof overviewLink>
-    | ReturnType<typeof runsLink>;
+    | ReturnType<typeof runsLink>
+    | ReturnType<typeof workflowsLink>;
   exact?: boolean;
   icon: ReactNode;
   label: string;
@@ -223,6 +226,12 @@ function EnvironmentGroup({
         exact
         icon={<LayoutDashboard aria-hidden />}
         label="Tableau de bord"
+        rail={rail}
+      />
+      <PlaceLink
+        link={workflowsLink(place)}
+        icon={<Workflow aria-hidden />}
+        label="Workflows"
         rail={rail}
       />
       <PlaceLink link={runsLink(place)} icon={<List aria-hidden />} label="Runs" rail={rail} />

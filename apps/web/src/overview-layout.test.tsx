@@ -1,6 +1,6 @@
-// The overview of an environment at every width: its tiles, its engine, its workflows and its last
-// failures laid out by the room the page has (the sidebar takes some), never wider than the
-// screen, never a scroll bar that comes and goes with the data; and still while its blocks load.
+// The overview of an environment at every width: its tiles, its engine and its last failures laid
+// out by the room the page has (the sidebar takes some), never wider than the screen, never a
+// scroll bar that comes and goes with the data; and still while its blocks load.
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -62,9 +62,6 @@ type Screen = Awaited<ReturnType<typeof renderApp>>;
  */
 async function loaded(screen: Screen) {
   await expect.element(screen.getByText("worker-1")).toBeVisible();
-  await expect
-    .element(screen.getByRole("link", { name: "Les runs de refund-order" }))
-    .toBeVisible();
   await expect
     .element(screen.getByRole("region", { name: "Derniers échecs" }).getByRole("link").nth(7))
     .toBeVisible();
@@ -147,110 +144,15 @@ describe("the engine of the overview", () => {
   });
 });
 
-describe("the workflows of the overview", () => {
-  for (const [width, kind] of [
-    [360, "cards"],
-    [768, "cards"],
-    [1024, "cards"],
-    // Just past 56rem beside the sidebar: the table already.
-    [1150, "table"],
-    [1280, "table"],
-    [1440, "table"],
-    [1920, "table"],
-  ] as const) {
-    it(`are ${kind === "cards" ? "cards" : "a table"} at ${width} px, with no scroll bar of their own`, async () => {
-      await screenOf(width);
-      const screen = await overview();
-      const workflowsRegion = screen.getByRole("region", { name: "Workflows" });
-
-      if (kind === "cards") {
-        expect(workflowsRegion.getByRole("table").elements()).toEqual([]);
-        const cards = workflowsRegion
-          .getByRole("list", { name: "Workflows" })
-          .getByRole("listitem");
-        expect(cards.elements()).toHaveLength(5);
-        // One column on a phone, two from a tablet.
-        expect(columnsOf(cards.first().element().parentElement!)).toBe(width < 768 ? 1 : 2);
-        // The whole card is the target of its link.
-        const link = workflowsRegion.getByRole("link", { name: "Les runs de fulfill-order" });
-        cards.first().element().scrollIntoView({ block: "center" });
-        const card = box(cards.first().element());
-        const hit = document.elementFromPoint(card.right - 12, card.bottom - 8);
-        expect(link.element().contains(hit) || hit === link.element()).toBe(true);
-      } else {
-        expect(workflowsRegion.getByRole("list").elements()).toEqual([]);
-        await expect.element(workflowsRegion.getByRole("table")).toBeVisible();
-      }
-      for (const element of region(screen, "Workflows").querySelectorAll("*")) {
-        if (getComputedStyle(element).overflowX === "auto") {
-          expect(element.scrollWidth, element.className).toBeLessThanOrEqual(element.clientWidth);
-        }
-      }
-    });
-  }
-
-  for (const dates of ["relative", "absolute"] as const) {
-    it(`fit their table in 56rem, the width from which the panel shows it, with ${dates} dates`, async () => {
-      const screen = await overview();
-      setPreferences({ dates });
-      worker.use(
-        getListEnvironmentWorkflowsMockHandler({
-          workflows: five.workflows.map((workflow) => ({
-            ...workflow,
-            // A run a few seconds ago: the longest relative date, « il y a 13 secondes ».
-            lastRunAt: new Date(Date.now() - 13_000).toISOString(),
-          })),
-        }),
-      );
-      await screen.queryClient.invalidateQueries();
-      const table = screen.getByRole("table", { name: "Workflows" }).element() as HTMLElement;
-      await expect
-        .element(table)
-        .toMatchTextContent(dates === "relative" ? /secondes/ : /\d{2}:\d{2}/);
-
-      table.style.width = "min-content";
-      const least = box(table).width;
-      table.style.width = "";
-      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-      expect(least).toBeLessThanOrEqual(56 * rem);
-    });
-  }
-
-  it("spell out on a card what the table says in columns", async () => {
-    await screenOf(390);
-    const screen = await overview();
-    const card = screen.getByRole("list", { name: "Workflows" }).getByRole("listitem").first();
-
-    await expect.element(card).toMatchTextContent(/fulfill-order/);
-    await expect.element(card).toMatchTextContent(/v2/);
-    await expect.element(card).toMatchTextContent(/2 versions/);
-    await expect.element(card).toMatchTextContent(/Préparer la commande/);
-    await expect.element(card).toMatchTextContent(/24 h : 25 runs, 3 échecs/);
-    await expect.element(card).toMatchTextContent(/Attend un événement/);
-    await expect
-      .element(screen.getByRole("list", { name: "Workflows" }).getByRole("listitem").nth(4))
-      .toMatchTextContent(/désactivé/);
-  });
-});
-
 describe("the last failures of the overview", () => {
-  it("sit beside the workflows when both fit, under them otherwise", async () => {
-    await screenOf(1920, 1080);
-    const wide = await overview();
-    expect(box(region(wide, "Derniers échecs")).left).toBeGreaterThan(
-      box(region(wide, "Workflows")).right,
-    );
-    await expect
-      .element(wide.getByRole("region", { name: "Workflows" }).getByRole("table"))
-      .toBeVisible();
-  });
-
-  it("go under the workflows on a laptop, in two columns rather than a long line each", async () => {
+  it("take the width of the page, in two columns on a laptop rather than a long line each", async () => {
     await screenOf(1440);
     const screen = await overview();
     const failures = region(screen, "Derniers échecs");
 
-    expect(box(failures).top).toBeGreaterThan(box(region(screen, "Workflows")).bottom);
+    expect(Math.round(box(failures).width)).toBe(
+      Math.round(box(screen.getByRole("region", { name: "Santé" }).element()).width),
+    );
     expect(columnsOf(failures.querySelector("ul")!)).toBe(2);
   });
 
@@ -306,20 +208,19 @@ describe("the overview as it loads", () => {
         };
       worker.use(
         http.get("*/projects/:projectId/environments/:environmentId/engine", after(engine)),
-        http.get("*/projects/:projectId/environments/:environmentId/workflows", after(five)),
         http.get("*/projects/:projectId/environments/:environmentId/runs", after(manyRuns(8))),
       );
       const screen = await renderApp(page);
       const heading = (name: string) => screen.getByRole("heading", { name, level: 2 }).element();
       // Each block is there with its heading while it loads.
       await expect.element(screen.getByRole("heading", { name: "Derniers échecs" })).toBeVisible();
-      const before = ["Workflows", "Derniers échecs"].map((name) => box(heading(name)).top);
+      const before = ["Derniers échecs", "Applications"].map((name) => box(heading(name)).top);
 
       release();
       await loaded(screen);
 
-      // At most a line of text: the counts of a workflow that wrap, which its shape cannot know.
-      const now = ["Workflows", "Derniers échecs"].map((name) => box(heading(name)).top);
+      // At most a line of text: what the band of the health writes as the workflows come.
+      const now = ["Derniers échecs", "Applications"].map((name) => box(heading(name)).top);
       for (const [index, top] of now.entries()) {
         expect(Math.abs(top - before[index]!)).toBeLessThanOrEqual(20);
       }
@@ -346,9 +247,9 @@ describe("the motion of the overview", () => {
     });
     onTestFinished(() => release());
     worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/workflows", async () => {
+      http.get("*/projects/:projectId/environments/:environmentId/runs", async () => {
         await held;
-        return HttpResponse.json(five);
+        return HttpResponse.json(manyRuns(8));
       }),
     );
     /** The blocks whose data fades in now, by their heading: their loading lines left out. */
@@ -364,18 +265,18 @@ describe("the motion of the overview", () => {
         .map((target) => target.closest("section")?.querySelector("h2")?.textContent);
     const screen = await renderApp(page);
     delete document.documentElement.dataset.motionOff;
-    await expect.element(screen.getByText("Chargement des workflows…")).toBeVisible();
+    await expect.element(screen.getByText("Chargement des échecs…")).toBeVisible();
     // Past the wait of a loading line: the viewer saw it.
     await expect
       .poll(() =>
-        Number(getComputedStyle(screen.getByText("Chargement des workflows…").element()).opacity),
+        Number(getComputedStyle(screen.getByText("Chargement des échecs…").element()).opacity),
       )
       .toBe(1);
     expect(fading()).toEqual([]);
 
     release();
 
-    await expect.poll(fading).toEqual(["Workflows"]);
+    await expect.poll(fading).toEqual(["Derniers échecs"]);
     await loaded(screen);
     await expect.poll(fading).toEqual([]);
 
@@ -384,7 +285,7 @@ describe("the motion of the overview", () => {
     await expect.element(screen.getByRole("heading", { name: "Projets", level: 1 })).toBeVisible();
     screen.router.history.back();
     await expect
-      .element(screen.getByRole("heading", { name: "Tableau de bord de Local", level: 1 }))
+      .element(screen.getByRole("heading", { name: "Tableau de bord", level: 1 }))
       .toBeVisible();
     expect(fading()).toEqual([]);
     await loaded(screen);

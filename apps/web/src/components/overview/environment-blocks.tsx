@@ -9,7 +9,12 @@ import type { UpState } from "#src/components/overview/tiles";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { countOf, formatCount, ofName } from "#src/lib/format";
-import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
+import {
+  type EnvironmentPlace,
+  environmentSettingsLink,
+  runsLink,
+  workflowsLink,
+} from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { PROBLEM } from "#src/lib/runs";
 import { useNow } from "#src/lib/time";
@@ -58,22 +63,14 @@ function HealthCell({
  * that failed, what is late. With no API deployed, the applications alone: nothing is said of what
  * is not there.
  */
-export function HealthBand({
-  ids,
-  name,
-  health,
-}: {
-  ids: EnvironmentPlace;
-  name: string;
-  health: EnvironmentHealth;
-}) {
+export function HealthBand({ ids, health }: { ids: EnvironmentPlace; health: EnvironmentHealth }) {
   const look = overallOf(health, false);
   const environment = health.environment;
   const up = environment.state === "up" ? environment : undefined;
   return (
     <section aria-labelledby="health" className="flex flex-col gap-3">
       <h2 id="health" className="text-base font-semibold">
-        Santé de {name}
+        Santé
       </h2>
       <dl className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-3">
         <HealthCell label="Applications" value={look.words} tone={look.tone}>
@@ -82,7 +79,7 @@ export function HealthBand({
         {environment.state !== "none" && (
           <>
             <FailuresCell ids={ids} up={up} />
-            <WatchCell up={up} />
+            <WatchCell ids={ids} up={up} />
           </>
         )}
       </dl>
@@ -118,12 +115,21 @@ function FailuresCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefi
       tone={up.recent.failed > 0 ? "text-status-failed" : undefined}
       link={
         up.recent.failed > 0 && (
-          <Link
-            {...runsLink(ids, { status: "failed" })}
-            className="hit-area self-start text-xs underline underline-offset-4"
-          >
-            Tous les échecs
-          </Link>
+          // Room between the lines when they wrap: two targets of 24 px at least.
+          <span className="flex flex-wrap gap-x-3 gap-y-2">
+            <Link
+              {...workflowsLink(ids, { show: "failing" })}
+              className="hit-area text-xs underline underline-offset-4"
+            >
+              Les workflows en échec
+            </Link>
+            <Link
+              {...runsLink(ids, { status: "failed" })}
+              className="hit-area text-xs underline underline-offset-4"
+            >
+              Tous les échecs
+            </Link>
+          </span>
         )
       }
     >
@@ -144,7 +150,7 @@ function FailuresCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefi
   );
 }
 
-function WatchCell({ up }: { up: UpState | undefined }) {
+function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined }) {
   // The clock of the page: how long the oldest emission has waited, moving on with it.
   const now = useNow();
   if (!up) {
@@ -164,6 +170,14 @@ function WatchCell({ up }: { up: UpState | undefined }) {
         label="À surveiller"
         value={`${countOf(overdue.runs, "run")} en retard`}
         tone="text-status-waiting"
+        link={
+          <Link
+            {...workflowsLink(ids, { show: "late" })}
+            className="hit-area self-start text-xs underline underline-offset-4"
+          >
+            Les workflows en retard
+          </Link>
+        }
       >
         {first ? (
           <>

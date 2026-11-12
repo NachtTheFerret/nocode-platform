@@ -57,12 +57,6 @@ describe("a block that loads on a retry", () => {
   for (const [name, path, data, loaded] of [
     ["Moteur", "*/projects/:projectId/environments/:environmentId/engine", engine, "worker-1"],
     [
-      "Workflows",
-      "*/projects/:projectId/environments/:environmentId/workflows",
-      workflows,
-      "Préparer la commande",
-    ],
-    [
       "Derniers échecs",
       "*/projects/:projectId/environments/:environmentId/runs",
       runs,

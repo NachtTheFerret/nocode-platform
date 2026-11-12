@@ -47,7 +47,7 @@ describe("the settings of a project", () => {
     );
     const screen = await renderApp(settings);
     await expect
-      .element(screen.getByRole("heading", { name: "Réglages de Boutique", level: 1 }))
+      .element(screen.getByRole("heading", { name: "Réglages du projet", level: 1 }))
       .toBeVisible();
     await expect
       .element(screen.getByText("L'identifiant ne change plus : il est dans les adresses."))

@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  apiParams,
+  durationBounds,
+  instantOf,
+  needsRevision3,
+  parseQuery,
+  queryText,
+} from "#src/lib/run-query";
+
+const NOW = Date.parse("2026-11-12T12:00:00.000Z");
+
+describe("the query of the runs, in words", () => {
+  it("reads each condition by its French key, its English name too, and the words of the input", () => {
+    expect(
+      parseQuery(
+        'statut:échoué,en-cours workflow:ship-order,pay-order version:2 depuis:24h avant:2026-11-10 durée:>5s étape:label erreur:"time out" tri:long dupont 42',
+      ),
+    ).toEqual({
+      query: {
+        status: "failed,running",
+        workflow: "ship-order,pay-order",
+        version: 2,
+        since: "24h",
+        before: "2026-11-10",
+        duration: ">5s",
+        step: "label",
+        error: "time out",
+        sort: "longest",
+        q: "dupont 42",
+      },
+      problems: [],
+    });
+    expect(parseQuery("status:failed since:7d sort:oldest").query).toEqual({
+      status: "failed",
+      since: "7d",
+      sort: "oldest",
+    });
+    // Without its accents, as typed in a hurry.
+    expect(parseQuery("statut:echoue duree:<1m etape:x").query).toEqual({
+      status: "failed",
+      duration: "<1m",
+      step: "x",
+    });
+  });
+
+  it("says what it cannot read, and keeps the rest", () => {
+    const { query, problems } = parseQuery(
+      "statut:perdu couleur:rouge version:0 depuis:hier durée:vite tri:alpha ok",
+    );
+
+    expect(query).toEqual({ q: "ok" });
+    expect(problems).toHaveLength(6);
+    expect(problems[0]).toMatch(/^« perdu » : des statuts parmi en-file, en-cours/);
+    expect(problems[1]).toMatch(/^« couleur » n'est pas un filtre/);
+  });
+
+  it("writes a query back in the words it reads, the default order left out", () => {
+    const text =
+      'statut:échoué,en-cours workflow:ship-order version:2 depuis:24h durée:2s..10s erreur:"time out" tri:court dupont';
+
+    expect(queryText(parseQuery(text).query)).toBe(text);
+    expect(queryText(parseQuery("tri:récent").query)).toBe("");
+  });
+
+  it("reads a duration, a span and a day", () => {
+    expect(durationBounds(">5s")).toEqual({ min: 5000 });
+    expect(durationBounds("<=1,5m")).toEqual({ max: 90_000 });
+    expect(durationBounds("200ms..2s")).toEqual({ min: 200, max: 2000 });
+    expect(durationBounds("10s..2s")).toBeUndefined();
+    expect(instantOf("24h", NOW)).toBe("2026-11-11T12:00:00.000Z");
+    expect(instantOf("30m", NOW)).toBe("2026-11-12T11:30:00.000Z");
+    expect(instantOf("7j", NOW)).toBe("2026-11-05T12:00:00.000Z");
+    expect(instantOf("demain", NOW)).toBeUndefined();
+  });
+
+  it("gives the API its parameters, a span read now, an order as a sort", () => {
+    expect(
+      apiParams(
+        { status: "failed", since: "24h", duration: "1s..5s", q: "dupont", sort: "shortest" },
+        NOW,
+      ),
+    ).toEqual({
+      workflow: undefined,
+      status: "failed",
+      version: undefined,
+      from: "2026-11-11T12:00:00.000Z",
+      to: undefined,
+      minDuration: "1000",
+      maxDuration: "5000",
+      step: undefined,
+      error: undefined,
+      input: "dupont",
+      sort: "duration",
+      order: "asc",
+    });
+  });
+
+  it("knows what only revision 3 reads", () => {
+    expect(needsRevision3({ status: "failed", workflow: "a" })).toBe(false);
+    expect(needsRevision3({ status: "failed,running" })).toBe(true);
+    expect(needsRevision3({ since: "24h" })).toBe(true);
+  });
+});

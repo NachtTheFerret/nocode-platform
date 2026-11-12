@@ -1,5 +1,5 @@
 import { useTable } from "@tanstack/react-table";
-import { ArrowDown, Pin } from "lucide-react";
+import { ArrowDown, ArrowUp, Pin } from "lucide-react";
 import { type CSSProperties, type KeyboardEvent, useState } from "react";
 
 import type { AdminRunsRunsItem } from "#src/api/generated/api.schemas";
@@ -14,6 +14,7 @@ import { ColumnsPanel } from "#src/components/table/columns-panel";
 import { ResizeHandle } from "#src/components/table/resize-handle";
 import type { Change } from "#src/lib/changes";
 import { fromControl, keepFocus } from "#src/lib/row-focus";
+import { ORDER_SAID, type RunOrder } from "#src/lib/run-query";
 import {
   clampWidth,
   layoutFeatures,
@@ -76,6 +77,7 @@ export function RunsTable({
   menu,
   onSelect,
   onOpen,
+  order = "recent",
 }: {
   runs: AdminRunsRunsItem[];
   selected: string | undefined;
@@ -86,7 +88,12 @@ export function RunsTable({
   menu: RowMenuHandle;
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
+  /** How the runs are sorted: the column it is by, and its way, said in its header. */
+  order?: RunOrder;
 }) {
+  const sortedBy = order === "longest" || order === "shortest" ? "duration" : "createdAt";
+  const descending = order === "recent" || order === "longest";
+  const SortArrow = descending ? ArrowDown : ArrowUp;
   const layout = useColumnLayout(RUNS_TABLE, RUN_COLUMN_IDS, DEFAULT_HIDDEN);
   const table = useTable({
     features: layoutFeatures,
@@ -157,7 +164,13 @@ export function RunsTable({
                     key={header.id}
                     scope="col"
                     aria-label={label}
-                    aria-sort={header.column.id === "createdAt" ? "descending" : undefined}
+                    aria-sort={
+                      header.column.id === sortedBy
+                        ? descending
+                          ? "descending"
+                          : "ascending"
+                        : undefined
+                    }
                     style={{ width: header.getSize(), ...pinnedStyle(header.column) }}
                     className={cn(
                       "group/th relative h-8 border-b bg-background px-3 text-left text-xs font-medium whitespace-nowrap text-muted-foreground select-none",
@@ -167,9 +180,9 @@ export function RunsTable({
                     <span className="flex min-w-0 items-center gap-1">
                       {pinned && <Pin aria-hidden className="size-3 shrink-0" />}
                       <span className="truncate">{label}</span>
-                      {header.column.id === "createdAt" && (
-                        <ArrowDown
-                          aria-label="du plus récent au plus ancien"
+                      {header.column.id === sortedBy && (
+                        <SortArrow
+                          aria-label={ORDER_SAID[order]}
                           className="size-3 shrink-0 text-primary"
                         />
                       )}

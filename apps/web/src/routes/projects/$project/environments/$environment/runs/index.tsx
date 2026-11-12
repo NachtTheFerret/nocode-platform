@@ -1,9 +1,14 @@
 import { runStatusSchema } from "@repo/schemas";
 import { keepPreviousData } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { useMemo } from "react";
 import { z } from "zod";
 
-import { useListEnvironmentRuns, useListEnvironmentWorkflows } from "#src/api/generated/api";
+import {
+  useListEnvironmentRuns,
+  useListEnvironmentWorkflows,
+  useReadEnvironmentRunFacets,
+} from "#src/api/generated/api";
 import { usePlace } from "#src/components/environment-state";
 import { Loading, QueryState, StaleNotice } from "#src/components/load-state";
 import { PageBody, pageColumn, PageTitle } from "#src/components/page-frame";
@@ -17,20 +22,40 @@ import { RowMenu, useRowMenu } from "#src/components/runs/run-row-menu";
 import { RunsEmpty } from "#src/components/runs/runs-empty";
 import { RunsPager } from "#src/components/runs/runs-pager";
 import { RunsTable } from "#src/components/runs/runs-table";
-import { type RunsFilters, RunsToolbar } from "#src/components/runs/runs-toolbar";
+import { RunsToolbar } from "#src/components/runs/runs-toolbar";
 import { useHeldRows } from "#src/components/runs/use-held-rows";
 import { useRunsKeys } from "#src/components/runs/use-runs-keys";
+import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { useChanged, useChanges } from "#src/lib/changes";
 import { focusPageHeading, focusRun, runElement } from "#src/lib/focus";
 import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { usePhone } from "#src/lib/media";
 import { usePreference } from "#src/lib/preferences";
+import { apiParams, isFiltered, RUN_ORDERS, type RunQuery } from "#src/lib/run-query";
 import { retryUnlessEnvironment } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
+/** Statuses with commas: one the list does not know drops the parameter. */
+const statuses = z
+  .string()
+  .refine((value) => value.split(",").every((part) => runStatusSchema.safeParse(part).success));
+
 const search = z.object({
+  /** Slugs, with commas. */
   workflow: z.string().optional().catch(undefined),
-  status: runStatusSchema.optional().catch(undefined),
+  /** Statuses, with commas. */
+  status: statuses.optional().catch(undefined),
+  version: z.coerce.number().int().min(1).optional().catch(undefined),
+  /** A span back from now (`24h`) or a date: read when the list is. */
+  since: z.string().optional().catch(undefined),
+  before: z.string().optional().catch(undefined),
+  /** `>5s`, `<1m`, `2s..10s`. */
+  duration: z.string().optional().catch(undefined),
+  step: z.string().optional().catch(undefined),
+  error: z.string().optional().catch(undefined),
+  /** Words of the input. */
+  q: z.string().optional().catch(undefined),
+  sort: z.enum(RUN_ORDERS).optional().catch(undefined),
   /** The last run of the previous page. */
   after: z.uuid().optional().catch(undefined),
   /** The run chosen in the list: beside it, over it on a tablet, only marked on a phone. */
@@ -67,13 +92,37 @@ function RunsPage() {
   const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
   const { projectId, environmentId } = ids;
 
+  // What the list asks, as the address says it; a project before revision 3 is asked what it reads.
+  const filters: RunQuery = {
+    workflow: query.workflow,
+    status: query.status,
+    version: query.version,
+    since: query.since,
+    before: query.before,
+    duration: query.duration,
+    step: query.step,
+    error: query.error,
+    q: query.q,
+    sort: query.sort,
+  };
+  const health = useEnvironmentHealth(place);
+  const reader = health.data?.environment.state === "up" ? health.data.environment : undefined;
+  const full = (reader?.revision ?? 0) >= 3;
+  const said = JSON.stringify(filters);
+  // A span back from now is read once for these filters: the list keeps its window as it reads
+  // again, live.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  const now = useMemo(() => Date.now(), [said]);
+  const conditions = full
+    ? apiParams(filters, now)
+    : { workflow: filters.workflow?.split(",")[0], status: filters.status?.split(",")[0] };
+
   const live = pace > 0 && query.after === undefined;
   const runs = useListEnvironmentRuns(
     projectId,
     environmentId,
     {
-      workflow: query.workflow,
-      status: query.status,
+      ...conditions,
       after: query.after,
       limit: pageSize,
     },
@@ -89,15 +138,25 @@ function RunsPage() {
   const workflows = useListEnvironmentWorkflows(projectId, environmentId, {
     query: { enabled: place !== undefined, retry: retryUnlessEnvironment },
   });
+  // How many runs each value of a facet gives: revision 3.
+  const {
+    sort: _sort,
+    order: _order,
+    ...counted
+  } = conditions as typeof conditions & {
+    sort?: string;
+    order?: string;
+  };
+  const facets = useReadEnvironmentRunFacets(projectId, environmentId, counted, {
+    query: {
+      enabled: place !== undefined && full,
+      retry: false,
+      placeholderData: keepPreviousData,
+      staleTime: 30_000,
+    },
+  });
 
-  const listKey = JSON.stringify([
-    projectId,
-    environmentId,
-    query.workflow,
-    query.status,
-    query.after,
-    pageSize,
-  ]);
+  const listKey = JSON.stringify([projectId, environmentId, conditions, query.after, pageSize]);
   const { rows, newcomers, showAll } = useHeldRows(runs, listKey);
   // What a read changed in the rows shown: none before the first read, nor while those of other
   // filters load.
@@ -109,10 +168,15 @@ function RunsPage() {
   );
   const menu = useRowMenu();
 
-  const filter = (change: RunsFilters) => {
-    void navigate({ search: (previous) => ({ ...previous, ...change, after: undefined }) });
+  /** Another query: every condition from it, the first page; the run chosen stays. */
+  const filter = (next: RunQuery, { focus = true } = {}) => {
+    void navigate({
+      search: (previous) => ({ run: previous.run, ...next, after: undefined }),
+    });
     // The control used may go away: the focus goes to the heading of the page.
-    focusPageHeading();
+    if (focus) {
+      focusPageHeading();
+    }
   };
   // The same list with another run chosen: the page stays where it is.
   const select = (id: string | undefined) =>
@@ -141,7 +205,7 @@ function RunsPage() {
         focusPageHeading();
       }
     : undefined;
-  const newer = query.after !== undefined ? () => filter({}) : undefined;
+  const newer = query.after !== undefined ? () => filter(filters) : undefined;
 
   const index = rows.findIndex((run) => run.id === query.run);
   /**
@@ -204,12 +268,16 @@ function RunsPage() {
       >
         <PageBody className="min-w-0 gap-3">
           <RunsToolbar
-            filters={query}
+            projectId={projectId}
+            query={filters}
+            full={full}
+            revision={reader?.revision}
+            facets={full ? facets.data : undefined}
             workflows={{
               slugs: (workflows.data?.workflows ?? []).map((workflow) => workflow.slug),
               state: workflows.data ? "ready" : workflows.isPending ? "loading" : "error",
             }}
-            onFilter={filter}
+            onQuery={(next) => filter(next, { focus: false })}
             count={runs.isPlaceholderData ? "loading" : runs.data ? rows.length : undefined}
             aside={phone && liveToggle}
           />
@@ -226,9 +294,9 @@ function RunsPage() {
                   <Loading>Chargement des runs…</Loading>
                 ) : list.runs.length === 0 ? (
                   <RunsEmpty
-                    filtered={query.workflow !== undefined || query.status !== undefined}
+                    filtered={isFiltered(filters)}
                     older={query.after !== undefined}
-                    onClear={() => filter({ workflow: undefined, status: undefined })}
+                    onClear={() => filter({})}
                   />
                 ) : (
                   <div className="relative">
@@ -259,13 +327,14 @@ function RunsPage() {
                         menu={menu}
                         onSelect={(id) => void select(id)}
                         onOpen={open}
+                        order={filters.sort ?? "recent"}
                       />
                     )}
                     <RowMenu
                       menu={menu}
                       linkOf={linkOf}
                       onOpen={open}
-                      onFilterWorkflow={(workflow) => filter({ workflow })}
+                      onFilterWorkflow={(workflow) => filter({ ...filters, workflow })}
                     />
                   </div>
                 )}

@@ -40,6 +40,10 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "workflow", path: (paths) => paths.workflow() },
   { name: "api with its routes", path: (paths) => `${paths.fluxApplication()}?tab=routes` },
   {
+    name: "runs of revision 3, filtered",
+    path: (paths) => paths.fluxRuns("?status=failed,completed&since=30j&sort=longest"),
+  },
+  {
     name: "documentation of a workflow",
     path: (paths) => `${paths.workflow("create-order")}?tab=documentation`,
   },

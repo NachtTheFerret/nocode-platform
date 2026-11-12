@@ -121,6 +121,8 @@ const fallbacks = [
   http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
     HttpResponse.json({ applications: [] }),
   ),
+  // No view of the runs saved.
+  http.get("*/projects/:projectId/views", () => HttpResponse.json({ views: [] })),
   // No route documented.
   http.get(
     "*/projects/:projectId/environments/:environmentId/applications/:applicationId/routes",

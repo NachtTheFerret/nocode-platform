@@ -1081,6 +1081,88 @@ describe("the projects of the platform and their environments", () => {
     expect(received).toEqual([]);
   });
 
+  it("saves views of the runs of a project, lists them in their order, renames and changes them, and removes them", async () => {
+    const projectId = await project();
+    const views = `/projects/${projectId}/views`;
+
+    const { body: failing } = await api()
+      .post(views)
+      .send({ name: "Échecs du jour", query: { status: "failed", since: "24h" } })
+      .expect(201);
+    const { body: slow } = await api()
+      .post(views)
+      .send({ name: "Lents", query: { duration: ">10s", sort: "longest" } })
+      .expect(201);
+    await api().post(views).send({ name: "Lents", query: {} }).expect(409);
+    const { body: renamed } = await api()
+      .patch(`${views}/${slow.id}`)
+      .send({ name: "Les plus lents" })
+      .expect(200);
+    const { body: changed } = await api()
+      .patch(`${views}/${failing.id}`)
+      .send({ query: { status: "failed,cancelled", since: "7j" } })
+      .expect(200);
+    await api().patch(`${views}/${slow.id}`).send({ name: "Échecs du jour" }).expect(409);
+    const { body: listed } = await api().get(views).expect(200);
+
+    expect(listed.views.map((view: { name: string }) => view.name)).toEqual([
+      "Échecs du jour",
+      "Les plus lents",
+    ]);
+    expect(renamed.query).toEqual({ duration: ">10s", sort: "longest" });
+    expect(changed).toMatchObject({
+      name: "Échecs du jour",
+      query: { status: "failed,cancelled", since: "7j" },
+    });
+
+    await api().delete(`${views}/${slow.id}`).expect(204);
+    await api().delete(`${views}/${slow.id}`).expect(404);
+    expect((await api().get(views).expect(200)).body.views).toHaveLength(1);
+    // With its project, its views go.
+    await api().delete(`/projects/${projectId}`).expect(204);
+    await api().get(views).expect(404);
+  });
+
+  it.each([
+    ["no name", { name: " ", query: {} }],
+    ["a condition the page does not know", { name: "Vue", query: { colour: "red" } }],
+    ["an order it does not know", { name: "Vue", query: { sort: "alpha" } }],
+    ["a version that is no number", { name: "Vue", query: { version: "2" } }],
+  ])("refuses a view with %s", async (_name, body) => {
+    const projectId = await project();
+
+    await api().post(`/projects/${projectId}/views`).send(body).expect(400);
+  });
+
+  it("keeps fifty views at most by project, even saved at once", async () => {
+    const projectId = await project();
+    for (let index = 0; index < 49; index++) {
+      await api()
+        .post(`/projects/${projectId}/views`)
+        .send({ name: `Vue ${index}`, query: {} })
+        .expect(201);
+    }
+
+    const statuses = await Promise.all(
+      ["Dernière A", "Dernière B"].map(
+        async (name) =>
+          (await api().post(`/projects/${projectId}/views`).send({ name, query: {} })).status,
+      ),
+    );
+
+    expect(statuses.toSorted((a, b) => a - b)).toEqual([201, 400]);
+  });
+
+  it("answers 404 for the views of a project, or a view, that does not exist", async () => {
+    const projectId = await project();
+    const other = "0198f0b2-7f1c-7a3e-9b2d-000000000000";
+
+    await api().get(`/projects/${other}/views`).expect(404);
+    await api().post(`/projects/${other}/views`).send({ name: "Vue", query: {} }).expect(404);
+    await api().patch(`/projects/${projectId}/views/${other}`).send({ name: "Vue" }).expect(404);
+    await api().delete(`/projects/${projectId}/views/${other}`).expect(404);
+  });
+
   it("removes an environment, and a project with its environments", async () => {
     const projectId = await project();
     const kept = await environment(projectId, { name: "Production" });

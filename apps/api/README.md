@@ -121,6 +121,13 @@ pris par les pages de la console).
   requête, et c'est un `failed`. Un run ou une étape absents répondent 404, sauf si l'API
   d'administration est fermée (`closed`), ce que dit sa `meta`.
   `GET …/health` ne répond jamais 502 : le problème d'une application est dans sa ligne.
+- `GET …/runs` relaie les conditions de la révision 3 (plusieurs workflows et statuts, version,
+  période, durée, mots de l'erreur et de l'entrée, étape, tri) et `GET …/runs/facets` leurs
+  comptes ; à un projet plus ancien, ce que seule la révision 3 lit répond `outdated` (ADR 0018).
+- `GET|POST /projects/:id/views`, `PATCH|DELETE …/views/:viewId` : les vues enregistrées des runs
+  du projet, un nom et les conditions de la page, cinquante au plus.
+- `GET …/applications/:applicationId/routes` lit les routes d'une API dans l'OpenAPI qu'elle sert
+  (`/docs-json`), sans sa clé.
 - L'outil lit d'abord la révision de l'environnement (`meta`, gardée 60 s), et ne lui demande que
   ce qu'elle sait : un projet de révision 0, qui n'a pas de `meta`, répond 404 comme une API
   fermée, et une page vide de runs les départage. À partir de la révision 1, l'état ne compte que les

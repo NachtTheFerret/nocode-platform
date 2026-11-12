@@ -1,0 +1,237 @@
+import "./styles.css";
+import { HttpResponse, http } from "msw";
+import { describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
+
+import {
+  getListEnvironmentRunsMockHandler,
+  getListEnvironmentWorkflowsMockHandler,
+  getListProjectsMockHandler,
+  getReadEnvironmentHealthMockHandler,
+  getReadEnvironmentRunFacetsMockHandler,
+} from "#src/api/generated/api.msw";
+import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
+import { health, project, runs, workflows } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+/** An environment whose reader serves revision 3: its filters and its facets. */
+const revision3: EnvironmentHealth = {
+  ...health,
+  environment:
+    health.environment.state === "up" ? { ...health.environment, revision: 3 } : health.environment,
+};
+
+const worker = mockApi(
+  getListProjectsMockHandler({ projects: [project] }),
+  getListEnvironmentWorkflowsMockHandler(workflows),
+  getListEnvironmentRunsMockHandler(runs),
+  getReadEnvironmentHealthMockHandler(revision3),
+  getReadEnvironmentRunFacetsMockHandler({
+    status: { failed: 3, running: 2, completed: 40 },
+    workflow: { "fulfill-order": 30, "ship-order": 15 },
+    version: { "1": 20, "2": 25 },
+  }),
+);
+
+const page = "/projects/boutique/environments/local/runs";
+
+/** The query each read of the list sends, as the API gets it. */
+function asked() {
+  const queries: URLSearchParams[] = [];
+  worker.use(
+    http.get("*/projects/:projectId/environments/:environmentId/runs", ({ request }) => {
+      queries.push(new URL(request.url).searchParams);
+      return HttpResponse.json(runs);
+    }),
+  );
+  return queries;
+}
+
+describe("the query of the runs, from revision 3", () => {
+  it("reads the words of the bar, keeps each condition in the address, and asks the API for them", async () => {
+    const queries = asked();
+    const screen = await renderApp(page);
+    const bar = screen.getByRole("combobox", { name: "Requête des runs" });
+
+    await bar.fill("statut:échoué,en-cours depuis:24h durée:>5s tri:long dupont");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({
+        status: "failed,running",
+        since: "24h",
+        duration: ">5s",
+        sort: "longest",
+        q: "dupont",
+      });
+    await expect.poll(() => queries.at(-1)?.get("status")).toBe("failed,running");
+    const last = queries.at(-1)!;
+    expect(last.get("minDuration")).toBe("5000");
+    expect(last.get("input")).toBe("dupont");
+    expect(last.get("sort")).toBe("duration");
+    expect(last.get("order")).toBe("desc");
+    expect(Date.now() - Date.parse(last.get("from")!)).toBeGreaterThan(23 * 3_600_000);
+    await expect.element(screen.getByText(/du plus long au plus court/)).toBeInTheDocument();
+  });
+
+  it("completes a key, then its values, from the list the arrows go through", async () => {
+    const screen = await renderApp(page);
+    const bar = screen.getByRole("combobox", { name: "Requête des runs" });
+
+    await bar.fill("sta");
+    await expect.element(screen.getByRole("option", { name: "statut:" })).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(bar).toHaveValue("statut:");
+    await expect.element(screen.getByRole("option", { name: "échoué" })).toBeVisible();
+
+    await userEvent.keyboard("éch{ArrowDown}{Enter}");
+    await expect.element(bar).toHaveValue("statut:échoué ");
+  });
+
+  it("says what it cannot read, and still applies the rest", async () => {
+    const screen = await renderApp(page);
+
+    await screen
+      .getByRole("combobox", { name: "Requête des runs" })
+      .fill("couleur:rouge statut:échoué");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(screen.getByRole("alert").getByText(/« couleur » n'est pas un filtre/))
+      .toBeVisible();
+    await expect.poll(() => screen.router.state.location.search).toEqual({ status: "failed" });
+  });
+
+  it("ticks several statuses in a facet, each saying how many runs it gives, and writes them in the bar", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: /^Statut/ }).click();
+    const failed = screen.getByRole("menuitemcheckbox", { name: /^Échoué/ });
+    await expect.element(failed.getByText("3", { exact: true })).toBeVisible();
+    await failed.click();
+    await screen.getByRole("menuitemcheckbox", { name: /^En cours/ }).click();
+    await userEvent.keyboard("{Escape}");
+
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({ status: "failed,running" });
+    await expect
+      .element(screen.getByRole("combobox", { name: "Requête des runs" }))
+      .toHaveValue("statut:échoué,en-cours");
+  });
+
+  it("chooses a period, a duration and an order in their facets, and clears them all", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: /^Période/ }).click();
+    await screen.getByRole("menuitemcheckbox", { name: "7 jours" }).click();
+    await screen.getByRole("button", { name: /^Tri/ }).click();
+    await screen.getByRole("menuitemcheckbox", { name: "ancien" }).click();
+
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({ since: "7j", sort: "oldest" });
+    await screen.getByRole("button", { name: "Tout effacer" }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({});
+  });
+});
+
+describe("the views of the runs", () => {
+  /** The views of the project, kept as the API would, and the bodies it was sent. */
+  function views() {
+    let kept: { id: string; name: string; query: Record<string, unknown>; createdAt: string }[] =
+      [];
+    const sent: unknown[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/views", () => HttpResponse.json({ views: kept })),
+      http.post("*/projects/:projectId/views", async ({ request }) => {
+        const body = (await request.json()) as { name: string; query: Record<string, unknown> };
+        sent.push(body);
+        const view = {
+          id: `0198f0b2-0000-7000-8000-00000000010${kept.length}`,
+          createdAt: "2026-11-12T10:00:00.000Z",
+          ...body,
+        };
+        kept = [...kept, view];
+        return HttpResponse.json(view, { status: 201 });
+      }),
+      http.patch("*/projects/:projectId/views/:viewId", async ({ request, params }) => {
+        const body = (await request.json()) as { name: string };
+        sent.push(body);
+        kept = kept.map((view) => (view.id === params.viewId ? { ...view, ...body } : view));
+        return HttpResponse.json(kept.find((view) => view.id === params.viewId));
+      }),
+      http.delete("*/projects/:projectId/views/:viewId", ({ params }) => {
+        kept = kept.filter((view) => view.id !== params.viewId);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    return sent;
+  }
+
+  it("saves the query of the page under a name, then applies it from the menu", async () => {
+    const sent = views();
+    const screen = await renderApp(`${page}?status=failed&since=24h`);
+
+    await screen.getByRole("button", { name: "Vues" }).click();
+    await screen.getByRole("menuitem", { name: "Enregistrer la requête…" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Enregistrer la requête" });
+    await expect.element(dialog.getByText("statut:échoué depuis:24h")).toBeVisible();
+    await dialog.getByRole("textbox", { name: "Nom de la vue" }).fill("Échecs du jour");
+    await dialog.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect
+      .poll(() => sent)
+      .toEqual([{ name: "Échecs du jour", query: { status: "failed", since: "24h" } }]);
+    // The page asks what the view asks: the menu says it.
+    await expect
+      .element(screen.getByRole("button", { name: "Vues : Échecs du jour" }))
+      .toBeVisible();
+
+    const fresh = await renderApp(page);
+    await fresh.getByRole("button", { name: "Vues" }).click();
+    await fresh.getByRole("menuitem", { name: "Échecs du jour" }).click();
+    await expect
+      .poll(() => fresh.router.state.location.search)
+      .toEqual({ status: "failed", since: "24h" });
+  });
+
+  it("renames and removes the views of the project in their list", async () => {
+    const sent = views();
+    const screen = await renderApp(`${page}?status=failed`);
+    await screen.getByRole("button", { name: "Vues" }).click();
+    await screen.getByRole("menuitem", { name: "Enregistrer la requête…" }).click();
+    await screen.getByRole("textbox", { name: "Nom de la vue" }).fill("Échecs");
+    await screen.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect.poll(() => sent.length).toBe(1);
+
+    await screen.getByRole("button", { name: /^Vues/ }).click();
+    await screen.getByRole("menuitem", { name: "Gérer les vues…" }).click();
+    const list = screen.getByRole("dialog", { name: "Les vues du projet" });
+    await list.getByRole("textbox", { name: "Nom de la vue" }).fill("Tous les échecs");
+    await list.getByRole("button", { name: "Renommer la vue Échecs" }).click();
+    await expect.poll(() => sent.at(-1)).toEqual({ name: "Tous les échecs" });
+
+    await list.getByRole("button", { name: "Supprimer la vue Tous les échecs" }).click();
+    await expect
+      .element(list.getByRole("button", { name: /^Supprimer la vue/ }))
+      .not.toBeInTheDocument();
+  });
+});
+
+describe("the query of the runs, before revision 3", () => {
+  it("asks a project of revision 2 one status, and says what else it does not read", async () => {
+    worker.use(getReadEnvironmentHealthMockHandler(health));
+    const queries = asked();
+    const screen = await renderApp(`${page}?status=failed,running&since=24h`);
+
+    await expect
+      .element(screen.getByText(/Ce projet sert la révision 2 de l'API d'administration/))
+      .toBeVisible();
+    await expect.poll(() => queries.at(-1)?.get("status")).toBe("failed");
+    expect(queries.at(-1)!.get("from")).toBeNull();
+    // One status at a time, as before.
+    await expect.element(screen.getByRole("button", { name: /^Statut/ })).toBeVisible();
+  });
+});

@@ -12,7 +12,7 @@ import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { countOf, formatCount } from "#src/lib/format";
-import { type EnvironmentPlace, runsLink } from "#src/lib/links";
+import { type EnvironmentPlace, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 import {
@@ -377,7 +377,12 @@ export function WorkflowsTable({
             {group.rows.map((row) => (
               <tr key={row.slug} className="border-b last:border-0 hover:bg-row-hover">
                 <th scope="row" className="min-w-44 px-4 py-2 text-left font-normal">
-                  <div className="font-mono text-[0.8rem]">{row.slug}</div>
+                  <Link
+                    {...workflowLink(place, row.slug)}
+                    className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
+                  >
+                    {row.slug}
+                  </Link>
                   {row.name !== row.slug && (
                     <div className="text-xs text-muted-foreground">{row.name}</div>
                   )}
@@ -441,9 +446,12 @@ export function WorkflowCards({
                 className="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-xs text-muted-foreground"
               >
                 <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground">
+                  <Link
+                    {...workflowLink(place, row.slug)}
+                    className="hit-area font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground underline underline-offset-4"
+                  >
                     {row.slug}
-                  </span>
+                  </Link>
                   <span className="font-mono">v{row.version}</span>
                   <span className="ml-auto">
                     <State row={row} />

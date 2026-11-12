@@ -15,7 +15,13 @@ import { PageHeading } from "#src/components/page-heading";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Segmented } from "#src/components/ui/segmented";
 import { countOf } from "#src/lib/format";
-import { applicationLink, databaseLink, type EnvironmentPlace, homeLink } from "#src/lib/links";
+import {
+  applicationLink,
+  databaseLink,
+  type EnvironmentPlace,
+  homeLink,
+  workflowLink,
+} from "#src/lib/links";
 import { usePhone } from "#src/lib/media";
 import { environmentQuery } from "#src/lib/polling";
 
@@ -108,6 +114,9 @@ function FluxPage() {
       void navigate(databaseLink(place));
     } else if (key.startsWith("app:")) {
       void navigate(applicationLink(place, key.slice("app:".length)));
+    } else if (key.startsWith("wf:")) {
+      // `wf:<app>/<slug>`: the page of the workflow is by its slug.
+      void navigate(workflowLink(place, key.slice(key.indexOf("/") + 1)));
     }
   };
   const apis = graph.boxes.filter((box) => box.kind !== "database").length;

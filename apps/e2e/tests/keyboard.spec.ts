@@ -173,6 +173,7 @@ const PAGES = [
   ["workflows", (paths: { workflows: () => string }) => paths.workflows()],
   ["application", (paths: { application: () => string }) => paths.application()],
   ["flux", (paths: { flux: () => string }) => paths.flux()],
+  ["workflow", (paths: { workflow: () => string }) => paths.workflow()],
   ["runs", (paths: { runs: () => string }) => paths.runs()],
   [
     "run",

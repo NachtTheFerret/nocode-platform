@@ -9,6 +9,7 @@ import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { KeyVault } from "#src/projects/key-vault";
 import { ProjectsController } from "#src/projects/projects.controller";
 import { ProjectsService } from "#src/projects/projects.service";
+import { ViewsService } from "#src/projects/views.service";
 
 /**
  * The projects of the platform, their applications and environments, where each environment
@@ -18,6 +19,7 @@ import { ProjectsService } from "#src/projects/projects.service";
   controllers: [ProjectsController, ConnectionTestsController],
   providers: [
     ProjectsService,
+    ViewsService,
     KeyVault,
     AdminClient,
     EnvironmentHealthService,

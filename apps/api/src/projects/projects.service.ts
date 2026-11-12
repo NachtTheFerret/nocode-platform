@@ -48,12 +48,12 @@ type DeploymentInput =
   | { deployed: false };
 
 /** The code of the error Postgres refused a statement with, under the error of Drizzle. */
-function pgCode(error: unknown) {
+export function pgCode(error: unknown) {
   return (error as { cause?: { code?: string } }).cause?.code;
 }
 
 /** The unique index or the constraint Postgres refused a statement on. */
-function pgConstraint(error: unknown) {
+export function pgConstraint(error: unknown) {
   return (error as { cause?: { constraint?: string } }).cause?.constraint;
 }
 

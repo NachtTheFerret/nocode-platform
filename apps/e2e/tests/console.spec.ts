@@ -312,3 +312,51 @@ test("keeps a box of the Flux where it was moved, after a reload, until it is pu
     await forget();
   }
 });
+
+test("filters the runs of a project of revision 3 in words, and saves the query as a view", async ({
+  page,
+  fixture,
+  paths,
+  openConsole,
+}, testInfo) => {
+  const name = `Échecs ${testInfo.project.name}`;
+  const views = `${API_ORIGIN}/projects/${fixture.flux.id}/views`;
+  // Left by a run that stopped halfway: gone first, as at the end.
+  const forget = async () => {
+    const { views: kept } = (await (await fetch(views)).json()) as {
+      views: { id: string; name: string }[];
+    };
+    for (const view of kept.filter((candidate) => candidate.name === name)) {
+      await fetch(`${views}/${view.id}`, { method: "DELETE" });
+    }
+  };
+  await forget();
+  try {
+    await openConsole(paths.fluxRuns());
+    const bar = page.getByRole("combobox", { name: "Requête des runs" });
+    await bar.fill("statut:échoué");
+    await bar.press("Enter");
+
+    await expect(page).toHaveURL(/[?&]status=failed(&|$)/);
+    // Every run of the page failed: none says another status.
+    const table = page.getByRole("table");
+    await expect(table.getByText("Échoué", { exact: true }).first()).toBeVisible();
+    for (const other of ["Terminé", "En cours", "En file", "Attend un événement"]) {
+      await expect(table.getByText(other, { exact: true })).toHaveCount(0);
+    }
+
+    await page.getByRole("button", { name: "Vues" }).click();
+    await page.getByRole("menuitem", { name: "Enregistrer la requête…" }).click();
+    await page.getByRole("textbox", { name: "Nom de la vue" }).fill(name);
+    await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(page.getByRole("button", { name: `Vues : ${name}` })).toBeVisible();
+
+    await openConsole(paths.fluxRuns());
+    await page.getByRole("button", { name: "Vues" }).click();
+    await page.getByRole("menuitem", { name }).click();
+    await expect(page).toHaveURL(/[?&]status=failed(&|$)/);
+    await expect(bar).toHaveValue("statut:échoué");
+  } finally {
+    await forget();
+  }
+});

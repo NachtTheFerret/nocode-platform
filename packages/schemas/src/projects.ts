@@ -421,6 +421,48 @@ export const environmentHealthSchema = z.object({
   ),
 });
 
+/** The most views a project keeps. */
+export const MAX_SAVED_VIEWS = 50;
+
+/** How the runs of a view are sorted, as the runs page says it (ADR 0018). */
+export const RUN_ORDERS = ["recent", "oldest", "longest", "shortest"] as const;
+
+/** The conditions of the runs page a view keeps, as its address does (ADR 0018). */
+export const savedViewQuerySchema = z.strictObject({
+  workflow: z.string().max(2000).optional(),
+  status: z.string().max(200).optional(),
+  version: z.int().min(1).optional(),
+  since: z.string().max(40).optional(),
+  before: z.string().max(40).optional(),
+  duration: z.string().max(40).optional(),
+  step: z.string().max(500).optional(),
+  error: z.string().max(200).optional(),
+  q: z.string().max(200).optional(),
+  sort: z.enum(RUN_ORDERS).optional(),
+});
+
+/** A list of runs a viewer named, by project: valid in each of its environments. */
+export const savedViewSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  query: savedViewQuerySchema,
+  createdAt: z.iso.datetime({ offset: true }),
+});
+export const savedViewsSchema = z.object({ views: z.array(savedViewSchema) });
+
+export const newSavedViewSchema = z.object({
+  name: name("Donnez un nom à la vue"),
+  query: savedViewQuerySchema,
+});
+
+/** Its name, its conditions, or both: what is left out stays. */
+export const saveViewSchema = z.object({
+  name: name("Donnez un nom à la vue").optional(),
+  query: savedViewQuerySchema.optional(),
+});
+
+export type SavedView = z.infer<typeof savedViewSchema>;
+
 /** A JSON Schema, as the OpenAPI of an API gives it: read by the console, never checked. */
 const jsonSchema = z.record(z.string(), z.unknown());
 

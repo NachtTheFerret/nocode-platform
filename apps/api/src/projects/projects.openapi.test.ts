@@ -53,6 +53,10 @@ describe("the document of the routes of the projects", () => {
       readApplicationRoutes: relayed,
       readEnvironmentRunFacets: relayed,
       readFluxLayout: ["200", "400", "404"],
+      listSavedViews: ["200", "400", "404"],
+      createSavedView: ["201", "400", "404", "409"],
+      saveView: ["200", "400", "404", "409"],
+      deleteSavedView: ["204", "400", "404"],
       saveFluxLayout: ["200", "400", "404"],
     });
   });

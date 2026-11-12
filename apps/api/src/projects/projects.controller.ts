@@ -45,6 +45,7 @@ import {
   environmentSchema,
   fluxLayoutSchema,
   newApplicationSchema,
+  newSavedViewSchema,
   projectSchema,
   projectsSchema,
   renameApplicationSchema,
@@ -55,6 +56,9 @@ import {
   runConditionsSchema,
   saveEnvironmentSchema,
   savedFluxLayoutSchema,
+  savedViewSchema,
+  savedViewsSchema,
+  saveViewSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -62,6 +66,7 @@ import { AdminClient, EnvironmentErrorFilter } from "#src/projects/admin-client"
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ProjectsService } from "#src/projects/projects.service";
 import { routesOf } from "#src/projects/routes";
+import { ViewsService } from "#src/projects/views.service";
 
 /** The most runs the platform asks for in a page. */
 const MAX_RUNS_PER_PAGE = 100;
@@ -71,6 +76,7 @@ const environmentParams = projectParams.extend({ environmentId: z.uuid() });
 const applicationParams = projectParams.extend({ applicationId: z.uuid() });
 const runParams = environmentParams.extend({ runId: z.uuid() });
 const deploymentParams = environmentParams.extend({ applicationId: z.uuid() });
+const viewParams = projectParams.extend({ viewId: z.uuid() });
 const stepParams = runParams.extend({ key: z.string().min(1) });
 const runsQuery = runConditionsSchema.extend({
   sort: z.enum(RUN_SORTS).optional(),
@@ -168,6 +174,7 @@ export class ProjectsController {
     @Inject(ProjectsService) private readonly projects: ProjectsService,
     @Inject(AdminClient) private readonly admin: AdminClient,
     @Inject(EnvironmentHealthService) private readonly health: EnvironmentHealthService,
+    @Inject(ViewsService) private readonly views: ViewsService,
   ) {}
 
   @Get()
@@ -423,6 +430,49 @@ export class ProjectsController {
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
     return this.health.plan(params);
+  }
+
+  /** The views of the runs of a project, in the order they were saved (ADR 0018). */
+  @Get(":projectId/views")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: savedViewsSchema })
+  @ApiOkResponse({ standardSchema: savedViewsSchema.meta({ id: "SavedViews" }) })
+  listSavedViews(@Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>) {
+    return this.views.list(projectId);
+  }
+
+  /** A view: a name and the conditions of the runs page. Fifty at most by project. */
+  @Post(":projectId/views")
+  @OnAProject("No such project", "projectId")
+  @SerializeOptions({ schema: savedViewSchema })
+  @ApiCreatedResponse({ standardSchema: savedViewSchema.meta({ id: "SavedView" }) })
+  @ApiConflictResponse({ description: "The project has a view of that name" })
+  createSavedView(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: newSavedViewSchema }) body: z.output<typeof newSavedViewSchema>,
+  ) {
+    return this.views.add(projectId, body);
+  }
+
+  /** Its name, its conditions, or both. */
+  @Patch(":projectId/views/:viewId")
+  @OnAProject("No such view in this project", "projectId", "viewId")
+  @SerializeOptions({ schema: savedViewSchema })
+  @ApiOkResponse({ standardSchema: savedViewSchema })
+  @ApiConflictResponse({ description: "The project has a view of that name" })
+  saveView(
+    @Param({ schema: viewParams }) params: z.output<typeof viewParams>,
+    @Body({ schema: saveViewSchema }) body: z.output<typeof saveViewSchema>,
+  ) {
+    return this.views.save(params.projectId, params.viewId, body);
+  }
+
+  @Delete(":projectId/views/:viewId")
+  @HttpCode(204)
+  @OnAProject("No such view in this project", "projectId", "viewId")
+  @ApiNoContentResponse({ description: "Removed" })
+  async deleteSavedView(@Param({ schema: viewParams }) params: z.output<typeof viewParams>) {
+    await this.views.remove(params.projectId, params.viewId);
   }
 
   /** Where the boxes of the Flux of the project sit: one layout for all its environments. */

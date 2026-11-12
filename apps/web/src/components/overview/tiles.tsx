@@ -1,12 +1,13 @@
 import { Timer } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { EnvironmentState } from "#src/api/generated/api.schemas";
+import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
 import { formatCount } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
-export type UpState = Extract<EnvironmentState, { state: "up" }>;
+/** An environment whose runs its reader read: their counts, as the project counted them. */
+export type UpState = Extract<EnvironmentHealth["environment"], { state: "up" }>;
 
 function Tile({
   label,

@@ -13,6 +13,7 @@ import {
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
+  getReadEnvironmentHealthMockHandler,
   getReadEnvironmentRunMockHandler,
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
@@ -21,6 +22,7 @@ import { PROBLEM_SHORT } from "#src/lib/runs";
 import {
   engine,
   health,
+  healthFrom,
   LOCAL,
   project,
   RUN,
@@ -38,6 +40,12 @@ const worker = mockApi(
     params.environmentId === LOCAL
       ? up
       : { state: "refused", message: "The admin API refuses this key" },
+  ),
+  // The overview reads the health: Production refuses the key of its API.
+  getReadEnvironmentHealthMockHandler(({ params }) =>
+    params.environmentId === LOCAL
+      ? health
+      : healthFrom({ state: "refused", message: "The admin API refuses this key" }),
   ),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
@@ -304,7 +312,9 @@ describe("the header", () => {
   it("holds on one line on a phone: the parent and the page, the environment, its action", async () => {
     await screenOf(360, 740);
     const screen = await renderApp(overview);
-    await expect.element(screen.getByRole("heading", { name: "Local", level: 1 })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Tableau de bord de Local", level: 1 }))
+      .toBeVisible();
     // In the main landmark, a header is no banner.
     const header = screen.getByRole("main").element().querySelector("header")!;
 
@@ -318,7 +328,9 @@ describe("the header", () => {
       .toBeVisible();
     await expect.element(crumbs.getByText("Tableau de bord")).toBeVisible();
     expect(crumbs.getByRole("link", { name: "Projets" }).elements()).toEqual([]);
-    await expect.element(screen.getByRole("link", { name: "Tous les runs" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Réglages de Local" }).first())
+      .toBeVisible();
     // Everything in it is inside it, nothing pushed out at the right.
     for (const element of header.querySelectorAll("a, button, [aria-current]")) {
       const box = element.getBoundingClientRect();
@@ -585,7 +597,7 @@ describe("the frame of a page", () => {
     { path: "/settings", heading: /^Réglages$/, column: "narrow" },
     { path: "/nulle-part", heading: /^Page introuvable$/, column: "narrow" },
     { path: `/projects/boutique`, heading: /^Boutique$/, column: "console" },
-    { path: overview, heading: /^Local$/, column: "console" },
+    { path: overview, heading: /^Tableau de bord de Local$/, column: "console" },
     { path: `${overview}/runs`, heading: /^Runs$/, column: "console" },
     { path: `${overview}/runs?run=${RUN}`, heading: /^Runs$/, column: "console" },
     { path: `${overview}/runs/${RUN}`, heading: /^fulfill-order/, column: "console" },

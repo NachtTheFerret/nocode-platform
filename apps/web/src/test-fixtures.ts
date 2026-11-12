@@ -275,3 +275,62 @@ export const health: EnvironmentHealth = {
   },
   notices: [],
 };
+
+/**
+ * The health of an environment whose one API answers as `state` says, as the former check of an
+ * environment told it: what the tests of the overview were written with.
+ */
+export function healthFrom(
+  state: EnvironmentState,
+  applicationId: string = MAIN_API,
+): EnvironmentHealth {
+  if (state.state === "up") {
+    const active = ["pending", "running", "sleeping", "waiting"].reduce(
+      (sum, status) => sum + (state.runs[status as keyof typeof state.runs] ?? 0),
+      0,
+    );
+    return {
+      checkedAt: health.checkedAt,
+      applications: [
+        {
+          applicationId,
+          state: "up",
+          self: null,
+          revision: state.revision,
+          http: null,
+          figures: { active, recent: state.recent, lastFailedAt: null, overdue: null },
+        },
+      ],
+      environment: {
+        state: "up",
+        reader: applicationId,
+        revision: state.revision,
+        runs: state.runs,
+        counts: state.counts,
+        recent: state.recent,
+        workflows: state.workflows,
+        lastFailedAt: null,
+        overdue: null,
+        outbox: null,
+        unattributed: { workflows: [], recent: { runs: 0, failed: 0 } },
+      },
+      notices: [],
+    };
+  }
+  return {
+    checkedAt: health.checkedAt,
+    applications: [
+      {
+        applicationId,
+        state: state.state,
+        message: state.message,
+        self: null,
+        revision: null,
+        http: null,
+        figures: null,
+      },
+    ],
+    environment: { state: "unread", message: state.message },
+    notices: [],
+  };
+}

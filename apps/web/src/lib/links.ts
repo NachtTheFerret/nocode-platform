@@ -1,5 +1,7 @@
 import { linkOptions, useParams } from "@tanstack/react-router";
 
+import type { AdminRunStatus } from "#src/api/generated/api.schemas";
+
 // The places of the console, written once: each is both the props of a `<Link>` and what
 // `navigate()` takes. A route renamed is renamed here.
 
@@ -69,7 +71,7 @@ export const overviewLink = ({ project, environment }: EnvironmentSlugs) =>
 /** The runs of an environment, filtered, or with a run open beside them. */
 export const runsLink = (
   { project, environment }: EnvironmentSlugs,
-  search: { workflow?: string; run?: string } = {},
+  search: { workflow?: string; run?: string; status?: AdminRunStatus } = {},
 ) =>
   linkOptions({
     to: "/projects/$project/environments/$environment/runs",

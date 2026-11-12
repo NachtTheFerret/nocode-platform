@@ -26,6 +26,8 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "new project", path: (paths) => paths.newProject },
   { name: "project", path: (paths) => paths.shop },
   { name: "project with long names", path: (paths) => paths.long },
+  { name: "new environment", path: (paths) => paths.newEnvironment },
+  { name: "environment settings", path: (paths) => paths.environmentSettings() },
   { name: "overview", path: (paths) => paths.environment("local") },
   { name: "overview of a refused key", path: (paths) => paths.environment("production") },
   {
@@ -100,11 +102,31 @@ const OPENED: Opened[] = [
     },
   },
   {
-    name: "the confirmation of a removal",
-    path: (paths) => paths.shop,
+    name: "the first step of a deletion",
+    path: (paths) => paths.environmentSettings(),
     open: async (page) => {
-      await press(page, "Retirer l'environnement Local…");
-      await expect(page.getByRole("button", { name: "Retirer Local" })).toBeFocused();
+      await press(page, "Supprimer l'environnement…");
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+    },
+  },
+  {
+    name: "the second step of a deletion",
+    path: (paths) => paths.environmentSettings(),
+    open: async (page) => {
+      await press(page, "Supprimer l'environnement…");
+      await press(page, "Je veux supprimer Local");
+      await expect(page.getByRole("textbox", { name: "Nom de l'environnement" })).toBeFocused();
+    },
+  },
+  {
+    name: "the question before saving what does not answer",
+    // Its key is refused: its test fails.
+    path: (paths) => paths.environmentSettings("production"),
+    open: async (page) => {
+      await press(page, /^Enregistrer$/);
+      await expect(
+        page.getByRole("alertdialog", { name: "Enregistrer quand même ?" }),
+      ).toBeVisible();
     },
   },
 ];

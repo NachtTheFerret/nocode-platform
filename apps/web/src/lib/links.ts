@@ -44,6 +44,17 @@ export const newProjectLink = () => linkOptions({ to: "/projects/new" });
 export const projectLink = (project: string) =>
   linkOptions({ to: "/projects/$project", params: { project } });
 
+/** The guided page of a new environment of a project. */
+export const newEnvironmentLink = (project: string) =>
+  linkOptions({ to: "/projects/$project/environments/new", params: { project } });
+
+/** The settings of an environment: its name, its deployments, its deletion. */
+export const environmentSettingsLink = ({ project, environment }: EnvironmentSlugs) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/settings",
+    params: { project, environment },
+  });
+
 /** The overview of an environment. */
 export const overviewLink = ({ project, environment }: EnvironmentSlugs) =>
   linkOptions({

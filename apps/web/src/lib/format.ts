@@ -21,6 +21,14 @@ export function countOf(n: number, one: string, many = `${one}s`) {
   return `${formatCount(n)} ${plural(n, one, many)}`;
 }
 
+/**
+ * « d'API principale », « de Site »: « de » before a name, elided before a vowel. Not before an
+ * h, which French elides or not by the word.
+ */
+export function ofName(name: string) {
+  return /^[aeiouyàâäéèêëîïôöùûüœæ]/i.test(name) ? `d'${name}` : `de ${name}`;
+}
+
 /** « 812 o », « 4,2 ko »: never « 0 ko » for a value that has bytes. */
 export function sizeOf(bytes: number) {
   return bytes < 1000 ? `${formatCount(bytes)} o` : `${tenths.format(bytes / 1000)} ko`;

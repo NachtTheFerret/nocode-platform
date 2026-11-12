@@ -10,6 +10,8 @@ import {
   type DeploymentDraft,
   DeploymentFields,
   emptyDeployment,
+  testBody,
+  useConnectionTests,
 } from "#src/components/deployment-fields";
 import { errorMessage, FormError } from "#src/components/form";
 import { PageBody, PageTitle } from "#src/components/page-frame";
@@ -69,6 +71,7 @@ function NewProjectPage() {
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
+  const tests = useConnectionTests();
   const id = useId();
 
   // Proposed from the name once there is one; typed, it is the viewer's.
@@ -418,21 +421,34 @@ function NewProjectPage() {
                   <FieldError errors={[{ message: errors["environment.name"] }]} />
                 )}
               </Field>
-              {applications.map((application, index) => (
-                <DeploymentFields
-                  key={application.key}
-                  application={application}
-                  environmentName={environment}
-                  value={deployments[application.key] ?? emptyDeployment()}
-                  onChange={(value) =>
-                    setDeployments((all) => ({ ...all, [application.key]: value }))
-                  }
-                  errors={{
-                    url: errors[`environment.deployments.${index}.url`],
-                    key: errors[`environment.deployments.${index}.key`],
-                  }}
-                />
-              ))}
+              {applications.map((application, index) => {
+                const draft = deployments[application.key] ?? emptyDeployment();
+                return (
+                  <DeploymentFields
+                    key={application.key}
+                    application={application}
+                    environmentName={environment}
+                    value={draft}
+                    onChange={(value) => {
+                      setDeployments((all) => ({ ...all, [application.key]: value }));
+                      if (value.url !== draft.url || value.key !== draft.key) {
+                        tests.forget(String(application.key));
+                      }
+                    }}
+                    test={tests.tests[String(application.key)]}
+                    onTest={() =>
+                      void tests.run(
+                        String(application.key),
+                        testBody(application, draft, undefined),
+                      )
+                    }
+                    errors={{
+                      url: errors[`environment.deployments.${index}.url`],
+                      key: errors[`environment.deployments.${index}.key`],
+                    }}
+                  />
+                );
+              })}
             </section>
           )}
 

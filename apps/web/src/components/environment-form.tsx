@@ -1,0 +1,618 @@
+import { Dialog } from "@base-ui/react/dialog";
+import { Switch } from "@base-ui/react/switch";
+import { environmentDeploymentsSchema, saveEnvironmentSchema, slugOf } from "@repo/schemas";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useId, useRef, useState } from "react";
+
+import {
+  addEnvironment,
+  deleteEnvironment,
+  getListProjectsQueryKey,
+  saveEnvironment,
+} from "#src/api/generated/api";
+import type { Environment, Project, Projects } from "#src/api/generated/api.schemas";
+import { ConfirmDeletion } from "#src/components/confirm-deletion";
+import {
+  type DeploymentApplication,
+  type DeploymentDraft,
+  DeploymentFields,
+  emptyDeployment,
+  keyOf,
+  type KeptDeployment,
+  resultOk,
+  resultShort,
+  resultText,
+  savedUrl,
+  testBody,
+  useConnectionTests,
+} from "#src/components/deployment-fields";
+import { errorMessage, FormError } from "#src/components/form";
+import { Button, buttonVariants } from "#src/components/ui/button";
+import { DialogShell } from "#src/components/ui/dialog";
+import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
+import { Input } from "#src/components/ui/input";
+import { isProduction } from "#src/lib/environment";
+import { countOf } from "#src/lib/format";
+import { overviewLink, projectLink } from "#src/lib/links";
+import { cn } from "#src/lib/utils";
+
+/** What the form refused, by field: `name`, `slug`, `<application id>.url`, `<…>.key`. */
+type Errors = Record<string, string>;
+
+/** What an environment deploys of each application, as the form starts from it. */
+function draftsOf(project: Project, environment: Environment | undefined) {
+  return Object.fromEntries(
+    project.applications.map((application) => {
+      const deployment = environment?.deployments.find(
+        (candidate) => candidate.applicationId === application.id,
+      );
+      const draft: DeploymentDraft = environment
+        ? { ...emptyDeployment(), deployed: deployment !== undefined, url: deployment?.url ?? "" }
+        : emptyDeployment();
+      return [application.id, draft];
+    }),
+  );
+}
+
+/** Why the server refused, in the words of the page. */
+function refusalOf(error: Error & { status?: number }) {
+  // The generated client keeps the body of the answer in `info`: what the server said.
+  const message = errorMessage(error);
+  if (error.status === 409) {
+    if (/environment named/.test(message)) {
+      return "Ce projet a déjà un environnement de ce nom.";
+    }
+    if (/identifier .* is taken/.test(message)) {
+      return "Ce projet a déjà un environnement de cet identifiant.";
+    }
+    if (/out of date/.test(message)) {
+      return "Les applications du projet ont changé entre-temps : rechargez la page pour les voir.";
+    }
+  }
+  return message;
+}
+
+/**
+ * An environment of a project and what it deploys of each application, made or changed on one
+ * page: its name (its identifier is fixed once made, it is in the addresses), an address for each
+ * application, a key for each API, tested before it is saved. Saving tests what was not; a failed
+ * test asks before saving anyway (decision 7 of the plan). A key is never shown again: once saved,
+ * the fields of the keys are emptied.
+ */
+export function EnvironmentForm({
+  project,
+  environment,
+}: {
+  project: Project;
+  /** The environment to change; none to make one. */
+  environment?: Environment;
+}) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const id = useId();
+  const adding = environment === undefined;
+  const [name, setName] = useState(environment?.name ?? "");
+  const [slug, setSlug] = useState("");
+  const [slugTyped, setSlugTyped] = useState(false);
+  const [drafts, setDrafts] = useState(() => draftsOf(project, environment));
+  const [errors, setErrors] = useState<Errors>({});
+  const [attempt, setAttempt] = useState(0);
+  const [failure, setFailure] = useState<string>();
+  const [saved, setSaved] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [failures, setFailures] =
+    useState<{ application: DeploymentApplication; text: string }[]>();
+  const tests = useConnectionTests();
+  const form = useRef<HTMLFormElement>(null);
+
+  // Refused, the first field that says why takes the focus.
+  useEffect(() => {
+    if (attempt > 0) {
+      form.current?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus();
+    }
+  }, [attempt]);
+
+  const where = name.trim() || "cet environnement";
+  const environmentSlug = slugTyped
+    ? slug
+    : name.trim() === ""
+      ? ""
+      : slugOf(name, "environnement");
+  const stored = environment ? { projectId: project.id, environmentId: environment.id } : undefined;
+  const keptOf = (applicationId: string): KeptDeployment | undefined =>
+    environment?.deployments.find((deployment) => deployment.applicationId === applicationId);
+  const draftOf = (applicationId: string) => drafts[applicationId] ?? emptyDeployment();
+  const deployed = project.applications.filter((application) => draftOf(application.id).deployed);
+
+  const body = () => ({
+    name,
+    ...(adding ? { slug: environmentSlug } : {}),
+    deployments: project.applications.map((application) => {
+      const draft = draftOf(application.id);
+      return draft.deployed
+        ? {
+            application: application.id,
+            deployed: true as const,
+            url: draft.url,
+            ...(keyOf(application, draft, keptOf(application.id)) === "typed"
+              ? { key: draft.key }
+              : {}),
+          }
+        : { application: application.id, deployed: false as const };
+    }),
+  });
+
+  const check = () => {
+    const parsed = (adding ? environmentDeploymentsSchema : saveEnvironmentSchema).safeParse(
+      body(),
+    );
+    const found: Errors = {};
+    for (const issue of parsed.success ? [] : parsed.error.issues) {
+      const [first, index, field] = issue.path;
+      const path =
+        first === "deployments" && typeof index === "number"
+          ? `${project.applications[index]?.id}.${String(field)}`
+          : String(first);
+      found[path] ??= issue.message;
+    }
+    // A key is the server's to require; said here first, by the field that needs it.
+    for (const application of deployed) {
+      const draft = draftOf(application.id);
+      const kept = keptOf(application.id);
+      if (keyOf(application, draft, kept) === "missing") {
+        found[`${application.id}.key`] ??=
+          kept?.keySetAt != null && savedUrl(draft.url) !== kept.url
+            ? "Une nouvelle adresse demande la clé à nouveau"
+            : "La clé ADMIN_API_KEY du .env de l'API";
+      }
+    }
+    setErrors(found);
+    setAttempt((count) => count + 1);
+    return Object.keys(found).length === 0;
+  };
+
+  const send = async () => {
+    setSending(true);
+    setFailure(undefined);
+    try {
+      const sent = body();
+      const result = adding
+        ? await addEnvironment(project.id, environmentDeploymentsSchema.parse(sent))
+        : await saveEnvironment(project.id, environment.id, saveEnvironmentSchema.parse(sent));
+      // Its pages read it from the list: in it at once, from the answer.
+      queryClient.setQueryData<Projects>(
+        getListProjectsQueryKey(),
+        (list) =>
+          list && {
+            projects: list.projects.map((candidate) =>
+              candidate.id === project.id
+                ? {
+                    ...candidate,
+                    environments: adding
+                      ? [...candidate.environments, result]
+                      : candidate.environments.map((other) =>
+                          other.id === result.id ? result : other,
+                        ),
+                  }
+                : candidate,
+            ),
+          },
+      );
+      void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
+      if (adding) {
+        await navigate(overviewLink({ project: project.slug, environment: result.slug }));
+      } else {
+        // The keys are sealed: their fields empty, the kept ones said.
+        setDrafts(draftsOf(project, result));
+        setSaved(true);
+      }
+    } catch (error) {
+      setFailure(refusalOf(error as Error & { status?: number }));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const save = async () => {
+    setFailure(undefined);
+    setSaved(false);
+    if (!check()) {
+      return;
+    }
+    setSending(true);
+    // What was not tested is, now; what was keeps its answer.
+    const results = await Promise.all(
+      deployed.map((application) => {
+        const test = tests.tests[application.id];
+        return test?.status === "done"
+          ? Promise.resolve(test.result)
+          : tests.run(
+              application.id,
+              testBody(application, draftOf(application.id), keptOf(application.id), stored),
+            );
+      }),
+    );
+    setSending(false);
+    const failed = deployed.flatMap((application, index) => {
+      const result = results[index]!;
+      return resultOk(result, application.slug)
+        ? []
+        : [
+            {
+              application,
+              text: typeof result === "string" ? result : resultText(result, application.slug),
+            },
+          ];
+    });
+    if (failed.length > 0) {
+      setFailures(failed);
+      return;
+    }
+    await send();
+  };
+
+  const change = (applicationId: string, value: DeploymentDraft) => {
+    const draft = draftOf(applicationId);
+    setDrafts((all) => ({ ...all, [applicationId]: value }));
+    if (value.url !== draft.url || value.key !== draft.key || value.replacing !== draft.replacing) {
+      tests.forget(applicationId);
+    }
+    setSaved(false);
+  };
+
+  const done = deployed.map((application) => tests.tests[application.id]);
+  const failing = deployed.filter((application, index) => {
+    const test = done[index];
+    return test?.status === "done" && !resultOk(test.result, application.slug);
+  }).length;
+  const untested = done.filter((test) => test?.status !== "done").length;
+  const summary =
+    deployed.length === 0
+      ? "Aucune application déployée."
+      : failing === 0 && untested === 0
+        ? "Chaque application répond."
+        : `Testez chaque application : ${[
+            failing > 0 ? countOf(failing, "échec") : undefined,
+            untested > 0 ? `${untested} à tester` : undefined,
+          ]
+            .filter(Boolean)
+            .join(", ")}.`;
+
+  const kept = environment?.deployments ?? [];
+  const keys = kept.filter((deployment) => deployment.keySetAt !== null);
+  const namesOf = (list: { applicationId: string }[]) =>
+    list
+      .map(
+        (deployment) =>
+          project.applications.find((application) => application.id === deployment.applicationId)
+            ?.name,
+      )
+      .filter(Boolean)
+      .join(", ");
+
+  return (
+    <>
+      <form
+        ref={form}
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!sending) {
+            void save();
+          }
+        }}
+      >
+        <section
+          aria-labelledby={`${id}-name`}
+          className="flex flex-col gap-4 rounded-xl border bg-card p-4"
+        >
+          <h2 id={`${id}-name`} className="text-base font-semibold">
+            Nom
+          </h2>
+          <div className="grid gap-4 @lg/page:grid-cols-2">
+            <Field data-invalid={errors.name !== undefined}>
+              <FieldLabel htmlFor={`${id}-env-name`}>Nom</FieldLabel>
+              <Input
+                id={`${id}-env-name`}
+                value={name}
+                autoComplete="off"
+                placeholder="Staging, Production…"
+                aria-invalid={errors.name !== undefined}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setSaved(false);
+                }}
+              />
+              {errors.name !== undefined && <FieldError errors={[{ message: errors.name }]} />}
+            </Field>
+            {adding ? (
+              <Field data-invalid={errors.slug !== undefined}>
+                <FieldLabel htmlFor={`${id}-env-slug`}>Identifiant</FieldLabel>
+                <Input
+                  id={`${id}-env-slug`}
+                  value={environmentSlug}
+                  autoComplete="off"
+                  aria-invalid={errors.slug !== undefined}
+                  aria-describedby={`${id}-env-slug-description`}
+                  onChange={(event) => {
+                    setSlug(event.target.value);
+                    setSlugTyped(true);
+                  }}
+                />
+                <FieldDescription id={`${id}-env-slug-description`}>
+                  Dans les adresses de la console. Il ne change plus ensuite.
+                </FieldDescription>
+                {errors.slug !== undefined && <FieldError errors={[{ message: errors.slug }]} />}
+              </Field>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium">Identifiant</span>
+                <code className="py-1 font-mono text-sm">{environment.slug}</code>
+                <p className="text-sm text-muted-foreground">
+                  L'identifiant ne change plus : il est dans les adresses.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section aria-labelledby={`${id}-apps`} className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <h2 id={`${id}-apps`} className="text-base font-semibold">
+              Applications
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {countOf(project.applications.length, "application")} · adresse et clé de chacune dans{" "}
+              {where}
+            </p>
+          </div>
+          {project.applications.map((application) => {
+            const draft = draftOf(application.id);
+            const kept = keptOf(application.id);
+            return (
+              <DeploymentFields
+                key={application.id}
+                application={application}
+                environmentName={name}
+                value={draft}
+                kept={kept}
+                onChange={(value) => change(application.id, value)}
+                test={tests.tests[application.id]}
+                onTest={() =>
+                  void tests.run(application.id, testBody(application, draft, kept, stored))
+                }
+                errors={{
+                  url: errors[`${application.id}.url`],
+                  key: errors[`${application.id}.key`],
+                }}
+              />
+            );
+          })}
+        </section>
+
+        <section
+          aria-labelledby={`${id}-guards`}
+          className="flex flex-col gap-3 rounded-xl border bg-card p-4"
+        >
+          <div className="flex items-center gap-2">
+            <h2 id={`${id}-guards`} className="text-base font-semibold">
+              Garde-fous
+            </h2>
+            <span
+              id={`${id}-guards-later`}
+              className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground"
+            >
+              Lot 4
+            </span>
+          </div>
+          <div className="flex items-start gap-3 text-sm">
+            <Switch.Root
+              disabled
+              checked={isProduction(name)}
+              aria-labelledby={`${id}-guard-name`}
+              aria-describedby={`${id}-guards-why ${id}-guards-later`}
+              className="hit-area mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full border bg-muted opacity-60 data-[checked]:bg-primary"
+            >
+              <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-background shadow data-[checked]:translate-x-4" />
+            </Switch.Root>
+            <span className="flex flex-col gap-0.5">
+              <span id={`${id}-guard-name`} className="font-medium">
+                Environnement protégé
+              </span>
+              <span id={`${id}-guards-why`} className="text-muted-foreground">
+                Avant une action sur plusieurs runs ou la désactivation d'un workflow, la console
+                demandera de taper le nom de l'environnement. Coché par défaut pour Production.
+              </span>
+            </span>
+          </div>
+        </section>
+
+        <section
+          aria-labelledby={`${id}-check`}
+          className="flex flex-col gap-3 rounded-xl border bg-card p-4"
+        >
+          <h2 id={`${id}-check`} className="text-base font-semibold">
+            Vérifier
+          </h2>
+          <ul className="flex flex-col gap-1.5 text-sm pointer-coarse:gap-6">
+            {project.applications.map((application) => {
+              const draft = draftOf(application.id);
+              const test = tests.tests[application.id];
+              const text = !draft.deployed
+                ? "non déployée"
+                : test === undefined
+                  ? "à tester"
+                  : test.status === "testing"
+                    ? "test en cours…"
+                    : resultShort(test.result, application.slug);
+              return (
+                <li key={application.id} className="flex flex-wrap items-baseline gap-x-2">
+                  <Link
+                    to="."
+                    hash={application.slug}
+                    className="hit-area font-medium underline-offset-4 hover:underline"
+                  >
+                    {application.name}
+                  </Link>
+                  <span
+                    className={cn(
+                      test?.status === "done" &&
+                        draft.deployed &&
+                        (resultOk(test.result, application.slug)
+                          ? "text-status-completed"
+                          : "text-destructive"),
+                      (test?.status !== "done" || !draft.deployed) && "text-muted-foreground",
+                    )}
+                  >
+                    {text}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        <FormError message={failure} />
+        {/* On a phone, what the tests say comes first, on its own line, then the two buttons. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Link
+            {...(adding
+              ? projectLink(project.slug)
+              : overviewLink({ project: project.slug, environment: environment.slug }))}
+            className={buttonVariants({ variant: "ghost" })}
+          >
+            Annuler
+          </Link>
+          <p
+            role="status"
+            className="order-first basis-full text-sm text-muted-foreground @lg/page:order-none @lg/page:ml-auto @lg/page:basis-auto"
+          >
+            {sending ? "Test des connexions…" : saved ? "Enregistré." : summary}
+          </p>
+          <Button type="submit" disabled={sending} className="ml-auto @lg/page:ml-0">
+            {adding ? "Créer l'environnement" : "Enregistrer"}
+          </Button>
+        </div>
+      </form>
+
+      <DialogShell
+        alert
+        open={failures !== undefined}
+        onOpenChange={(open) => {
+          if (!open) {
+            setFailures(undefined);
+          }
+        }}
+        className="max-w-[27.5rem] p-5"
+      >
+        <div className="flex flex-col gap-4">
+          <Dialog.Title className="text-base font-semibold">Enregistrer quand même ?</Dialog.Title>
+          <Dialog.Description render={<div />} className="flex flex-col gap-3 text-sm">
+            <p>
+              {failures?.length === 1
+                ? "Une application ne répond pas comme attendu :"
+                : `${failures?.length ?? 0} applications ne répondent pas comme attendu :`}
+            </p>
+            <ul className="flex list-disc flex-col gap-1 pl-5">
+              {failures?.map(({ application, text }) => (
+                <li key={application.slug}>
+                  <span className="font-medium">{application.name}</span> : {text}
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              {failures?.length === 1
+                ? "L'outil l'enregistre tout de même ; ses pages diront ce qui ne va pas."
+                : "L'outil les enregistre tout de même ; ses pages diront ce qui ne va pas."}
+            </p>
+          </Dialog.Description>
+          <div className="flex flex-wrap justify-end gap-2 max-[30rem]:flex-col-reverse max-[30rem]:items-stretch">
+            <Dialog.Close render={<Button variant="ghost" />}>Revenir au formulaire</Dialog.Close>
+            <Button
+              onClick={() => {
+                setFailures(undefined);
+                void send();
+              }}
+            >
+              Enregistrer quand même
+            </Button>
+          </div>
+        </div>
+      </DialogShell>
+
+      {environment && (
+        <section
+          aria-labelledby={`${id}-danger`}
+          className="flex flex-col gap-3 rounded-xl border border-destructive/40 p-4"
+        >
+          <h2 id={`${id}-danger`} className="text-base font-semibold">
+            Zone de danger
+          </h2>
+          <p className="text-sm">
+            Supprimer l'environnement {environment.name} : l'outil oublie ses adresses et ses clés.
+            Rien n'est supprimé dans les applications qui tournent.
+          </p>
+          <div>
+            <ConfirmDeletion
+              what="l'environnement"
+              noun="Nom de l'environnement"
+              name={environment.name}
+              label="Supprimer l'environnement…"
+              forgets={[
+                ...(kept.length > 0
+                  ? [
+                      kept.length === 1
+                        ? `son adresse (${namesOf(kept)})`
+                        : `ses ${kept.length} adresses (${namesOf(kept)})`,
+                    ]
+                  : []),
+                ...(keys.length > 0
+                  ? [
+                      keys.length === 1
+                        ? `la clé d'administration enregistrée (${namesOf(keys)})`
+                        : `les ${keys.length} clés d'administration enregistrées (${namesOf(keys)})`,
+                    ]
+                  : []),
+                "ce que l'outil a lu de chaque application (workflows, événements)",
+              ]}
+              keeps={`Rien n'est supprimé dans les applications qui tournent : la base de ${environment.name}, ses runs et ses applications restent où elles sont.`}
+              again={
+                keys.length > 0
+                  ? "Pour le recréer, il faudra saisir les clés à nouveau."
+                  : undefined
+              }
+              onDelete={async () => {
+                // Already gone (another tab): deleted all the same.
+                await deleteEnvironment(project.id, environment.id).catch((error: unknown) => {
+                  if ((error as { status?: number }).status !== 404) {
+                    throw error;
+                  }
+                });
+                queryClient.setQueryData<Projects>(
+                  getListProjectsQueryKey(),
+                  (list) =>
+                    list && {
+                      projects: list.projects.map((candidate) =>
+                        candidate.id === project.id
+                          ? {
+                              ...candidate,
+                              environments: candidate.environments.filter(
+                                (other) => other.id !== environment.id,
+                              ),
+                            }
+                          : candidate,
+                      ),
+                    },
+                );
+                void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
+                await navigate(projectLink(project.slug));
+              }}
+            />
+          </div>
+        </section>
+      )}
+    </>
+  );
+}

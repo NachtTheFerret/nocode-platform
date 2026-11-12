@@ -21,7 +21,9 @@ import { useListProjects, useReadEnvironmentHealth } from "#src/api/generated/ap
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { ProjectMark } from "#src/components/place-mark";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
+import { Separator } from "#src/components/ui/separator";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
+import { byGroup } from "#src/lib/application-groups";
 import { countOf } from "#src/lib/format";
 import {
   applicationLink,
@@ -255,22 +257,39 @@ function EnvironmentGroup({
               Applications
             </p>
           )}
-          <ul
-            aria-label={`Applications dans ${environment.name}`}
-            className="flex flex-col gap-0.5"
-          >
-            {project.applications.map((application) => (
-              <ApplicationRow
-                key={application.id}
-                application={application}
-                place={place}
-                environment={environment}
-                health={health.data}
-                failed={health.isError}
-                rail={rail}
-              />
-            ))}
-          </ul>
+          {/* Those on their own, then each group under its name. */}
+          {byGroup(project.applications).map(({ group, applications }) => (
+            <div key={group ?? ""} className="flex flex-col gap-0.5">
+              {group !== null &&
+                (rail ? (
+                  <Separator className="my-1" />
+                ) : (
+                  <p className="mt-2 truncate px-2 text-xs text-muted-foreground" title={group}>
+                    {group}
+                  </p>
+                ))}
+              <ul
+                aria-label={
+                  group === null
+                    ? `Applications dans ${environment.name}`
+                    : `${group} dans ${environment.name}`
+                }
+                className="flex flex-col gap-0.5"
+              >
+                {applications.map((application) => (
+                  <ApplicationRow
+                    key={application.id}
+                    application={application}
+                    place={place}
+                    environment={environment}
+                    health={health.data}
+                    failed={health.isError}
+                    rail={rail}
+                  />
+                ))}
+              </ul>
+            </div>
+          ))}
         </>
       )}
     </>

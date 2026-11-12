@@ -64,6 +64,8 @@ export function describeApp(
       version: current.version,
       /** Its documentation, as its current version gives it. */
       description: catalog.descriptions.get(current)?.description ?? null,
+      /** The module it is filed in; none at the root. */
+      module: catalog.descriptions.get(current)?.module ?? null,
       /** Run in the request that triggers it: it keeps no run. */
       inRequest: current.trigger.type === "http",
       versions: versions.map((definition) => {

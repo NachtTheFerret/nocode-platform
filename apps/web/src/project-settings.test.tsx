@@ -18,7 +18,10 @@ const SITE = "0198f0b2-0000-7000-8000-0000000000c1";
 /** Boutique, its API (deployed in Local and Production) and a site (deployed in Local). */
 const boutique: Project = {
   ...project,
-  applications: [...project.applications, { id: SITE, slug: "site", name: "Site", type: "web" }],
+  applications: [
+    ...project.applications,
+    { id: SITE, slug: "site", name: "Site", type: "web", group: null },
+  ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL
       ? {
@@ -90,6 +93,55 @@ describe("the settings of a project", () => {
     await expect.element(site.getByText("déployée dans Local")).toBeVisible();
   });
 
+  it("files an application in a group, proposing those of the project, and takes it out of it", async () => {
+    const sent: unknown[] = [];
+    let projects = [
+      {
+        ...boutique,
+        applications: boutique.applications.map((application) =>
+          application.id === MAIN_API ? application : { ...application, group: "Vitrine" },
+        ),
+      },
+    ];
+    worker.use(
+      getListProjectsMockHandler(() => ({ projects })),
+      http.patch("*/projects/:projectId/applications/:applicationId", async ({ request }) => {
+        const body = (await request.json()) as { name: string; group: string | null };
+        sent.push(body);
+        const filed = { id: MAIN_API, slug: "api", type: "api" as const, ...body };
+        projects = [
+          {
+            ...projects[0]!,
+            applications: projects[0]!.applications.map((application) =>
+              application.id === MAIN_API ? filed : application,
+            ),
+          },
+        ];
+        return HttpResponse.json(filed);
+      }),
+    );
+    const screen = await renderApp(settings);
+    const api = screen.getByRole("form", { name: "API principale" });
+    const group = api.getByLabelText("Groupe");
+
+    await expect.element(group).toBeVisible();
+    // The groups of the project are proposed.
+    const list = document.getElementById(group.element().getAttribute("list")!)!;
+    expect([...list.querySelectorAll("option")].map((option) => option.value)).toEqual(["Vitrine"]);
+    await group.fill(" Paiement ");
+    await api.getByRole("button", { name: "Enregistrer API principale" }).click();
+    await expect.element(api.getByText("Enregistré.")).toBeVisible();
+
+    await group.fill("");
+    await api.getByRole("button", { name: "Enregistrer API principale" }).click();
+    await expect.poll(() => sent.length).toBe(2);
+
+    expect(sent).toEqual([
+      { name: "API principale", group: "Paiement" },
+      { name: "API principale", group: null },
+    ]);
+  });
+
   it("renames an application, and says a name another one has", async () => {
     let taken = true;
     let projects = [boutique];
@@ -103,7 +155,7 @@ describe("the settings of a project", () => {
           );
         }
         const { name } = (await request.json()) as { name: string };
-        const renamed = { id: MAIN_API, slug: "api", type: "api" as const, name };
+        const renamed = { id: MAIN_API, slug: "api", type: "api" as const, name, group: null };
         projects = [
           {
             ...boutique,
@@ -119,14 +171,14 @@ describe("the settings of a project", () => {
     const api = screen.getByRole("form", { name: "API principale" });
 
     await api.getByRole("textbox", { name: "Nom" }).fill("Site");
-    await api.getByRole("button", { name: "Renommer API principale" }).click();
+    await api.getByRole("button", { name: "Enregistrer API principale" }).click();
     await expect
       .element(api.getByRole("alert"))
       .toHaveTextContent("Ce projet a déjà une application de ce nom.");
 
     taken = false;
     await api.getByRole("textbox", { name: "Nom" }).fill("API des commandes");
-    await api.getByRole("button", { name: "Renommer API principale" }).click();
+    await api.getByRole("button", { name: "Enregistrer API principale" }).click();
 
     await expect
       .element(screen.getByRole("form", { name: "API des commandes" }).getByText("Enregistré."))
@@ -139,7 +191,12 @@ describe("the settings of a project", () => {
     worker.use(
       getListProjectsMockHandler(() => ({ projects })),
       getAddApplicationMockHandler(async ({ request }) => {
-        const body = (await request.json()) as { slug: string; name: string; type: "api" };
+        const body = (await request.json()) as {
+          slug: string;
+          name: string;
+          type: "api";
+          group: null;
+        };
         sent.push(body);
         const application = { id: "0198f0b2-0000-7000-8000-0000000000c2", ...body };
         projects = [{ ...boutique, applications: [...boutique.applications, application] }];
@@ -162,7 +219,7 @@ describe("the settings of a project", () => {
         form.getByText(/^Expéditions est ajoutée\. Aucun environnement ne la déploie encore/),
       )
       .toBeVisible();
-    expect(sent).toEqual([{ name: "Expéditions", slug: "shipping", type: "api" }]);
+    expect(sent).toEqual([{ name: "Expéditions", slug: "shipping", type: "api", group: null }]);
     await expect.element(form.getByRole("textbox", { name: "Nom" })).toHaveValue("");
   });
 
@@ -199,6 +256,7 @@ describe("the settings of a project", () => {
               slug: `app-${index}`,
               name: `Application ${index}`,
               type: "web" as const,
+              group: null,
             })),
           },
         ],

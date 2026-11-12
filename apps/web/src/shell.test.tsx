@@ -347,6 +347,7 @@ describe("the sidebar on a touch screen", () => {
     slug: `app-${index + 1}`,
     name: `Application ${index + 1}`,
     type: "api" as const,
+    group: null,
     state,
   }));
   const local = {

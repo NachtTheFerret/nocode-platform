@@ -33,6 +33,7 @@ function chain(count: number) {
     slug: `app-${index}`,
     name: `Application ${index}`,
     type: "api",
+    group: null,
   }));
   const environment: Environment = {
     id: id(100),

@@ -26,8 +26,15 @@ const created: Project = {
       slug: "api",
       name: "API principale",
       type: "api",
+      group: null,
     },
-    { id: "0198f0b2-0000-7000-8000-0000000000a3", slug: "site", name: "Site", type: "web" },
+    {
+      id: "0198f0b2-0000-7000-8000-0000000000a3",
+      slug: "site",
+      name: "Site",
+      type: "web",
+      group: null,
+    },
   ],
   environments: [
     {

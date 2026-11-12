@@ -45,6 +45,7 @@ describe("the description of an app", () => {
         name: "ship-order",
         version: 2,
         description: null,
+        module: null,
         // The current version runs in the request; the one kept runs durably.
         inRequest: true,
         versions: [
@@ -75,6 +76,19 @@ describe("the description of an app", () => {
     ]);
 
     expect(workflows[0]?.description).toBe("# Expédier\n\nLa *commande*.");
+  });
+
+  it("gives the module its current version is filed in", () => {
+    const { workflows } = described([
+      [workflow("ship-order", 1, { type: "cron" }), { module: "orders" }],
+      [workflow("ship-order", 2, { type: "cron" }), { module: "orders/shipping" }],
+      [workflow("nightly", 1, { type: "cron" }), {}],
+    ]);
+
+    expect(workflows.map((item) => [item.slug, item.module])).toEqual([
+      ["nightly", null],
+      ["ship-order", "orders/shipping"],
+    ]);
   });
 
   it("writes a trigger it has no route for by its type alone", () => {

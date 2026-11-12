@@ -25,6 +25,7 @@ export const OPENAPI: OpenApiDocument = {
     "/orders": {
       post: {
         operationId: "createOrder",
+        tags: ["orders"],
         summary: "Créer une commande",
         description: "# Créer\n\nRéserve le **stock**.",
         requestBody: {

@@ -16,6 +16,8 @@ export interface WorkflowRoute {
 export interface WorkflowDescription {
   /** Its documentation as the definition writes it, in Markdown. */
   description?: string;
+  /** The module of the definition it is filed in: `orders/shipping`; none at the root. */
+  module?: string;
   route?: WorkflowRoute;
   /** The events its steps emit, however deep. */
   emits?: readonly string[];

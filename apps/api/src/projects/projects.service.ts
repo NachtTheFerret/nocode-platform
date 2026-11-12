@@ -27,6 +27,7 @@ import {
   MAX_APPLICATIONS,
   type newApplicationSchema,
   type Project,
+  type renameApplicationSchema,
   type renameProjectSchema,
   type saveEnvironmentSchema,
   slugOf,
@@ -346,15 +347,16 @@ export class ProjectsService {
     }
   }
 
+  /** Its name, and its group when the body says one, or null to take it out of its group. */
   async renameApplication(
     projectId: string,
     applicationId: string,
-    name: string,
+    { name, group }: z.output<typeof renameApplicationSchema>,
   ): Promise<Application> {
     try {
       const [row] = await this.db
         .update(applicationsTable)
-        .set({ name })
+        .set({ name, ...(group === undefined ? {} : { group }) })
         .where(
           and(eq(applicationsTable.id, applicationId), eq(applicationsTable.projectId, projectId)),
         )
@@ -713,7 +715,7 @@ export class ProjectsService {
 }
 
 function applicationOf(row: typeof applicationsTable.$inferSelect): Application {
-  return { id: row.id, slug: row.slug, name: row.name, type: row.type };
+  return { id: row.id, slug: row.slug, name: row.name, type: row.type, group: row.group };
 }
 
 /**

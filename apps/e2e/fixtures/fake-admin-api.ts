@@ -292,6 +292,17 @@ function readStep(step: FakeStep, revision: number) {
 
 type Trigger = { type: string; method?: string; path?: string; event?: string };
 
+/** The module of the definition each workflow is filed in; the others sit at the root. */
+const MODULES: Record<string, string> = {
+  "create-order": "orders",
+  "fulfill-order": "orders",
+  "pay-order": "orders",
+  "send-invoice": "orders",
+  "refund-order": "orders",
+  "ship-order": "orders/shipping",
+  "label-order": "orders/shipping",
+};
+
 const described = (
   slug: string,
   name: string,
@@ -303,6 +314,7 @@ const described = (
   name,
   version: versions.at(-1)!.version,
   description,
+  module: MODULES[slug] ?? null,
   inRequest,
   versions: versions.map((item) => ({ emits: [], waits: [], ...item })),
 });
@@ -415,6 +427,7 @@ export function openApiOf(app: string) {
     routes["/orders"] = {
       post: {
         operationId: "createOrder",
+        tags: ["orders"],
         summary: "Créer une commande",
         description:
           "Réserve le **stock** du produit, crée la commande, puis émet `order.created`.",
@@ -439,6 +452,7 @@ export function openApiOf(app: string) {
     routes["/orders/{id}/pay"] = {
       post: {
         operationId: "payOrder",
+        tags: ["orders"],
         summary: "Payer une commande",
         parameters: [
           { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },

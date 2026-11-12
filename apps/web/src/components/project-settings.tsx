@@ -284,6 +284,27 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
   );
 }
 
+/** The groups the applications of the project are filed in, by name. */
+export function groupsOf(project: Project) {
+  return [
+    ...new Set(project.applications.flatMap((application) => application.group ?? [])),
+  ].toSorted((a, b) => a.localeCompare(b));
+}
+
+/** What a field of a group says: a name, or none when it is left empty. */
+const groupOf = (value: string) => (value.trim() === "" ? null : value);
+
+/** The groups already there, proposed as the field is typed in. */
+function GroupList({ id, project }: { id: string; project: Project }) {
+  return (
+    <datalist id={id}>
+      {groupsOf(project).map((group) => (
+        <option key={group} value={group} />
+      ))}
+    </datalist>
+  );
+}
+
 function ApplicationRow({
   project,
   application,
@@ -297,7 +318,9 @@ function ApplicationRow({
 }) {
   const id = useId();
   const [name, setName] = useState(application.name);
+  const [group, setGroup] = useState(application.group ?? "");
   const [error, setError] = useState<string>();
+  const [groupError, setGroupError] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const [saved, setSaved] = useState(false);
   const [sending, setSending] = useState(false);
@@ -318,12 +341,15 @@ function ApplicationRow({
         event.preventDefault();
         setFailure(undefined);
         setSaved(false);
-        const parsed = renameApplicationSchema.safeParse({ name });
+        const parsed = renameApplicationSchema.safeParse({ name, group: groupOf(group) });
         if (!parsed.success) {
-          setError(parsed.error.issues[0]?.message);
+          const issues = parsed.error.issues;
+          setError(issues.find((issue) => issue.path[0] === "name")?.message);
+          setGroupError(issues.find((issue) => issue.path[0] === "group")?.message);
           return;
         }
         setError(undefined);
+        setGroupError(undefined);
         setSending(true);
         try {
           const renamed = await renameApplication(project.id, application.id, parsed.data);
@@ -367,13 +393,33 @@ function ApplicationRow({
           />
           {error !== undefined && <FieldError errors={[{ message: error }]} />}
         </Field>
+        <Field data-invalid={groupError !== undefined} className="min-w-0 flex-1 basis-44">
+          <FieldLabel htmlFor={`${id}-group`}>Groupe</FieldLabel>
+          <Input
+            id={`${id}-group`}
+            value={group}
+            list={`${id}-groups`}
+            autoComplete="off"
+            placeholder="Aucun"
+            aria-invalid={groupError !== undefined}
+            onChange={(event) => {
+              setGroup(event.target.value);
+              setSaved(false);
+            }}
+          />
+          <GroupList id={`${id}-groups`} project={project} />
+          {groupError !== undefined && <FieldError errors={[{ message: groupError }]} />}
+        </Field>
         <Button
           type="submit"
           variant="outline"
-          aria-label={`Renommer ${application.name}`}
-          disabled={sending || name === application.name}
+          aria-label={`Enregistrer ${application.name}`}
+          disabled={
+            sending ||
+            (name === application.name && (groupOf(group)?.trim() ?? null) === application.group)
+          }
         >
-          Renommer
+          Enregistrer
         </Button>
         <ConfirmDeletion
           what="l'application"
@@ -439,6 +485,7 @@ function NewApplication({ project, write }: { project: Project; write: Write }) 
   const [slug, setSlug] = useState("");
   const [slugTyped, setSlugTyped] = useState(false);
   const [type, setType] = useState<"api" | "web">("api");
+  const [group, setGroup] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
   const [added, setAdded] = useState<string>();
@@ -454,7 +501,12 @@ function NewApplication({ project, write }: { project: Project; write: Write }) 
         event.preventDefault();
         setFailure(undefined);
         setAdded(undefined);
-        const parsed = newApplicationSchema.safeParse({ name, slug: proposed, type });
+        const parsed = newApplicationSchema.safeParse({
+          name,
+          slug: proposed,
+          type,
+          group: groupOf(group),
+        });
         if (!parsed.success) {
           const found: Record<string, string> = {};
           for (const issue of parsed.error.issues) {
@@ -474,6 +526,7 @@ function NewApplication({ project, write }: { project: Project; write: Write }) 
           setName("");
           setSlug("");
           setSlugTyped(false);
+          setGroup("");
           setAdded(application.name);
         } catch (failed) {
           setFailure(refusalOf(failed as Error & { status?: number }));
@@ -521,6 +574,24 @@ function NewApplication({ project, write }: { project: Project; write: Write }) 
                 Celui de sa définition. Il ne change plus ensuite.
               </FieldDescription>
               {errors.slug !== undefined && <FieldError errors={[{ message: errors.slug }]} />}
+            </Field>
+            <Field data-invalid={errors.group !== undefined}>
+              <FieldLabel htmlFor={`${id}-group`}>Groupe</FieldLabel>
+              <Input
+                id={`${id}-group`}
+                value={group}
+                list={`${id}-groups`}
+                autoComplete="off"
+                placeholder="Aucun"
+                aria-invalid={errors.group !== undefined}
+                aria-describedby={`${id}-group-description`}
+                onChange={(event) => setGroup(event.target.value)}
+              />
+              <GroupList id={`${id}-groups`} project={project} />
+              <FieldDescription id={`${id}-group-description`}>
+                Un nom pour ranger ses applications : un groupe existant, ou un nouveau.
+              </FieldDescription>
+              {errors.group !== undefined && <FieldError errors={[{ message: errors.group }]} />}
             </Field>
           </div>
           <div className="flex flex-wrap items-center gap-3">

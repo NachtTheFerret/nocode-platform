@@ -112,6 +112,33 @@ describe("the workflows of an environment", () => {
     await expect.element(table.getByText("dans la requête")).toBeVisible();
   });
 
+  it("files the workflows of an application by module, each under its path, the root first", async () => {
+    worker.use(
+      getReadEnvironmentPlanMockHandler({
+        applications: plan.applications.map((application) => ({
+          ...application,
+          plan: application.plan && {
+            ...application.plan,
+            workflows: application.plan.workflows.map((workflow) =>
+              workflow.slug === "fulfill-order"
+                ? { ...workflow, module: "orders/shipping" }
+                : workflow,
+            ),
+          },
+        })),
+      }),
+    );
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Workflows" });
+
+    await expect.element(table.getByText("orders/shipping", { exact: true })).toBeVisible();
+    // Under the head of its application, a line of the name of each module.
+    const order = [...table.element().querySelectorAll("th[scope=colgroup]")]
+      .map((cell) => cell.textContent)
+      .filter((text) => text === "racine" || text === "orders/shipping");
+    expect(order).toEqual(["racine", "orders/shipping"]);
+  });
+
   it("leads from its counts to its runs, all or failed", async () => {
     const screen = await renderApp(page);
 

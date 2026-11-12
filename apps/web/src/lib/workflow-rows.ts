@@ -41,6 +41,8 @@ export function triggerText(trigger: Trigger | string | undefined) {
 export interface WorkflowRow {
   slug: string;
   name: string;
+  /** The module of the definition it is filed in; none at the root, or when not described. */
+  module: string | null;
   trigger: string;
   version: number;
   /** Versions besides the current one. */
@@ -98,6 +100,16 @@ export function chainOrder<Row extends { slug: string }>(
   return out;
 }
 
+/** Rows by their module, the root first then by path; the order they came in within each. */
+export function byModule<Row extends { module: string | null }>(rows: Row[]): Row[] {
+  const rank = (row: Row) => (row.module === null ? "" : `/${row.module}`);
+  return rows.toSorted((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
+}
+
+/** Whether rows are filed in more than the root: then each module says its name over its rows. */
+export const hasModules = (rows: { module: string | null }[]) =>
+  rows.some((row) => row.module !== null);
+
 /**
  * The rows of the page: the workflows the descriptions of the APIs claim, each under the first
  * application declared that claims it, in the order of the chain; then those of the database no
@@ -153,6 +165,7 @@ export function workflowGroups({
           row: {
             slug: workflow.slug,
             name: workflow.name,
+            module: workflow.module ?? null,
             trigger: triggerText(current?.trigger),
             version: workflow.version,
             older: Math.max(0, workflow.versions.length - 1),
@@ -176,7 +189,8 @@ export function workflowGroups({
       (item) => item.emits.flatMap((event) => byEvent.get(event) ?? []),
     );
     if (ordered.length > 0) {
-      groups.push({ application, rows: ordered.map((item) => item.row) });
+      // By module, the root first: the order of the chain within each.
+      groups.push({ application, rows: byModule(ordered.map((item) => item.row)) });
     }
   }
   const rest = (workflows?.workflows ?? [])
@@ -185,6 +199,7 @@ export function workflowGroups({
     .map((item): WorkflowRow => ({
       slug: item.slug,
       name: item.name,
+      module: null,
       trigger: triggerText(
         item.versions.find((version) => version.version === item.currentVersion)?.trigger,
       ),

@@ -537,6 +537,7 @@ export function workflowSource(
     `slug: ${json(workflow.id)},`,
     ...(workflow.label ? [`name: ${json(workflow.label)},`] : []),
     ...(workflow.description ? [`description: ${json(workflow.description)},`] : []),
+    ...(workflow.module ? [`module: ${json(workflow.module)},`] : []),
     `version: ${version},`,
   ];
   let inputDeclaration = "";

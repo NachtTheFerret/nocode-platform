@@ -3,19 +3,27 @@ import { describe, expect, it } from "vitest";
 import type { EnvironmentPlan } from "#src/api/generated/api.schemas";
 
 type AdminApp = NonNullable<EnvironmentPlan["applications"][number]["plan"]>;
-import { chainOrder, triggerText, workflowGroups } from "#src/lib/workflow-rows";
+import {
+  byModule,
+  chainOrder,
+  hasModules,
+  triggerText,
+  workflowGroups,
+} from "#src/lib/workflow-rows";
 
 const api = {
   id: "0198f0b2-0000-7000-8000-0000000000f1",
   slug: "api",
   name: "API principale",
   type: "api" as const,
+  group: null,
 };
 const shipping = {
   id: "0198f0b2-0000-7000-8000-0000000000f2",
   slug: "shipping",
   name: "Expéditions",
   type: "api" as const,
+  group: null,
 };
 
 /** A workflow of a description, its current version started by `trigger`, emitting `emits`. */
@@ -86,6 +94,22 @@ describe("the order of the chain", () => {
       "pay-order",
       "nightly-report",
     ]);
+  });
+});
+
+describe("the modules of the workflows", () => {
+  it("puts the root first, then each module by its path, the order of the chain within each", () => {
+    const rows = [
+      { slug: "b", module: "orders/shipping" },
+      { slug: "a", module: null },
+      { slug: "c", module: "orders" },
+      { slug: "d", module: "orders/shipping" },
+      { slug: "e", module: null },
+    ];
+
+    expect(byModule(rows).map((row) => row.slug)).toEqual(["a", "e", "c", "b", "d"]);
+    expect(hasModules(rows)).toBe(true);
+    expect(hasModules([{ module: null }])).toBe(false);
   });
 });
 

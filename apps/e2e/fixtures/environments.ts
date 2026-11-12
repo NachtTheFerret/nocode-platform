@@ -86,9 +86,9 @@ export interface E2eFixture {
 export const FLUX = {
   name: "Flux",
   applications: [
-    { slug: "api", name: "API principale", type: "api" },
-    { slug: "shipping", name: "Expéditions", type: "api" },
-    { slug: "site", name: "Site", type: "web" },
+    { slug: "api", name: "API principale", type: "api", group: "Commandes" },
+    { slug: "shipping", name: "Expéditions", type: "api", group: "Commandes" },
+    { slug: "site", name: "Site", type: "web", group: null },
   ],
 } as const;
 

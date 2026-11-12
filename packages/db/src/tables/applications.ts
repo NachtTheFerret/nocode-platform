@@ -24,6 +24,8 @@ export const applicationsTable = snakeCase.table(
     name: text().notNull(),
     /** Fixed once created. */
     type: text({ enum: APPLICATION_TYPES }).notNull(),
+    /** The group it is filed in, in its project (« Paiement », « Logistique »); none: on its own. */
+    group: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

@@ -20,7 +20,10 @@ const SITE = "0198f0b2-0000-7000-8000-0000000000b1";
 /** Boutique, its API and a site; Local deploys both, Production its API only. */
 const boutique: Project = {
   ...project,
-  applications: [...project.applications, { id: SITE, slug: "site", name: "Site", type: "web" }],
+  applications: [
+    ...project.applications,
+    { id: SITE, slug: "site", name: "Site", type: "web", group: null },
+  ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL
       ? {

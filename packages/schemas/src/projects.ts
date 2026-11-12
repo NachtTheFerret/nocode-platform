@@ -182,6 +182,9 @@ const slug = (reserved: boolean) =>
 
 const name = (empty: string) => z.string().trim().min(1, empty).max(50, "50 caractères au plus");
 
+/** The group an application is filed in, in its project: « Paiement », « Logistique ». */
+const applicationGroup = name("Donnez un nom au groupe");
+
 const environmentName = name("Donnez un nom à l'environnement");
 
 export const newApplicationSchema = z.object({
@@ -189,9 +192,15 @@ export const newApplicationSchema = z.object({
   slug: slug(false),
   name: name("Donnez un nom à l'application"),
   type: applicationTypeSchema,
+  /** None: on its own. */
+  group: applicationGroup.nullable().optional(),
 });
 
-export const renameApplicationSchema = z.object({ name: name("Donnez un nom à l'application") });
+/** Its name, and its group: left out, it stays; null, it leaves its group. */
+export const renameApplicationSchema = z.object({
+  name: name("Donnez un nom à l'application"),
+  group: applicationGroup.nullable().optional(),
+});
 export const renameProjectSchema = newProjectSchema.extend(appearance);
 
 /**
@@ -259,6 +268,8 @@ export const applicationSchema = z.object({
   slug: z.string(),
   name: z.string(),
   type: applicationTypeSchema,
+  /** The group it is filed in, in its project; none: on its own. */
+  group: z.string().nullable(),
 });
 
 /** Where an environment deploys an application: never its key, only when it was given. */
@@ -419,6 +430,8 @@ export const applicationRouteSchema = z.object({
   /** With its parameters in braces: `/orders/{id}/pay`. */
   path: z.string(),
   operationId: z.string().nullable(),
+  /** The module of the definition its workflow is filed in; none at the root. */
+  module: z.string().nullable(),
   /** Its label, in a line. */
   summary: z.string().nullable(),
   /** Its documentation, in Markdown. */

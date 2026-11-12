@@ -569,7 +569,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 4. Les runs posés sur la pile de leur définition.
 5. Générer depuis l'outil, en local, par la CLI.
 6. Le cœur de l'éditeur dans le format : ce qu'une étape peut référencer, les opérations permises à une place.
-7. L'éditeur de pile.
+7. L'éditeur de pile. La documentation d'un workflow (sa `description` en Markdown) s'y modifie depuis le site, avec le même aperçu que la console, et part dans la définition (demandé par le propriétaire le 12 novembre 2026).
 8. Les modifications sûres : l'avertissement d'une nouvelle version, et les refus restés ouverts (une route à paramètre qui en capte une autre, une colonne retirée qu'une ancienne version utilise).
 9. L'ouverture aux utilisateurs : comptes, génération sur le serveur, zip.
 10. La mise à jour par une PR GitHub, et les conflits dans l'éditeur.

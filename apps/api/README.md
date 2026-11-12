@@ -38,8 +38,9 @@ pris par les pages de la console).
   identifiant, celui de `apps/<id>.json`, son nom et son type, `api` ou `web`) et son premier
   environnement, en une transaction. `PATCH /projects/:id` le renomme.
 - `POST /projects/:id/applications` ajoute une application (409 si son identifiant ou son nom est
-  pris, 400 au-delà de 12, même pour deux ajouts en même temps) ; `PATCH` la renomme, son
-  identifiant et son type restent ; `DELETE` la retire, et chaque environnement oublie son
+  pris, 400 au-delà de 12, même pour deux ajouts en même temps), dans un groupe ou aucun
+  (`group`) ; `PATCH` la renomme et la range (`group` omis : il reste ; `null` : elle le quitte),
+  son identifiant et son type restent ; `DELETE` la retire, et chaque environnement oublie son
   adresse et sa clé.
 - `POST /projects/:id/environments` prend ce que l'environnement déploie de chaque application
   (`deployments`, chacune une fois : un formulaire qui n'en connaît pas une est en retard, 409).

@@ -16,6 +16,7 @@ describe("the routes of an API, from its OpenAPI", () => {
     const create = routesOf(OPENAPI).find((route) => route.operationId === "createOrder")!;
 
     expect(create).toMatchObject({
+      module: "orders",
       summary: "Créer une commande",
       description: "# Créer\n\nRéserve le **stock**.",
       parameters: [],
@@ -81,6 +82,7 @@ describe("the routes of an API, from its OpenAPI", () => {
         method: "GET",
         path: "/x",
         operationId: null,
+        module: null,
         summary: null,
         description: null,
         parameters: [],

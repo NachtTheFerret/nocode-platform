@@ -369,6 +369,15 @@ describe("generate", () => {
     );
   });
 
+  it("files a workflow and the routes of a module under the path of that module", () => {
+    const { files } = generate(boutique());
+    const controller = contentOf(files, `${ORDERS}/orders.controller.ts`);
+    const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.ts`);
+
+    expect(controller).toContain('@ApiTags("orders")\n@Controller()');
+    expect(ship).toContain('module: "orders/shipping",');
+  });
+
   it("gives a route with neither label nor documentation no operation", () => {
     const documents = boutique();
     const create = byId(documents.workflows, "create-order");

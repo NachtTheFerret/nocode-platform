@@ -167,6 +167,8 @@ export const adminAppSchema = z.object({
       version: z.int(),
       /** Its documentation, in Markdown; none before the definition gave one. */
       description: z.string().nullable().optional(),
+      /** The module of the definition it is filed in (`orders/shipping`); none at the root. */
+      module: z.string().nullable().optional(),
       inRequest: z.boolean(),
       versions: z.array(
         z.object({

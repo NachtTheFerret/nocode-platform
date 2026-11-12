@@ -452,7 +452,7 @@ describe("the projects of the platform and their environments", () => {
         color: null,
         createdAt: expect.any(String),
         applications: [
-          { id: expect.any(String), slug: "api", name: "API principale", type: "api" },
+          { id: expect.any(String), slug: "api", name: "API principale", type: "api", group: null },
         ],
         environments: [
           {
@@ -1196,7 +1196,7 @@ describe("the projects of the platform and their environments", () => {
       return created as {
         id: string;
         slug: string;
-        applications: { id: string; slug: string; type: string }[];
+        applications: { id: string; slug: string; type: string; group: string | null }[];
         environments: { id: string; slug: string; url: string | null; deployments: object[] }[];
       };
     }
@@ -1407,6 +1407,44 @@ describe("the projects of the platform and their environments", () => {
       expect(renamed).toMatchObject({ slug: "shipping", name: "Livraisons", type: "api" });
       expect(await deploymentOf(created.environments[0]!.id, shipping)).toBeUndefined();
       expect(await deploymentOf(created.environments[0]!.id, idOf(created, "api"))).toBeDefined();
+    });
+
+    it("files an application in a group, keeps it when only renamed, and takes it out with null", async () => {
+      const created = await projectWith({
+        name: "Boutique",
+        applications: [
+          { ...apiApp("api"), group: " Paiement " },
+          apiApp("shipping", "Expéditions"),
+        ],
+      });
+      const shipping = idOf(created, "shipping");
+
+      const { body: added } = await api()
+        .post(`/projects/${created.id}/applications`)
+        .send({ ...webApp("site", "Site"), group: "Vitrine" })
+        .expect(201);
+      const { body: filed } = await api()
+        .patch(`/projects/${created.id}/applications/${shipping}`)
+        .send({ name: "Expéditions", group: "Logistique" })
+        .expect(200);
+      const { body: renamed } = await api()
+        .patch(`/projects/${created.id}/applications/${shipping}`)
+        .send({ name: "Livraisons" })
+        .expect(200);
+      const { body: alone } = await api()
+        .patch(`/projects/${created.id}/applications/${idOf(created, "api")}`)
+        .send({ name: "API principale", group: null })
+        .expect(200);
+      await api()
+        .patch(`/projects/${created.id}/applications/${shipping}`)
+        .send({ name: "Livraisons", group: "  " })
+        .expect(400);
+
+      expect(created.applications[0]).toMatchObject({ slug: "api", group: "Paiement" });
+      expect(added).toMatchObject({ slug: "site", group: "Vitrine" });
+      expect(filed).toMatchObject({ name: "Expéditions", group: "Logistique" });
+      expect(renamed).toMatchObject({ name: "Livraisons", group: "Logistique" });
+      expect(alone).toMatchObject({ slug: "api", group: null });
     });
 
     it("never lets two applications added at once make a thirteenth", async () => {

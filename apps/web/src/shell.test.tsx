@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { page as browser, cdp, userEvent } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -29,18 +28,12 @@ import {
   run,
   runs,
   step,
-  up,
   workflows,
 } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(({ params }) =>
-    params.environmentId === LOCAL
-      ? up
-      : { state: "refused", message: "The admin API refuses this key" },
-  ),
   // The overview reads the health: Production refuses the key of its API.
   getReadEnvironmentHealthMockHandler(({ params }) =>
     params.environmentId === LOCAL

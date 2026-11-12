@@ -42,7 +42,6 @@ describe("the document of the routes of the projects", () => {
       saveEnvironment: ["200", "400", "404", "409"],
       deleteEnvironment: ["204", "400", "404"],
       testConnection: ["200", "400"],
-      checkEnvironment: ["200", "400", "404"],
       readEnvironmentMeta: relayed,
       listEnvironmentWorkflows: relayed,
       readEnvironmentEngine: relayed,

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -14,22 +13,11 @@ import {
   getReadEnvironmentRunMockHandler,
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
-import {
-  engine,
-  OTHER_RUN,
-  project,
-  RUN,
-  run,
-  runs,
-  step,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { engine, OTHER_RUN, project, RUN, run, runs, step, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),

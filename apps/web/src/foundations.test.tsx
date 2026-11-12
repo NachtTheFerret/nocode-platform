@@ -9,7 +9,6 @@ import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -31,22 +30,11 @@ import {
   setPreferences,
   usePreference,
 } from "#src/lib/preferences";
-import {
-  LOCAL,
-  manyRuns,
-  PROJECT,
-  project,
-  RUN,
-  run,
-  step,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { LOCAL, manyRuns, PROJECT, project, RUN, run, step, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(manyRuns(60)),
   getReadEnvironmentRunMockHandler(run),

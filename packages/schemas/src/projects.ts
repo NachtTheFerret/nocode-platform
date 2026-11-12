@@ -160,16 +160,6 @@ const adminKey = z
     "Sans espace, accent ni retour à la ligne : la clé telle que dans le .env",
   );
 
-export const newEnvironmentSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, "Donnez un nom à l'environnement")
-    .max(50, "50 caractères au plus"),
-  url: apiUrl,
-  key: adminKey,
-});
-
 /** What an application of a project is: an API, which serves an admin API, or a web app. */
 export const APPLICATION_TYPES = ["api", "web"] as const;
 export const applicationTypeSchema = z.enum(APPLICATION_TYPES);
@@ -191,6 +181,8 @@ const slug = (reserved: boolean) =>
     );
 
 const name = (empty: string) => z.string().trim().min(1, empty).max(50, "50 caractères au plus");
+
+const environmentName = name("Donnez un nom à l'environnement");
 
 export const newApplicationSchema = z.object({
   /** Its id in the definition: what its admin API says it is. */
@@ -226,16 +218,13 @@ const deploymentsInput = z
     "Une application à la fois",
   );
 
-/** An environment and what it deploys, as the guided page sends it. */
+/** An environment and what it deploys of each application of its project. */
 export const environmentDeploymentsSchema = z.object({
-  name: newEnvironmentSchema.shape.name,
+  name: environmentName,
   slug: slug(true).optional(),
   ...appearance,
   deployments: deploymentsInput,
 });
-
-/** The environment as it was made before applications were declared, or with its deployments. */
-export const addEnvironmentSchema = z.union([newEnvironmentSchema, environmentDeploymentsSchema]);
 
 export const saveEnvironmentSchema = environmentDeploymentsSchema.omit({ slug: true });
 
@@ -257,7 +246,7 @@ export const createProjectSchema = newProjectSchema.extend({
     .optional(),
   environment: z
     .object({
-      name: newEnvironmentSchema.shape.name,
+      name: environmentName,
       slug: slug(true).optional(),
       ...appearance,
       deployments: z.array(deploymentInput(slug(false))).max(MAX_APPLICATIONS),
@@ -285,8 +274,6 @@ export const environmentSchema = z.object({
   name: z.string(),
   icon: placeIconSchema.nullable(),
   color: placeColorSchema.nullable(),
-  /** The address of the first application it deploys; none when it deploys nothing. */
-  url: z.string().nullable(),
   createdAt: z.iso.datetime({ offset: true }),
   /** In the order the applications were declared. */
   deployments: z.array(deploymentSchema),

@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -13,12 +12,11 @@ import {
   getReadEnvironmentRunMockHandler,
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
-import { engine, project, RUN, run, runs, step, up, workflows } from "#src/test-fixtures";
+import { engine, project, RUN, run, runs, step, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),

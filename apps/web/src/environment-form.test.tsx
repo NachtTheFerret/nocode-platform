@@ -42,7 +42,6 @@ const staging: Environment = {
   name: "Staging",
   icon: null,
   color: null,
-  url: "https://staging-api.boutique.example",
   createdAt: "2026-11-12T09:00:00.000Z",
   deployments: [
     {
@@ -66,9 +65,6 @@ const worker = mockApi(
           ? { state: "up", http: { status: 200 }, ms: 12 }
           : { state: "up", self: "api", revision: 2, ms: 84 },
       ),
-  ),
-  http.get("*/projects/:projectId/environments/:environmentId/state", () =>
-    HttpResponse.json({ state: "unreachable", message: "not in the test" }),
   ),
   http.get("*/projects/:projectId/environments/:environmentId/*", () =>
     HttpResponse.json(

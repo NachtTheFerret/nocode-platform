@@ -8,7 +8,6 @@ import { cdp, userEvent } from "vitest/browser";
 
 import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
-  getCheckEnvironmentMockHandler,
   getReadEnvironmentHealthMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
@@ -48,11 +47,6 @@ import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(({ params }) =>
-    params.environmentId === LOCAL
-      ? up
-      : { state: "unreachable", message: "api.boutique.example did not answer within 5 s" },
-  ),
   // The cards of the home page read the health: Local answers, Production does not.
   getReadEnvironmentHealthMockHandler(({ params }) =>
     params.environmentId === LOCAL

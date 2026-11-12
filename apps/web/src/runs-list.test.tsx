@@ -6,7 +6,6 @@ import { page as browser, userEvent } from "vitest/browser";
 
 import { getReadEnvironmentRunQueryKey } from "#src/api/generated/api";
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -30,7 +29,6 @@ import {
   RUN,
   run,
   runs,
-  up,
   workflows,
 } from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
@@ -40,7 +38,6 @@ const NEW_RUN = "0198f0b2-0000-7000-8000-0000000000ff";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),

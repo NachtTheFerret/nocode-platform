@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  addEnvironmentSchema,
   createProjectSchema,
+  environmentDeploymentsSchema,
   freeSlug,
-  newEnvironmentSchema,
   SLUG_MAX,
   SLUG_PATTERN,
   slugOf,
@@ -13,17 +12,23 @@ import {
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
 const ADDRESS = "Une adresse en http:// ou https://";
 
-const environment = (url: string) => ({ name: "Local", url, key: KEY });
+const APP = "0198f0b2-0000-7000-8000-000000000006";
+/** An environment that deploys one API at `url`. */
+const environment = (url: string) => ({
+  name: "Local",
+  deployments: [{ application: APP, deployed: true, url, key: KEY }],
+});
+const URL_PATH = ["deployments", 0, "url"];
 
-describe("the address of a new environment", () => {
+describe("the address of an application in an environment", () => {
   // What a user types in the form, and what reaches the API: a value no URL parser takes.
   it.each(["", "pas une adresse", "localhost 3000", "http://", "http://a b"])(
     "refuses %j as an address, without throwing",
     (url) => {
-      const result = newEnvironmentSchema.safeParse(environment(url));
+      const result = environmentDeploymentsSchema.safeParse(environment(url));
 
       expect(result.error?.issues).toEqual([
-        expect.objectContaining({ path: ["url"], message: ADDRESS }),
+        expect.objectContaining({ path: URL_PATH, message: ADDRESS }),
       ]);
     },
   );
@@ -32,10 +37,10 @@ describe("the address of a new environment", () => {
   it.each(["", "pas une adresse", "http://"])(
     "answers %j through Standard Schema at once, with its issue",
     async (url) => {
-      const result = newEnvironmentSchema["~standard"].validate(environment(url));
+      const result = environmentDeploymentsSchema["~standard"].validate(environment(url));
 
       await expect(Promise.resolve(result)).resolves.toEqual({
-        issues: [expect.objectContaining({ path: ["url"], message: ADDRESS })],
+        issues: [expect.objectContaining({ path: URL_PATH, message: ADDRESS })],
       });
       expect(result).not.toBeInstanceOf(Promise);
     },
@@ -65,17 +70,17 @@ describe("the address of a new environment", () => {
       "2 048 caractères au plus",
     ],
   ])("still refuses %s, with its own message", (_name, url, message) => {
-    const result = newEnvironmentSchema.safeParse(environment(url));
+    const result = environmentDeploymentsSchema.safeParse(environment(url));
 
-    expect(result.error?.issues).toEqual([expect.objectContaining({ path: ["url"], message })]);
+    expect(result.error?.issues).toEqual([expect.objectContaining({ path: URL_PATH, message })]);
   });
 
   it("keeps an address as its origin and its path, normalized", () => {
-    const result = newEnvironmentSchema.parse(
+    const result = environmentDeploymentsSchema.parse(
       environment("HTTP://localhost:3000/api/../admin/v1/"),
     );
 
-    expect(result.url).toBe("http://localhost:3000");
+    expect(result.deployments[0]).toMatchObject({ url: "http://localhost:3000" });
   });
 });
 
@@ -123,33 +128,16 @@ describe("the identifier a name gives", () => {
   });
 });
 
-describe("the body of a new environment, before applications and with them", () => {
-  const APP = "0198f0b2-0000-7000-8000-000000000006";
-
-  it("says what is wrong in the field of either shape, not that the body is no shape", () => {
-    const before = addEnvironmentSchema.safeParse({ name: "Local", url: "nope", key: KEY });
-    const after = addEnvironmentSchema.safeParse({
-      name: "Local",
-      deployments: [{ application: APP, deployed: true, url: "nope", key: KEY }],
-    });
-
-    expect(before.error?.issues).toEqual([
-      expect.objectContaining({ path: ["url"], message: ADDRESS }),
-    ]);
-    expect(after.error?.issues).toEqual([
-      expect.objectContaining({ path: ["deployments", 0, "url"], message: ADDRESS }),
-    ]);
-  });
-
+describe("the body of a new environment", () => {
   it("takes an application once, keeps its address normalized, and a key may be left out", () => {
-    const twice = addEnvironmentSchema.safeParse({
+    const twice = environmentDeploymentsSchema.safeParse({
       name: "Local",
       deployments: [
         { application: APP, deployed: false },
         { application: APP, deployed: false },
       ],
     });
-    const kept = addEnvironmentSchema.parse({
+    const kept = environmentDeploymentsSchema.parse({
       name: "Local",
       deployments: [{ application: APP, deployed: true, url: "HTTP://localhost:3000/admin/v1/" }],
     });

@@ -8,7 +8,6 @@ import { page as browser, userEvent } from "vitest/browser";
 
 import { getReadEnvironmentRunQueryKey } from "#src/api/generated/api";
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentRunMockHandler,
@@ -19,22 +18,11 @@ import { JsonPreview } from "#src/components/json-preview";
 import { axisOf, RunTimeline } from "#src/components/run-timeline";
 import { POLL_MS } from "#src/lib/polling";
 import { applyPreferences, getPreferences } from "#src/lib/preferences";
-import {
-  LOCAL,
-  OTHER_RUN,
-  project,
-  PROJECT,
-  RUN,
-  run,
-  step,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { LOCAL, OTHER_RUN, project, PROJECT, RUN, run, step, workflows } from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getReadEnvironmentRunMockHandler(run),
   getReadEnvironmentStepMockHandler(step),
 );

@@ -17,12 +17,12 @@ import {
   projectsTable,
 } from "@repo/db";
 import {
-  type addEnvironmentSchema,
   type AdminApp,
   type Application,
   type ApplicationType,
   type createProjectSchema,
   type Environment,
+  type environmentDeploymentsSchema,
   freeSlug,
   MAX_APPLICATIONS,
   type newApplicationSchema,
@@ -87,9 +87,6 @@ export interface Deployed {
   plan: AdminApp | null;
   planReadAt: Date | null;
 }
-
-/** The application an environment made before applications were declared deploys. */
-const MAIN_API = { slug: "api", name: "API principale", type: "api" } as const;
 
 const isUnique = (error: unknown, index: string) =>
   pgCode(error) === UNIQUE_VIOLATION && pgConstraint(error) === index;
@@ -199,7 +196,6 @@ export class ProjectsService {
           name: row.name,
           icon: row.icon as Environment["icon"],
           color: row.color as Environment["color"],
-          url: deployed[0]?.url ?? null,
           createdAt: row.createdAt.toISOString(),
           deployments: deployed,
         };
@@ -385,20 +381,16 @@ export class ProjectsService {
     }
   }
 
-  /**
-   * An environment. With the body made before applications were declared, the first API of the
-   * project is deployed at its address, declared `api` « API principale » if it has none; with
-   * the new one, what it deploys of each application.
-   */
+  /** An environment, and what it deploys of each application of the project. */
   async addEnvironment(
     projectId: string,
-    body: z.output<typeof addEnvironmentSchema>,
+    body: z.output<typeof environmentDeploymentsSchema>,
   ): Promise<Environment> {
     let id: string;
     try {
       id = await withSlug(
         ENVIRONMENT_SLUG,
-        "slug" in body ? body.slug : undefined,
+        body.slug,
         slugOf(body.name, "environnement"),
         async () =>
           (
@@ -410,14 +402,6 @@ export class ProjectsService {
         (slug) =>
           this.db.transaction(async (tx) => {
             await this.lockProject(tx, projectId);
-            if ("url" in body) {
-              await tx
-                .insert(applicationsTable)
-                .values({ projectId, ...MAIN_API })
-                .onConflictDoNothing({
-                  target: [applicationsTable.projectId, applicationsTable.slug],
-                });
-            }
             const applications = await this.applicationsOf(tx, projectId);
             const [environment] = await tx
               .insert(environmentsTable)
@@ -425,25 +409,19 @@ export class ProjectsService {
                 projectId,
                 slug,
                 name: body.name,
-                ...("deployments" in body
-                  ? { icon: body.icon ?? null, color: body.color ?? null }
-                  : {}),
+                icon: body.icon ?? null,
+                color: body.color ?? null,
               })
               .returning();
-            if ("url" in body) {
-              const api = applications.find((row) => row.type === "api")!;
-              await this.deploy(tx, environment!, api, { deployed: true, ...body }, undefined);
-            } else {
-              const inputs = covering(applications, body.deployments);
-              for (const application of applications) {
-                await this.deploy(
-                  tx,
-                  environment!,
-                  application,
-                  inputs.get(application.id)!,
-                  undefined,
-                );
-              }
+            const inputs = covering(applications, body.deployments);
+            for (const application of applications) {
+              await this.deploy(
+                tx,
+                environment!,
+                application,
+                inputs.get(application.id)!,
+                undefined,
+              );
             }
             return environment!.id;
           }),
@@ -630,21 +608,13 @@ export class ProjectsService {
   /**
    * The admin API of a deployment, its key opened. A key that does not open for this deployment
    * and its address (its row was changed outside the platform) is never sent: it fails, as an
-   * error of the platform. A key sealed before keys were bound is bound now.
+   * error of the platform.
    */
   private async open(row: { id: string; url: string; adminKey: string | null }) {
     if (!row.adminKey) {
       throw new NotFoundException("No key is kept for this API");
     }
-    const binding = { deploymentId: row.id, url: row.url };
-    const key = this.vault.open(row.adminKey, binding);
-    if (this.vault.outdated(row.adminKey)) {
-      // Unless changed meanwhile.
-      await this.db
-        .update(deploymentsTable)
-        .set({ adminKey: this.vault.seal(key, binding) })
-        .where(and(eq(deploymentsTable.id, row.id), eq(deploymentsTable.adminKey, row.adminKey)));
-    }
+    const key = this.vault.open(row.adminKey, { deploymentId: row.id, url: row.url });
     return { url: row.url, key };
   }
 

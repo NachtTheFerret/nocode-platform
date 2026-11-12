@@ -5,14 +5,13 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentRunMockHandler,
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
 import type { AdminRun } from "#src/api/generated/api.schemas";
 import { setPreferences } from "#src/lib/preferences";
-import { project, RUN, run, step, up } from "#src/test-fixtures";
+import { project, RUN, run, step } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 /** A run whose values are longer than a phone is wide: an address, a key, an id, a message. */
@@ -28,7 +27,6 @@ const wide: AdminRun = {
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getReadEnvironmentRunMockHandler(wide),
   getReadEnvironmentStepMockHandler(step),
 );

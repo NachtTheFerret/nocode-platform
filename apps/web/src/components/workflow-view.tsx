@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import {
   useListEnvironmentRuns,
   useListEnvironmentWorkflows,
+  useReadApplicationRoutes,
   useReadEnvironmentPlan,
 } from "#src/api/generated/api";
 import type {
@@ -15,7 +16,9 @@ import type {
 } from "#src/api/generated/api.schemas";
 import { type FluxRow, fluxGraph } from "#src/components/flux/graph";
 import { LoadError, Loading } from "#src/components/load-state";
+import { Markdown } from "#src/components/markdown";
 import { PageHeading } from "#src/components/page-heading";
+import { RouteDoc, routeOf } from "#src/components/routes";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { RunStatusLabel, STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
@@ -107,6 +110,24 @@ export function WorkflowView({
   const read = workflows.data?.workflows.find((candidate) => candidate.slug === slug);
   const described = describedOf(plan.data, slug);
   const durable = row ? !row.inRequest : read !== undefined;
+  // Called over HTTP: how to call its route, as the OpenAPI of its API says.
+  const current = described?.versions.find((version) => version.version === described.version);
+  const http =
+    current?.trigger.type === "http" && current.trigger.method && current.trigger.path
+      ? { method: current.trigger.method, path: current.trigger.path }
+      : undefined;
+  const deployment = row
+    ? environment.deployments.find((item) => item.applicationId === row.application.id)
+    : undefined;
+  const routes = useReadApplicationRoutes(
+    place.projectId,
+    place.environmentId,
+    row?.application.id ?? "",
+    {
+      query: { enabled: http !== undefined && row !== undefined, retry: false, staleTime: 60_000 },
+    },
+  );
+  const route = http ? routeOf(routes.data?.routes, http.method, http.path) : undefined;
   const runs = useListEnvironmentRuns(
     place.projectId,
     place.environmentId,
@@ -169,6 +190,36 @@ export function WorkflowView({
           )}
         </p>
       </div>
+
+      <section aria-labelledby="documentation" className="flex flex-col gap-3">
+        <h2 id="documentation" className="text-base font-semibold">
+          Documentation
+        </h2>
+        {described?.description ? (
+          <Markdown source={described.description} />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Pas de documentation écrite : ajoutez une « description » à ce workflow dans la
+            définition du projet.
+          </p>
+        )}
+        {http &&
+          (route && deployment ? (
+            <RouteDoc
+              route={route}
+              base={deployment.url}
+              place={place}
+              described={!described?.description}
+            />
+          ) : routes.isPending && routes.fetchStatus !== "idle" ? (
+            <Loading>Lecture de sa route…</Loading>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              L'API ne documente pas la route {http.method} {http.path} : le mode d'emploi se lit
+              dans son OpenAPI (/docs-json), que les projets générés servent.
+            </p>
+          ))}
+      </section>
 
       <section aria-labelledby="what-it-does" className="flex flex-col gap-2">
         <h2 id="what-it-does" className="text-base font-semibold">

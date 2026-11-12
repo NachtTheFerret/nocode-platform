@@ -536,6 +536,7 @@ export function workflowSource(
   const properties = [
     `slug: ${json(workflow.id)},`,
     ...(workflow.label ? [`name: ${json(workflow.label)},`] : []),
+    ...(workflow.description ? [`description: ${json(workflow.description)},`] : []),
     `version: ${version},`,
   ];
   let inputDeclaration = "";

@@ -44,6 +44,7 @@ describe("the description of an app", () => {
         slug: "ship-order",
         name: "ship-order",
         version: 2,
+        description: null,
         // The current version runs in the request; the one kept runs durably.
         inRequest: true,
         versions: [
@@ -62,6 +63,18 @@ describe("the description of an app", () => {
         ],
       },
     ]);
+  });
+
+  it("gives the documentation of the current version", () => {
+    const { workflows } = described([
+      [workflow("ship-order", 1, { type: "cron" }), { description: "Ancienne." }],
+      [
+        workflow("ship-order", 2, { type: "cron" }),
+        { description: "# Expédier\n\nLa *commande*." },
+      ],
+    ]);
+
+    expect(workflows[0]?.description).toBe("# Expédier\n\nLa *commande*.");
   });
 
   it("writes a trigger it has no route for by its type alone", () => {

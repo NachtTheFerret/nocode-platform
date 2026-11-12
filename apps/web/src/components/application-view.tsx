@@ -6,6 +6,7 @@ import type { Application, Environment, Project } from "#src/api/generated/api.s
 import { CopyButton } from "#src/components/copy-button";
 import { LoadError, Loading } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
+import { routeOf, RoutesSection } from "#src/components/routes";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
 import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
@@ -318,6 +319,27 @@ export function ApplicationView({
           </>
         )}
       </section>
+      {deployment && (
+        <RoutesSection
+          projectId={place.projectId}
+          environmentId={place.environmentId}
+          applicationId={application.id}
+          base={deployment.url}
+          place={place}
+          workflowOf={(route) =>
+            described?.workflows.find((workflow) => {
+              const current = workflow.versions.find((item) => item.version === workflow.version);
+              const trigger = current?.trigger;
+              return (
+                trigger?.type === "http" &&
+                trigger.method !== undefined &&
+                trigger.path !== undefined &&
+                routeOf([route], trigger.method, trigger.path) !== undefined
+              );
+            })?.slug
+          }
+        />
+      )}
       <Resources />
     </>
   );

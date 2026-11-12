@@ -351,6 +351,35 @@ describe("generate", () => {
     expect(source).toContain("async run(ctx: WorkflowContext, input: z.output<typeof probeInput>)");
   });
 
+  it("gives a route its label and its documentation, and the decorator of its workflow the documentation", () => {
+    const documents = boutique();
+    const create = byId(documents.workflows, "create-order");
+    create.label = "Créer une commande";
+    create.description = "# Créer\n\nRéserve le **stock**, puis émet `order.created`.";
+
+    const { files } = generate(documents);
+    const controller = contentOf(files, `${ORDERS}/orders.controller.ts`);
+    const workflow = contentOf(files, `${ORDERS}/workflows/create-order.ts`);
+
+    expect(controller).toContain(
+      '@ApiOperation({ summary: "Créer une commande", description: "# Créer\\n\\nRéserve le **stock**, puis émet `order.created`." })',
+    );
+    expect(workflow).toContain(
+      'description: "# Créer\\n\\nRéserve le **stock**, puis émet `order.created`.",',
+    );
+  });
+
+  it("gives a route with neither label nor documentation no operation", () => {
+    const documents = boutique();
+    const create = byId(documents.workflows, "create-order");
+    delete create.label;
+    delete create.description;
+
+    const controller = contentOf(generate(documents).files, `${ORDERS}/orders.controller.ts`);
+
+    expect(controller).not.toContain("@ApiOperation");
+  });
+
   it("documents the parameters of the path and of the query, which OpenAPI asks for", () => {
     const documents = boutique();
     documents.workflows.push({

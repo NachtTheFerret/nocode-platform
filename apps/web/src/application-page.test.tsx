@@ -1,14 +1,16 @@
 import "./styles.css";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import {
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
+  getReadApplicationRoutesMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
-import { health, LOCAL, MAIN_API, project, workflows } from "#src/test-fixtures";
+import { apiRoutes, health, LOCAL, MAIN_API, project, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const SITE = "0198f0b2-0000-7000-8000-0000000000a9";
@@ -45,7 +47,7 @@ const local: EnvironmentHealth = {
   ],
 };
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [boutique] }),
   getReadEnvironmentHealthMockHandler(({ params }) =>
     params.environmentId === LOCAL
@@ -127,6 +129,86 @@ describe("the page of an application", () => {
       .toHaveAttribute("href", "/projects/boutique/environments/local/runs?workflow=fulfill-order");
     await expect
       .element(screen.getByRole("table", { name: "Workflows" }).getByText("fulfill-order"))
+      .toBeVisible();
+  });
+
+  it("lists the routes of an API, each opening on how to call it and the workflow it starts", async () => {
+    worker.use(
+      getReadApplicationRoutesMockHandler(apiRoutes),
+      getReadEnvironmentPlanMockHandler({
+        applications: [
+          {
+            applicationId: MAIN_API,
+            source: "live",
+            readAt: "2026-11-12T09:00:00.000Z",
+            plan: {
+              id: "api",
+              port: 3000,
+              serves: { root: true, modules: [] },
+              workflows: [
+                {
+                  slug: "pay-order",
+                  name: "Payer une commande",
+                  version: 1,
+                  inRequest: true,
+                  versions: [
+                    {
+                      version: 1,
+                      // As the definition writes it: the route is the same.
+                      trigger: { type: "http", method: "POST", path: "/orders/:id/pay" },
+                      emits: [],
+                      waits: [],
+                    },
+                  ],
+                },
+              ],
+              events: [],
+            },
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(api);
+    const section = screen.getByRole("region", { name: "Routes" });
+
+    const pay = section.getByText("/orders/{id}/pay");
+    await expect.element(pay).toBeVisible();
+    await expect.element(section.getByText("/health")).toBeVisible();
+    await pay.click();
+
+    await expect.element(section.getByText("paiement", { exact: true })).toBeVisible();
+    await expect
+      .element(section.getByRole("link", { name: "pay-order" }))
+      .toHaveAttribute("href", "/projects/boutique/environments/local/workflows/pay-order");
+    const body = section.getByRole("region", { name: "Corps de POST /orders/{id}/pay" });
+    await expect.element(body.getByText('un de : "card", "transfer"')).toBeVisible();
+    await expect.element(body.getByText("500 caractères au plus")).toBeVisible();
+    await expect
+      .element(section.getByLabelText("Appel de POST /orders/{id}/pay avec curl"))
+      .toHaveTextContent(
+        `curl -X POST 'http://localhost:3000/orders/00000000-0000-0000-0000-000000000000/pay' \\ -H 'content-type: application/json' \\ -d '{"method":"card"}'`,
+      );
+  });
+
+  it("says an API that does not document its routes", async () => {
+    worker.use(
+      http.get(
+        "*/projects/:projectId/environments/:environmentId/applications/:applicationId/routes",
+        () =>
+          HttpResponse.json(
+            { statusCode: 502, problem: "outdated", message: "serves no /docs-json" },
+            { status: 502 },
+          ),
+      ),
+    );
+    const screen = await renderApp(api);
+
+    await expect
+      .element(
+        screen.getByText(
+          "Cette API ne sert pas la documentation de ses routes (/docs-json) : régénérez le projet.",
+        ),
+      )
       .toBeVisible();
   });
 

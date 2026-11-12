@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import {
+  getReadApplicationRoutesMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -11,7 +12,7 @@ import {
   getReadFluxLayoutMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentPlan, Project } from "#src/api/generated/api.schemas";
-import { LOCAL, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
+import { apiRoutes, LOCAL, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const SHIPPING = "0198f0b2-0000-7000-8000-0000000000c9";
@@ -52,6 +53,7 @@ const plan: EnvironmentPlan = {
             slug: "pay-order",
             name: "Payer une commande",
             version: 1,
+            description: "# Payer\n\nEncaisse le **paiement**, puis émet `order.paid`.",
             inRequest: true,
             versions: [
               {
@@ -159,6 +161,34 @@ describe("the page of a workflow", () => {
     await expect.element(screen.getByText("Dans la requête qui l'appelle")).toBeVisible();
     expect(screen.getByRole("region", { name: "Activité" }).elements()).toEqual([]);
     expect(screen.getByRole("region", { name: "Derniers runs" }).elements()).toEqual([]);
+  });
+
+  it("shows the documentation of the definition, and how to call its route", async () => {
+    worker.use(getReadApplicationRoutesMockHandler(apiRoutes));
+    const screen = await renderApp(`${local}/workflows/pay-order`);
+    const doc = screen.getByRole("region", { name: "Documentation" });
+
+    await expect.element(doc.getByRole("heading", { level: 3, name: "Payer" })).toBeVisible();
+    await expect.element(doc.getByText("paiement", { exact: true })).toBeVisible();
+    await expect.element(doc.getByText("order.paid", { exact: true })).toBeVisible();
+    await expect
+      .element(doc.getByRole("region", { name: "Corps de POST /orders/{id}/pay" }))
+      .toBeVisible();
+    const curl = doc.getByLabelText("Appel de POST /orders/{id}/pay avec curl");
+    await expect.element(curl).toBeVisible();
+    expect(curl.element().textContent).toMatch(/^curl -X POST 'http:\/\/localhost:3000\/orders\//);
+  });
+
+  it("says a workflow has no documentation written", async () => {
+    const screen = await renderApp(`${local}/workflows/ship-order`);
+
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Documentation" })
+          .getByText(/^Pas de documentation écrite/),
+      )
+      .toBeVisible();
   });
 
   it("says when no API describes it and the database does not know it", async () => {

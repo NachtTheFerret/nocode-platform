@@ -33,6 +33,7 @@ import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { KeyVault } from "#src/projects/key-vault";
 import { ProjectsService } from "#src/projects/projects.service";
+import { OPENAPI } from "#src/projects/routes.fixture";
 import { nowhere, startApp } from "#src/testing";
 
 const SECRET = "ab".repeat(32);
@@ -153,7 +154,9 @@ let mode:
   | "corrupt-br"
   | "cut"
   | "reset"
-  | "shipping" = "ok";
+  | "shipping"
+  | "no-docs"
+  | "not-openapi" = "ok";
 const received: { path: string; query: string; authorization: string | undefined }[] = [];
 function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   const url = new URL(incoming.url ?? "/", "http://admin");
@@ -175,6 +178,13 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   }
   if (mode === "redirect") {
     return response.writeHead(302, { location: "/elsewhere?token=a-secret#part" }).end();
+  }
+  // The OpenAPI of the API: public, served whether its admin API is open or not.
+  if (url.pathname.endsWith("/docs-json")) {
+    if (mode === "no-docs") {
+      return answer(404, { statusCode: 404, message: "Not Found" });
+    }
+    return answer(200, mode === "not-openapi" ? { title: "API" } : OPENAPI);
   }
   if (mode === "closed") {
     return answer(404, { statusCode: 404, message: "Not Found" });
@@ -1015,6 +1025,55 @@ describe("the projects of the platform and their environments", () => {
 
     expect(health.body.environment.state).toBe("up");
     expect(listed.body).toEqual(runs);
+  });
+
+  it("reads the routes of an API from the OpenAPI it serves, without its key", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+
+    const { body } = await api()
+      .get(
+        `/projects/${projectId}/environments/${environmentId}/applications/${apis.get(projectId)}/routes`,
+      )
+      .expect(200);
+
+    expect(body.readAt).toEqual(expect.any(String));
+    expect(
+      body.routes.map((route: { method: string; path: string }) => `${route.method} ${route.path}`),
+    ).toEqual(["GET /orders", "POST /orders", "GET /orders/{id}"]);
+    expect(body.routes[1]).toMatchObject({
+      summary: "Créer une commande",
+      body: { required: true, schema: { title: "CreateOrderBody" } },
+    });
+    expect(received).toEqual([{ path: "/docs-json", query: "", authorization: undefined }]);
+  });
+
+  it.each([
+    ["serves no OpenAPI", "no-docs", "outdated"],
+    ["serves something else", "not-openapi", "incompatible"],
+  ] as const)("says what is wrong with an API that %s", async (_name, answers, problem) => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    mode = answers;
+
+    const { body } = await api()
+      .get(
+        `/projects/${projectId}/environments/${environmentId}/applications/${apis.get(projectId)}/routes`,
+      )
+      .expect(502);
+
+    expect(body).toMatchObject({ statusCode: 502, problem });
+  });
+
+  it("answers 404 for an application that is not an API deployed in the environment", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    const other = "0198f0b2-7f1c-7a3e-9b2d-000000000000";
+
+    await api()
+      .get(`/projects/${projectId}/environments/${environmentId}/applications/${other}/routes`)
+      .expect(404);
+    expect(received).toEqual([]);
   });
 
   it("removes an environment, and a project with its environments", async () => {

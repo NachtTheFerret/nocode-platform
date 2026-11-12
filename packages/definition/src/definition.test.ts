@@ -113,6 +113,14 @@ describe("a valid definition", () => {
     expect(issues).toEqual([]);
   });
 
+  it("takes a documentation for a workflow, in Markdown", () => {
+    const issues = issuesAfter((d) => {
+      createOrder(d).description = "# Créer une commande\n\nRéserve le **stock**.";
+    });
+
+    expect(issues).toEqual([]);
+  });
+
   it("accepts a path parameter that is an input", () => {
     const issues = issuesAfter((d) => {
       createOrder(d).trigger.path = "/products/:product_id/orders";
@@ -172,6 +180,10 @@ describe("the shape of a document", () => {
     ["a step id that is not an identifier", (d) => (stepOf(createOrder(d), "product").id = "a-b")],
     ["a table id that is not an identifier", (d) => (byId(d.tables, "orders").id = "Orders")],
     ["a workflow id that is not a slug", (d) => (createOrder(d).id = "create order")],
+    [
+      "a documentation of 20 001 characters",
+      (d) => (createOrder(d).description = "a".repeat(20_001)),
+    ],
     // The generated code would name a class CreateOrder-Workflow.
     ["a workflow id that ends with a dash", (d) => (createOrder(d).id = "create-order-")],
     ...[

@@ -14,6 +14,8 @@ export interface WorkflowRoute {
  * to the engine, whose trigger and code stay what they are.
  */
 export interface WorkflowDescription {
+  /** Its documentation as the definition writes it, in Markdown. */
+  description?: string;
   route?: WorkflowRoute;
   /** The events its steps emit, however deep. */
   emits?: readonly string[];

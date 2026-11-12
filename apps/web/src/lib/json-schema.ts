@@ -1,0 +1,206 @@
+// What the console reads of a JSON Schema from the OpenAPI of an API: the fields of a body or of
+// a response, in words, and a value that fits it for an example of a call.
+
+/** A JSON Schema, as the platform relays it: whatever the document said, never checked. */
+export type JsonSchema = Record<string, unknown>;
+
+/** A field of a body or a response, its place in the object written as a path: `lines[].sku`. */
+export interface SchemaField {
+  path: string;
+  type: string;
+  required: boolean;
+  description: string | null;
+  /** Bounds, a pattern, the values it takes: « 1 au moins », « un de : a, b ». */
+  rules: string[];
+}
+
+const isSchema = (value: unknown): value is JsonSchema =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const FORMATS: Record<string, string> = {
+  uuid: "uuid",
+  "date-time": "date et heure",
+  date: "date",
+  time: "heure",
+  email: "adresse e-mail",
+  uri: "adresse web",
+  url: "adresse web",
+};
+
+/** The type of a schema in words: « texte », « entier », « liste d'objets », « uuid ou null ». */
+export function typeOf(schema: JsonSchema): string {
+  if (schema["x-recursive"] === true) {
+    return typeof schema.title === "string" ? `${schema.title} (le même, imbriqué)` : "objet";
+  }
+  for (const key of ["anyOf", "oneOf"] as const) {
+    const options = schema[key];
+    if (Array.isArray(options) && options.length > 0) {
+      return [...new Set(options.filter(isSchema).map(typeOf))].join(" ou ");
+    }
+  }
+  const nullable = schema.nullable === true;
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+  const words = types
+    .filter((type): type is string => typeof type === "string")
+    .map((type) => {
+      switch (type) {
+        case "string":
+          return typeof schema.format === "string"
+            ? (FORMATS[schema.format] ?? schema.format)
+            : "texte";
+        case "integer":
+          return "entier";
+        case "number":
+          return "nombre";
+        case "boolean":
+          return "booléen";
+        case "array":
+          return isSchema(schema.items) ? `liste de ${typeOf(schema.items)}` : "liste";
+        case "object":
+          return "objet";
+        case "null":
+          return "null";
+        default:
+          return type;
+      }
+    });
+  if (words.length === 0) {
+    words.push(Array.isArray(schema.enum) ? "valeur" : "valeur libre");
+  }
+  if (nullable && !words.includes("null")) {
+    words.push("null");
+  }
+  return words.join(" ou ");
+}
+
+/** What a schema asks of a value besides its type. */
+export function rulesOf(schema: JsonSchema): string[] {
+  const rules: string[] = [];
+  if (Array.isArray(schema.enum)) {
+    rules.push(`un de : ${schema.enum.map((value) => JSON.stringify(value)).join(", ")}`);
+  }
+  const bound = (key: string, words: (value: number) => string) => {
+    const value = schema[key];
+    if (typeof value === "number") {
+      rules.push(words(value));
+    }
+  };
+  bound("minimum", (value) => `${value} au moins`);
+  bound("maximum", (value) => `${value} au plus`);
+  bound("exclusiveMinimum", (value) => `plus de ${value}`);
+  bound("exclusiveMaximum", (value) => `moins de ${value}`);
+  bound("minLength", (value) => `${value} caractère${value > 1 ? "s" : ""} au moins`);
+  bound("maxLength", (value) => `${value} caractère${value > 1 ? "s" : ""} au plus`);
+  bound("minItems", (value) => `${value} élément${value > 1 ? "s" : ""} au moins`);
+  bound("maxItems", (value) => `${value} élément${value > 1 ? "s" : ""} au plus`);
+  if (typeof schema.pattern === "string") {
+    rules.push(`de la forme ${schema.pattern}`);
+  }
+  if (schema.default !== undefined) {
+    rules.push(`${JSON.stringify(schema.default)} par défaut`);
+  }
+  return rules;
+}
+
+/** The properties of an object schema, and those it requires. */
+function propertiesOf(schema: JsonSchema) {
+  const properties = isSchema(schema.properties) ? schema.properties : {};
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  return Object.entries(properties)
+    .filter((entry): entry is [string, JsonSchema] => isSchema(entry[1]))
+    .map(([name, property]) => ({ name, property, required: required.has(name) }));
+}
+
+/**
+ * The fields of an object, those of its objects and of the items of its lists after them, each
+ * by its path: `customer.email`, `lines[].sku`. Ten levels at most; a schema met again inside
+ * itself is not followed.
+ */
+export function fieldsOf(schema: JsonSchema, prefix = "", depth = 0): SchemaField[] {
+  if (depth > 10 || schema["x-recursive"] === true) {
+    return [];
+  }
+  return propertiesOf(schema).flatMap(({ name, property, required }) => {
+    const path = `${prefix}${name}`;
+    const field: SchemaField = {
+      path,
+      type: typeOf(property),
+      required,
+      description: typeof property.description === "string" ? property.description : null,
+      rules: rulesOf(property),
+    };
+    const items =
+      property.type === "array" && isSchema(property.items) ? property.items : undefined;
+    const nested = items ?? property;
+    const inner = isSchema(nested.properties)
+      ? fieldsOf(nested, `${path}${items ? "[]" : ""}.`, depth + 1)
+      : [];
+    return [field, ...inner];
+  });
+}
+
+/** A value that fits `schema`: its example or default, else one of its type. */
+export function exampleOf(schema: JsonSchema, depth = 0): unknown {
+  if (schema.example !== undefined) {
+    return schema.example;
+  }
+  if (schema.default !== undefined) {
+    return schema.default;
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    return schema.enum[0];
+  }
+  if (depth > 6 || schema["x-recursive"] === true) {
+    return {};
+  }
+  for (const key of ["anyOf", "oneOf"] as const) {
+    const options = schema[key];
+    if (Array.isArray(options)) {
+      const first = options.find((option) => isSchema(option) && option.type !== "null");
+      if (isSchema(first)) {
+        return exampleOf(first, depth + 1);
+      }
+    }
+  }
+  const type = Array.isArray(schema.type)
+    ? schema.type.find((item) => item !== "null")
+    : schema.type;
+  switch (type) {
+    case "string":
+      switch (schema.format) {
+        case "uuid":
+          return "00000000-0000-0000-0000-000000000000";
+        case "date-time":
+          return "2026-01-01T09:00:00Z";
+        case "date":
+          return "2026-01-01";
+        case "email":
+          return "nom@exemple.fr";
+        case "uri":
+        case "url":
+          return "https://exemple.fr";
+        default:
+          return "texte";
+      }
+    case "integer":
+    case "number":
+      return typeof schema.minimum === "number" ? schema.minimum : 1;
+    case "boolean":
+      return true;
+    case "array":
+      return isSchema(schema.items) ? [exampleOf(schema.items, depth + 1)] : [];
+    case "object":
+    case undefined: {
+      const properties = propertiesOf(schema);
+      // Those it asks for; all of them when it asks for none.
+      const shown = properties.some((item) => item.required)
+        ? properties.filter((item) => item.required)
+        : properties;
+      return Object.fromEntries(
+        shown.map(({ name, property }) => [name, exampleOf(property, depth + 1)]),
+      );
+    }
+    default:
+      return null;
+  }
+}

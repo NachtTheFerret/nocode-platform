@@ -188,6 +188,15 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
     const merged: string[] = [];
     const decorators: string[] = [];
 
+    // What the route is for, in its OpenAPI: its label in a line, its documentation under it.
+    const operation = [
+      ...(workflow.label ? [`summary: ${json(workflow.label)}`] : []),
+      ...(workflow.description ? [`description: ${json(workflow.description)}`] : []),
+    ];
+    if (operation.length > 0) {
+      decorators.push(`@${swagger("ApiOperation")}({ ${operation.join(", ")} })`);
+    }
+
     function parameter(decorator: string, variable: string, suffix: string, schema: string) {
       const id = `${camel}${suffix}`;
       const metaId = json(`${name}${suffix}`);

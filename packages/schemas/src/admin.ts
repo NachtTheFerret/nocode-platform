@@ -165,6 +165,8 @@ export const adminAppSchema = z.object({
       slug: z.string(),
       name: z.string(),
       version: z.int(),
+      /** Its documentation, in Markdown; none before the definition gave one. */
+      description: z.string().nullable().optional(),
       inRequest: z.boolean(),
       versions: z.array(
         z.object({

@@ -1,7 +1,8 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Settings } from "lucide-react";
+import { z } from "zod";
 
-import { ApplicationView } from "#src/components/application-view";
+import { APPLICATION_TABS, ApplicationView } from "#src/components/application-view";
 import { usePlace } from "#src/components/environment-state";
 import { QueryState } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
@@ -11,12 +12,18 @@ import { environmentSettingsLink, type EnvironmentPlace, homeLink } from "#src/l
 
 // In `$app/index.tsx`: a route file whose name starts with `$` reloads the page of a browser test.
 export const Route = createFileRoute("/projects/$project/environments/$environment/apps/$app/")({
+  // The part of an API shown; none: its overview.
+  validateSearch: z.object({
+    tab: z.enum(APPLICATION_TABS).optional().catch(undefined),
+  }),
   component: ApplicationPage,
 });
 
 /** An application of the project in an environment. */
 function ApplicationPage() {
   const params = Route.useParams();
+  const { tab } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
     params.environment,
@@ -82,6 +89,13 @@ function ApplicationPage() {
           environment={environment}
           application={application}
           place={place}
+          tab={tab}
+          onTab={(next) =>
+            void navigate({
+              search: (previous) => ({ ...previous, tab: next === "overview" ? undefined : next }),
+              replace: true,
+            })
+          }
         />
       </PageBody>
     </>

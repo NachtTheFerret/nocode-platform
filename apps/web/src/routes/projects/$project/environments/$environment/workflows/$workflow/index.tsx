@@ -1,12 +1,13 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ListTree } from "lucide-react";
+import { z } from "zod";
 
 import { usePlace } from "#src/components/environment-state";
 import { QueryState } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
-import { WorkflowView } from "#src/components/workflow-view";
+import { WORKFLOW_TABS, WorkflowView } from "#src/components/workflow-view";
 import { type EnvironmentPlace, homeLink, runsLink, workflowsLink } from "#src/lib/links";
 
 // In `$workflow/index.tsx`: a route file whose name starts with `$` reloads the page of a browser
@@ -14,12 +15,18 @@ import { type EnvironmentPlace, homeLink, runsLink, workflowsLink } from "#src/l
 export const Route = createFileRoute(
   "/projects/$project/environments/$environment/workflows/$workflow/",
 )({
+  // The part shown; none: its overview.
+  validateSearch: z.object({
+    tab: z.enum(WORKFLOW_TABS).optional().catch(undefined),
+  }),
   component: WorkflowPage,
 });
 
 /** A workflow of an environment, by its slug. */
 function WorkflowPage() {
   const params = Route.useParams();
+  const { tab } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const { projects, project, environment, missing, place } = usePlace(
     params.project,
     params.environment,
@@ -84,6 +91,13 @@ function WorkflowPage() {
           environment={environment}
           slug={params.workflow}
           place={place}
+          tab={tab}
+          onTab={(next) =>
+            void navigate({
+              search: (previous) => ({ ...previous, tab: next === "overview" ? undefined : next }),
+              replace: true,
+            })
+          }
         />
       </PageBody>
     </>

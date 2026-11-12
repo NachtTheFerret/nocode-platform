@@ -300,7 +300,8 @@ export function RoutesSection({
   });
   return (
     <section aria-labelledby="its-routes" className="flex flex-col gap-2">
-      <h2 id="its-routes" className="text-base font-semibold">
+      {/* The tab says it: the heading is for a screen reader, which lists them. */}
+      <h2 id="its-routes" className="sr-only">
         Routes
       </h2>
       {routes.isError ? (

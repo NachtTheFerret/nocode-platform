@@ -457,7 +457,8 @@ function ApplicationRow({
             aria-hidden
             className={cn(
               "shrink-0 rounded px-1.5 font-mono text-xs text-status-failed",
-              lately && "bg-status-failed/10",
+              // On the row of the page, the tint of the row under it: the tint of the page.
+              lately && "bg-status-failed/10 group-aria-[current=page]/app:bg-background",
             )}
           >
             {failures}

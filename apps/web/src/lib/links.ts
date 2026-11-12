@@ -75,6 +75,13 @@ export const applicationLink = ({ project, environment }: EnvironmentSlugs, app:
     params: { project, environment, app },
   });
 
+/** The database of an environment: its engine, its clock, the APIs that use it. */
+export const databaseLink = ({ project, environment }: EnvironmentSlugs) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/database",
+    params: { project, environment },
+  });
+
 /** The workflows of an environment, filtered. */
 export const workflowsLink = (
   { project, environment }: EnvironmentSlugs,

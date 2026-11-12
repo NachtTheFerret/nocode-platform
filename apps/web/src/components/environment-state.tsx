@@ -2,13 +2,12 @@ import type { RunStatus } from "@repo/schemas";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-import { useCheckEnvironment, useListProjects } from "#src/api/generated/api";
-import type { EnvironmentState } from "#src/api/generated/api.schemas";
+import { useListProjects } from "#src/api/generated/api";
+import type { EnvironmentHealth, EnvironmentState } from "#src/api/generated/api.schemas";
 import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
 import { healthOf } from "#src/lib/environment";
 import { formatCount, plural } from "#src/lib/format";
-import { type EnvironmentPlace, placeOf } from "#src/lib/links";
-import { POLL_MS } from "#src/lib/polling";
+import { placeOf } from "#src/lib/links";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -22,14 +21,26 @@ const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
 ];
 
 /**
- * How an environment is doing, read every 10 s: the sidebar, the home page, the project page and
- * the overview ask with the same options, so one query serves them all. `healthOf` says it.
+ * The health of an environment as the line of a card says it: its runs when its reader read them,
+ * else what its first application that does not answer says; « none » with no API deployed.
  */
-/** The state of an environment, read every 10 s once its place is known. */
-export function useEnvironmentState(place: EnvironmentPlace | undefined) {
-  return useCheckEnvironment(place?.projectId ?? "", place?.environmentId ?? "", {
-    query: { enabled: place !== undefined, refetchInterval: POLL_MS.environment },
-  });
+export function stateOf(
+  health: EnvironmentHealth | undefined,
+): EnvironmentState | "none" | undefined {
+  if (!health) {
+    return undefined;
+  }
+  const environment = health.environment;
+  if (environment.state === "none") {
+    return "none";
+  }
+  if (environment.state === "up") {
+    return { ...environment, state: "up" };
+  }
+  const first = health.applications.find((application) => application.state !== "up");
+  return first && first.state !== "up"
+    ? { state: first.state, message: first.message ?? environment.message }
+    : { state: "unreachable", message: environment.message };
 }
 
 /**
@@ -38,13 +49,21 @@ export function useEnvironmentState(place: EnvironmentPlace | undefined) {
  */
 export function EnvironmentStateLine({
   state,
+  none = false,
   isError,
   className,
 }: {
   state: EnvironmentState | undefined;
+  /** No API deployed: no runs to tell. */
+  none?: boolean;
   isError: boolean;
   className?: string;
 }) {
+  if (none && !isError) {
+    return (
+      <span className={cn("text-sm text-muted-foreground", className)}>Aucune API déployée</span>
+    );
+  }
   const health = healthOf({ data: state, isError });
   if (health.kind !== "up" || state?.state !== "up") {
     return (

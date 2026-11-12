@@ -54,18 +54,25 @@ async function retryIn(region: ReturnType<Awaited<ReturnType<typeof renderApp>>[
 }
 
 describe("a block that loads on a retry", () => {
-  for (const [name, path, data, loaded] of [
-    ["Moteur", "*/projects/:projectId/environments/:environmentId/engine", engine, "worker-1"],
+  for (const [name, path, data, loaded, where] of [
+    [
+      "Moteur",
+      "*/projects/:projectId/environments/:environmentId/engine",
+      engine,
+      "worker-1",
+      "/database",
+    ],
     [
       "Derniers échecs",
       "*/projects/:projectId/environments/:environmentId/runs",
       runs,
       "ship-order",
+      "",
     ],
   ] as const) {
-    it(`gives the focus to the heading « ${name} » of the overview`, async () => {
+    it(`gives the focus to the heading « ${name} » of its page`, async () => {
       failsOnce(path, data);
-      const screen = await renderApp(environment);
+      const screen = await renderApp(`${environment}${where}`);
       const region = screen.getByRole("region", { name });
 
       await retryIn(region);

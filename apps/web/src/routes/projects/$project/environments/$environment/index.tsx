@@ -3,7 +3,6 @@ import { Settings } from "lucide-react";
 
 import { usePlace } from "#src/components/environment-state";
 import { LoadError, Loading, QueryState } from "#src/components/load-state";
-import { Engine } from "#src/components/overview/engine";
 import {
   ApplicationCards,
   FluxAndResources,
@@ -157,7 +156,6 @@ function EnvironmentPage() {
               health={data}
             />
             <FluxAndResources ids={ids} />
-            {up && <Engine ids={ids} revision={up.revision} />}
           </>
         )}
       </PageBody>

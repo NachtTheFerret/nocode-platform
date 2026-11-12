@@ -175,11 +175,12 @@ test("an environment of revision 0 says what it does not give, and shows its run
   openConsole,
 }) => {
   await openConsole(paths.environment("old"));
+  // Its counts are those of all its runs, since the start.
+  await expect(page.getByText("Échoués, depuis le début")).toBeVisible();
+  await openConsole(paths.database("old"));
   await expect(page.getByRole("region", { name: "Moteur" })).toContainText(
     "il sert la révision 0 de l'API d'administration",
   );
-  // Its counts are those of all its runs, since the start.
-  await expect(page.getByText("Échoués, depuis le début")).toBeVisible();
   await openConsole(paths.runs({}, "old"));
   await expect(page.locator("[data-run]").first()).toBeVisible();
 });

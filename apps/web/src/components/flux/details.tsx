@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
@@ -13,6 +13,14 @@ import { applicationLink, databaseLink, type EnvironmentPlace, runsLink } from "
 import { cn } from "#src/lib/utils";
 
 import { DATABASE, eventKey, type FluxGraph, type FluxRow } from "./graph";
+
+/** The « Déplacer » buttons of a box: what a drag does, without one (WCAG 2.5.7). */
+const NUDGES = [
+  { label: "Déplacer vers la gauche", Icon: ArrowLeft, dx: -1, dy: 0 },
+  { label: "Déplacer vers le haut", Icon: ArrowUp, dx: 0, dy: -1 },
+  { label: "Déplacer vers le bas", Icon: ArrowDown, dx: 0, dy: 1 },
+  { label: "Déplacer vers la droite", Icon: ArrowRight, dx: 1, dy: 0 },
+] as const;
 
 /** A workflow, its application and its trigger, on one line of a list. */
 function RowLine({ row, place }: { row: FluxRow; place: EnvironmentPlace }) {
@@ -70,12 +78,15 @@ export function FluxPanel({
   health,
   place,
   onClose,
+  onNudge,
 }: {
   graph: FluxGraph;
   selection: string;
   health: EnvironmentHealth | undefined;
   place: EnvironmentPlace;
   onClose: () => void;
+  /** Moves the chosen box by a step, where it is a box. */
+  onNudge?: (dx: number, dy: number) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -263,6 +274,29 @@ export function FluxPanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-3" data-scroll="">
         {body ?? <p className="text-sm text-muted-foreground">Ce choix n'est plus dans le flux.</p>}
       </div>
+      {onNudge && body && (
+        <div
+          role="group"
+          aria-labelledby="flux-move"
+          className="flex items-center gap-1 border-t px-3 py-2"
+        >
+          <span id="flux-move" className="mr-auto text-xs text-muted-foreground">
+            Déplacer la boîte
+          </span>
+          {NUDGES.map(({ label, Icon, dx, dy }) => (
+            <Button
+              key={label}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={label}
+              onClick={() => onNudge(dx, dy)}
+            >
+              <Icon aria-hidden />
+            </Button>
+          ))}
+        </div>
+      )}
       {(open || runs) && (
         // On a touch screen, room under its links for their targets of 44 px: the canvas cuts.
         <div className="flex flex-wrap items-center gap-2 border-t p-3 pointer-coarse:py-4">

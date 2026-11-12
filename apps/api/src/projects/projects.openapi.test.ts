@@ -51,6 +51,7 @@ describe("the document of the routes of the projects", () => {
       readEnvironmentHealth: ["200", "400", "404"],
       readEnvironmentPlan: ["200", "400", "404"],
       readApplicationRoutes: relayed,
+      readEnvironmentRunFacets: relayed,
       readFluxLayout: ["200", "400", "404"],
       saveFluxLayout: ["200", "400", "404"],
     });

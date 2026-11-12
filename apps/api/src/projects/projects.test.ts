@@ -262,6 +262,11 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
     "/admin/v1/engine": engine,
     "/admin/v1/workflows": active ? activeWorkflows : workflows,
     "/admin/v1/runs": runs,
+    "/admin/v1/runs/facets": {
+      status: { failed: 1 },
+      workflow: { "fulfill-order": 1 },
+      version: { "1": 1 },
+    },
     [`/admin/v1/runs/${RUN}`]: run,
     [`/admin/v1/runs/${RUN}/steps/label`]: step,
     [`/admin/v1/runs/${RUN}/steps/notify.3.send:mail#1`]: { ...step, key: "notify.3.send:mail#1" },
@@ -1840,6 +1845,76 @@ describe("the projects of the platform and their environments", () => {
 
       expect(body.notices).toEqual([{ kind: "notInDatabase", applicationId: idOf("other") }]);
       expect(body.applications[1]).toMatchObject({ state: "up", figures: null });
+    });
+
+    it("relays the filters of revision 3 as they are, and their facets", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const base = `/projects/${projectId}/environments/${environmentId}`;
+      const filter = {
+        workflow: "a,b",
+        status: "failed,completed",
+        version: "2",
+        from: "2026-11-01T00:00:00.000Z",
+        minDuration: "1000",
+        error: "carrier",
+        step: "label",
+        input: "zoé",
+        sort: "duration",
+        order: "asc",
+      };
+
+      await api()
+        .get(`${base}/runs?${new URLSearchParams(filter).toString()}`)
+        .expect(200);
+      const { body: facets } = await api().get(`${base}/runs/facets?status=failed`).expect(200);
+
+      const asked = received.find((call) => call.path === "/r2/api/admin/v1/runs");
+      expect(Object.fromEntries(new URLSearchParams(asked!.query))).toEqual(filter);
+      expect(facets).toEqual({
+        status: { failed: 1 },
+        workflow: { "fulfill-order": 1 },
+        version: { "1": 1 },
+      });
+      expect(received).toContainEqual(
+        expect.objectContaining({ path: "/r2/api/admin/v1/runs/facets", query: "?status=failed" }),
+      );
+    });
+
+    it("says to regenerate a project older than revision 3 asked its filters, and still relays one status", async () => {
+      const { projectId, environmentId } = await deployedAt([{ slug: "api", url: adminUrl }]);
+      const base = `/projects/${projectId}/environments/${environmentId}`;
+
+      await api().get(`${base}/runs?status=failed`).expect(200);
+      const several = await api().get(`${base}/runs?status=failed,completed`).expect(502);
+      const sorted = await api().get(`${base}/runs?sort=duration`).expect(502);
+      const facets = await api().get(`${base}/runs/facets`).expect(502);
+
+      expect(several.body).toMatchObject({ problem: "outdated" });
+      expect(sorted.body).toMatchObject({ problem: "outdated" });
+      expect(facets.body).toMatchObject({ problem: "outdated" });
+      expect(
+        received.filter((call) => call.path === "/admin/v1/runs").map((call) => call.query),
+      ).toEqual(["?status=failed"]);
+    });
+
+    it.each([
+      ["a status it does not know among others", "status=failed,asleep"],
+      ["an empty value among others", "workflow=a,,b"],
+      ["a duration below zero", "minDuration=-1"],
+      ["a period that is no instant", "from=yesterday"],
+      ["a sort it does not know", "sort=name"],
+      ["a version that is no number", "version=v2"],
+    ])("refuses a filter with %s", async (_name, query) => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+
+      await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/runs?${query}`)
+        .expect(400);
+      expect(received).toEqual([]);
     });
 
     it("shares one health between the callers of the same 5 s", async () => {

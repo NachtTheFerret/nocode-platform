@@ -216,7 +216,7 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 2,
+      revision: 3,
       features: [
         "meta",
         "workflows.counts",
@@ -226,6 +226,8 @@ describe("the admin API", () => {
         "app",
         "workflows.lastFailedAt",
         "engine.overdue.workflows",
+        "runs.filters",
+        "runs.facets",
       ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),
@@ -389,6 +391,24 @@ describe("the admin API", () => {
     await get("/admin/v1/runs/not-an-id").expect(400);
     await get("/admin/v1/runs?limit=0").expect(400);
     await get("/admin/v1/runs?status=asleep").expect(400);
+    await get("/admin/v1/runs?status=failed,asleep").expect(400);
+    await get("/admin/v1/runs?from=yesterday").expect(400);
+    await get("/admin/v1/runs?sort=name").expect(400);
+    await get("/admin/v1/runs/facets?minDuration=-1").expect(400);
+  });
+
+  it("filters the runs by several workflows and statuses, and counts their facets", async () => {
+    const { body } = await get(
+      "/admin/v1/runs?workflow=admin-probe-ship,nothing&status=sleeping,failed,completed&sort=duration&order=asc",
+    ).expect(200);
+    const facets = (await get("/admin/v1/runs/facets?workflow=admin-probe-ship").expect(200)).body;
+
+    expect(body.runs.length).toBeGreaterThanOrEqual(1);
+    expect(
+      body.runs.every((run: { workflow: string }) => run.workflow === "admin-probe-ship"),
+    ).toBe(true);
+    expect(facets.workflow["admin-probe-ship"]).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(facets)).toEqual(["status", "workflow", "version"]);
   });
 });
 

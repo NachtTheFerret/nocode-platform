@@ -45,7 +45,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 2,
+      revision: 3,
       features: [
         "meta",
         "workflows.counts",
@@ -55,12 +55,14 @@ describe("the reads of the admin API", () => {
         "app",
         "workflows.lastFailedAt",
         "engine.overdue.workflows",
+        "runs.filters",
+        "runs.facets",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
       app: { id: "shipping" },
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([2, 8]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([3, 10]);
   });
 
   it("lists the workflows, their versions and their runs by status", async () => {
@@ -115,6 +117,96 @@ describe("the reads of the admin API", () => {
       asleep,
     ]);
     expect((await admin.runs({ workflow: "nothing", limit: 10 })).runs).toEqual([]);
+  });
+
+  /** Three runs a minute apart and more: one of ship running, one of other done, one failed. */
+  async function threeRuns() {
+    const wf = await engine();
+    const running = await wf.trigger(ship.slug, { order: 1 });
+    const done = await wf.trigger(other.slug, { customer: "Zoé Martin" });
+    const failed = await wf.trigger(other.slug, { customer: "Ali 100%" });
+    await setRun(running, sql`status = 'running', created_at = now() - interval '2 hours'`);
+    await setRun(
+      done,
+      sql`status = 'completed', created_at = now() - interval '30 minutes', finished_at = now() - interval '30 minutes' + interval '5 seconds'`,
+    );
+    await setRun(
+      failed,
+      sql`status = 'failed', created_at = now() - interval '10 minutes', finished_at = now() - interval '10 minutes' + interval '200 milliseconds', error = '{"name":"Error","message":"The carrier answered 500"}'::jsonb`,
+    );
+    const admin = createAdmin(t.db);
+    const ids = async (filter: Omit<Parameters<typeof admin.runs>[0], "limit">) =>
+      (await admin.runs({ limit: 10, ...filter })).runs.map((run) => run.id);
+    return { wf, admin, ids, running, done, failed };
+  }
+
+  it("filters the runs by several workflows and statuses, a version, a period and a duration", async () => {
+    const { ids, running, done, failed } = await threeRuns();
+    const hourAgo = new Date(Date.now() - 60 * 60_000);
+
+    expect(await ids({ workflow: [ship.slug, other.slug] })).toEqual([failed, done, running]);
+    expect(await ids({ status: ["running", "failed"] })).toEqual([failed, running]);
+    expect(await ids({ version: 1 })).toEqual([failed, done, running]);
+    expect(await ids({ version: 2 })).toEqual([]);
+    expect(await ids({ from: hourAgo })).toEqual([failed, done]);
+    expect(await ids({ to: hourAgo })).toEqual([running]);
+    // From its start to its end, or to now: the running one has lasted two hours.
+    expect(await ids({ minDuration: 1000, maxDuration: 10_000 })).toEqual([done]);
+    expect(await ids({ minDuration: 60 * 60_000 })).toEqual([running]);
+  });
+
+  it("finds the words of an error and of an input, whatever their case, a % as itself", async () => {
+    const { ids, done, failed } = await threeRuns();
+
+    expect(await ids({ error: "CARRIER answered" })).toEqual([failed]);
+    expect(await ids({ input: "zoé" })).toEqual([done]);
+    expect(await ids({ input: "100%" })).toEqual([failed]);
+    expect(await ids({ input: "1_0" })).toEqual([]);
+  });
+
+  it("keeps the runs that have a step of a key", async () => {
+    const wf = await engine();
+    const labelled = await wf.trigger(ship.slug, {});
+    await wf.execute(labelled);
+    await wf.trigger(ship.slug, {});
+    const admin = createAdmin(t.db);
+
+    expect((await admin.runs({ step: "label", limit: 10 })).runs.map((run) => run.id)).toEqual([
+      labelled,
+    ]);
+    expect((await admin.runs({ step: "nothing", limit: 10 })).runs).toEqual([]);
+  });
+
+  it("sorts by duration or by start, either way, and pages on by what it sorts by", async () => {
+    const { admin, running, done, failed } = await threeRuns();
+    const page = (sort: "createdAt" | "duration", order: "asc" | "desc", after?: string) =>
+      admin.runs({ sort, order, limit: 2, after });
+
+    const longest = await page("duration", "desc");
+    const rest = await page("duration", "desc", longest.next ?? undefined);
+    const oldest = await page("createdAt", "asc");
+    const later = await page("createdAt", "asc", oldest.next ?? undefined);
+
+    expect(longest.runs.map((run) => run.id)).toEqual([running, done]);
+    expect(rest.runs.map((run) => run.id)).toEqual([failed]);
+    expect(rest.next).toBeNull();
+    expect(oldest.runs.map((run) => run.id)).toEqual([running, done]);
+    expect(later.runs.map((run) => run.id)).toEqual([failed]);
+  });
+
+  it("counts the runs of a filter by status, workflow and version, each without its own condition", async () => {
+    const { admin } = await threeRuns();
+
+    expect(await admin.facets({ status: ["failed"] })).toEqual({
+      status: { running: 1, completed: 1, failed: 1 },
+      workflow: { other: 1 },
+      version: { "1": 1 },
+    });
+    expect(await admin.facets({ workflow: other.slug })).toEqual({
+      status: { completed: 1, failed: 1 },
+      workflow: { ship: 1, other: 2 },
+      version: { "1": 2 },
+    });
   });
 
   it("reads a run and its timeline, without what the steps hold", async () => {

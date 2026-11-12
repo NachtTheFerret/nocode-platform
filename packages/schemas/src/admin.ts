@@ -38,8 +38,13 @@ export const ADMIN_FEATURES = [
   "app",
   "workflows.lastFailedAt",
   "engine.overdue.workflows",
+  "runs.filters",
+  "runs.facets",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
+
+/** What revision 3 sorts the runs by: when they started, or how long they lasted. */
+export const RUN_SORTS = ["createdAt", "duration"] as const;
 
 export const adminMetaSchema = z.object({
   api: z.literal("admin"),
@@ -90,6 +95,69 @@ export const adminRunSummarySchema = z.object({
   finishedAt: instant,
   wakeAt: instant,
 });
+
+/** Several values of a query parameter, with commas: `status=failed,running`. */
+const commaList = <Item extends z.ZodType>(item: Item) =>
+  z
+    .string()
+    .refine(
+      (value) => value.split(",").every((part) => part !== "" && item.safeParse(part).success),
+      "Des valeurs séparées par des virgules",
+    );
+
+/**
+ * Which runs, as the platform takes them and relays them as they are: revision 3 adds several
+ * workflows and statuses, and every condition after `status`. Each value stays a string.
+ */
+export const runConditionsSchema = z.object({
+  /** One slug, or several with commas. */
+  workflow: commaList(z.string()).optional(),
+  /** One status, or several with commas. */
+  status: commaList(runStatusSchema).optional(),
+  version: z
+    .string()
+    .regex(/^[1-9]\d{0,8}$/, "Un numéro de version")
+    .optional(),
+  /** Started at this instant or after. */
+  from: z.iso.datetime({ offset: true }).optional(),
+  /** Started before this instant. */
+  to: z.iso.datetime({ offset: true }).optional(),
+  /** In milliseconds, from its start to its end or to now. */
+  minDuration: z
+    .string()
+    .regex(/^\d{1,12}$/, "Des millisecondes")
+    .optional(),
+  maxDuration: z
+    .string()
+    .regex(/^\d{1,12}$/, "Des millisecondes")
+    .optional(),
+  /** Words of its error, whatever their case. */
+  error: z.string().trim().min(1).max(200).optional(),
+  /** It has a step of this key. */
+  step: z.string().min(1).max(500).optional(),
+  /** Words of its input, whatever their case. */
+  input: z.string().trim().min(1).max(200).optional(),
+});
+
+/** What only revision 3 reads: asked of an older project, the platform says to regenerate it. */
+export const REVISION_3_CONDITIONS = [
+  "version",
+  "from",
+  "to",
+  "minDuration",
+  "maxDuration",
+  "error",
+  "step",
+  "input",
+] as const;
+
+/** Revision 3: how many runs a filter keeps, by status, by workflow and by version. */
+export const adminRunFacetsSchema = z.object({
+  status: z.partialRecord(runStatusSchema, z.int()),
+  workflow: z.record(z.string(), z.int()),
+  version: z.record(z.string(), z.int()),
+});
+export type AdminRunFacets = z.infer<typeof adminRunFacetsSchema>;
 
 export const adminRunsSchema = z.object({
   runs: z.array(adminRunSummarySchema),

@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 
 import { type Json, readable } from "./codec";
 import type { WorkflowDb } from "./context";
@@ -30,9 +30,9 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 2;
+export const ADMIN_REVISION = 3;
 
-/** What each revision adds to the one before, by name: revision 1, then revision 2. */
+/** What each revision adds to the one before, by name: revision 1, then 2, then 3. */
 export const ADMIN_FEATURES = [
   "meta",
   "workflows.counts",
@@ -42,7 +42,13 @@ export const ADMIN_FEATURES = [
   "app",
   "workflows.lastFailedAt",
   "engine.overdue.workflows",
+  "runs.filters",
+  "runs.facets",
 ] as const;
+
+/** What the runs are sorted by: when they started, or how long they lasted (or last, so far). */
+export const RUN_SORTS = ["createdAt", "duration"] as const;
+export type RunSort = (typeof RUN_SORTS)[number];
 
 /**
  * The window of `recent` in the workflows: the runs started in it, and the runs that failed in it,
@@ -60,12 +66,92 @@ export type WorkflowCounts = (typeof WORKFLOW_COUNTS)[number];
 /** A wake-up later than this is overdue: the catch-up runs every second. */
 const OVERDUE_SECONDS = 5;
 
-export interface RunFilter {
-  workflow?: string | undefined;
-  status?: RunStatus | undefined;
+/** Which runs: each condition given narrows them; none, all of them. */
+export interface RunConditions {
+  /** One workflow or several, by slug. */
+  workflow?: string | readonly string[] | undefined;
+  status?: RunStatus | readonly RunStatus[] | undefined;
+  version?: number | undefined;
+  /** Started at this instant or after. */
+  from?: Date | undefined;
+  /** Started before this instant. */
+  to?: Date | undefined;
+  /** In milliseconds, from its start to its end, or to now while it is not finished. */
+  minDuration?: number | undefined;
+  maxDuration?: number | undefined;
+  /** Words of its error (its name, its message), whatever their case. */
+  error?: string | undefined;
+  /** It has a step of this key. */
+  step?: string | undefined;
+  /** Words of its input, whatever their case. */
+  input?: string | undefined;
+}
+
+export interface RunFilter extends RunConditions {
+  sort?: RunSort | undefined;
+  order?: "asc" | "desc" | undefined;
   /** The id of the last run of the previous page. */
   after?: string | undefined;
   limit: number;
+}
+
+/** A value searched as itself in an ILIKE: its %, _ and \\ are not patterns. */
+const contains = (words: string) => `%${words.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+
+const listOf = <Item>(value: Item | readonly Item[] | undefined) =>
+  value === undefined
+    ? undefined
+    : Array.isArray(value)
+      ? (value as readonly Item[])
+      : [value as Item];
+
+/** How long a run lasted, or lasts so far, in milliseconds: what `duration` sorts and bounds. */
+const durationOf = (runs: { createdAt: unknown; finishedAt: unknown }) =>
+  sql<number>`(extract(epoch from coalesce(${runs.finishedAt}, now()) - ${runs.createdAt}) * 1000)`;
+
+/** The conditions of a filter on wf.runs, but those of the dimension a facet counts by. */
+function conditionsOf(filter: RunConditions, but?: "workflow" | "status" | "version") {
+  const conditions: SQL[] = [];
+  const workflows = listOf(filter.workflow);
+  if (workflows !== undefined && but !== "workflow") {
+    // On the runs' own column, not on the slug through the join: Postgres then knows the
+    // workflows when it plans and reads their runs off (workflow_id, created_at). Through the
+    // join it would walk the index of all runs, every one of them for a workflow that has few.
+    conditions.push(
+      sql`${wfRuns.workflowId} in (select ${wfWorkflows.id} from ${wfWorkflows} where ${inArray(wfWorkflows.slug, [...workflows])})`,
+    );
+  }
+  const statuses = listOf(filter.status);
+  if (statuses !== undefined && but !== "status") {
+    conditions.push(inArray(wfRuns.status, [...statuses]));
+  }
+  if (filter.version !== undefined && but !== "version") {
+    conditions.push(eq(wfRuns.version, filter.version));
+  }
+  if (filter.from !== undefined) {
+    conditions.push(sql`${wfRuns.createdAt} >= ${filter.from.toISOString()}`);
+  }
+  if (filter.to !== undefined) {
+    conditions.push(sql`${wfRuns.createdAt} < ${filter.to.toISOString()}`);
+  }
+  if (filter.minDuration !== undefined) {
+    conditions.push(sql`${durationOf(wfRuns)} >= ${filter.minDuration}`);
+  }
+  if (filter.maxDuration !== undefined) {
+    conditions.push(sql`${durationOf(wfRuns)} <= ${filter.maxDuration}`);
+  }
+  if (filter.error !== undefined) {
+    conditions.push(sql`${wfRuns.error}::text ilike ${contains(filter.error)}`);
+  }
+  if (filter.input !== undefined) {
+    conditions.push(sql`${wfRuns.input}::text ilike ${contains(filter.input)}`);
+  }
+  if (filter.step !== undefined) {
+    conditions.push(
+      sql`exists (select 1 from ${wfSteps} where ${wfSteps.runId} = ${wfRuns.id} and ${wfSteps.stepKey} = ${filter.step})`,
+    );
+  }
+  return conditions;
 }
 
 /**
@@ -240,38 +326,72 @@ export function createAdmin(db: WorkflowDb, { app }: { app: AdminApp }) {
       }));
     },
 
-    /** The runs, the most recent first, a page at a time. */
-    async runs({ workflow, status, after, limit }: RunFilter) {
-      const conditions: SQL[] = [];
-      if (workflow !== undefined) {
-        // On the runs' own column, not on the slug through the join: Postgres then knows the
-        // workflow when it plans and reads its runs off (workflow_id, created_at). Through the
-        // join it would walk the index of all runs, every one of them for a workflow that has few.
-        conditions.push(
-          eq(
-            wfRuns.workflowId,
-            sql`(select ${wfWorkflows.id} from ${wfWorkflows} where ${wfWorkflows.slug} = ${workflow})`,
-          ),
-        );
-      }
-      if (status !== undefined) {
-        conditions.push(eq(wfRuns.status, status));
-      }
+    /**
+     * The runs a filter keeps, the most recent first (or the longest, or the other way round), a
+     * page at a time.
+     */
+    async runs({ sort = "createdAt", order = "desc", after, limit, ...filter }: RunFilter) {
+      const conditions = conditionsOf(filter);
+      const by = sort === "duration" ? durationOf(wfRuns) : sql`${wfRuns.createdAt}`;
       if (after !== undefined) {
-        // Ids are not ordered by time across workers: the page goes on from where the last run was.
+        // Ids are not ordered by time across workers: the page goes on from where the last run
+        // was, by what it is sorted by, then by id.
+        const of =
+          sort === "duration"
+            ? durationOf({ createdAt: sql`created_at`, finishedAt: sql`finished_at` })
+            : sql`created_at`;
+        const comparison = order === "desc" ? sql`<` : sql`>`;
         conditions.push(
-          sql`(${wfRuns.createdAt}, ${wfRuns.id}) < (select created_at, id from wf.runs where id = ${after})`,
+          sql`(${by}, ${wfRuns.id}) ${comparison} (select ${of}, id from wf.runs where id = ${after})`,
         );
       }
+      const direction = order === "desc" ? desc : asc;
       const rows = await db
         .select({ run: wfRuns, workflow: wfWorkflows.slug })
         .from(wfRuns)
         .innerJoin(wfWorkflows, eq(wfWorkflows.id, wfRuns.workflowId))
         .where(and(...conditions))
-        .orderBy(desc(wfRuns.createdAt), desc(wfRuns.id))
+        .orderBy(
+          sort === "duration"
+            ? sql`${by} ${order === "desc" ? sql`desc` : sql`asc`}`
+            : direction(wfRuns.createdAt),
+          direction(wfRuns.id),
+        )
         .limit(limit + 1);
       const page = rows.slice(0, limit).map((row) => runOf({ ...row.run, workflow: row.workflow }));
       return { runs: page, next: rows.length > limit ? (page.at(-1)?.id ?? null) : null };
+    },
+
+    /**
+     * How many runs a filter keeps, by status, by workflow and by version: each count with the
+     * conditions on the other dimensions only, so that a facet says what choosing it would give.
+     */
+    async facets(filter: RunConditions) {
+      const [statuses, workflows, versions] = await Promise.all([
+        db
+          .select({ value: wfRuns.status, runs: count() })
+          .from(wfRuns)
+          .where(and(...conditionsOf(filter, "status")))
+          .groupBy(wfRuns.status),
+        db
+          .select({ value: wfWorkflows.slug, runs: count() })
+          .from(wfRuns)
+          .innerJoin(wfWorkflows, eq(wfWorkflows.id, wfRuns.workflowId))
+          .where(and(...conditionsOf(filter, "workflow")))
+          .groupBy(wfWorkflows.slug),
+        db
+          .select({ value: wfRuns.version, runs: count() })
+          .from(wfRuns)
+          .where(and(...conditionsOf(filter, "version")))
+          .groupBy(wfRuns.version),
+      ]);
+      const counts = (rows: { value: string | number; runs: number }[]) =>
+        Object.fromEntries(rows.map((row) => [String(row.value), row.runs]));
+      return {
+        status: counts(statuses) as Partial<Record<RunStatus, number>>,
+        workflow: counts(workflows),
+        version: counts(versions),
+      };
     },
 
     /**

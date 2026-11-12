@@ -29,6 +29,7 @@ import {
 } from "@nestjs/swagger";
 import {
   adminEngineSchema,
+  adminRunFacetsSchema,
   applicationRoutesSchema,
   adminMetaSchema,
   adminRunSchema,
@@ -48,8 +49,10 @@ import {
   projectsSchema,
   renameApplicationSchema,
   renameProjectSchema,
+  REVISION_3_CONDITIONS,
+  RUN_SORTS,
   RUN_STATUSES,
-  runStatusSchema,
+  runConditionsSchema,
   saveEnvironmentSchema,
   savedFluxLayoutSchema,
 } from "@repo/schemas";
@@ -69,12 +72,60 @@ const applicationParams = projectParams.extend({ applicationId: z.uuid() });
 const runParams = environmentParams.extend({ runId: z.uuid() });
 const deploymentParams = environmentParams.extend({ applicationId: z.uuid() });
 const stepParams = runParams.extend({ key: z.string().min(1) });
-const runsQuery = z.object({
-  workflow: z.string().optional(),
-  status: runStatusSchema.optional(),
+const runsQuery = runConditionsSchema.extend({
+  sort: z.enum(RUN_SORTS).optional(),
+  order: z.enum(["asc", "desc"]).optional(),
   after: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(MAX_RUNS_PER_PAGE).optional(),
 });
+
+/**
+ * Whether a filter asks what only revision 3 reads: several workflows or statuses, a condition
+ * after them, a sort. An older project would answer as if unasked: the platform asks first.
+ */
+function needsRevision3(
+  query: z.output<typeof runConditionsSchema> & { sort?: string; order?: string },
+) {
+  return (
+    REVISION_3_CONDITIONS.some((name) => query[name] !== undefined) ||
+    query.sort !== undefined ||
+    query.order !== undefined ||
+    (query.workflow ?? "").includes(",") ||
+    (query.status ?? "").includes(",")
+  );
+}
+
+/** A query as the admin API reads it: its values given, as strings. */
+const asQuery = (query: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(query)
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => [name, String(value)]),
+  );
+
+/** The conditions of a filter of runs, as OpenAPI says them. */
+const RUN_CONDITIONS = [
+  ApiQuery({
+    name: "workflow",
+    required: false,
+    description: "One slug, or several with commas (revision 3)",
+    schema: { type: "string" },
+  }),
+  ApiQuery({
+    name: "status",
+    required: false,
+    description: `One status, or several with commas (revision 3): ${RUN_STATUSES.join(", ")}`,
+    schema: { type: "string" },
+  }),
+  ApiQuery({ name: "version", required: false, schema: { type: "string" } }),
+  ApiQuery({ name: "from", required: false, schema: { type: "string", format: "date-time" } }),
+  ApiQuery({ name: "to", required: false, schema: { type: "string", format: "date-time" } }),
+  ApiQuery({ name: "minDuration", required: false, schema: { type: "string" } }),
+  ApiQuery({ name: "maxDuration", required: false, schema: { type: "string" } }),
+  ApiQuery({ name: "error", required: false, schema: { type: "string" } }),
+  ApiQuery({ name: "step", required: false, schema: { type: "string" } }),
+  ApiQuery({ name: "input", required: false, schema: { type: "string" } }),
+];
 
 const ids = (...names: string[]) =>
   names.map((name) =>
@@ -270,12 +321,9 @@ export class ProjectsController {
   /** A 400 of the project, a filter it refuses, is answered as a 400. */
   @Get(":projectId/environments/:environmentId/runs")
   @RelaysAnEnvironment(adminRunsSchema, "AdminRuns")
-  @ApiQuery({ name: "workflow", required: false, schema: { type: "string" } })
-  @ApiQuery({
-    name: "status",
-    required: false,
-    schema: { type: "string", enum: [...RUN_STATUSES] },
-  })
+  @applyDecorators(...RUN_CONDITIONS)
+  @ApiQuery({ name: "sort", required: false, schema: { type: "string", enum: [...RUN_SORTS] } })
+  @ApiQuery({ name: "order", required: false, schema: { type: "string", enum: ["asc", "desc"] } })
   @ApiQuery({ name: "after", required: false, schema: { type: "string", format: "uuid" } })
   @ApiQuery({
     name: "limit",
@@ -286,14 +334,32 @@ export class ProjectsController {
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
     @Query({ schema: runsQuery }) query: z.output<typeof runsQuery>,
   ) {
-    const filter = Object.fromEntries(
-      Object.entries(query)
-        .filter(([, value]) => value !== undefined)
-        .map(([name, value]) => [name, String(value)]),
-    );
-    return this.health.read(params, (target) =>
-      this.admin.get(target, "runs", adminRunsSchema, { query: filter, on400: "relay" }),
-    );
+    return this.health.read(params, async (target) => {
+      if (needsRevision3(query)) {
+        await this.admin.require(target, "runs.filters");
+      }
+      return this.admin.get(target, "runs", adminRunsSchema, {
+        query: asQuery(query),
+        on400: "relay",
+      });
+    });
+  }
+
+  /** Revision 3: how many runs a filter keeps by status, by workflow and by version. */
+  @Get(":projectId/environments/:environmentId/runs/facets")
+  @RelaysAnEnvironment(adminRunFacetsSchema, "AdminRunFacets")
+  @applyDecorators(...RUN_CONDITIONS)
+  async readEnvironmentRunFacets(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+    @Query({ schema: runConditionsSchema }) query: z.output<typeof runConditionsSchema>,
+  ) {
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "runs.facets");
+      return this.admin.get(target, "runs/facets", adminRunFacetsSchema, {
+        query: asQuery(query),
+        on400: "relay",
+      });
+    });
   }
 
   @Get(":projectId/environments/:environmentId/runs/:runId")

@@ -117,6 +117,10 @@ const fallbacks = [
   http.get("*/projects/:projectId/environments/:environmentId/health", () =>
     HttpResponse.json(health),
   ),
+  // No description of any API: what they serve is not told.
+  http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
+    HttpResponse.json({ applications: [] }),
+  ),
 ];
 
 export function mockApi(...handlers: Parameters<typeof setupWorker>) {

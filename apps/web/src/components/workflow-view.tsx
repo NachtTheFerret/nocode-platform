@@ -329,7 +329,7 @@ export function WorkflowView({
                 <li key={run.id}>
                   <Link
                     {...runLink({ ...place, runId: run.id })}
-                    className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm hover:bg-row-hover"
+                    className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm hover:bg-row-hover pointer-coarse:min-h-11"
                   >
                     <RunStatusLabel status={run.status} className="min-w-36" />
                     <Time value={run.createdAt} />
@@ -378,7 +378,14 @@ function Versions({
     ]),
   ].toSorted((a, b) => b - a);
   return (
-    <div className="overflow-x-auto rounded-xl border" data-scroll="">
+    // Wider than a phone: it scrolls, and the keyboard reaches it to scroll it.
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label="Ses versions"
+      className="overflow-x-auto rounded-xl border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-scroll=""
+    >
       <table className="w-full text-sm">
         <thead className="border-b text-left text-xs text-muted-foreground">
           <tr>

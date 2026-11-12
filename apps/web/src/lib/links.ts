@@ -82,6 +82,17 @@ export const databaseLink = ({ project, environment }: EnvironmentSlugs) =>
     params: { project, environment },
   });
 
+/** The Flux of an environment, something chosen in it, or as a list. */
+export const fluxLink = (
+  { project, environment }: EnvironmentSlugs,
+  search: { sel?: string; view?: "list" } = {},
+) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/flux",
+    params: { project, environment },
+    search,
+  });
+
 /** The workflows of an environment, filtered. */
 export const workflowsLink = (
   { project, environment }: EnvironmentSlugs,

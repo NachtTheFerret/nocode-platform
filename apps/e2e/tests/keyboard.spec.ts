@@ -1,6 +1,7 @@
 import { type Locator, type Page } from "@playwright/test";
 
 import { RUN, STEP } from "#fixtures/data";
+import { SHOP } from "#fixtures/environments";
 import { expect, settled, still, test } from "#tests/fixtures";
 
 // The console with the keyboard only, on a desktop: a whole task from the home page to the error
@@ -65,8 +66,8 @@ test("goes from the home page to the error of a failed step with the keyboard on
   await page.keyboard.press("Control+k");
   // Its code may still be on its way: typing starts once it shows.
   await expect(page.getByRole("combobox")).toBeFocused();
-  await page.keyboard.type("Local › Runs");
-  await expect(page.getByRole("option", { name: /Local › Runs/ })).toHaveAttribute(
+  await page.keyboard.type(`${SHOP.name} / Local › Runs`);
+  await expect(page.getByRole("option", { name: `${SHOP.name} / Local › Runs` })).toHaveAttribute(
     "data-highlighted",
   );
   await page.keyboard.press("Enter");
@@ -171,6 +172,7 @@ const PAGES = [
   ["overview", (paths: { environment: (name?: "local") => string }) => paths.environment("local")],
   ["workflows", (paths: { workflows: () => string }) => paths.workflows()],
   ["application", (paths: { application: () => string }) => paths.application()],
+  ["flux", (paths: { flux: () => string }) => paths.flux()],
   ["runs", (paths: { runs: () => string }) => paths.runs()],
   [
     "run",

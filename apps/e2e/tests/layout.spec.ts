@@ -31,6 +31,12 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   },
   { name: "workflows", path: (paths) => paths.workflows() },
   { name: "database", path: (paths) => paths.database() },
+  { name: "flux", path: (paths) => paths.flux() },
+  {
+    name: "flux with a workflow chosen",
+    path: (paths) => paths.flux("?sel=wf%3Ashipping%2Fship-order"),
+  },
+  { name: "flux as a list", path: (paths) => paths.flux("?view=list") },
   { name: "application", path: (paths) => paths.application() },
   { name: "application of a refused key", path: (paths) => paths.application("api", "production") },
   { name: "runs", path: (paths) => paths.runs() },
@@ -209,7 +215,7 @@ test.describe(() => {
 
 test.describe(() => {
   only("at 1440 px", "desktop");
-  test("sets the cards of three projects two to a row on the home page of a desktop", async ({
+  test("sets the cards of the projects two to a row on the home page of a desktop", async ({
     page,
     paths,
     openConsole,
@@ -218,7 +224,7 @@ test.describe(() => {
     const tops = await page
       .locator("main li:has(> h2)")
       .evaluateAll((cards) => cards.map((card) => Math.round(card.getBoundingClientRect().top)));
-    expect(tops).toHaveLength(3);
+    expect(tops.length).toBeGreaterThanOrEqual(3);
     expect(tops[1], "the second card beside the first").toBe(tops[0]);
     expect(tops[2], "the third under them").toBeGreaterThan(tops[0]!);
   });

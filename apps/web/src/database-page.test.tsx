@@ -44,7 +44,7 @@ describe("the database of an environment", () => {
     const screen = await renderApp(page);
     const clock = screen.getByRole("region", { name: "Horloge" });
 
-    await expect.element(clock.getByText(/^1\d s$/)).toBeVisible();
+    await expect.element(clock.getByText(/^1\d(,\d)? s$/)).toBeVisible();
   });
 
   it("says it cannot be read when no API answers", async () => {

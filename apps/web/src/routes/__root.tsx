@@ -13,6 +13,7 @@ import { deferred, whenIdle } from "#src/lib/deferred";
 import { pageHeading } from "#src/lib/focus";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import {
+  fluxLink,
   homeLink,
   overviewLink,
   runsLink,
@@ -167,6 +168,11 @@ function Layout() {
   useShortcut(
     KEYMAP.overview,
     () => environment && navigate(overviewLink(environment)),
+    environment !== undefined,
+  );
+  useShortcut(
+    KEYMAP.flux,
+    () => environment && navigate(fluxLink(environment)),
     environment !== undefined,
   );
   useShortcut(

@@ -17,6 +17,8 @@ const created: Project = {
   id: "0198f0b2-0000-7000-8000-0000000000a1",
   slug: "support",
   name: "Support",
+  icon: null,
+  color: null,
   createdAt: "2026-11-12T09:00:00.000Z",
   applications: [
     {
@@ -32,6 +34,8 @@ const created: Project = {
       id: "0198f0b2-0000-7000-8000-0000000000a4",
       slug: "local",
       name: "Local",
+      icon: null,
+      color: null,
       url: "http://localhost:3000",
       createdAt: "2026-11-12T09:00:00.000Z",
       deployments: [],
@@ -95,6 +99,8 @@ describe("a new project", () => {
       {
         name: "Support",
         slug: "support",
+        icon: null,
+        color: null,
         applications: [
           { slug: "api", name: "API principale", type: "api" },
           { slug: "site", name: "Site", type: "web" },

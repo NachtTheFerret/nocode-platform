@@ -1,4 +1,10 @@
-import { createProjectSchema, MAX_APPLICATIONS, slugOf } from "@repo/schemas";
+import {
+  createProjectSchema,
+  MAX_APPLICATIONS,
+  type PlaceColor,
+  type PlaceIcon,
+  slugOf,
+} from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, Plus, Trash2 } from "lucide-react";
@@ -6,6 +12,7 @@ import { useId, useState } from "react";
 
 import { createProject, getListProjectsQueryKey } from "#src/api/generated/api";
 import type { Projects } from "#src/api/generated/api.schemas";
+import { AppearanceFields } from "#src/components/appearance-fields";
 import {
   type DeploymentDraft,
   DeploymentFields,
@@ -62,6 +69,10 @@ function NewProjectPage() {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugTyped, setSlugTyped] = useState(false);
+  const [look, setLook] = useState<{ icon: PlaceIcon | null; color: PlaceColor | null }>({
+    icon: null,
+    color: null,
+  });
   const [nextKey, setNextKey] = useState(2);
   const [applications, setApplications] = useState<ApplicationDraft[]>([
     { key: 1, name: "API principale", slug: "api", slugTyped: false, type: "api" },
@@ -79,6 +90,7 @@ function NewProjectPage() {
   const body = () => ({
     name,
     slug: projectSlug,
+    ...look,
     applications: applications.map((application) => ({
       slug: application.slug,
       name: application.name,
@@ -281,6 +293,12 @@ function NewProjectPage() {
                 </FieldDescription>
                 {errors.slug !== undefined && <FieldError errors={[{ message: errors.slug }]} />}
               </Field>
+              <AppearanceFields
+                what="du projet"
+                icon={look.icon}
+                color={look.color}
+                onChange={setLook}
+              />
             </section>
           )}
 

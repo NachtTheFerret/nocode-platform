@@ -134,8 +134,11 @@ describe("the migration of the environments into applications", () => {
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
 
-    // The migrator applies them by name: a folder sorted elsewhere would run before its rows.
-    expect(folders.toSorted().slice(-4)).toEqual([BEFORE, ...LOT]);
+    // The migrator applies them by name: a folder sorted elsewhere would run before its rows, one
+    // between them would see them half done. Later migrations come after the three.
+    const sorted = folders.toSorted();
+    const at = sorted.indexOf(BEFORE);
+    expect(sorted.slice(at, at + 4)).toEqual([BEFORE, ...LOT]);
   });
 
   it("gives every project an identifier from its name, the next ones of a name numbered", async () => {

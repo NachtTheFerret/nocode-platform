@@ -146,7 +146,7 @@ export class ProjectsController {
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: renameProjectSchema }) body: z.output<typeof renameProjectSchema>,
   ) {
-    return this.projects.rename(projectId, body.name);
+    return this.projects.rename(projectId, body);
   }
 
   /** An application of the project: its identifier and type are fixed, its name may change. */

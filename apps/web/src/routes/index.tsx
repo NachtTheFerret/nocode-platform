@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, Folder, List, Plus } from "lucide-react";
+import { ArrowRight, List, Plus } from "lucide-react";
 
 import { useListProjects } from "#src/api/generated/api";
 import type { Environment, Project } from "#src/api/generated/api.schemas";
@@ -8,6 +8,7 @@ import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { HeaderAction, PageHeader, ProductionMark } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
+import { ProjectMark } from "#src/components/place-mark";
 import { newProjectLink, overviewLink, placeOf, projectLink, runsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
@@ -78,7 +79,7 @@ function ProjectCard({ project }: { project: Project }) {
   return (
     <li className="min-w-0 rounded-xl border bg-card p-4">
       <h2 className="flex items-center gap-2 text-base font-semibold">
-        <Folder aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <ProjectMark project={project} />
         <Link {...projectLink(project.slug)} className={cn(lineLink, "min-w-0")}>
           <span className="truncate" title={project.name}>
             {project.name}

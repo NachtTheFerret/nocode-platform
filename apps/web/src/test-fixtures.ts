@@ -25,6 +25,8 @@ export const project: Project = {
   id: PROJECT,
   slug: "boutique",
   name: "Boutique",
+  icon: null,
+  color: null,
   createdAt: "2026-11-10T09:00:00.000Z",
   applications: [{ id: MAIN_API, slug: "api", name: "API principale", type: "api" }],
   environments: [
@@ -32,6 +34,8 @@ export const project: Project = {
       id: LOCAL,
       slug: "local",
       name: "Local",
+      icon: null,
+      color: null,
       url: "http://localhost:3000",
       createdAt: "2026-11-10T09:00:00.000Z",
       deployments: [
@@ -46,6 +50,8 @@ export const project: Project = {
       id: PRODUCTION,
       slug: "production",
       name: "Production",
+      icon: null,
+      color: null,
       url: "https://api.boutique.example",
       createdAt: "2026-11-10T09:01:00.000Z",
       deployments: [

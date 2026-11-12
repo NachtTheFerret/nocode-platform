@@ -6,7 +6,7 @@ import { useListProjects, useReadEnvironmentHealth } from "#src/api/generated/ap
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { type ApplicationLook, StateDisc } from "#src/components/sidebar-place";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
-import { isProduction } from "#src/lib/environment";
+import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { countOf } from "#src/lib/format";
 import { type EnvironmentSlugs, overviewLink, placeOf, runsLink } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
@@ -155,19 +155,20 @@ function Segment({
       : null;
   const failures = recent?.failed ?? 0;
   const params = useParams({ strict: false }) as { runId?: string };
-  const production = isProduction(environment.name);
+  const accent = accentOf(environment);
+  const Icon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
   const said = `${environment.name} : ${look.words}${
     failures > 0 ? `, ${countOf(failures, "échec")} en ${recent?.hours ?? 24} h` : ""
   }`;
   const className = cn(
     "hit-area flex min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-3.5",
     current && "bg-sidebar-accent font-medium text-foreground",
-    current && production && "bg-production/15 text-production",
+    current && accent && cn(accent.tint, accent.text),
   );
   const content = (
     <>
       <span aria-hidden className="relative flex shrink-0">
-        <Layers className={look.tone} />
+        <Icon className={look.tone} />
         <StateDisc
           disc={look.disc}
           className="-right-0.5 -bottom-0.5 size-2 ring-1 ring-background"

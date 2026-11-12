@@ -49,6 +49,15 @@ elles. C'est une exception à ADR 0005 (« les tests ne migrent pas eux-mêmes �
 dans un schéma propre au processus, dans une transaction annulée à la fin, jamais par le
 migrateur de Drizzle, et ne touche pas aux tables que les autres tests partagent.
 
+## Icône et couleur (ajout du 12 novembre 2026)
+
+Un projet et un environnement prennent une icône et une couleur (colonnes `icon` et `color`,
+vides par défaut), choisies parmi celles de la console (`PLACE_ICONS`, `PLACE_COLORS` dans
+`@repo/schemas`) : une palette fixe plutôt qu'une couleur libre, pour que chacune se lise à 4,5:1
+dans les deux thèmes. La couleur d'un environnement est l'accent de ses pages (un liseré en haut
+de l'en-tête, la bascule, la barre latérale). Une Production sans couleur garde le magenta qu'elle
+avait, repérée par son nom comme avant : aucune ligne n'est réécrite.
+
 ## Conséquences
 
 - L'API migre au démarrage, sans retour en arrière : avant de livrer cette version, copier la

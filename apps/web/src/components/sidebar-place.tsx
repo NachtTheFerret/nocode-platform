@@ -5,6 +5,7 @@ import {
   Check,
   ChevronsUpDown,
   FolderOpen,
+  Layers,
   LayoutDashboard,
   List,
   Plus,
@@ -16,8 +17,9 @@ import type { ReactNode } from "react";
 
 import { useListProjects, useReadEnvironmentHealth } from "#src/api/generated/api";
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import { ProjectMark } from "#src/components/place-mark";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
-import { isProduction } from "#src/lib/environment";
+import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { countOf } from "#src/lib/format";
 import {
   type EnvironmentPlace,
@@ -157,12 +159,7 @@ function ProjectPicker({
           rail ? "size-8 justify-center pointer-coarse:size-11" : "w-full px-2 py-1.5 text-left",
         )}
       >
-        <span
-          aria-hidden
-          className="grid size-5 shrink-0 place-items-center rounded bg-sidebar-accent text-[0.65rem] font-semibold uppercase"
-        >
-          {project.name.slice(0, 1)}
-        </span>
+        <ProjectMark project={project} />
         {/* Cut in a narrow sidebar: whole in its tooltip. */}
         <span title={project.name} className={cn("min-w-0 flex-1 truncate", rail && "sr-only")}>
           {project.name}
@@ -176,6 +173,7 @@ function ProjectPicker({
             className={menuItem}
             render={<Link {...projectLink(item.slug)} />}
           >
+            <ProjectMark project={item} />
             <span title={item.name} className="min-w-0 flex-1 truncate">
               {item.name}
             </span>
@@ -214,11 +212,12 @@ function EnvironmentGroup({
         <p
           title={`Environnement ${environment.name} : changez-le avec la bascule en haut`}
           className={cn(
-            "mt-3 truncate px-2 text-[0.7rem] font-medium tracking-wider uppercase",
-            isProduction(environment.name) ? "text-production" : "text-muted-foreground",
+            "mt-3 flex items-center gap-1.5 truncate px-2 text-[0.7rem] font-medium tracking-wider uppercase [&_svg]:size-3 [&_svg]:shrink-0",
+            accentOf(environment)?.text ?? "text-muted-foreground",
           )}
         >
-          {environment.name}
+          {environment.icon && <EnvironmentIcon environment={environment} />}
+          <span className="truncate">{environment.name}</span>
         </p>
       )}
       <PlaceLink
@@ -445,4 +444,10 @@ function ApplicationRow({
       )}
     </li>
   );
+}
+
+/** The icon an environment chose. */
+function EnvironmentIcon({ environment }: { environment: Environment }) {
+  const Icon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
+  return <Icon aria-hidden />;
 }

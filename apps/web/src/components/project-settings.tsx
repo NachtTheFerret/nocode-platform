@@ -19,6 +19,7 @@ import {
   renameProject,
 } from "#src/api/generated/api";
 import type { Application, Project, Projects } from "#src/api/generated/api.schemas";
+import { AppearanceFields } from "#src/components/appearance-fields";
 import { ConfirmDeletion } from "#src/components/confirm-deletion";
 import { errorMessage, FormError } from "#src/components/form";
 import { Button } from "#src/components/ui/button";
@@ -193,11 +194,14 @@ type Write = ReturnType<typeof useWriteProject>;
 function NameSection({ project, write }: { project: Project; write: Write }) {
   const id = useId();
   const [name, setName] = useState(project.name);
+  const [look, setLook] = useState({ icon: project.icon, color: project.color });
   const [error, setError] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const [saved, setSaved] = useState(false);
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  const changed =
+    name !== project.name || look.icon !== project.icon || look.color !== project.color;
   return (
     <form
       noValidate
@@ -207,7 +211,7 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
         event.preventDefault();
         setFailure(undefined);
         setSaved(false);
-        const parsed = renameProjectSchema.safeParse({ name });
+        const parsed = renameProjectSchema.safeParse({ name, ...look });
         if (!parsed.success) {
           setError(parsed.error.issues[0]?.message);
           field.current?.focus();
@@ -217,7 +221,12 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
         setSending(true);
         try {
           const renamed = await renameProject(project.id, parsed.data);
-          write(project.id, (current) => ({ ...current, name: renamed.name }));
+          write(project.id, (current) => ({
+            ...current,
+            name: renamed.name,
+            icon: renamed.icon,
+            color: renamed.color,
+          }));
           setSaved(true);
         } catch (failed) {
           setFailure(refusalOf(failed as Error & { status?: number }));
@@ -253,13 +262,22 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
           </p>
         </div>
       </div>
+      <AppearanceFields
+        what="du projet"
+        icon={look.icon}
+        color={look.color}
+        onChange={(value) => {
+          setLook(value);
+          setSaved(false);
+        }}
+      />
       <FormError message={failure} />
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p role="status" className="text-sm text-muted-foreground">
           {saved ? "Enregistré." : ""}
         </p>
-        <Button type="submit" variant="outline" disabled={sending || name === project.name}>
-          Enregistrer le nom
+        <Button type="submit" variant="outline" disabled={sending || !changed}>
+          Enregistrer
         </Button>
       </div>
     </form>

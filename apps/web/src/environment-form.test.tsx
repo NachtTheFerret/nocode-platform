@@ -40,6 +40,8 @@ const staging: Environment = {
   id: "0198f0b2-0000-7000-8000-0000000000b2",
   slug: "staging",
   name: "Staging",
+  icon: null,
+  color: null,
   url: "https://staging-api.boutique.example",
   createdAt: "2026-11-12T09:00:00.000Z",
   deployments: [
@@ -131,6 +133,8 @@ describe("a new environment", () => {
       {
         name: "Staging",
         slug: "staging",
+        icon: null,
+        color: null,
         deployments: [
           {
             application: MAIN_API,
@@ -329,6 +333,8 @@ describe("the settings of an environment", () => {
     expect(sent).toEqual([
       {
         name: "Local 2",
+        icon: null,
+        color: null,
         deployments: [
           { application: MAIN_API, deployed: true, url: "http://localhost:3000" },
           { application: SITE, deployed: true, url: "http://localhost:5173" },

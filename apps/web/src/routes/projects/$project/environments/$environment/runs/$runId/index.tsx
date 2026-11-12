@@ -71,7 +71,7 @@ function RunPage() {
   const header = (
     <PageHeader
       crumbs={crumbs}
-      environment={environment?.name}
+      environment={environment}
       actions={
         // A run that is not there has no row in the list to open.
         missing === undefined && (

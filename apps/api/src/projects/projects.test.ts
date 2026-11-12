@@ -404,6 +404,8 @@ describe("the projects of the platform and their environments", () => {
         id: projectId,
         slug: "boutique",
         name: "Boutique",
+        icon: null,
+        color: null,
         createdAt: expect.any(String),
         applications: [
           { id: expect.any(String), slug: "api", name: "API principale", type: "api" },
@@ -413,6 +415,8 @@ describe("the projects of the platform and their environments", () => {
             id: environmentId,
             slug: "local",
             name: "Local",
+            icon: null,
+            color: null,
             url: adminUrl,
             createdAt: expect.any(String),
             deployments: [
@@ -1119,6 +1123,71 @@ describe("the projects of the platform and their environments", () => {
         );
       return row;
     }
+
+    it("keeps the icon and the colour of a project and of an environment, changed or taken away", async () => {
+      const created = await projectWith({
+        name: "Boutique",
+        icon: "store",
+        color: "teal",
+        applications: [webApp("site", "Site")],
+        environment: {
+          name: "Production",
+          icon: "shield",
+          color: "pink",
+          deployments: [{ application: "site", deployed: true, url: "http://localhost:5173" }],
+        },
+      });
+      const environment = created.environments[0]!.id;
+      const site = idOf(created, "site");
+      expect(created).toMatchObject({
+        icon: "store",
+        color: "teal",
+        environments: [{ icon: "shield", color: "pink" }],
+      });
+
+      // Left out, they stay; null, they go.
+      const { body: renamed } = await api()
+        .patch(`/projects/${created.id}`)
+        .send({ name: "Boutique 2" })
+        .expect(200);
+      const { body: cleared } = await api()
+        .patch(`/projects/${created.id}`)
+        .send({ name: "Boutique 2", icon: null, color: "violet" })
+        .expect(200);
+      const path = `/projects/${created.id}/environments/${environment}`;
+      const deployments = [{ application: site, deployed: true, url: "http://localhost:5173" }];
+      const { body: kept } = await api()
+        .put(path)
+        .send({ name: "Production", deployments })
+        .expect(200);
+      const { body: changed } = await api()
+        .put(path)
+        .send({ name: "Production", icon: "rocket", color: null, deployments })
+        .expect(200);
+      const { body: added } = await api()
+        .post(`/projects/${created.id}/environments`)
+        .send({ name: "Staging", color: "amber", deployments })
+        .expect(201);
+
+      expect(renamed).toMatchObject({ icon: "store", color: "teal" });
+      expect(cleared).toMatchObject({ icon: null, color: "violet" });
+      expect(kept).toMatchObject({ icon: "shield", color: "pink" });
+      expect(changed).toMatchObject({ icon: "rocket", color: null });
+      expect(added).toMatchObject({ icon: null, color: "amber" });
+    });
+
+    it("refuses an icon or a colour the console does not have", async () => {
+      const { body: project } = await api()
+        .post("/projects")
+        .send({ name: "Boutique" })
+        .expect(201);
+
+      await api().post("/projects").send({ name: "Autre", color: "#ff0000" }).expect(400);
+      await api()
+        .patch(`/projects/${(project as { id: string }).id}`)
+        .send({ name: "Boutique", icon: "skull" })
+        .expect(400);
+    });
 
     it("makes a project, its applications and its first environment in one go", async () => {
       const created = await projectWith({

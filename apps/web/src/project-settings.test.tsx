@@ -55,10 +55,10 @@ describe("the settings of a project", () => {
 
     const name = screen.getByRole("textbox", { name: "Nom" }).first();
     await name.fill("Boutique en ligne");
-    await screen.getByRole("button", { name: "Enregistrer le nom" }).click();
+    await screen.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect.element(screen.getByText("Enregistré.")).toBeVisible();
-    expect(sent).toEqual([{ name: "Boutique en ligne" }]);
+    expect(sent).toEqual([{ name: "Boutique en ligne", icon: null, color: null }]);
   });
 
   it("refuses an empty name before asking", async () => {
@@ -73,7 +73,7 @@ describe("the settings of a project", () => {
     const name = screen.getByRole("textbox", { name: "Nom" }).first();
 
     await name.fill(" ");
-    await screen.getByRole("button", { name: "Enregistrer le nom" }).click();
+    await screen.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect.element(screen.getByText("Donnez un nom au projet")).toBeVisible();
     await expect.element(name).toHaveFocus();

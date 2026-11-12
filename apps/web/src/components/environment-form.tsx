@@ -12,6 +12,7 @@ import {
   saveEnvironment,
 } from "#src/api/generated/api";
 import type { Environment, Project, Projects } from "#src/api/generated/api.schemas";
+import { AppearanceFields } from "#src/components/appearance-fields";
 import { ConfirmDeletion } from "#src/components/confirm-deletion";
 import {
   type DeploymentApplication,
@@ -93,6 +94,10 @@ export function EnvironmentForm({
   const id = useId();
   const adding = environment === undefined;
   const [name, setName] = useState(environment?.name ?? "");
+  const [look, setLook] = useState({
+    icon: environment?.icon ?? null,
+    color: environment?.color ?? null,
+  });
   const [slug, setSlug] = useState("");
   const [slugTyped, setSlugTyped] = useState(false);
   const [drafts, setDrafts] = useState(() => draftsOf(project, environment));
@@ -127,6 +132,8 @@ export function EnvironmentForm({
 
   const body = () => ({
     name,
+    icon: look.icon,
+    color: look.color,
     ...(adding ? { slug: environmentSlug } : {}),
     deployments: project.applications.map((application) => {
       const draft = draftOf(application.id);
@@ -356,6 +363,16 @@ export function EnvironmentForm({
               </div>
             )}
           </div>
+          {/* Its colour is the accent of its pages: where one is, at a glance. */}
+          <AppearanceFields
+            what="de l'environnement"
+            icon={look.icon}
+            color={look.color}
+            onChange={(value) => {
+              setLook(value);
+              setSaved(false);
+            }}
+          />
         </section>
 
         <section aria-labelledby={`${id}-apps`} className="flex flex-col gap-3">

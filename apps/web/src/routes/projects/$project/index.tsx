@@ -6,6 +6,7 @@ import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
+import { ProjectMark } from "#src/components/place-mark";
 import { ProjectMatrix } from "#src/components/project-matrix";
 import { buttonVariants } from "#src/components/ui/button";
 import { countOf } from "#src/lib/format";
@@ -78,7 +79,13 @@ function ProjectPage() {
       />
       <PageBody className="gap-6">
         <div className="flex flex-col gap-1">
-          <PageHeading>{project.name}</PageHeading>
+          {/* The mark inside the heading: the heading starts where the crumbs do. */}
+          <PageHeading>
+            <span className="inline-flex items-center gap-2">
+              <ProjectMark project={project} className="size-7 text-sm [&_svg]:size-4!" />
+              {project.name}
+            </span>
+          </PageHeading>
           <p className="text-sm text-muted-foreground">
             {countOf(project.applications.length, "application")} ·{" "}
             {countOf(project.environments.length, "environnement")}

@@ -59,6 +59,59 @@ export const newProjectSchema = z.object({
   name: z.string().trim().min(1, "Donnez un nom au projet").max(100, "100 caractères au plus"),
 });
 
+/**
+ * The colours a project or an environment may take: a palette whose text and tints read in both
+ * themes. An environment's colour is the accent of its pages.
+ */
+export const PLACE_COLORS = [
+  "slate",
+  "red",
+  "orange",
+  "amber",
+  "green",
+  "teal",
+  "sky",
+  "blue",
+  "violet",
+  "pink",
+] as const;
+export const placeColorSchema = z.enum(PLACE_COLORS);
+export type PlaceColor = z.infer<typeof placeColorSchema>;
+
+/** The icons a project or an environment may take, by their name in the set of the console. */
+export const PLACE_ICONS = [
+  "box",
+  "store",
+  "shopping-cart",
+  "briefcase",
+  "building",
+  "rocket",
+  "globe",
+  "cloud",
+  "server",
+  "database",
+  "laptop",
+  "smartphone",
+  "flask-conical",
+  "git-branch",
+  "shield",
+  "zap",
+  "heart",
+  "book-open",
+  "truck",
+  "users",
+  "code",
+  "layers",
+] as const;
+export const placeIconSchema = z.enum(PLACE_ICONS);
+export type PlaceIcon = z.infer<typeof placeIconSchema>;
+
+/** An icon and a colour as a form sends them: left out, they stay as they are; null, they go. */
+const appearance = {
+  icon: placeIconSchema.nullable().optional(),
+  color: placeColorSchema.nullable().optional(),
+};
+
 /** Whether `url` is an http(s) address `new URL` reads, as the check of the format says. */
 function isHttpUrl(url: string) {
   return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol);
@@ -147,7 +200,7 @@ export const newApplicationSchema = z.object({
 });
 
 export const renameApplicationSchema = z.object({ name: name("Donnez un nom à l'application") });
-export const renameProjectSchema = newProjectSchema;
+export const renameProjectSchema = newProjectSchema.extend(appearance);
 
 /**
  * What an environment deploys of an application: its address, and for an API its key; or nothing.
@@ -177,6 +230,7 @@ const deploymentsInput = z
 export const environmentDeploymentsSchema = z.object({
   name: newEnvironmentSchema.shape.name,
   slug: slug(true).optional(),
+  ...appearance,
   deployments: deploymentsInput,
 });
 
@@ -188,6 +242,7 @@ export const saveEnvironmentSchema = environmentDeploymentsSchema.omit({ slug: t
 /** A new project, with its applications and its first environment, which name them by their id. */
 export const createProjectSchema = newProjectSchema.extend({
   slug: slug(true).optional(),
+  ...appearance,
   applications: z
     .array(newApplicationSchema)
     .max(MAX_APPLICATIONS, `${MAX_APPLICATIONS} applications au plus`)
@@ -204,6 +259,7 @@ export const createProjectSchema = newProjectSchema.extend({
     .object({
       name: newEnvironmentSchema.shape.name,
       slug: slug(true).optional(),
+      ...appearance,
       deployments: z.array(deploymentInput(slug(false))).max(MAX_APPLICATIONS),
     })
     .optional(),
@@ -227,6 +283,8 @@ export const environmentSchema = z.object({
   id: z.uuid(),
   slug: z.string(),
   name: z.string(),
+  icon: placeIconSchema.nullable(),
+  color: placeColorSchema.nullable(),
   /** The address of the first application it deploys; none when it deploys nothing. */
   url: z.string().nullable(),
   createdAt: z.iso.datetime({ offset: true }),
@@ -238,6 +296,8 @@ export const projectSchema = z.object({
   id: z.uuid(),
   slug: z.string(),
   name: z.string(),
+  icon: placeIconSchema.nullable(),
+  color: placeColorSchema.nullable(),
   createdAt: z.iso.datetime({ offset: true }),
   /** In the order they were declared. */
   applications: z.array(applicationSchema),

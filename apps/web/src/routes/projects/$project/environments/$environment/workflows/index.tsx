@@ -69,7 +69,7 @@ function WorkflowsPage() {
   return (
     <>
       <PageTitle parts={["Workflows", environment.name, project.name]} />
-      <PageHeader crumbs={crumbs} environment={environment.name} />
+      <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody className="gap-4">
         <PageHeading>Workflows</PageHeading>
         <WorkflowsList

@@ -19,6 +19,7 @@ import { ProductionMark } from "#src/components/page-header";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { RunStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
+import { PLACE_ICON } from "#src/lib/appearance";
 import { countOf, ofName } from "#src/lib/format";
 import {
   environmentSettingsLink,
@@ -276,6 +277,7 @@ function EnvironmentHead({
 }) {
   const place = placeOf(project, environment);
   const look = overallOf(health.data, health.failed);
+  const EnvironmentIcon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
   const recent =
     !health.failed && health.data?.environment.state === "up"
       ? health.data.environment.recent
@@ -291,7 +293,7 @@ function EnvironmentHead({
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <span aria-hidden className="relative flex shrink-0">
-          <Layers className={cn("size-3.5", look.tone)} />
+          <EnvironmentIcon className={cn("size-3.5", look.tone)} />
           <StateDisc disc={look.disc} className="-right-0.5 -bottom-0.5 size-2" />
         </span>
         <span className="font-medium">{environment.name}</span>

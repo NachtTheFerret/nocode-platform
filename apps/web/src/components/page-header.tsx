@@ -1,4 +1,5 @@
 import { Drawer } from "@base-ui/react/drawer";
+import type { PlaceColor } from "@repo/schemas";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { ChevronRight, Menu } from "lucide-react";
 import type { ReactNode } from "react";
@@ -7,6 +8,7 @@ import { EnvironmentSwitch } from "#src/components/environment-switch";
 import { pageColumn, type PageWidth } from "#src/components/page-frame";
 import { buttonVariants } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { accentOf } from "#src/lib/appearance";
 import { isProduction } from "#src/lib/environment";
 import {
   type EnvironmentPlace,
@@ -81,7 +83,8 @@ export function PageHeader({
   width = "wide",
 }: {
   crumbs: Crumb[];
-  environment?: string;
+  /** The environment of the page: its colour is the accent of the header. */
+  environment?: { name: string; color?: PlaceColor | null | undefined } | undefined;
   actions?: ReactNode;
   width?: PageWidth;
 }) {
@@ -90,7 +93,13 @@ export function PageHeader({
     // What it holds is always in sight: the scroll padding of the page, which keeps what the
     // keyboard reaches out from under it, must not take the page back to its top when one of its
     // controls takes the focus (their static place is up there).
-    <header className="sticky top-0 z-10 h-(--header-h) border-b bg-background pt-(--safe-top) [&_*]:scroll-mt-[calc(var(--header-h)*-1)]">
+    // The accent of the environment, a line at its top: which one this is, at a glance.
+    <header
+      className={cn(
+        "sticky top-0 z-10 h-(--header-h) border-b bg-background pt-(--safe-top) [&_*]:scroll-mt-[calc(var(--header-h)*-1)]",
+        environment && accentOf(environment)?.stripe,
+      )}
+    >
       <div
         className={cn(
           "flex h-full items-center gap-2 pr-4 pl-2 md:gap-3 md:pr-6 lg:pl-6",
@@ -188,9 +197,9 @@ export function PageHeader({
           </ol>
         </nav>
         {/* Production stands out on every page of it; another environment is named by the switch. */}
-        {environment && isProduction(environment) && (
+        {environment && isProduction(environment.name) && (
           <span
-            title={`Environnement ${environment}`}
+            title={`Environnement ${environment.name}`}
             className="shrink-0 rounded border border-production/50 bg-production/10 px-1.5 py-0.5 font-mono text-[0.7rem] font-medium tracking-wider text-production uppercase"
           >
             PROD

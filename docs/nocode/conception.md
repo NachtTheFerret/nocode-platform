@@ -104,6 +104,7 @@ definition/
 
 - **Noms en snake_case.** Clés, colonnes et étapes gardent leur nom dans le code généré et ses expressions : `input.product_id`. Le code écrit à la main reste en camelCase.
 - **Identifiants stables.** Chaque bloc a un `id` qui ne change jamais, et un `label` pour l'affichage : renommer ne touche à rien d'autre.
+- **Documentation.** Un workflow peut porter une `description` en Markdown (20 000 caractères au plus) : à quoi il sert, comment l'appeler. L'API générée la donne à sa route dans son OpenAPI et dans sa description d'administration ; la console la montre sur la page du workflow et de sa route.
 - **Deux versions.** `format_version`, dans `project.json`, est la forme du JSON ; `version`, sur chaque document, compte ses publications.
 - **Bloc `transaction`.** Ce qu'il contient part en une seule transaction : une commande et son événement, par exemple.
 - **Les conditions en base ne sont pas des expressions.** `gte`, `increment` ou `decrement` sont exécutés par Postgres dans la requête : c'est ce qui départage deux écritures simultanées.

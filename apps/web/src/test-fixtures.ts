@@ -7,6 +7,7 @@ import type {
   AdminRuns,
   AdminStep,
   AdminWorkflows,
+  ApplicationRoutes,
   EnvironmentHealth,
   Project,
 } from "#src/api/generated/api.schemas";
@@ -90,6 +91,59 @@ export const engine: AdminEngine = {
   leases: { running: 2, expired: 0 },
   workers: [{ worker: "worker-1", running: 2 }],
   openWaits: 1,
+};
+
+/** The routes of the API, as its OpenAPI gives them: its health, and the payment of an order. */
+export const apiRoutes: ApplicationRoutes = {
+  readAt: "2026-11-12T09:00:00.000Z",
+  routes: [
+    {
+      method: "GET",
+      path: "/health",
+      operationId: "checkHealth",
+      summary: null,
+      description: null,
+      parameters: [],
+      body: null,
+      responses: [{ status: "200", description: null, schema: null }],
+    },
+    {
+      method: "POST",
+      path: "/orders/{id}/pay",
+      operationId: "payOrder",
+      summary: "Payer une commande",
+      description: "Encaisse le **paiement** de la commande.",
+      parameters: [
+        {
+          name: "id",
+          in: "path",
+          required: true,
+          description: null,
+          schema: { type: "string", format: "uuid" },
+        },
+      ],
+      body: {
+        required: true,
+        schema: {
+          title: "PayOrderBody",
+          type: "object",
+          properties: {
+            method: { type: "string", enum: ["card", "transfer"] },
+            note: { type: "string", maxLength: 500 },
+          },
+          required: ["method"],
+        },
+      },
+      responses: [
+        {
+          status: "200",
+          description: null,
+          schema: { type: "object", properties: { paid: { type: "boolean" } } },
+        },
+        { status: "404", description: "Not Found", schema: null },
+      ],
+    },
+  ],
 };
 
 export const workflows: AdminWorkflows = {

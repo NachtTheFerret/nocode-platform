@@ -43,7 +43,8 @@ const names = (list: readonly string[] | undefined) => [...new Set(list ?? [])].
 /**
  * The app as its admin API describes it: which app of the project it is, the workflows it runs and
  * the versions it keeps for their runs, what starts them, what they emit and wait for, and the
- * events it knows. Names, labels, methods and paths: never a schema, an input or a value.
+ * events it knows. Names, labels, documentation, methods and paths: never a schema, an input or a
+ * value.
  */
 export function describeApp(
   identity: Identity,
@@ -61,6 +62,8 @@ export function describeApp(
       slug,
       name: current.name,
       version: current.version,
+      /** Its documentation, as its current version gives it. */
+      description: catalog.descriptions.get(current)?.description ?? null,
       /** Run in the request that triggers it: it keeps no run. */
       inRequest: current.trigger.type === "http",
       versions: versions.map((definition) => {

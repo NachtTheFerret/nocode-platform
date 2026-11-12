@@ -410,6 +410,46 @@ export const environmentHealthSchema = z.object({
   ),
 });
 
+/** A JSON Schema, as the OpenAPI of an API gives it: read by the console, never checked. */
+const jsonSchema = z.record(z.string(), z.unknown());
+
+/** A route an API serves, as its OpenAPI says it: what it takes, what it gives, what it is for. */
+export const applicationRouteSchema = z.object({
+  method: z.string(),
+  /** With its parameters in braces: `/orders/{id}/pay`. */
+  path: z.string(),
+  operationId: z.string().nullable(),
+  /** Its label, in a line. */
+  summary: z.string().nullable(),
+  /** Its documentation, in Markdown. */
+  description: z.string().nullable(),
+  parameters: z.array(
+    z.object({
+      name: z.string(),
+      in: z.enum(["path", "query", "header", "cookie"]),
+      required: z.boolean(),
+      description: z.string().nullable(),
+      schema: jsonSchema.nullable(),
+    }),
+  ),
+  body: z.object({ required: z.boolean(), schema: jsonSchema.nullable() }).nullable(),
+  responses: z.array(
+    z.object({
+      status: z.string(),
+      description: z.string().nullable(),
+      schema: jsonSchema.nullable(),
+    }),
+  ),
+});
+
+/** The routes of an API, read from the OpenAPI it serves at /docs-json, and when. */
+export const applicationRoutesSchema = z.object({
+  readAt: z.iso.datetime({ offset: true }),
+  routes: z.array(applicationRouteSchema),
+});
+
+export type ApplicationRoute = z.infer<typeof applicationRouteSchema>;
+
 /** The description of each API of an environment: read now, kept from earlier, or none. */
 export const environmentPlanSchema = z.object({
   applications: z.array(

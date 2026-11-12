@@ -297,10 +297,12 @@ const described = (
   name: string,
   inRequest: boolean,
   versions: { version: number; trigger: Trigger; emits?: string[]; waits?: string[] }[],
+  description: string | null = null,
 ) => ({
   slug,
   name,
   version: versions.at(-1)!.version,
+  description,
   inRequest,
   versions: versions.map((item) => ({ emits: [], waits: [], ...item })),
 });
@@ -315,13 +317,24 @@ export const DESCRIPTIONS: Record<string, unknown> = {
     port: 3000,
     serves: { root: true, modules: ["orders"] },
     workflows: [
-      described("create-order", "Créer une commande", true, [
-        {
-          version: 1,
-          trigger: { type: "http", method: "POST", path: "/orders" },
-          emits: ["order.created"],
-        },
-      ]),
+      described(
+        "create-order",
+        "Créer une commande",
+        true,
+        [
+          {
+            version: 1,
+            trigger: { type: "http", method: "POST", path: "/orders" },
+            emits: ["order.created"],
+          },
+        ],
+        [
+          "Réserve le **stock** du produit, crée la commande, puis émet `order.created` : sa préparation commence.",
+          "",
+          "- Refuse une quantité nulle",
+          "- Répond la commande créée",
+        ].join("\n"),
+      ),
       described("fulfill-order", "Préparer la commande", false, [
         { version: 1, trigger: { type: "event", event: "order.created" } },
         { version: 2, trigger: { type: "event", event: "order.created" } },
@@ -359,14 +372,20 @@ export const DESCRIPTIONS: Record<string, unknown> = {
     port: 3001,
     serves: { root: false, modules: ["orders/shipping"] },
     workflows: [
-      described("ship-order", "Expédier la commande", false, [
-        {
-          version: 1,
-          trigger: { type: "event", event: "order.paid" },
-          emits: ["shipment.requested"],
-          waits: ["order.delivered"],
-        },
-      ]),
+      described(
+        "ship-order",
+        "Expédier la commande",
+        false,
+        [
+          {
+            version: 1,
+            trigger: { type: "event", event: "order.paid" },
+            emits: ["shipment.requested"],
+            waits: ["order.delivered"],
+          },
+        ],
+        "Expédie la commande une fois **payée**, puis attend `order.delivered` pour se terminer.",
+      ),
       described("label-order", "Étiqueter le colis", false, [
         {
           version: 1,
@@ -378,6 +397,109 @@ export const DESCRIPTIONS: Record<string, unknown> = {
     events: [{ name: "shipment.requested", label: null }],
   },
 };
+
+/**
+ * The OpenAPI an app of revision 2 serves at /docs-json, as a generated API does: its routes run
+ * in a request, what they take and give, the health check, and the admin API, tagged apart.
+ */
+export function openApiOf(app: string) {
+  const routes: Record<string, unknown> = {
+    "/health": {
+      get: { operationId: "checkHealth", responses: { "200": { description: "" } } },
+    },
+    "/admin/v1/meta": {
+      get: { operationId: "readMeta", tags: ["admin"], responses: { "200": { description: "" } } },
+    },
+  };
+  if (app === "api") {
+    routes["/orders"] = {
+      post: {
+        operationId: "createOrder",
+        summary: "Créer une commande",
+        description:
+          "Réserve le **stock** du produit, crée la commande, puis émet `order.created`.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/CreateOrderBody" } },
+          },
+        },
+        responses: {
+          "201": {
+            description: "",
+            content: {
+              "application/json": { schema: { $ref: "#/components/schemas/CreateOrderResponse" } },
+            },
+          },
+          "400": { description: "An input that is not valid" },
+          "409": { description: "Le stock ne suffit pas" },
+        },
+      },
+    };
+    routes["/orders/{id}/pay"] = {
+      post: {
+        operationId: "payOrder",
+        summary: "Payer une commande",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { method: { type: "string", enum: ["card", "transfer"] } },
+                required: ["method"],
+              },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "",
+            content: {
+              "application/json": {
+                schema: { type: "object", properties: { paid: { type: "boolean" } } },
+              },
+            },
+          },
+          "404": { description: "Not Found" },
+        },
+      },
+    };
+  }
+  return {
+    openapi: "3.0.0",
+    info: { title: "API", version: "1.0.0" },
+    paths: routes,
+    components: {
+      schemas: {
+        CreateOrderBody: {
+          type: "object",
+          properties: {
+            product_id: { type: "string", format: "uuid", description: "Le produit commandé" },
+            quantity: { type: "integer", minimum: 1 },
+            note: { type: "string", maxLength: 500 },
+          },
+          required: ["product_id", "quantity"],
+        },
+        CreateOrderResponse: {
+          type: "object",
+          properties: {
+            order: {
+              type: "object",
+              properties: {
+                id: { type: "string", format: "uuid" },
+                status: { type: "string", enum: ["pending", "confirmed"] },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+}
 
 /** Answers a GET under /admin/v1, `path` its segments, still encoded. */
 function admin(request: IncomingMessage, path: string[], query: URLSearchParams, prefix: string) {
@@ -518,6 +640,10 @@ const server = createServer((request, response) => {
     }
     if (path[0] === "control") {
       return send(response, 200, control(request, path[1], prefix));
+    }
+    // Its OpenAPI, public: an API of revision 2 serves it.
+    if (path.length === 1 && path[0] === "docs-json" && prefix.startsWith("r2/")) {
+      return send(response, 200, openApiOf(prefix.slice("r2/".length)));
     }
     if (path[0] !== "admin" || path[1] !== "v1") {
       throw notFound(method, url.pathname);

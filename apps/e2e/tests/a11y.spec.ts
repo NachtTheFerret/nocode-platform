@@ -44,6 +44,7 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   },
   { name: "flux as a list", path: (paths) => paths.flux("?view=list") },
   { name: "workflow", path: (paths) => paths.workflow() },
+  { name: "api with its routes", path: (paths) => paths.fluxApplication() },
   { name: "workflow in the request", path: (paths) => paths.workflow("pay-order") },
   { name: "application", path: (paths) => paths.application() },
   { name: "application of a refused key", path: (paths) => paths.application("api", "production") },

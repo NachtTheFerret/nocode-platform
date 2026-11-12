@@ -26,6 +26,7 @@ import type { z } from "zod";
 
 import { type ApiEnv, ENV } from "#src/env";
 import { environmentAgent, LOOKUP, RefusedAddress } from "#src/projects/addresses";
+import { type OpenApiDocument, openApiDocumentSchema } from "#src/projects/routes";
 
 /** Long enough for a server far away, short enough for a page that waits on it. */
 export const ADMIN_TIMEOUT_MS = 5000;
@@ -41,6 +42,9 @@ export const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
 
 /** The most the description of an app takes: names and paths, far below this. */
 export const MAX_APP_BYTES = 1024 * 1024;
+
+/** The most of an OpenAPI document the platform reads: the routes of an app, with their schemas. */
+export const MAX_OPENAPI_BYTES = 4 * 1024 * 1024;
 
 /** What the platform repeats of what an environment says: a message to show, not a document. */
 const MAX_ECHO = 300;
@@ -347,6 +351,39 @@ export class AdminClient implements OnApplicationShutdown {
     const response = await call(this.agent, { url, key: "" }, new URL(url));
     await discard(response);
     return { status: response.status };
+  }
+
+  /**
+   * The OpenAPI document an API serves at /docs-json, which documents its routes: public, asked
+   * without a key, through the same agent (the same addresses refused, the same 5 s). An API that
+   * serves none answers 404: its project was generated before, `outdated`.
+   */
+  async openApi(url: string): Promise<OpenApiDocument> {
+    const target = { url, key: "" };
+    const address = new URL(`${url}/docs-json`);
+    return this.shared(`${url} docs-json`, async () => {
+      const response = await call(this.agent, target, address);
+      if (response.status === 404) {
+        await discard(response);
+        throw new EnvironmentError(
+          "outdated",
+          `${url} serves no /docs-json: regenerate the project, its API documents its routes there`,
+        );
+      }
+      if (!response.ok) {
+        await discard(response);
+        throw problemOf(response.status, response.headers.get("location"), address);
+      }
+      const text = await textOf(target, "docs-json", response, MAX_OPENAPI_BYTES);
+      const parsed = openApiDocumentSchema.safeParse(parse(text));
+      if (!parsed.success) {
+        throw new EnvironmentError(
+          "incompatible",
+          `What ${url} serves at /docs-json is no OpenAPI document`,
+        );
+      }
+      return parsed.data;
+    });
   }
 
   /** What an environment said of its revision lately, without asking it: none once forgotten. */

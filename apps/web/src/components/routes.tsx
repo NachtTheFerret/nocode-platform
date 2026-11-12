@@ -1,0 +1,351 @@
+import { Link } from "@tanstack/react-router";
+import { ChevronRight } from "lucide-react";
+
+import { useReadApplicationRoutes } from "#src/api/generated/api";
+import type { ApplicationRoutesRoutesItem } from "#src/api/generated/api.schemas";
+import { CopyButton } from "#src/components/copy-button";
+import { LoadError, Loading } from "#src/components/load-state";
+import { Markdown } from "#src/components/markdown";
+import {
+  exampleOf,
+  fieldsOf,
+  type JsonSchema,
+  type SchemaField,
+  typeOf,
+} from "#src/lib/json-schema";
+import { type EnvironmentPlace, workflowLink } from "#src/lib/links";
+import { problemOf } from "#src/lib/runs";
+import { cn } from "#src/lib/utils";
+
+export type Route = ApplicationRoutesRoutesItem;
+
+/** The colour of a method, as API documentations draw it: read, write, change, delete. */
+const METHOD_TONE: Record<string, string> = {
+  GET: "text-sky-700 dark:text-sky-400",
+  POST: "text-green-800 dark:text-green-400",
+  PUT: "text-amber-800 dark:text-amber-400",
+  PATCH: "text-amber-800 dark:text-amber-400",
+  DELETE: "text-red-700 dark:text-red-400",
+};
+
+const PLACE: Record<string, string> = {
+  path: "chemin",
+  query: "requête",
+  header: "en-tête",
+  cookie: "cookie",
+};
+
+/** What a status says, beside its number. */
+const STATUS: Record<string, string> = {
+  "200": "OK",
+  "201": "Créé",
+  "204": "Sans contenu",
+  "400": "Entrée refusée",
+  "401": "Non authentifié",
+  "403": "Interdit",
+  "404": "Introuvable",
+  "409": "Conflit",
+  "422": "Refusé",
+};
+
+/** What the generated APIs say of a refusal, in English, as the console says it. */
+const SAID: Record<string, string> = {
+  "An input that is not valid": "Entrée invalide",
+  "Not Found": "Introuvable",
+};
+
+/** A path as the definition writes it (`/orders/:id`), as OpenAPI does (`/orders/{id}`). */
+export const openApiPath = (path: string) => path.replace(/:([A-Za-z_]\w*)/g, "{$1}");
+
+/** The route that starts a workflow: its method and its path. */
+export function routeOf(routes: Route[] | undefined, method: string, path: string) {
+  const wanted = openApiPath(path);
+  return routes?.find((route) => route.method === method.toUpperCase() && route.path === wanted);
+}
+
+/** A call of the route with curl: its required parameters and a body that fits. */
+export function curlOf(route: Route, base: string) {
+  const parameterValue = (name: string) => {
+    const parameter = route.parameters.find((item) => item.name === name);
+    return String(exampleOf(parameter?.schema ?? { type: "string" }));
+  };
+  const path = route.path.replace(/\{([^}]+)\}/g, (_, name: string) =>
+    encodeURIComponent(parameterValue(name)),
+  );
+  const query = route.parameters
+    .filter((parameter) => parameter.in === "query" && parameter.required)
+    .map((parameter) => `${parameter.name}=${encodeURIComponent(parameterValue(parameter.name))}`)
+    .join("&");
+  const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  const lines = [`curl -X ${route.method} ${quoted(`${base}${path}${query ? `?${query}` : ""}`)}`];
+  if (route.body?.schema) {
+    lines.push(
+      "  -H 'content-type: application/json'",
+      `  -d ${quoted(JSON.stringify(exampleOf(route.body.schema as JsonSchema)))}`,
+    );
+  }
+  return lines.join(" \\\n");
+}
+
+export function MethodBadge({ method }: { method: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-block w-14 shrink-0 font-mono text-xs font-semibold",
+        METHOD_TONE[method] ?? "text-muted-foreground",
+      )}
+    >
+      {method}
+    </span>
+  );
+}
+
+/** The fields of a body or a response, in a table that scrolls on a phone. */
+function Fields({ fields, label }: { fields: SchemaField[]; label: string }) {
+  return (
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+      className="overflow-x-auto rounded-lg border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-scroll=""
+    >
+      <table className="w-full text-sm">
+        <thead className="border-b text-left text-xs text-muted-foreground">
+          <tr>
+            <th className="px-3 py-1.5 font-medium">Champ</th>
+            <th className="px-3 py-1.5 font-medium">Type</th>
+            <th className="px-3 py-1.5 font-medium">Ce qu'il faut savoir</th>
+          </tr>
+        </thead>
+        <tbody>
+          {fields.map((field) => (
+            <tr key={field.path} className="border-b align-top last:border-0">
+              <td className="px-3 py-1.5 font-mono text-xs whitespace-nowrap">
+                {field.path}
+                {field.required && (
+                  <span className="ml-1 font-sans text-destructive" title="Requis">
+                    *<span className="sr-only"> requis</span>
+                  </span>
+                )}
+              </td>
+              <td className="px-3 py-1.5 text-xs whitespace-nowrap">{field.type}</td>
+              <td className="px-3 py-1.5 text-xs text-muted-foreground">
+                {[field.description, ...field.rules].filter(Boolean).join(" · ") || "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** What a schema gives: its fields, or its type when it has none. */
+function Shape({ schema, label }: { schema: JsonSchema; label: string }) {
+  const fields = fieldsOf(schema);
+  if (fields.length > 0) {
+    return <Fields fields={fields} label={label} />;
+  }
+  return <p className="text-sm text-muted-foreground">{typeOf(schema)}</p>;
+}
+
+/**
+ * How to call a route: its documentation, its parameters, the fields of its body, what it answers,
+ * and a call with curl at the address of the environment. The workflow it starts, when one does.
+ */
+export function RouteDoc({
+  route,
+  base,
+  workflow,
+  place,
+  level = 3,
+  described = true,
+}: {
+  route: Route;
+  /** The address of the API in the environment. */
+  base: string;
+  /** The slug of the workflow it starts. */
+  workflow?: string | undefined;
+  place: EnvironmentPlace;
+  /** The level of its headings. */
+  level?: 3 | 4;
+  /** Its documentation shown: not where the one of its workflow, the same, is already. */
+  described?: boolean;
+}) {
+  const Heading = `h${level}` as "h3";
+  const id = `${route.method}-${route.path}`.replace(/[^\w-]/g, "-");
+  const curl = curlOf(route, base);
+  return (
+    <div className="flex flex-col gap-4">
+      {described && route.description && <Markdown source={route.description} level={4} />}
+      {workflow && (
+        <p className="text-sm">
+          Lance le workflow{" "}
+          <Link
+            {...workflowLink(place, workflow)}
+            className="hit-area font-mono text-[0.8rem] underline underline-offset-4"
+          >
+            {workflow}
+          </Link>
+          .
+        </p>
+      )}
+      {route.parameters.length > 0 && (
+        <section aria-labelledby={`${id}-parameters`} className="flex flex-col gap-2">
+          <Heading id={`${id}-parameters`} className="text-sm font-semibold">
+            Paramètres
+          </Heading>
+          <Fields
+            label={`Paramètres de ${route.method} ${route.path}`}
+            fields={route.parameters.map((parameter) => ({
+              path: parameter.name,
+              type: parameter.schema ? typeOf(parameter.schema as JsonSchema) : "texte",
+              required: parameter.required,
+              description: [
+                PLACE[parameter.in] ? `dans ${PLACE[parameter.in]}` : null,
+                parameter.description,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              rules: [],
+            }))}
+          />
+        </section>
+      )}
+      {route.body?.schema && (
+        <section aria-labelledby={`${id}-body`} className="flex flex-col gap-2">
+          <Heading id={`${id}-body`} className="text-sm font-semibold">
+            Corps (JSON){route.body.required ? "" : ", facultatif"}
+          </Heading>
+          <Shape
+            schema={route.body.schema as JsonSchema}
+            label={`Corps de ${route.method} ${route.path}`}
+          />
+        </section>
+      )}
+      {route.responses.length > 0 && (
+        <section aria-labelledby={`${id}-responses`} className="flex flex-col gap-2">
+          <Heading id={`${id}-responses`} className="text-sm font-semibold">
+            Réponses
+          </Heading>
+          <ul className="flex flex-col gap-3">
+            {route.responses.map((response) => (
+              <li key={response.status} className="flex flex-col gap-1.5">
+                <p className="text-sm">
+                  <span
+                    className={cn(
+                      "font-mono font-semibold",
+                      response.status.startsWith("2")
+                        ? "text-status-completed"
+                        : "text-status-failed",
+                    )}
+                  >
+                    {response.status}
+                  </span>{" "}
+                  {response.description
+                    ? (SAID[response.description] ?? response.description)
+                    : (STATUS[response.status] ?? "")}
+                </p>
+                {response.schema && (
+                  <Shape
+                    schema={response.schema as JsonSchema}
+                    label={`Réponse ${response.status} de ${route.method} ${route.path}`}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section aria-labelledby={`${id}-example`} className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <Heading id={`${id}-example`} className="text-sm font-semibold">
+            Exemple d'appel
+          </Heading>
+          <CopyButton value={curl} label={`Copier l'appel de ${route.method} ${route.path}`} />
+        </div>
+        <pre
+          tabIndex={0}
+          aria-label={`Appel de ${route.method} ${route.path} avec curl`}
+          className="overflow-x-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          data-scroll=""
+        >
+          {curl}
+        </pre>
+      </section>
+    </div>
+  );
+}
+
+/** The routes of an API, read from its OpenAPI: each opens on how to call it. */
+export function RoutesSection({
+  projectId,
+  environmentId,
+  applicationId,
+  base,
+  workflowOf,
+  place,
+}: {
+  projectId: string;
+  environmentId: string;
+  applicationId: string;
+  base: string;
+  /** The workflow a route starts, by its method and path. */
+  workflowOf: (route: Route) => string | undefined;
+  place: EnvironmentPlace;
+}) {
+  const routes = useReadApplicationRoutes(projectId, environmentId, applicationId, {
+    query: { retry: false, staleTime: 60_000 },
+  });
+  return (
+    <section aria-labelledby="its-routes" className="flex flex-col gap-2">
+      <h2 id="its-routes" className="text-base font-semibold">
+        Routes
+      </h2>
+      {routes.isError ? (
+        problemOf(routes.error) === "outdated" ? (
+          <p className="text-sm text-muted-foreground">
+            Cette API ne sert pas la documentation de ses routes (/docs-json) : régénérez le projet.
+          </p>
+        ) : (
+          <LoadError onRetry={routes.refetch}>Ses routes n'ont pas pu se lire.</LoadError>
+        )
+      ) : !routes.data ? (
+        <Loading>Lecture de ses routes…</Loading>
+      ) : routes.data.routes.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Elle ne sert aucune route.</p>
+      ) : (
+        <ul className="flex flex-col divide-y rounded-xl border">
+          {routes.data.routes.map((route) => (
+            <li key={`${route.method} ${route.path}`}>
+              <details className="group">
+                <summary className="flex list-none items-center gap-2 px-3 py-2 text-sm outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground transition-transform duration-base group-open:rotate-90"
+                  />
+                  <MethodBadge method={route.method} />
+                  <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
+                    {route.path}
+                  </span>
+                  {route.summary && (
+                    <span
+                      className="ml-auto truncate text-xs text-muted-foreground"
+                      title={route.summary}
+                    >
+                      {route.summary}
+                    </span>
+                  )}
+                </summary>
+                <div className="border-t px-3 py-3">
+                  <RouteDoc route={route} base={base} workflow={workflowOf(route)} place={place} />
+                </div>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

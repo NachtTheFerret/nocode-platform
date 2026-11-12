@@ -121,6 +121,11 @@ const fallbacks = [
   http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
     HttpResponse.json({ applications: [] }),
   ),
+  // No route documented.
+  http.get(
+    "*/projects/:projectId/environments/:environmentId/applications/:applicationId/routes",
+    () => HttpResponse.json({ readAt: "2026-11-12T09:00:00.000Z", routes: [] }),
+  ),
 ];
 
 export function mockApi(...handlers: Parameters<typeof setupWorker>) {

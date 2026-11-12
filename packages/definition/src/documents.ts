@@ -71,11 +71,19 @@ const triggerSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("event"), event: eventName }),
 ]);
 
+/** The most a documentation holds: pages of it, not a book. */
+export const MAX_DESCRIPTION = 20_000;
+
 /** `workflows/<id>.json`. An HTTP trigger runs it in the request; any other, durably. */
 export const workflowSchema = z.strictObject({
   id: slug,
   version,
   label,
+  /**
+   * Its documentation, in Markdown: what it is for, how to call it. The console shows it on the
+   * page of the workflow and of its route; the OpenAPI of the API gives it to its route.
+   */
+  description: z.string().max(MAX_DESCRIPTION).optional(),
   module,
   trigger: triggerSchema,
   input: fieldsSchema.optional(),

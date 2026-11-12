@@ -6,6 +6,7 @@ import {
   Get,
   HttpCode,
   Inject,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -28,6 +29,7 @@ import {
 } from "@nestjs/swagger";
 import {
   adminEngineSchema,
+  applicationRoutesSchema,
   adminMetaSchema,
   adminRunSchema,
   adminRunsSchema,
@@ -56,6 +58,7 @@ import { z } from "zod";
 import { AdminClient, EnvironmentErrorFilter } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ProjectsService } from "#src/projects/projects.service";
+import { routesOf } from "#src/projects/routes";
 
 /** The most runs the platform asks for in a page. */
 const MAX_RUNS_PER_PAGE = 100;
@@ -64,6 +67,7 @@ const projectParams = z.object({ projectId: z.uuid() });
 const environmentParams = projectParams.extend({ environmentId: z.uuid() });
 const applicationParams = projectParams.extend({ applicationId: z.uuid() });
 const runParams = environmentParams.extend({ runId: z.uuid() });
+const deploymentParams = environmentParams.extend({ applicationId: z.uuid() });
 const stepParams = runParams.extend({ key: z.string().min(1) });
 const runsQuery = z.object({
   workflow: z.string().optional(),
@@ -322,6 +326,26 @@ export class ProjectsController {
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
     return this.health.health(params);
+  }
+
+  /**
+   * The routes an API of the environment serves, as the OpenAPI it serves says: what each takes,
+   * gives and is for. Read without its key: the document is public.
+   */
+  @Get(":projectId/environments/:environmentId/applications/:applicationId/routes")
+  @RelaysAnEnvironment(applicationRoutesSchema, "ApplicationRoutes", "applicationId")
+  @SerializeOptions({ schema: applicationRoutesSchema })
+  async readApplicationRoutes(
+    @Param({ schema: deploymentParams }) params: z.output<typeof deploymentParams>,
+  ) {
+    const deployed = (await this.projects.deployed(params)).find(
+      (item) => item.applicationId === params.applicationId,
+    );
+    if (deployed?.type !== "api") {
+      throw new NotFoundException("No API of this id is deployed in this environment");
+    }
+    const document = await this.admin.openApi(deployed.url);
+    return { readAt: new Date().toISOString(), routes: routesOf(document) };
   }
 
   /** What each API of the environment says it runs: read now, or kept from its last answer. */

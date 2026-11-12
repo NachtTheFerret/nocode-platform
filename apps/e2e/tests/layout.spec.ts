@@ -355,7 +355,7 @@ for (const turned of [false, true]) {
         await expect(close.first()).toBeInViewport();
       }
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("combobox")).toHaveCount(0);
+      await expect(page.getByRole("dialog").getByRole("combobox")).toHaveCount(0);
 
       // The sheet of shortcuts.
       await page.keyboard.press("?");

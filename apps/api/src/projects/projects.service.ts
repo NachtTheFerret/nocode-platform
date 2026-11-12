@@ -27,6 +27,7 @@ import {
   MAX_APPLICATIONS,
   type newApplicationSchema,
   type Project,
+  type renameProjectSchema,
   type saveEnvironmentSchema,
   slugOf,
 } from "@repo/schemas";
@@ -182,6 +183,8 @@ export class ProjectsService {
       id: project.id,
       slug: project.slug,
       name: project.name,
+      icon: project.icon as Project["icon"],
+      color: project.color as Project["color"],
       createdAt: project.createdAt.toISOString(),
       applications: (applicationsOf.get(project.id) ?? []).map(applicationOf),
       environments: (environmentsOf.get(project.id) ?? []).map((row) => {
@@ -194,6 +197,8 @@ export class ProjectsService {
           id: row.id,
           slug: row.slug,
           name: row.name,
+          icon: row.icon as Environment["icon"],
+          color: row.color as Environment["color"],
           url: deployed[0]?.url ?? null,
           createdAt: row.createdAt.toISOString(),
           deployments: deployed,
@@ -238,7 +243,7 @@ export class ProjectsService {
         this.db.transaction(async (tx) => {
           const [project] = await tx
             .insert(projectsTable)
-            .values({ slug, name: body.name })
+            .values({ slug, name: body.name, icon: body.icon ?? null, color: body.color ?? null })
             .returning({ id: projectsTable.id });
           const applications =
             body.applications && body.applications.length > 0
@@ -264,6 +269,8 @@ export class ProjectsService {
                   body.environment.slug ??
                   freeSlug(slugOf(body.environment.name, "environnement"), new Set()),
                 name: body.environment.name,
+                icon: body.environment.icon ?? null,
+                color: body.environment.color ?? null,
               })
               .returning();
             for (const item of body.environment.deployments) {
@@ -276,10 +283,18 @@ export class ProjectsService {
     return this.project(id);
   }
 
-  async rename(projectId: string, name: string): Promise<Project> {
+  /** Its name, and its icon and colour when the form gives them (null takes them away). */
+  async rename(
+    projectId: string,
+    { name, icon, color }: z.output<typeof renameProjectSchema>,
+  ): Promise<Project> {
     const renamed = await this.db
       .update(projectsTable)
-      .set({ name })
+      .set({
+        name,
+        ...(icon === undefined ? {} : { icon }),
+        ...(color === undefined ? {} : { color }),
+      })
       .where(eq(projectsTable.id, projectId))
       .returning({ id: projectsTable.id });
     if (renamed.length === 0) {
@@ -406,7 +421,14 @@ export class ProjectsService {
             const applications = await this.applicationsOf(tx, projectId);
             const [environment] = await tx
               .insert(environmentsTable)
-              .values({ projectId, slug, name: body.name })
+              .values({
+                projectId,
+                slug,
+                name: body.name,
+                ...("deployments" in body
+                  ? { icon: body.icon ?? null, color: body.color ?? null }
+                  : {}),
+              })
               .returning();
             if ("url" in body) {
               const api = applications.find((row) => row.type === "api")!;
@@ -449,7 +471,11 @@ export class ProjectsService {
         await this.lockProject(tx, projectId);
         const [environment] = await tx
           .update(environmentsTable)
-          .set({ name: body.name })
+          .set({
+            name: body.name,
+            ...(body.icon === undefined ? {} : { icon: body.icon }),
+            ...(body.color === undefined ? {} : { color: body.color }),
+          })
           .where(
             and(
               eq(environmentsTable.id, environmentId),

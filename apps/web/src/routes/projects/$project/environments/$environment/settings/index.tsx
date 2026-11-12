@@ -56,7 +56,7 @@ function EnvironmentSettingsPage() {
   return (
     <>
       <PageTitle parts={["Réglages", environment.name, project.name]} />
-      <PageHeader width="form" crumbs={crumbs} environment={environment.name} />
+      <PageHeader width="form" crumbs={crumbs} environment={environment} />
       <PageBody width="form" className="gap-6">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-2">

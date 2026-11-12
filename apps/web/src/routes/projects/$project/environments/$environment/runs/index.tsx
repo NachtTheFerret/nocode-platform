@@ -186,7 +186,7 @@ function RunsPage() {
       <PageTitle parts={["Runs", environment?.name]} />
       <PageHeader
         crumbs={crumbs}
-        environment={environment?.name}
+        environment={environment}
         actions={
           <>
             {!phone && liveToggle}

@@ -146,7 +146,7 @@ describe("production", () => {
   it("is marked in a colour of its own, never in the red of a failure", async () => {
     const screen = await render(
       <>
-        <PageHeader crumbs={[{ label: "Production" }]} environment="Production" />
+        <PageHeader crumbs={[{ label: "Production" }]} environment={{ name: "Production" }} />
         <span className="text-status-failed">Échoué</span>
       </>,
     );

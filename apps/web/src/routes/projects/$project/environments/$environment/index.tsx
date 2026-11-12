@@ -90,7 +90,7 @@ function EnvironmentPage() {
       <PageTitle parts={["Tableau de bord", environment.name, project?.name]} />
       <PageHeader
         crumbs={crumbs}
-        environment={environment.name}
+        environment={environment}
         actions={
           <HeaderAction
             icon={<Settings aria-hidden />}

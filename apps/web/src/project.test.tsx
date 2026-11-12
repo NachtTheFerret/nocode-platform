@@ -102,7 +102,7 @@ describe("the view of a project", () => {
       )
       .toBeVisible();
     const api = cellOf(screen, 1, 0);
-    await expect.element(api.getByText("Répond")).toBeVisible();
+    await expect.element(api.getByRole("link", { name: /^Répond :/ })).toBeVisible();
     await expect.element(api.getByText("http://localhost:3000")).toBeVisible();
     await expect.element(api.getByText(/^2 échecs en 24 h, dernier/)).toBeVisible();
     await expect.element(cellOf(screen, 2, 0).getByText("HTTP 200")).toBeVisible();
@@ -112,7 +112,7 @@ describe("the view of a project", () => {
     const screen = await renderApp(page);
     const cell = cellOf(screen, 1, 1);
 
-    await expect.element(cell.getByText("Clé refusée")).toBeVisible();
+    await expect.element(cell.getByRole("link", { name: /^Clé refusée :/ })).toBeVisible();
     await expect
       .element(
         cell.getByRole("link", { name: "Remplacer la clé d'API principale dans Production" }),
@@ -252,7 +252,9 @@ describe("the view of a project", () => {
     );
     const screen = await renderApp(page);
     const main = screen.getByRole("main");
-    await expect.element(cellOf(screen, 1, 0).getByText("Répond")).toBeVisible();
+    await expect
+      .element(cellOf(screen, 1, 0).getByRole("link", { name: /^Répond :/ }))
+      .toBeVisible();
 
     down = true;
     // Back to the tab: what is shown is read again.
@@ -261,7 +263,9 @@ describe("the view of a project", () => {
     await expect
       .poll(() => screen.queryClient.getQueryState(getListProjectsQueryKey())?.status)
       .toBe("error");
-    await expect.element(cellOf(screen, 1, 0).getByText("Répond")).toBeVisible();
+    await expect
+      .element(cellOf(screen, 1, 0).getByRole("link", { name: /^Répond :/ }))
+      .toBeVisible();
     // The re-read that failed is said, for a reason of the tool, not of an environment.
     const notice = main.getByText(/Le projet n'a pas pu être relu/);
     await expect.element(notice).toBeVisible();

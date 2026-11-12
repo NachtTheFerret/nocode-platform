@@ -68,6 +68,13 @@ export const overviewLink = ({ project, environment }: EnvironmentSlugs) =>
     params: { project, environment },
   });
 
+/** An application in an environment: how it answers, what its workflows did. */
+export const applicationLink = ({ project, environment }: EnvironmentSlugs, app: string) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/apps/$app",
+    params: { project, environment, app },
+  });
+
 /** The workflows of an environment, filtered. */
 export const workflowsLink = (
   { project, environment }: EnvironmentSlugs,

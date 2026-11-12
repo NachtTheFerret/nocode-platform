@@ -22,6 +22,7 @@ import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { countOf } from "#src/lib/format";
 import {
+  applicationLink,
   type EnvironmentPlace,
   homeLink,
   newProjectLink,
@@ -249,6 +250,7 @@ function EnvironmentGroup({
               <ApplicationRow
                 key={application.id}
                 application={application}
+                place={place}
                 environment={environment}
                 health={health.data}
                 failed={health.isError}
@@ -371,12 +373,14 @@ export function StateDisc({
 /** An application in the environment: its type, in the colour of its state, and its failures. */
 function ApplicationRow({
   application,
+  place,
   environment,
   health,
   failed,
   rail,
 }: {
   application: Project["applications"][number];
+  place: EnvironmentPlace;
   environment: Environment;
   health: EnvironmentHealth | undefined;
   failed: boolean;
@@ -397,51 +401,56 @@ function ApplicationRow({
     failures > 0 ? `, ${countOf(failures, "échec")} en 24 h` : ""
   }`;
   return (
-    <li
-      title={`${application.name} · ${said}`}
-      className={cn(
-        "flex items-center gap-2 rounded-md text-sm pointer-coarse:min-h-11",
-        rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1",
-        !deployed && "opacity-70",
-      )}
-    >
-      <span
-        aria-hidden
+    <li>
+      <Link
+        {...applicationLink(place, application.slug)}
+        title={`${application.name} · ${said}`}
         className={cn(
-          "relative flex size-4 shrink-0 items-center justify-center",
-          !deployed &&
-            "rounded-sm outline-1 outline-offset-1 outline-muted-foreground outline-dashed",
+          ROW,
+          CURRENT,
+          "group/app text-sm text-foreground",
+          rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1",
+          !deployed && "opacity-70",
         )}
       >
-        <Icon className={cn("size-4", look.tone)} />
-        <StateDisc disc={look.disc} className="ring-2 ring-sidebar" />
-      </span>
-      <span className={cn("flex min-w-0 flex-1 flex-col", rail && "sr-only")}>
-        <span title={application.name} className="truncate">
-          {application.name}
-        </span>
-        {/* A touch screen has no tooltip: why it does not answer, under its name. */}
-        {look.disc !== null && (
-          <span
-            aria-hidden
-            className="hidden text-xs whitespace-nowrap text-muted-foreground pointer-coarse:block"
-          >
-            {look.short}
-          </span>
-        )}
-      </span>
-      <span className="sr-only">{said}</span>
-      {!rail && failures > 0 && (
         <span
           aria-hidden
           className={cn(
-            "shrink-0 rounded px-1.5 font-mono text-xs text-status-failed",
-            lately && "bg-status-failed/15",
+            "relative flex size-4 shrink-0 items-center justify-center",
+            !deployed &&
+              "rounded-sm outline-1 outline-offset-1 outline-muted-foreground outline-dashed",
           )}
         >
-          {failures}
+          <Icon className={cn("size-4", look.tone)} />
+          <StateDisc disc={look.disc} className="ring-2 ring-sidebar" />
         </span>
-      )}
+        <span className={cn("flex min-w-0 flex-1 flex-col", rail && "sr-only")}>
+          <span title={application.name} className="truncate">
+            {application.name}
+          </span>
+          {/* A touch screen has no tooltip: why it does not answer, under its name. */}
+          {look.disc !== null && (
+            <span
+              aria-hidden
+              className="hidden text-xs whitespace-nowrap text-muted-foreground group-aria-[current=page]/app:text-sidebar-accent-foreground pointer-coarse:block"
+            >
+              {look.short}
+            </span>
+          )}
+        </span>
+        <span className="sr-only">{said}</span>
+        {!rail && failures > 0 && (
+          <span
+            aria-hidden
+            className={cn(
+              "shrink-0 rounded px-1.5 font-mono text-xs text-status-failed",
+              lately && "bg-status-failed/15",
+            )}
+          >
+            {failures}
+          </span>
+        )}
+      </Link>
     </li>
   );
 }

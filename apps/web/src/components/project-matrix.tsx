@@ -22,6 +22,7 @@ import { Time } from "#src/components/time";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { countOf, ofName } from "#src/lib/format";
 import {
+  applicationLink,
   environmentSettingsLink,
   overviewLink,
   placeOf,
@@ -374,7 +375,17 @@ function Cell({
           <Icon className={cn("size-4", look.tone)} />
           <StateDisc disc={look.disc} />
         </span>
-        <span className={cn("font-medium", look.tone)}>{look.short}</span>
+        <Link
+          {...applicationLink(place, application.slug)}
+          className={cn("hit-area font-medium underline-offset-4 hover:underline", look.tone)}
+        >
+          {/* Its visible word first in its name, as a voice control reads it. */}
+          {look.short}
+          <span className="sr-only">
+            {" "}
+            : {application.name} dans {environment.name}
+          </span>
+        </Link>
       </span>
       <code className="font-mono text-xs wrap-anywhere text-muted-foreground">
         {deployment.url}

@@ -1,0 +1,341 @@
+import { Link } from "@tanstack/react-router";
+import { AppWindow, ExternalLink, Server, Settings } from "lucide-react";
+
+import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
+import type { Application, Environment, Project } from "#src/api/generated/api.schemas";
+import { CopyButton } from "#src/components/copy-button";
+import { LoadError, Loading } from "#src/components/load-state";
+import { PageHeading } from "#src/components/page-heading";
+import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
+import { STATUS_TEXT } from "#src/components/status";
+import { Time } from "#src/components/time";
+import { buttonVariants } from "#src/components/ui/button";
+import { WorkflowCards, WorkflowsTable } from "#src/components/workflows-list";
+import { countOf, formatCount, ofName } from "#src/lib/format";
+import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
+import { environmentQuery } from "#src/lib/polling";
+import { PROBLEM } from "#src/lib/runs";
+import { cn } from "#src/lib/utils";
+import { workflowGroups } from "#src/lib/workflow-rows";
+
+/** « la racine et orders »: what an API serves, as its description says. */
+function servesText(serves: { root: boolean; modules: string[] }) {
+  const parts = [...(serves.root ? ["la racine"] : []), ...serves.modules];
+  return parts.length === 0 ? "rien encore" : parts.join(parts.length > 2 ? ", " : " et ");
+}
+
+/** A figure of the application, and where it leads when it leads somewhere. */
+function Figure({
+  label,
+  value,
+  tone,
+  hint,
+  link,
+}: {
+  label: string;
+  value: string;
+  tone?: string | undefined;
+  hint?: React.ReactNode;
+  link?: ReturnType<typeof runsLink> | undefined;
+}) {
+  const shown = (
+    <span className={cn("font-mono text-2xl font-semibold tabular-nums", tone)}>{value}</span>
+  );
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-xl border bg-card px-4 py-3">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd>
+        {link ? (
+          <Link {...link} className="hit-area underline-offset-4 hover:underline">
+            {shown}
+          </Link>
+        ) : (
+          shown
+        )}
+      </dd>
+      <dd className="min-h-4 text-xs text-muted-foreground">{hint}</dd>
+    </div>
+  );
+}
+
+/**
+ * An application in an environment: how it answers, at which address, what it serves; for an API
+ * what its workflows did and its workflows; for a web app the status of its page. Not deployed
+ * there, where to give its address.
+ */
+export function ApplicationView({
+  project,
+  environment,
+  application,
+  place,
+}: {
+  project: Project;
+  environment: Environment;
+  application: Application;
+  place: EnvironmentPlace;
+}) {
+  const health = useEnvironmentHealth(place);
+  const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
+    query: { retry: false, staleTime: 60_000 },
+  });
+  const up = !health.isError && health.data?.environment.state === "up";
+  const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
+    query: { ...environmentQuery, enabled: up && application.type === "api" },
+  });
+  const deployment = environment.deployments.find(
+    (candidate) => candidate.applicationId === application.id,
+  );
+  const mine = health.data?.applications.find((item) => item.applicationId === application.id);
+  const look = lookOf(deployment !== undefined, mine, health.isError);
+  const Icon = application.type === "web" ? AppWindow : Server;
+  const described = plan.data?.applications.find(
+    (item) => item.applicationId === application.id,
+  )?.plan;
+  const settings = { ...environmentSettingsLink(place), hash: application.slug };
+
+  const head = (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <PageHeading>
+          <span className="inline-flex items-center gap-2">
+            <span aria-hidden className="relative flex shrink-0">
+              <Icon className={cn("size-5", look.tone)} />
+              <StateDisc disc={look.disc} />
+            </span>
+            {application.name}
+          </span>
+        </PageHeading>
+        <span className="rounded border px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+          {application.slug}
+        </span>
+        <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">
+          {application.type === "web" ? "Web" : "API"}
+        </span>
+        <span className={cn("text-sm", look.tone)}>{look.short}</span>
+      </div>
+      {deployment && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <code className="min-w-0 font-mono text-xs wrap-anywhere">{deployment.url}</code>
+            <CopyButton
+              value={deployment.url}
+              label={`Copier l'adresse ${ofName(application.name)}`}
+            />
+          </span>
+          {application.type === "api" &&
+            mine?.revision !== null &&
+            mine?.revision !== undefined && (
+              <span>API d'administration v1, révision {mine.revision}</span>
+            )}
+          {described && (
+            <span>
+              Sert {servesText(described.serves)} · port {described.port}
+            </span>
+          )}
+          {application.type === "api" && (
+            <a
+              href={`${deployment.url}/docs`}
+              target="_blank"
+              rel="noreferrer"
+              className="hit-area inline-flex items-center gap-1 underline underline-offset-4"
+            >
+              Documentation <ExternalLink aria-hidden className="size-3.5" />
+              <span className="sr-only"> (nouvel onglet)</span>
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  if (!deployment) {
+    return (
+      <>
+        {head}
+        <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed p-4">
+          <p>
+            {application.name} n'est pas déployée dans {environment.name}.
+          </p>
+          <Link {...settings} className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Settings aria-hidden /> Ajouter son adresse
+          </Link>
+        </div>
+      </>
+    );
+  }
+  if (health.isError) {
+    return (
+      <>
+        {head}
+        <LoadError onRetry={health.refetch}>
+          L'outil n'a pas pu vérifier cet environnement.
+        </LoadError>
+      </>
+    );
+  }
+  if (!health.data) {
+    return (
+      <>
+        {head}
+        <Loading>Vérification de l'application…</Loading>
+      </>
+    );
+  }
+  if (mine && mine.state !== "up") {
+    return (
+      <>
+        {head}
+        <LoadError
+          onRetry={health.refetch}
+          detail={mine.message}
+          actions={
+            <Link {...settings} className={buttonVariants({ variant: "ghost" })}>
+              {mine.state === "refused"
+                ? `Remplacer la clé ${ofName(application.name)}`
+                : "Ouvrir les réglages"}
+            </Link>
+          }
+        >
+          {PROBLEM[mine.state]}
+        </LoadError>
+        <Resources />
+      </>
+    );
+  }
+
+  if (application.type === "web") {
+    return (
+      <>
+        {head}
+        <dl className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-3">
+          <Figure label="Réponse" value={mine?.http ? `HTTP ${mine.http.status}` : "—"} />
+          <Figure label="Vérifiée" value="" hint={<Time value={health.data.checkedAt} />} />
+        </dl>
+        <Resources />
+      </>
+    );
+  }
+
+  const figures = mine?.figures;
+  const groups = workflowGroups({
+    applications: project.applications,
+    plan: plan.data,
+    workflows: workflows.data,
+    health: health.data,
+  }).filter((group) => group.application?.id === application.id);
+  const rows = groups.flatMap((group) => group.rows);
+  // A tile leads to the runs of a workflow only when the application has just one that runs apart.
+  const durable = rows.filter((row) => !row.inRequest);
+  const only = durable.length === 1 ? durable[0]!.slug : undefined;
+  const failing = rows.filter((row) => (row.recent?.failed ?? 0) > 0);
+  return (
+    <>
+      {head}
+      {figures ? (
+        <dl className="grid grid-cols-2 gap-3 @2xl/page:grid-cols-4">
+          <Figure
+            label={`Lancés en ${figures.recent?.hours ?? 24} h`}
+            value={figures.recent ? formatCount(figures.recent.runs) : "—"}
+            link={only ? runsLink(place, { workflow: only }) : undefined}
+          />
+          <Figure
+            label={`Échoués en ${figures.recent?.hours ?? 24} h`}
+            value={figures.recent ? formatCount(figures.recent.failed) : "—"}
+            tone={(figures.recent?.failed ?? 0) > 0 ? STATUS_TEXT.failed : undefined}
+            hint={
+              figures.lastFailedAt && (
+                <>
+                  dernier <Time value={figures.lastFailedAt} />
+                </>
+              )
+            }
+            link={only ? runsLink(place, { workflow: only, status: "failed" }) : undefined}
+          />
+          <Figure label="Runs actifs" value={formatCount(figures.active)} />
+          <Figure
+            label="En retard"
+            value={figures.overdue === null ? "—" : formatCount(figures.overdue)}
+            tone={(figures.overdue ?? 0) > 0 ? "text-status-waiting" : undefined}
+          />
+        </dl>
+      ) : (
+        <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+          Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows. Régénérez le projet
+          pour la révision 2 de l'API d'administration.
+        </p>
+      )}
+      {failing.length > 0 && (
+        <section aria-labelledby="failing" className="flex flex-col gap-2">
+          <h2 id="failing" className="text-base font-semibold">
+            Échecs
+          </h2>
+          <ul className="flex flex-col gap-1 text-sm">
+            {failing.map((row) => (
+              <li key={row.slug}>
+                <Link
+                  {...runsLink(place, { workflow: row.slug, status: "failed" })}
+                  className="hit-area inline-flex flex-wrap items-baseline gap-x-2 underline-offset-4 hover:underline"
+                >
+                  <span className="font-mono">{row.slug}</span>
+                  <span className={STATUS_TEXT.failed}>
+                    {countOf(row.recent!.failed, "échec")} en {row.recent!.hours} h
+                  </span>
+                  {row.lastFailedAt && (
+                    <span className="text-xs text-muted-foreground">
+                      dernier <Time value={row.lastFailedAt} />
+                    </span>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section aria-labelledby="its-workflows" className="flex flex-col gap-2">
+        <h2 id="its-workflows" className="text-base font-semibold">
+          Workflows
+        </h2>
+        {workflows.isError && !workflows.data ? (
+          <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
+        ) : !workflows.data || plan.isPending ? (
+          <Loading>Chargement des workflows…</Loading>
+        ) : rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            {described
+              ? "Elle ne décrit aucun workflow."
+              : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
+          </p>
+        ) : (
+          <>
+            <WorkflowsTable
+              groups={groups}
+              described={false}
+              project={project}
+              place={place}
+              health={health.data}
+            />
+            <WorkflowCards groups={groups} described={false} place={place} />
+          </>
+        )}
+      </section>
+      <Resources />
+    </>
+  );
+}
+
+function Resources() {
+  return (
+    <section
+      aria-labelledby="its-resources"
+      className="flex flex-col gap-1 rounded-xl border border-dashed p-4"
+    >
+      <div className="flex items-center gap-2">
+        <h2 id="its-resources" className="text-base font-semibold">
+          Ressources
+        </h2>
+        <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">À venir</span>
+      </div>
+      <p className="text-sm text-muted-foreground">Mémoire, processeur, réseau et journaux.</p>
+    </section>
+  );
+}

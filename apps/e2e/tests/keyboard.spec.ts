@@ -169,6 +169,7 @@ const PAGES = [
     (paths: { environmentSettings: () => string }) => paths.environmentSettings(),
   ],
   ["overview", (paths: { environment: (name?: "local") => string }) => paths.environment("local")],
+  ["workflows", (paths: { workflows: () => string }) => paths.workflows()],
   ["runs", (paths: { runs: () => string }) => paths.runs()],
   [
     "run",

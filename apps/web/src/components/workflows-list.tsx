@@ -1,0 +1,487 @@
+import { Link } from "@tanstack/react-router";
+import { AppWindow, Search, Server } from "lucide-react";
+import { useId } from "react";
+
+import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
+import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
+import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
+import { STATUS_TEXT } from "#src/components/status";
+import { Time } from "#src/components/time";
+import { Input } from "#src/components/ui/input";
+import { Segmented } from "#src/components/ui/segmented";
+import { countOf, formatCount } from "#src/lib/format";
+import { type EnvironmentPlace, runsLink } from "#src/lib/links";
+import { environmentQuery } from "#src/lib/polling";
+import { cn } from "#src/lib/utils";
+import {
+  keepsRow,
+  type WorkflowFilter,
+  type WorkflowGroup,
+  workflowGroups,
+  type WorkflowRow,
+} from "#src/lib/workflow-rows";
+
+/** What the address of the page says: which workflows, of which application, with which words. */
+export interface WorkflowsSearch {
+  show?: "failing" | "late" | "disabled" | undefined;
+  app?: string | undefined;
+  q?: string | undefined;
+}
+
+const FILTERS: { value: WorkflowFilter; label: string }[] = [
+  { value: "all", label: "Tous" },
+  { value: "failing", label: "Avec des échecs" },
+  { value: "late", label: "En retard" },
+  { value: "disabled", label: "Désactivés" },
+];
+
+/**
+ * The workflows of an environment: those the description of each API claims, under it, in the
+ * order of the chain; then those of the database no description claims. Filtered by what they did
+ * (counted on the whole list), by application and by words.
+ */
+export function WorkflowsList({
+  project,
+  environmentName,
+  place,
+  search,
+  onSearch,
+}: {
+  project: Project;
+  environmentName: string;
+  place: EnvironmentPlace;
+  search: WorkflowsSearch;
+  onSearch: (change: Partial<WorkflowsSearch>) => void;
+}) {
+  const id = useId();
+  const health = useEnvironmentHealth(place);
+  const up = !health.isError && health.data?.environment.state === "up";
+  const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
+    query: { ...environmentQuery, enabled: up },
+  });
+  const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
+    query: { retry: false, staleTime: 60_000 },
+  });
+  const groups = workflowGroups({
+    applications: project.applications,
+    plan: plan.data,
+    workflows: workflows.data,
+    health: health.data,
+  });
+  const all = groups.flatMap((group) => group.rows);
+  const filter: WorkflowFilter = search.show ?? "all";
+  const words = (search.q ?? "").trim().toLowerCase();
+  const shown = groups
+    .filter((group) => !search.app || group.application?.slug === search.app)
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter(
+        (row) =>
+          keepsRow[filter](row) &&
+          (words === "" ||
+            row.slug.toLowerCase().includes(words) ||
+            row.name.toLowerCase().includes(words)),
+      ),
+    }))
+    .filter((group) => group.rows.length > 0);
+  const count = shown.reduce((sum, group) => sum + group.rows.length, 0);
+  const described = groups.some((group) => group.application !== null);
+  const applications = new Set(
+    groups.flatMap((group) => (group.application ? [group.application.id] : [])),
+  );
+
+  if (health.isError) {
+    return (
+      <LoadError onRetry={health.refetch}>L'outil n'a pas pu vérifier cet environnement.</LoadError>
+    );
+  }
+  if (!health.data) {
+    return <Loading>Vérification de l'environnement…</Loading>;
+  }
+  if (health.data.environment.state === "none") {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Aucune API n'est déployée dans {environmentName}.
+      </p>
+    );
+  }
+  if (!up) {
+    return (
+      <LoadError onRetry={health.refetch}>
+        Aucune API ne répond dans {environmentName} : ses workflows ne se lisent pas.
+      </LoadError>
+    );
+  }
+  if (workflows.isError && !workflows.data) {
+    return <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>;
+  }
+  if (!workflows.data || plan.isPending) {
+    return <Loading>Chargement des workflows…</Loading>;
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="-mt-2 text-sm text-muted-foreground">
+        {countOf(all.length, "workflow")}
+        {described && ` dans ${countOf(applications.size, "application")}`}
+        {" · lu "}
+        <Time value={health.data.checkedAt} />
+      </p>
+      <StaleNotice query={workflows}>
+        Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+      </StaleNotice>
+      {!described && (
+        <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+          Les API de {environmentName} ne décrivent pas leurs workflows : régénérez le projet pour
+          la révision 2 de l'API d'administration, et voir à quelle application chacun appartient et
+          ce qui le déclenche.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative flex min-w-0 flex-1 basis-52 items-center">
+          <span className="sr-only">Chercher un workflow</span>
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            value={search.q ?? ""}
+            placeholder="Chercher un workflow"
+            className="pl-8"
+            onChange={(event) => onSearch({ q: event.target.value || undefined })}
+          />
+        </label>
+        {described && (
+          <label className="flex items-center gap-2 text-sm">
+            <span className="sr-only">Application</span>
+            <select
+              value={search.app ?? ""}
+              onChange={(event) => onSearch({ app: event.target.value || undefined })}
+              className="h-8 rounded-md border bg-background px-2 text-sm pointer-coarse:h-11"
+            >
+              <option value="">Toutes les applications</option>
+              {project.applications
+                .filter((application) => applications.has(application.id))
+                .map((application) => (
+                  <option key={application.id} value={application.slug}>
+                    {application.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        <Segmented
+          label="Quels workflows"
+          size="sm"
+          value={filter}
+          options={FILTERS.map((option) => ({
+            value: option.value,
+            label: `${option.label} ${all.filter(keepsRow[option.value]).length}`,
+          }))}
+          onChange={(value) => onSearch({ show: value === "all" ? undefined : value })}
+        />
+      </div>
+      <p id={`${id}-count`} role="status" className="sr-only">
+        {countOf(count, "workflow affiché", "workflows affichés")}
+      </p>
+      {count === 0 ? (
+        <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
+      ) : (
+        <>
+          <WorkflowsTable
+            groups={shown}
+            described={described}
+            project={project}
+            place={place}
+            health={health.data}
+          />
+          <WorkflowCards groups={shown} described={described} place={place} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The head of a group: its application, how it answers, how many workflows it has. */
+function GroupHead({
+  group,
+  project,
+  place,
+  health,
+}: {
+  group: WorkflowGroup;
+  project: Project;
+  place: EnvironmentPlace;
+  health: EnvironmentHealth;
+}) {
+  if (!group.application) {
+    return <span className="font-medium">Hors des applications déclarées</span>;
+  }
+  const application = group.application;
+  const environment = project.environments.find(
+    (candidate) => candidate.id === place.environmentId,
+  );
+  const deployed =
+    environment?.deployments.some((deployment) => deployment.applicationId === application.id) ??
+    false;
+  const look = lookOf(
+    deployed,
+    health.applications.find((item) => item.applicationId === application.id),
+    false,
+  );
+  const Icon = application.type === "web" ? AppWindow : Server;
+  return (
+    <span className="flex flex-wrap items-center gap-x-2">
+      <span aria-hidden className="relative flex shrink-0">
+        <Icon className={cn("size-4", look.tone)} />
+        <StateDisc disc={look.disc} />
+      </span>
+      <span className="font-medium">{application.name}</span>
+      <span className="text-xs text-muted-foreground">
+        {look.short.toLowerCase()} · {countOf(group.rows.length, "workflow")}
+      </span>
+    </span>
+  );
+}
+
+/** Its runs of 24 h, its failures and the last one, or « dans la requête ». */
+function RunsCells({ row, place }: { row: WorkflowRow; place: EnvironmentPlace }) {
+  if (row.inRequest) {
+    return (
+      <>
+        <td className="px-3 py-2 text-right text-xs text-muted-foreground">dans la requête</td>
+        <td className="px-3 py-2 text-right text-muted-foreground">—</td>
+      </>
+    );
+  }
+  return (
+    <>
+      <td className="px-3 py-2 text-right font-mono">
+        {row.recent ? (
+          <Link
+            {...runsLink(place, { workflow: row.slug })}
+            aria-label={`${countOf(row.recent.runs, "run")} de ${row.slug} en ${row.recent.hours} h`}
+            className="hit-area underline-offset-4 hover:underline"
+          >
+            {formatCount(row.recent.runs)}
+          </Link>
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className="px-3 py-2 text-right">
+        {row.recent && row.recent.failed > 0 ? (
+          <span className="inline-flex flex-wrap items-baseline justify-end gap-x-1.5">
+            {row.lastFailedAt && (
+              <span className="text-xs text-muted-foreground">
+                <Time value={row.lastFailedAt} />
+              </span>
+            )}
+            <Link
+              {...runsLink(place, { workflow: row.slug, status: "failed" })}
+              aria-label={`${countOf(row.recent.failed, "échec")} de ${row.slug} en ${row.recent.hours} h`}
+              className={cn(
+                "hit-area font-mono underline-offset-4 hover:underline",
+                STATUS_TEXT.failed,
+              )}
+            >
+              {formatCount(row.recent.failed)}
+            </Link>
+          </span>
+        ) : (
+          <span className="font-mono">{row.recent ? "0" : "—"}</span>
+        )}
+      </td>
+    </>
+  );
+}
+
+/** Actif, En retard (and since when it should have resumed), Désactivé. */
+function State({ row }: { row: WorkflowRow }) {
+  if (!row.enabled) {
+    return <span className="text-muted-foreground">Désactivé</span>;
+  }
+  if (row.late) {
+    return (
+      <span className="flex flex-col">
+        <span className="text-status-waiting">En retard</span>
+        {row.late.oldest && (
+          <span className="text-xs text-muted-foreground">
+            aurait dû reprendre <Time value={row.late.oldest} />
+          </span>
+        )}
+      </span>
+    );
+  }
+  return <span className="text-status-completed">Actif</span>;
+}
+
+/**
+ * A table from 48rem of the page, a group of rows per application; its version and its last run
+ * from 64rem, where the page has the room.
+ */
+function WorkflowsTable({
+  groups,
+  described,
+  project,
+  place,
+  health,
+}: {
+  groups: WorkflowGroup[];
+  /** Some API describes its workflows: they come by application. */
+  described: boolean;
+  project: Project;
+  place: EnvironmentPlace;
+  health: EnvironmentHealth;
+}) {
+  const wide = "hidden @5xl/page:table-cell";
+  return (
+    <div className="hidden min-w-0 overflow-x-auto rounded-xl border @3xl/page:block">
+      <table aria-label="Workflows" className="w-full text-sm">
+        <thead className="text-left text-xs whitespace-nowrap text-muted-foreground">
+          <tr className="border-b">
+            <th scope="col" className="px-4 py-2 font-medium">
+              Workflow
+            </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              Déclencheur
+            </th>
+            <th scope="col" className={cn("px-3 py-2 font-medium", wide)}>
+              Version
+            </th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">
+              Runs 24 h
+            </th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">
+              Échecs 24 h
+            </th>
+            <th scope="col" className={cn("px-3 py-2 font-medium", wide)}>
+              Dernier run
+            </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              État
+            </th>
+          </tr>
+        </thead>
+        {groups.map((group) => (
+          <tbody key={group.application?.id ?? "rest"}>
+            {described && (
+              <tr className="border-b bg-muted/30">
+                <th scope="colgroup" colSpan={7} className="px-4 py-2 text-left font-normal">
+                  <GroupHead group={group} project={project} place={place} health={health} />
+                </th>
+              </tr>
+            )}
+            {group.rows.map((row) => (
+              <tr key={row.slug} className="border-b last:border-0 hover:bg-row-hover">
+                <th scope="row" className="min-w-44 px-4 py-2 text-left font-normal">
+                  <div className="font-mono text-[0.8rem]">{row.slug}</div>
+                  {row.name !== row.slug && (
+                    <div className="text-xs text-muted-foreground">{row.name}</div>
+                  )}
+                </th>
+                <td className="px-3 py-2 text-muted-foreground">{row.trigger}</td>
+                <td className={cn("px-3 py-2 font-mono whitespace-nowrap", wide)}>
+                  v{row.version}
+                  {row.older > 0 && (
+                    <span className="ml-1 text-xs text-muted-foreground">+{row.older}</span>
+                  )}
+                </td>
+                <RunsCells row={row} place={place} />
+                <td className={cn("px-3 py-2 whitespace-nowrap text-muted-foreground", wide)}>
+                  {row.inRequest ? (
+                    "—"
+                  ) : row.lastRunAt === undefined ? (
+                    "—"
+                  ) : (
+                    <Time value={row.lastRunAt} />
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  <State row={row} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+    </div>
+  );
+}
+
+/** On a phone: a card a workflow, under the name of its application. */
+function WorkflowCards({
+  groups,
+  described,
+  place,
+}: {
+  groups: WorkflowGroup[];
+  described: boolean;
+  place: EnvironmentPlace;
+}) {
+  return (
+    <div className="flex flex-col gap-4 @3xl/page:hidden">
+      {groups.map((group) => (
+        <section
+          key={group.application?.id ?? "rest"}
+          aria-label={group.application?.name ?? "Hors des applications déclarées"}
+          className="flex flex-col gap-2"
+        >
+          {described && (
+            <h2 className="text-sm font-medium">
+              {group.application?.name ?? "Hors des applications déclarées"}
+            </h2>
+          )}
+          <ul className="flex flex-col gap-2">
+            {group.rows.map((row) => (
+              <li
+                key={row.slug}
+                className="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-xs text-muted-foreground"
+              >
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground">
+                    {row.slug}
+                  </span>
+                  <span className="font-mono">v{row.version}</span>
+                  <span className="ml-auto">
+                    <State row={row} />
+                  </span>
+                </span>
+                {row.name !== row.slug && <span>{row.name}</span>}
+                <span>{row.trigger}</span>
+                {row.inRequest ? (
+                  <span>dans la requête</span>
+                ) : row.recent ? (
+                  <span>
+                    <Link
+                      {...runsLink(place, { workflow: row.slug })}
+                      className="hit-area underline underline-offset-4"
+                    >
+                      {countOf(row.recent.runs, "run")} en {row.recent.hours} h
+                    </Link>
+                    {row.recent.failed > 0 && (
+                      <>
+                        {", "}
+                        <Link
+                          {...runsLink(place, { workflow: row.slug, status: "failed" })}
+                          className={cn(
+                            "hit-area underline underline-offset-4",
+                            STATUS_TEXT.failed,
+                          )}
+                        >
+                          {countOf(row.recent.failed, "échec")}
+                        </Link>
+                      </>
+                    )}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}

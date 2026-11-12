@@ -23,7 +23,8 @@ export const KEYMAP = {
     label: "Replier ou déplier la barre latérale ; sur un écran étroit, ouvrir la navigation",
   },
   home: { keys: "g h", label: "Aller à l'accueil" },
-  overview: { keys: "g o", label: "Aller à la vue d'ensemble de l'environnement" },
+  overview: { keys: "g o", label: "Aller au tableau de bord de l'environnement" },
+  workflows: { keys: "g w", label: "Aller aux workflows de l'environnement" },
   runs: { keys: "g r", label: "Aller aux runs de l'environnement" },
   settings: { keys: "g s", label: "Aller aux réglages" },
   next: { keys: "j", label: "Run suivant de la liste" },
@@ -39,7 +40,7 @@ export const KEYMAP = {
 export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] = [
   {
     title: "Partout",
-    keys: ["palette", "shortcuts", "sidebar", "home", "overview", "runs", "settings"],
+    keys: ["palette", "shortcuts", "sidebar", "home", "overview", "workflows", "runs", "settings"],
   },
   {
     title: "Liste des runs",

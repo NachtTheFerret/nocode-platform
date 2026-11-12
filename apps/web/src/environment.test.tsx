@@ -28,7 +28,7 @@ describe("the overview of an environment", () => {
     const main = screen.getByRole("main");
 
     await expect
-      .element(main.getByRole("heading", { name: "Tableau de bord de Local", level: 1 }))
+      .element(main.getByRole("heading", { name: "Tableau de bord", level: 1 }))
       .toBeVisible();
     /** The number of a tile, alone: « 3 » must not pass for 13, 23 or 30. */
     const tile = (label: string) =>
@@ -114,42 +114,14 @@ describe("the overview of an environment", () => {
     await expect.element(screen.getByText("Échoués, depuis le début")).toBeVisible();
   });
 
-  it("leaves out the last run of the workflows of a project of revision 0, which does not give it", async () => {
-    worker.use(
-      getReadEnvironmentHealthMockHandler(
-        healthFrom({ ...up, counts: "all", recent: null, revision: 0 }),
-      ),
-      // Revision 0 counts every run by status, and gives neither its last 24 hours nor its last run.
-      getListEnvironmentWorkflowsMockHandler({
-        workflows: workflows.workflows.map(({ slug, name, enabled, currentVersion, versions }) => ({
-          slug,
-          name,
-          enabled,
-          currentVersion,
-          versions,
-          runs: { completed: 90, failed: 7 },
-        })),
-      }),
-    );
-    const screen = await renderApp(page);
-    const table = screen.getByRole("table", { name: "Workflows" });
-
-    await expect.element(table.getByText("fulfill-order")).toBeVisible();
-    await expect.element(table.getByText("Runs par statut")).toBeVisible();
-    expect(table.getByText("Dernier run").elements()).toEqual([]);
-    expect(table.getByText("—", { exact: true }).elements()).toEqual([]);
-  });
-
-  it("reads its workflows and its last failures again with its tiles, without a switch of tab", async () => {
+  it("reads its last failures again with its tiles, without a switch of tab", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     onTestFinished(() => {
       vi.useRealTimers();
     });
     const screen = await renderApp(page);
     const failures = screen.getByRole("region", { name: "Derniers échecs" });
-    const table = screen.getByRole("table", { name: "Workflows" });
     await expect.element(failures.getByText("fulfill-order")).toBeVisible();
-    await expect.element(table.getByText("fulfill-order")).toBeVisible();
 
     // A run of its own: the list already has the others.
     const paid = "0198f0b2-0000-7000-8000-000000000006";
@@ -158,30 +130,10 @@ describe("the overview of an environment", () => {
         runs: [{ ...runs.runs[0]!, id: paid, workflow: "pay-order" }, ...runs.runs],
         next: null,
       }),
-      getListEnvironmentWorkflowsMockHandler({
-        workflows: [...workflows.workflows, { ...workflows.workflows[1]!, slug: "pay-order" }],
-      }),
     );
     vi.advanceTimersByTime(POLL_MS.environment);
 
     await expect.element(failures.getByText("pay-order")).toBeVisible();
-    await expect.element(table.getByText("pay-order")).toBeVisible();
-  });
-
-  it("lists the workflows, their versions, their active runs and their last 24 hours", async () => {
-    const screen = await renderApp(page);
-    const table = screen.getByRole("table", { name: "Workflows" });
-
-    await expect.element(table.getByText("fulfill-order")).toBeVisible();
-    await expect.element(table.getByText("Préparer la commande")).toBeVisible();
-    await expect.element(table.getByText("+1")).toBeVisible();
-    const fulfill = table.getByRole("row").nth(1);
-    await expect.element(fulfill.getByRole("cell").nth(4)).toHaveTextContent("25");
-    await expect.element(fulfill.getByRole("cell").nth(5)).toHaveTextContent("3");
-    await expect.element(table.getByText("désactivé")).toBeVisible();
-    await expect
-      .element(table.getByRole("link", { name: "Les runs de fulfill-order" }))
-      .toHaveAttribute("href", expect.stringContaining("workflow=fulfill-order"));
   });
 
   it("lists the last failures, asked of the project by status", async () => {
@@ -200,20 +152,10 @@ describe("the overview of an environment", () => {
     expect(asked).toContain("status=failed");
   });
 
-  it("says a project with no workflow and no failure, rather than show empty blocks", async () => {
-    worker.use(
-      getListEnvironmentWorkflowsMockHandler({ workflows: [] }),
-      getListEnvironmentRunsMockHandler({ runs: [], next: null }),
-    );
+  it("says a project with no failure, rather than show an empty block", async () => {
+    worker.use(getListEnvironmentRunsMockHandler({ runs: [], next: null }));
     const screen = await renderApp(page);
 
-    await expect
-      .element(
-        screen
-          .getByRole("region", { name: "Workflows" })
-          .getByText("Aucun workflow : le projet n'en a synchronisé aucun."),
-      )
-      .toBeVisible();
     await expect
       .element(
         screen.getByRole("region", { name: "Derniers échecs" }).getByText("Aucun run échoué."),

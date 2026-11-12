@@ -12,7 +12,6 @@ import {
 } from "#src/components/overview/environment-blocks";
 import { RecentFailures } from "#src/components/overview/recent-failures";
 import { Tiles } from "#src/components/overview/tiles";
-import { Workflows } from "#src/components/overview/workflows";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
@@ -83,7 +82,7 @@ function EnvironmentPage() {
   // Where a refused key or a wrong address is mended.
   const toSettings = (
     <Link {...environmentSettingsLink(ids)} className={buttonVariants({ variant: "ghost" })}>
-      Réglages de {environment.name}
+      Ouvrir les réglages
     </Link>
   );
   return (
@@ -95,14 +94,14 @@ function EnvironmentPage() {
         actions={
           <HeaderAction
             icon={<Settings aria-hidden />}
-            label={`Réglages de ${environment.name}`}
+            label="Réglages"
             link={environmentSettingsLink(ids)}
           />
         }
       />
       <PageBody className="gap-6">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <PageHeading>Tableau de bord de {environment.name}</PageHeading>
+          <PageHeading>Tableau de bord</PageHeading>
           {data && (
             <span className="text-xs text-muted-foreground">
               lu <Time value={data.checkedAt} />
@@ -127,13 +126,13 @@ function EnvironmentPage() {
                 {first ? PROBLEM[first.state as keyof typeof PROBLEM] : "Aucune API ne répond"}
               </LoadError>
             )}
-            <HealthBand ids={ids} name={environment.name} health={data} />
+            <HealthBand ids={ids} health={data} />
             {up && (
               <section aria-labelledby="runs" className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <div className="flex flex-wrap items-baseline gap-x-3">
                     <h2 id="runs" className="text-base font-semibold">
-                      Runs de {environment.name}
+                      Runs
                     </h2>
                     <p className="text-sm text-muted-foreground">
                       Un run est une exécution d'un workflow.
@@ -150,15 +149,7 @@ function EnvironmentPage() {
                 <RunsByApplication project={project} health={data} />
               </section>
             )}
-            {up && (
-              // The failures beside the workflows only when the table of the workflows still fits
-              // beside them: 56rem (where its panel takes the table), the 22rem of the failures and
-              // the gap. Each as tall as it is: the shorter is not stretched empty.
-              <div className="grid grid-cols-1 items-start gap-6 @7xl/page:grid-cols-[minmax(0,1fr)_22rem]">
-                <Workflows ids={ids} state={up} />
-                <RecentFailures ids={ids} state={up} />
-              </div>
-            )}
+            {up && <RecentFailures ids={ids} state={up} />}
             <ApplicationCards
               project={project}
               ids={ids}

@@ -35,6 +35,7 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
     name: "overview of an unreachable environment",
     path: (paths) => paths.environment("unreachable"),
   },
+  { name: "workflows", path: (paths) => paths.workflows() },
   { name: "runs", path: (paths) => paths.runs() },
   { name: "runs with one chosen", path: (paths) => paths.runs({ run: RUN.failed }) },
   { name: "failed run", path: (paths) => paths.run(RUN.failed) },

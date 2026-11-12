@@ -18,6 +18,7 @@ import {
   runsLink,
   settingsLink,
   useEnvironmentSlugs,
+  workflowsLink,
 } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
 import {
@@ -166,6 +167,11 @@ function Layout() {
   useShortcut(
     KEYMAP.overview,
     () => environment && navigate(overviewLink(environment)),
+    environment !== undefined,
+  );
+  useShortcut(
+    KEYMAP.workflows,
+    () => environment && navigate(workflowsLink(environment)),
     environment !== undefined,
   );
   useShortcut(

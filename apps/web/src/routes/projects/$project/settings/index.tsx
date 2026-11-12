@@ -35,11 +35,7 @@ function ProjectSettingsPage() {
       <PageBody width="form" className="gap-6">
         <div className="flex flex-col gap-1">
           <PageHeading>
-            {project
-              ? `Réglages de ${project.name}`
-              : missing
-                ? "Projet introuvable"
-                : "Réglages du projet"}
+            {project ? "Réglages du projet" : missing ? "Projet introuvable" : "Réglages du projet"}
           </PageHeading>
           {project && (
             <p className="text-sm text-muted-foreground">

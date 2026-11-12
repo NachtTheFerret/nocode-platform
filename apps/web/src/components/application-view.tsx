@@ -1,16 +1,21 @@
 import { Link } from "@tanstack/react-router";
 import { AppWindow, ExternalLink, Server, Settings } from "lucide-react";
 
-import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
+import {
+  useListEnvironmentWorkflows,
+  useReadApplicationRoutes,
+  useReadEnvironmentPlan,
+} from "#src/api/generated/api";
 import type { Application, Environment, Project } from "#src/api/generated/api.schemas";
 import { CopyButton } from "#src/components/copy-button";
 import { LoadError, Loading } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
-import { routeOf, RoutesSection } from "#src/components/routes";
+import { type Route, routeOf, RoutesSection } from "#src/components/routes";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
 import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
+import { PageTabs } from "#src/components/ui/page-tabs";
 import { WorkflowCards, WorkflowsTable } from "#src/components/workflows-list";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
@@ -59,6 +64,10 @@ function Figure({
   );
 }
 
+/** The parts of the page of an API. */
+export const APPLICATION_TABS = ["overview", "workflows", "routes"] as const;
+export type ApplicationTab = (typeof APPLICATION_TABS)[number];
+
 /**
  * An application in an environment: how it answers, at which address, what it serves; for an API
  * what its workflows did and its workflows; for a web app the status of its page. Not deployed
@@ -69,11 +78,16 @@ export function ApplicationView({
   environment,
   application,
   place,
+  tab = "overview",
+  onTab,
 }: {
   project: Project;
   environment: Environment;
   application: Application;
   place: EnvironmentPlace;
+  /** The part of an API shown: its overview, its workflows or its routes. */
+  tab?: ApplicationTab;
+  onTab: (tab: ApplicationTab) => void;
 }) {
   const health = useEnvironmentHealth(place);
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
@@ -93,6 +107,14 @@ export function ApplicationView({
     (item) => item.applicationId === application.id,
   )?.plan;
   const settings = { ...environmentSettingsLink(place), hash: application.slug };
+  // Read once for the count of its tab; its tab reads the same.
+  const routes = useReadApplicationRoutes(place.projectId, place.environmentId, application.id, {
+    query: {
+      enabled: deployment !== undefined && application.type === "api",
+      retry: false,
+      staleTime: 60_000,
+    },
+  });
 
   const head = (
     <div className="flex flex-col gap-2">
@@ -229,9 +251,19 @@ export function ApplicationView({
   const durable = rows.filter((row) => !row.inRequest);
   const only = durable.length === 1 ? durable[0]!.slug : undefined;
   const failing = rows.filter((row) => (row.recent?.failed ?? 0) > 0);
-  return (
+  const workflowOf = (route: Route) =>
+    described?.workflows.find((workflow) => {
+      const current = workflow.versions.find((item) => item.version === workflow.version);
+      const trigger = current?.trigger;
+      return (
+        trigger?.type === "http" &&
+        trigger.method !== undefined &&
+        trigger.path !== undefined &&
+        routeOf([route], trigger.method, trigger.path) !== undefined
+      );
+    })?.slug;
+  const overview = (
     <>
-      {head}
       {figures ? (
         <dl className="grid grid-cols-2 gap-3 @2xl/page:grid-cols-4">
           <Figure
@@ -292,55 +324,71 @@ export function ApplicationView({
           </ul>
         </section>
       )}
-      <section aria-labelledby="its-workflows" className="flex flex-col gap-2">
-        <h2 id="its-workflows" className="text-base font-semibold">
-          Workflows
-        </h2>
-        {workflows.isError && !workflows.data ? (
-          <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
-        ) : !workflows.data || plan.isPending ? (
-          <Loading>Chargement des workflows…</Loading>
-        ) : rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {described
-              ? "Elle ne décrit aucun workflow."
-              : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
-          </p>
-        ) : (
-          <>
-            <WorkflowsTable
-              groups={groups}
-              described={false}
-              project={project}
-              place={place}
-              health={health.data}
-            />
-            <WorkflowCards groups={groups} described={false} place={place} />
-          </>
-        )}
-      </section>
-      {deployment && (
-        <RoutesSection
-          projectId={place.projectId}
-          environmentId={place.environmentId}
-          applicationId={application.id}
-          base={deployment.url}
-          place={place}
-          workflowOf={(route) =>
-            described?.workflows.find((workflow) => {
-              const current = workflow.versions.find((item) => item.version === workflow.version);
-              const trigger = current?.trigger;
-              return (
-                trigger?.type === "http" &&
-                trigger.method !== undefined &&
-                trigger.path !== undefined &&
-                routeOf([route], trigger.method, trigger.path) !== undefined
-              );
-            })?.slug
-          }
-        />
-      )}
       <Resources />
+    </>
+  );
+  const its = (
+    <section aria-labelledby="its-workflows" className="flex flex-col gap-2">
+      {/* The tab says it: the heading is for a screen reader, which lists them. */}
+      <h2 id="its-workflows" className="sr-only">
+        Workflows
+      </h2>
+      {workflows.isError && !workflows.data ? (
+        <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
+      ) : !workflows.data || plan.isPending ? (
+        <Loading>Chargement des workflows…</Loading>
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {described
+            ? "Elle ne décrit aucun workflow."
+            : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
+        </p>
+      ) : (
+        <>
+          <WorkflowsTable
+            groups={groups}
+            described={false}
+            project={project}
+            place={place}
+            health={health.data}
+          />
+          <WorkflowCards groups={groups} described={false} place={place} />
+        </>
+      )}
+    </section>
+  );
+  return (
+    <>
+      {head}
+      <PageTabs
+        label={`Parties ${ofName(application.name)}`}
+        value={tab}
+        onChange={onTab}
+        tabs={[
+          { value: "overview", label: "Aperçu", content: overview },
+          {
+            value: "workflows",
+            label: "Workflows",
+            count: workflows.data && !plan.isPending ? rows.length : undefined,
+            content: its,
+          },
+          {
+            value: "routes",
+            label: "Routes",
+            count: routes.data?.routes.length,
+            content: (
+              <RoutesSection
+                projectId={place.projectId}
+                environmentId={place.environmentId}
+                applicationId={application.id}
+                base={deployment.url}
+                place={place}
+                workflowOf={workflowOf}
+              />
+            ),
+          },
+        ]}
+      />
     </>
   );
 }

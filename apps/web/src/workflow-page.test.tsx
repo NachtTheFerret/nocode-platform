@@ -137,9 +137,12 @@ describe("the page of a workflow", () => {
     await expect.element(activity.getByText("Lancés en 24 h")).toBeVisible();
     await expect.element(activity.getByText("5", { exact: true })).toBeVisible();
 
+    await screen.getByRole("tab", { name: /^Versions/ }).click();
     const versions = screen.getByRole("region", { name: "Versions" });
     await expect.element(versions.getByRole("cell", { name: /^v1/ })).toBeVisible();
 
+    await screen.getByRole("tab", { name: "Derniers runs" }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({ tab: "runs" });
     const last = screen.getByRole("region", { name: "Derniers runs" });
     await expect
       .element(last.getByRole("link", { name: "Tous ses runs" }))
@@ -160,12 +163,12 @@ describe("the page of a workflow", () => {
       .toHaveAttribute("href", `${local}/workflows/ship-order`);
     await expect.element(screen.getByText("Dans la requête qui l'appelle")).toBeVisible();
     expect(screen.getByRole("region", { name: "Activité" }).elements()).toEqual([]);
-    expect(screen.getByRole("region", { name: "Derniers runs" }).elements()).toEqual([]);
+    expect(screen.getByRole("tab", { name: "Derniers runs" }).elements()).toEqual([]);
   });
 
   it("shows the documentation of the definition, and how to call its route", async () => {
     worker.use(getReadApplicationRoutesMockHandler(apiRoutes));
-    const screen = await renderApp(`${local}/workflows/pay-order`);
+    const screen = await renderApp(`${local}/workflows/pay-order?tab=documentation`);
     const doc = screen.getByRole("region", { name: "Documentation" });
 
     await expect.element(doc.getByRole("heading", { level: 3, name: "Payer" })).toBeVisible();
@@ -180,7 +183,7 @@ describe("the page of a workflow", () => {
   });
 
   it("says a workflow has no documentation written", async () => {
-    const screen = await renderApp(`${local}/workflows/ship-order`);
+    const screen = await renderApp(`${local}/workflows/ship-order?tab=documentation`);
 
     await expect
       .element(

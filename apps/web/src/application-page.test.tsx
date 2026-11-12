@@ -1,6 +1,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import {
   getListEnvironmentWorkflowsMockHandler,
@@ -127,9 +128,35 @@ describe("the page of an application", () => {
     await expect
       .element(launched)
       .toHaveAttribute("href", "/projects/boutique/environments/local/runs?workflow=fulfill-order");
+    await screen.getByRole("tab", { name: /^Workflows/ }).click();
     await expect
       .element(screen.getByRole("table", { name: "Workflows" }).getByText("fulfill-order"))
       .toBeVisible();
+  });
+
+  it("puts each part of an API in a tab, the chosen one in its address, the arrows and Enter going from one to the next", async () => {
+    const screen = await renderApp(api);
+    const overview = screen.getByRole("tab", { name: "Aperçu" });
+    await expect.element(overview).toHaveAttribute("aria-selected", "true");
+
+    await screen.getByRole("tab", { name: /^Workflows/ }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({ tab: "workflows" });
+    // The arrows go to the next tab; Enter shows it, as its part may read what it shows.
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(screen.getByRole("tab", { name: /^Routes/ })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("tab", { name: /^Routes/ }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.poll(() => screen.router.state.location.search).toEqual({ tab: "routes" });
+
+    await screen.getByRole("tab", { name: "Aperçu" }).click();
+    await expect.poll(() => screen.router.state.location.search).toEqual({});
+    // A part it has not: its overview.
+    const again = await renderApp(`${api}?tab=nothing`);
+    await expect
+      .element(again.getByRole("tab", { name: "Aperçu" }))
+      .toHaveAttribute("aria-selected", "true");
   });
 
   it("lists the routes of an API, each opening on how to call it and the workflow it starts", async () => {
@@ -168,7 +195,7 @@ describe("the page of an application", () => {
         ],
       }),
     );
-    const screen = await renderApp(api);
+    const screen = await renderApp(`${api}?tab=routes`);
     const section = screen.getByRole("region", { name: "Routes" });
 
     const pay = section.getByText("/orders/{id}/pay");
@@ -201,7 +228,7 @@ describe("the page of an application", () => {
           ),
       ),
     );
-    const screen = await renderApp(api);
+    const screen = await renderApp(`${api}?tab=routes`);
 
     await expect
       .element(

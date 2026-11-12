@@ -59,6 +59,21 @@ dans les deux thèmes. La couleur d'un environnement est l'accent de ses pages (
 de l'en-tête, la bascule, la barre latérale). Une Production sans couleur garde le magenta qu'elle
 avait, repérée par son nom comme avant : aucune ligne n'est réécrite.
 
+## Groupes et modules (ajout du 12 novembre 2026)
+
+Le propriétaire veut ranger les applications d'un projet et les workflows d'une application.
+
+- Une application rejoint un groupe, ou aucun (colonne `group`, un nom libre de 50 caractères au
+  plus) : les applications se déclarent dans l'outil, leurs groupes aussi. Un groupe n'a pas de
+  table à lui : il existe tant qu'une application le porte, et les réglages du projet proposent
+  ceux qui existent. La barre latérale, la vue du projet et le filtre de la page Workflows les
+  montrent, celles qui n'en ont pas d'abord, puis chaque groupe par son nom.
+- Les modules viennent de la définition, source de vérité : le générateur donne le module de
+  chaque workflow à sa description d'administration (`workflows[].module`, aucun à la racine) et
+  range les routes de chaque module sous son chemin dans l'OpenAPI (`@ApiTags`). La console
+  groupe workflows et routes par module, la racine d'abord. Un module s'ajoute dans la définition,
+  pas dans l'outil.
+
 ## Conséquences
 
 - L'API migre au démarrage, sans retour en arrière : avant de livrer cette version, copier la

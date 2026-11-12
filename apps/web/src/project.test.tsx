@@ -20,7 +20,10 @@ const SITE = "0198f0b2-0000-7000-8000-0000000000d1";
 /** Boutique, its API in Local and Production, its site in Local only. */
 const boutique: Project = {
   ...project,
-  applications: [...project.applications, { id: SITE, slug: "site", name: "Site", type: "web" }],
+  applications: [
+    ...project.applications,
+    { id: SITE, slug: "site", name: "Site", type: "web", group: null },
+  ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL
       ? {
@@ -200,6 +203,48 @@ describe("the view of a project", () => {
     await expect
       .element(declared.getByRole("link", { name: "Modifier les applications" }))
       .toHaveAttribute("href", "/projects/boutique/settings#applications");
+  });
+
+  it("files the applications of a group under its name, in the view and in the sidebar", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            applications: boutique.applications.map((application) =>
+              application.id === SITE ? { ...application, group: "Vitrine" } : application,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+    const matrix = screen.getByRole("region", { name: "Applications et environnements" });
+
+    await expect.element(matrix.getByText("Vitrine", { exact: true }).first()).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Applications déclarées" })
+          .getByRole("cell", { name: "Vitrine" }),
+      )
+      .toBeVisible();
+
+    const local = await renderApp("/projects/boutique/environments/local");
+    await expect
+      .element(
+        local
+          .getByRole("list", { name: "Vitrine dans Local" })
+          .getByRole("link", { name: /^Site/ }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        local
+          .getByRole("list", { name: "Applications dans Local" })
+          .getByRole("link", { name: /^API principale/ }),
+      )
+      .toBeVisible();
   });
 
   it("shows a card per application on a phone, a line per environment", async () => {

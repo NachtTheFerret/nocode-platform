@@ -20,6 +20,7 @@ import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { RunStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { PLACE_ICON } from "#src/lib/appearance";
+import { byGroup } from "#src/lib/application-groups";
 import { countOf, ofName } from "#src/lib/format";
 import {
   applicationLink,
@@ -121,58 +122,88 @@ export function ProjectMatrix({ project }: { project: Project }) {
                     ))}
                   </tr>
                 </thead>
-                <tbody>
-                  {project.applications.map((application) => (
-                    <tr key={application.id}>
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-1 border-b bg-card px-3 py-3 text-left align-top font-normal"
+                {/* Those on their own, then each group under a row of its name. */}
+                {byGroup(project.applications).map(({ group, applications }) => (
+                  <tbody key={group ?? ""}>
+                    {group !== null && (
+                      <tr>
+                        <th
+                          scope="colgroup"
+                          colSpan={project.environments.length + 1}
+                          className="border-b bg-muted/40 px-3 py-1.5 text-left text-xs font-medium text-muted-foreground"
+                        >
+                          {group}
+                        </th>
+                      </tr>
+                    )}
+                    {applications.map((application) => (
+                      <tr key={application.id}>
+                        <th
+                          scope="row"
+                          className="sticky left-0 z-1 border-b bg-card px-3 py-3 text-left align-top font-normal"
+                        >
+                          <ApplicationHead application={application} />
+                        </th>
+                        {project.environments.map((environment, index) => (
+                          <td
+                            key={environment.id}
+                            className="border-b border-l px-3 py-3 align-top"
+                          >
+                            <Cell
+                              project={project}
+                              environment={environment}
+                              application={application}
+                              health={healths[index]!}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                ))}
+              </table>
+            </div>
+            {/* A phone: one card per application, one line per environment. */}
+            <ul className="flex flex-col gap-3 @2xl/page:hidden">
+              {byGroup(project.applications).flatMap(({ group, applications }) => [
+                ...(group === null
+                  ? []
+                  : [
+                      <li
+                        key={`group:${group}`}
+                        aria-hidden
+                        className="-mb-1 px-1 text-xs font-medium text-muted-foreground"
                       >
-                        <ApplicationHead application={application} />
-                      </th>
+                        {group}
+                      </li>,
+                    ]),
+                ...applications.map((application) => (
+                  <li
+                    key={application.id}
+                    className="flex flex-col gap-3 rounded-xl border bg-card p-3"
+                  >
+                    <ApplicationHead application={application} />
+                    <ul className="flex flex-col divide-y">
                       {project.environments.map((environment, index) => (
-                        <td key={environment.id} className="border-b border-l px-3 py-3 align-top">
+                        <li
+                          key={environment.id}
+                          className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0"
+                        >
+                          <span className="text-xs font-medium text-muted-foreground">
+                            {environment.name}
+                          </span>
                           <Cell
                             project={project}
                             environment={environment}
                             application={application}
                             health={healths[index]!}
                           />
-                        </td>
+                        </li>
                       ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {/* A phone: one card per application, one line per environment. */}
-            <ul className="flex flex-col gap-3 @2xl/page:hidden">
-              {project.applications.map((application) => (
-                <li
-                  key={application.id}
-                  className="flex flex-col gap-3 rounded-xl border bg-card p-3"
-                >
-                  <ApplicationHead application={application} />
-                  <ul className="flex flex-col divide-y">
-                    {project.environments.map((environment, index) => (
-                      <li
-                        key={environment.id}
-                        className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0"
-                      >
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {environment.name}
-                        </span>
-                        <Cell
-                          project={project}
-                          environment={environment}
-                          application={application}
-                          health={healths[index]!}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
+                    </ul>
+                  </li>
+                )),
+              ])}
             </ul>
           </>
         )}
@@ -222,6 +253,9 @@ export function ProjectMatrix({ project }: { project: Project }) {
                   Type
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
+                  Groupe
+                </th>
+                <th scope="col" className="border-b px-3 py-2 font-medium">
                   Sert
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
@@ -240,6 +274,7 @@ export function ProjectMatrix({ project }: { project: Project }) {
                     </th>
                     <td className="px-3 py-2 font-mono text-xs">{application.slug}</td>
                     <td className="px-3 py-2">{application.type === "web" ? "Web" : "API"}</td>
+                    <td className="px-3 py-2">{application.group ?? "—"}</td>
                     <td className="px-3 py-2">{described?.serves ?? "—"}</td>
                     <td className="px-3 py-2 font-mono text-xs">{described?.port ?? "—"}</td>
                   </tr>

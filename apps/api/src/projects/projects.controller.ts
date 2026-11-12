@@ -172,7 +172,7 @@ export class ProjectsController {
     @Param({ schema: applicationParams }) params: z.output<typeof applicationParams>,
     @Body({ schema: renameApplicationSchema }) body: z.output<typeof renameApplicationSchema>,
   ) {
-    return this.projects.renameApplication(params.projectId, params.applicationId, body.name);
+    return this.projects.renameApplication(params.projectId, params.applicationId, body);
   }
 
   @Delete(":projectId/applications/:applicationId")

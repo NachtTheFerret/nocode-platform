@@ -20,7 +20,7 @@ const boutique: Project = {
   ...project,
   applications: [
     ...project.applications,
-    { id: SHIPPING, slug: "shipping", name: "Expéditions", type: "api" },
+    { id: SHIPPING, slug: "shipping", name: "Expéditions", type: "api", group: null },
   ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL

@@ -19,7 +19,10 @@ const SITE = "0198f0b2-0000-7000-8000-0000000000a9";
 /** Boutique: its API in Local and Production, its site in Local only. */
 const boutique: Project = {
   ...project,
-  applications: [...project.applications, { id: SITE, slug: "site", name: "Site", type: "web" }],
+  applications: [
+    ...project.applications,
+    { id: SITE, slug: "site", name: "Site", type: "web", group: null },
+  ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL
       ? {
@@ -197,6 +200,14 @@ describe("the page of an application", () => {
     );
     const screen = await renderApp(`${api}?tab=routes`);
     const section = screen.getByRole("region", { name: "Routes" });
+    // Filed by module, the root first.
+    await expect.element(section.getByRole("heading", { level: 3, name: "orders" })).toBeVisible();
+    expect(
+      section
+        .getByRole("heading", { level: 3 })
+        .elements()
+        .map((heading) => heading.textContent),
+    ).toEqual(["racine", "orders"]);
 
     const pay = section.getByText("/orders/{id}/pay");
     await expect.element(pay).toBeVisible();

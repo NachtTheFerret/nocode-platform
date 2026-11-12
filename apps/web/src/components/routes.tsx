@@ -54,6 +54,14 @@ const SAID: Record<string, string> = {
   "Not Found": "Introuvable",
 };
 
+/** Routes by the module their workflow is filed in: the root first, then by path. */
+export function modulesOf(routes: Route[]) {
+  const groups = Map.groupBy(routes, (route) => route.module ?? null);
+  return [...groups.entries()]
+    .toSorted(([a], [b]) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b)))
+    .map(([module, filed]) => ({ module, routes: filed }));
+}
+
 /** A path as the definition writes it (`/orders/:id`), as OpenAPI does (`/orders/{id}`). */
 export const openApiPath = (path: string) => path.replace(/:([A-Za-z_]\w*)/g, "{$1}");
 
@@ -317,35 +325,49 @@ export function RoutesSection({
       ) : routes.data.routes.length === 0 ? (
         <p className="text-sm text-muted-foreground">Elle ne sert aucune route.</p>
       ) : (
-        <ul className="flex flex-col divide-y rounded-xl border">
-          {routes.data.routes.map((route) => (
-            <li key={`${route.method} ${route.path}`}>
-              <details className="group">
-                <summary className="flex list-none items-center gap-2 px-3 py-2 text-sm outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
-                  <ChevronRight
-                    aria-hidden
-                    className="size-4 shrink-0 text-muted-foreground transition-transform duration-base group-open:rotate-90"
-                  />
-                  <MethodBadge method={route.method} />
-                  <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
-                    {route.path}
-                  </span>
-                  {route.summary && (
-                    <span
-                      className="ml-auto truncate text-xs text-muted-foreground"
-                      title={route.summary}
-                    >
-                      {route.summary}
-                    </span>
-                  )}
-                </summary>
-                <div className="border-t px-3 py-3">
-                  <RouteDoc route={route} base={base} workflow={workflowOf(route)} place={place} />
-                </div>
-              </details>
-            </li>
+        <div className="flex flex-col gap-4">
+          {modulesOf(routes.data.routes).map(({ module, routes: filed }, _, all) => (
+            <div key={module ?? ""} className="flex flex-col gap-1.5">
+              {(all.length > 1 || module !== null) && (
+                <h3 className="font-mono text-xs text-muted-foreground">{module ?? "racine"}</h3>
+              )}
+              <ul className="flex flex-col divide-y rounded-xl border">
+                {filed.map((route) => (
+                  <li key={`${route.method} ${route.path}`}>
+                    <details className="group">
+                      <summary className="flex list-none items-center gap-2 px-3 py-2 text-sm outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+                        <ChevronRight
+                          aria-hidden
+                          className="size-4 shrink-0 text-muted-foreground transition-transform duration-base group-open:rotate-90"
+                        />
+                        <MethodBadge method={route.method} />
+                        <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
+                          {route.path}
+                        </span>
+                        {route.summary && (
+                          <span
+                            className="ml-auto truncate text-xs text-muted-foreground"
+                            title={route.summary}
+                          >
+                            {route.summary}
+                          </span>
+                        )}
+                      </summary>
+                      <div className="border-t px-3 py-3">
+                        <RouteDoc
+                          route={route}
+                          base={base}
+                          workflow={workflowOf(route)}
+                          place={place}
+                        />
+                      </div>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
-        </ul>
+        </div>
       )}
     </section>
   );

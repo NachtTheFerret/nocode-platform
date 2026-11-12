@@ -130,6 +130,8 @@ export function routesOf(document: OpenApiDocument): ApplicationRoute[] {
         method: method.toUpperCase(),
         path,
         operationId: text(operation.operationId),
+        // The generated controller of a module is tagged with its path.
+        module: text(tags.find((tag) => typeof tag === "string" && tag !== "admin")),
         summary: text(operation.summary),
         description: text(operation.description),
         parameters: [...parameters.values()],

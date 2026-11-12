@@ -30,7 +30,7 @@ export const project: Project = {
   icon: null,
   color: null,
   createdAt: "2026-11-10T09:00:00.000Z",
-  applications: [{ id: MAIN_API, slug: "api", name: "API principale", type: "api" }],
+  applications: [{ id: MAIN_API, slug: "api", name: "API principale", type: "api", group: null }],
   environments: [
     {
       id: LOCAL,
@@ -101,6 +101,7 @@ export const apiRoutes: ApplicationRoutes = {
       method: "GET",
       path: "/health",
       operationId: "checkHealth",
+      module: null,
       summary: null,
       description: null,
       parameters: [],
@@ -111,6 +112,7 @@ export const apiRoutes: ApplicationRoutes = {
       method: "POST",
       path: "/orders/{id}/pay",
       operationId: "payOrder",
+      module: "orders",
       summary: "Payer une commande",
       description: "Encaisse le **paiement** de la commande.",
       parameters: [

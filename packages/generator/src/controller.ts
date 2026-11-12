@@ -272,11 +272,14 @@ export function controllerSource(place: Place, workflows: Workflow[], catalog: C
   if (schemas.length > 0) {
     imports.add("zod", "z");
   }
+  // Its routes filed under its module in the OpenAPI: what the tool groups them by.
+  const tags = place.path === undefined ? [] : [`@${swagger("ApiTags")}(${json(place.path)})`];
   return [
     imports.toString(),
     "",
     ...schemas,
     "",
+    ...tags,
     "@Controller()",
     `export class ${place.className}Controller {`,
     "constructor(@Inject(Workflows) private readonly workflows: Workflows) {}",

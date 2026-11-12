@@ -422,6 +422,11 @@ export function WorkflowView({
               {row.application.name}
             </Link>
           )}
+          {described?.module && (
+            <span className="font-mono text-xs text-muted-foreground">
+              module {described.module}
+            </span>
+          )}
           <span className="text-muted-foreground">
             {durable ? "Durable : chaque lancement est un run" : "Dans la requête qui l'appelle"}
           </span>

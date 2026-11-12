@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { AppWindow, Search, Server } from "lucide-react";
-import { useId } from "react";
+import { Fragment, useId } from "react";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
@@ -11,11 +11,13 @@ import { Time } from "#src/components/time";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { byGroup } from "#src/lib/application-groups";
 import { countOf, formatCount } from "#src/lib/format";
 import { type EnvironmentPlace, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 import {
+  hasModules,
   keepsRow,
   type WorkflowFilter,
   type WorkflowGroup,
@@ -162,13 +164,22 @@ export function WorkflowsList({
               onChange={(event) => onSearch({ app: event.target.value || undefined })}
             >
               <option value="">Toutes les applications</option>
-              {project.applications
-                .filter((application) => applications.has(application.id))
-                .map((application) => (
+              {byGroup(
+                project.applications.filter((application) => applications.has(application.id)),
+              ).map(({ group, applications: grouped }) => {
+                const options = grouped.map((application) => (
                   <option key={application.id} value={application.slug}>
                     {application.name}
                   </option>
-                ))}
+                ));
+                return group === null ? (
+                  options
+                ) : (
+                  <optgroup key={group} label={group}>
+                    {options}
+                  </optgroup>
+                );
+              })}
             </Select>
           </label>
         )}
@@ -374,40 +385,54 @@ export function WorkflowsTable({
                 </th>
               </tr>
             )}
-            {group.rows.map((row) => (
-              <tr key={row.slug} className="border-b last:border-0 hover:bg-row-hover">
-                <th scope="row" className="min-w-44 px-4 py-2 text-left font-normal">
-                  <Link
-                    {...workflowLink(place, row.slug)}
-                    className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
-                  >
-                    {row.slug}
-                  </Link>
-                  {row.name !== row.slug && (
-                    <div className="text-xs text-muted-foreground">{row.name}</div>
+            {group.rows.map((row, index) => (
+              <Fragment key={row.slug}>
+                {hasModules(group.rows) &&
+                  (index === 0 || group.rows[index - 1]!.module !== row.module) && (
+                    <tr className="border-b">
+                      <th
+                        scope="colgroup"
+                        colSpan={7}
+                        className="px-4 pt-3 pb-1 text-left font-mono text-xs font-normal text-muted-foreground"
+                      >
+                        {row.module ?? "racine"}
+                      </th>
+                    </tr>
                   )}
-                </th>
-                <td className="px-3 py-2 text-muted-foreground">{row.trigger}</td>
-                <td className={cn("px-3 py-2 font-mono whitespace-nowrap", wide)}>
-                  v{row.version}
-                  {row.older > 0 && (
-                    <span className="ml-1 text-xs text-muted-foreground">+{row.older}</span>
-                  )}
-                </td>
-                <RunsCells row={row} place={place} />
-                <td className={cn("px-3 py-2 whitespace-nowrap text-muted-foreground", wide)}>
-                  {row.inRequest ? (
-                    "—"
-                  ) : row.lastRunAt === undefined ? (
-                    "—"
-                  ) : (
-                    <Time value={row.lastRunAt} />
-                  )}
-                </td>
-                <td className="px-3 py-2">
-                  <State row={row} />
-                </td>
-              </tr>
+                <tr className="border-b last:border-0 hover:bg-row-hover">
+                  <th scope="row" className="min-w-44 px-4 py-2 text-left font-normal">
+                    <Link
+                      {...workflowLink(place, row.slug)}
+                      className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
+                    >
+                      {row.slug}
+                    </Link>
+                    {row.name !== row.slug && (
+                      <div className="text-xs text-muted-foreground">{row.name}</div>
+                    )}
+                  </th>
+                  <td className="px-3 py-2 text-muted-foreground">{row.trigger}</td>
+                  <td className={cn("px-3 py-2 font-mono whitespace-nowrap", wide)}>
+                    v{row.version}
+                    {row.older > 0 && (
+                      <span className="ml-1 text-xs text-muted-foreground">+{row.older}</span>
+                    )}
+                  </td>
+                  <RunsCells row={row} place={place} />
+                  <td className={cn("px-3 py-2 whitespace-nowrap text-muted-foreground", wide)}>
+                    {row.inRequest ? (
+                      "—"
+                    ) : row.lastRunAt === undefined ? (
+                      "—"
+                    ) : (
+                      <Time value={row.lastRunAt} />
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
+                    <State row={row} />
+                  </td>
+                </tr>
+              </Fragment>
             ))}
           </tbody>
         ))}
@@ -440,52 +465,57 @@ export function WorkflowCards({
             </h2>
           )}
           <ul className="flex flex-col gap-2">
-            {group.rows.map((row) => (
-              <li
-                key={row.slug}
-                className="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-xs text-muted-foreground"
-              >
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <Link
-                    {...workflowLink(place, row.slug)}
-                    className="hit-area font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground underline underline-offset-4"
-                  >
-                    {row.slug}
-                  </Link>
-                  <span className="font-mono">v{row.version}</span>
-                  <span className="ml-auto">
-                    <State row={row} />
-                  </span>
-                </span>
-                {row.name !== row.slug && <span>{row.name}</span>}
-                <span>{row.trigger}</span>
-                {row.inRequest ? (
-                  <span>dans la requête</span>
-                ) : row.recent ? (
-                  <span>
+            {group.rows.map((row, index) => (
+              <Fragment key={row.slug}>
+                {hasModules(group.rows) &&
+                  (index === 0 || group.rows[index - 1]!.module !== row.module) && (
+                    <li aria-hidden className="px-1 pt-1 font-mono text-xs text-muted-foreground">
+                      {row.module ?? "racine"}
+                    </li>
+                  )}
+                <li className="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-xs text-muted-foreground">
+                  <span className="flex flex-wrap items-baseline gap-x-2">
                     <Link
-                      {...runsLink(place, { workflow: row.slug })}
-                      className="hit-area underline underline-offset-4"
+                      {...workflowLink(place, row.slug)}
+                      className="hit-area font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground underline underline-offset-4"
                     >
-                      {countOf(row.recent.runs, "run")} en {row.recent.hours} h
+                      {row.slug}
                     </Link>
-                    {row.recent.failed > 0 && (
-                      <>
-                        {", "}
-                        <Link
-                          {...runsLink(place, { workflow: row.slug, status: "failed" })}
-                          className={cn(
-                            "hit-area underline underline-offset-4",
-                            STATUS_TEXT.failed,
-                          )}
-                        >
-                          {countOf(row.recent.failed, "échec")}
-                        </Link>
-                      </>
-                    )}
+                    <span className="font-mono">v{row.version}</span>
+                    <span className="ml-auto">
+                      <State row={row} />
+                    </span>
                   </span>
-                ) : null}
-              </li>
+                  {row.name !== row.slug && <span>{row.name}</span>}
+                  <span>{row.trigger}</span>
+                  {row.inRequest ? (
+                    <span>dans la requête</span>
+                  ) : row.recent ? (
+                    <span>
+                      <Link
+                        {...runsLink(place, { workflow: row.slug })}
+                        className="hit-area underline underline-offset-4"
+                      >
+                        {countOf(row.recent.runs, "run")} en {row.recent.hours} h
+                      </Link>
+                      {row.recent.failed > 0 && (
+                        <>
+                          {", "}
+                          <Link
+                            {...runsLink(place, { workflow: row.slug, status: "failed" })}
+                            className={cn(
+                              "hit-area underline underline-offset-4",
+                              STATUS_TEXT.failed,
+                            )}
+                          >
+                            {countOf(row.recent.failed, "échec")}
+                          </Link>
+                        </>
+                      )}
+                    </span>
+                  ) : null}
+                </li>
+              </Fragment>
             ))}
           </ul>
         </section>

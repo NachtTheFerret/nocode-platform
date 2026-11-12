@@ -653,7 +653,7 @@ describe("the title of the tab", () => {
       ["/", "Projets"],
       ["/settings", "Réglages"],
       [`/projects/boutique`, "Boutique"],
-      [environment, "Local · Boutique"],
+      [environment, "Tableau de bord · Local · Boutique"],
       [`${environment}/runs`, "Runs · Local"],
       [`${environment}/runs/${run.id}`, "fulfill-order · Échoué"],
       ["/an/old/link", "Page introuvable"],

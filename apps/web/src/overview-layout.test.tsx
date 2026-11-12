@@ -7,15 +7,15 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
+  getReadEnvironmentHealthMockHandler,
 } from "#src/api/generated/api.msw";
 import type { AdminWorkflows } from "#src/api/generated/api.schemas";
 import { setPreferences } from "#src/lib/preferences";
-import { engine, manyRuns, project, up, workflows } from "#src/test-fixtures";
+import { engine, healthFrom, manyRuns, project, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 /** Five workflows, one of them with three kinds of active runs: as wide as a table gets. */
@@ -34,11 +34,13 @@ const five: AdminWorkflows = {
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler({
-    ...up,
-    workflows: 5,
-    recent: { hours: 24, runs: 30, failed: 9 },
-  }),
+  getReadEnvironmentHealthMockHandler(
+    healthFrom({
+      ...up,
+      workflows: 5,
+      recent: { hours: 24, runs: 30, failed: 9 },
+    }),
+  ),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(five),
   getListEnvironmentRunsMockHandler(manyRuns(8)),
@@ -381,7 +383,9 @@ describe("the motion of the overview", () => {
     await screen.router.navigate({ to: "/" });
     await expect.element(screen.getByRole("heading", { name: "Projets", level: 1 })).toBeVisible();
     screen.router.history.back();
-    await expect.element(screen.getByRole("heading", { name: "Local", level: 1 })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Tableau de bord de Local", level: 1 }))
+      .toBeVisible();
     expect(fading()).toEqual([]);
     await loaded(screen);
     expect(fading()).toEqual([]);

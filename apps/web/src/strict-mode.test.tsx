@@ -63,7 +63,7 @@ describe("in StrictMode", () => {
       ["/", "Projets"],
       ["/settings", "Réglages"],
       [`/projects/boutique`, "Boutique"],
-      [environment, "Local"],
+      [environment, "Tableau de bord de Local"],
       [`${environment}/runs`, "Runs"],
       [`${environment}/runs/${RUN}?step=label`, /fulfill-order/],
     ] as const) {

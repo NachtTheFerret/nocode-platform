@@ -2,19 +2,19 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
+  getReadEnvironmentHealthMockHandler,
 } from "#src/api/generated/api.msw";
 import { POLL_MS } from "#src/lib/polling";
-import { engine, project, runs, up, workflows } from "#src/test-fixtures";
+import { engine, healthFrom, project, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
+  getReadEnvironmentHealthMockHandler(healthFrom(up)),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
@@ -27,8 +27,9 @@ describe("the overview of an environment", () => {
     const screen = await renderApp(page);
     const main = screen.getByRole("main");
 
-    await expect.element(main.getByRole("heading", { name: "Local", level: 1 })).toBeVisible();
-    await expect.element(main.getByText("API d'administration v1, révision 1")).toBeVisible();
+    await expect
+      .element(main.getByRole("heading", { name: "Tableau de bord de Local", level: 1 }))
+      .toBeVisible();
     /** The number of a tile, alone: « 3 » must not pass for 13, 23 or 30. */
     const tile = (label: string) =>
       [...main.element().querySelectorAll("dt")]
@@ -102,7 +103,11 @@ describe("the overview of an environment", () => {
   });
 
   it("says a project of revision 0 gives no state of its engine", async () => {
-    worker.use(getCheckEnvironmentMockHandler({ ...up, counts: "all", recent: null, revision: 0 }));
+    worker.use(
+      getReadEnvironmentHealthMockHandler(
+        healthFrom({ ...up, counts: "all", recent: null, revision: 0 }),
+      ),
+    );
     const screen = await renderApp(page);
 
     await expect.element(screen.getByText(/ne donne pas l'état de son moteur/)).toBeVisible();
@@ -111,7 +116,9 @@ describe("the overview of an environment", () => {
 
   it("leaves out the last run of the workflows of a project of revision 0, which does not give it", async () => {
     worker.use(
-      getCheckEnvironmentMockHandler({ ...up, counts: "all", recent: null, revision: 0 }),
+      getReadEnvironmentHealthMockHandler(
+        healthFrom({ ...up, counts: "all", recent: null, revision: 0 }),
+      ),
       // Revision 0 counts every run by status, and gives neither its last 24 hours nor its last run.
       getListEnvironmentWorkflowsMockHandler({
         workflows: workflows.workflows.map(({ slug, name, enabled, currentVersion, versions }) => ({
@@ -216,8 +223,8 @@ describe("the overview of an environment", () => {
 
   it("says what is wrong with an environment that cannot be read", async () => {
     worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/state", () =>
-        HttpResponse.json({ state: "closed", message: "The admin API is closed" }),
+      getReadEnvironmentHealthMockHandler(
+        healthFrom({ state: "closed", message: "The admin API is closed" }),
       ),
     );
     const screen = await renderApp(page);
@@ -230,11 +237,7 @@ describe("the overview of an environment", () => {
   it("says the platform does not connect to the address of an environment, and why", async () => {
     const message =
       "http://169.254.169.254 leads to 169.254.169.254, an address the platform does not connect to: link-local (169.254.0.0/16), where clouds serve the metadata of their servers";
-    worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/state", () =>
-        HttpResponse.json({ state: "blocked", message }),
-      ),
-    );
+    worker.use(getReadEnvironmentHealthMockHandler(healthFrom({ state: "blocked", message })));
     const screen = await renderApp(page);
     const alert = screen.getByRole("main").getByRole("alert");
 

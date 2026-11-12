@@ -6,162 +6,232 @@ import { page as browser } from "vitest/browser";
 
 import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
-  getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
-  getReadEnvironmentEngineMockHandler,
+  getReadEnvironmentHealthMockHandler,
+  getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
-import { setPreferences } from "#src/lib/preferences";
-import { engine, LOCAL, project, runs, up, workflows } from "#src/test-fixtures";
+import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import { health, LOCAL, MAIN_API, project, runs } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
-const worker = mockApi(
-  getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(({ params }) =>
-    params.environmentId === LOCAL
-      ? up
-      : { state: "refused", message: "The admin API refuses this key" },
+const SITE = "0198f0b2-0000-7000-8000-0000000000d1";
+
+/** Boutique, its API in Local and Production, its site in Local only. */
+const boutique: Project = {
+  ...project,
+  applications: [...project.applications, { id: SITE, slug: "site", name: "Site", type: "web" }],
+  environments: project.environments.map((environment) =>
+    environment.id === LOCAL
+      ? {
+          ...environment,
+          deployments: [
+            ...environment.deployments,
+            { applicationId: SITE, url: "http://localhost:5173", keySetAt: null },
+          ],
+        }
+      : environment,
   ),
-  // The overview of an environment just added, which the page opens.
-  getReadEnvironmentEngineMockHandler(engine),
-  getListEnvironmentWorkflowsMockHandler(workflows),
+};
+
+/** Local answers, its site too; Production refuses the key of its API. */
+const healthOf = (environmentId: string): EnvironmentHealth =>
+  environmentId === LOCAL
+    ? {
+        ...health,
+        applications: [
+          ...health.applications,
+          {
+            applicationId: SITE,
+            state: "up",
+            self: null,
+            revision: null,
+            http: { status: 200 },
+            figures: null,
+          },
+        ],
+      }
+    : {
+        ...health,
+        applications: [
+          {
+            applicationId: MAIN_API,
+            state: "refused",
+            message: "The admin API refuses this key (HTTP 401)",
+            self: null,
+            revision: null,
+            http: null,
+            figures: null,
+          },
+        ],
+        environment: { state: "unread", message: "No API answers" },
+      };
+
+const worker = mockApi(
+  getListProjectsMockHandler({ projects: [boutique] }),
+  getReadEnvironmentHealthMockHandler(({ params }) => healthOf(params.environmentId as string)),
   getListEnvironmentRunsMockHandler(runs),
 );
 
 const page = `/projects/boutique`;
 
-describe("the page of a project", () => {
+/** The cell of an application in an environment, in the table of the page. */
+const cellOf = (screen: Awaited<ReturnType<typeof renderApp>>, row: number, column: number) =>
+  screen
+    .getByRole("main")
+    .getByRole("table")
+    .first()
+    .getByRole("row")
+    .nth(row)
+    .getByRole("cell")
+    .nth(column);
+
+describe("the view of a project", () => {
   afterEach(() => {
     focusManager.setFocused(undefined);
   });
 
-  it("shows each environment, its address, its state and the revision it serves", async () => {
+  it("says what it holds, then each application in each environment: its state, its address, what it did", async () => {
     const screen = await renderApp(page);
     const main = screen.getByRole("main");
 
     await expect.element(main.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
-    await expect.element(main.getByRole("heading", { name: "Local", level: 2 })).toBeVisible();
-    await expect.element(main.getByText("http://localhost:3000")).toBeVisible();
-    await expect.element(main.getByText("révision 1")).toBeVisible();
     await expect
-      .element(main.getByText("Clé refusée : vérifiez la clé ADMIN_API_KEY"))
+      .element(
+        main.getByText("2 applications · 2 environnements · une base de données par environnement"),
+      )
       .toBeVisible();
+    const api = cellOf(screen, 1, 0);
+    await expect.element(api.getByText("Répond")).toBeVisible();
+    await expect.element(api.getByText("http://localhost:3000")).toBeVisible();
+    await expect.element(api.getByText(/^2 échecs en 24 h, dernier/)).toBeVisible();
+    await expect.element(cellOf(screen, 2, 0).getByText("HTTP 200")).toBeVisible();
   });
 
-  it("names the environment each action of a card acts on", async () => {
+  it("tells a refused key, and leads to where it is replaced", async () => {
     const screen = await renderApp(page);
-    const main = screen.getByRole("main");
-    await expect.element(main.getByRole("heading", { name: "Production", level: 2 })).toBeVisible();
+    const cell = cellOf(screen, 1, 1);
 
+    await expect.element(cell.getByText("Clé refusée")).toBeVisible();
     await expect
-      .element(main.getByRole("button", { name: "Vue d'ensemble de Production" }))
-      .toBeVisible();
-    await expect
-      .element(main.getByRole("button", { name: "Les runs de Production" }))
-      .toBeVisible();
-    await expect.element(main.getByRole("button", { name: "Réglages de Local" })).toBeVisible();
+      .element(
+        cell.getByRole("link", { name: "Remplacer la clé d'API principale dans Production" }),
+      )
+      .toHaveAttribute("href", "/projects/boutique/environments/production/settings#api");
   });
 
-  it("says when an environment can no longer be checked, without what it served before, its card as tall", async () => {
-    let down = false;
-    worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/state", () =>
-        down
-          ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
-          : HttpResponse.json(up),
-      ),
-    );
+  it("tells an application an environment does not deploy, and leads to where it is added", async () => {
     const screen = await renderApp(page);
-    const main = screen.getByRole("main");
-    await expect.element(main.getByText("révision 1").first()).toBeVisible();
+    const cell = cellOf(screen, 2, 1);
 
-    down = true;
-    // Back to the tab: each environment is checked again.
-    focusManager.setFocused(true);
-
+    await expect.element(cell.getByText("Non déployée")).toBeVisible();
     await expect
-      .poll(() => main.getByText("L'outil n'a pas pu vérifier cet environnement").elements().length)
-      .toBe(2);
-    expect(main.getByText("révision 1").elements()).toEqual([]);
-    // Its rows stay, with « — »: the card keeps its height.
-    for (const label of ["Workflows", "API d'administration"]) {
-      const values = main
-        .getByText(label, { exact: true })
-        .elements()
-        .map((term) => term.nextElementSibling?.textContent);
-      expect(values, label).toEqual(["—", "—"]);
-    }
+      .element(cell.getByRole("link", { name: "Ajouter l'adresse de Site dans Production" }))
+      .toHaveAttribute("href", "/projects/boutique/environments/production/settings#site");
   });
 
-  for (const dates of ["relative", "absolute"] as const) {
-    it(`keeps a long date inside its card on the smallest phone, read ${dates}`, async () => {
-      await browser.viewport(320, 640);
-      onTestFinished(() => browser.viewport(1280, 800));
-      // Added 20 hours ago: « il y a 20 heures », as wide as a relative date gets.
-      const createdAt = new Date(Date.now() - 20 * 3_600_000).toISOString();
-      worker.use(
-        getListProjectsMockHandler({
-          projects: [
-            {
-              ...project,
-              environments: project.environments.map((environment) => ({
-                ...environment,
-                createdAt,
-              })),
-            },
-          ],
-        }),
-      );
-      const screen = await renderApp(page);
-      setPreferences({ dates });
-      const main = screen.getByRole("main");
-      await expect.element(main.getByRole("heading", { name: "Local", level: 2 })).toBeVisible();
-      await expect
-        .poll(() => main.element().querySelector("li time")?.textContent)
-        .toMatch(dates === "relative" ? /^il y a 20 heures$/ : /2026|\d{2}:\d{2}/);
-
-      const lines = (element: Element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
-      };
-      for (const time of main.element().querySelectorAll("li time")) {
-        const card = time.closest("li")!;
-        // A relative date still on one line; the labels too.
-        if (dates === "relative") {
-          expect(lines(time), time.textContent ?? "").toBe(1);
-        }
-        for (const label of card.querySelectorAll("dt")) {
-          expect(lines(label), label.textContent ?? "").toBe(1);
-        }
-        const inner =
-          card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight);
-        expect(time.getBoundingClientRect().right, time.textContent ?? "").toBeLessThanOrEqual(
-          inner + 0.5,
-        );
-      }
-    });
-  }
-
-  it("leads to the settings of each environment, and to a new one", async () => {
+  it("heads each environment with how it does, its failures, its dashboard and its settings", async () => {
     const screen = await renderApp(page);
     const main = screen.getByRole("main");
+    const head = main.getByRole("columnheader").nth(2);
 
-    await screen.getByRole("link", { name: "Nouvel environnement" }).click();
+    await expect.element(head.getByText("Aucune application ne répond")).toBeVisible();
+    await expect.element(main.getByRole("columnheader").nth(1).getByText("Répond")).toBeVisible();
     await expect
-      .poll(() => screen.router.state.location.pathname)
-      .toBe("/projects/boutique/environments/new");
-    await screen.router.navigate({ to: "/projects/$project", params: { project: "boutique" } });
-    await main.getByRole("button", { name: "Réglages de Production" }).click();
+      .element(main.getByRole("link", { name: "Tableau de bord de Local" }))
+      .toHaveAttribute("href", "/projects/boutique/environments/local");
+    await main.getByRole("link", { name: "Réglages de Production" }).click();
 
     await expect
       .poll(() => screen.router.state.location.pathname)
       .toBe("/projects/boutique/environments/production/settings");
   });
 
+  it("lists the last failures of each environment apart, and says one it cannot read", async () => {
+    const asked: string[] = [];
+    worker.use(
+      getListEnvironmentRunsMockHandler(({ params, request }) => {
+        const search = new URL(request.url).searchParams;
+        asked.push(
+          `${params.environmentId as string} ${search.get("status")} ${search.get("limit")}`,
+        );
+        return runs;
+      }),
+    );
+    const screen = await renderApp(page);
+    const failures = screen.getByRole("region", { name: "Derniers échecs" });
+
+    await expect.element(failures.getByRole("link", { name: /fulfill-order/ })).toBeVisible();
+    await expect
+      .element(failures.getByText("Production n'a pas pu être lu : aucune application ne répond."))
+      .toBeVisible();
+    // Only the environment that answers is read, its last five failures.
+    expect(new Set(asked)).toEqual(new Set([`${LOCAL} failed 5`]));
+  });
+
+  it("lists the applications as declared, with what each API serves and its port", async () => {
+    worker.use(
+      getReadEnvironmentPlanMockHandler(({ params }) => ({
+        applications:
+          params.environmentId === LOCAL
+            ? [
+                {
+                  applicationId: MAIN_API,
+                  source: "live",
+                  readAt: "2026-11-12T09:00:00.000Z",
+                  plan: {
+                    id: "api",
+                    port: 3000,
+                    serves: { root: true, modules: ["orders"] },
+                    workflows: [],
+                    events: [],
+                  },
+                },
+              ]
+            : [],
+      })),
+    );
+    const screen = await renderApp(page);
+    const declared = screen.getByRole("region", { name: "Applications déclarées" });
+    const api = declared.getByRole("row").nth(1);
+
+    await expect.element(api.getByText("la racine et orders")).toBeVisible();
+    await expect.element(api.getByText("3000")).toBeVisible();
+    await expect
+      .element(declared.getByRole("link", { name: "Modifier les applications" }))
+      .toHaveAttribute("href", "/projects/boutique/settings#applications");
+  });
+
+  it("shows a card per application on a phone, a line per environment", async () => {
+    await browser.viewport(390, 844);
+    onTestFinished(() => browser.viewport(1280, 800));
+    const screen = await renderApp(page);
+    const main = screen.getByRole("main");
+
+    await expect
+      .element(
+        main
+          .getByRole("listitem")
+          .filter({ hasText: /^API principale/ })
+          .first(),
+      )
+      .toBeVisible();
+    // The table of the matrix, the first of the page, is not drawn.
+    expect(main.element().querySelector("table")?.checkVisibility()).toBe(false);
+  });
+
+  it("leads to a new environment", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("link", { name: "Nouvel environnement" }).click();
+
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/boutique/environments/new");
+  });
+
   it("asks for a first environment on its own page", async () => {
-    worker.use(getListProjectsMockHandler({ projects: [{ ...project, environments: [] }] }));
+    worker.use(getListProjectsMockHandler({ projects: [{ ...boutique, environments: [] }] }));
     const screen = await renderApp(page);
 
     await screen.getByRole("link", { name: "Ajoutez celui où il tourne" }).click();
@@ -177,12 +247,12 @@ describe("the page of a project", () => {
       http.get("*/projects", () =>
         down
           ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
-          : HttpResponse.json({ projects: [project] }),
+          : HttpResponse.json({ projects: [boutique] }),
       ),
     );
     const screen = await renderApp(page);
     const main = screen.getByRole("main");
-    await expect.element(main.getByRole("heading", { name: "Local", level: 2 })).toBeVisible();
+    await expect.element(cellOf(screen, 1, 0).getByText("Répond")).toBeVisible();
 
     down = true;
     // Back to the tab: what is shown is read again.
@@ -191,7 +261,7 @@ describe("the page of a project", () => {
     await expect
       .poll(() => screen.queryClient.getQueryState(getListProjectsQueryKey())?.status)
       .toBe("error");
-    await expect.element(main.getByRole("heading", { name: "Local", level: 2 })).toBeVisible();
+    await expect.element(cellOf(screen, 1, 0).getByText("Répond")).toBeVisible();
     // The re-read that failed is said, for a reason of the tool, not of an environment.
     const notice = main.getByText(/Le projet n'a pas pu être relu/);
     await expect.element(notice).toBeVisible();

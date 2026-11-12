@@ -104,6 +104,13 @@ export const workflowsLink = (
     search,
   });
 
+/** A workflow of an environment, by its slug: what it does, what it did, its versions. */
+export const workflowLink = ({ project, environment }: EnvironmentSlugs, workflow: string) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/workflows/$workflow",
+    params: { project, environment, workflow },
+  });
+
 /** The runs of an environment, filtered, or with a run open beside them. */
 export const runsLink = (
   { project, environment }: EnvironmentSlugs,

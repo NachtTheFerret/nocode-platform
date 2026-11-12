@@ -9,7 +9,13 @@ import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { Kbd } from "#src/components/ui/kbd";
 import { countOf, formatCount } from "#src/lib/format";
-import { applicationLink, databaseLink, type EnvironmentPlace, runsLink } from "#src/lib/links";
+import {
+  applicationLink,
+  databaseLink,
+  type EnvironmentPlace,
+  runsLink,
+  workflowLink,
+} from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 import { DATABASE, eventKey, type FluxGraph, type FluxRow } from "./graph";
@@ -96,7 +102,11 @@ export function FluxPanel({
   let kind = "";
   let title = "";
   let body: React.ReactNode = null;
-  let open: ReturnType<typeof applicationLink> | ReturnType<typeof databaseLink> | undefined;
+  let open:
+    | ReturnType<typeof applicationLink>
+    | ReturnType<typeof databaseLink>
+    | ReturnType<typeof workflowLink>
+    | undefined;
   let runs: ReturnType<typeof runsLink> | undefined;
 
   if (selection === DATABASE) {
@@ -193,6 +203,7 @@ export function FluxPanel({
     if (row) {
       kind = `Workflow · ${row.application.name}`;
       title = row.slug;
+      open = workflowLink(place, row.slug);
       runs = runsLink(place, { workflow: row.slug });
       const starters = row.listens
         ? (graph.events.find((event) => event.name === row.listens)?.emitters ?? [])

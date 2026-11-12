@@ -322,7 +322,7 @@ function State({ row }: { row: WorkflowRow }) {
  * A table from 48rem of the page, a group of rows per application; its version and its last run
  * from 64rem, where the page has the room.
  */
-function WorkflowsTable({
+export function WorkflowsTable({
   groups,
   described,
   project,
@@ -412,7 +412,7 @@ function WorkflowsTable({
 }
 
 /** On a phone: a card a workflow, under the name of its application. */
-function WorkflowCards({
+export function WorkflowCards({
   groups,
   described,
   place,

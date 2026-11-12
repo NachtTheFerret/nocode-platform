@@ -10,6 +10,7 @@ import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import {
+  applicationLink,
   type EnvironmentPlace,
   environmentSettingsLink,
   runsLink,
@@ -322,8 +323,14 @@ export function ApplicationCards({
                   <Icon className={cn("size-4", look.tone)} />
                   <StateDisc disc={look.disc} />
                 </span>
-                <h3 className="min-w-0 truncate font-medium" title={application.name}>
-                  {application.name}
+                {/* Cut in its own box, not in the heading's: the target of its link stays whole. */}
+                <h3 className="flex min-w-0 font-medium" title={application.name}>
+                  <Link
+                    {...applicationLink(ids, application.slug)}
+                    className="hit-area flex min-w-0 underline-offset-4 hover:underline"
+                  >
+                    <span className="truncate">{application.name}</span>
+                  </Link>
                 </h3>
                 <span className="font-mono text-xs text-muted-foreground">{application.slug}</span>
               </div>

@@ -569,26 +569,6 @@ describe("the pages of the shell", () => {
       expect(group.getBoundingClientRect().right).toBeLessThanOrEqual(360);
     }
   });
-
-  it("start the list and the form at the same height side by side, the form kept narrow under it", async () => {
-    await screenOf(1440, 900);
-    let screen = await renderApp("/");
-    const card = () =>
-      screen.getByRole("heading", { name: "Boutique", level: 2 }).element().closest("li")!;
-    const form = () =>
-      screen.getByRole("heading", { name: "Nouveau projet" }).element().closest("section")!;
-    await expect.element(screen.getByRole("heading", { name: "Boutique", level: 2 })).toBeVisible();
-    expect(form().getBoundingClientRect().top).toBeCloseTo(card().getBoundingClientRect().top, 0);
-    await screen.unmount();
-
-    await browser.viewport(1024, 768);
-    screen = await renderApp("/");
-    await expect.element(screen.getByRole("heading", { name: "Boutique", level: 2 })).toBeVisible();
-    expect(form().getBoundingClientRect().top).toBeGreaterThan(
-      card().getBoundingClientRect().bottom,
-    );
-    expect(form().getBoundingClientRect().width).toBeLessThanOrEqual(30 * 16);
-  });
 });
 
 describe("the frame of a page", () => {

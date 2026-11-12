@@ -1,17 +1,14 @@
-import { newProjectSchema } from "@repo/schemas";
-import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Folder, List } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowRight, Folder, List, Plus } from "lucide-react";
 
-import { createProject, getListProjectsQueryKey, useListProjects } from "#src/api/generated/api";
-import type { Environment, Project, Projects } from "#src/api/generated/api.schemas";
+import { useListProjects } from "#src/api/generated/api";
+import type { Environment, Project } from "#src/api/generated/api.schemas";
 import { EnvironmentStateLine, useEnvironmentState } from "#src/components/environment-state";
-import { useAppForm } from "#src/components/form";
 import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
-import { PageHeader, ProductionMark } from "#src/components/page-header";
+import { HeaderAction, PageHeader, ProductionMark } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
-import { overviewLink, placeOf, projectLink, runsLink } from "#src/lib/links";
+import { newProjectLink, overviewLink, placeOf, projectLink, runsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 export const Route = createFileRoute("/")({
@@ -23,41 +20,47 @@ function ProjectsPage() {
   return (
     <>
       <PageTitle parts={["Projets"]} />
-      <PageHeader crumbs={[{ label: "Projets" }]} />
+      <PageHeader
+        crumbs={[{ label: "Projets" }]}
+        actions={
+          <HeaderAction
+            icon={<Plus aria-hidden />}
+            label="Nouveau projet"
+            link={newProjectLink()}
+          />
+        }
+      />
       <PageBody>
         <PageHeading>Projets</PageHeading>
         <StaleNotice query={projects} why={TOOL_FAILED}>
           Les projets n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
         </StaleNotice>
-        {/* The list and the form start at the same height, side by side when the page is wide
-            enough for both, the form under the list otherwise. */}
-        <div className="grid grid-cols-1 items-start gap-6 @5xl/page:grid-cols-[minmax(0,1fr)_20rem]">
-          {/* The height of a card while it loads. */}
-          <div className={cn("min-w-0", projects.isPending && "min-h-40")}>
-            <QueryState
-              query={projects}
-              loading="Chargement des projets…"
-              error="Les projets n'ont pas pu se charger."
-            >
-              {(data) =>
-                data.projects.length === 0 ? (
-                  <p className="text-muted-foreground">
-                    Aucun projet pour l'instant : créez le premier.
-                  </p>
-                ) : (
-                  // Side by side when two fit; one alone fills the row.
-                  <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] gap-3">
-                    {data.projects.map((project) => (
-                      <ProjectCard key={project.id} project={project} />
-                    ))}
-                  </ul>
-                )
-              }
-            </QueryState>
-          </div>
-          {/* With the list, or its failure: drawn before, under the list, it would go down as the
-              list came in. */}
-          {!projects.isPending && <NewProject />}
+        {/* The height of a card while it loads. */}
+        <div className={cn("min-w-0", projects.isPending && "min-h-40")}>
+          <QueryState
+            query={projects}
+            loading="Chargement des projets…"
+            error="Les projets n'ont pas pu se charger."
+          >
+            {(data) =>
+              data.projects.length === 0 ? (
+                <p className="text-muted-foreground">
+                  Aucun projet pour l'instant :{" "}
+                  <Link {...newProjectLink()} className="underline underline-offset-4">
+                    créez le premier
+                  </Link>
+                  .
+                </p>
+              ) : (
+                // Side by side when two fit, two to a row on a laptop; one alone fills the row.
+                <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,28rem),1fr))] gap-3">
+                  {data.projects.map((project) => (
+                    <ProjectCard key={project.id} project={project} />
+                  ))}
+                </ul>
+              )
+            }
+          </QueryState>
         </div>
       </PageBody>
     </>
@@ -140,39 +143,5 @@ function EnvironmentLine({
         <List aria-hidden /> Runs <ArrowRight aria-hidden />
       </Link>
     </li>
-  );
-}
-
-function NewProject() {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const form = useAppForm({
-    defaultValues: { name: "" },
-    validators: { onSubmit: newProjectSchema },
-    onSubmit: async ({ value }) => {
-      const project = await createProject(newProjectSchema.parse(value));
-      // Its page reads it from the list: in it at once, from the answer, even when reading the
-      // list again fails (the page would say it does not exist), and without waiting for it.
-      queryClient.setQueryData<Projects>(
-        getListProjectsQueryKey(),
-        (list) => list && { projects: [...list.projects, project] },
-      );
-      void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
-      await navigate(projectLink(project.slug));
-    },
-  });
-  return (
-    // A name is short: under the list, the form keeps the width of one.
-    <section className="w-full max-w-md space-y-3 rounded-xl border bg-card p-4 @5xl/page:max-w-none">
-      <h2 className="text-base font-semibold">Nouveau projet</h2>
-      <form.AppForm>
-        <form.Form>
-          <form.AppField name="name">
-            {(field) => <field.TextField label="Nom" autoComplete="off" />}
-          </form.AppField>
-          <form.SubmitButton>Créer le projet</form.SubmitButton>
-        </form.Form>
-      </form.AppForm>
-    </section>
   );
 }

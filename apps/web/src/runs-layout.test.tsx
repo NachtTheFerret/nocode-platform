@@ -5,19 +5,17 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
 import { setPreferences } from "#src/lib/preferences";
-import { manyRuns, OTHER_RUN, project, RUN, run, runs, up, workflows } from "#src/test-fixtures";
+import { manyRuns, OTHER_RUN, project, RUN, run, runs, workflows } from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
   // The pane reads each run as itself: its id, and the workflow of its row.

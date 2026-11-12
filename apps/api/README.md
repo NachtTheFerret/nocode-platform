@@ -42,9 +42,8 @@ pris par les pages de la console).
   identifiant et son type restent ; `DELETE` la retire, et chaque environnement oublie son
   adresse et sa clé.
 - `POST /projects/:id/environments` prend ce que l'environnement déploie de chaque application
-  (`deployments`, chacune une fois : un formulaire qui n'en connaît pas une est en retard, 409), ou
-  l'ancien corps `{ name, url, key }`, qui déploie la première API du projet, déclarée `api`
-  « API principale » s'il n'en a pas. `PUT …/environments/:id` l'enregistre de même. Une API
+  (`deployments`, chacune une fois : un formulaire qui n'en connaît pas une est en retard, 409).
+  `PUT …/environments/:id` l'enregistre de même. Une API
   déployée demande sa clé, sauf à l'adresse pour laquelle la clé gardée a été scellée : changer
   l'adresse demande la clé de nouveau, une clé gardée ne part jamais vers une autre adresse. Une
   application web n'a pas de clé. Une application que l'environnement ne déploie plus est oubliée,
@@ -120,7 +119,7 @@ pris par les pages de la console).
   refuse) repart en 400, avec le début de son message ; ailleurs, c'est l'outil qui a fait la
   requête, et c'est un `failed`. Un run ou une étape absents répondent 404, sauf si l'API
   d'administration est fermée (`closed`), ce que dit sa `meta`.
-  `GET …/state` ne répond jamais 502 : il donne l'état de l'environnement, pour l'accueil.
+  `GET …/health` ne répond jamais 502 : le problème d'une application est dans sa ligne.
 - L'outil lit d'abord la révision de l'environnement (`meta`, gardée 60 s), et ne lui demande que
   ce qu'elle sait : un projet de révision 0, qui n'a pas de `meta`, répond 404 comme une API
   fermée, et une page vide de runs les départage. À partir de la révision 1, l'état ne compte que les

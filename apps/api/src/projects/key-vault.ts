@@ -6,11 +6,10 @@ import { type ApiEnv, ENV } from "#src/env";
 
 const ALGORITHM = "aes-256-gcm";
 /**
- * The form of a sealed key. v1, the first one, seals the key alone; v2 binds it to the
- * deployment it was sealed for. v1 is still opened, and sealed again in v2 at its first use.
+ * The form of a sealed key: v2 binds it to the deployment it was sealed for. v1, which sealed the
+ * key alone, no longer opens: such a key is given again.
  */
 const VERSION = "v2";
-const VERSION_1 = "v1";
 
 /**
  * What a sealed key is bound to: it opens for this deployment (an application in an environment),
@@ -59,13 +58,13 @@ export class KeyVault {
 
   open(sealed: string, binding: Binding) {
     const [version, nonce, tag, data] = sealed.split(".");
-    if ((version !== VERSION && version !== VERSION_1) || !nonce || !tag || !data) {
-      throw new Error("Not a key this platform sealed");
+    if (version !== VERSION || !nonce || !tag || !data) {
+      throw new Error(
+        `The key of deployment ${binding.deploymentId} is not one this platform seals now: give it again`,
+      );
     }
     const decipher = createDecipheriv(ALGORITHM, this.key(), Buffer.from(nonce, "base64"));
-    if (version === VERSION) {
-      decipher.setAAD(additionalData(binding));
-    }
+    decipher.setAAD(additionalData(binding));
     decipher.setAuthTag(Buffer.from(tag, "base64"));
     try {
       return Buffer.concat([
@@ -78,11 +77,6 @@ export class KeyVault {
         { cause: error },
       );
     }
-  }
-
-  /** Sealed in an older form: to seal again, now that it was opened. */
-  outdated(sealed: string) {
-    return !sealed.startsWith(`${VERSION}.`);
   }
 }
 

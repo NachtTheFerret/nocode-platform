@@ -5,7 +5,6 @@ import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -13,12 +12,11 @@ import {
 } from "#src/api/generated/api.msw";
 import { CopyButton } from "#src/components/copy-button";
 import { copyAndAnnounce, copyText } from "#src/lib/clipboard";
-import { project, run, RUN, runs, up, workflows } from "#src/test-fixtures";
+import { project, run, RUN, runs, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
   getReadEnvironmentRunMockHandler(run),

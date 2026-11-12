@@ -1,9 +1,10 @@
 import type { RunStatus } from "@repo/schemas";
+import type { EnvironmentState } from "@repo/schemas";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { useListProjects } from "#src/api/generated/api";
-import type { EnvironmentHealth, EnvironmentState } from "#src/api/generated/api.schemas";
+import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
 import { healthOf } from "#src/lib/environment";
 import { formatCount, plural } from "#src/lib/format";

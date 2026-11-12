@@ -40,7 +40,6 @@ function chain(count: number) {
     name: "Local",
     icon: null,
     color: null,
-    url: null,
     createdAt: "2026-11-12T09:00:00.000Z",
     deployments: applications.map((application, index) => ({
       applicationId: application.id,

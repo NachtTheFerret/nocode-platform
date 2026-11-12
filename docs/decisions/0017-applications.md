@@ -39,8 +39,9 @@ drizzle-kit ajoute et retire des colonnes, il ne déplace pas de lignes. Elle es
 - Chaque projet qui a des environnements reçoit l'application `api` « API principale ».
 - Chaque environnement devient son déploiement, **avec l'id de l'environnement** : une clé
   scellée pour `${environnement}\n${url}` s'ouvre pour le déploiement telle quelle (le SQL ne
-  peut pas sceller de nouveau, le secret n'est que dans l'API). Une clé `v1` reste lue, et
-  scellée en `v2` à son premier usage, comme avant.
+  peut pas sceller de nouveau, le secret n'est que dans l'API). Une clé `v1` restait lue, et
+  scellée en `v2` à son premier usage ; depuis le retrait des formes anciennes de l'API
+  (12 novembre 2026), elle ne s'ouvre plus : elle se donne de nouveau (« Remplacer »).
 - Les identifiants sont calculés en SQL par la même règle que `slugOf`, les plus anciens
   d'abord.
 

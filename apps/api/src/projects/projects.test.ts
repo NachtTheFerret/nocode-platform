@@ -320,6 +320,9 @@ function shortenTheTimeout() {
     .mockImplementation((ms) => timeout(ms === ADMIN_TIMEOUT_MS ? 200 : ms));
 }
 
+/** The API the projects of the tests declare. */
+const MAIN_API = { slug: "api", name: "API principale", type: "api" } as const;
+
 /** A key as the platform sealed it before keys were bound to their environment: format v1. */
 function sealedInVersion1(key: string) {
   const nonce = randomBytes(12);
@@ -340,21 +343,52 @@ describe("the projects of the platform and their environments", () => {
   const api = () => request(app.getHttpServer());
   const connections = promisify(adminApi.getConnections.bind(adminApi));
 
+  /** The API of each project of a test, by project. */
+  const apis = new Map<string, string>();
+
   async function project(name = "Boutique") {
-    const { body } = await api().post("/projects").send({ name }).expect(201);
+    const { body } = await api()
+      .post("/projects")
+      .send({ name, applications: [MAIN_API] })
+      .expect(201);
+    apis.set(body.id, body.applications[0].id);
     return body.id as string;
   }
 
+  /** An environment that deploys the API of its project at `url`, with `key`. */
+  const environmentBody = (
+    projectId: string,
+    {
+      url = adminUrl,
+      key = KEY,
+      name = "Local",
+    }: { url?: string; key?: string; name?: string } = {},
+  ) => ({
+    name,
+    deployments: [
+      {
+        application: apis.get(projectId) ?? "0198f0b2-0000-7000-8000-000000000001",
+        deployed: true,
+        url,
+        key,
+      },
+    ],
+  });
+
   async function environment(
     projectId: string,
-    { url = adminUrl, key = KEY, name = "Local" } = {},
+    options: { url?: string; key?: string; name?: string } = {},
   ) {
     const { body } = await api()
       .post(`/projects/${projectId}/environments`)
-      .send({ name, url, key })
+      .send(environmentBody(projectId, options))
       .expect(201);
     return body.id as string;
   }
+
+  /** The health of an environment, read now. */
+  const healthOf = (projectId: string, environmentId: string) =>
+    api().get(`/projects/${projectId}/environments/${environmentId}/health`);
 
   /** Where an environment deploys its API: its address and its sealed key. */
   async function rowOf(environmentId: string) {
@@ -417,7 +451,6 @@ describe("the projects of the platform and their environments", () => {
             name: "Local",
             icon: null,
             color: null,
-            url: adminUrl,
             createdAt: expect.any(String),
             deployments: [
               {
@@ -444,7 +477,7 @@ describe("the projects of the platform and their environments", () => {
 
     const { body } = await api().get("/projects").expect(200);
 
-    expect(body.projects[0].environments[0].url).toBe(adminUrl);
+    expect(body.projects[0].environments[0].deployments[0].url).toBe(adminUrl);
   });
 
   it.each([
@@ -496,9 +529,16 @@ describe("the projects of the platform and their environments", () => {
       { name: "", url: "http://localhost:3000", key: KEY },
     ],
   ])("refuses %s", async (_name, path, payload) => {
-    const target = path === "/projects" ? path : `/projects/${await project()}/environments`;
+    if (path === "/projects") {
+      await api().post(path).send(payload).expect(400);
+      return;
+    }
+    const projectId = await project();
 
-    await api().post(target).send(payload).expect(400);
+    await api()
+      .post(`/projects/${projectId}/environments`)
+      .send(environmentBody(projectId, payload as { name: string; url: string; key: string }))
+      .expect(400);
   });
 
   it.each(["", "pas une adresse"])(
@@ -508,12 +548,22 @@ describe("the projects of the platform and their environments", () => {
 
       const { body } = await api()
         .post(`/projects/${projectId}/environments`)
-        .send({ name: "Local", url, key: KEY })
+        .send(environmentBody(projectId, { url }))
         .expect(400);
 
-      expect(body.message).toEqual(["url: Une adresse en http:// ou https://"]);
+      expect(body.message).toEqual(["deployments.0.url: Une adresse en http:// ou https://"]);
     },
   );
+
+  it("refuses an environment in the body of before applications: an address and a key alone", async () => {
+    const projectId = await project();
+
+    await api()
+      .post(`/projects/${projectId}/environments`)
+      .send({ name: "Local", url: adminUrl, key: KEY })
+      .expect(400);
+    expect(received).toEqual([]);
+  });
 
   it("refuses two environments of one name in a project", async () => {
     const projectId = await project();
@@ -521,7 +571,7 @@ describe("the projects of the platform and their environments", () => {
 
     await api()
       .post(`/projects/${projectId}/environments`)
-      .send({ name: "Local", url: adminUrl, key: KEY })
+      .send(environmentBody(projectId))
       .expect(409);
   });
 
@@ -529,11 +579,9 @@ describe("the projects of the platform and their environments", () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
 
-    const { body } = await api()
-      .get(`/projects/${projectId}/environments/${environmentId}/state`)
-      .expect(200);
+    const { body } = await healthOf(projectId, environmentId).expect(200);
 
-    expect(body).toEqual({
+    expect(body.environment).toMatchObject({
       state: "up",
       runs: { running: 1, waiting: 1 },
       counts: "active",
@@ -541,10 +589,17 @@ describe("the projects of the platform and their environments", () => {
       workflows: 2,
       revision: 1,
     });
-    expect(received).toEqual([
-      { path: "/admin/v1/meta", query: "", authorization: `Bearer ${KEY}` },
-      { path: "/admin/v1/workflows", query: "?counts=active", authorization: `Bearer ${KEY}` },
-    ]);
+    expect(received).toContainEqual({
+      path: "/admin/v1/meta",
+      query: "",
+      authorization: `Bearer ${KEY}`,
+    });
+    expect(received).toContainEqual({
+      path: "/admin/v1/workflows",
+      query: "?counts=active",
+      authorization: `Bearer ${KEY}`,
+    });
+    expect(received.every((call) => call.authorization === `Bearer ${KEY}`)).toBe(true);
   });
 
   it("reads a project of revision 0, which has no meta, with all its counts", async () => {
@@ -553,11 +608,11 @@ describe("the projects of the platform and their environments", () => {
     const base = `/projects/${projectId}/environments/${environmentId}`;
     mode = "old";
 
-    const state = await api().get(`${base}/state`).expect(200);
+    const health = await api().get(`${base}/health`).expect(200);
     const read = await api().get(`${base}/meta`).expect(200);
     const engineOf = await api().get(`${base}/engine`).expect(502);
 
-    expect(state.body).toEqual({
+    expect(health.body.environment).toMatchObject({
       state: "up",
       runs: { completed: 5, failed: 1, waiting: 1 },
       counts: "all",
@@ -576,8 +631,10 @@ describe("the projects of the platform and their environments", () => {
   it("asks an environment its revision again once a minute has passed", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
-    const state = () =>
-      api().get(`/projects/${projectId}/environments/${environmentId}/state`).expect(200);
+    const state = () => {
+      app.get(EnvironmentHealthService).forget();
+      return healthOf(projectId, environmentId).expect(200);
+    };
     const metas = () => received.filter((call) => call.path === "/admin/v1/meta");
     const start = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(start);
@@ -618,13 +675,13 @@ describe("the projects of the platform and their environments", () => {
     await Promise.all([1, 2, 3].map(() => db.execute(sql`select pg_sleep(0.05)`)));
     mode = "slow";
 
-    const [state, workflowsOf, engineOf] = await Promise.all([
-      api().get(`${base}/state`).expect(200),
+    const [health, workflowsOf, engineOf] = await Promise.all([
+      api().get(`${base}/health`).expect(200),
       api().get(`${base}/workflows`).expect(200),
       api().get(`${base}/engine`).expect(200),
     ]);
 
-    expect(state.body).toMatchObject({ state: "up", workflows: 2 });
+    expect(health.body.environment).toMatchObject({ state: "up", workflows: 2 });
     expect(workflowsOf.body).toEqual(activeWorkflows);
     expect(engineOf.body).toEqual(engine);
     expect(received.map((call) => `${call.path}${call.query}`).toSorted()).toEqual([
@@ -664,11 +721,12 @@ describe("the projects of the platform and their environments", () => {
     const environmentId = await environment(projectId);
     mode = "refuses-all";
 
-    const { body } = await api()
-      .get(`/projects/${projectId}/environments/${environmentId}/state`)
-      .expect(200);
+    const { body } = await healthOf(projectId, environmentId).expect(200);
 
-    expect(body).toEqual({ state: "failed", message: "The admin API answered 400" });
+    expect(body.applications[0]).toMatchObject({
+      state: "failed",
+      message: "The admin API answered 400",
+    });
   });
 
   it.each([
@@ -690,11 +748,12 @@ describe("the projects of the platform and their environments", () => {
       const environmentId = await environment(projectId, options);
       mode = answers;
 
-      const { body } = await api()
-        .get(`/projects/${projectId}/environments/${environmentId}/state`)
-        .expect(200);
+      const { body } = await healthOf(projectId, environmentId).expect(200);
 
-      expect(body).toEqual({ state, message: expect.stringMatching(message) });
+      expect(body.applications[0]).toMatchObject({
+        state,
+        message: expect.stringMatching(message),
+      });
     },
   );
 
@@ -703,14 +762,13 @@ describe("the projects of the platform and their environments", () => {
     const environmentId = await environment(projectId);
     mode = "redirect";
 
-    const { body } = await api()
-      .get(`/projects/${projectId}/environments/${environmentId}/state`)
-      .expect(200);
+    const { body: health } = await healthOf(projectId, environmentId).expect(200);
+    const body = health.applications[0];
 
-    expect(body).toEqual({ state: "failed", message: expect.stringMatching(/redirect/) });
+    expect(body).toMatchObject({ state: "failed", message: expect.stringMatching(/redirect/) });
     // Its address and path, not what its query or fragment carry.
     expect(body.message).toContain(`${adminUrl}/elsewhere`);
-    expect(body.message).not.toContain("a-secret");
+    expect(JSON.stringify(health)).not.toContain("a-secret");
     expect(received.map((item) => item.path)).toEqual(["/admin/v1/meta"]);
   });
 
@@ -724,11 +782,12 @@ describe("the projects of the platform and their environments", () => {
     const clock = shortenTheTimeout();
     const started = Date.now();
     try {
-      const { body } = await api()
-        .get(`/projects/${projectId}/environments/${environmentId}/state`)
-        .expect(200);
+      const { body } = await healthOf(projectId, environmentId).expect(200);
 
-      expect(body).toEqual({ state: "unreachable", message: expect.stringMatching(/within 5 s/) });
+      expect(body.applications[0]).toMatchObject({
+        state: "unreachable",
+        message: expect.stringMatching(/within 5 s/),
+      });
       expect(clock).toHaveBeenCalledWith(5000);
       // Given up when the signal of the call ran out, not on another timer.
       expect(Date.now() - started).toBeLessThan(2000);
@@ -814,7 +873,8 @@ describe("the projects of the platform and their environments", () => {
     mode = "refuses-loudly";
 
     for (let poll = 0; poll < 20; poll += 1) {
-      await api().get(`/projects/${projectId}/environments/${environmentId}/state`).expect(200);
+      app.get(EnvironmentHealthService).forget();
+      await healthOf(projectId, environmentId).expect(200);
     }
 
     // Each refusal read or cancelled: the connections are reused or closed, not held.
@@ -880,12 +940,9 @@ describe("the projects of the platform and their environments", () => {
     await api()
       .get(`/projects/${projectId}/environments/${environmentId}/runs/${other}`)
       .expect(404);
-    await api().get(`/projects/${projectId}/environments/${other}/state`).expect(404);
-    await api().get(`/projects/${other}/environments/${environmentId}/state`).expect(404);
-    await api()
-      .post(`/projects/${other}/environments`)
-      .send({ name: "Local", url: adminUrl, key: KEY })
-      .expect(404);
+    await healthOf(projectId, other).expect(404);
+    await healthOf(other, environmentId).expect(404);
+    await api().post(`/projects/${other}/environments`).send(environmentBody(other)).expect(404);
   });
 
   it("never puts a key in what it answers, even one that cannot be sent", async () => {
@@ -903,11 +960,11 @@ describe("the projects of the platform and their environments", () => {
       .where(eq(deploymentsTable.id, deployment.id));
     const base = `/projects/${projectId}/environments/${environmentId}`;
 
-    const state = await api().get(`${base}/state`).expect(200);
+    const health = await api().get(`${base}/health`).expect(200);
     const listed = await api().get(`${base}/runs`).expect(502);
 
-    expect(state.body.state).not.toBe("up");
-    expect(JSON.stringify(state.body)).not.toContain(KEY);
+    expect(health.body.applications[0].state).not.toBe("up");
+    expect(JSON.stringify(health.body)).not.toContain(KEY);
     expect(JSON.stringify(listed.body)).not.toContain(KEY);
   });
 
@@ -926,14 +983,14 @@ describe("the projects of the platform and their environments", () => {
       .set({ adminKey: (await rowOf(production)).adminKey })
       .where(eq(deploymentsTable.environmentId, other));
 
-    await api().get(`/projects/${projectId}/environments/${moved}/state`).expect(500);
-    await api().get(`/projects/${projectId}/environments/${other}/state`).expect(500);
+    await healthOf(projectId, moved).expect(500);
+    await healthOf(projectId, other).expect(500);
 
     expect(elsewhere).toEqual([]);
     expect(received).toEqual([]);
   });
 
-  it("opens a key sealed before keys were bound, and binds it", async () => {
+  it("never sends a key sealed before keys were bound: it is given again", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
     await db
@@ -941,13 +998,10 @@ describe("the projects of the platform and their environments", () => {
       .set({ adminKey: sealedInVersion1(KEY) })
       .where(eq(deploymentsTable.environmentId, environmentId));
 
-    const { body } = await api()
-      .get(`/projects/${projectId}/environments/${environmentId}/state`)
-      .expect(200);
+    const { body } = await healthOf(projectId, environmentId).expect(500);
 
-    expect(body.state).toBe("up");
-    expect(received[0]?.authorization).toBe(`Bearer ${KEY}`);
-    expect((await rowOf(environmentId)).adminKey?.startsWith("v2.")).toBe(true);
+    expect(JSON.stringify(body)).not.toContain(KEY);
+    expect(received).toEqual([]);
   });
 
   // A uuid in capitals is the same uuid: the route takes it, and Postgres finds the row.
@@ -956,31 +1010,11 @@ describe("the projects of the platform and their environments", () => {
     const environmentId = await environment(projectId);
     const base = `/projects/${projectId}/environments/${environmentId.toUpperCase()}`;
 
-    const state = await api().get(`${base}/state`).expect(200);
+    const health = await api().get(`${base}/health`).expect(200);
     const listed = await api().get(`${base}/runs`).expect(200);
 
-    expect(state.body.state).toBe("up");
+    expect(health.body.environment.state).toBe("up");
     expect(listed.body).toEqual(runs);
-  });
-
-  it("binds a key sealed before keys were bound to its environment, whatever case its id was read in", async () => {
-    const projectId = await project();
-    const environmentId = await environment(projectId);
-    await db
-      .update(deploymentsTable)
-      .set({ adminKey: sealedInVersion1(KEY) })
-      .where(eq(deploymentsTable.environmentId, environmentId));
-
-    await api()
-      .get(`/projects/${projectId}/environments/${environmentId.toUpperCase()}/state`)
-      .expect(200);
-    const { body } = await api()
-      .get(`/projects/${projectId}/environments/${environmentId}/state`)
-      .expect(200);
-
-    // Up: the key opened, and the admin API took it.
-    expect(body.state).toBe("up");
-    expect((await rowOf(environmentId)).adminKey?.startsWith("v2.")).toBe(true);
   });
 
   it("removes an environment, and a project with its environments", async () => {
@@ -989,10 +1023,10 @@ describe("the projects of the platform and their environments", () => {
     const removed = await environment(projectId);
 
     await api().delete(`/projects/${projectId}/environments/${removed}`).expect(204);
-    await api().get(`/projects/${projectId}/environments/${removed}/state`).expect(404);
+    await healthOf(projectId, removed).expect(404);
     await api().delete(`/projects/${projectId}`).expect(204);
 
-    await api().get(`/projects/${projectId}/environments/${kept}/state`).expect(404);
+    await healthOf(projectId, kept).expect(404);
     expect(await db.select().from(environmentsTable)).toEqual([]);
     // With the project, its applications, and where each environment deployed them.
     expect(await db.select().from(applicationsTable)).toEqual([]);
@@ -1211,7 +1245,6 @@ describe("the projects of the platform and their environments", () => {
         environments: [
           {
             slug: "local",
-            url: adminUrl,
             deployments: [
               { applicationId: idOf(created, "api"), url: adminUrl, keySetAt: expect.any(String) },
               {
@@ -1378,7 +1411,6 @@ describe("the projects of the platform and their environments", () => {
       expect(body).toMatchObject({
         slug: "prod",
         name: "Production",
-        url: adminUrl,
         deployments: [{ applicationId: main, url: adminUrl }],
       });
       expect(await db.select().from(environmentsTable)).toHaveLength(1);
@@ -1881,16 +1913,23 @@ describe("the addresses of environments the platform connects to", () => {
     server.close();
   });
 
-  /** An environment at `url`, added through `app`: its state, and the answer to its runs. */
+  /** An environment at `url`, added through `app`: the state of its API, and its runs. */
   async function read(app: INestApplication, url: string) {
     const api = () => request(app.getHttpServer());
-    const { body: project } = await api().post("/projects").send({ name: "Boutique" }).expect(201);
+    const { body: project } = await api()
+      .post("/projects")
+      .send({ name: "Boutique", applications: [MAIN_API] })
+      .expect(201);
     const { body: environment } = await api()
       .post(`/projects/${project.id}/environments`)
-      .send({ name: "Local", url, key: KEY })
+      .send({
+        name: "Local",
+        deployments: [{ application: project.applications[0].id, deployed: true, url, key: KEY }],
+      })
       .expect(201);
     const base = `/projects/${project.id}/environments/${environment.id}`;
-    const { body: state } = await api().get(`${base}/state`).expect(200);
+    const { body: health } = await api().get(`${base}/health`).expect(200);
+    const state = health.applications[0];
     const runs = await api().get(`${base}/runs`);
     return { state, runs };
   }
@@ -1905,7 +1944,7 @@ describe("the addresses of environments the platform connects to", () => {
 
     const { state, runs } = await read(publicApp, `http://127.0.0.1:${port}`);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       state: "blocked",
       message: `http://127.0.0.1:${port} leads to 127.0.0.1, an address the platform does not connect to: loopback (127.0.0.0/8), this server, refused as ENVIRONMENT_ADDRESSES is public`,
     });
@@ -1952,7 +1991,7 @@ describe("the addresses of environments the platform connects to", () => {
     async (_name, typed, kept, address, form) => {
       const { state, runs } = await read(anyApp, typed.replace("PORT", port));
 
-      expect(state).toEqual({
+      expect(state).toMatchObject({
         state: "blocked",
         message: `${kept.replace("PORT", port)} leads to ${address}, an address the platform does not connect to: ${form}link-local (169.254.0.0/16), where clouds serve the metadata of their servers`,
       });

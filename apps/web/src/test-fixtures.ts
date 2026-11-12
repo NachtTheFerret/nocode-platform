@@ -1,3 +1,5 @@
+import type { EnvironmentState } from "@repo/schemas";
+
 import type {
   AdminEngine,
   AdminMeta,
@@ -5,7 +7,6 @@ import type {
   AdminRuns,
   AdminStep,
   AdminWorkflows,
-  EnvironmentState,
   EnvironmentHealth,
   Project,
 } from "#src/api/generated/api.schemas";
@@ -36,7 +37,6 @@ export const project: Project = {
       name: "Local",
       icon: null,
       color: null,
-      url: "http://localhost:3000",
       createdAt: "2026-11-10T09:00:00.000Z",
       deployments: [
         {
@@ -52,7 +52,6 @@ export const project: Project = {
       name: "Production",
       icon: null,
       color: null,
-      url: "https://api.boutique.example",
       createdAt: "2026-11-10T09:01:00.000Z",
       deployments: [
         {

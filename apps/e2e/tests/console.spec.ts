@@ -47,13 +47,15 @@ test("the overview shows the counts the project gave, as the platform relayed th
   paths,
   openConsole,
 }) => {
-  const state = (await (
+  const { environment: state } = (await (
     await page.request.get(
-      `/api/projects/${fixture.shop.id}/environments/${fixture.shop.environments.local}/state`,
+      `/api/projects/${fixture.shop.id}/environments/${fixture.shop.environments.local}/health`,
     )
   ).json()) as {
-    runs: Record<string, number>;
-    recent: { hours: number; runs: number; failed: number };
+    environment: {
+      runs: Record<string, number>;
+      recent: { hours: number; runs: number; failed: number };
+    };
   };
   await openConsole(paths.environment("local"));
   const shown = await tiles(page);

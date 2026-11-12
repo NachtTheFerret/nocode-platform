@@ -241,14 +241,22 @@ describe("the migration of the environments into applications", () => {
     expect(new Set(rows.map((row) => row.slug))).toEqual(new Set(["api"]));
   });
 
-  it("leaves every key openable for its deployment: v2 as it is, v1 as before", async () => {
+  // A key of v1 no longer opens since keys are bound: it is given again.
+  it("leaves every key as it was for its deployment: v2 opens, v1 is given again", async () => {
     const rows = await query<{ id: string; url: string; admin_key: string }>(
       "select id, url, admin_key from deployments",
     );
 
-    expect(rows.map((row) => row.admin_key.split(".")[0])).toContain("v1");
+    expect(rows.map((row) => row.admin_key.split(".")[0])).toEqual(
+      expect.arrayContaining(["v1", "v2"]),
+    );
     for (const row of rows) {
-      expect(vault.open(row.admin_key, { deploymentId: row.id, url: row.url })).toBe(KEY);
+      const open = () => vault.open(row.admin_key, { deploymentId: row.id, url: row.url });
+      if (row.admin_key.startsWith("v2.")) {
+        expect(open()).toBe(KEY);
+      } else {
+        expect(open).toThrow("give it again");
+      }
     }
   });
 

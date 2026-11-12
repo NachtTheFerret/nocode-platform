@@ -32,7 +32,7 @@ describe("the key vault", () => {
 
     expect(() => vault(SECRET).open(changed, LOCAL)).toThrow();
     expect(() => vault("cd".repeat(32)).open(sealed, LOCAL)).toThrow();
-    expect(() => vault(SECRET).open("not.sealed", LOCAL)).toThrow("Not a key this platform sealed");
+    expect(() => vault(SECRET).open("not.sealed", LOCAL)).toThrow("give it again");
   });
 
   it("opens a key for the deployment and the address it was sealed for only", () => {
@@ -49,7 +49,7 @@ describe("the key vault", () => {
     ).toThrow();
   });
 
-  it("opens a key sealed before keys were bound, and says it is to seal again", () => {
+  it("refuses a key sealed before keys were bound, which is given again", () => {
     const nonce = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", Buffer.from(SECRET, "hex"), nonce);
     const data = Buffer.concat([cipher.update(KEY, "utf8"), cipher.final()]);
@@ -58,9 +58,7 @@ describe("the key vault", () => {
       ...[nonce, cipher.getAuthTag(), data].map((part) => part.toString("base64")),
     ].join(".");
 
-    expect(vault(SECRET).open(sealed, LOCAL)).toBe(KEY);
-    expect(vault(SECRET).outdated(sealed)).toBe(true);
-    expect(vault(SECRET).outdated(vault(SECRET).seal(KEY, LOCAL))).toBe(false);
+    expect(() => vault(SECRET).open(sealed, LOCAL)).toThrow("give it again");
   });
 
   it("says how to get a secret when it has none", () => {

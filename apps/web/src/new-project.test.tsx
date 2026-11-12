@@ -36,7 +36,6 @@ const created: Project = {
       name: "Local",
       icon: null,
       color: null,
-      url: "http://localhost:3000",
       createdAt: "2026-11-12T09:00:00.000Z",
       deployments: [],
     },
@@ -45,9 +44,6 @@ const created: Project = {
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  http.get("*/projects/:projectId/environments/:environmentId/state", () =>
-    HttpResponse.json({ state: "unreachable", message: "not in the test" }),
-  ),
   http.get("*/projects/:projectId/environments/:environmentId/*", () =>
     HttpResponse.json(
       { statusCode: 502, problem: "unreachable", message: "not in the test" },

@@ -37,12 +37,24 @@ interface Created {
   id: string;
 }
 
-async function addEnvironment(projectId: string, environment: PlannedEnvironment) {
-  const { name, url, key } = environment;
-  const created = await call<Created>("POST", `/projects/${projectId}/environments`, {
+/** A project of one API, as most tests use: its id, and that of its API. */
+async function projectOfOneApi(name: string) {
+  const created = await call<Created & { applications: Created[] }>("POST", "/projects", {
     name,
-    url,
-    key,
+    applications: [{ slug: "api", name: "API principale", type: "api" }],
+  });
+  return { id: created.id, api: created.applications[0]!.id };
+}
+
+/** An environment that deploys the API of its project where `environment` says. */
+async function addEnvironment(
+  project: { id: string; api: string },
+  environment: PlannedEnvironment,
+) {
+  const { name, url, key } = environment;
+  const created = await call<Created>("POST", `/projects/${project.id}/environments`, {
+    name,
+    deployments: [{ application: project.api, deployed: true, url, key }],
   });
   return created.id;
 }
@@ -66,10 +78,16 @@ async function inBatches<T>(
 async function check(fixture: E2eFixture, planned: [string, PlannedEnvironment][]) {
   for (const [id, environment] of planned) {
     const base = `/projects/${projectOf(fixture, id)}/environments/${id}`;
-    const state = await call<{ state: string; message?: string; revision?: number }>(
-      "GET",
-      `${base}/state`,
-    );
+    const health = await call<{
+      environment: { state: string; message?: string; revision?: number };
+      applications: { state: string; message?: string }[];
+    }>("GET", `${base}/health`);
+    // Up, or the problem of its API, as the pages say it.
+    const problem = health.applications.find((application) => application.state !== "up");
+    const state =
+      health.environment.state === "up"
+        ? health.environment
+        : { state: problem?.state ?? health.environment.state, message: problem?.message };
     if (state.state !== environment.state) {
       throw new Error(
         `The platform reads « ${environment.name} » as ${state.state} (${state.message ?? "no message"}), the e2e expects ${environment.state}`,
@@ -140,23 +158,23 @@ export default async function globalSetup(config: FullConfig) {
   }
 
   const planned: [string, PlannedEnvironment][] = [];
-  const shop = await call<Created>("POST", "/projects", { name: SHOP.name });
+  const shop = await projectOfOneApi(SHOP.name);
   const shopEnvironments = {} as Record<ShopEnvironment, string>;
   for (const [name, environment] of Object.entries(SHOP.environments) as [
     ShopEnvironment,
     PlannedEnvironment,
   ][]) {
-    shopEnvironments[name] = await addEnvironment(shop.id, environment);
+    shopEnvironments[name] = await addEnvironment(shop, environment);
     planned.push([shopEnvironments[name], environment]);
   }
-  const long = await call<Created>("POST", "/projects", { name: LONG.name });
-  const longEnvironment = await addEnvironment(long.id, LONG.environment);
+  const long = await projectOfOneApi(LONG.name);
+  const longEnvironment = await addEnvironment(long, LONG.environment);
   planned.push([longEnvironment, LONG.environment]);
-  const live = await call<Created>("POST", "/projects", { name: LIVE.name });
+  const live = await projectOfOneApi(LIVE.name);
   const liveEnvironments: E2eFixture["live"] = {};
   for (const { name } of config.projects) {
     const environment = liveEnvironment(name);
-    const environmentId = await addEnvironment(live.id, environment);
+    const environmentId = await addEnvironment(live, environment);
     liveEnvironments[name] = {
       projectId: live.id,
       environmentId,

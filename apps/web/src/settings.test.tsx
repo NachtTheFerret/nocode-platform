@@ -7,19 +7,17 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page as browser } from "vitest/browser";
 
 import {
-  getCheckEnvironmentMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
 } from "#src/api/generated/api.msw";
 import { getPreferences, PREFERENCES_KEY, setTablePreferences } from "#src/lib/preferences";
 import { absolute } from "#src/lib/time";
-import { manyRuns, project, runs, up, workflows } from "#src/test-fixtures";
+import { manyRuns, project, runs, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
-  getCheckEnvironmentMockHandler(up),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
 );

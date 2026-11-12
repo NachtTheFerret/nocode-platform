@@ -27,7 +27,6 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import {
-  addEnvironmentSchema,
   adminEngineSchema,
   adminMetaSchema,
   adminRunSchema,
@@ -36,12 +35,11 @@ import {
   adminWorkflowsSchema,
   applicationSchema,
   createProjectSchema,
+  environmentDeploymentsSchema,
   environmentErrorSchema,
   environmentHealthSchema,
   environmentPlanSchema,
   environmentSchema,
-  type EnvironmentState,
-  environmentStateSchema,
   fluxLayoutSchema,
   newApplicationSchema,
   projectSchema,
@@ -55,9 +53,8 @@ import {
 } from "@repo/schemas";
 import { z } from "zod";
 
-import { AdminClient, EnvironmentError, EnvironmentErrorFilter } from "#src/projects/admin-client";
+import { AdminClient, EnvironmentErrorFilter } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
-import { stateOf } from "#src/projects/environment-state";
 import { ProjectsService } from "#src/projects/projects.service";
 
 /** The most runs the platform asks for in a page. */
@@ -204,7 +201,8 @@ export class ProjectsController {
   })
   addEnvironment(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
-    @Body({ schema: addEnvironmentSchema }) body: z.output<typeof addEnvironmentSchema>,
+    @Body({ schema: environmentDeploymentsSchema })
+    body: z.output<typeof environmentDeploymentsSchema>,
   ) {
     return this.projects.addEnvironment(projectId, body);
   }
@@ -232,25 +230,6 @@ export class ProjectsController {
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
     await this.projects.removeEnvironment(params.projectId, params.environmentId);
-  }
-
-  /** Whether the environment answers, and its runs by status: never a 502, a state. */
-  @Get(":projectId/environments/:environmentId/state")
-  @OnAProject("No such environment in this project", "projectId", "environmentId")
-  @SerializeOptions({ schema: environmentStateSchema })
-  @ApiOkResponse({ standardSchema: environmentStateSchema.meta({ id: "EnvironmentState" }) })
-  async checkEnvironment(
-    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
-  ): Promise<EnvironmentState> {
-    try {
-      // The home page asks every 10 s: from revision 1, the project counts the active runs only.
-      return stateOf(await this.health.read(params, (target) => this.admin.workflows(target)));
-    } catch (error) {
-      if (error instanceof EnvironmentError) {
-        return { state: error.problem, message: error.message };
-      }
-      throw error;
-    }
   }
 
   /** The revision of the admin API the environment serves, and what it adds. */

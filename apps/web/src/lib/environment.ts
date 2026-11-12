@@ -1,4 +1,5 @@
-import type { EnvironmentState } from "#src/api/generated/api.schemas";
+import type { EnvironmentState } from "@repo/schemas";
+
 import { PROBLEM, PROBLEM_SHORT, type Tone } from "#src/lib/runs";
 
 // How an environment is doing, derived once from its last check: the sidebar, the home page, the

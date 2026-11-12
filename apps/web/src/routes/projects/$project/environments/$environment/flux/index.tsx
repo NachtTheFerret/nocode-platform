@@ -1,16 +1,13 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 
-import {
-  useListEnvironmentWorkflows,
-  useReadEnvironmentPlan,
-  useReadFluxLayout,
-} from "#src/api/generated/api";
+import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
 import { usePlace } from "#src/components/environment-state";
-import { FluxCanvas } from "#src/components/flux/canvas";
+import { FluxCanvas, NUDGE } from "#src/components/flux/canvas";
 import { FluxList, FluxPanel } from "#src/components/flux/details";
 import { DATABASE, fluxGraph, relatedTo } from "#src/components/flux/graph";
 import { GEOMETRY, layoutFlux } from "#src/components/flux/layout";
+import { useFluxPositions } from "#src/components/flux/positions";
 import { LoadError, Loading, QueryState } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
@@ -61,9 +58,8 @@ function FluxPage() {
   const workflows = useListEnvironmentWorkflows(ids.projectId, ids.environmentId, {
     query: { ...environmentQuery, enabled: up },
   });
-  const kept = useReadFluxLayout(ids.projectId, {
-    query: { enabled: place !== undefined, retry: false },
-  });
+  // Where the viewers of the project left its boxes: moved here at once, saved after.
+  const kept = useFluxPositions(ids.projectId, place !== undefined);
 
   if (!project || !environment || !place) {
     const title = missing ? "Environnement introuvable" : "Flux";
@@ -100,7 +96,7 @@ function FluxPage() {
   const layout = layoutFlux(
     graph,
     coarse ? { ...GEOMETRY, header: 44, row: 44 } : GEOMETRY,
-    kept.data?.boxes ?? {},
+    kept.positions,
   );
   const selection = query.sel;
   const related = relatedTo(graph, selection);
@@ -115,6 +111,14 @@ function FluxPage() {
     }
   };
   const apis = graph.boxes.filter((box) => box.kind !== "database").length;
+  // A box chosen moves by a step with the buttons of its panel.
+  const chosen = graph.boxes.find((box) => box.key === selection);
+  const nudge = (dx: number, dy: number) => {
+    const rect = chosen ? layout.boxes.get(chosen.key) : undefined;
+    if (chosen && rect) {
+      kept.move(chosen, { x: rect.x + dx * NUDGE, y: rect.y + dy * NUDGE });
+    }
+  };
 
   return (
     <>
@@ -153,7 +157,7 @@ function FluxPage() {
           <LoadError onRetry={health.refetch}>
             L'outil n'a pas pu vérifier cet environnement.
           </LoadError>
-        ) : !health.data || plan.isPending ? (
+        ) : !health.data || plan.isPending || !kept.loaded ? (
           <Loading>Lecture des descriptions…</Loading>
         ) : graph.boxes.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -182,6 +186,10 @@ function FluxPage() {
               related={related}
               onSelect={select}
               onOpen={open}
+              onMove={kept.move}
+              onReorganize={Object.keys(kept.positions).length > 0 ? kept.reorganize : undefined}
+              unsaved={kept.failed}
+              onRetry={kept.retry}
             >
               {selection ? (
                 <FluxPanel
@@ -190,6 +198,7 @@ function FluxPage() {
                   health={health.data}
                   place={place}
                   onClose={() => select(undefined)}
+                  onNudge={chosen ? nudge : undefined}
                 />
               ) : (
                 <p className="pointer-events-none absolute top-3 right-3 rounded-md border bg-popover px-3 py-2 text-xs text-muted-foreground shadow-sm">

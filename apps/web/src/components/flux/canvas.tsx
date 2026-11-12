@@ -1,4 +1,5 @@
-import { Ban, Database, Hourglass, Maximize, Minus, Plus } from "lucide-react";
+import { Dialog } from "@base-ui/react/dialog";
+import { Ban, Database, Hourglass, LayoutGrid, Maximize, Minus, Plus } from "lucide-react";
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -13,17 +14,24 @@ import {
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Button } from "#src/components/ui/button";
+import { DialogShell } from "#src/components/ui/dialog";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { countOf } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
-import { eventKey, type FluxGraph, type Related } from "./graph";
+import { eventKey, type FluxBox, type FluxGraph, type Related } from "./graph";
 import type { FluxLayout } from "./layout";
 
 const MIN = 0.3;
 const MAX = 2;
 /** Under this, the boxes say their slugs and states only: their triggers would not read. */
 const COMPACT = 0.85;
+/** A step of Shift and an arrow, or of a « Déplacer » button. */
+export const NUDGE = 16;
+/** The size of the minimap. */
+const MAP = { w: 216, h: 96 };
+/** The width of canvas the minimap needs beside the bar of the zoom (and « Réorganiser »). */
+const MAP_ROOM = 600;
 
 interface View {
   x: number;
@@ -48,6 +56,10 @@ export function FluxCanvas({
   related,
   onSelect,
   onOpen,
+  onMove,
+  onReorganize,
+  unsaved = false,
+  onRetry,
   children,
 }: {
   graph: FluxGraph;
@@ -59,12 +71,36 @@ export function FluxCanvas({
   onSelect: (key: string | undefined) => void;
   /** Enter on what is already chosen: its page, where it has one. */
   onOpen: (key: string) => void;
+  /** A box moved by the viewer, to where its top left corner now is. */
+  onMove?: (box: FluxBox, at: { x: number; y: number }) => void;
+  /** The layout of the boxes forgotten: they go back where the Flux puts them. */
+  onReorganize?: () => void;
+  /** The last move could not be saved. */
+  unsaved?: boolean;
+  onRetry?: () => void;
   /** The panel of the choice, over the canvas. */
   children?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const fitted = useRef(false);
+  const [asking, setAsking] = useState(false);
+  const adjust = useRef<HTMLButtonElement>(null);
+  // The size of the canvas, for the minimap: what of the Flux it shows.
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const element = host.current;
+    if (!element) {
+      return;
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) {
+        setSize({ w: entry.contentRect.width, h: entry.contentRect.height });
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const fit = useCallback(() => {
     const box = host.current?.getBoundingClientRect();
@@ -113,10 +149,16 @@ export function FluxCanvas({
     return () => element.removeEventListener("wheel", wheel);
   }, []);
 
+  const content = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const down = (event: PointerEvent<HTMLDivElement>) => {
-    // The background only: a box, a row or an oval is chosen, not dragged.
-    if ((event.target as HTMLElement).closest("[data-flux-item]")) {
+    // The background only: a box, a row or an oval is chosen, not dragged; the bar, the minimap and
+    // the panel over the canvas keep their clicks, which a capture would send to the canvas.
+    const target = event.target as HTMLElement;
+    const background =
+      target === event.currentTarget ||
+      (content.current?.contains(target) && !target.closest("[data-flux-item]"));
+    if (!background) {
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -160,6 +202,16 @@ export function FluxCanvas({
     if (at < 0) {
       return;
     }
+    const arrow = ARROWS[event.key];
+    if (arrow && event.shiftKey) {
+      const box = graph.boxes.find((candidate) => candidate.key === items[at]!.dataset.fluxItem);
+      const rect = box ? layout.boxes.get(box.key) : undefined;
+      if (box && rect && onMove) {
+        event.preventDefault();
+        onMove(box, { x: rect.x + arrow[0] * NUDGE, y: rect.y + arrow[1] * NUDGE });
+      }
+      return;
+    }
     const step =
       event.key === "ArrowDown" || event.key === "ArrowRight"
         ? 1
@@ -186,7 +238,67 @@ export function FluxCanvas({
     "aria-pressed": selection === key,
     tabIndex: tabStop === key ? 0 : -1,
     onFocus: () => setRoving(key),
-    onClick: () => (selection === key ? onOpen(key) : onSelect(key)),
+    onClick: () => {
+      if (dragged.current) {
+        dragged.current = false;
+        return;
+      }
+      if (selection === key) {
+        onOpen(key);
+      } else {
+        onSelect(key);
+      }
+    },
+  });
+  const grab = useRef<{
+    id: number;
+    box: FluxBox;
+    x: number;
+    y: number;
+    from: { x: number; y: number };
+    moved: boolean;
+  } | null>(null);
+  // A drag ends with a click on the header it started on: that click chooses nothing.
+  const dragged = useRef(false);
+  const header = (box: FluxBox) => ({
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      dragged.current = false;
+      const rect = layout.boxes.get(box.key);
+      if (!onMove || !rect || event.button !== 0) {
+        return;
+      }
+      event.currentTarget.setPointerCapture(event.pointerId);
+      grab.current = {
+        id: event.pointerId,
+        box,
+        x: event.clientX,
+        y: event.clientY,
+        from: { x: rect.x, y: rect.y },
+        moved: false,
+      };
+    },
+    onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
+      const current = grab.current;
+      if (!current || current.id !== event.pointerId) {
+        return;
+      }
+      const [dx, dy] = [event.clientX - current.x, event.clientY - current.y];
+      if (!current.moved && Math.hypot(dx, dy) < 4) {
+        return;
+      }
+      current.moved = true;
+      onMove?.(current.box, {
+        x: current.from.x + dx / view.scale,
+        y: current.from.y + dy / view.scale,
+      });
+    },
+    onPointerUp: () => {
+      dragged.current = grab.current?.moved ?? false;
+      grab.current = null;
+    },
+    onPointerCancel: () => {
+      grab.current = null;
+    },
   });
   const healthOf = (applicationId: string) =>
     health?.applications.find((candidate) => candidate.applicationId === applicationId);
@@ -204,6 +316,7 @@ export function FluxCanvas({
         className="relative h-[min(70dvh,46rem)] min-h-96 touch-none overflow-hidden rounded-xl border bg-muted/20 select-none"
       >
         <div
+          ref={content}
           className="absolute top-0 left-0 origin-top-left"
           style={{
             width: layout.width,
@@ -311,7 +424,8 @@ export function FluxCanvas({
                 <button
                   type="button"
                   {...item(box.key)}
-                  className="flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b px-3 text-left text-sm font-medium outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:h-11"
+                  {...header(box)}
+                  className="flex h-10 shrink-0 cursor-grab items-center gap-2 rounded-t-lg border-b px-3 text-left text-sm font-medium outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring active:cursor-grabbing pointer-coarse:h-11"
                 >
                   <span aria-hidden className="relative flex shrink-0">
                     <Icon className={cn("size-4", look?.tone ?? "text-muted-foreground")} />
@@ -449,6 +563,24 @@ export function FluxCanvas({
 
         {children}
 
+        {size.w >= MAP_ROOM &&
+          (!selection || size.w >= MAP_ROOM + 360) &&
+          (layout.width * view.scale > size.w + 1 || layout.height * view.scale > size.h + 1) && (
+            <Minimap
+              layout={layout}
+              view={view}
+              size={size}
+              beside={selection !== undefined}
+              onCenter={(x, y) =>
+                setView((current) => ({
+                  ...current,
+                  x: size.w / 2 - x * current.scale,
+                  y: size.h / 2 - y * current.scale,
+                }))
+              }
+            />
+          )}
+
         <div className="absolute bottom-3 left-3 flex items-center gap-1 rounded-lg border bg-popover p-1 shadow-sm">
           <Button
             type="button"
@@ -471,16 +603,131 @@ export function FluxCanvas({
           >
             <Plus aria-hidden />
           </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={fit}>
+          <Button ref={adjust} type="button" variant="ghost" size="sm" onClick={fit}>
             <Maximize aria-hidden /> Ajuster
           </Button>
+          {onReorganize && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAsking(true)}>
+              <LayoutGrid aria-hidden /> Réorganiser
+            </Button>
+          )}
         </div>
       </div>
+      <div role="status" className="empty:sr-only">
+        {unsaved && (
+          <p className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+            Disposition non enregistrée
+            {onRetry && (
+              <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+                Réessayer
+              </Button>
+            )}
+          </p>
+        )}
+      </div>
       <p className="text-xs text-muted-foreground">
-        Glissez le fond pour vous déplacer, Ctrl et la molette pour zoomer, les flèches pour aller
-        d'un élément à l'autre. Un trait plein va d'un workflow qui émet un événement à ceux qu'il
-        lance ; un trait pointillé, à ceux qui l'attendent.
+        Glissez le fond pour vous déplacer, une boîte par son titre pour la placer, Ctrl et la
+        molette pour zoomer. Les flèches vont d'un élément à l'autre ; Maj et les flèches déplacent
+        une boîte. Un trait plein va d'un workflow qui émet un événement à ceux qu'il lance ; un
+        trait pointillé, à ceux qui l'attendent.
       </p>
+      <DialogShell
+        alert
+        open={asking}
+        onOpenChange={setAsking}
+        className="max-w-[27.5rem] p-5"
+        finalFocus={adjust}
+      >
+        <div className="flex flex-col gap-4">
+          <Dialog.Title className="text-base font-semibold">Réorganiser le flux ?</Dialog.Title>
+          <Dialog.Description className="text-sm">
+            Votre disposition sera remplacée : chaque boîte reprend la place que le flux lui donne,
+            dans tous les environnements du projet.
+          </Dialog.Description>
+          <div className="flex justify-end gap-2">
+            <Dialog.Close render={<Button variant="ghost" />}>Annuler</Dialog.Close>
+            <Button
+              onClick={() => {
+                setAsking(false);
+                onReorganize?.();
+              }}
+            >
+              Réorganiser
+            </Button>
+          </div>
+        </div>
+      </DialogShell>
     </div>
+  );
+}
+
+/** The direction of each arrow key, in steps of x and y. */
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+/**
+ * The whole Flux, small, and what of it the canvas shows: a click there centres the view on that
+ * point. Shown when the Flux does not fit, for a pointer: the keyboard has the arrows and « Ajuster ».
+ */
+function Minimap({
+  layout,
+  view,
+  size,
+  beside,
+  onCenter,
+}: {
+  layout: FluxLayout;
+  view: View;
+  size: { w: number; h: number };
+  /** Left of the panel of a choice. */
+  beside: boolean;
+  onCenter: (x: number, y: number) => void;
+}) {
+  const ratio = Math.min(MAP.w / layout.width, MAP.h / layout.height);
+  const shown = {
+    x: (-view.x / view.scale) * ratio,
+    y: (-view.y / view.scale) * ratio,
+    w: (size.w / view.scale) * ratio,
+    h: (size.h / view.scale) * ratio,
+  };
+  return (
+    <svg
+      aria-hidden
+      data-flux-minimap=""
+      width={MAP.w}
+      height={MAP.h}
+      className={cn(
+        "absolute bottom-3 cursor-pointer rounded-md border bg-popover shadow-sm",
+        beside ? "right-[23.25rem]" : "right-3",
+      )}
+      onClick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        onCenter((event.clientX - box.left) / ratio, (event.clientY - box.top) / ratio);
+      }}
+    >
+      {[...layout.boxes.values()].map((rect, index) => (
+        <rect
+          key={index}
+          x={rect.x * ratio}
+          y={rect.y * ratio}
+          width={rect.w * ratio}
+          height={rect.h * ratio}
+          rx={1.5}
+          className="fill-muted stroke-border"
+        />
+      ))}
+      <rect
+        x={shown.x}
+        y={shown.y}
+        width={shown.w}
+        height={shown.h}
+        className="fill-primary/10 stroke-primary"
+        strokeWidth={1}
+      />
+    </svg>
   );
 }

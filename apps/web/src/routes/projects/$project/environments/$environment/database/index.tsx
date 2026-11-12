@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Server } from "lucide-react";
+import { Clock, Server } from "lucide-react";
 
 import { useReadEnvironmentEngine } from "#src/api/generated/api";
 import { usePlace } from "#src/components/environment-state";
@@ -9,11 +9,13 @@ import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
-import { Time } from "#src/components/time";
 import { formatMs } from "#src/lib/format";
 import { applicationLink, type EnvironmentPlace, homeLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
+
+/** How far the clock of the database may drift from the tool's before the page says so. */
+const CLOCK_SKEW_MS = 5000;
 
 export const Route = createFileRoute("/projects/$project/environments/$environment/database/")({
   component: DatabasePage,
@@ -21,7 +23,8 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
 
 /**
  * The database of an environment, which its APIs share: the engine that runs there (its outbox, its
- * late wake-ups, its leases, its workers), its clock beside the tool's, and the APIs that use it.
+ * late wake-ups, its leases, its workers), and the APIs that use it. Its clock is told only when it
+ * is far from the tool's: the dates of the runs and of the wake-ups would look off by as much.
  */
 function DatabasePage() {
   const params = Route.useParams();
@@ -72,10 +75,11 @@ function DatabasePage() {
       application.type === "api" &&
       environment.deployments.some((deployment) => deployment.applicationId === application.id),
   );
-  // The clock of the project beside the tool's: when the engine answered, by each.
+  // The clock of the database beside the tool's, when the engine answered: told past 5 s only.
   const now = engine.data?.now;
   const offset =
     now !== null && now !== undefined ? Date.parse(now) - engine.dataUpdatedAt : undefined;
+  const skewed = offset !== undefined && Math.abs(offset) > CLOCK_SKEW_MS;
   return (
     <>
       <PageTitle parts={["Base de données", environment.name, project.name]} />
@@ -127,24 +131,16 @@ function DatabasePage() {
           </p>
         ) : (
           <>
-            <section aria-labelledby="clock" className="flex flex-col gap-1">
-              <h2 id="clock" className="text-base font-semibold">
-                Horloge
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {offset === undefined || now === null || now === undefined ? (
-                  "Le projet ne donne pas l'heure de sa base."
-                ) : (
-                  <>
-                    L'heure de la base, <Time value={now} />, s'écarte de celle de l'outil de{" "}
-                    <span className={cn(Math.abs(offset) > 5_000 && "text-status-waiting")}>
-                      {formatMs(Math.abs(offset))}
-                    </span>
-                    .
-                  </>
-                )}
+            {skewed && (
+              <p className="flex items-start gap-2 text-sm text-status-waiting">
+                <Clock aria-hidden className="mt-0.5 size-4 shrink-0" />
+                <span>
+                  L'horloge de la base {offset > 0 ? "avance" : "retarde"} de{" "}
+                  {formatMs(Math.abs(offset))} sur celle de l'outil : les dates des runs et des
+                  réveils peuvent sembler décalées d'autant.
+                </span>
               </p>
-            </section>
+            )}
             <Engine ids={place} revision={up.revision} />
           </>
         )}

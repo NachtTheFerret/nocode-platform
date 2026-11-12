@@ -1,10 +1,20 @@
+import { useLayoutEffect, useRef, useState } from "react";
+
 import { pressable } from "#src/components/ui/toggle-chip";
 import { cn } from "#src/lib/utils";
 
+/** Where the chosen option sits in its group, for the thumb under it. */
+interface Thumb {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /**
  * A choice among a few, all in sight, on one line: each option a button that says whether it is
- * the one. The chosen one is lifted (a surface, a ring, a shadow) in a moment; no thumb slides
- * between them.
+ * the one. A thumb under the chosen one slides to the next choice (at once when the viewer asks
+ * for less motion); until it is measured, the chosen option carries its own surface.
  */
 export function Segmented<Value extends string | number | boolean>({
   label,
@@ -25,29 +35,87 @@ export function Segmented<Value extends string | number | boolean>({
   /** What says more of the choice: the hint of a setting. */
   "aria-describedby"?: string | undefined;
 }) {
+  const group = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState<Thumb>();
+  // The first place of the thumb is drawn as it is: only a change of choice slides.
+  const [sliding, setSliding] = useState(false);
+  const chosen = options.findIndex((option) => option.value === value);
+  const labels = options.map((option) => option.label).join("\n");
+
+  useLayoutEffect(() => {
+    const element = group.current;
+    if (!element) {
+      return;
+    }
+    const measure = () => {
+      const button = element.querySelectorAll<HTMLElement>("[data-option]")[chosen];
+      setThumb(
+        button
+          ? {
+              left: button.offsetLeft,
+              top: button.offsetTop,
+              width: button.offsetWidth,
+              height: button.offsetHeight,
+            }
+          : undefined,
+      );
+    };
+    measure();
+    // A font that loads, a text size that changes, a label that grows: the thumb follows.
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [chosen, labels]);
+
+  useLayoutEffect(() => {
+    if (thumb && !sliding) {
+      const frame = requestAnimationFrame(() => setSliding(true));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [thumb, sliding]);
+
   return (
     <div
+      ref={group}
       role="group"
       aria-label={label}
       aria-describedby={describedBy}
       className={cn(
-        "inline-flex max-w-full rounded-lg border bg-muted/40",
+        "relative isolate inline-flex max-w-full rounded-lg border bg-muted/40",
         size === "sm" ? "p-px text-xs" : "p-0.5 text-sm",
         className,
       )}
     >
+      {thumb && (
+        <span
+          aria-hidden
+          data-slot="segmented-thumb"
+          className={cn(
+            "absolute top-0 left-0 -z-10 rounded-md bg-background shadow-sm inset-ring-1 inset-ring-input dark:bg-accent",
+            sliding && "transition-[translate,width,height] duration-base ease-move",
+          )}
+          style={{
+            translate: `${thumb.left}px ${thumb.top}px`,
+            width: thumb.width,
+            height: thumb.height,
+          }}
+        />
+      )}
       {options.map((option) => (
         <button
           key={String(option.value)}
           type="button"
+          data-option=""
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
           className={cn(
             pressable,
-            // A ring of its own (inset, not the one of the focus): white on a white card, the
-            // chosen one read only by its colour.
             size === "sm" ? "px-2" : "px-2.5 py-1",
-            "rounded-md whitespace-nowrap text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:inset-ring-1 aria-pressed:inset-ring-input dark:aria-pressed:bg-accent",
+            "rounded-md whitespace-nowrap text-muted-foreground aria-pressed:text-foreground",
+            // Before the thumb is measured, the chosen one is lifted on its own: a ring of its own
+            // (inset, not the one of the focus), white on a white card, read not only by its colour.
+            !thumb &&
+              "aria-pressed:bg-background aria-pressed:shadow-sm aria-pressed:inset-ring-1 aria-pressed:inset-ring-input dark:aria-pressed:bg-accent",
           )}
         >
           {option.label}

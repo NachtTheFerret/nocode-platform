@@ -1,8 +1,8 @@
 import { type Page } from "@playwright/test";
 
-import { EMISSION, RUN, RUNS } from "#fixtures/data";
+import { ADMIN_KEY, EMISSION, RUN, RUNS } from "#fixtures/data";
 import { SHOP } from "#fixtures/environments";
-import { ADMIN_ORIGIN } from "#fixtures/servers";
+import { ADMIN_ORIGIN, API_ORIGIN } from "#fixtures/servers";
 import { expect, test } from "#tests/fixtures";
 
 // The console, the platform API and an admin API together: what the console shows is what the
@@ -149,7 +149,13 @@ for (const [name, problem] of PROBLEMS) {
     await openConsole(paths.environment(name));
     await expect(page.getByRole("main").getByRole("alert")).toContainText(problem);
     await expect(page.getByRole("button", { name: "Réessayer" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Voir le projet" })).toBeVisible();
+    // Where a key or an address is mended.
+    await expect(
+      page
+        .getByRole("main")
+        .getByRole("alert")
+        .getByRole("link", { name: `Réglages de ${SHOP.environments[name].name}` }),
+    ).toBeVisible();
     // No way to runs that could only fail to load.
     await expect(page.getByRole("link", { name: "Tous les runs" })).toHaveCount(0);
 
@@ -179,4 +185,56 @@ test("an environment of revision 0 says what it does not give, and shows its run
   await expect(page.getByText("Échoués, depuis le début")).toBeVisible();
   await openConsole(paths.runs({}, "old"));
   await expect(page.locator("[data-run]").first()).toBeVisible();
+});
+
+test("makes an environment on its page, tests it, changes it and deletes it", async ({
+  page,
+  fixture,
+  openConsole,
+}, testInfo) => {
+  // In the project of the live runs, which no other test counts the environments of.
+  const { projectId } = fixture.live[testInfo.project.name]!;
+  const name = `Essai ${testInfo.project.name}`;
+  // Left by a run that stopped halfway: gone first, as at the end.
+  const forget = async () => {
+    const { projects } = (await (await fetch(`${API_ORIGIN}/projects`)).json()) as {
+      projects: { id: string; environments: { id: string; name: string }[] }[];
+    };
+    const environment = projects
+      .find((project) => project.id === projectId)
+      ?.environments.find((candidate) => candidate.name.startsWith(name));
+    if (environment) {
+      await fetch(`${API_ORIGIN}/projects/${projectId}/environments/${environment.id}`, {
+        method: "DELETE",
+      });
+    }
+  };
+  await forget();
+  try {
+    await openConsole(`/projects/${projectId}/environments/new`);
+    await page.getByRole("textbox", { name: "Nom" }).fill(name);
+    await page.getByRole("textbox", { name: "Adresse" }).fill(`${ADMIN_ORIGIN}/ok`);
+    await page.getByLabel("Clé d'administration").fill(ADMIN_KEY);
+    await page.getByRole("button", { name: "Tester la connexion d'API principale" }).click();
+    await expect(page.getByText(/^Répond · révision 1 · \d+ ms$/)).toBeVisible();
+    await page.getByRole("button", { name: "Créer l'environnement" }).click();
+
+    // Its dashboard, which reads it through the key just sealed.
+    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name })).toBeFocused();
+    await page.getByRole("link", { name: `Réglages de ${name}` }).click();
+    await expect(page.getByText(/^Clé enregistrée/)).toBeVisible();
+    await page.getByRole("textbox", { name: "Nom" }).fill(`${name} 2`);
+    await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(page.getByText("Enregistré.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Supprimer l'environnement…" }).click();
+    await page.getByRole("button", { name: `Je veux supprimer ${name} 2` }).click();
+    await page.keyboard.type(`${name} 2`);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 1, name: "Direct" })).toBeFocused();
+    await expect(page.getByRole("heading", { level: 2, name: `${name} 2` })).toHaveCount(0);
+  } finally {
+    await forget();
+  }
 });

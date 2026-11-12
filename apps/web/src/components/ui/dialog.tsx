@@ -1,3 +1,4 @@
+import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog } from "@base-ui/react/dialog";
 import { type ReactNode, useState } from "react";
 
@@ -18,11 +19,13 @@ function byPointer(details: Dialog.Root.ChangeEventDetails) {
  * with a short fade and scale (a fade alone when the viewer asks for less motion). Closed from the
  * keyboard (Escape, Enter, a shortcut), it goes at once: Base UI keeps the focus in a closing popup
  * until it unmounts, and a key typed during a fade would land in it. Closed with a pointer, it
- * fades out.
+ * fades out. An `alert` asks before something that cannot be undone: a click outside does not close
+ * it, and a screen reader says it is an alert.
  */
 export function DialogShell({
   open,
   onOpenChange,
+  alert = false,
   label,
   placement = "center",
   className,
@@ -33,6 +36,7 @@ export function DialogShell({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  alert?: boolean;
   /** Its accessible name, when it has no `Dialog.Title`. */
   label?: string;
   /** In the middle of the screen, or high, for a palette whose height follows what it finds. */
@@ -54,42 +58,47 @@ export function DialogShell({
   }
   // `open` is already false while Base UI plays the exit: the entrance is never made instant.
   const instant = !open && !pointerClose ? "" : undefined;
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next, details) => {
-        setPointerClose(!next && byPointer(details));
-        onOpenChange(next);
-      }}
-    >
-      <Dialog.Portal>
-        <Dialog.Backdrop
+  const change = (next: boolean, details: Dialog.Root.ChangeEventDetails) => {
+    setPointerClose(!next && byPointer(details));
+    onOpenChange(next);
+  };
+  const portal = (
+    <Dialog.Portal>
+      <Dialog.Backdrop
+        data-instant={instant}
+        className="fixed inset-0 z-50 bg-black/50 motion-backdrop"
+      />
+      <Dialog.Viewport
+        className={cn(
+          "fixed inset-0 z-50 flex justify-center px-2",
+          // The small viewport: the place stays as the bars of a mobile browser come and go.
+          placement === "top" ? "items-start pt-[12svh]" : "items-center py-4",
+          viewportClassName,
+        )}
+      >
+        <Dialog.Popup
+          aria-label={label}
           data-instant={instant}
-          className="fixed inset-0 z-50 bg-black/50 motion-backdrop"
-        />
-        <Dialog.Viewport
+          initialFocus={initialFocus}
+          finalFocus={finalFocus}
           className={cn(
-            "fixed inset-0 z-50 flex justify-center px-2",
-            // The small viewport: the place stays as the bars of a mobile browser come and go.
-            placement === "top" ? "items-start pt-[12svh]" : "items-center py-4",
-            viewportClassName,
+            "w-full motion-popup rounded-xl border bg-popover text-popover-foreground shadow-2xl outline-none",
+            placement === "top" ? "origin-top" : "origin-center",
+            className,
           )}
         >
-          <Dialog.Popup
-            aria-label={label}
-            data-instant={instant}
-            initialFocus={initialFocus}
-            finalFocus={finalFocus}
-            className={cn(
-              "w-full motion-popup rounded-xl border bg-popover text-popover-foreground shadow-2xl outline-none",
-              placement === "top" ? "origin-top" : "origin-center",
-              className,
-            )}
-          >
-            {children}
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
+          {children}
+        </Dialog.Popup>
+      </Dialog.Viewport>
+    </Dialog.Portal>
+  );
+  return alert ? (
+    <AlertDialog.Root open={open} onOpenChange={change}>
+      {portal}
+    </AlertDialog.Root>
+  ) : (
+    <Dialog.Root open={open} onOpenChange={change}>
+      {portal}
     </Dialog.Root>
   );
 }

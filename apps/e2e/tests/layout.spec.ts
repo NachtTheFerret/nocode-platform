@@ -16,6 +16,8 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "settings", path: (paths) => paths.settings },
   { name: "project", path: (paths) => paths.shop },
   { name: "project with long names", path: (paths) => paths.long },
+  { name: "new environment", path: (paths) => paths.newEnvironment },
+  { name: "environment settings", path: (paths) => paths.environmentSettings() },
   { name: "overview", path: (paths) => paths.environment("local") },
   { name: "overview with long names", path: (paths) => paths.longEnvironment },
   { name: "overview of revision 0", path: (paths) => paths.environment("old") },
@@ -103,9 +105,15 @@ for (const { project: owner, width, height } of WIDTHS) {
 
 // Every page of the console is one column beside the sidebar, centred once the screen is wider
 // than it: from page to page, nothing moves sideways, and the crumbs start over the heading. The
-// pages to read (the settings, a page not found) and the guided pages (a new project) are a
-// narrower column, centred too.
-const NARROW = ["settings", "page not found", "new project"];
+// pages to read (the settings, a page not found) and the guided pages (a new project, a new
+// environment, its settings) are a narrower column, centred too.
+const NARROW = [
+  "settings",
+  "page not found",
+  "new project",
+  "new environment",
+  "environment settings",
+];
 
 /** The boxes of the frame of the page shown: its column, the sidebar, its first crumb, its heading. */
 const frameOf = (page: Page) =>
@@ -257,7 +265,11 @@ test.describe("at 320 px, the field of the palette", () => {
 async function expectWithin(page: Page, what: string) {
   const { width, height } = page.viewportSize()!;
   const boxes = await page.evaluate(() =>
-    [...document.querySelectorAll('[role="dialog"], [role="menu"], [data-side]')]
+    [
+      ...document.querySelectorAll(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [data-side]',
+      ),
+    ]
       // The popup itself, not what it holds.
       .filter(
         (element, _, all) =>
@@ -356,6 +368,33 @@ for (const turned of [false, true]) {
         await page.keyboard.press("Escape");
       }
       await settled(page);
+    });
+
+    test(`asks a deletion in two steps within the screen${turned ? ", the screen turned" : ""}`, async ({
+      page,
+      paths,
+      openConsole,
+    }) => {
+      const size = page.viewportSize()!;
+      if (turned) {
+        await page.setViewportSize({ width: size.height, height: size.width });
+      }
+      await openConsole(paths.environmentSettings());
+
+      await page.getByRole("button", { name: "Supprimer l'environnement…" }).click();
+      const dialog = page.getByRole("alertdialog");
+      await expect(dialog).toBeVisible();
+      await expectWithin(page, "the first step");
+      await expect(
+        dialog.getByRole("button", { name: "Je veux supprimer Local" }),
+      ).toBeInViewport();
+      await dialog.getByRole("button", { name: "Je veux supprimer Local" }).click();
+      await expect(dialog.getByRole("textbox", { name: "Nom de l'environnement" })).toBeFocused();
+      await expectWithin(page, "the second step");
+      await expect(dialog.getByRole("button", { name: "Supprimer Local" })).toBeInViewport();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Supprimer l'environnement…" })).toBeFocused();
     });
   });
 }

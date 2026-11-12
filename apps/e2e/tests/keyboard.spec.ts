@@ -163,6 +163,10 @@ async function focusShows(page: Page) {
 const PAGES = [
   ["home", (paths: { home: string }) => paths.home],
   ["settings", (paths: { settings: string }) => paths.settings],
+  [
+    "environment settings",
+    (paths: { environmentSettings: () => string }) => paths.environmentSettings(),
+  ],
   ["overview", (paths: { environment: (name?: "local") => string }) => paths.environment("local")],
   ["runs", (paths: { runs: () => string }) => paths.runs()],
   [

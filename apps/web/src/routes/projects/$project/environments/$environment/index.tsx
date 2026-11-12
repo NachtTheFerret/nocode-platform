@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { List } from "lucide-react";
+import { List, Settings } from "lucide-react";
 
 import { useEnvironmentState, usePlace } from "#src/components/environment-state";
 import { LoadError, Loading, QueryState } from "#src/components/load-state";
@@ -12,7 +12,7 @@ import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/pag
 import { PageHeading } from "#src/components/page-heading";
 import { buttonVariants } from "#src/components/ui/button";
 import { UNVERIFIED, upOf } from "#src/lib/environment";
-import { type EnvironmentPlace, homeLink, projectLink, runsLink } from "#src/lib/links";
+import { environmentSettingsLink, type EnvironmentPlace, homeLink, runsLink } from "#src/lib/links";
 import { PROBLEM } from "#src/lib/runs";
 
 // In `$environment/index.tsx` and not `$environment.tsx`: a route file whose name starts with
@@ -68,9 +68,9 @@ function EnvironmentPage() {
   // would only fail.
   const problem = state.isError || (state.data !== undefined && state.data.state !== "up");
   // Where a refused key or a wrong address is mended.
-  const toProject = (
-    <Link {...projectLink(ids.project)} className={buttonVariants({ variant: "ghost" })}>
-      Voir le projet
+  const toSettings = (
+    <Link {...environmentSettingsLink(ids)} className={buttonVariants({ variant: "ghost" })}>
+      Réglages de {environment.name}
     </Link>
   );
   return (
@@ -80,9 +80,20 @@ function EnvironmentPage() {
         crumbs={crumbs}
         environment={environment.name}
         actions={
-          !problem && (
-            <HeaderAction icon={<List aria-hidden />} label="Tous les runs" link={runsLink(ids)} />
-          )
+          <>
+            {!problem && (
+              <HeaderAction
+                icon={<List aria-hidden />}
+                label="Tous les runs"
+                link={runsLink(ids)}
+              />
+            )}
+            <HeaderAction
+              icon={<Settings aria-hidden />}
+              label={`Réglages de ${environment.name}`}
+              link={environmentSettingsLink(ids)}
+            />
+          </>
         }
       />
       <PageBody className="gap-6">
@@ -100,11 +111,11 @@ function EnvironmentPage() {
         </div>
 
         {state.isError ? (
-          <LoadError onRetry={state.refetch} actions={toProject}>
+          <LoadError onRetry={state.refetch} actions={toSettings}>
             {UNVERIFIED}.
           </LoadError>
         ) : state.data && state.data.state !== "up" ? (
-          <LoadError onRetry={state.refetch} detail={state.data.message} actions={toProject}>
+          <LoadError onRetry={state.refetch} detail={state.data.message} actions={toSettings}>
             {PROBLEM[state.data.state]}
           </LoadError>
         ) : !up ? (

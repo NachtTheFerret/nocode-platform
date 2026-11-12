@@ -196,7 +196,10 @@ export function PageHeader({
             PROD
           </span>
         )}
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        {/* On a touch screen, the targets of 44 px of two buttons of 32 px do not overlap. */}
+        {actions && (
+          <div className="flex shrink-0 items-center gap-2 pointer-coarse:gap-3">{actions}</div>
+        )}
       </div>
     </header>
   );

@@ -1088,9 +1088,10 @@ describe("a value of a step", () => {
     await expect
       .poll(() => blockOf("Ce sur quoi elle a travaillé")?.querySelector(".cm-content"))
       .toBeTruthy();
-    const block = blockOf("Ce sur quoi elle a travaillé")!;
 
-    await userEvent.click(block.querySelector(`[aria-label="Plus d'actions sur la valeur"]`)!);
+    // A locator, found again as it is clicked: the block may be drawn again meanwhile, and a
+    // button held from before would be gone (a click on it waits until the test times out).
+    await screen.getByRole("button", { name: "Plus d'actions sur la valeur" }).first().click();
     await screen.getByRole("menuitem", { name: "Télécharger en JSON" }).click();
 
     expect(files).toEqual([

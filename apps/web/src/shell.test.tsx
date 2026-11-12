@@ -429,8 +429,12 @@ describe("an environment that refuses its key", () => {
     expect(text).toMatch(/^Clé refusée : vérifiez la clé ADMIN_API_KEY/);
     expect(text).toContain("Détail technique : The admin API refuses this key");
     await expect.element(alert.getByRole("button", { name: "Réessayer" })).toBeVisible();
-    await alert.getByRole("link", { name: "Voir le projet" }).click();
-    await expect.element(screen.getByRole("heading", { name: "Boutique", level: 1 })).toBeVisible();
+    await alert.getByRole("link", { name: "Réglages de Production" }).click();
+    await expect
+      .element(
+        screen.getByRole("heading", { name: "Modifier l'environnement Production", level: 1 }),
+      )
+      .toBeVisible();
   });
 
   it("offers no way to runs that could only fail to load", async () => {

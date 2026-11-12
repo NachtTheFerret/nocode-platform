@@ -220,7 +220,7 @@ describe("a new project", () => {
     const screen = await renderApp("/projects/new");
     await fillAll(screen);
 
-    await screen.getByRole("button", { name: "Tester la connexion" }).first().click();
+    await screen.getByRole("button", { name: "Tester la connexion d'API principale" }).click();
 
     await expect
       .element(screen.getByText("Répond · se présente comme api · révision 2 · 84 ms"))

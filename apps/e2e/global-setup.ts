@@ -1,10 +1,11 @@
 import type { FullConfig } from "@playwright/test";
 
-import { RUNS } from "#fixtures/data";
+import { ADMIN_KEY, RUNS } from "#fixtures/data";
 import { apiDatabaseUrl } from "#fixtures/database";
 import {
   type E2eFixture,
   FIXTURE_VARIABLE,
+  FLUX,
   LIVE,
   LONG,
   liveEnvironment,
@@ -164,17 +165,37 @@ export default async function globalSetup(config: FullConfig) {
     planned.push([environmentId, environment]);
   }
 
+  // The Flux: two APIs of revision 2 that describe themselves, and a site.
+  const flux = await call<Created & { environments: Created[] }>("POST", "/projects", {
+    name: FLUX.name,
+    applications: FLUX.applications,
+    environment: {
+      name: "Local",
+      deployments: [
+        { application: "api", deployed: true, url: `${ADMIN_ORIGIN}/r2/api`, key: ADMIN_KEY },
+        {
+          application: "shipping",
+          deployed: true,
+          url: `${ADMIN_ORIGIN}/r2/shipping`,
+          key: ADMIN_KEY,
+        },
+        { application: "site", deployed: true, url: `${ADMIN_ORIGIN}/health` },
+      ],
+    },
+  });
+
   const fixture: E2eFixture = {
     shop: { id: shop.id, environments: shopEnvironments },
     long: { id: long.id, environment: longEnvironment },
     live: liveEnvironments,
+    flux: { id: flux.id, environment: flux.environments[0]!.id },
   };
   await check(fixture, planned);
   // The workers start after this, with the environment of this process.
   process.env[FIXTURE_VARIABLE] = JSON.stringify(fixture);
 
   return async () => {
-    for (const id of [shop.id, long.id, live.id]) {
+    for (const id of [shop.id, long.id, live.id, flux.id]) {
       await call("DELETE", `/projects/${id}`).catch((error: unknown) => {
         // The API may be the reason the tests failed: its error says more than this one.
         console.warn(`The project ${id} of the e2e stays: ${String(error)}`);

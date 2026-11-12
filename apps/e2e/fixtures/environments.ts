@@ -78,7 +78,19 @@ export interface E2eFixture {
   long: { id: string; environment: string };
   /** By Playwright project: the environment and the scope of the fake it reads. */
   live: Record<string, { projectId: string; environmentId: string; control: string }>;
+  /** A project of revision 2: two APIs that describe themselves and a site, in one environment. */
+  flux: { id: string; environment: string };
 }
+
+/** The project of the Flux: its applications, and where its environment deploys them. */
+export const FLUX = {
+  name: "Flux",
+  applications: [
+    { slug: "api", name: "API principale", type: "api" },
+    { slug: "shipping", name: "Expéditions", type: "api" },
+    { slug: "site", name: "Site", type: "web" },
+  ],
+} as const;
 
 export const FIXTURE_VARIABLE = "E2E_FIXTURE";
 

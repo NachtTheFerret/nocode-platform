@@ -40,6 +40,8 @@ export function pathsOf(fixture: E2eFixture) {
     environment,
     workflows: (name: ShopEnvironment = "local") => `${environment(name)}/workflows`,
     database: (name: ShopEnvironment = "local") => `${environment(name)}/database`,
+    flux: (search = "") =>
+      `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/flux${search}`,
     application: (app = "api", name: ShopEnvironment = "local") =>
       `${environment(name)}/apps/${app}`,
     runs: (search: Record<string, string> = {}, name: ShopEnvironment = "local") => {

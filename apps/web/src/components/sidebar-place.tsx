@@ -12,6 +12,7 @@ import {
   Plus,
   Server,
   Settings2,
+  Waypoints,
   Workflow,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -26,6 +27,7 @@ import {
   applicationLink,
   databaseLink,
   type EnvironmentPlace,
+  fluxLink,
   homeLink,
   newProjectLink,
   overviewLink,
@@ -121,7 +123,8 @@ function PlaceLink({
     | ReturnType<typeof overviewLink>
     | ReturnType<typeof runsLink>
     | ReturnType<typeof workflowsLink>
-    | ReturnType<typeof databaseLink>;
+    | ReturnType<typeof databaseLink>
+    | ReturnType<typeof fluxLink>;
   exact?: boolean;
   icon: ReactNode;
   label: string;
@@ -231,6 +234,7 @@ function EnvironmentGroup({
         label="Tableau de bord"
         rail={rail}
       />
+      <PlaceLink link={fluxLink(place)} icon={<Waypoints aria-hidden />} label="Flux" rail={rail} />
       <PlaceLink
         link={workflowsLink(place)}
         icon={<Workflow aria-hidden />}
@@ -453,7 +457,7 @@ function ApplicationRow({
             aria-hidden
             className={cn(
               "shrink-0 rounded px-1.5 font-mono text-xs text-status-failed",
-              lately && "bg-status-failed/15",
+              lately && "bg-status-failed/10",
             )}
           >
             {failures}

@@ -5,7 +5,9 @@
 //   /old/admin/v1/…           revision 0: no meta, no engine, every run counted, fewer fields;
 //   /closed/admin/v1/…        no ADMIN_API_KEY on the project: 404 to everything;
 //   /garbage/…                a web page where the admin API should be: 200, not JSON;
-//   /live/<scope>/admin/v1/…  revision 1, plus the runs a test adds (POST …/control/runs).
+//   /live/<scope>/admin/v1/…  revision 1, plus the runs a test adds (POST …/control/runs);
+//   /r2/<app>/admin/v1/…      revision 2, the app `<app>` of DESCRIPTIONS: who it is, what it
+//                             serves, its workflows and their events (GET …/app).
 // Each prefix keeps a journal of what it was asked (GET <prefix>/control/requests), which
 // POST <prefix>/control/reset clears with the added runs. GET /health says it is up.
 // Run with `node fixtures/fake-admin-api.ts` (Node 26 strips the types); E2E_ADMIN_PORT sets the
@@ -22,6 +24,7 @@ import {
   RUN_STATUSES,
   type RunStatus,
   RUNS,
+  SYNC,
   WORKFLOWS,
 } from "#fixtures/data";
 import { ADMIN_PORT } from "#fixtures/servers";
@@ -150,12 +153,23 @@ function workflows(runs: readonly FakeRun[], revision: number, query: URLSearchP
           },
           lastRunAt: iso(last),
         }),
+        ...(revision >= 2 && {
+          lastFailedAt: iso(
+            own
+              .filter((item) => item.status === "failed" && item.finishedAt !== null)
+              .reduce<number | null>(
+                (latest, item) =>
+                  latest === null || item.finishedAt! > latest ? item.finishedAt : latest,
+                null,
+              ),
+          ),
+        }),
       };
     }),
   };
 }
 
-function engine(runs: readonly FakeRun[]) {
+function engine(runs: readonly FakeRun[], revision = 1) {
   const running = runs.filter((item) => item.status === "running");
   const overdue = runs.filter(
     (item) =>
@@ -179,6 +193,16 @@ function engine(runs: readonly FakeRun[]) {
       seconds: OVERDUE_SECONDS,
       runs: overdue.length,
       oldest: oldest(overdue.map((item) => item.wakeAt ?? NOW)),
+      ...(revision >= 2 && {
+        workflows: [...new Set(overdue.map((item) => item.workflow))].toSorted().map((slug) => {
+          const late = overdue.filter((item) => item.workflow === slug);
+          return {
+            slug,
+            runs: late.length,
+            oldest: oldest(late.map((item) => item.wakeAt ?? NOW)),
+          };
+        }),
+      }),
     },
     leases: {
       running: running.length,
@@ -266,9 +290,99 @@ function readStep(step: FakeStep, revision: number) {
   };
 }
 
+type Trigger = { type: string; method?: string; path?: string; event?: string };
+
+const described = (
+  slug: string,
+  name: string,
+  inRequest: boolean,
+  versions: { version: number; trigger: Trigger; emits?: string[]; waits?: string[] }[],
+) => ({
+  slug,
+  name,
+  version: versions.at(-1)!.version,
+  inRequest,
+  versions: versions.map((item) => ({ emits: [], waits: [], ...item })),
+});
+
+/**
+ * What each app of the shop says of itself at revision 2 (GET /admin/v1/app): the chain of an
+ * order, from its creation over HTTP to its label, across two APIs.
+ */
+export const DESCRIPTIONS: Record<string, unknown> = {
+  api: {
+    id: "api",
+    port: 3000,
+    serves: { root: true, modules: ["orders"] },
+    workflows: [
+      described("create-order", "Créer une commande", true, [
+        {
+          version: 1,
+          trigger: { type: "http", method: "POST", path: "/orders" },
+          emits: ["order.created"],
+        },
+      ]),
+      described("fulfill-order", "Préparer la commande", false, [
+        { version: 1, trigger: { type: "event", event: "order.created" } },
+        { version: 2, trigger: { type: "event", event: "order.created" } },
+      ]),
+      described("pay-order", "Payer une commande", true, [
+        {
+          version: 1,
+          trigger: { type: "http", method: "POST", path: "/orders/{id}/pay" },
+          emits: ["order.paid"],
+        },
+      ]),
+      described("send-invoice", "Envoyer la facture", false, [
+        { version: 1, trigger: { type: "event", event: "order.delivered" } },
+      ]),
+      described("refund-order", "Rembourser une commande", false, [
+        { version: 1, trigger: { type: "event", event: "order.cancelled" } },
+      ]),
+      described("nightly-report", "Rapport du soir", false, [
+        { version: 1, trigger: { type: "cron" } },
+      ]),
+      described(
+        SYNC,
+        "Synchroniser le stock avec le système de gestion de l'entrepôt régional du Nord-Est",
+        false,
+        [{ version: 3, trigger: { type: "cron" } }],
+      ),
+    ],
+    events: [
+      { name: "order.created", label: "Une commande est créée" },
+      { name: "order.paid", label: "Une commande est payée" },
+    ],
+  },
+  shipping: {
+    id: "shipping",
+    port: 3001,
+    serves: { root: false, modules: ["orders/shipping"] },
+    workflows: [
+      described("ship-order", "Expédier la commande", false, [
+        {
+          version: 1,
+          trigger: { type: "event", event: "order.paid" },
+          emits: ["shipment.requested"],
+          waits: ["order.delivered"],
+        },
+      ]),
+      described("label-order", "Étiqueter le colis", false, [
+        {
+          version: 1,
+          trigger: { type: "event", event: "shipment.requested" },
+          emits: ["order.labelled"],
+        },
+      ]),
+    ],
+    events: [{ name: "shipment.requested", label: null }],
+  },
+};
+
 /** Answers a GET under /admin/v1, `path` its segments, still encoded. */
 function admin(request: IncomingMessage, path: string[], query: URLSearchParams, prefix: string) {
-  const revision = prefix === "old" ? 0 : 1;
+  const app = prefix.startsWith("r2/") ? prefix.slice("r2/".length) : undefined;
+  const revision = app !== undefined ? 2 : prefix === "old" ? 0 : 1;
   const runs = runsOf(prefix);
   const method = request.method ?? "GET";
   const route = `/admin/v1/${path.join("/")}`;
@@ -283,6 +397,7 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
     method === "GET" &&
     ((parts.length === 1 && ["workflows", "runs"].includes(parts[0]!)) ||
       (revision >= 1 && parts.length === 1 && ["meta", "engine"].includes(parts[0]!)) ||
+      (revision >= 2 && parts.length === 1 && parts[0] === "app") ||
       (parts[0] === "runs" &&
         (parts.length === 2 || (parts.length === 4 && parts[2] === "steps"))));
   if (!known) {
@@ -297,13 +412,29 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
       api: "admin",
       version: 1,
       revision,
-      features: ["meta", "workflows.counts", "runs.detail", "engine"],
+      features: [
+        "meta",
+        "workflows.counts",
+        "runs.detail",
+        "engine",
+        ...(revision >= 2
+          ? ["meta.app", "app", "workflows.lastFailedAt", "engine.overdue.workflows"]
+          : []),
+      ],
       limits: { runs: MAX_RUNS, steps: MAX_STEPS },
       now: iso(NOW),
+      ...(app !== undefined && { app: { id: app } }),
     };
   }
+  if (what === "app") {
+    const description = DESCRIPTIONS[app ?? ""];
+    if (!description) {
+      throw new Refusal(404, "No description of this app");
+    }
+    return description;
+  }
   if (what === "engine") {
-    return engine(runs);
+    return engine(runs, revision);
   }
   if (what === "workflows") {
     return workflows(runs, revision, query);
@@ -379,8 +510,8 @@ const server = createServer((request, response) => {
     if (mode === "ok" || mode === "old" || mode === "closed") {
       prefix = mode;
       path = rest;
-    } else if (mode === "live" && rest[0]) {
-      prefix = `live/${rest[0]}`;
+    } else if ((mode === "live" || mode === "r2") && rest[0]) {
+      prefix = `${mode}/${rest[0]}`;
       path = rest.slice(1);
     } else {
       throw notFound(method, url.pathname);

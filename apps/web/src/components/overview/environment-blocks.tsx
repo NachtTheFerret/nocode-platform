@@ -13,6 +13,7 @@ import {
   applicationLink,
   databaseLink,
   type EnvironmentPlace,
+  fluxLink,
   environmentSettingsLink,
   runsLink,
   workflowsLink,
@@ -448,9 +449,14 @@ export function FluxAndResources({ ids }: { ids: EnvironmentPlace }) {
   return (
     <div className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-2">
       <section aria-labelledby="flux" className="flex flex-col gap-1 rounded-xl border bg-card p-4">
-        <h2 id="flux" className="text-base font-semibold">
-          Flux
-        </h2>
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 id="flux" className="text-base font-semibold">
+            Flux
+          </h2>
+          <Link {...fluxLink(ids)} className="hit-area text-sm underline underline-offset-4">
+            Ouvrir le flux
+          </Link>
+        </div>
         <p className="min-h-5 text-sm text-muted-foreground">
           {plan.data === undefined
             ? plan.isError

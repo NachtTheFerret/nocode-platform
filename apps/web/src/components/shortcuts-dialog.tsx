@@ -46,14 +46,15 @@ export function ShortcutsDialog({
   // ring on its close button until Tab brings the focus there.
   const title = useRef<HTMLHeadingElement>(null);
   return (
-    // Taller than a phone held sideways: it scrolls inside, never the page behind it.
+    // Taller than a phone held sideways: it scrolls inside, never the page behind it. 48rem at
+    // most: its entrance (a scale of 0.97) moves its edges by a hint, never more than 24 px.
     <DialogShell
       open={open}
       onOpenChange={onOpenChange}
       initialFocus={title}
       finalFocus={finalFocus}
       viewportClassName="px-4"
-      className="max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto overscroll-contain p-5"
+      className="max-h-[min(calc(100dvh-2rem),48rem)] max-w-lg overflow-y-auto overscroll-contain p-5"
     >
       <div className="flex items-center justify-between gap-3">
         <Dialog.Title ref={title} tabIndex={-1} className="text-base font-semibold outline-none">

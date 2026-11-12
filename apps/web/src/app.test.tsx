@@ -9,6 +9,7 @@ import { cdp, userEvent } from "vitest/browser";
 import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
   getCheckEnvironmentMockHandler,
+  getReadEnvironmentHealthMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -29,7 +30,18 @@ import {
   PREFERENCES_KEY,
   setPreferences,
 } from "#src/lib/preferences";
-import { engine, health, LOCAL, project, run, runs, step, up, workflows } from "#src/test-fixtures";
+import {
+  engine,
+  health,
+  healthFrom,
+  LOCAL,
+  project,
+  run,
+  runs,
+  step,
+  up,
+  workflows,
+} from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 // The whole SPA, routes included, against MSW.
@@ -40,6 +52,15 @@ const worker = mockApi(
     params.environmentId === LOCAL
       ? up
       : { state: "unreachable", message: "api.boutique.example did not answer within 5 s" },
+  ),
+  // The cards of the home page read the health: Local answers, Production does not.
+  getReadEnvironmentHealthMockHandler(({ params }) =>
+    params.environmentId === LOCAL
+      ? healthFrom(up)
+      : healthFrom({
+          state: "unreachable",
+          message: "api.boutique.example did not answer within 5 s",
+        }),
   ),
 );
 
@@ -714,11 +735,9 @@ describe("the home page", () => {
 
   it("says when an environment has nothing running and nothing failed", async () => {
     worker.use(
-      getCheckEnvironmentMockHandler({
-        ...up,
-        runs: {},
-        recent: { hours: 24, runs: 4, failed: 0 },
-      }),
+      getReadEnvironmentHealthMockHandler(
+        healthFrom({ ...up, runs: {}, recent: { hours: 24, runs: 4, failed: 0 } }),
+      ),
     );
     const screen = await renderApp("/");
 
@@ -727,13 +746,15 @@ describe("the home page", () => {
 
   it("counts the failures since the start for a project of revision 0", async () => {
     worker.use(
-      getCheckEnvironmentMockHandler({
-        ...up,
-        runs: { failed: 7, completed: 90 },
-        counts: "all",
-        recent: null,
-        revision: 0,
-      }),
+      getReadEnvironmentHealthMockHandler(
+        healthFrom({
+          ...up,
+          runs: { failed: 7, completed: 90 },
+          counts: "all",
+          recent: null,
+          revision: 0,
+        }),
+      ),
     );
     const screen = await renderApp("/");
 
@@ -743,10 +764,12 @@ describe("the home page", () => {
   it("says when an environment can no longer be checked, not how it was", async () => {
     let down = false;
     worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/state", () =>
+      http.get("*/projects/:projectId/environments/:environmentId/health", () =>
         down
           ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
-          : HttpResponse.json({ ...up, runs: {}, recent: { hours: 24, runs: 0, failed: 0 } }),
+          : HttpResponse.json(
+              healthFrom({ ...up, runs: {}, recent: { hours: 24, runs: 0, failed: 0 } }),
+            ),
       ),
     );
     const screen = await renderApp("/");

@@ -61,7 +61,6 @@ type Screen = Awaited<ReturnType<typeof renderApp>>;
  * has text too, never this.
  */
 async function loaded(screen: Screen) {
-  await expect.element(screen.getByText("worker-1")).toBeVisible();
   await expect
     .element(screen.getByRole("region", { name: "Derniers échecs" }).getByRole("link").nth(7))
     .toBeVisible();
@@ -107,7 +106,18 @@ describe("the tiles of the overview", () => {
   }
 });
 
-describe("the engine of the overview", () => {
+/** The page of the database, its engine loaded, the text at `textSize`. */
+async function database(textSize?: "large") {
+  const screen = await renderApp(`${page}/database`);
+  if (textSize) {
+    setPreferences({ textSize });
+    await expect.poll(() => document.documentElement.dataset.textSize).toBe(textSize);
+  }
+  await expect.element(screen.getByText("worker-1")).toBeVisible();
+  return screen;
+}
+
+describe("the engine of the database page", () => {
   for (const [width, columns] of [
     [390, 2],
     [768, 3],
@@ -115,7 +125,7 @@ describe("the engine of the overview", () => {
   ] as const) {
     it(`takes ${columns} columns at ${width} px, the values of a row level whatever their labels`, async () => {
       await screenOf(width);
-      const screen = await overview();
+      const screen = await database();
       const grid = region(screen, "Moteur").querySelector("dl")!;
       const values = [...grid.querySelectorAll("dd")];
 
@@ -128,7 +138,7 @@ describe("the engine of the overview", () => {
   }
 
   it("writes its hints in the text font, on lines of their own, with icons at their size", async () => {
-    const screen = await overview("large");
+    const screen = await database("large");
     const engineRegion = screen.getByRole("region", { name: "Moteur" });
     const oldest = engineRegion.getByText(/^la plus vieille/).element();
     const late = engineRegion.getByText(/^dû /).element();

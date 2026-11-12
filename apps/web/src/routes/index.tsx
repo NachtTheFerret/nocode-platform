@@ -3,12 +3,13 @@ import { ArrowRight, List, Plus } from "lucide-react";
 
 import { useListProjects } from "#src/api/generated/api";
 import type { Environment, Project } from "#src/api/generated/api.schemas";
-import { EnvironmentStateLine, useEnvironmentState } from "#src/components/environment-state";
+import { EnvironmentStateLine, stateOf } from "#src/components/environment-state";
 import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { HeaderAction, PageHeader, ProductionMark } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { ProjectMark } from "#src/components/place-mark";
+import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { newProjectLink, overviewLink, placeOf, projectLink, runsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
@@ -115,7 +116,8 @@ function EnvironmentLine({
   environment: Environment;
 }) {
   const ids = placeOf(project, environment);
-  const state = useEnvironmentState(ids);
+  const health = useEnvironmentHealth(ids);
+  const state = stateOf(health.data);
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 px-3 py-1.5 @md:grid-cols-[auto_minmax(0,1fr)_auto]">
       <span className="col-start-1 row-start-1 inline-flex min-w-0 items-baseline gap-1.5">
@@ -127,8 +129,9 @@ function EnvironmentLine({
         <ProductionMark name={environment.name} />
       </span>
       <EnvironmentStateLine
-        state={state.data}
-        isError={state.isError}
+        state={state === "none" ? undefined : state}
+        none={state === "none"}
+        isError={health.isError}
         className="col-span-2 col-start-1 row-start-2 min-w-0 pb-1 @md:col-span-1 @md:col-start-2 @md:row-start-1 @md:pb-0"
       />
       <Link

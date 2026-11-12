@@ -11,6 +11,7 @@ import { Time } from "#src/components/time";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import {
   applicationLink,
+  databaseLink,
   type EnvironmentPlace,
   environmentSettingsLink,
   runsLink,
@@ -201,6 +202,14 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
         label="À surveiller"
         value={`${countOf(outbox.pending, "événement")} en attente`}
         tone="text-status-waiting"
+        link={
+          <Link
+            {...databaseLink(ids)}
+            className="hit-area self-start text-xs underline underline-offset-4"
+          >
+            La base de données
+          </Link>
+        }
       >
         le plus ancien depuis <Time value={outbox.oldest} />
       </HealthCell>

@@ -30,6 +30,7 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
     path: (paths) => paths.environment("unreachable"),
   },
   { name: "workflows", path: (paths) => paths.workflows() },
+  { name: "database", path: (paths) => paths.database() },
   { name: "application", path: (paths) => paths.application() },
   { name: "application of a refused key", path: (paths) => paths.application("api", "production") },
   { name: "runs", path: (paths) => paths.runs() },

@@ -47,7 +47,7 @@ describe("the overview of an environment", () => {
   });
 
   it("shows how the engine is doing: its outbox, its late wake-ups, its leases, its workers", async () => {
-    const screen = await renderApp(page);
+    const screen = await renderApp(`${page}/database`);
     const section = screen.getByRole("region", { name: "Moteur" });
     const value = (label: string) =>
       section.getByText(label, { exact: true }).element().nextElementSibling?.textContent;
@@ -70,7 +70,7 @@ describe("the overview of an environment", () => {
         overdue: { seconds: 5, runs: 1, oldest: before(2 * 60_000) },
       }),
     );
-    const screen = await renderApp(page);
+    const screen = await renderApp(`${page}/database`);
     const section = screen.getByRole("region", { name: "Moteur" });
     const value = (label: string) =>
       section.getByText(label, { exact: true }).element().nextElementSibling?.textContent;
@@ -91,7 +91,7 @@ describe("the overview of an environment", () => {
         ],
       }),
     );
-    const screen = await renderApp(page);
+    const screen = await renderApp(`${page}/database`);
     const workers = screen.getByRole("region", { name: "Moteur" }).getByRole("listitem");
 
     await expect.element(workers.first()).toHaveTextContent(`${long} · 3 runs`);
@@ -108,10 +108,9 @@ describe("the overview of an environment", () => {
         healthFrom({ ...up, counts: "all", recent: null, revision: 0 }),
       ),
     );
-    const screen = await renderApp(page);
+    const screen = await renderApp(`${page}/database`);
 
     await expect.element(screen.getByText(/ne donne pas l'état de son moteur/)).toBeVisible();
-    await expect.element(screen.getByText("Échoués, depuis le début")).toBeVisible();
   });
 
   it("reads its last failures again with its tiles, without a switch of tab", async () => {

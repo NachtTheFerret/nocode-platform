@@ -4,6 +4,7 @@ import {
   AppWindow,
   Check,
   ChevronsUpDown,
+  Database,
   FolderOpen,
   Layers,
   LayoutDashboard,
@@ -23,6 +24,7 @@ import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { countOf } from "#src/lib/format";
 import {
   applicationLink,
+  databaseLink,
   type EnvironmentPlace,
   homeLink,
   newProjectLink,
@@ -118,7 +120,8 @@ function PlaceLink({
     | ReturnType<typeof projectSettingsLink>
     | ReturnType<typeof overviewLink>
     | ReturnType<typeof runsLink>
-    | ReturnType<typeof workflowsLink>;
+    | ReturnType<typeof workflowsLink>
+    | ReturnType<typeof databaseLink>;
   exact?: boolean;
   icon: ReactNode;
   label: string;
@@ -235,6 +238,12 @@ function EnvironmentGroup({
         rail={rail}
       />
       <PlaceLink link={runsLink(place)} icon={<List aria-hidden />} label="Runs" rail={rail} />
+      <PlaceLink
+        link={databaseLink(place)}
+        icon={<Database aria-hidden />}
+        label="Base de données"
+        rail={rail}
+      />
       {project.applications.length > 0 && (
         <>
           {!rail && (

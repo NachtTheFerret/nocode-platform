@@ -9,6 +9,7 @@ import {
   List,
   Plus,
   Server,
+  Settings2,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -24,6 +25,7 @@ import {
   overviewLink,
   placeOf,
   projectLink,
+  projectSettingsLink,
   runsLink,
 } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
@@ -87,6 +89,13 @@ export function SidebarPlace({ rail }: { rail: boolean }) {
         label="Vue du projet"
         rail={rail}
       />
+      <PlaceLink
+        link={projectSettingsLink(project.slug)}
+        exact
+        icon={<Settings2 aria-hidden />}
+        label="Réglages du projet"
+        rail={rail}
+      />
       {environment && <EnvironmentGroup project={project} environment={environment} rail={rail} />}
     </div>
   );
@@ -101,6 +110,7 @@ function PlaceLink({
 }: {
   link:
     | ReturnType<typeof projectLink>
+    | ReturnType<typeof projectSettingsLink>
     | ReturnType<typeof overviewLink>
     | ReturnType<typeof runsLink>;
   exact?: boolean;

@@ -1,5 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, LayoutDashboard, List, Plus, Server, Settings } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  LayoutDashboard,
+  List,
+  Plus,
+  Server,
+  Settings,
+  Settings2,
+} from "lucide-react";
 
 import type { Environment } from "#src/api/generated/api.schemas";
 import {
@@ -21,6 +30,7 @@ import {
   newEnvironmentLink,
   overviewLink,
   placeOf,
+  projectSettingsLink,
   runsLink,
 } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
@@ -75,11 +85,18 @@ function ProjectPage() {
       <PageHeader
         crumbs={[{ label: "Projets", link: homeLink() }, { label: project.name }]}
         actions={
-          <HeaderAction
-            icon={<Plus aria-hidden />}
-            label="Nouvel environnement"
-            link={newEnvironmentLink(project.slug)}
-          />
+          <>
+            <HeaderAction
+              icon={<Plus aria-hidden />}
+              label="Nouvel environnement"
+              link={newEnvironmentLink(project.slug)}
+            />
+            <HeaderAction
+              icon={<Settings2 aria-hidden />}
+              label="Réglages du projet"
+              link={projectSettingsLink(project.slug)}
+            />
+          </>
         }
       />
       <PageBody>

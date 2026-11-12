@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 
 import { errorMessage } from "#src/components/form";
 import { Button } from "#src/components/ui/button";
@@ -34,6 +34,9 @@ export function ConfirmDeletion({
   keeps,
   again,
   label,
+  triggerLabel,
+  triggerVariant = "destructive",
+  focusAfter,
   onDelete,
 }: {
   /** « l'environnement », « le projet », « l'application ». */
@@ -49,6 +52,14 @@ export function ConfirmDeletion({
   again?: ReactNode;
   /** The button that opens it: « Supprimer l'environnement… ». */
   label: string;
+  /** Its accessible name, when several such buttons share a page: it starts with `label`. */
+  triggerLabel?: string;
+  triggerVariant?: "destructive" | "ghost";
+  /**
+   * What takes the focus once deleted, when the page stays (the list an application leaves);
+   * otherwise the page that follows gives it to its heading.
+   */
+  focusAfter?: RefObject<HTMLElement | null>;
   onDelete: () => Promise<void>;
 }) {
   const id = useId();
@@ -83,6 +94,10 @@ export function ConfirmDeletion({
       await onDelete();
       deleted.current = true;
       setOpen(false);
+      if (focusAfter) {
+        // Once the dialog is gone, with what held it, perhaps: after this frame.
+        requestAnimationFrame(() => focusAfter.current?.focus());
+      }
     } catch (error) {
       setFailure(`La suppression a échoué : ${errorMessage(error as Error)}`);
     } finally {
@@ -93,7 +108,7 @@ export function ConfirmDeletion({
   const title = `Supprimer ${what} ${name} ?`;
   return (
     <>
-      <Button variant="destructive" onClick={() => close(true)}>
+      <Button variant={triggerVariant} aria-label={triggerLabel} onClick={() => close(true)}>
         {label}
       </Button>
       <DialogShell

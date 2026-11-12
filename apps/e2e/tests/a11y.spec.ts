@@ -26,6 +26,7 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "new project", path: (paths) => paths.newProject },
   { name: "project", path: (paths) => paths.shop },
   { name: "project with long names", path: (paths) => paths.long },
+  { name: "project settings", path: (paths) => paths.projectSettings },
   { name: "new environment", path: (paths) => paths.newEnvironment },
   { name: "environment settings", path: (paths) => paths.environmentSettings() },
   { name: "overview", path: (paths) => paths.environment("local") },
@@ -116,6 +117,14 @@ const OPENED: Opened[] = [
       await press(page, "Supprimer l'environnement…");
       await press(page, "Je veux supprimer Local");
       await expect(page.getByRole("textbox", { name: "Nom de l'environnement" })).toBeFocused();
+    },
+  },
+  {
+    name: "the deletion of a project",
+    path: (paths) => paths.projectSettings,
+    open: async (page) => {
+      await press(page, "Supprimer le projet…");
+      await expect(page.getByRole("alertdialog")).toBeVisible();
     },
   },
   {

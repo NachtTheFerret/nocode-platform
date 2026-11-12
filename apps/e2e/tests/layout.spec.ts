@@ -16,6 +16,7 @@ const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "settings", path: (paths) => paths.settings },
   { name: "project", path: (paths) => paths.shop },
   { name: "project with long names", path: (paths) => paths.long },
+  { name: "project settings", path: (paths) => paths.projectSettings },
   { name: "new environment", path: (paths) => paths.newEnvironment },
   { name: "environment settings", path: (paths) => paths.environmentSettings() },
   { name: "overview", path: (paths) => paths.environment("local") },
@@ -105,12 +106,13 @@ for (const { project: owner, width, height } of WIDTHS) {
 
 // Every page of the console is one column beside the sidebar, centred once the screen is wider
 // than it: from page to page, nothing moves sideways, and the crumbs start over the heading. The
-// pages to read (the settings, a page not found) and the guided pages (a new project, a new
-// environment, its settings) are a narrower column, centred too.
+// pages to read (the settings, a page not found) and the guided pages (a new project, its
+// settings, a new environment, its settings) are a narrower column, centred too.
 const NARROW = [
   "settings",
   "page not found",
   "new project",
+  "project settings",
   "new environment",
   "environment settings",
 ];

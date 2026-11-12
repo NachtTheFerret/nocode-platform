@@ -151,7 +151,9 @@ test.describe("the navigation, below 1024 px", () => {
     await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
     const drawer = page.getByRole("dialog", { name: "Navigation" });
     await expect(drawer.getByRole("link", { name: "Vue du projet" })).toBeVisible();
-    await expect(drawer.getByRole("link", { name: "Réglages" })).toHaveText(/Réglages/);
+    await expect(drawer.getByRole("link", { name: "Réglages", exact: true })).toHaveText(
+      /Réglages/,
+    );
   });
 
   test("gives way to the sidebar when the screen turns wide enough, and comes back as a button", async ({

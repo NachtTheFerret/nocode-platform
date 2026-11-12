@@ -20,6 +20,7 @@ import { countOf } from "#src/lib/format";
 import {
   type EnvironmentPlace,
   homeLink,
+  newProjectLink,
   overviewLink,
   placeOf,
   projectLink,
@@ -173,7 +174,7 @@ function ProjectPicker({
           <List aria-hidden className="size-4" />
           Tous les projets
         </Menu.Item>
-        <Menu.Item className={menuItem} render={<Link {...homeLink()} />}>
+        <Menu.Item className={menuItem} render={<Link {...newProjectLink()} />}>
           <Plus aria-hidden className="size-4" />
           Nouveau projet
         </Menu.Item>

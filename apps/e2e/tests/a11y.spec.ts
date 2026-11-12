@@ -23,6 +23,7 @@ async function press(page: Page, name: string | RegExp) {
 
 const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "home", path: (paths) => paths.home },
+  { name: "new project", path: (paths) => paths.newProject },
   { name: "project", path: (paths) => paths.shop },
   { name: "project with long names", path: (paths) => paths.long },
   { name: "overview", path: (paths) => paths.environment("local") },

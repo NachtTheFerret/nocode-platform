@@ -13,7 +13,7 @@ test("the home page loads the projects from the API", async ({ page }) => {
   await expect(
     page.getByRole("main").getByRole("link", { name: SHOP.name, exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Nouveau projet" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Nouveau projet" })).toBeVisible();
 });
 
 test("the proxy of the console keeps its connections open, to the API and to the browser", async ({

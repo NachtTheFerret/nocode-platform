@@ -12,6 +12,7 @@ import { expectLayout } from "#tests/layout-checks";
 
 const PAGES: { name: string; path: (paths: Paths) => string }[] = [
   { name: "home", path: (paths) => paths.home },
+  { name: "new project", path: (paths) => paths.newProject },
   { name: "settings", path: (paths) => paths.settings },
   { name: "project", path: (paths) => paths.shop },
   { name: "project with long names", path: (paths) => paths.long },
@@ -102,8 +103,9 @@ for (const { project: owner, width, height } of WIDTHS) {
 
 // Every page of the console is one column beside the sidebar, centred once the screen is wider
 // than it: from page to page, nothing moves sideways, and the crumbs start over the heading. The
-// pages to read (the settings, a page not found) are a narrower column, centred too.
-const NARROW = ["settings", "page not found"];
+// pages to read (the settings, a page not found) and the guided pages (a new project) are a
+// narrower column, centred too.
+const NARROW = ["settings", "page not found", "new project"];
 
 /** The boxes of the frame of the page shown: its column, the sidebar, its first crumb, its heading. */
 const frameOf = (page: Page) =>

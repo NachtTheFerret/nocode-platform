@@ -38,6 +38,9 @@ export const homeLink = () => linkOptions({ to: "/" });
 
 export const settingsLink = () => linkOptions({ to: "/settings" });
 
+/** The guided page of a new project. */
+export const newProjectLink = () => linkOptions({ to: "/projects/new" });
+
 export const projectLink = (project: string) =>
   linkOptions({ to: "/projects/$project", params: { project } });
 

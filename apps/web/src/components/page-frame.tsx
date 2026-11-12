@@ -8,11 +8,13 @@ import { cn } from "#src/lib/utils";
  * (the settings, a page not found, an error). A wide screen leaves room on each side of the
  * column, and from one page of the console to the next, nothing moves sideways.
  */
-export type PageWidth = "wide" | "narrow";
+export type PageWidth = "wide" | "form" | "narrow";
 
 /** The classes of each width, which the header and the body of a page share. */
 export const pageColumn: Record<PageWidth, string> = {
   wide: "mx-auto w-full max-w-[100rem]",
+  /** A guided page: a column of 720 px, its fields one under the other. */
+  form: "mx-auto w-full max-w-[45rem]",
   narrow: "mx-auto w-full max-w-3xl",
 };
 

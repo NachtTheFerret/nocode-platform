@@ -9,7 +9,6 @@ import { cdp, userEvent } from "vitest/browser";
 import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
   getCheckEnvironmentMockHandler,
-  getCreateProjectMockHandler,
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -17,7 +16,6 @@ import {
   getReadEnvironmentRunMockHandler,
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
-import type { Project } from "#src/api/generated/api.schemas";
 import { JsonPreview } from "#src/components/json-preview";
 import { RunTimeline } from "#src/components/run-timeline";
 import { RunStatusLabel, RunStatusPill } from "#src/components/status";
@@ -31,18 +29,7 @@ import {
   PREFERENCES_KEY,
   setPreferences,
 } from "#src/lib/preferences";
-import {
-  engine,
-  health,
-  LOCAL,
-  PRODUCTION,
-  project,
-  run,
-  runs,
-  step,
-  up,
-  workflows,
-} from "#src/test-fixtures";
+import { engine, health, LOCAL, project, run, runs, step, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 // The whole SPA, routes included, against MSW.
@@ -400,7 +387,7 @@ describe("the shell", () => {
   });
 
   it("folds and unfolds the sidebar with Ctrl B, from a field too", async () => {
-    const screen = await renderApp("/");
+    const screen = await renderApp("/projects/new");
     await expect
       .element(screen.getByRole("button", { name: "Replier la barre latérale" }))
       .toBeVisible();
@@ -785,61 +772,6 @@ describe("the home page", () => {
       .toBeVisible();
   });
 
-  it("creates a project and opens its page", async () => {
-    const created: Project = {
-      ...project,
-      id: PRODUCTION,
-      slug: "support",
-      name: "Support",
-      applications: [],
-      environments: [],
-    };
-    let projects = [project];
-    worker.use(
-      getListProjectsMockHandler(() => ({ projects })),
-      getCreateProjectMockHandler(async ({ request }) => {
-        expect(await request.json()).toEqual({ name: "Support" });
-        projects = [...projects, created];
-        return created;
-      }),
-    );
-    const screen = await renderApp("/");
-
-    await screen.getByRole("textbox", { name: "Nom" }).fill("Support");
-    await screen.getByRole("button", { name: "Créer le projet" }).click();
-
-    await expect.element(screen.getByRole("heading", { name: "Support", level: 1 })).toBeVisible();
-    await expect.element(screen.getByText(/pas encore d'environnement/)).toBeVisible();
-  });
-
-  it("opens the page of a project just created though the list cannot be read again", async () => {
-    const created: Project = {
-      ...project,
-      id: PRODUCTION,
-      slug: "support",
-      name: "Support",
-      applications: [],
-      environments: [],
-    };
-    let reads = 0;
-    worker.use(
-      http.get("*/projects", () => {
-        reads += 1;
-        return reads === 1
-          ? HttpResponse.json({ projects: [project] })
-          : new HttpResponse(null, { status: 503 });
-      }),
-      getCreateProjectMockHandler(created),
-    );
-    const screen = await renderApp("/");
-
-    await screen.getByRole("textbox", { name: "Nom" }).fill("Support");
-    await screen.getByRole("button", { name: "Créer le projet" }).click();
-
-    await expect.element(screen.getByRole("heading", { name: "Support", level: 1 })).toBeVisible();
-    expect(screen.getByText(/introuvable/).query()).toBeNull();
-  });
-
   // A 503 is an answer: the sentence holds for it, as for no answer at all.
   it.each([
     ["an error", () => new HttpResponse(null, { status: 503 })],
@@ -868,56 +800,6 @@ describe("the home page", () => {
       await expect.element(main.getByRole("link", { name: "Boutique" })).toBeVisible();
     },
   );
-
-  it("creates a project once, however many times its form is sent while it waits", async () => {
-    const created: Project = {
-      ...project,
-      id: PRODUCTION,
-      slug: "support",
-      name: "Support",
-      applications: [],
-      environments: [],
-    };
-    let posts = 0;
-    let answer = () => {};
-    onTestFinished(() => answer());
-    let projects = [project];
-    worker.use(
-      getListProjectsMockHandler(() => ({ projects })),
-      getCreateProjectMockHandler(async () => {
-        posts += 1;
-        await new Promise<void>((resolve) => {
-          answer = resolve;
-        });
-        projects = [...projects, created];
-        return created;
-      }),
-    );
-    const screen = await renderApp("/");
-    const name = screen.getByRole("textbox", { name: "Nom" });
-    await name.fill("Support");
-    const submit = screen.getByRole("button", { name: "Créer le projet" });
-
-    await submit.click();
-    await expect.poll(() => posts).toBe(1);
-    // Pressed again, and Enter in the field, while the first request is under way.
-    (submit.element() as HTMLElement).click();
-    await name.click();
-    await userEvent.keyboard("{Enter}");
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    expect(posts).toBe(1);
-    answer();
-    await expect.element(screen.getByRole("heading", { name: "Support", level: 1 })).toBeVisible();
-    expect(posts).toBe(1);
-  });
-
-  it("refuses a project without a name, before asking the API", async () => {
-    const screen = await renderApp("/");
-
-    await screen.getByRole("button", { name: "Créer le projet" }).click();
-
-    await expect.element(screen.getByText("Donnez un nom au projet")).toBeVisible();
-  });
 
   it("asks for the projects four times, then says they could not load, and loads them on a retry", async () => {
     let failing = true;

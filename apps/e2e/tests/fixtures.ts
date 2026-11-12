@@ -29,6 +29,7 @@ export function pathsOf(fixture: E2eFixture) {
     `/projects/${fixture.shop.id}/environments/${fixture.shop.environments[name]}`;
   return {
     home: "/",
+    newProject: "/projects/new",
     settings: "/settings",
     shop: `/projects/${fixture.shop.id}`,
     long: `/projects/${fixture.long.id}`,

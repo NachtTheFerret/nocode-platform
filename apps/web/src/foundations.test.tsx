@@ -4,6 +4,7 @@
 import "./styles.css";
 import { Menu } from "@base-ui/react/menu";
 import { X } from "lucide-react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
@@ -22,6 +23,7 @@ import { DialogShell } from "#src/components/ui/dialog";
 import { IconButton } from "#src/components/ui/icon-button";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { Segmented } from "#src/components/ui/segmented";
+import { Select } from "#src/components/ui/select";
 import {
   applyPreferences,
   DEFAULT_PREFERENCES,
@@ -225,6 +227,55 @@ describe("a segmented control", () => {
     expect(transitions().map((transition) => transition.transitionProperty)).not.toContain(
       "box-shadow",
     );
+  });
+
+  it("slides its thumb under the next choice, which it was drawn under at once", async () => {
+    function Theme() {
+      const [value, setValue] = useState("dark");
+      return (
+        <Segmented
+          label="Thème"
+          value={value}
+          options={[
+            { value: "dark", label: "Sombre" },
+            { value: "light", label: "Clair" },
+            { value: "system", label: "Système" },
+          ]}
+          onChange={setValue}
+        />
+      );
+    }
+    const screen = await render(<Theme />);
+    const thumb = () => document.querySelector<HTMLElement>("[data-slot=segmented-thumb]")!;
+    const under = (name: string) => {
+      const button = screen.getByRole("button", { name }).element() as HTMLElement;
+      return `${button.offsetLeft}px ${button.offsetTop}px`;
+    };
+
+    await expect.poll(() => thumb()?.style.translate).toBe(under("Sombre"));
+    await screen.getByRole("button", { name: "Système" }).click();
+
+    await expect.poll(() => thumb().style.translate).toBe(under("Système"));
+    expect(getComputedStyle(thumb()).transitionProperty).toContain("translate");
+  });
+});
+
+describe("a control", () => {
+  it("shows a pointer over a button and a select, and the arrow over one that is disabled", async () => {
+    const screen = await render(
+      <>
+        <Button>Enregistrer</Button>
+        <Button disabled>Supprimer</Button>
+        <Select aria-label="Application">
+          <option>API principale</option>
+        </Select>
+      </>,
+    );
+    const cursor = (element: Element) => getComputedStyle(element).cursor;
+
+    expect(cursor(screen.getByRole("button", { name: "Enregistrer" }).element())).toBe("pointer");
+    expect(cursor(screen.getByRole("combobox", { name: "Application" }).element())).toBe("pointer");
+    expect(cursor(screen.getByRole("button", { name: "Supprimer" }).element())).not.toBe("pointer");
   });
 });
 

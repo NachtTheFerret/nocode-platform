@@ -10,6 +10,7 @@ import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
+import { Select } from "#src/components/ui/select";
 import { countOf, formatCount } from "#src/lib/format";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
@@ -156,10 +157,9 @@ export function WorkflowsList({
         {described && (
           <label className="flex items-center gap-2 text-sm">
             <span className="sr-only">Application</span>
-            <select
+            <Select
               value={search.app ?? ""}
               onChange={(event) => onSearch({ app: event.target.value || undefined })}
-              className="h-8 rounded-md border bg-background px-2 text-sm pointer-coarse:h-11"
             >
               <option value="">Toutes les applications</option>
               {project.applications
@@ -169,7 +169,7 @@ export function WorkflowsList({
                     {application.name}
                   </option>
                 ))}
-            </select>
+            </Select>
           </label>
         )}
         <Segmented

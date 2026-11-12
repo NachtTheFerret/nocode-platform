@@ -507,6 +507,19 @@
     scroll-padding-top: calc(var(--header-h) + 0.5rem);
     scroll-padding-bottom: var(--safe-bottom);
   }
+  /* What a click acts on says so under the pointer: Tailwind 4 leaves buttons at the default
+     arrow. A class (`cursor-grab` on a box of the Flux) still says otherwise. */
+  button:not(:disabled, [aria-disabled="true"]),
+  select:not(:disabled),
+  summary,
+  [role="button"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role^="menuitem"]:not([aria-disabled="true"]),
+  label:has(> input[type="checkbox"], > input[type="radio"]) {
+    cursor: pointer;
+  }
   /* While a dialog (or the drawer) is open, Base UI locks the scroll of the page: it hides its
      scroll bar and keeps the gutter, which the backdrop, fixed to the rest of the screen, does not
      cover. The root paints that gutter: in the colour of the page under the backdrop (black at

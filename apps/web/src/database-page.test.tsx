@@ -34,7 +34,7 @@ describe("the database of an environment", () => {
       .toBeVisible();
   });
 
-  it("says how far its clock is from the tool's", async () => {
+  it("says how far its clock is from the tool's, past 5 s", async () => {
     worker.use(
       getReadEnvironmentEngineMockHandler({
         ...engine,
@@ -42,9 +42,20 @@ describe("the database of an environment", () => {
       }),
     );
     const screen = await renderApp(page);
-    const clock = screen.getByRole("region", { name: "Horloge" });
 
-    await expect.element(clock.getByText(/^1\d(,\d)? s$/)).toBeVisible();
+    await expect
+      .element(screen.getByText(/^L'horloge de la base avance de 1\d(,\d)? s sur celle de l'outil/))
+      .toBeVisible();
+  });
+
+  it("says nothing of a clock within 5 s of the tool's", async () => {
+    worker.use(getReadEnvironmentEngineMockHandler({ ...engine, now: new Date().toISOString() }));
+    const screen = await renderApp(page);
+
+    await expect
+      .element(screen.getByRole("region", { name: "Moteur" }).getByText("worker-1"))
+      .toBeVisible();
+    expect(screen.getByText(/^L'horloge de la base/).elements()).toEqual([]);
   });
 
   it("says it cannot be read when no API answers", async () => {

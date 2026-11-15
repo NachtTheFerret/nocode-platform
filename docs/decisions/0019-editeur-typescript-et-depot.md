@@ -1,6 +1,6 @@
 # 0019. L'éditeur : le TypeScript comme seule source, le dépôt git comme référence
 
-Date : 13 novembre 2026. Statut : accepté, sauf « Docker sans clé de la maison » (proposé).
+Date : 13 novembre 2026. Statut : accepté, complété et en partie remplacé par l'ADR 0020 (environnements, exécuteur, suffixes de fichier, fonctions à la place des blocs). « Docker sans clé de la maison » est abandonné.
 
 ## Contexte
 

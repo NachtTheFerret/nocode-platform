@@ -27,19 +27,24 @@ Une plateforme no-code qui **génère du vrai code** : un monorepo entier par pr
 ## 2. Architecture
 
 ```
-Éditeur (SPA React) ──▶ API de la plateforme ──▶ base de la plateforme
-                              │                   (projets, environnements, brouillons par branche)
-                              ▼
-                        Exécuteur ──▶ un conteneur par projet
-                              │       (dépôt récupéré, pnpm, tsc, drizzle-kit, serveur de langage)
-                              │ git fetch, commit, push
-                              ▼
+Machine du développeur
+  ├─ Navigateur : la console et l'éditeur ──▶ lit Local directement (localhost)
+  └─ Projet local (pnpm dev) : l'environnement Local, et le mode test
+
+Serveur de l'outil (docker compose)
+  ├─ Outil : API et site ──▶ base de l'outil (Postgres, Valkey)
+  │        │ liste fermée d'actions
+  │        ▼
+  └─ Exécuteur : un dossier et un utilisateur par projet
+       (git, pnpm, tsc, drizzle-kit, serveur de langage, Dev de chaque projet et sa base)
+              │ git fetch, commit, push
+              ▼
 Dépôt git du projet, la référence : un monorepo TypeScript
   ├─ apps/<application>/   rangée en dossiers, comme écrite à la main
   └─ packages/             ce que plusieurs applications partagent
-                              │ déployé par le développeur, où il veut
-                              ▼
-Applications déployées ──▶ API d'administration ──▶ console de la plateforme
+              │ déployé par le développeur, où il veut
+              ▼
+Staging et Production ──▶ API d'administration ──▶ console de l'outil
 ```
 
 - **Un projet, un monorepo.** Un projet de l'éditeur contient plusieurs applications, de types différents ou non : deux API, un front, un bot. Elles vivent ensemble, dans le même monorepo.
@@ -47,29 +52,33 @@ Applications déployées ──▶ API d'administration ──▶ console de la 
 - **Le dépôt git est la référence (ADR 0019).** Le code TypeScript est la définition : il n'y a plus de régénération.
   - L'outil lit le code, le réimprime après une modification visuelle, et le commite quand l'utilisateur le demande.
   - Ce que les développeurs poussent, l'outil le relit.
-  - Un brouillon parti d'un commit plus ancien se fusionne à trois avec le code du moment, comme `pnpm features update` le fait dans le template.
-- **Le serveur d'exécution.** Un conteneur isolé par projet récupère le dépôt, installe, commite et pousse. Il lance aussi les outils du projet : `tsc`, le lint, drizzle-kit, et le serveur de langage de l'éditeur de code. Seul un service à part, l'exécuteur, parle à Docker.
-- **Un template à part pour les monorepos générés.** `template-monorepo` est celui des applications du propriétaire, pas de celles des utilisateurs : la plateforme a son propre template, qu'elle maîtrise entièrement.
+  - Un brouillon parti d'un commit plus ancien se fusionne à trois avec le code du moment (`git merge-file`).
+- **L'exécuteur (ADR 0020).** Un conteneur séparé de l'outil fait tout le travail des projets, avec un dossier et un utilisateur système par projet : récupérer et pousser le dépôt, installer, `tsc`, le lint, drizzle-kit, le serveur de langage de l'éditeur de code. Il fait aussi tourner l'environnement Dev de chaque projet. L'outil ne lui parle que par une liste fermée d'actions, et le code des projets ne voit jamais la base ni les secrets de l'outil.
+- **Quatre environnements (ADR 0020).** Local (la machine du développeur, lue par le navigateur), Dev (dans l'exécuteur, sur `dev`), Staging et Production (chez l'hébergeur).
+- **Une base à part pour les monorepos générés.** `packages/generator/base`, que la plateforme maîtrise entièrement. Rien ne vient de template-monorepo, qui n'a rien à voir avec ce projet.
 - **Nos propres générateurs.** Un par type d'application (API Nest, web Vite, bot Necord, mobile Expo), plus les packages ; pas de `turbo gen`, pour contrôler exactement ce qui est écrit. Ils créent le monorepo de départ d'un projet, et le squelette d'un nouvel élément ; ensuite, le code vit dans le dépôt.
-- **Packages partagés.** Ce qu'une seule application utilise reste chez elle. Ce que deux applications ou plus utilisent d'un dossier (événements, blocs) devient le package de ce dossier (`packages/orders-shipping` pour `orders/shipping`, `packages/shared` pour la racine). Les tables vont toutes dans `packages/db`, car la base est commune. Plus tard viendront les schémas qu'une API échange avec son front…
+- **Packages partagés.** Ce qu'une seule application utilise reste chez elle. Ce que deux applications ou plus utilisent d'un dossier (événements, fonctions) devient le package de ce dossier (`packages/orders-shipping` pour `orders/shipping`, `packages/shared` pour la racine). Les tables vont toutes dans `packages/db`, car la base est commune. Plus tard viendront les schémas qu'une API échange avec son front…
 - **Des dossiers, pas de modules propres à l'outil (ADR 0019).** Les éléments se rangent dans des dossiers et des sous-dossiers. Un dossier a son module NestJS quand il en a besoin, et l'éditeur ajoute un nouvel élément aux `providers` du module le plus proche. L'utilisateur n'a jamais à créer de dossier pour avancer : l'éditeur range dans le dossier ouvert.
 - **La plateforme ne contient aucune application d'utilisateur :** ni ses tables, ni son code, ni ses tests. Le code généré se vérifie dans un projet à part (`pnpm --filter @repo/generator check-project`).
-- **Blocs custom :** une fonction écrite à la main devient un bloc réutilisable dans l'éditeur, avec un formulaire généré depuis son schéma Zod (`z.toJSONSchema`), et non depuis l'analyse des types TypeScript.
+- **Fonctions écrites à la main (ADR 0020) :** il n'y a plus de blocs. Une fonction, écrite dans l'éditeur ou à la main, est une classe `@WorkflowFunction` dans un fichier `.function.ts`. Son formulaire vient de ses schémas Zod d'entrée et de sortie, et l'éditeur décompose son corps comme celui d'un workflow.
 
 ```ts
-// apps/api/src/billing/blocks/send-invoice.ts, écrit à la main
-export default defineBlock({
+// apps/api/src/billing/send-invoice.function.ts, écrit à la main
+@WorkflowFunction({
+  slug: "send-invoice",
   name: "Envoyer une facture",
-  input: z.object({ orderId: z.uuid(), email: z.email() }),
-  output: z.object({ invoiceUrl: z.url() }),
-  async run(ctx, input) {
+  input: z.object({ order_id: z.uuid(), email: z.string() }),
+  output: z.object({ invoice_url: z.url() }),
+})
+export default class SendInvoiceFunction {
+  async run(ctx: FunctionContext, input: { order_id: string; email: string }) {
     // ...
-  },
-});
+  }
+}
 ```
 
 - **Deux bases distinctes :** la base de la plateforme stocke les brouillons édités dans l'éditeur, par branche et par fichier ; chaque application a sa propre base, avec un registre de ce qui est déployé.
-- **Aperçu en direct (à concevoir) :** lancer le projet dans le conteneur du projet (HMR Vite pour le front, mode watch de Nest pour l'API), affiché dans l'éditeur via une iframe.
+- **Aperçu en direct (à concevoir) :** lancer le projet dans l'exécuteur (HMR Vite pour le front, mode watch de Nest pour l'API), affiché dans l'éditeur via une iframe.
 
 ### Ordre des cibles
 
@@ -98,20 +107,20 @@ Depuis l'ADR 0019, le code TypeScript du projet est la définition. L'éditeur l
 
 ```
 apps/api/src/
-  app.module.ts                      le module racine de l'application
+  app.module.ts                        le module racine de l'application
   orders/
-    orders.module.ts                 un module NestJS, quand le dossier en a besoin
-    events/order-created.ts          un événement : defineEvent
-    workflows/create-order.ts        un workflow : une classe @Workflow
+    orders.module.ts                   un module NestJS, quand le dossier en a besoin
+    order-created.event.ts             un événement : defineEvent
+    create-order.workflow.ts           un workflow : une classe @Workflow
     shipping/
       shipping.module.ts
-      workflows/ship-order.ts
+      ship-order.workflow.ts
   billing/
-    blocks/send-invoice.ts           un bloc écrit à la main : defineBlock
-packages/db/src/tables/orders.ts     une table : Drizzle, une par fichier
+    send-invoice.function.ts           une fonction : une classe @WorkflowFunction
+packages/db/src/tables/orders.table.ts une table : Drizzle, une par fichier
 ```
 
-- **Un élément, un fichier**, rangé dans un dossier conventionnel : `workflows/`, `events/`, `blocks/`, et plus tard `functions/`. Les tables restent dans `packages/db`.
+- **Un élément, un fichier, reconnu par son suffixe (ADR 0020)** : `.workflow.ts`, `.function.ts`, `.event.ts`, `.table.ts`, et plus tard `.type.ts`. Le fichier vit dans n'importe quel dossier. Les tables restent dans `packages/db`.
 - **Les dossiers remplacent les modules de l'outil.** Un dossier n'a de module NestJS que s'il en a besoin. L'application qui sert un élément est celle du dossier `apps/<application>` qui le contient.
 - **L'identité d'un élément est stable**, et elle ne dépend pas du chemin du fichier :
   - pour un workflow, le `slug` de son décorateur ;
@@ -127,7 +136,7 @@ packages/db/src/tables/orders.ts     une table : Drizzle, une par fichier
 - **La transaction.** C'est une étape `{ transactional: true }`. Ses écritures et ses émissions partent ensemble.
 - **Les conditions en base ne sont pas des expressions.** `gte`, `increment` ou `decrement` sont exécutés par Postgres dans la requête : c'est ce qui départage deux écritures simultanées.
 - **Les sorties sont les types.** Ce que rend une étape est son type TypeScript. Le serveur de langage du conteneur le donne à l'éditeur, qui propose alors `product.stock` dans son sélecteur.
-- **Les blocs écrits à la main** se déclarent avec `defineBlock`. L'éditeur lit leur signature dans le code, sans l'exécuter. La copie générée qui servait au JSON disparaît.
+- **Les fonctions** se déclarent avec `@WorkflowFunction`, qu'elles soient écrites dans l'éditeur ou à la main. L'éditeur lit leur signature et décompose leur corps sans les exécuter. Appelée depuis un workflow, une fonction compte pour une étape.
 - **La validation** passe par trois contrôles :
   - la lecture du sous-ensemble connu ;
   - le lint de durabilité ;
@@ -140,7 +149,7 @@ Ce que l'éditeur reconnaît dans le code :
 | Étape                | `await ctx.step("clé", fn, options)`                                                  |
 | Réglages d'une étape | les options de `ctx.step` : `attempts`, `backoff`, `onFailure`, `undo`                |
 | Appel HTTP           | `httpRequest({ method, url, body }, stepInfo)` dans une étape                         |
-| Bloc                 | `sendInvoiceBlock.run(…)` dans une étape                                              |
+| Appeler une fonction | `sendInvoice.run(…)` dans une étape                                                   |
 | Si                   | `if (…) { … } else { … }`                                                             |
 | Pour chaque          | `for (const [index, item] of items.entries())`, avec `ctx.scope(…)`                   |
 | Essayer              | `ctx.try("clé", { steps, catch, finally })`                                           |
@@ -155,7 +164,7 @@ Dans un workflow durable, la condition d'un Si qui lit autre chose que des étap
 
 ### À alléger avant d'écrire ce code à la main
 
-Le code d'aujourd'hui a été pensé pour être généré. Le voici écrit par des personnes : le gabarit doit d'abord l'alléger. Ces changements touchent le moteur, et passent par le template.
+Le code d'aujourd'hui a été pensé pour être généré. Le voici écrit par des personnes : il doit d'abord être allégé. Ces changements touchent le moteur, et se font dans nocode-platform (`packages/workflow` et `packages/generator/base`).
 
 - **Le champ `module` du décorateur** disparaît : le dossier le dit.
 - **`emits` et `waits`** sont lus dans le code par l'outil. S'ils restent dans le décorateur pour l'API d'administration, le lint vérifie qu'ils correspondent au code.
@@ -164,7 +173,7 @@ Le code d'aujourd'hui a été pensé pour être généré. Le voici écrit par d
 
 ### Exemple
 
-`apps/api/src/orders/workflows/create-order.ts`, tel que le générateur l'écrit aujourd'hui pour le projet d'exemple Boutique :
+Le workflow `create-order` (dans les conventions de l'ADR 0020 : `apps/api/src/orders/create-order.workflow.ts`), tel que le générateur l'écrit aujourd'hui pour le projet d'exemple Boutique :
 
 ```ts
 export const createOrderInput = z.object({ product_id: z.uuid(), quantity: z.int().min(1) });
@@ -270,7 +279,7 @@ Le code généré ne dépend que de l'interface de `@repo/workflow`. Un adaptate
 
 - **Rejeu avec mémorisation.** À chaque reprise, la fonction du workflow est réexécutée depuis le début. Les étapes déjà terminées renvoient leur résultat stocké au lieu d'être exécutées à nouveau.
 - **Postgres est la source de vérité.** BullMQ (sur Valkey) sert uniquement à réveiller les runs et ne porte aucun état.
-- **Le déterminisme est garanti par construction.** Le générateur contrôle tout le code entre les étapes. Les expressions et les blocs custom s'exécutent dans un `ctx.step`. La date et l'aléatoire passent par `ctx`.
+- **Le déterminisme est garanti par construction.** Le générateur contrôle tout le code entre les étapes. Les expressions et les fonctions s'exécutent dans un `ctx.step`. La date et l'aléatoire passent par `ctx`.
 - **Les clés d'étape sont des chemins** (`notify[3].send-mail`, `check.then.fail`), grâce à un `ctx` propre à chaque itération et à chaque branche.
 
 ### 4.3 Interface
@@ -600,25 +609,37 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
 3. Les actions : annuler, mettre en pause et reprendre, réessayer un run échoué depuis l'étape en échec, relancer avec la même entrée, activer et couper un workflow. Annuler ne défait rien ; une pause prend le statut `paused` (accepté par le propriétaire : `status` est un `text` sans contrainte, il n'y a pas de migration). Un run en cours s'arrête à sa prochaine étape, puisque chaque écriture d'un worker vérifie son bail et le statut `running`.
 4. Les runs posés sur la pile de leur workflow.
 
-Les étapes suivantes ont été revues par l'ADR 0019 (13 novembre 2026). Le TypeScript devient la seule source, le dépôt git du projet la référence, et un serveur d'exécution remplace la génération locale. Une maquette faite d'après cet ADR passe avant le développement.
+Les étapes suivantes ont été revues par l'ADR 0019 (13 novembre 2026), puis par l'ADR 0020 (15 novembre 2026), qui fixe :
+
+- les quatre environnements ;
+- l'exécuteur ;
+- les suffixes de fichier ;
+- les fonctions à la place des blocs ;
+- le premier lot.
+
+La maquette finale (60 écrans) passe avant le développement.
 
 5. Le serveur d'exécution et le dépôt :
-   - l'URL et le jeton du dépôt ;
-   - un conteneur par projet, derrière l'exécuteur ;
+   - l'exécuteur et sa liste d'actions, le docker compose de l'outil ;
+   - un projet sans dépôt distant (git local), ou l'URL et le jeton d'un dépôt ;
    - les branches par environnement, et les branches protégées ;
-   - la fenêtre « Changements » et le commit.
-6. L'explorateur de tous les fichiers, et l'éditeur de code (CodeMirror, avec le serveur de langage du conteneur).
-7. Les conventions du code allégées (section 3), puis l'index des éléments, l'organigramme et la pile, en lecture. Le cœur de l'éditeur : ce qu'une étape peut référencer, et les opérations permises à une place.
+   - les brouillons, la fenêtre « Changements » et le commit ;
+   - Dev redéployé dans l'exécuteur à chaque commit sur `dev`.
+6. L'explorateur de tous les fichiers, et l'éditeur de code (CodeMirror, avec le serveur de langage de l'exécuteur).
+7. Local lu par le navigateur, et le mode test sur Local. Puis les conventions du code allégées (section 3), l'index des éléments, l'organigramme et la pile, en lecture. Le cœur de l'éditeur : ce qu'une étape peut référencer, et les opérations permises à une place.
 8. La modification visuelle : la réimpression, et ses tests d'aller-retour sur Boutique. La documentation d'un workflow (sa `description` en Markdown) s'y modifie, avec le même aperçu que la console (demandé par le propriétaire le 12 novembre 2026).
 9. Les modifications sûres au déploiement :
    - `nocode check --env` ;
    - le statut « bloqué : version absente » ;
    - les refus restés ouverts : une route à paramètre qui en capte une autre, une colonne retirée qu'une ancienne version utilise.
-10. Les fonctions et les appels de workflows, qui changent le moteur.
+10. Les fonctions et les appels de workflows, qui changent le moteur ; la page Base de données (données, MCD) et les événements de table.
 11. Plus tard :
     - GitHub et GitLab par leur API (PR, webhooks, branches protégées), avec l'historique ;
     - l'ouverture aux utilisateurs et leurs comptes ;
-    - les valeurs d'env dans l'outil.
+    - les valeurs d'env dans l'outil ;
+    - les types de données ;
+    - l'application de bureau ;
+    - le connecteur MCP et l'assistant IA.
 
 ---
 
@@ -627,9 +648,13 @@ Les étapes suivantes ont été revues par l'ADR 0019 (13 novembre 2026). Le Typ
 - **Événement arrivé en avance :** comportement de la section 6 (décision par défaut, à confirmer).
 - **Nom de la table** `event_occurrences`.
 - **Aperçu en direct :** infrastructure à concevoir.
-- **Cible mobile :** à ajouter au template des monorepos générés.
+- **Cible mobile :** à ajouter à la base des monorepos générés.
 - **Gestion des erreurs de workflow** (gestionnaire d'erreurs, notifications) : après la v1. La gestion des échecs par étape et par bloc est décidée en section 4.7.
-- **L'éditeur :** les points ouverts de l'ADR 0019 (le vocabulaire, le téléphone, le nom du décorateur des fonctions, le statut « bloqué », les doublons avec la console), et la forme des aides du moteur pour la base (section 3).
+- **L'éditeur :**
+  - le vocabulaire (« Défaire », « Pour défaire », « En cas d'échec », « Toujours »), que la maquette applique ;
+  - le statut « bloqué » ;
+  - la forme des aides du moteur pour la base (section 3) ;
+  - Safari pour la lecture de Local (ADR 0020).
 
 ---
 

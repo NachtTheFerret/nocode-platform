@@ -5,3 +5,5 @@
 # Secrets: .env, .env.prod and the like; no image needs the examples either.
 **/.env
 **/.env.*
+# The tests of the supervisor: the image runs its code, not its tests.
+apps/supervisor/src/*.test.ts

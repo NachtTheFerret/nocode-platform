@@ -3,7 +3,7 @@ import { posix } from "node:path";
 /** A refusal of what the API asked: a 400 with its reason. */
 export class InvalidRequest extends Error {}
 
-const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The id of a project: a uuid, which also names its folder. */
 export function projectId(id: string) {

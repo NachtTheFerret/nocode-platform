@@ -112,8 +112,8 @@ pris par les pages de la console).
     `fc00::/7`), `100.64.0.0/10`, les plages de documentation et de tests, et leurs formes IPv6.
     Choisissez-le pour un outil sur un serveur dont tous les environnements sont sur internet :
     une adresse d'environnement ne mène alors ni au serveur ni à son réseau. Gardez `any` quand
-    des environnements tournent sur la machine ou le réseau local. La pile de production
-    (`docker-compose.prod.yml`) ne passe pas encore cette variable à l'API.
+    des environnements tournent sur la machine ou le réseau local. Dans l'image de l'outil :
+    `-e ENVIRONMENT_ADDRESSES=public` au `docker run` (`docs/deploiement.md`).
 - Ce qui échoue chez lui répond 502, avec son problème : `unreachable`, `refused`, `closed`,
   `incompatible`, `failed`, `blocked`, ou `outdated` quand le projet sert une révision trop
   ancienne pour ce qui est demandé. Une 400 du projet sur la liste des runs (un filtre qu'il

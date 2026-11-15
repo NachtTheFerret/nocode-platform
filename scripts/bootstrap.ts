@@ -216,10 +216,9 @@ async function bootstrap() {
     writeState(root, { version, features: [...features] });
   }
 
-  // Project name: root package and Docker projects.
+  // Project name: root package and Docker project.
   edit("package.json", (text) => text.replace(/"name": "[^"]+"/, `"name": "${name}"`));
   edit("docker/compose.yaml", (text) => text.replace(/^name: .+$/m, `name: ${name}`));
-  edit("docker-compose.prod.yml", (text) => text.replace(/^name: .+$/m, `name: ${name}-prod`));
 
   // .env files. An existing docker/.env keeps its values: the database volume was
   // initialized with them.

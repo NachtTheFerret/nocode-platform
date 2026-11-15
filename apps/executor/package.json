@@ -27,6 +27,7 @@
     "pino-http": "catalog:",
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",
+    "ws": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -39,6 +40,7 @@
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "@types/supertest": "catalog:",
+    "@types/ws": "catalog:",
     "supertest": "catalog:",
     "tsconfig-paths-webpack-plugin": "catalog:",
     "vite": "catalog:",

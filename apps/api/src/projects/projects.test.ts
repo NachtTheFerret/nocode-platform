@@ -27,6 +27,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
 
 import { DB } from "#src/database";
 import { apiEnv } from "#src/env";
@@ -3466,5 +3467,138 @@ describe("the Dev of a project", () => {
       server.closeAllConnections();
       server.close();
     }
+  });
+});
+
+describe("the language server of the editor", () => {
+  const executor = new FakeExecutor();
+  let app: INestApplication;
+  let db: Db;
+  let base: string;
+  const api = () => request(app.getHttpServer());
+  /** What the executor's side received: the path, the secret, the messages. */
+  const seen: { url: string; authorization?: string; messages: string[] }[] = [];
+  let lsp: WebSocketServer;
+  /** The executor's side: an echo of each message, a close 4409 for the branch dev. */
+  function serveLsp(socket: WebSocket, incoming: IncomingMessage) {
+    const entry = {
+      url: incoming.url ?? "",
+      authorization: incoming.headers.authorization,
+      messages: [] as string[],
+    };
+    seen.push(entry);
+    const branch = new URL(entry.url, "http://executor").searchParams.get("branch");
+    if (branch === "dev") {
+      socket.close(4409, "not_installed");
+      return;
+    }
+    socket.on("message", (data) => {
+      const text = (data as Buffer).toString("utf8");
+      entry.messages.push(text);
+      socket.send(JSON.stringify({ echo: JSON.parse(text) }));
+    });
+  }
+
+  async function withRepository() {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Éditeur", applications: [] })
+      .expect(201);
+    await api().put(`/projects/${body.id}/repository`).send({ start: "empty" }).expect(201);
+    return body.id as string;
+  }
+
+  /** A connection as the console opens it, from a page of the site unless told otherwise. */
+  function open(path: string, headers: Record<string, string> = {}) {
+    const host = new URL(base).host;
+    const socket = new WebSocket(`${base.replace(/^http/, "ws")}${path}`, {
+      headers: { origin: `http://${host}`, ...headers },
+    });
+    const messages: unknown[] = [];
+    socket.on("message", (data) => messages.push(JSON.parse((data as Buffer).toString("utf8"))));
+    socket.on("error", () => {});
+    const closed = new Promise<{ code: number; reason: string }>((done) =>
+      socket.once("close", (code, reason) => done({ code, reason: String(reason) })),
+    );
+    const refused = new Promise<number>((done) =>
+      socket.once("unexpected-response", (_request, response) => done(response.statusCode ?? 0)),
+    );
+    return { socket, messages, closed, refused };
+  }
+
+  beforeAll(async () => {
+    lsp = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    lsp.on("connection", serveLsp);
+    await once(lsp, "listening");
+    const { port } = lsp.address() as AddressInfo;
+    app = await startApp({
+      env: {
+        ENVIRONMENT_KEYS_SECRET: SECRET,
+        EXECUTOR_URL: `http://127.0.0.1:${port}`,
+        EXECUTOR_SECRET: "cd".repeat(32),
+      },
+      override: (builder) => builder.overrideProvider(ExecutorClient).useValue(executor),
+    });
+    db = app.get<Db>(DB);
+    await app.listen(0, "127.0.0.1");
+    base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    seen.length = 0;
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+    lsp.close();
+  });
+
+  it("relays the messages both ways to the executor, with the secret the console never sees", async () => {
+    const id = await withRepository();
+    const editor = open(`/projects/${id}/repository/lsp?branch=feature%2Fpanier`);
+    // Sent at once: it waits for the executor.
+    await once(editor.socket, "open");
+    editor.socket.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }));
+    await vi.waitFor(() => expect(editor.messages).toHaveLength(1));
+    expect(editor.messages[0]).toEqual({ echo: { jsonrpc: "2.0", id: 1, method: "initialize" } });
+    expect(seen).toEqual([
+      {
+        url: `/v1/projects/${id}/lsp?branch=feature%2Fpanier`,
+        authorization: `Bearer ${"cd".repeat(32)}`,
+        messages: ['{"jsonrpc":"2.0","id":1,"method":"initialize"}'],
+      },
+    ]);
+    editor.socket.close();
+    await editor.closed;
+  });
+
+  it("passes the closes of the executor on, and says a project without repository", async () => {
+    const id = await withRepository();
+    expect(await open(`/projects/${id}/repository/lsp?branch=dev`).closed).toEqual({
+      code: 4409,
+      reason: "not_installed",
+    });
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Sans dépôt", applications: [] })
+      .expect(201);
+    expect(await open(`/projects/${body.id}/repository/lsp?branch=main`).closed).toEqual({
+      code: 4404,
+      reason: "no_repository",
+    });
+  });
+
+  it("refuses a page of another site, a name the API does not answer to, and another path", async () => {
+    const id = await withRepository();
+    const path = `/projects/${id}/repository/lsp?branch=main`;
+    expect(await open(path, { origin: "https://evil.example" }).refused).toBe(403);
+    expect(await open(path, { host: "evil.example", origin: "http://evil.example" }).refused).toBe(
+      403,
+    );
+    expect(await open(`/projects/${id}/repository/tree`).refused).toBe(404);
+    expect(seen).toEqual([]);
   });
 });

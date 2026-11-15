@@ -18,6 +18,8 @@ own, and the template version they come from, in `template.json`. Stack decision
 - `apps/executor` NestJS 12: the execution server of the tool (ADR 0020). A bare git repository
   per project, read and committed through a closed list of routes that only the API calls, with
   `EXECUTOR_SECRET`; in the image, each project's commands run as a system user of its own.
+  It also runs Dev, and the language server of the editor (the project's own `tsc --lsp`, over a
+  WebSocket the API relays).
 - `apps/supervisor` the process of the tool's single image (ADR 0021, root `Dockerfile`): it
   makes the secrets in `/data`, starts Postgres, Valkey, the executor, the API and Caddy, and
   restarts any that stops. No dependency: Node runs its `src` as is.

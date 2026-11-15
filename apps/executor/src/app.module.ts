@@ -10,6 +10,7 @@ import { LoggerModule } from "nestjs-pino";
 
 import { type AppEnv, ENV, EnvModule } from "#src/env";
 import { HealthController } from "#src/health.controller";
+import { LanguageServerGateway } from "#src/language-server.gateway";
 import { SecretGuard, WorkspacesController } from "#src/workspaces.controller";
 import { WorkspacesService } from "#src/workspaces.service";
 
@@ -25,6 +26,7 @@ import { WorkspacesService } from "#src/workspaces.service";
   controllers: [HealthController, WorkspacesController],
   providers: [
     WorkspacesService,
+    LanguageServerGateway,
     SecretGuard,
     // @Body({ schema }) validates, @SerializeOptions({ schema }) shapes responses.
     { provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() },

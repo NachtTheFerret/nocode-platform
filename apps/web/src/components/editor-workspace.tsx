@@ -12,7 +12,8 @@ import { PageHeading } from "#src/components/page-heading";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { Select } from "#src/components/ui/select";
-import { foldersAbove } from "#src/lib/files";
+import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
+import { foldersAbove, languageOf } from "#src/lib/files";
 import { projectEditorLink } from "#src/lib/links";
 
 const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
@@ -42,6 +43,12 @@ export function EditorWorkspace({
   );
   const [changes, setChanges] = useState(false);
   const branchId = useId();
+  // From the first file of code opened: one TypeScript for the files of the branch.
+  const languageServer = useLanguageServer(
+    project.id,
+    branch,
+    path !== undefined && LANGUAGE_IDS[languageOf(path)] !== undefined,
+  );
 
   // The folders of a file opened, open in the tree: once per file, so that one can close them.
   const [openedFor, setOpenedFor] = useState(path);
@@ -148,6 +155,7 @@ export function EditorWorkspace({
             path={path}
             summary={list.find((draft) => draft.path === path)}
             readOnlyBranch={protectedBy ? "branche protégée" : undefined}
+            languageServer={languageServer}
           />
         ) : (
           <div className="flex flex-col gap-4 p-6">

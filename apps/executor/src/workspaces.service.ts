@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import {
   Inject,
@@ -18,6 +20,7 @@ import { allocatePorts, appId, type DevConfig, devPassword, DevStore } from "#sr
 import { type AppEnv, ENV } from "#src/env";
 import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
 import { type Job, JobBoard, newJob, type StepName, tail } from "#src/jobs";
+import { CLOSE, LanguageServerRefusal, SESSIONS_PER_PROJECT } from "#src/language-server";
 import { Locks } from "#src/locks";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
 import {
@@ -81,6 +84,8 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   /** The applications of Dev that run, by project then by application. */
   private readonly devApps = new Map<string, Map<string, DevProcess>>();
   private readonly logger = new Logger(WorkspacesService.name);
+  /** The language servers of each project that run. */
+  private readonly languageServers = new Map<string, number>();
   private askpass = "";
 
   constructor(@Inject(ENV) private readonly env: AppEnv) {
@@ -454,6 +459,79 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     } catch (error) {
       // Made meanwhile by another request: it is there.
       if (!(error instanceof Conflict && error.code === "branch_exists")) throw error;
+    }
+  }
+
+  /**
+   * Starts the language server of the editor in the folder of a branch, as the project's user:
+   * the project's own TypeScript 7 (`tsc --lsp --stdio`), the one its checks run. The folder is
+   * the one the checks of the branch installed; without it, nothing starts.
+   */
+  async startLanguageServer(projectId: string, branch: string) {
+    let id: string;
+    let name: string;
+    try {
+      id = validProjectId(projectId);
+      name = branchName(branch);
+    } catch {
+      throw new LanguageServerRefusal(CLOSE.invalid, "invalid");
+    }
+    const home = this.home(id);
+    try {
+      await stat(join(home, "repo.git", "HEAD"));
+    } catch {
+      throw new LanguageServerRefusal(CLOSE.notFound, "no_workspace");
+    }
+    const folder = join(home, "work", name.replaceAll("/", "~"));
+    const locate = join(folder, "node_modules", "@typescript", "native", "lib", "getExePath.js");
+    try {
+      await stat(locate);
+    } catch {
+      throw new LanguageServerRefusal(CLOSE.notInstalled, "not_installed");
+    }
+    const running = this.languageServers.get(id) ?? 0;
+    if (running >= SESSIONS_PER_PROJECT) throw new LanguageServerRefusal(CLOSE.busy, "busy");
+    this.languageServers.set(id, running + 1);
+    const done = () => this.languageServers.set(id, (this.languageServers.get(id) ?? 1) - 1);
+    try {
+      const account = await this.isolation.account(id, home);
+      // The binary of TypeScript 7 for this machine, as its own `tsc` finds it.
+      const { stdout } = await runCommand(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import exe from ${JSON.stringify(pathToFileURL(locate).href)}; console.log(exe());`,
+        ],
+        { cwd: folder, timeoutMs: 30_000, account },
+      );
+      const exe = stdout.toString().trim();
+      const linux = process.platform === "linux";
+      const server = spawn(
+        linux ? "nice" : exe,
+        linux ? ["-n", "10", exe, "--lsp", "--stdio"] : ["--lsp", "--stdio"],
+        {
+          cwd: folder,
+          // Nothing of the executor's: its secret above all.
+          env: { ...baseEnv(home), GOMEMLIMIT: "1536MiB" },
+          stdio: ["pipe", "pipe", "pipe"],
+          ...(account ? { uid: account.uid, gid: account.gid } : {}),
+        },
+      );
+      let counted = true;
+      const end = () => {
+        if (!counted) return;
+        counted = false;
+        done();
+      };
+      server.once("exit", end);
+      server.once("error", end);
+      return { server, folder };
+    } catch (error) {
+      done();
+      throw error instanceof LanguageServerRefusal
+        ? error
+        : new LanguageServerRefusal(CLOSE.failed, "failed");
     }
   }
 

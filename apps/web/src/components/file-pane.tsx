@@ -18,6 +18,11 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import {
+  LANGUAGE_IDS,
+  STATUS_TEXT,
+  type useLanguageServer,
+} from "#src/components/use-language-server";
+import {
   fileName,
   folderOf,
   LANGUAGE_NAMES,
@@ -48,6 +53,7 @@ export function FilePane({
   path,
   summary,
   readOnlyBranch,
+  languageServer,
 }: {
   project: Project;
   branch: string;
@@ -56,6 +62,8 @@ export function FilePane({
   summary: DraftsDraftsItem | undefined;
   /** Why the branch opens read only: protected. */
   readOnlyBranch?: string | undefined;
+  /** The language server of the branch, for a file of code. */
+  languageServer?: ReturnType<typeof useLanguageServer> | undefined;
 }) {
   const queryClient = useQueryClient();
   const titleId = useId();
@@ -84,6 +92,7 @@ export function FilePane({
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
   const handle = useRef<FileEditorHandle | null>(null);
   const language = languageOf(path);
+  const languageId = LANGUAGE_IDS[language];
   const readOnly = readOnlyBranch ?? readOnlyReason(path);
 
   const fileError = file.error as (Error & { status?: number }) | null;
@@ -367,6 +376,11 @@ export function FilePane({
             language={language}
             readOnly={readOnly !== undefined}
             labelledBy={titleId}
+            languageServer={
+              languageId && languageServer?.client
+                ? { client: languageServer.client, path, languageId }
+                : undefined
+            }
             onChange={onChange}
             onCursor={setCursor}
             onReady={(ready) => {
@@ -377,6 +391,21 @@ export function FilePane({
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-1 font-mono text-xs text-muted-foreground">
         <span>{LANGUAGE_NAMES[language]}</span>
+        {languageId && languageServer && (
+          <span role="status" className="flex items-center gap-1 font-sans">
+            <span>{STATUS_TEXT[languageServer.status].text}</span>
+            {STATUS_TEXT[languageServer.status].reconnect && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 text-xs"
+                onClick={languageServer.reconnect}
+              >
+                Reconnecter
+              </Button>
+            )}
+          </span>
+        )}
         <span>UTF-8 · {lineEndings(text)}</span>
         <span>
           Ln {cursor.line}, Col {cursor.column}

@@ -199,6 +199,12 @@ commit (`baseSha`, null pour un nouveau fichier).
   `POST …/repository/checks` les relance, `GET …/repository/jobs` et `…/jobs/:jobId` en donnent
   l'état et la fin des journaux ; l'éditeur montre le dernier.
 
+- **Le serveur de langage (ADR 0019).** `…/repository/lsp?branch=<branche>` est un WebSocket que
+  l'éditeur ouvre : l'API le relaie à l'exécuteur avec son secret, que la console ne voit jamais,
+  et lui passe ses fermetures telles quelles (4409 : la branche n'est pas encore installée). Il
+  refuse une page d'un autre site (son `Origin`) et un nom qui n'est pas le sien (`Host`), comme
+  toute requête ; un projet sans dépôt se ferme en 4404.
+
 - **Dev (ADR 0020, 0021).** Un environnement « déployé par l'outil » (`deployedByTool`, un par
   projet) est Dev : l'exécuteur construit sa branche et lance chaque API du projet, avec sa base.
   L'API donne la clé de chaque API et prend l'adresse que l'exécuteur donne ; elle redéploie Dev

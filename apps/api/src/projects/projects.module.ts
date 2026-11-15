@@ -13,6 +13,7 @@ import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorClient } from "#src/projects/executor-client";
 import { JobsController } from "#src/projects/jobs.controller";
 import { KeyVault } from "#src/projects/key-vault";
+import { LanguageServerRelay } from "#src/projects/language-server.relay";
 import { ProjectsController } from "#src/projects/projects.controller";
 import { ProjectsService } from "#src/projects/projects.service";
 import { RepositoryController } from "#src/projects/repository.controller";
@@ -43,6 +44,7 @@ import { ViewsService } from "#src/projects/views.service";
     RepositoryService,
     DraftsService,
     DevService,
+    LanguageServerRelay,
     { provide: LOOKUP, useValue: lookup },
   ],
 })

@@ -45,7 +45,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 3,
+      revision: 4,
       features: [
         "meta",
         "workflows.counts",
@@ -57,12 +57,18 @@ describe("the reads of the admin API", () => {
         "engine.overdue.workflows",
         "runs.filters",
         "runs.facets",
+        "meta.branch",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
       app: { id: "shipping" },
+      branch: null,
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([3, 10]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([4, 11]);
+    // The branch the app gives, as its start read it.
+    expect(
+      (await adminOf(t.db, { app: { id: "shipping" }, branch: "feature/notify" }).meta()).branch,
+    ).toBe("feature/notify");
   });
 
   it("lists the workflows, their versions and their runs by status", async () => {

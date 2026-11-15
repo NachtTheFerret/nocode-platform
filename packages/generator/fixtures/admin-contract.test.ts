@@ -178,9 +178,11 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(3);
+    expect(meta.revision).toBe(4);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
+    // The project of check-project runs on a branch, or a commit checked out: never a production.
+    expect(meta.branch === null || typeof meta.branch === "string").toBe(true);
     expect(engine.overdue.workflows).toEqual(expect.any(Array));
     const probe = active.workflows.find((workflow) => workflow.slug === "contract-probe");
     // Its failing step is skipped: the run did not fail.

@@ -4,6 +4,9 @@ import { Logger } from "nestjs-pino";
 import type { z } from "zod";
 import { createSchema } from "zod-openapi";
 
+import { localCors } from "#src/admin/local";
+import { type ApiEnv, ENV } from "#src/env";
+
 /**
  * How the server and the tests create the app. Literal segments before parameters, whatever the
  * order of the controllers and their methods: Express would give `/orders/latest` to the route
@@ -17,6 +20,8 @@ export const APP_OPTIONS = {
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: INestApplication) {
   app.useLogger(app.get(Logger));
+  // Before every other rule: the console of the platform reads Local from a browser.
+  if (app.get<ApiEnv>(ENV).NODE_ENV !== "production") app.use(localCors);
   app.useSecurityHeaders();
   app.enableCsrfProtection();
   return app;

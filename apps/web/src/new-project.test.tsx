@@ -7,7 +7,7 @@ import {
   getListProjectsMockHandler,
 } from "#src/api/generated/api.msw";
 import type { Project } from "#src/api/generated/api.schemas";
-import { project } from "#src/test-fixtures";
+import { linkedRepository, localRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const KEY = "a-key-of-the-admin-api-for-the-tests-only";
@@ -235,5 +235,151 @@ describe("a new project", () => {
       .element(screen.getByText("Répond · se présente comme api · révision 2 · 84 ms"))
       .toBeVisible();
     expect(asked).toEqual([{ type: "api", url: "http://localhost:3000", key: KEY }]);
+  });
+});
+
+describe("the code of a new project", () => {
+  it("starts from scratch by default, and makes the repository once the project is saved", async () => {
+    const order: string[] = [];
+    const repository: unknown[] = [];
+    worker.use(
+      getCreateProjectMockHandler(() => {
+        order.push("project");
+        return created;
+      }),
+      http.put("*/projects/:projectId/repository", async ({ request, params }) => {
+        order.push(`repository of ${String(params.projectId)}`);
+        repository.push(await request.json());
+        return HttpResponse.json(localRepository, { status: 201 });
+      }),
+    );
+    const screen = await renderApp("/projects/new");
+    await expect
+      .element(screen.getByText(/le code ne vit que dans le serveur d'exécution/))
+      .toBeVisible();
+    await fillAll(screen);
+    await screen.getByRole("button", { name: "Créer le projet" }).click();
+
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/support/environments/local");
+    expect(order).toEqual(["project", `repository of ${created.id}`]);
+    expect(repository).toEqual([{ start: "empty", defaultBranch: "main" }]);
+  });
+
+  it("links an existing repository with its token", async () => {
+    const repository: unknown[] = [];
+    worker.use(
+      getCreateProjectMockHandler(() => created),
+      http.put("*/projects/:projectId/repository", async ({ request }) => {
+        repository.push(await request.json());
+        return HttpResponse.json(linkedRepository, { status: 201 });
+      }),
+    );
+    const screen = await renderApp("/projects/new");
+    await screen
+      .getByRole("group", { name: "Point de départ" })
+      .getByRole("button", { name: "Relier un dépôt existant" })
+      .click();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Branche principale" }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Support");
+
+    // The address is required to start from a repository that exists.
+    await screen.getByRole("button", { name: "Suivant : applications" }).click();
+    await expect
+      .element(
+        screen.getByText(
+          "Une adresse https, sans identifiant ni mot de passe : le jeton se donne à part",
+        ),
+      )
+      .toBeVisible();
+    await screen
+      .getByRole("textbox", { name: "Adresse du dépôt" })
+      .fill("https://github.com/equipe/support.git");
+    await screen.getByLabelText("Jeton d'accès").fill("ghp_token-of-the-test");
+    await screen.getByRole("button", { name: "Suivant : applications" }).click();
+    await screen.getByRole("button", { name: "Suivant : premier environnement" }).click();
+    await screen.getByRole("textbox", { name: "Adresse" }).first().fill("http://localhost:3000");
+    await screen.getByLabelText("Clé d'administration").fill(KEY);
+    await screen.getByRole("button", { name: "Créer le projet" }).click();
+
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/support/environments/local");
+    expect(repository).toEqual([
+      {
+        start: "remote",
+        defaultBranch: "main",
+        remote: { url: "https://github.com/equipe/support.git", token: "ghp_token-of-the-test" },
+      },
+    ]);
+  });
+
+  it("refuses an address with credentials, and a branch git would refuse", async () => {
+    const screen = await renderApp("/projects/new");
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Support");
+    await screen.getByRole("textbox", { name: "Branche principale" }).fill("-main");
+    await screen
+      .getByRole("textbox", { name: "Adresse du dépôt (facultatif)" })
+      .fill("https://me:secret@github.com/equipe/support.git");
+    await screen.getByRole("button", { name: "Suivant : applications" }).click();
+
+    await expect
+      .element(
+        screen.getByText(/Pas de « \.\. », de partie vide ou qui commence par « \. » ou « - »/),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "Une adresse https, sans identifiant ni mot de passe : le jeton se donne à part",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Suivant : applications" }))
+      .toBeVisible();
+  });
+
+  it("keeps the project it saved when its repository fails, and makes only the repository next", async () => {
+    let posts = 0;
+    let puts = 0;
+    worker.use(
+      getCreateProjectMockHandler(() => {
+        posts += 1;
+        return created;
+      }),
+      http.put("*/projects/:projectId/repository", () => {
+        puts += 1;
+        return puts === 1
+          ? HttpResponse.json(
+              { statusCode: 503, problem: "executor_unavailable", message: "down" },
+              { status: 503 },
+            )
+          : HttpResponse.json(localRepository, { status: 201 });
+      }),
+    );
+    const screen = await renderApp("/projects/new");
+    await fillAll(screen);
+    await screen.getByRole("button", { name: "Créer le projet" }).click();
+
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Le projet est enregistré, mais pas encore son dépôt. Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+      );
+    await expect
+      .element(
+        screen.getByRole("link", { name: "créez le dépôt plus tard dans les réglages du projet" }),
+      )
+      .toHaveAttribute("href", "/projects/support/settings#depot");
+    await screen.getByRole("button", { name: "Créer le dépôt" }).click();
+
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/support/environments/local");
+    expect({ posts, puts }).toEqual({ posts: 1, puts: 2 });
   });
 });

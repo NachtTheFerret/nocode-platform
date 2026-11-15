@@ -1,5 +1,6 @@
 import {
   createProjectSchema,
+  createRepositorySchema,
   MAX_APPLICATIONS,
   type PlaceColor,
   type PlaceIcon,
@@ -10,8 +11,13 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, Plus, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 
-import { createProject, getListProjectsQueryKey } from "#src/api/generated/api";
-import type { Projects } from "#src/api/generated/api.schemas";
+import {
+  createProject,
+  createRepository,
+  getGetRepositoryQueryKey,
+  getListProjectsQueryKey,
+} from "#src/api/generated/api";
+import type { Project, Projects } from "#src/api/generated/api.schemas";
 import { AppearanceFields } from "#src/components/appearance-fields";
 import {
   type DeploymentDraft,
@@ -24,11 +30,18 @@ import { errorMessage, FormError } from "#src/components/form";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
+import {
+  NEW_START,
+  repositoryRefusal,
+  RepositoryStartFields,
+  startBody,
+  startErrors,
+} from "#src/components/repository-settings";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
-import { homeLink, overviewLink, projectLink } from "#src/lib/links";
+import { homeLink, overviewLink, projectLink, projectSettingsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 export const Route = createFileRoute("/projects/new/")({ component: NewProjectPage });
@@ -58,9 +71,10 @@ function errorsOf(issues: { path: PropertyKey[]; message: string }[]): Errors {
 }
 
 /**
- * A project, in three steps: its name and identifier, its applications, its first environment and
- * what it deploys of each. It is saved at the last step, in one request; what is typed stays when
- * the server refuses it.
+ * A project, in three steps: its name, its identifier and where its code starts, its applications,
+ * its first environment and what it deploys of each. It is saved at the last step, in one request,
+ * then its repository in a second; what is typed stays when the server refuses it, and a project
+ * saved without its repository is not saved twice.
  */
 function NewProjectPage() {
   const queryClient = useQueryClient();
@@ -80,6 +94,9 @@ function NewProjectPage() {
   const [environment, setEnvironment] = useState("Local");
   const [deployments, setDeployments] = useState<Record<number, DeploymentDraft>>({});
   const [errors, setErrors] = useState<Errors>({});
+  const [repository, setRepository] = useState(NEW_START);
+  /** Saved, its repository not: the next try makes the repository only. */
+  const [created, setCreated] = useState<Project>();
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
   const tests = useConnectionTests();
@@ -125,6 +142,10 @@ function NewProjectPage() {
             : true,
       ),
     );
+    // Where its code starts is chosen at the first step.
+    for (const [field, message] of Object.entries(startErrors(repository))) {
+      mine[`repository.${field}`] = message;
+    }
     // An API deployed needs its key, which the schema leaves to the server.
     if (upTo === 2) {
       for (const [index, application] of applications.entries()) {
@@ -150,14 +171,29 @@ function NewProjectPage() {
       return;
     }
     setSending(true);
+    let project = created;
     try {
-      const project = await createProject(createProjectSchema.parse(body()));
-      // Its pages read it from the list: in it at once, from the answer.
-      queryClient.setQueryData<Projects>(
-        getListProjectsQueryKey(),
-        (list) => list && { projects: [...list.projects, project] },
+      if (project === undefined) {
+        project = await createProject(createProjectSchema.parse(body()));
+        const saved = project;
+        // Its pages read it from the list: in it at once, from the answer.
+        queryClient.setQueryData<Projects>(
+          getListProjectsQueryKey(),
+          (list) => list && { projects: [...list.projects, saved] },
+        );
+        void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
+        setCreated(project);
+      }
+    } catch (error) {
+      setFailure(errorMessage(error as Error));
+      setSending(false);
+      return;
+    }
+    try {
+      queryClient.setQueryData(
+        getGetRepositoryQueryKey(project.id),
+        await createRepository(project.id, createRepositorySchema.parse(startBody(repository))),
       );
-      void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
       const first = project.environments[0];
       await navigate(
         first
@@ -165,7 +201,9 @@ function NewProjectPage() {
           : projectLink(project.slug),
       );
     } catch (error) {
-      setFailure(errorMessage(error as Error));
+      setFailure(
+        `Le projet est enregistré, mais pas encore son dépôt. ${repositoryRefusal(error)}`,
+      );
     } finally {
       setSending(false);
     }
@@ -298,6 +336,26 @@ function NewProjectPage() {
                 icon={look.icon}
                 color={look.color}
                 onChange={setLook}
+              />
+            </section>
+          )}
+
+          {step === 0 && (
+            <section
+              aria-labelledby={`${id}-code`}
+              className="flex flex-col gap-4 rounded-xl border bg-card p-4"
+            >
+              <h2 id={`${id}-code`} className="text-base font-semibold">
+                Code du projet
+              </h2>
+              <RepositoryStartFields
+                value={repository}
+                errors={{
+                  defaultBranch: errors["repository.defaultBranch"],
+                  url: errors["repository.url"],
+                  token: errors["repository.token"],
+                }}
+                onChange={setRepository}
               />
             </section>
           )}
@@ -471,6 +529,15 @@ function NewProjectPage() {
           )}
 
           <FormError message={failure} />
+          {created && (
+            <p className="text-sm">
+              Réessayez, ou{" "}
+              <Link {...projectSettingsLink(created.slug, "depot")} className="underline">
+                créez le dépôt plus tard dans les réglages du projet
+              </Link>
+              .
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             {step > 0 && (
               <Button type="button" variant="ghost" onClick={() => setStep(step - 1)}>
@@ -482,7 +549,11 @@ function NewProjectPage() {
               Annuler
             </Link>
             <Button type="submit" disabled={sending}>
-              {step < 2 ? `Suivant : ${STEPS[step + 1]!.toLowerCase()}` : "Créer le projet"}
+              {step < 2
+                ? `Suivant : ${STEPS[step + 1]!.toLowerCase()}`
+                : created
+                  ? "Créer le dépôt"
+                  : "Créer le projet"}
             </Button>
           </div>
         </form>

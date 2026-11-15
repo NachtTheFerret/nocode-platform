@@ -4,6 +4,7 @@ export * from "./tables/deployments";
 export * from "./tables/environments";
 export * from "./tables/flux-layouts";
 export * from "./tables/projects";
+export * from "./tables/repositories";
 export * from "./tables/saved-views";
 // feature:workflow
 // Its tables live with the engine, and share these migrations.

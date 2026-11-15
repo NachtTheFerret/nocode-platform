@@ -10,6 +10,7 @@ import type {
   ApplicationRoutes,
   EnvironmentHealth,
   Project,
+  Repository,
 } from "#src/api/generated/api.schemas";
 
 // What the tests of the pages make the API answer: a project with two environments, and the runs
@@ -395,3 +396,33 @@ export function healthFrom(
     notices: [],
   };
 }
+
+/** A project without a repository yet. */
+export const noRepository: Repository = {
+  createdAt: null,
+  remote: null,
+  fetchedAt: null,
+  workspace: null,
+};
+
+/** A repository made from scratch, whose code lives in the executor only. */
+export const localRepository: Repository = {
+  createdAt: "2026-11-15T09:00:00.000Z",
+  remote: null,
+  fetchedAt: null,
+  workspace: {
+    defaultBranch: "main",
+    branches: [{ name: "main", head: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" }],
+  },
+};
+
+/** The same, linked to a remote with a token. */
+export const linkedRepository: Repository = {
+  ...localRepository,
+  remote: {
+    url: "https://github.com/equipe/boutique.git",
+    tokenHint: "3f9a",
+    tokenSetAt: "2026-11-15T09:05:00.000Z",
+  },
+  fetchedAt: "2026-11-15T09:05:00.000Z",
+};

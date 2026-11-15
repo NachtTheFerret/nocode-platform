@@ -25,6 +25,11 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
   const keysSecret = z
     .string({ error: "Required in production: openssl rand -hex 32, kept apart from the database" })
     .regex(/^[0-9a-f]{64}$/, "32 bytes in hex: run pnpm bootstrap");
+  const executorSecret = z
+    .string({
+      error: "Required in production: the secret shared with the executor (pnpm bootstrap)",
+    })
+    .regex(/^[0-9a-f]{64}$/, "32 bytes in hex: run pnpm bootstrap");
   return createEnv({
     extends: [
       nodeEnv(runtimeEnv),
@@ -59,6 +64,11 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
       // environment can be added or read, so production refuses to start.
       ENVIRONMENT_KEYS_SECRET:
         runtimeEnv.NODE_ENV === "production" ? keysSecret : keysSecret.optional(),
+      // The executor, which holds the repositories of the projects (ADR 0020), and the secret it
+      // asks for. Without the secret, the repository routes answer 503.
+      EXECUTOR_URL: z.url().default("http://127.0.0.1:3200"),
+      EXECUTOR_SECRET:
+        runtimeEnv.NODE_ENV === "production" ? executorSecret : executorSecret.optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

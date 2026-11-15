@@ -143,6 +143,34 @@ contrôleurs, qui nomment les hooks du front. Puis `pnpm turbo run generate` ré
 du front. Dans les tests, `apiClient(app)` de `src/testing.ts` appelle l'API, connecté quand
 elle demande une session.
 
+## Le dépôt de chaque projet
+
+L'exécuteur (`apps/executor`, ADR 0020) tient le dépôt git de chaque projet ; l'API l'appelle à
+`EXECUTOR_URL` avec `EXECUTOR_SECRET`, que `pnpm bootstrap` écrit, le même des deux côtés. La table
+`repositories` garde, par projet qui a un dépôt, l'adresse de son dépôt distant et son jeton,
+scellé avec `ENVIRONMENT_KEYS_SECRET` pour ce projet et cette adresse : ouvert seulement pour la
+requête qui en a besoin, jamais rendu à la page (seuls ses 4 derniers caractères le sont).
+
+- `PUT /projects/:id/repository` donne son dépôt au projet. `start: "empty"` : l'outil écrit le
+  monorepo de départ (la base du générateur et la première API du projet, formatés) et le commite
+  sur `defaultBranch`, puis, si `remote` est donné, le pousse vers ce dépôt, qui doit être vide.
+  `start: "remote"` : le dépôt donné, tel qu'il est, avec sa branche par défaut. Un échec ne laisse
+  rien derrière lui.
+- `PUT …/repository/remote` relie plus tard un dépôt distant vide, et y pousse toutes les
+  branches ; `PUT …/repository/token` remplace le jeton, gardé seulement si une récupération avec
+  lui passe ; `POST …/repository/fetch` reprend les branches du dépôt distant.
+- `POST …/repository/branches`, `GET …/repository/tree` et `GET …/repository/file` : une branche
+  depuis une autre (poussée), un dossier et un fichier d'une branche.
+- Ce qui échoue répond `{ statusCode, problem, message }` : `executor_unavailable` (503),
+  `remote_auth`, `remote_unreachable`, `remote_failed` (502), `remote_moved`, `remote_not_empty`,
+  `has_remote`, `no_remote`, `workspace_exists`, `branch_exists`, `branch_moved` (409),
+  `not_found`, `invalid`, `too_large`. `GET …/repository` répond même quand l'exécuteur se tait,
+  avec `workspace: null`.
+- Supprimer un projet supprime d'abord son espace dans l'exécuteur : s'il ne répond pas, 503, et
+  le projet reste.
+- L'image embarque la base du générateur (`dist/generator-base`, copiée par Rspack) et `oxfmt`,
+  qui formate le monorepo de départ.
+
 Commandes : `pnpm turbo run dev --filter=@repo/api`, avec le `.env` qu'écrit `pnpm bootstrap`,
 et `pnpm turbo run openapi --filter=@repo/api`, qui écrit `openapi.json` pour le client du
 front.

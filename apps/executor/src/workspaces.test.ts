@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { INestApplication } from "@nestjs/common";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -26,7 +27,9 @@ async function startApp(values: Record<string, string>) {
     .overrideProvider(ENV)
     .useValue(appEnv({ LOG_LEVEL: "silent", ISOLATE: "off", ...values }))
     .compile();
-  const started = configureApp(moduleRef.createNestApplication({ bufferLogs: true }));
+  const started = configureApp(
+    moduleRef.createNestApplication<NestExpressApplication>({ bufferLogs: true }),
+  );
   await started.init();
   return started;
 }
@@ -139,7 +142,8 @@ describe("a workspace without a remote", () => {
     const id = await newWorkspace();
     await api("delete", `/v1/projects/${id}/workspace`).expect(204);
     await api("get", `/v1/projects/${id}/workspace`).expect(404);
-    await api("get", `/v1/projects/${randomUUID()}/workspace`).expect(404);
+    const missing = await api("get", `/v1/projects/${randomUUID()}/workspace`).expect(404);
+    expect(missing.body.code).toBe("no_workspace");
   });
 
   it("refuses a project id that is not a uuid", async () => {
@@ -196,12 +200,22 @@ describe("a workspace without a remote", () => {
       201,
     );
     const late = await commit(id, first.body.commit, [{ path: "a.ts", content: "3" }]).expect(409);
+    expect(late.body).toMatchObject({ code: "branch_moved" });
     expect(late.body.title).toContain(second.body.commit);
     await commit(id, null, [{ path: "a.ts", content: "4" }]).expect(409);
     const file = await api("get", `/v1/projects/${id}/file`)
       .query({ branch: "main", path: "a.ts" })
       .expect(200);
     expect(file.body.content).toBe("2");
+  });
+
+  it("takes a commit larger than a default body", async () => {
+    const id = await newWorkspace();
+    const big = "x".repeat(1024 * 1024);
+    await commit(id, null, [
+      { path: "a.txt", content: big },
+      { path: "b.txt", content: big },
+    ]).expect(201);
   });
 
   it("refuses a commit that changes nothing", async () => {
@@ -325,6 +339,12 @@ describe("a workspace with a remote", () => {
       .expect(201);
     expect(body.remote).toEqual({ url: origin });
     expect(body.branches.map((branch: { name: string }) => branch.name)).toEqual(["main"]);
+    // The repository keeps its default branch, whatever the form asked for.
+    const other = randomUUID();
+    const kept = await api("put", `/v1/projects/${other}/workspace`)
+      .send({ defaultBranch: "dev", remote: { url: origin } })
+      .expect(201);
+    expect(kept.body.defaultBranch).toBe("main");
     for (const path of ["logo.png", "latin1.txt"]) {
       const file = await api("get", `/v1/projects/${id}/file`)
         .query({ branch: "main", path })
@@ -360,7 +380,7 @@ describe("a workspace with a remote", () => {
     const outside = await git(work, "rev-parse", "HEAD");
 
     const refused = await commit(id, start, [{ path: "a.ts", content: "2" }]).expect(409);
-    expect(refused.body.title).toContain("fetch");
+    expect(refused.body).toMatchObject({ code: "remote_moved" });
     const before = await api("get", `/v1/projects/${id}/workspace`).expect(200);
     expect(before.body.branches).toEqual([{ name: "main", head: start }]);
 
@@ -432,14 +452,16 @@ describe("linking a remote", () => {
     expect(await git(root, `--git-dir=${origin}`, "rev-parse", "main", "dev")).toBe(
       `${first.body.commit}\n${first.body.commit}`,
     );
-    await api("put", `/v1/projects/${id}/remote`).send({ url: origin }).expect(409);
+    const again = await api("put", `/v1/projects/${id}/remote`).send({ url: origin }).expect(409);
+    expect(again.body.code).toBe("has_remote");
   });
 
   it("refuses a remote that already holds branches, and keeps none", async () => {
     const id = await newWorkspace();
     await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);
     const { origin } = await remote("full", { "b.ts": "2" });
-    await api("put", `/v1/projects/${id}/remote`).send({ url: origin }).expect(409);
+    const full = await api("put", `/v1/projects/${id}/remote`).send({ url: origin }).expect(409);
+    expect(full.body.code).toBe("remote_not_empty");
     const workspace = await api("get", `/v1/projects/${id}/workspace`).expect(200);
     expect(workspace.body.remote).toBeNull();
   });

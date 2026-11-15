@@ -1,0 +1,237 @@
+import {
+  type ArgumentsHost,
+  Catch,
+  type ExceptionFilter,
+  Inject,
+  Injectable,
+} from "@nestjs/common";
+import type { RepositoryProblem } from "@repo/schemas";
+
+import { type ApiEnv, ENV } from "#src/env";
+
+/**
+ * The longest an action of the executor may take: a fetch or a push over the network, made of
+ * several git commands of a minute at most each.
+ */
+const TIMEOUT_MS = 150_000;
+
+/** What failed with the executor or the repository it holds, with the status the API answers. */
+export class ExecutorError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly problem: RepositoryProblem,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ExecutorError";
+  }
+}
+
+/** An executor error is the API's answer: its status, its problem, its message. */
+@Catch(ExecutorError)
+export class ExecutorErrorFilter implements ExceptionFilter {
+  catch(error: ExecutorError, host: ArgumentsHost) {
+    const response = host
+      .switchToHttp()
+      .getResponse<{ err?: unknown; status(code: number): { json(body: unknown): void } }>();
+    // Logged by pino-http with the answer. The message never holds the token.
+    response.err = error;
+    response
+      .status(error.statusCode)
+      .json({ statusCode: error.statusCode, problem: error.problem, message: error.message });
+  }
+}
+
+/** What the executor answers when it refuses: a problem, with a code or a reason sometimes. */
+interface ExecutorProblem {
+  title?: string;
+  code?: string;
+  reason?: "auth" | "unreachable" | "other";
+}
+
+const CODES = new Set<string>([
+  "remote_moved",
+  "remote_not_empty",
+  "has_remote",
+  "no_remote",
+  "workspace_exists",
+  "branch_exists",
+  "branch_moved",
+]);
+
+/** The problem the API reports for an answer of the executor other than 2xx. */
+function problemOf(status: number, body: ExecutorProblem): [number, RepositoryProblem] {
+  if (status === 409) {
+    return [409, CODES.has(body.code ?? "") ? (body.code as RepositoryProblem) : "branch_moved"];
+  }
+  if (status === 502) {
+    return [
+      502,
+      body.reason === "auth"
+        ? "remote_auth"
+        : body.reason === "unreachable"
+          ? "remote_unreachable"
+          : "remote_failed",
+    ];
+  }
+  if (status === 504) return [502, "remote_unreachable"];
+  if (status === 400) return [400, "invalid"];
+  if (status === 404) return [404, "not_found"];
+  if (status === 413) return [413, "too_large"];
+  // 401, 503: the executor refuses the platform, which is how it is set up, not the user's doing.
+  return [503, "executor_unavailable"];
+}
+
+export interface ExecutorBranch {
+  name: string;
+  head: string;
+}
+
+export interface ExecutorWorkspace {
+  defaultBranch: string;
+  remote: { url: string } | null;
+  branches: ExecutorBranch[];
+}
+
+export interface ExecutorCommit {
+  branch: string;
+  parent: string | null;
+  message: string;
+  author: { name: string; email: string };
+  changes: { path: string; content: string | null }[];
+}
+
+/**
+ * The executor's closed list of actions on the repository of a project (apps/executor). A token
+ * goes with the one request that needs it, and nowhere else.
+ */
+@Injectable()
+export class ExecutorClient {
+  private readonly url: string;
+  private readonly secret: string | undefined;
+
+  constructor(@Inject(ENV) env: ApiEnv) {
+    this.url = env.EXECUTOR_URL.replace(/\/+$/, "");
+    this.secret = env.EXECUTOR_SECRET;
+  }
+
+  private async call<T>(
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    projectId: string,
+    path: string,
+    { body, query }: { body?: object; query?: Record<string, string> } = {},
+  ): Promise<T> {
+    if (this.secret === undefined) {
+      throw new ExecutorError(
+        503,
+        "executor_unavailable",
+        "EXECUTOR_SECRET is not set: run pnpm bootstrap",
+      );
+    }
+    const search = query ? `?${new URLSearchParams(query).toString()}` : "";
+    let response: Response;
+    try {
+      response = await fetch(`${this.url}/v1/projects/${projectId}/${path}${search}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.secret}`,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw new ExecutorError(
+        503,
+        "executor_unavailable",
+        `The executor does not answer at ${this.url}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    let parsed: unknown;
+    try {
+      parsed = text === "" ? undefined : JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    if (!response.ok) {
+      const problem = (parsed ?? {}) as ExecutorProblem;
+      const [status, code] = problemOf(response.status, problem);
+      throw new ExecutorError(
+        status,
+        code,
+        problem.title ?? `The executor answered ${response.status}`,
+      );
+    }
+    return parsed as T;
+  }
+
+  createWorkspace(
+    projectId: string,
+    input: { defaultBranch: string; remote?: { url: string; token?: string | undefined } },
+  ) {
+    return this.call<ExecutorWorkspace>("PUT", projectId, "workspace", { body: input });
+  }
+
+  describeWorkspace(projectId: string) {
+    return this.call<ExecutorWorkspace>("GET", projectId, "workspace");
+  }
+
+  deleteWorkspace(projectId: string) {
+    return this.call<void>("DELETE", projectId, "workspace");
+  }
+
+  createBranch(
+    projectId: string,
+    input: { name: string; from: string; token?: string | undefined },
+  ) {
+    return this.call<ExecutorBranch & { pushed: boolean }>("POST", projectId, "branches", {
+      body: input,
+    });
+  }
+
+  tree(projectId: string, branch: string, path: string) {
+    return this.call<{
+      branch: string;
+      path: string;
+      entries: {
+        name: string;
+        path: string;
+        type: "folder" | "file" | "symlink" | "submodule";
+        size: number | null;
+      }[];
+    }>("GET", projectId, "tree", { query: { branch, path } });
+  }
+
+  file(projectId: string, branch: string, path: string) {
+    return this.call<{
+      branch: string;
+      path: string;
+      sha: string;
+      size: number;
+      commit: string;
+      encoding: "utf-8" | "binary";
+      content: string | null;
+    }>("GET", projectId, "file", { query: { branch, path } });
+  }
+
+  commit(projectId: string, input: ExecutorCommit & { token?: string | undefined }) {
+    return this.call<{ branch: string; commit: string; parent: string | null; pushed: boolean }>(
+      "POST",
+      projectId,
+      "commits",
+      { body: input },
+    );
+  }
+
+  fetch(projectId: string, token: string | undefined) {
+    return this.call<ExecutorWorkspace>("POST", projectId, "fetch", {
+      body: token === undefined ? {} : { token },
+    });
+  }
+
+  linkRemote(projectId: string, remote: { url: string; token?: string | undefined }) {
+    return this.call<ExecutorWorkspace>("PUT", projectId, "remote", { body: remote });
+  }
+}

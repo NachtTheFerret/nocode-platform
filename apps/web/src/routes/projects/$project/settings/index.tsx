@@ -14,7 +14,7 @@ export const Route = createFileRoute("/projects/$project/settings/")({
   component: ProjectSettingsPage,
 });
 
-/** The settings of a project: its name, its applications, its deletion. */
+/** The settings of a project: its name, its applications, its repository, its deletion. */
 function ProjectSettingsPage() {
   const params = Route.useParams();
   const { projects, project } = useProjectOf(params.project);
@@ -39,7 +39,7 @@ function ProjectSettingsPage() {
           </PageHeading>
           {project && (
             <p className="text-sm text-muted-foreground">
-              Son nom, les applications qu'il déclare, et sa suppression.
+              Son nom, les applications qu'il déclare, son dépôt, et sa suppression.
             </p>
           )}
         </div>

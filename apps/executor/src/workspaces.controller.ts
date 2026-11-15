@@ -77,8 +77,10 @@ export class WorkspaceErrors implements ExceptionFilter {
         : problem(error.getStatus(), (body as { title?: string }).title ?? error.message, body);
     }
     if (error instanceof InvalidRequest) return problem(400, error.message);
-    if (error instanceof NotFound) return problem(404, error.message);
-    if (error instanceof Conflict) return problem(409, error.message);
+    if (error instanceof NotFound) {
+      return problem(404, error.message, error.code ? { code: error.code } : {});
+    }
+    if (error instanceof Conflict) return problem(409, error.message, { code: error.code });
     if (error instanceof TooLarge) return problem(413, error.message);
     if (error instanceof RemoteFailure)
       return problem(502, error.message, { reason: error.reason });

@@ -8,8 +8,8 @@ interface NestRspackOptions {
   /** Directory of the app, whose dependencies provide the external packages. */
   appDir: string;
   entry: Record<string, string>;
-  /** Files to ship next to the bundle. */
-  copy?: { from: string; to: string }[];
+  /** Files to ship next to the bundle, as they are; `ignore` takes globs. */
+  copy?: { from: string; to: string; ignore?: string[] }[];
 }
 
 function packageName(request: string) {
@@ -62,7 +62,19 @@ export function defineNestRspackConfig({ appDir, entry, copy = [] }: NestRspackO
     },
     plugins: [
       ...(defaults.plugins ?? []),
-      ...(copy.length > 0 ? [new rspack.CopyRspackPlugin({ patterns: copy })] : []),
+      ...(copy.length > 0
+        ? [
+            new rspack.CopyRspackPlugin({
+              patterns: copy.map(({ from, to, ignore = [] }) => ({
+                from,
+                to,
+                globOptions: { ignore },
+                // Copied, never minified: they are data, such as the files of a project.
+                info: { minimized: true },
+              })),
+            }),
+          ]
+        : []),
     ],
   });
 }

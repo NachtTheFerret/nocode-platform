@@ -12,6 +12,7 @@ import {
   deploymentsTable,
   environmentsTable,
   projectsTable,
+  repositoriesTable,
 } from "@repo/db";
 import {
   ADMIN_FEATURES,
@@ -31,8 +32,11 @@ import { DB } from "#src/database";
 import { LOOKUP } from "#src/projects/addresses";
 import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
-import { KeyVault } from "#src/projects/key-vault";
+import { ExecutorClient } from "#src/projects/executor-client";
+import { FakeExecutor } from "#src/projects/executor.fixture";
+import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
 import { ProjectsService } from "#src/projects/projects.service";
+import { PLATFORM_AUTHOR, STARTER_MESSAGE } from "#src/projects/repository.service";
 import { OPENAPI } from "#src/projects/routes.fixture";
 import { nowhere, startApp } from "#src/testing";
 
@@ -2254,4 +2258,314 @@ describe("the addresses of environments the platform connects to", () => {
       expect(connections).toBe(0);
     },
   );
+});
+
+describe("the repository of a project", () => {
+  const executor = new FakeExecutor();
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+  const REMOTE = "https://git.example.com/team/shop.git";
+  const TOKEN = "ghp_a-token-of-the-tests-1234";
+
+  async function newProject(
+    applications: object[] = [{ slug: "shop", name: "Boutique", type: "api" }],
+  ) {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Ma Boutique", applications })
+      .expect(201);
+    return body.id as string;
+  }
+
+  function emptyRemote(token?: string) {
+    executor.remotes.set(REMOTE, { defaultBranch: "main", branches: new Map(), token });
+  }
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) => builder.overrideProvider(ExecutorClient).useValue(executor),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("starts with none, and a project without one has no tree", async () => {
+    const id = await newProject();
+    const { body } = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(body).toEqual({ createdAt: null, remote: null, fetchedAt: null, workspace: null });
+    const tree = await api()
+      .get(`/projects/${id}/repository/tree`)
+      .query({ branch: "main" })
+      .expect(404);
+    expect(tree.body.problem).toBe("not_found");
+    await api().get(`/projects/${randomUUID()}/repository`).expect(404);
+    expect(executor.calls).toEqual([]);
+  });
+
+  it("starts from scratch: the platform commits the monorepo of the first API", async () => {
+    const id = await newProject();
+    const { body } = await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", defaultBranch: "dev" })
+      .expect(201);
+    expect(body).toMatchObject({
+      remote: null,
+      fetchedAt: null,
+      workspace: { defaultBranch: "dev" },
+    });
+    expect(body.workspace.branches.map((branch: { name: string }) => branch.name)).toEqual(["dev"]);
+
+    const [commit] = executor.commits;
+    expect(commit).toMatchObject({
+      branch: "dev",
+      parent: null,
+      message: STARTER_MESSAGE,
+      author: PLATFORM_AUTHOR,
+    });
+    const paths = commit!.changes.map((change) => change.path);
+    expect(paths).toContain("apps/shop/package.json");
+    expect(paths).toContain("pnpm-workspace.yaml");
+    expect(commit!.changes.find((change) => change.path === "package.json")?.content).toContain(
+      '"name": "ma-boutique"',
+    );
+
+    const again = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(again.body.createdAt).toEqual(body.createdAt);
+    const conflict = await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty" })
+      .expect(409);
+    expect(conflict.body.problem).toBe("workspace_exists");
+  });
+
+  it("names the application api when the project declares none", async () => {
+    const id = await newProject([]);
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    expect(executor.commits[0]!.changes.map((change) => change.path)).toContain(
+      "apps/api/package.json",
+    );
+  });
+
+  it("pushes the new monorepo to an empty remote, and keeps the token sealed", async () => {
+    emptyRemote(TOKEN);
+    const id = await newProject();
+    const { body, text } = await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", remote: { url: REMOTE, token: TOKEN } })
+      .expect(201);
+    expect(body.remote).toMatchObject({ url: REMOTE, tokenHint: "1234" });
+    expect(body.fetchedAt).not.toBeNull();
+    expect(text).not.toContain(TOKEN);
+    expect(executor.remotes.get(REMOTE)!.branches.has("main")).toBe(true);
+
+    const [row] = await db
+      .select()
+      .from(repositoriesTable)
+      .where(eq(repositoriesTable.projectId, id));
+    expect(row!.token).not.toContain(TOKEN);
+    const vault = app.get(KeyVault);
+    expect(vault.open(row!.token!, repositoryBinding(id, REMOTE))).toBe(TOKEN);
+    // Bound to its project: copied to another, it does not open.
+    expect(() => vault.open(row!.token!, repositoryBinding(randomUUID(), REMOTE))).toThrow();
+  });
+
+  it("leaves nothing behind when the remote is not empty, or refuses the token", async () => {
+    executor.remotes.set(REMOTE, {
+      defaultBranch: "main",
+      branches: new Map([["main", "a".repeat(40)]]),
+      token: TOKEN,
+    });
+    const id = await newProject();
+    const full = await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", remote: { url: REMOTE, token: TOKEN } })
+      .expect(409);
+    expect(full.body.problem).toBe("remote_not_empty");
+    const refused = await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "remote", remote: { url: REMOTE, token: "wrong" } })
+      .expect(502);
+    expect(refused.body.problem).toBe("remote_auth");
+    expect(executor.workspaces.has(id)).toBe(false);
+    const { body } = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(body.createdAt).toBeNull();
+  });
+
+  it("takes an existing remote as it is, with its default branch", async () => {
+    executor.remotes.set(REMOTE, {
+      defaultBranch: "trunk",
+      branches: new Map([
+        ["trunk", "a".repeat(40)],
+        ["staging", "b".repeat(40)],
+      ]),
+      token: TOKEN,
+    });
+    const id = await newProject();
+    const { body } = await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "remote", defaultBranch: "main", remote: { url: REMOTE, token: TOKEN } })
+      .expect(201);
+    expect(body.workspace.defaultBranch).toBe("trunk");
+    expect(body.workspace.branches).toHaveLength(2);
+    expect(executor.commits).toEqual([]);
+  });
+
+  it("starts again after a workspace that a crash left without its row", async () => {
+    const id = await newProject();
+    await executor.createWorkspace(id, { defaultBranch: "main" });
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    expect(executor.commits).toHaveLength(1);
+  });
+
+  it("links an empty remote later, once", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    emptyRemote(TOKEN);
+    const { body } = await api()
+      .put(`/projects/${id}/repository/remote`)
+      .send({ url: REMOTE, token: TOKEN })
+      .expect(200);
+    expect(body.remote).toMatchObject({ url: REMOTE, tokenHint: "1234" });
+    expect(executor.calls.at(-1)).toMatchObject({ action: "linkRemote", token: TOKEN });
+    const twice = await api()
+      .put(`/projects/${id}/repository/remote`)
+      .send({ url: REMOTE, token: TOKEN })
+      .expect(409);
+    expect(twice.body.problem).toBe("has_remote");
+  });
+
+  it("fetches with the token it keeps, and keeps a new one only once it works", async () => {
+    emptyRemote(TOKEN);
+    const id = await newProject();
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", remote: { url: REMOTE, token: TOKEN } })
+      .expect(201);
+    executor.remotes.get(REMOTE)!.branches.set("staging", "c".repeat(40));
+    const fetched = await api().post(`/projects/${id}/repository/fetch`).expect(200);
+    expect(fetched.body.workspace.branches.map((branch: { name: string }) => branch.name)).toEqual([
+      "main",
+      "staging",
+    ]);
+    expect(executor.calls.at(-1)).toMatchObject({ action: "fetch", token: TOKEN });
+
+    // The owner of the remote replaced the token: the old one no longer works.
+    executor.remotes.get(REMOTE)!.token = "ghp_new-token-9876";
+    const wrong = await api()
+      .put(`/projects/${id}/repository/token`)
+      .send({ token: "ghp_still-wrong-0000" })
+      .expect(502);
+    expect(wrong.body.problem).toBe("remote_auth");
+    const kept = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(kept.body.remote.tokenHint).toBe("1234");
+    const replaced = await api()
+      .put(`/projects/${id}/repository/token`)
+      .send({ token: "ghp_new-token-9876" })
+      .expect(200);
+    expect(replaced.body.remote.tokenHint).toBe("9876");
+    await api().post(`/projects/${id}/repository/fetch`).expect(200);
+    expect(executor.calls.at(-1)).toMatchObject({ action: "fetch", token: "ghp_new-token-9876" });
+  });
+
+  it("has nothing to fetch without a remote", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const { body } = await api().post(`/projects/${id}/repository/fetch`).expect(409);
+    expect(body.problem).toBe("no_remote");
+    await api().put(`/projects/${id}/repository/token`).send({ token: TOKEN }).expect(409);
+  });
+
+  it("creates branches, and reads folders and files", async () => {
+    emptyRemote(TOKEN);
+    const id = await newProject();
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", remote: { url: REMOTE, token: TOKEN } })
+      .expect(201);
+    const { body } = await api()
+      .post(`/projects/${id}/repository/branches`)
+      .send({ name: "feature/orders", from: "main" })
+      .expect(201);
+    expect(body).toMatchObject({ name: "feature/orders", pushed: true });
+    expect(executor.calls.at(-1)).toMatchObject({ action: "createBranch", token: TOKEN });
+    const exists = await api()
+      .post(`/projects/${id}/repository/branches`)
+      .send({ name: "feature/orders", from: "main" })
+      .expect(409);
+    expect(exists.body.problem).toBe("branch_exists");
+
+    const root = await api()
+      .get(`/projects/${id}/repository/tree`)
+      .query({ branch: "feature/orders" })
+      .expect(200);
+    expect(root.body.entries.map((entry: { path: string }) => entry.path)).toContain("apps");
+    const file = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "pnpm-workspace.yaml" })
+      .expect(200);
+    expect(file.body).toMatchObject({ encoding: "utf-8", path: "pnpm-workspace.yaml" });
+    await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "nope.ts" })
+      .expect(404);
+  });
+
+  it("refuses an address that is not https or holds credentials, and invalid branches", async () => {
+    const id = await newProject();
+    for (const remote of [
+      { url: "http://git.example.com/a.git" },
+      { url: "https://me:secret@git.example.com/a.git" },
+      { url: "git@git.example.com:a.git" },
+    ]) {
+      await api().put(`/projects/${id}/repository`).send({ start: "empty", remote }).expect(400);
+    }
+    await api().put(`/projects/${id}/repository`).send({ start: "remote" }).expect(400);
+    for (const defaultBranch of ["-x", "a..b", "a b", ".hidden", "main.lock"]) {
+      await api()
+        .put(`/projects/${id}/repository`)
+        .send({ start: "empty", defaultBranch })
+        .expect(400);
+    }
+    expect(executor.calls).toEqual([]);
+  });
+
+  it("still shows what it keeps while the executor does not answer", async () => {
+    emptyRemote(TOKEN);
+    const id = await newProject();
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", remote: { url: REMOTE, token: TOKEN } })
+      .expect(201);
+    executor.down = true;
+    const { body } = await api().get(`/projects/${id}/repository`).expect(200);
+    expect(body).toMatchObject({ remote: { url: REMOTE }, workspace: null });
+    const fetch = await api().post(`/projects/${id}/repository/fetch`).expect(503);
+    expect(fetch.body.problem).toBe("executor_unavailable");
+  });
+
+  it("deletes the workspace with the project, and keeps the project while the executor is down", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    executor.down = true;
+    await api().delete(`/projects/${id}`).expect(503);
+    await api().get(`/projects/${id}/repository`).expect(200);
+    executor.down = false;
+    await api().delete(`/projects/${id}`).expect(204);
+    expect(executor.workspaces.has(id)).toBe(false);
+    // A project without a repository never asks the executor.
+    const other = await newProject();
+    executor.calls.length = 0;
+    await api().delete(`/projects/${other}`).expect(204);
+    expect(executor.calls).toEqual([]);
+  });
 });

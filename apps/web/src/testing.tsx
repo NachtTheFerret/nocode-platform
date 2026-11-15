@@ -14,7 +14,7 @@ import {
 } from "#src/lib/preferences";
 import { createQueryClient } from "#src/query-client";
 import { createAppRouter } from "#src/router";
-import { health } from "#src/test-fixtures";
+import { health, localRepository, noRepository } from "#src/test-fixtures";
 
 export interface RenderOptions {
   /**
@@ -120,6 +120,11 @@ const fallbacks = [
   // No description of any API: what they serve is not told.
   http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
     HttpResponse.json({ applications: [] }),
+  ),
+  // No repository yet; one made from scratch when asked.
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(noRepository)),
+  http.put("*/projects/:projectId/repository", () =>
+    HttpResponse.json(localRepository, { status: 201 }),
   ),
   // No view of the runs saved.
   http.get("*/projects/:projectId/views", () => HttpResponse.json({ views: [] })),

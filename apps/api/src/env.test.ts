@@ -34,11 +34,23 @@ describe("the environment of the API", () => {
   });
 
   it("needs the secret of the keys in production, where a missing one would answer 500", () => {
-    expect(() => apiEnv({ ...needed, NODE_ENV: "production" })).toThrow();
+    const executor = { EXECUTOR_SECRET: SECRET };
+    expect(() => apiEnv({ ...needed, ...executor, NODE_ENV: "production" })).toThrow();
     expect(
-      apiEnv({ ...needed, NODE_ENV: "production", ENVIRONMENT_KEYS_SECRET: SECRET })
+      apiEnv({ ...needed, ...executor, NODE_ENV: "production", ENVIRONMENT_KEYS_SECRET: SECRET })
         .ENVIRONMENT_KEYS_SECRET,
     ).toBe(SECRET);
     expect(apiEnv(needed).ENVIRONMENT_KEYS_SECRET).toBeUndefined();
+  });
+
+  it("needs the secret of the executor in production, where the repositories would answer 503", () => {
+    const keys = { ENVIRONMENT_KEYS_SECRET: SECRET };
+    expect(() => apiEnv({ ...needed, ...keys, NODE_ENV: "production" })).toThrow();
+    expect(
+      apiEnv({ ...needed, ...keys, NODE_ENV: "production", EXECUTOR_SECRET: SECRET })
+        .EXECUTOR_SECRET,
+    ).toBe(SECRET);
+    expect(() => apiEnv({ ...needed, EXECUTOR_SECRET: "short" })).toThrow();
+    expect(apiEnv(needed).EXECUTOR_URL).toBe("http://127.0.0.1:3200");
   });
 });

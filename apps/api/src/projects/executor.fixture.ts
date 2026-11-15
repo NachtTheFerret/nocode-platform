@@ -1,0 +1,243 @@
+import { randomBytes } from "node:crypto";
+
+import {
+  type ExecutorClient,
+  type ExecutorCommit,
+  ExecutorError,
+  type ExecutorWorkspace,
+} from "#src/projects/executor-client";
+
+/** A remote repository as the fake executor sees it: its branches, and the token it asks for. */
+export interface FakeRemote {
+  defaultBranch: string;
+  branches: Map<string, string>;
+  /** Undefined: anyone reads and pushes it. */
+  token?: string;
+}
+
+interface FakeWorkspace {
+  defaultBranch: string;
+  remote: string | null;
+  branches: Map<string, string>;
+  /** The files at each commit. */
+  trees: Map<string, Map<string, string>>;
+}
+
+type Public<T> = { [K in keyof T]: T[K] };
+
+const sha = () => randomBytes(20).toString("hex");
+
+/**
+ * The executor of the tests, in memory: what the platform asks of it, and the refusals of the
+ * real one (apps/executor, tested there with git), with their codes.
+ */
+export class FakeExecutor implements Public<ExecutorClient> {
+  readonly workspaces = new Map<string, FakeWorkspace>();
+  readonly remotes = new Map<string, FakeRemote>();
+  /** Every request, with the token it carried. */
+  readonly calls: { action: string; projectId: string; token?: string | undefined }[] = [];
+  readonly commits: (ExecutorCommit & { projectId: string })[] = [];
+  /** The executor does not answer. */
+  down = false;
+
+  reset() {
+    this.workspaces.clear();
+    this.remotes.clear();
+    this.calls.length = 0;
+    this.commits.length = 0;
+    this.down = false;
+  }
+
+  private record(action: string, projectId: string, token?: string) {
+    this.calls.push({ action, projectId, token });
+    if (this.down) {
+      throw new ExecutorError(503, "executor_unavailable", "The executor does not answer");
+    }
+  }
+
+  private workspace(projectId: string) {
+    const workspace = this.workspaces.get(projectId);
+    if (!workspace) throw new ExecutorError(404, "not_found", "This project has no workspace");
+    return workspace;
+  }
+
+  private remote(url: string, token: string | undefined) {
+    const remote = this.remotes.get(url);
+    if (!remote) {
+      throw new ExecutorError(
+        502,
+        "remote_unreachable",
+        "The remote repository could not be reached",
+      );
+    }
+    if (remote.token !== undefined && remote.token !== token) {
+      throw new ExecutorError(502, "remote_auth", "The remote repository refused the token");
+    }
+    return remote;
+  }
+
+  private describe(workspace: FakeWorkspace): ExecutorWorkspace {
+    return {
+      defaultBranch: workspace.defaultBranch,
+      remote: workspace.remote === null ? null : { url: workspace.remote },
+      branches: [...workspace.branches]
+        .toSorted(([a], [b]) => a.localeCompare(b))
+        .map(([name, head]) => ({ name, head })),
+    };
+  }
+
+  async createWorkspace(
+    projectId: string,
+    input: { defaultBranch: string; remote?: { url: string; token?: string | undefined } },
+  ) {
+    this.record("createWorkspace", projectId, input.remote?.token);
+    if (this.workspaces.has(projectId)) {
+      throw new ExecutorError(409, "workspace_exists", "This project already has a workspace");
+    }
+    const workspace: FakeWorkspace = {
+      defaultBranch: input.defaultBranch,
+      remote: null,
+      branches: new Map(),
+      trees: new Map(),
+    };
+    if (input.remote) {
+      const remote = this.remote(input.remote.url, input.remote.token);
+      workspace.remote = input.remote.url;
+      workspace.branches = new Map(remote.branches);
+      if (remote.branches.size > 0) workspace.defaultBranch = remote.defaultBranch;
+    }
+    this.workspaces.set(projectId, workspace);
+    return this.describe(workspace);
+  }
+
+  async describeWorkspace(projectId: string) {
+    this.record("describeWorkspace", projectId);
+    return this.describe(this.workspace(projectId));
+  }
+
+  async deleteWorkspace(projectId: string) {
+    this.record("deleteWorkspace", projectId);
+    this.workspaces.delete(projectId);
+  }
+
+  async createBranch(
+    projectId: string,
+    input: { name: string; from: string; token?: string | undefined },
+  ) {
+    this.record("createBranch", projectId, input.token);
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(input.from);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${input.from}`);
+    if (workspace.branches.has(input.name)) {
+      throw new ExecutorError(409, "branch_exists", `The branch ${input.name} already exists`);
+    }
+    if (workspace.remote !== null) {
+      this.remote(workspace.remote, input.token).branches.set(input.name, head);
+    }
+    workspace.branches.set(input.name, head);
+    return { name: input.name, head, pushed: workspace.remote !== null };
+  }
+
+  async tree(projectId: string, branch: string, path: string) {
+    this.record("tree", projectId);
+    const files = this.files(projectId, branch);
+    const prefix = path === "" ? "" : `${path}/`;
+    const names = new Map<string, "folder" | "file">();
+    for (const file of files.keys()) {
+      if (!file.startsWith(prefix)) continue;
+      const [name, ...rest] = file.slice(prefix.length).split("/");
+      names.set(name!, rest.length > 0 ? "folder" : "file");
+    }
+    if (names.size === 0) throw new ExecutorError(404, "not_found", `No folder ${path}`);
+    return {
+      branch,
+      path,
+      entries: [...names]
+        .toSorted(
+          ([a, x], [b, y]) => Number(y === "folder") - Number(x === "folder") || a.localeCompare(b),
+        )
+        .map(([name, type]) => ({
+          name,
+          path: `${prefix}${name}`,
+          type,
+          size: type === "file" ? Buffer.byteLength(files.get(`${prefix}${name}`)!) : null,
+        })),
+    };
+  }
+
+  async file(projectId: string, branch: string, path: string) {
+    this.record("file", projectId);
+    const files = this.files(projectId, branch);
+    const content = files.get(path);
+    if (content === undefined) throw new ExecutorError(404, "not_found", `No file ${path}`);
+    return {
+      branch,
+      path,
+      sha: sha(),
+      size: Buffer.byteLength(content),
+      commit: this.workspace(projectId).branches.get(branch)!,
+      encoding: "utf-8" as const,
+      content,
+    };
+  }
+
+  private files(projectId: string, branch: string) {
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(branch);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    return workspace.trees.get(head) ?? new Map<string, string>();
+  }
+
+  async commit(projectId: string, input: ExecutorCommit & { token?: string | undefined }) {
+    this.record("commit", projectId, input.token);
+    const workspace = this.workspace(projectId);
+    const current = workspace.branches.get(input.branch) ?? null;
+    if (current !== input.parent) {
+      throw new ExecutorError(409, "branch_moved", `The branch ${input.branch} moved`);
+    }
+    const files = new Map(current === null ? [] : workspace.trees.get(current));
+    for (const change of input.changes) {
+      if (change.content === null) files.delete(change.path);
+      else files.set(change.path, change.content);
+    }
+    const commit = sha();
+    workspace.trees.set(commit, files);
+    if (workspace.remote !== null) {
+      this.remote(workspace.remote, input.token).branches.set(input.branch, commit);
+    }
+    workspace.branches.set(input.branch, commit);
+    this.commits.push({ ...input, projectId });
+    return {
+      branch: input.branch,
+      commit,
+      parent: input.parent,
+      pushed: workspace.remote !== null,
+    };
+  }
+
+  async fetch(projectId: string, token: string | undefined) {
+    this.record("fetch", projectId, token);
+    const workspace = this.workspace(projectId);
+    if (workspace.remote === null) {
+      throw new ExecutorError(409, "no_remote", "This project has no remote repository");
+    }
+    workspace.branches = new Map(this.remote(workspace.remote, token).branches);
+    return this.describe(workspace);
+  }
+
+  async linkRemote(projectId: string, input: { url: string; token?: string | undefined }) {
+    this.record("linkRemote", projectId, input.token);
+    const workspace = this.workspace(projectId);
+    if (workspace.remote !== null) {
+      throw new ExecutorError(409, "has_remote", "This project already has a remote repository");
+    }
+    const remote = this.remote(input.url, input.token);
+    if (remote.branches.size > 0) {
+      throw new ExecutorError(409, "remote_not_empty", "The remote repository is not empty");
+    }
+    for (const [name, head] of workspace.branches) remote.branches.set(name, head);
+    remote.defaultBranch = workspace.defaultBranch;
+    workspace.remote = input.url;
+    return this.describe(workspace);
+  }
+}

@@ -82,7 +82,7 @@ export class WorkspacesService implements OnModuleInit {
       try {
         await stat(join(dir, "HEAD"));
       } catch {
-        throw new NotFound("This project has no workspace");
+        throw new NotFound("This project has no workspace", "no_workspace");
       }
     }
     const repository = new Repository(dir, (args, options = {}) =>
@@ -107,7 +107,10 @@ export class WorkspacesService implements OnModuleInit {
     };
   }
 
-  /** Creates the workspace of a project: an empty repository, or the branches of its remote. */
+  /**
+   * Creates the workspace of a project: an empty repository on `defaultBranch`, or the branches of
+   * its remote, with the remote's default branch.
+   */
   async create(
     projectId: string,
     input: { defaultBranch: string; remote?: RemoteInput | undefined },
@@ -118,7 +121,7 @@ export class WorkspacesService implements OnModuleInit {
       const home = this.home(projectId);
       try {
         await stat(join(home, "repo.git", "HEAD"));
-        throw new Conflict("This project already has a workspace");
+        throw new Conflict("This project already has a workspace", "workspace_exists");
       } catch (error) {
         if (error instanceof Conflict) throw error;
       }
@@ -132,8 +135,12 @@ export class WorkspacesService implements OnModuleInit {
         const { repository, account } = await this.repository(projectId);
         await this.isolation.own(home, account);
         if (url !== null) {
+          const auth = this.auth(input.remote?.token);
           await repository.setRemote(url);
-          await repository.fetch(this.auth(input.remote?.token));
+          await repository.fetch(auth);
+          // A repository that exists keeps its own default branch; an empty one takes the one asked.
+          const remoteDefault = await repository.remoteDefaultBranch(auth);
+          if (remoteDefault !== null) await repository.setDefaultBranch(remoteDefault);
         }
         return await this.summary(repository);
       } catch (error) {
@@ -229,7 +236,7 @@ export class WorkspacesService implements OnModuleInit {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       if ((await repository.remoteUrl()) === null) {
-        throw new Conflict("This project has no remote repository");
+        throw new Conflict("This project has no remote repository", "no_remote");
       }
       await repository.fetch(this.auth(token));
       return this.summary(repository);
@@ -242,13 +249,13 @@ export class WorkspacesService implements OnModuleInit {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       if ((await repository.remoteUrl()) !== null) {
-        throw new Conflict("This project already has a remote repository");
+        throw new Conflict("This project already has a remote repository", "has_remote");
       }
       await repository.setRemote(url);
       const auth = this.auth(remote.token);
       try {
         if (!(await repository.remoteIsEmpty(auth))) {
-          throw new Conflict("The remote repository is not empty");
+          throw new Conflict("The remote repository is not empty", "remote_not_empty");
         }
         await repository.pushAll(auth);
       } catch (error) {

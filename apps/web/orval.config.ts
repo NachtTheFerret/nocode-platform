@@ -16,6 +16,9 @@ export default defineConfig({
         imports: [{ name: "env", importPath: "#src/env" }],
       },
       override: {
+        // Our fetch: it throws on what is not 2xx, and answers the routes of an environment the
+        // browser reads (Local, ADR 0020) from the project on this machine.
+        mutator: { path: "./src/api/fetch.ts", name: "apiFetch" },
         fetch: {
           // A response other than 2xx throws, so that TanStack Query reports it as an
           // error instead of handing it over as data. The hooks return the body.

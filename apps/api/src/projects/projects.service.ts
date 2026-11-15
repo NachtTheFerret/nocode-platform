@@ -17,6 +17,7 @@ import {
   fluxLayoutsTable,
   projectsTable,
 } from "@repo/db";
+import type { Deployed } from "@repo/environment-reader";
 import {
   type AdminApp,
   type Application,
@@ -37,7 +38,6 @@ import { and, asc, type Column, count, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
-import type { AdminTarget } from "#src/projects/admin-client";
 import { DevService } from "#src/projects/dev.service";
 import { KeyVault } from "#src/projects/key-vault";
 
@@ -63,6 +63,8 @@ export function pgConstraint(error: unknown) {
 const UNIQUE_VIOLATION = "23505";
 /** Postgres refuses a row whose parent is not there. */
 const FOREIGN_KEY_VIOLATION = "23503";
+/** Postgres refuses a row a check constraint refuses. */
+const CHECK_VIOLATION = "23514";
 
 /** The unique indexes, which drizzle-kit names: a 409 says which one refused. */
 const PROJECT_SLUG = "projects_slug_index";
@@ -71,26 +73,14 @@ const ENVIRONMENT_NAME = "environments_project_id_name_index";
 const APPLICATION_SLUG = "applications_project_id_slug_index";
 const APPLICATION_NAME = "applications_project_id_name_index";
 const ONE_DEV = "environments_deployed_by_tool_index";
+const ONE_LOCAL = "environments_read_by_browser_index";
+const DEV_OR_LOCAL = "environments_deployed_or_read_check";
 
 /** Another request took the identifier between the read and the write: so many tries at most. */
 const SLUG_TRIES = 5;
 
 /** A kept description is written again after this long even unchanged: « lue il y a » stays true. */
 const PLAN_REFRESH = "5 minutes";
-
-/** An application deployed in an environment, as the health and the reader of its runs see it. */
-export interface Deployed {
-  deploymentId: string;
-  applicationId: string;
-  slug: string;
-  name: string;
-  type: ApplicationType;
-  url: string;
-  /** For an API: where to call its admin API, its key opened; a key that does not open is an error. */
-  target: () => Promise<AdminTarget>;
-  plan: AdminApp | null;
-  planReadAt: Date | null;
-}
 
 const isUnique = (error: unknown, index: string) =>
   pgCode(error) === UNIQUE_VIOLATION && pgConstraint(error) === index;
@@ -138,17 +128,39 @@ function conflictOf(error: unknown, what: string) {
   if (isUnique(error, ONE_DEV)) {
     return new ConflictException("The project has an environment that the tool deploys already");
   }
+  if (isUnique(error, ONE_LOCAL)) {
+    return new ConflictException("The project has an environment that the browser reads already");
+  }
+  if (pgCode(error) === CHECK_VIOLATION && pgConstraint(error) === DEV_OR_LOCAL) {
+    return new BadRequestException(
+      "An environment the tool deploys is not read by the browser: Dev and Local are apart",
+    );
+  }
   return undefined;
 }
 
-/** Dev names no address: the tool takes those of the executor. */
+/**
+ * Dev names no address: the tool takes those of the executor. Local names no key: the browser
+ * keeps it, and the platform never calls Local (ADR 0020).
+ */
 function noManualDeployment(body: {
   deployedByTool?: boolean | undefined;
+  readByBrowser?: boolean | undefined;
   deployments: DeploymentInput[];
 }) {
+  if (body.deployedByTool && body.readByBrowser) {
+    throw new BadRequestException(
+      "An environment the tool deploys is not read by the browser: Dev and Local are apart",
+    );
+  }
   if (body.deployedByTool && body.deployments.some((input) => input.deployed)) {
     throw new BadRequestException(
       "An environment the tool deploys takes no address: the executor gives them",
+    );
+  }
+  if (body.readByBrowser && body.deployments.some((input) => input.deployed && input.key)) {
+    throw new BadRequestException(
+      "An environment the browser reads takes no key: it stays in the browser",
     );
   }
 }
@@ -221,6 +233,7 @@ export class ProjectsService {
           branch: row.branch,
           protected: row.protected,
           deployedByTool: row.deployedByTool,
+          readByBrowser: row.readByBrowser,
           createdAt: row.createdAt.toISOString(),
           deployments: deployed,
         };
@@ -445,6 +458,7 @@ export class ProjectsService {
                 branch: body.branch ?? null,
                 protected: body.protected ?? false,
                 deployedByTool: body.deployedByTool ?? false,
+                readByBrowser: body.readByBrowser ?? false,
               })
               .returning();
             if (environment!.deployedByTool) {
@@ -504,6 +518,7 @@ export class ProjectsService {
             ...(body.branch === undefined ? {} : { branch: body.branch }),
             ...(body.protected === undefined ? {} : { protected: body.protected }),
             ...(body.deployedByTool === undefined ? {} : { deployedByTool: body.deployedByTool }),
+            ...(body.readByBrowser === undefined ? {} : { readByBrowser: body.readByBrowser }),
           })
           .where(
             and(
@@ -562,7 +577,7 @@ export class ProjectsService {
    */
   private async deploy(
     tx: Tx,
-    environment: { id: string; projectId: string },
+    environment: { id: string; projectId: string; readByBrowser: boolean },
     application: { id: string; type: ApplicationType },
     input: DeploymentInput,
     existing: DeploymentRow | undefined,
@@ -580,6 +595,8 @@ export class ProjectsService {
       if (input.key !== undefined) {
         throw new BadRequestException("A web app has no key: the platform reads its page only");
       }
+    } else if (environment.readByBrowser) {
+      // Local: its key stays in the browser; one kept from before it was Local is forgotten.
     } else if (input.key !== undefined) {
       adminKey = this.vault.seal(input.key, { deploymentId: id, url: input.url });
       keySetAt = new Date();
@@ -640,13 +657,22 @@ export class ProjectsService {
     environmentId: string;
   }): Promise<Deployed[]> {
     const [environment] = await this.db
-      .select({ id: environmentsTable.id, deployedByTool: environmentsTable.deployedByTool })
+      .select({
+        id: environmentsTable.id,
+        deployedByTool: environmentsTable.deployedByTool,
+        readByBrowser: environmentsTable.readByBrowser,
+      })
       .from(environmentsTable)
       .where(
         and(eq(environmentsTable.id, environmentId), eq(environmentsTable.projectId, projectId)),
       );
     if (!environment) {
       throw new NotFoundException("No such environment in this project");
+    }
+    if (environment.readByBrowser) {
+      throw new ConflictException(
+        "This environment is read by the browser, on the machine of its developer: the platform never calls it",
+      );
     }
     const rows = await this.db
       .select({

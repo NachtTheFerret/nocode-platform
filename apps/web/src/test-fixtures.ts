@@ -42,6 +42,7 @@ export const project: Project = {
       branch: null,
       protected: false,
       deployedByTool: false,
+      readByBrowser: false,
       createdAt: "2026-11-10T09:00:00.000Z",
       deployments: [
         {
@@ -60,6 +61,7 @@ export const project: Project = {
       branch: null,
       protected: false,
       deployedByTool: false,
+      readByBrowser: false,
       createdAt: "2026-11-10T09:01:00.000Z",
       deployments: [
         {

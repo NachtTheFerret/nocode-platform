@@ -1,7 +1,7 @@
 import type { AdminWorkflows } from "@repo/schemas";
 import { describe, expect, it } from "vitest";
 
-import { type ApplicationReading, healthOf, type RunsReading } from "#src/projects/health";
+import { type ApplicationReading, healthOf, type RunsReading } from "./health";
 
 const A = "0198f0b2-0000-7000-8000-00000000000a";
 const B = "0198f0b2-0000-7000-8000-00000000000b";

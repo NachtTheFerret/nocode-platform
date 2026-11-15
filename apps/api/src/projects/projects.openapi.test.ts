@@ -28,7 +28,7 @@ async function answersOf() {
 
 describe("the document of the routes of the projects", () => {
   it("says every answer a route gives, not only its success", async () => {
-    const relayed = ["200", "400", "404", "502"];
+    const relayed = ["200", "400", "404", "409", "502"];
     /** What the executor or the remote may answer, on top of `more`. */
     const repository = (...more: string[]) => [...more, "400", "404", "502", "503"].toSorted();
     /** What the executor may answer of drafts, on top of `more`. */
@@ -54,8 +54,8 @@ describe("the document of the routes of the projects", () => {
       listEnvironmentRuns: relayed,
       readEnvironmentRun: relayed,
       readEnvironmentStep: relayed,
-      readEnvironmentHealth: ["200", "400", "404"],
-      readEnvironmentPlan: ["200", "400", "404"],
+      readEnvironmentHealth: ["200", "400", "404", "409"],
+      readEnvironmentPlan: ["200", "400", "404", "409"],
       readApplicationRoutes: relayed,
       readEnvironmentRunFacets: relayed,
       readFluxLayout: ["200", "400", "404"],

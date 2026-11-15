@@ -48,6 +48,7 @@ const staging: Environment = {
   branch: null,
   protected: false,
   deployedByTool: false,
+  readByBrowser: false,
   createdAt: "2026-11-12T09:00:00.000Z",
   deployments: [
     {
@@ -140,6 +141,7 @@ describe("a new environment", () => {
         branch: null,
         protected: false,
         deployedByTool: false,
+        readByBrowser: false,
         deployments: [
           {
             application: MAIN_API,
@@ -183,6 +185,56 @@ describe("a new environment", () => {
 
     await expect.poll(() => sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ name: "Dev", deployedByTool: true, deployments: [] });
+    expect(tested).toEqual([]);
+  });
+
+  it("makes Local, which this browser reads: addresses on the machine, no key, no test", async () => {
+    const tested: unknown[] = [];
+    const sent: unknown[] = [];
+    worker.use(
+      getTestConnectionMockHandler(async ({ request }) => {
+        tested.push(await request.json());
+        return { state: "up", self: "api", revision: 2, ms: 84 };
+      }),
+      getAddEnvironmentMockHandler(async ({ request }) => {
+        sent.push(await request.json());
+        return { ...staging, name: "Mon poste", slug: "mon-poste", readByBrowser: true };
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/new");
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Mon poste");
+    await screen.getByRole("switch", { name: "Sur votre machine" }).click();
+
+    await expect.element(screen.getByLabelText("Clé d'administration")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: /Tester la connexion/ }).first())
+      .not.toBeInTheDocument();
+    const address = screen.getByRole("textbox", { name: "Adresse" }).first();
+    await expect.element(address).toHaveAttribute("placeholder", "http://localhost:3000");
+    await address.fill("http://localhost:3000");
+    await screen.getByRole("textbox", { name: "Adresse" }).nth(1).fill("http://localhost:5173");
+    // Dev and Local are apart.
+    await screen.getByRole("switch", { name: "Déployé par l'outil" }).click();
+    await expect
+      .element(screen.getByRole("switch", { name: "Sur votre machine" }))
+      .not.toBeChecked();
+    await screen.getByRole("switch", { name: "Sur votre machine" }).click();
+    await expect
+      .element(screen.getByRole("switch", { name: "Déployé par l'outil" }))
+      .not.toBeChecked();
+    await screen.getByRole("button", { name: "Créer l'environnement" }).click();
+
+    await expect.poll(() => sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      name: "Mon poste",
+      readByBrowser: true,
+      deployedByTool: false,
+      deployments: [
+        { application: MAIN_API, deployed: true, url: "http://localhost:3000" },
+        { application: SITE, deployed: true, url: "http://localhost:5173" },
+      ],
+    });
+    expect(JSON.stringify(sent[0])).not.toContain('"key"');
     expect(tested).toEqual([]);
   });
 
@@ -376,6 +428,7 @@ describe("the settings of an environment", () => {
         branch: null,
         protected: false,
         deployedByTool: false,
+        readByBrowser: false,
         deployments: [
           { application: MAIN_API, deployed: true, url: "http://localhost:3000" },
           { application: SITE, deployed: true, url: "http://localhost:5173" },

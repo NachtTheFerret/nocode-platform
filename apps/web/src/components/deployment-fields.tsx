@@ -168,6 +168,7 @@ export function DeploymentFields({
   test,
   onTest,
   errors,
+  browser = false,
 }: {
   application: DeploymentApplication;
   environmentName: string;
@@ -179,6 +180,11 @@ export function DeploymentFields({
   onTest: () => void;
   /** What the form refused, by field: `url`, `key`. */
   errors: Partial<Record<"url" | "key", string>>;
+  /**
+   * Read by the browser (Local, ADR 0020): an address on this machine, and no key, which stays in
+   * the browser; the server of the tool cannot reach it to test it.
+   */
+  browser?: boolean;
 }) {
   const id = useId();
   const Icon = application.type === "web" ? AppWindow : Server;
@@ -226,19 +232,37 @@ export function DeploymentFields({
                 inputMode="url"
                 autoComplete="off"
                 placeholder={
-                  application.type === "web"
-                    ? "https://boutique.example"
-                    : "https://api.boutique.example"
+                  browser
+                    ? application.type === "web"
+                      ? "http://localhost:5173"
+                      : "http://localhost:3000"
+                    : application.type === "web"
+                      ? "https://boutique.example"
+                      : "https://api.boutique.example"
                 }
                 aria-invalid={errors.url !== undefined}
-                aria-describedby={errors.url === undefined ? undefined : `${id}-url-error`}
+                aria-describedby={
+                  [
+                    browser ? `${id}-url-description` : "",
+                    errors.url === undefined ? "" : `${id}-url-error`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                 onChange={(event) => onChange({ ...value, url: event.target.value })}
               />
+              {browser && (
+                <FieldDescription id={`${id}-url-description`}>
+                  Où votre machine la sert, comme <code className="font-mono">pnpm dev</code> la
+                  lance : ce navigateur la lit à cette adresse.
+                </FieldDescription>
+              )}
               {errors.url !== undefined && (
                 <FieldError id={`${id}-url-error`} errors={[{ message: errors.url }]} />
               )}
             </Field>
-            {application.type === "api" &&
+            {!browser &&
+              application.type === "api" &&
               (sealed && !value.replacing ? (
                 <div className="flex flex-col gap-1.5">
                   <span className="text-sm font-medium">Clé d'administration</span>
@@ -297,42 +321,44 @@ export function DeploymentFields({
                 </Field>
               ))}
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={`Tester la connexion ${ofName(application.name)}`}
-              disabled={testing || value.url.trim() === "" || key === "missing"}
-              onClick={onTest}
-            >
-              Tester la connexion
-            </Button>
-            <p
-              role="status"
-              className={cn(
-                "text-sm",
-                done === undefined
-                  ? "text-muted-foreground"
-                  : resultOk(done.result, application.slug)
-                    ? "text-status-completed"
-                    : "text-destructive",
+          {!browser && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-label={`Tester la connexion ${ofName(application.name)}`}
+                disabled={testing || value.url.trim() === "" || key === "missing"}
+                onClick={onTest}
+              >
+                Tester la connexion
+              </Button>
+              <p
+                role="status"
+                className={cn(
+                  "text-sm",
+                  done === undefined
+                    ? "text-muted-foreground"
+                    : resultOk(done.result, application.slug)
+                      ? "text-status-completed"
+                      : "text-destructive",
+                )}
+              >
+                {testing
+                  ? "Test en cours…"
+                  : done === undefined
+                    ? ""
+                    : typeof done.result === "string"
+                      ? done.result
+                      : resultText(done.result, application.slug)}
+              </p>
+              {done !== undefined && (
+                <span className="text-xs text-muted-foreground">
+                  testée <Time value={done.at} />
+                </span>
               )}
-            >
-              {testing
-                ? "Test en cours…"
-                : done === undefined
-                  ? ""
-                  : typeof done.result === "string"
-                    ? done.result
-                    : resultText(done.result, application.slug)}
-            </p>
-            {done !== undefined && (
-              <span className="text-xs text-muted-foreground">
-                testée <Time value={done.at} />
-              </span>
-            )}
-          </div>
+            </div>
+          )}
         </>
       ) : (
         <p className="text-sm text-muted-foreground">

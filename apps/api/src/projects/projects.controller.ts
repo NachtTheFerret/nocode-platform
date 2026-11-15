@@ -28,6 +28,7 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
+import { asQuery, needsRevision3, routesOf } from "@repo/environment-reader";
 import {
   adminEngineSchema,
   adminRunFacetsSchema,
@@ -51,7 +52,6 @@ import {
   projectsSchema,
   renameApplicationSchema,
   renameProjectSchema,
-  REVISION_3_CONDITIONS,
   RUN_SORTS,
   RUN_STATUSES,
   runConditionsSchema,
@@ -68,7 +68,6 @@ import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
 import { ProjectsService } from "#src/projects/projects.service";
 import { RepositoryService } from "#src/projects/repository.service";
-import { routesOf } from "#src/projects/routes";
 import { ViewsService } from "#src/projects/views.service";
 
 /** The most runs the platform asks for in a page. */
@@ -87,30 +86,6 @@ const runsQuery = runConditionsSchema.extend({
   after: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(MAX_RUNS_PER_PAGE).optional(),
 });
-
-/**
- * Whether a filter asks what only revision 3 reads: several workflows or statuses, a condition
- * after them, a sort. An older project would answer as if unasked: the platform asks first.
- */
-function needsRevision3(
-  query: z.output<typeof runConditionsSchema> & { sort?: string; order?: string },
-) {
-  return (
-    REVISION_3_CONDITIONS.some((name) => query[name] !== undefined) ||
-    query.sort !== undefined ||
-    query.order !== undefined ||
-    (query.workflow ?? "").includes(",") ||
-    (query.status ?? "").includes(",")
-  );
-}
-
-/** A query as the admin API reads it: its values given, as strings. */
-const asQuery = (query: Record<string, unknown>) =>
-  Object.fromEntries(
-    Object.entries(query)
-      .filter(([, value]) => value !== undefined)
-      .map(([name, value]) => [name, String(value)]),
-  );
 
 /** The conditions of a filter of runs, as OpenAPI says them. */
 const RUN_CONDITIONS = [
@@ -146,12 +121,18 @@ const invalid = ApiBadRequestResponse({ description: "An id, a query or a body t
 const OnAProject = (description: string, ...names: string[]) =>
   applyDecorators(...ids(...names), invalid, ApiNotFoundResponse({ description }));
 
+/** Local (ADR 0020): the browser reads it on the machine of its developer, never the platform. */
+const readByBrowser = ApiConflictResponse({
+  description: "The environment is read by the browser (Local): the platform never calls it",
+});
+
 /**
  * A route that relays what the admin API of an environment answers about it. It is not
  * serialized again: AdminClient.get gives what `schema` read of the answer, and nothing else.
  */
 const RelaysAnEnvironment = (schema: z.ZodType, id: string, ...more: string[]) =>
   applyDecorators(
+    readByBrowser,
     OnAProject(
       "No such project or environment, or no such run or step in it",
       "projectId",
@@ -409,6 +390,7 @@ export class ProjectsController {
    */
   @Get(":projectId/environments/:environmentId/health")
   @OnAProject("No such environment in this project", "projectId", "environmentId")
+  @readByBrowser
   @SerializeOptions({ schema: environmentHealthSchema })
   @ApiOkResponse({ standardSchema: environmentHealthSchema.meta({ id: "EnvironmentHealth" }) })
   readEnvironmentHealth(
@@ -440,6 +422,7 @@ export class ProjectsController {
   /** What each API of the environment says it runs: read now, or kept from its last answer. */
   @Get(":projectId/environments/:environmentId/plan")
   @OnAProject("No such environment in this project", "projectId", "environmentId")
+  @readByBrowser
   @SerializeOptions({ schema: environmentPlanSchema })
   @ApiOkResponse({ standardSchema: environmentPlanSchema.meta({ id: "EnvironmentPlan" }) })
   readEnvironmentPlan(

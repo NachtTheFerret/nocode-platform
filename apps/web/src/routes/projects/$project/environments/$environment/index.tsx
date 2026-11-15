@@ -4,6 +4,7 @@ import { Settings } from "lucide-react";
 import { DevDeployment } from "#src/components/dev-deployment";
 import { usePlace } from "#src/components/environment-state";
 import { LoadError, Loading, QueryState } from "#src/components/load-state";
+import { LocalLink, useLocalKey } from "#src/components/local-link";
 import {
   ApplicationCards,
   FluxAndResources,
@@ -20,6 +21,7 @@ import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { UNVERIFIED } from "#src/lib/environment";
 import { environmentSettingsLink, type EnvironmentPlace, homeLink, runsLink } from "#src/lib/links";
+import { lastLocalHealth } from "#src/lib/local/relay";
 import { PROBLEM } from "#src/lib/runs";
 
 // In `$environment/index.tsx` and not `$environment.tsx`: a route file whose name starts with
@@ -35,6 +37,8 @@ function EnvironmentPage() {
     params.environment,
   );
   const health = useEnvironmentHealth(place);
+  // Local (ADR 0020): read by this browser, once it has the key.
+  const key = useLocalKey(place?.projectId ?? "", place?.environmentId ?? "");
   // Its ids once the list of the projects names them: the address gives the identifiers.
   const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
   const crumbs = environmentCrumbs(
@@ -70,11 +74,23 @@ function EnvironmentPage() {
     );
   }
 
-  const data = health.data;
+  const local = environment.readByBrowser && place !== undefined;
+  // Local not started: nothing answers on this machine. Its last values, greyed.
+  const asleep =
+    local &&
+    health.data?.environment.state !== "up" &&
+    health.data?.applications.every((application) => application.state === "unreachable") === true;
+  const last = asleep && place ? lastLocalHealth(place.environmentId) : null;
+  // Until this browser has the key, the card that links Local says it all; asleep, the card too,
+  // when nothing was ever read.
+  const hidden = (local && key === null) || (asleep && last === null);
+  const data = last ?? health.data;
   const up = !health.isError && data?.environment.state === "up" ? data.environment : undefined;
   // Every API that answered nothing: what the first one says, and the key or address to mend.
   const unread =
-    !health.isError && data?.environment.state === "unread" ? data.environment.message : undefined;
+    !health.isError && !asleep && data?.environment.state === "unread"
+      ? data.environment.message
+      : undefined;
   const first =
     unread === undefined
       ? undefined
@@ -102,7 +118,7 @@ function EnvironmentPage() {
       <PageBody className="gap-6">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <PageHeading>Tableau de bord</PageHeading>
-          {data && (
+          {data && !hidden && (
             <span className="text-xs text-muted-foreground">
               lu <Time value={data.checkedAt} />
             </span>
@@ -115,14 +131,40 @@ function EnvironmentPage() {
           <DevDeployment projectId={place.projectId} environmentId={place.environmentId} />
         )}
 
-        {health.isError ? (
+        {local && place && (
+          <LocalLink
+            projectId={place.projectId}
+            environmentId={place.environmentId}
+            applications={environment.deployments.flatMap((deployment) => {
+              const application = project?.applications.find(
+                (candidate) => candidate.id === deployment.applicationId,
+              );
+              return application ? [{ name: application.name, url: deployment.url }] : [];
+            })}
+            unreachable={asleep}
+            checkedAt={health.data?.checkedAt}
+            onRetry={() => void health.refetch()}
+          />
+        )}
+
+        {hidden ? null : health.isError ? (
           <LoadError onRetry={health.refetch} actions={toSettings}>
             {UNVERIFIED}.
           </LoadError>
         ) : !data || !project ? (
           <Loading>Vérification de l'environnement…</Loading>
         ) : (
-          <>
+          <div
+            className={asleep ? "flex flex-col gap-6 opacity-50 grayscale" : "contents"}
+            inert={asleep}
+            aria-label={asleep ? "Dernières valeurs lues de votre projet local" : undefined}
+            role={asleep ? "group" : undefined}
+          >
+            {asleep && (
+              <p className="text-sm text-muted-foreground">
+                Dernières valeurs lues <Time value={last!.checkedAt} />.
+              </p>
+            )}
             {unread !== undefined && (
               <LoadError
                 onRetry={health.refetch}
@@ -155,7 +197,8 @@ function EnvironmentPage() {
                 <RunsByApplication project={project} health={data} />
               </section>
             )}
-            {up && <RecentFailures ids={ids} state={up} />}
+            {/* Read live: nothing to show of it while Local sleeps. */}
+            {up && !asleep && <RecentFailures ids={ids} state={up} />}
             <ApplicationCards
               project={project}
               ids={ids}
@@ -163,7 +206,7 @@ function EnvironmentPage() {
               health={data}
             />
             <FluxAndResources ids={ids} />
-          </>
+          </div>
         )}
       </PageBody>
     </>

@@ -243,6 +243,12 @@ export const environmentDeploymentsSchema = z.object({
    * stays as it is.
    */
   deployedByTool: z.boolean().optional(),
+  /**
+   * Local (ADR 0020): the browser reads it on the machine of the developer, with a key it keeps;
+   * `deployments` then gives addresses only, no key. Not with `deployedByTool`. Left out, it stays
+   * as it is.
+   */
+  readByBrowser: z.boolean().optional(),
   deployments: deploymentsInput,
 });
 
@@ -302,6 +308,8 @@ export const environmentSchema = z.object({
   protected: z.boolean(),
   /** Dev: the executor deploys it at each commit on its branch; its addresses are automatic. */
   deployedByTool: z.boolean(),
+  /** Local: read by the browser, which keeps its key; the platform never calls it. */
+  readByBrowser: z.boolean(),
   createdAt: z.iso.datetime({ offset: true }),
   /** In the order the applications were declared. */
   deployments: z.array(deploymentSchema),

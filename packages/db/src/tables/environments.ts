@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { projectsTable } from "./projects";
 
@@ -34,6 +34,12 @@ export const environmentsTable = snakeCase.table(
      * commit; their addresses and keys are the tool's own. One per project at most.
      */
     deployedByTool: boolean().notNull().default(false),
+    /**
+     * Local (ADR 0020): the project on the machine of its developer, which the browser reads with
+     * a key it keeps; the platform keeps its addresses, never a key, and never calls them. One
+     * per project at most.
+     */
+    readByBrowser: boolean().notNull().default(false),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -42,6 +48,13 @@ export const environmentsTable = snakeCase.table(
     uniqueIndex("environments_deployed_by_tool_index")
       .on(table.projectId)
       .where(sql`${table.deployedByTool}`),
+    uniqueIndex("environments_read_by_browser_index")
+      .on(table.projectId)
+      .where(sql`${table.readByBrowser}`),
+    check(
+      "environments_deployed_or_read_check",
+      sql`not (${table.deployedByTool} and ${table.readByBrowser})`,
+    ),
     uniqueIndex().on(table.projectId, table.slug),
     // What the deployments point to, with their project: never an environment of another project.
     uniqueIndex().on(table.projectId, table.id),

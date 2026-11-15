@@ -1,7 +1,7 @@
 import type { AdminMeta, AdminWorkflows } from "@repo/schemas";
 import { describe, expect, it } from "vitest";
 
-import { stateOf } from "#src/projects/environment-state";
+import { stateOf } from "./environment-state";
 
 const meta: AdminMeta = {
   api: "admin",

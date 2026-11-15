@@ -2977,3 +2977,126 @@ describe("the protected branches of a project", () => {
       .expect(200);
   });
 });
+
+describe("the checks of a project", () => {
+  const executor = new FakeExecutor();
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+
+  async function started() {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Vérifié", applications: [] })
+      .expect(201);
+    const id = body.id as string;
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    return { id, head: executor.workspaces.get(id)!.branches.get("main")! };
+  }
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) => builder.overrideProvider(ExecutorClient).useValue(executor),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    // No repository left behind: the e2e, which run without an executor, delete what is there.
+    await db.delete(projectsTable);
+    await app.close();
+  });
+
+  it("checks each commit of a branch, in the background", async () => {
+    const { id, head } = await started();
+    const readme = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({
+        branch: "main",
+        path: "README.md",
+        content: "x\n",
+        base: head,
+        baseSha: readme.body.sha,
+      })
+      .expect(200);
+    await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({
+        branch: "main",
+        message: "m",
+        author: { name: "Ada", email: "ada@example.com" },
+        paths: ["README.md"],
+      })
+      .expect(201);
+
+    const { body } = await api()
+      .get(`/projects/${id}/repository/jobs`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(body.jobs).toHaveLength(1);
+    expect(body.jobs[0]).toMatchObject({ kind: "checks", branch: "main", status: "queued" });
+    const job = await api().get(`/projects/${id}/repository/jobs/${body.jobs[0].id}`).expect(200);
+    expect(job.body.steps.map((step: { name: string }) => step.name)).toEqual([
+      "checkout",
+      "install",
+      "checks",
+    ]);
+  });
+
+  it("commits even when the checks cannot start", async () => {
+    const { id, head } = await started();
+    const readme = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({
+        branch: "main",
+        path: "README.md",
+        content: "y\n",
+        base: head,
+        baseSha: readme.body.sha,
+      })
+      .expect(200);
+    vi.spyOn(executor, "startChecks").mockRejectedValueOnce(new Error("down"));
+    await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({
+        branch: "main",
+        message: "m",
+        author: { name: "Ada", email: "ada@example.com" },
+        paths: ["README.md"],
+      })
+      .expect(201);
+  });
+
+  it("starts the checks of a branch when asked, and refuses what is not there", async () => {
+    const { id } = await started();
+    const { body } = await api()
+      .post(`/projects/${id}/repository/checks`)
+      .send({ branch: "main" })
+      .expect(202);
+    expect(body).toMatchObject({ branch: "main", status: "queued" });
+    await api().post(`/projects/${id}/repository/checks`).send({ branch: "nope" }).expect(404);
+    await api().post(`/projects/${id}/repository/checks`).send({ branch: "-x" }).expect(400);
+    await api().get(`/projects/${id}/repository/jobs/${randomUUID()}`).expect(404);
+
+    const { body: bare } = await api()
+      .post("/projects")
+      .send({ name: "Sans dépôt", applications: [] })
+      .expect(201);
+    await api().post(`/projects/${bare.id}/repository/checks`).send({ branch: "main" }).expect(404);
+    await api().get(`/projects/${bare.id}/repository/jobs`).expect(404);
+  });
+});

@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 import { useListDrafts } from "#src/api/generated/api";
 import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { ChangesDialog } from "#src/components/changes-dialog";
+import { ChecksStatus } from "#src/components/checks-status";
 import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
 import { PageHeading } from "#src/components/page-heading";
@@ -107,6 +108,7 @@ export function EditorWorkspace({
           >
             <GitCommitHorizontal aria-hidden /> Changements · {list.length}
           </Button>
+          <ChecksStatus projectId={project.id} branch={branch} />
           {drafts.isError && (
             <p className="text-xs text-destructive">
               Les brouillons n'ont pas pu se lire : {repositoryRefusal(drafts.error)}

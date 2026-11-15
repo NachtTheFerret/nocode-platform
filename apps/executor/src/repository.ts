@@ -434,6 +434,16 @@ export class Repository {
     }
   }
 
+  /**
+   * Puts the files of a commit in a folder, as git would check them out: what the folder had of
+   * the previous commit goes or changes, what git never wrote there (node_modules) stays.
+   */
+  async checkout(commit: string, workTree: string, index: string) {
+    await this.git([`--work-tree=${workTree}`, "read-tree", "-u", "--reset", objectId(commit)], {
+      env: { GIT_INDEX_FILE: index },
+    });
+  }
+
   /** The default branch of the remote, or null when it has none (an empty remote). */
   async remoteDefaultBranch(auth: RemoteAuth) {
     try {

@@ -4,9 +4,10 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
 
-import { runCommand } from "#src/command";
+import { CommandError, runCommand } from "#src/command";
 import { type AppEnv, ENV } from "#src/env";
 import { Isolation, isolationEnabled } from "#src/isolation";
+import { type Job, JobBoard, newJob, type StepName, tail } from "#src/jobs";
 import { Locks } from "#src/locks";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
 import {
@@ -32,6 +33,7 @@ export type RemoteInput = { url: string; token?: string | undefined };
 export class WorkspacesService implements OnModuleInit {
   private readonly root: string;
   private readonly locks = new Locks();
+  private readonly board = new JobBoard();
   private readonly isolation: Isolation;
   private askpass = "";
 
@@ -164,7 +166,126 @@ export class WorkspacesService implements OnModuleInit {
     return this.locks.run(projectId, async () => {
       await rm(this.home(projectId), { recursive: true, force: true });
       await this.isolation.forget(projectId);
+      this.board.forget(projectId);
     });
+  }
+
+  /**
+   * Checks a branch as a CI would: its head put in a folder of its own, installed with pnpm, then
+   * checked (CHECK_ARGS). It runs in the background, one job of a project at a time, apart from
+   * the actions on its repository, which do not wait for it.
+   */
+  async startChecks(projectId: string, input: { branch: string }) {
+    const branch = branchName(input.branch);
+    await this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
+    });
+    const job = this.board.add(projectId, newJob(branch));
+    void this.locks.run(`${projectId}#work`, () => this.runJob(projectId, job));
+    return job;
+  }
+
+  jobs(projectId: string, branch: string | undefined) {
+    validProjectId(projectId);
+    return {
+      jobs: this.board.list(projectId, branch === undefined ? undefined : branchName(branch)),
+    };
+  }
+
+  job(projectId: string, id: string) {
+    validProjectId(projectId);
+    const job = this.board.get(projectId, id);
+    if (!job) throw new NotFound("No such job");
+    return job;
+  }
+
+  private async runJob(projectId: string, job: Job) {
+    job.status = "running";
+    job.startedAt = new Date().toISOString();
+    const home = this.home(projectId);
+    const work = join(home, "work", job.branch.replaceAll("/", "~"));
+    const runs: Record<StepName, () => Promise<{ exitCode: number; output: string }>> = {
+      checkout: () => this.checkout(projectId, job, work),
+      install: () =>
+        this.pnpm(projectId, work, ["install", "--store-dir", join(home, ".pnpm-store")]),
+      checks: () => this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean)),
+    };
+    let failed = false;
+    for (const step of job.steps) {
+      if (failed) {
+        step.status = "skipped";
+        continue;
+      }
+      step.status = "running";
+      step.startedAt = new Date().toISOString();
+      try {
+        const { exitCode, output } = await runs[step.name]();
+        step.exitCode = exitCode;
+        step.output = output;
+        step.status = exitCode === 0 ? "passed" : "failed";
+      } catch (error) {
+        step.status = "failed";
+        step.output =
+          error instanceof CommandError && error.reason === "timeout"
+            ? `Stopped: longer than ${this.env.JOB_STEP_TIMEOUT_MS} ms`
+            : error instanceof Error
+              ? error.message
+              : String(error);
+      }
+      step.endedAt = new Date().toISOString();
+      failed = step.status === "failed";
+    }
+    job.status = failed ? "failed" : "passed";
+    job.endedAt = new Date().toISOString();
+  }
+
+  /** The head of the branch in its folder, owned by the project's user. */
+  private checkout(projectId: string, job: Job, work: string) {
+    return this.locks.run(projectId, async () => {
+      const { repository, account, home } = await this.repository(projectId);
+      const commit = await repository.head(job.branch);
+      if (commit === null) throw new NotFound(`No branch ${job.branch}`);
+      job.commit = commit;
+      for (const folder of [join(home, "work"), work]) {
+        try {
+          await stat(folder);
+        } catch {
+          await mkdir(folder, { recursive: true });
+          await this.isolation.own(folder, account);
+        }
+      }
+      await repository.checkout(commit, work, `${work}.index`);
+      return { exitCode: 0, output: `${commit}\n` };
+    });
+  }
+
+  /**
+   * pnpm in the folder of a branch, as the project's user, at a low priority on Linux: an exit
+   * code other than 0 is an answer (the checks failed), not an error.
+   */
+  private async pnpm(projectId: string, work: string, args: string[]) {
+    const home = this.home(projectId);
+    const account = await this.isolation.account(projectId, home);
+    const linux = process.platform === "linux";
+    const { stdout, stderr, exitCode } = await runCommand(
+      linux ? "nice" : this.env.PNPM,
+      linux ? ["-n", "10", this.env.PNPM, ...args] : args,
+      {
+        cwd: work,
+        timeoutMs: this.env.JOB_STEP_TIMEOUT_MS,
+        account,
+        maxOutput: 64 * 1024 * 1024,
+        accept: () => true,
+        env: {
+          HOME: home,
+          CI: "true",
+          TURBO_TELEMETRY_DISABLED: "1",
+          NODE_OPTIONS: "--max-old-space-size=2048",
+        },
+      },
+    );
+    return { exitCode, output: tail(`${stdout.toString()}${stderr}`) };
   }
 
   /**

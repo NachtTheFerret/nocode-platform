@@ -1,4 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+
+import type { Job } from "@repo/schemas";
 
 import {
   type ExecutorClient,
@@ -45,6 +47,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.remotes.clear();
     this.calls.length = 0;
     this.commits.length = 0;
+    this.jobsOf.clear();
     this.down = false;
   }
 
@@ -213,6 +216,48 @@ export class FakeExecutor implements Public<ExecutorClient> {
       parent: input.parent,
       pushed: workspace.remote !== null,
     };
+  }
+
+  /** The jobs started, by project, the latest first: queued, as the real one returns them. */
+  readonly jobsOf = new Map<string, Job[]>();
+
+  async startChecks(projectId: string, branch: string) {
+    this.record("startChecks", projectId);
+    const head = this.workspace(projectId).branches.get(branch);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    const job: Job = {
+      id: randomUUID(),
+      kind: "checks",
+      branch,
+      commit: null,
+      status: "queued",
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      endedAt: null,
+      steps: (["checkout", "install", "checks"] as const).map((name) => ({
+        name,
+        status: "pending" as const,
+        startedAt: null,
+        endedAt: null,
+        exitCode: null,
+        output: "",
+      })),
+    };
+    this.jobsOf.set(projectId, [job, ...(this.jobsOf.get(projectId) ?? [])]);
+    return job;
+  }
+
+  async jobs(projectId: string, branch: string | undefined) {
+    this.record("jobs", projectId);
+    const jobs = this.jobsOf.get(projectId) ?? [];
+    return { jobs: branch === undefined ? jobs : jobs.filter((job) => job.branch === branch) };
+  }
+
+  async job(projectId: string, jobId: string) {
+    this.record("job", projectId);
+    const job = this.jobsOf.get(projectId)?.find((known) => known.id === jobId);
+    if (!job) throw new ExecutorError(404, "not_found", "No such job");
+    return job;
   }
 
   /** The text of a file at a commit, or undefined where there is none. */

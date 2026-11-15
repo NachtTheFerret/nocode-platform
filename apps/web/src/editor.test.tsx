@@ -545,3 +545,98 @@ describe("a protected branch", () => {
     expect(saves).toEqual([]);
   });
 });
+
+describe("the checks of the branch", () => {
+  const step = (name: "checkout" | "install" | "checks", status: string, output = "") => ({
+    name,
+    status,
+    startedAt: "2026-11-15T10:00:00.000Z",
+    endedAt: status === "running" || status === "pending" ? null : "2026-11-15T10:01:00.000Z",
+    exitCode: status === "failed" ? 1 : status === "passed" ? 0 : null,
+    output,
+  });
+  const job = (status: string, steps: ReturnType<typeof step>[]) => ({
+    id: "0198f0b2-0000-7000-8000-0000000000aa",
+    kind: "checks",
+    branch: "main",
+    commit: HEAD,
+    status,
+    createdAt: "2026-11-15T10:00:00.000Z",
+    startedAt: "2026-11-15T10:00:00.000Z",
+    endedAt: status === "running" ? null : "2026-11-15T10:01:00.000Z",
+    steps,
+  });
+
+  it("says there are none yet, runs them, and follows them", async () => {
+    resetDrafts();
+    const started: unknown[] = [];
+    let jobs: ReturnType<typeof job>[] = [];
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs })),
+      http.post("*/projects/:projectId/repository/checks", async ({ request }) => {
+        started.push(await request.json());
+        jobs = [
+          job("running", [
+            step("checkout", "passed"),
+            step("install", "running"),
+            step("checks", "pending"),
+          ]),
+        ];
+        return HttpResponse.json(jobs[0], { status: 202 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByText("Aucune vérification sur cette branche.")).toBeVisible();
+    await screen.getByRole("button", { name: "Vérifier" }).click();
+
+    await expect
+      .element(screen.getByText("Vérifications en cours : installation (pnpm install)"))
+      .toBeVisible();
+    expect(started).toEqual([{ branch: "main" }]);
+    await expect.element(screen.getByRole("button", { name: "Relancer" })).toBeDisabled();
+  });
+
+  it("says which step failed, and what it wrote", async () => {
+    resetDrafts();
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", () =>
+        HttpResponse.json({
+          jobs: [
+            job("failed", [
+              step("checkout", "passed"),
+              step("install", "failed", "ERR_PNPM_FETCH_404 nope@1.0.0"),
+              step("checks", "skipped"),
+            ]),
+          ],
+        }),
+      ),
+    );
+    const screen = await renderApp(editor);
+    await expect
+      .element(screen.getByText("Vérifications en échec : installation (pnpm install)"))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Voir le détail" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Vérifications de main" });
+    await expect.element(dialog.getByText("ERR_PNPM_FETCH_404 nope@1.0.0")).toBeVisible();
+    await expect.element(dialog.getByText("sautée")).toBeVisible();
+  });
+
+  it("says they passed", async () => {
+    resetDrafts();
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", () =>
+        HttpResponse.json({
+          jobs: [
+            job("passed", [
+              step("checkout", "passed"),
+              step("install", "passed"),
+              step("checks", "passed"),
+            ]),
+          ],
+        }),
+      ),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByText(/^Vérifications réussies/)).toBeVisible();
+  });
+});

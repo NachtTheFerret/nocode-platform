@@ -9,6 +9,7 @@ import { DraftsController } from "#src/projects/drafts.controller";
 import { DraftsService } from "#src/projects/drafts.service";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorClient } from "#src/projects/executor-client";
+import { JobsController } from "#src/projects/jobs.controller";
 import { KeyVault } from "#src/projects/key-vault";
 import { ProjectsController } from "#src/projects/projects.controller";
 import { ProjectsService } from "#src/projects/projects.service";
@@ -27,6 +28,7 @@ import { ViewsService } from "#src/projects/views.service";
     ConnectionTestsController,
     RepositoryController,
     DraftsController,
+    JobsController,
   ],
   providers: [
     ProjectsService,

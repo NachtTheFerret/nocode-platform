@@ -194,6 +194,11 @@ commit (`baseSha`, null pour un nouveau fichier).
   s'ouvre en lecture seule dans l'éditeur. Une fois GitHub ou GitLab reliés, leurs règles
   prendront le relais.
 
+- **Les vérifications (ADR 0019).** Chaque commit de l'outil lance, en tâche de fond, les
+  vérifications de sa branche dans l'exécuteur : installation (`pnpm install`), puis types et lint.
+  `POST …/repository/checks` les relance, `GET …/repository/jobs` et `…/jobs/:jobId` en donnent
+  l'état et la fin des journaux ; l'éditeur montre le dernier.
+
 Commandes : `pnpm turbo run dev --filter=@repo/api`, avec le `.env` qu'écrit `pnpm bootstrap`,
 et `pnpm turbo run openapi --filter=@repo/api`, qui écrit `openapi.json` pour le client du
 front.

@@ -25,6 +25,8 @@ FROM node:26.13.0-slim
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+# pnpm installs and checks the projects, at the version their packageManager asks for.
+RUN npm install --global pnpm@12.16.1
 # Every interface of the container: the API reaches it over the network of the stack, which
 # publishes no port of the executor. Outside a container it listens on 127.0.0.1.
 ENV NODE_ENV=production HOST=0.0.0.0 WORKSPACES_DIR=/workspaces

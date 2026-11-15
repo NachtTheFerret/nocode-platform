@@ -21,6 +21,8 @@ branches ne se marchent pas dessus.
 | `POST branches`                     | Crée une branche depuis une autre, poussée s'il y a un dépôt distant                           |
 | `GET tree`, `GET file`              | Le contenu d'un dossier, d'un fichier (texte UTF-8, sinon binaire sans contenu ; 2 Mo au plus) |
 | `POST commits`                      | Écrit des fichiers et en supprime, en un commit, puis le pousse                                |
+| `POST status`                       | Le blob de chaque chemin à la tête d'une branche : les brouillons qu'elle a dépassés           |
+| `POST merges`                       | Un brouillon fusionné à trois avec le fichier de la tête (`git merge-file`), conflits marqués  |
 | `POST fetch`                        | Reprend les branches du dépôt distant : il fait référence                                      |
 | `PUT remote`                        | Relie un dépôt distant vide à un projet qui n'en avait pas, et y pousse toutes ses branches    |
 

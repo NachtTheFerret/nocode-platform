@@ -16,6 +16,7 @@ import type { z } from "zod";
 import { DB } from "#src/database";
 import {
   ExecutorClient,
+  type ExecutorCommit,
   ExecutorError,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
@@ -66,7 +67,7 @@ export class RepositoryService {
   }
 
   /** The repository of a project that has one: 404 for a project without. */
-  private async existing(projectId: string) {
+  async existing(projectId: string) {
     await this.project(projectId);
     const row = await this.row(projectId);
     if (!row) throw new ExecutorError(404, "not_found", "The project has no repository yet");
@@ -274,6 +275,12 @@ export class RepositoryService {
       .where(eq(repositoriesTable.projectId, projectId))
       .returning();
     return this.view(updated, workspace);
+  }
+
+  /** Commits changes on a branch, and pushes them with the token kept. */
+  async commit(projectId: string, input: ExecutorCommit) {
+    const row = await this.existing(projectId);
+    return this.executor.commit(projectId, { ...input, token: this.token(row) });
   }
 
   async createBranch(projectId: string, body: z.output<typeof newBranchSchema>) {

@@ -135,6 +135,18 @@ const commitSchema = z.object({
   token: z.string().min(1).max(4096).optional(),
 });
 
+const statusSchema = z.object({
+  branch: z.string().min(1).max(200),
+  paths: z.array(z.string().min(1).max(1024)).max(1000),
+});
+
+const mergeSchema = z.object({
+  branch: z.string().min(1).max(200),
+  path: z.string().min(1).max(1024),
+  base: z.string().length(40),
+  content: z.string().max(2 * 1024 * 1024),
+});
+
 const tokenSchema = z.object({ token: z.string().min(1).max(4096).optional() });
 
 /**
@@ -199,6 +211,26 @@ export class WorkspacesController {
     @Body({ schema: commitSchema }) body: z.output<typeof commitSchema>,
   ) {
     return this.workspaces.commit(projectId, body);
+  }
+
+  /** The blob of each path at the head of a branch: which drafts the branch went past. */
+  @Post("status")
+  @HttpCode(200)
+  readStatus(
+    @Param("projectId") projectId: string,
+    @Body({ schema: statusSchema }) body: z.output<typeof statusSchema>,
+  ) {
+    return this.workspaces.status(projectId, body);
+  }
+
+  /** A draft merged with the file at the head of its branch, conflicts marked. */
+  @Post("merges")
+  @HttpCode(200)
+  merge(
+    @Param("projectId") projectId: string,
+    @Body({ schema: mergeSchema }) body: z.output<typeof mergeSchema>,
+  ) {
+    return this.workspaces.merge(projectId, body);
   }
 
   @Post("fetch")

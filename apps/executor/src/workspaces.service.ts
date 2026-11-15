@@ -93,6 +93,7 @@ export class WorkspacesService implements OnModuleInit {
         ...(options.env ? { env: options.env } : {}),
         ...(options.input !== undefined ? { input: options.input } : {}),
         ...(options.maxOutput !== undefined ? { maxOutput: options.maxOutput } : {}),
+        ...(options.accept ? { accept: options.accept } : {}),
       }),
     );
     return { repository, home, account };
@@ -229,6 +230,20 @@ export class WorkspacesService implements OnModuleInit {
         throw error;
       }
       return { ...result, pushed: true };
+    });
+  }
+
+  status(projectId: string, input: { branch: string; paths: string[] }) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.status(branchName(input.branch), input.paths);
+    });
+  }
+
+  merge(projectId: string, input: { branch: string; path: string; base: string; content: string }) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.merge({ ...input, branch: branchName(input.branch) });
     });
   }
 

@@ -1,0 +1,151 @@
+import {
+  applyDecorators,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Query,
+  SerializeOptions,
+  UseFilters,
+} from "@nestjs/common";
+import {
+  ApiBadGatewayResponse,
+  ApiBadRequestResponse,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiParam,
+  ApiServiceUnavailableResponse,
+  ApiTags,
+} from "@nestjs/swagger";
+import {
+  branchNameSchema,
+  commitDraftsSchema,
+  committedSchema,
+  draftRefSchema,
+  draftSchema,
+  draftsSchema,
+  mergedDraftSchema,
+  repositoryErrorSchema,
+  saveDraftSchema,
+} from "@repo/schemas";
+import { z } from "zod";
+
+import { DraftsService } from "#src/projects/drafts.service";
+import { ExecutorErrorFilter } from "#src/projects/executor-client";
+
+const projectParams = z.object({ projectId: z.uuid() });
+const branchQuery = z.object({ branch: branchNameSchema });
+
+const error = repositoryErrorSchema;
+
+/** A route on the drafts of a project: what the executor may answer too. */
+const OnTheDrafts = () =>
+  applyDecorators(
+    ApiParam({ name: "projectId", required: true, schema: { type: "string", format: "uuid" } }),
+    ApiBadRequestResponse({
+      description: "A body or a query that is invalid",
+      standardSchema: error,
+    }),
+    ApiNotFoundResponse({
+      description: "No such project, repository, branch or draft",
+      standardSchema: error,
+    }),
+    ApiServiceUnavailableResponse({
+      description: "The executor does not answer",
+      standardSchema: error,
+    }),
+  );
+
+/**
+ * The drafts of the editor (ADR 0019): saved as they are typed, by branch and path; merged with
+ * what the branch committed since; committed by the Changements dialog.
+ */
+@ApiTags("projects")
+@UseFilters(ExecutorErrorFilter)
+@Controller("projects/:projectId/repository")
+export class DraftsController {
+  constructor(@Inject(DraftsService) private readonly drafts: DraftsService) {}
+
+  /** The drafts of a branch, without their text: what the explorer marks. */
+  @Get("drafts")
+  @OnTheDrafts()
+  @SerializeOptions({ schema: draftsSchema })
+  @ApiOkResponse({ standardSchema: draftsSchema.meta({ id: "Drafts" }) })
+  listDrafts(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: branchQuery }) query: z.output<typeof branchQuery>,
+  ) {
+    return this.drafts.list(projectId, query.branch);
+  }
+
+  @Get("drafts/file")
+  @OnTheDrafts()
+  @SerializeOptions({ schema: draftSchema })
+  @ApiOkResponse({ standardSchema: draftSchema.meta({ id: "Draft" }) })
+  readDraft(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: draftRefSchema }) query: z.output<typeof draftRefSchema>,
+  ) {
+    return this.drafts.get(projectId, query.branch, query.path);
+  }
+
+  @Put("drafts")
+  @OnTheDrafts()
+  @SerializeOptions({ schema: draftSchema })
+  @ApiOkResponse({ standardSchema: draftSchema })
+  saveDraft(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: saveDraftSchema }) body: z.output<typeof saveDraftSchema>,
+  ) {
+    return this.drafts.save(projectId, body);
+  }
+
+  @Delete("drafts")
+  @HttpCode(204)
+  @OnTheDrafts()
+  @ApiNoContentResponse({ description: "Given up: the file is as the branch has it" })
+  async discardDraft(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: draftRefSchema }) query: z.output<typeof draftRefSchema>,
+  ) {
+    await this.drafts.discard(projectId, query.branch, query.path);
+  }
+
+  @Post("drafts/merge")
+  @HttpCode(200)
+  @OnTheDrafts()
+  @SerializeOptions({ schema: mergedDraftSchema })
+  @ApiOkResponse({ standardSchema: mergedDraftSchema.meta({ id: "MergedDraft" }) })
+  @ApiConflictResponse({ description: "The draft changed during the merge", standardSchema: error })
+  mergeDraft(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: draftRefSchema }) body: z.output<typeof draftRefSchema>,
+  ) {
+    return this.drafts.merge(projectId, body.branch, body.path);
+  }
+
+  /** Commits drafts of a branch with the author the tool's settings give, and pushes them. */
+  @Post("commits")
+  @OnTheDrafts()
+  @SerializeOptions({ schema: committedSchema })
+  @ApiCreatedResponse({ standardSchema: committedSchema.meta({ id: "Committed" }) })
+  @ApiConflictResponse({
+    description: "A draft is behind its branch or holds conflicts, or the branch or remote moved",
+    standardSchema: error,
+  })
+  @ApiBadGatewayResponse({ description: "The remote refused the push", standardSchema: error })
+  commitDrafts(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: commitDraftsSchema }) body: z.output<typeof commitDraftsSchema>,
+  ) {
+    return this.drafts.commit(projectId, body);
+  }
+}

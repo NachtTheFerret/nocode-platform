@@ -220,3 +220,17 @@ describe("the settings", () => {
     expect(comfort).toBeCloseTo(2.75 * rem, 0);
   });
 });
+
+describe("the author of the commits", () => {
+  it("keeps the name and the e-mail given, in this browser", async () => {
+    const screen = await renderApp("/settings");
+    await screen.getByRole("textbox", { name: "Votre nom" }).fill("Ada Lovelace");
+    await screen.getByRole("textbox", { name: "Votre e-mail" }).fill("ada@example.com");
+
+    expect(getPreferences().author).toEqual({ name: "Ada Lovelace", email: "ada@example.com" });
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!).author).toEqual({
+      name: "Ada Lovelace",
+      email: "ada@example.com",
+    });
+  });
+});

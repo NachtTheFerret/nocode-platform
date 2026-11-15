@@ -31,6 +31,8 @@ describe("the document of the routes of the projects", () => {
     const relayed = ["200", "400", "404", "502"];
     /** What the executor or the remote may answer, on top of `more`. */
     const repository = (...more: string[]) => [...more, "400", "404", "502", "503"].toSorted();
+    /** What the executor may answer of drafts, on top of `more`. */
+    const drafts = (...more: string[]) => [...more, "400", "404", "503"].toSorted();
 
     expect(await answersOf()).toEqual({
       listProjects: ["200"],
@@ -68,6 +70,12 @@ describe("the document of the routes of the projects", () => {
       createRepositoryBranch: repository("201", "409"),
       readRepositoryTree: repository("200"),
       readRepositoryFile: repository("200"),
+      listDrafts: drafts("200"),
+      readDraft: drafts("200"),
+      saveDraft: drafts("200"),
+      discardDraft: drafts("204"),
+      mergeDraft: drafts("200", "409"),
+      commitDrafts: [...drafts("201", "409"), "502"].toSorted(),
     });
   });
 });

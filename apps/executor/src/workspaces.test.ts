@@ -437,6 +437,76 @@ describe("a workspace with a remote", () => {
   });
 });
 
+describe("the drafts of a branch", () => {
+  async function started() {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [
+      { path: "a.ts", content: "one\ntwo\nthree\nfour\nfive\n" },
+      { path: "b.ts", content: "b\n" },
+    ]).expect(201);
+    return { id, base: first.body.commit as string };
+  }
+
+  it("says the blob of each path at the head, none for a file that is not there", async () => {
+    const { id, base } = await started();
+    const { body } = await api("post", `/v1/projects/${id}/status`)
+      .send({ branch: "main", paths: ["a.ts", "nope.ts"] })
+      .expect(200);
+    expect(body.head).toBe(base);
+    expect(body.files).toEqual([
+      { path: "a.ts", sha: expect.stringMatching(/^[0-9a-f]{40}$/) },
+      { path: "nope.ts", sha: null },
+    ]);
+    await api("post", `/v1/projects/${id}/status`)
+      .send({ branch: "main", paths: ["../x"] })
+      .expect(400);
+  });
+
+  it("merges a draft with what the branch committed since, without conflict", async () => {
+    const { id, base } = await started();
+    await commit(id, base, [{ path: "a.ts", content: "ONE\ntwo\nthree\nfour\nfive\n" }]).expect(
+      201,
+    );
+    const { body } = await api("post", `/v1/projects/${id}/merges`)
+      .send({ branch: "main", path: "a.ts", base, content: "one\ntwo\nthree\nfour\nFIVE\n" })
+      .expect(200);
+    expect(body).toMatchObject({
+      content: "ONE\ntwo\nthree\nfour\nFIVE\n",
+      conflicts: 0,
+      deleted: false,
+    });
+    expect(body.sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("marks the lines both changed", async () => {
+    const { id, base } = await started();
+    await commit(id, base, [{ path: "a.ts", content: "one\nTWO\nthree\nfour\nfive\n" }]).expect(
+      201,
+    );
+    const { body } = await api("post", `/v1/projects/${id}/merges`)
+      .send({ branch: "main", path: "a.ts", base, content: "one\nDeux\nthree\nfour\nfive\n" })
+      .expect(200);
+    expect(body.conflicts).toBe(1);
+    expect(body.content).toContain("<<<<<<< Votre brouillon\nDeux\n=======\nTWO\n>>>>>>> Le dépôt");
+  });
+
+  it("merges a new file the branch added too, and says a file the branch deleted", async () => {
+    const { id, base } = await started();
+    const second = await commit(id, base, [
+      { path: "c.ts", content: "from the branch\n" },
+      { path: "b.ts", content: null },
+    ]).expect(201);
+    const added = await api("post", `/v1/projects/${id}/merges`)
+      .send({ branch: "main", path: "c.ts", base, content: "from the draft\n" })
+      .expect(200);
+    expect(added.body.conflicts).toBe(1);
+    const deleted = await api("post", `/v1/projects/${id}/merges`)
+      .send({ branch: "main", path: "b.ts", base, content: "b changed\n" })
+      .expect(200);
+    expect(deleted.body).toMatchObject({ deleted: true, sha: null, head: second.body.commit });
+  });
+});
+
 describe("linking a remote", () => {
   it("pushes every branch to an empty remote, once", async () => {
     const id = await newWorkspace();

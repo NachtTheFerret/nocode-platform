@@ -19,6 +19,15 @@ import { cn } from "#src/lib/utils";
 
 export type TreeEntry = RepositoryTree["entries"][number];
 
+/** What a draft does to a file, and whether it needs a merge or holds conflicts. */
+export interface DraftMark {
+  kind: "added" | "modified" | "deleted";
+  attention: boolean;
+}
+
+const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
+const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
+
 /** A line of the tree: an entry, or what stands for the content of a folder not read yet. */
 type Row =
   | { kind: "entry"; entry: TreeEntry; level: number; setSize: number; position: number }
@@ -35,13 +44,13 @@ function iconOf(entry: TreeEntry, expanded: boolean) {
 /**
  * The files of a branch, as a tree that reads each folder once it is opened. The keyboard moves
  * in it as in any tree: up and down, right to open or go in, left to close or go up, Enter to open
- * a file. A file changed in the page carries M; a file written by a tool, a lock.
+ * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock.
  */
 export function FileExplorer({
   projectId,
   branch,
   selected,
-  modified,
+  marks,
   expanded,
   onToggle,
   onOpen,
@@ -50,8 +59,8 @@ export function FileExplorer({
   branch: string;
   /** The file open in the editor. */
   selected: string | undefined;
-  /** The files changed in the page, on this branch. */
-  modified: ReadonlySet<string>;
+  /** The drafts of the branch, by path. */
+  marks: ReadonlyMap<string, DraftMark>;
   expanded: ReadonlySet<string>;
   onToggle: (folder: string, open: boolean) => void;
   onOpen: (entry: TreeEntry) => void;
@@ -189,7 +198,7 @@ export function FileExplorer({
         const isFolder = entry.type === "folder";
         const isOpen = isFolder && expanded.has(entry.path);
         const Icon = iconOf(entry, isOpen);
-        const isModified = modified.has(entry.path);
+        const mark = marks.get(entry.path);
         const locked = !isFolder && readOnlyReason(entry.path) !== undefined;
         const submodule = entry.type === "submodule";
         return (
@@ -207,7 +216,8 @@ export function FileExplorer({
             aria-label={[
               entry.name,
               locked && "lecture seule",
-              isModified && "modifié dans cette page",
+              mark && WORDS[mark.kind],
+              mark?.attention && "à fusionner",
               submodule && "sous-module",
             ]
               .filter(Boolean)
@@ -237,9 +247,16 @@ export function FileExplorer({
             <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">{entry.name}</span>
             {locked && <Lock aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
-            {isModified && (
-              <span aria-hidden className="shrink-0 font-mono text-xs text-status-waiting">
-                M
+            {mark && (
+              <span
+                aria-hidden
+                className={cn(
+                  "shrink-0 font-mono text-xs",
+                  mark.attention ? "text-destructive" : "text-status-waiting",
+                )}
+              >
+                {LETTERS[mark.kind]}
+                {mark.attention && "!"}
               </span>
             )}
           </div>

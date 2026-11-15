@@ -1,3 +1,9 @@
+{
+	# The admin endpoint, on this machine. The image of the tool, where the code of the projects
+	# runs too, turns it off (CADDY_ADMIN=off).
+	admin {$CADDY_ADMIN:localhost:2019}
+}
+
 # SITE_ADDRESS set to a domain name turns on automatic HTTPS.
 {$SITE_ADDRESS::8080} {
 	encode

@@ -2,7 +2,7 @@ import { chmod, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
+import { Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 
 import { CommandError, runCommand } from "#src/command";
 import { type AppEnv, ENV } from "#src/env";
@@ -52,6 +52,9 @@ export class WorkspacesService implements OnModuleInit {
       '#!/bin/sh\ncase "$1" in\n  Username*) echo "x-access-token" ;;\n  *) echo "$NOCODE_GIT_TOKEN" ;;\nesac\n',
     );
     await chmod(this.askpass, 0o755);
+    // The users of the projects live in the container: a new one makes them again first.
+    const logger = new Logger(WorkspacesService.name);
+    await this.isolation.restore(this.root, (message) => logger.warn(message));
   }
 
   private home(projectId: string) {

@@ -115,33 +115,27 @@ jobs:
           # end feature:workflow
           pnpm turbo run test $filters
 
-  # The stack of docker-compose.prod.yml, built from this commit: the images build, start and
-  # serve the app through Caddy.
+  # The image of the tool (ADR 0021), built from this commit: it starts on an empty volume and
+  # serves the app through Caddy.
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      COMPOSE: docker compose -f docker-compose.prod.yml --env-file .env.prod
     steps:
       - uses: actions/checkout@v7
 
-      # The example, filled in with test values. Without a domain name, Caddy serves plain HTTP
-      # on port 80.
-      - &env-prod
-        name: Create .env.prod
+      - name: Build the image
+        run: docker build -t nocode .
+
+      # Without SITE_ADDRESS, Caddy serves plain HTTP on port 80. Healthy once the API answers.
+      - name: Start it on an empty volume
         run: |
-          # The values that must be a URL, a path or a long secret; then ci-test for the others.
-          cp .env.prod.example .env.prod
-          sed -i 's/^SITE_ADDRESS=$/SITE_ADDRESS=:80/' .env.prod
-          sed -i -E 's/^([A-Z0-9_]+)=$/\1=ci-test/' .env.prod
-          $COMPOSE config --quiet
-
-      # All at once, so that they build side by side.
-      - name: Build the images
-        run: $COMPOSE build
-
-      - name: Start the stack
-        run: $COMPOSE up -d --wait web
+          docker run -d --name nocode -p 80:80 -v nocode-data:/data nocode
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' nocode)
+            if [ "$status" = healthy ]; then break; fi
+            sleep 5
+          done
+          test "$status" = healthy
 
       - name: Health and page, through Caddy
         run: |
@@ -158,7 +152,6 @@ jobs:
           grep -q ' 404' gone.txt
           if grep -qi immutable gone.txt; then exit 1; fi
 
-      - &stack-logs
-        name: Logs of the stack
-        if: failure() && hashFiles('.env.prod') != ''
-        run: $COMPOSE logs
+      - name: Logs of the image
+        if: failure()
+        run: docker logs nocode

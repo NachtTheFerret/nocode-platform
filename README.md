@@ -132,29 +132,21 @@ telle que vous la remplissez.
 
 ## Livraison
 
-Un Dockerfile par app, à construire depuis la racine (`docker build -f apps/api/Dockerfile .`).
-Ceux des apps générées par `turbo gen` reprennent celui de `apps/api` ou de `apps/web`.
+L'outil s'installe en une seule image ([ADR 0021](docs/decisions/0021-une-seule-image.md)) : le
+`Dockerfile` de la racine réunit Caddy, l'API, l'exécuteur, Postgres et Valkey, que lance
+`apps/supervisor`. `docker build -t nocode .`, puis une commande `docker run` : pas à pas, avec
+l'image publiée ou depuis le dépôt, la mise à jour et la sauvegarde, dans
+[docs/deploiement.md](docs/deploiement.md). Caddy y est le seul service publié ; il obtient le
+certificat HTTPS de `SITE_ADDRESS` et relaie `/api` vers l'API ; la page est revalidée à chaque
+visite, les fichiers construits sont gardés en cache.
+
+Les Dockerfile de `apps/api` et `apps/web` restent les modèles des apps que crée `turbo gen`.
 
 L'API applique les migrations en attente à son démarrage, sans retour en arrière. Avant de livrer
 une version qui en apporte, copiez la base : en développement, `docker compose -f
-docker/compose.yaml exec -T postgres pg_dump -U postgres -Fc nocode_platform > avant.dump` ; en
-production, la même commande sur le service `postgres` de `docker-compose.prod.yml`, avec le nom
-de sa base. La
-migration des applications (ADR 0017) déplace les environnements : c'est le cas.
-
-Pas à pas sur un serveur Debian : [docs/deploiement.md](docs/deploiement.md).
-
-En production, `docker-compose.prod.yml` se lance avec `.env.prod` (copie de
-`.env.prod.example`) : `BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -f
-docker-compose.prod.yml --env-file .env.prod up -d --build`. La variable garde identique une
-image qui n'a pas changé : sans elle, chaque livraison recrée Postgres. Caddy est le seul service exposé ; il obtient le certificat HTTPS de `SITE_ADDRESS`
-et relaie `/api` vers l'API ; la page est revalidée à chaque visite, les fichiers construits
-sont gardés en cache. Derrière une plateforme qui tient déjà les ports 80 et 443 (Coolify,
-Dokploy…), retirer les `ports` du service `web` et mettre `SITE_ADDRESS=:80` : la plateforme
-se charge du domaine et du HTTPS (le job `images` de la CI, qui joint Caddy sur `localhost`,
-demande alors ses ports par un fichier d'override). Docker ne fait pas
-tourner les logs des conteneurs par défaut : sur le serveur, `"log-driver": "local"` dans
-`/etc/docker/daemon.json` les limite.
+docker/compose.yaml exec -T postgres pg_dump -U postgres -Fc nocode_platform > avant.dump` ; dans
+l'image, `docker exec -u postgres nocode pg_dump -Fc nocode > avant.dump`. La migration des
+applications (ADR 0017) déplace les environnements : c'est le cas.
 
 La CI (`.github/workflows/ci.yml`) lance toutes ses vérifications sur chaque push sur `main` et
 chaque pull request.

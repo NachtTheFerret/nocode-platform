@@ -60,12 +60,16 @@ ne l'attendent pas. Les travaux vivent en mémoire : un redémarrage les oublie.
 - Les commandes partent sans shell, avec un environnement minimal (rien de celui de l'exécuteur,
   son secret surtout), sans hook, sans la configuration git de la machine, avec une limite de
   durée (`COMMAND_TIMEOUT_MS`) et de sortie.
-- Dans son image, l'exécuteur tourne en root, avec les seules capacités que lui donne la pile :
-  il crée un utilisateur système par projet (`p_` et 24 chiffres hexadécimaux de son id), qui
-  possède son dossier, fermé aux autres, et lance les commandes du projet sous cet utilisateur
-  (`ISOLATE`, `auto` par défaut : en root sous Linux seulement).
-- La pile de production le met sur un réseau à lui et à l'API, sans Postgres ni Caddy, et ne
-  publie pas son port.
+- Dans l'image de l'outil (ADR 0021), l'exécuteur tourne en root : il crée un utilisateur système
+  par projet (`p_` et 24 chiffres hexadécimaux de son id), qui possède son dossier, fermé aux
+  autres, et lance les commandes du projet sous cet utilisateur (`ISOLATE`, `auto` par défaut :
+  en root sous Linux seulement).
+- Les utilisateurs vivent dans le conteneur, les dossiers dans le volume : dans un nouveau
+  conteneur (une mise à jour), l'exécuteur refait à son démarrage l'utilisateur de chaque projet,
+  avec les numéros du propriétaire de son dossier. Sans cela, un projet pourrait prendre ceux d'un
+  autre, et lire ses fichiers.
+- Il n'écoute que sur `127.0.0.1` ; le code des projets, qui tourne dans le même conteneur, n'a
+  pas son secret.
 
 ## Développement
 
@@ -76,4 +80,4 @@ ne l'attendent pas. Les travaux vivent en mémoire : un redémarrage les oublie.
   (`ALLOW_FILE_REMOTES`, réservé aux tests).
 - Les `@repo/*` sont bundlés : leurs dépendances externes doivent aussi être déclarées ici
   (voir `docs/decisions/0004-dependances-des-apps-bundlees.md`).
-- Image : `docker build -f apps/executor/Dockerfile .` depuis la racine.
+- Image : celle de l'outil, le `Dockerfile` de la racine (`docs/deploiement.md`).

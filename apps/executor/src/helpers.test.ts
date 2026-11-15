@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -177,17 +177,21 @@ describe("Isolation", () => {
   it("creates the user of a project once, then remembers it", async () => {
     const calls: string[] = [];
     let exists = false;
-    const isolation = new Isolation(true, async (bin, args) => {
-      calls.push([bin, ...args].join(" "));
-      if (bin === "id" && args[0] === "-u" && !exists)
-        throw new CommandError("exit", 1, "no such user");
-      if (bin === "useradd") exists = true;
-      return {
-        stdout: Buffer.from(args[0] === "-u" ? "1001\n" : "1002\n"),
-        stderr: "",
-        exitCode: 0,
-      };
-    });
+    const isolation = new Isolation(
+      true,
+      async (bin, args) => {
+        calls.push([bin, ...args].join(" "));
+        if (bin === "id" && args[0] === "-u" && !exists)
+          throw new CommandError("exit", 1, "no such user");
+        if (bin === "useradd") exists = true;
+        return {
+          stdout: Buffer.from(args[0] === "-u" ? "1001\n" : "1002\n"),
+          stderr: "",
+          exitCode: 0,
+        };
+      },
+      async () => undefined,
+    );
     expect(await isolation.account(id, "/workspaces/x")).toEqual({ uid: 1001, gid: 1002 });
     expect(await isolation.account(id, "/workspaces/x")).toEqual({ uid: 1001, gid: 1002 });
     expect(calls.filter((call) => call.startsWith("useradd"))).toHaveLength(1);
@@ -201,6 +205,83 @@ describe("Isolation", () => {
       "chown -R 1001:1002 /workspaces/x",
       "chmod -R u+rwX,go-rwx /workspaces/x",
     ]);
+  });
+
+  it("makes the user of a project again with the numbers that own its folder", async () => {
+    // A new container (an update): the folder is in the volume, its user is gone.
+    const calls: string[] = [];
+    const isolation = new Isolation(
+      true,
+      async (bin, args) => {
+        calls.push([bin, ...args].join(" "));
+        if (bin === "id" && calls.length === 1) throw new CommandError("exit", 1, "no such user");
+        return {
+          stdout: Buffer.from(args[0] === "-u" ? "998\n" : "997\n"),
+          stderr: "",
+          exitCode: 0,
+        };
+      },
+      async () => ({ uid: 998, gid: 997 }),
+    );
+    expect(await isolation.account(id, "/workspaces/x")).toEqual({ uid: 998, gid: 997 });
+    expect(calls).toContain("groupadd --system --gid 997 p_0f8b3c1e2a4d4b6f8c9e1a2b");
+    expect(calls).toContain(
+      "useradd --system --no-create-home --home-dir /workspaces/x --shell /usr/sbin/nologin --uid 998 --gid 997 p_0f8b3c1e2a4d4b6f8c9e1a2b",
+    );
+  });
+
+  it("gives a new project a user of its own, its folder still root's", async () => {
+    const calls: string[] = [];
+    const isolation = new Isolation(
+      true,
+      async (bin, args) => {
+        calls.push([bin, ...args].join(" "));
+        if (bin === "id" && calls.length === 1) throw new CommandError("exit", 1, "no such user");
+        return { stdout: Buffer.from("996\n"), stderr: "", exitCode: 0 };
+      },
+      async () => ({ uid: 0, gid: 0 }),
+    );
+    await isolation.account(id, "/workspaces/x");
+    expect(calls.some((call) => call.startsWith("groupadd"))).toBe(false);
+    expect(calls.some((call) => call.endsWith("--user-group p_0f8b3c1e2a4d4b6f8c9e1a2b"))).toBe(
+      true,
+    );
+  });
+
+  it("makes the users of every project folder again when the executor starts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "executor-restore-"));
+    const broken = "1f8b3c1e-2a4d-4b6f-8c9e-1a2b3c4d5e6f";
+    try {
+      await mkdir(join(root, id));
+      await mkdir(join(root, broken));
+      // Not a project: another folder, a file.
+      await mkdir(join(root, "lost+found"));
+      await writeFile(join(root, `${id}.txt`), "");
+      const made: string[] = [];
+      const isolation = new Isolation(
+        true,
+        async (bin, args) => {
+          if (bin === "id" && args[0] === "-u" && !made.includes(args[1] ?? "")) {
+            throw new CommandError("exit", 1, "no such user");
+          }
+          if (bin === "groupadd" && args.at(-1) === projectUser(broken)) {
+            throw new CommandError("exit", 4, "GID '996' already exists");
+          }
+          if (bin === "useradd") made.push(args.at(-1) ?? "");
+          return { stdout: Buffer.from("998\n"), stderr: "", exitCode: 0 };
+        },
+        async (path) => (path.endsWith(broken) ? { uid: 996, gid: 996 } : { uid: 998, gid: 998 }),
+      );
+      const warnings: string[] = [];
+      await isolation.restore(root, (message) => warnings.push(message));
+      expect(made).toEqual([projectUser(id)]);
+      // One that cannot be made is said, and stops nothing else.
+      expect(warnings).toEqual([
+        `The user of project ${broken} cannot be made: The command failed (4): GID '996' already exists`,
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("does nothing when it is off", async () => {

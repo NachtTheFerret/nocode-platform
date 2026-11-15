@@ -1,0 +1,17 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "env": [
+        "LOG_LEVEL",
+        "EXECUTOR_SECRET",
+        "WORKSPACES_DIR",
+        "ISOLATE",
+        "COMMAND_TIMEOUT_MS",
+        "ALLOW_FILE_REMOTES"
+      ],
+      "inputs": ["$TURBO_DEFAULT$", ".env"]
+    }
+  }
+}

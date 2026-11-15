@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
-import { completeEnv, envDirs, parseFeatures, projectName } from "#scripts/bootstrap";
+import { completeEnv, envDirs, parseFeatures, projectName, sharedSecret } from "#scripts/bootstrap";
 
 describe("projectName", () => {
   it("names a fresh copy of the template after its folder", () => {
@@ -73,5 +73,22 @@ describe("envDirs", () => {
       writeFileSync(join(root, dir, ".env.example"), "");
     }
     expect(envDirs(root)).toEqual(["docker", "apps/shop", "packages/db"]);
+  });
+});
+
+describe("sharedSecret", () => {
+  // The executor made first keeps its secret when the API gets its .env, and the other way round.
+  it("takes the value an app has already, or makes one", () => {
+    const root = mkdtempSync(join(tmpdir(), "bootstrap-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const dirs = ["apps/api", "apps/executor"];
+    const fresh = sharedSecret(root, dirs, "EXECUTOR_SECRET");
+    expect(fresh).toMatch(/^[0-9a-f]{64}$/);
+    for (const dir of dirs) {
+      mkdirSync(join(root, dir), { recursive: true });
+    }
+    writeFileSync(join(root, "apps/api/.env"), "PORT=3000\nEXECUTOR_SECRET=\n");
+    writeFileSync(join(root, "apps/executor/.env"), `EXECUTOR_SECRET=${"ab".repeat(32)}\n`);
+    expect(sharedSecret(root, dirs, "EXECUTOR_SECRET")).toBe("ab".repeat(32));
   });
 });

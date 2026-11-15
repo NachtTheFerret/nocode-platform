@@ -22,10 +22,11 @@ s'installe à part (installeur autonome ou `npm install --global pnpm@12`).
 3. `pnpm --filter @repo/web exec playwright install chromium` (tests navigateur et e2e).
 4. `pnpm turbo run dev`
 
-| App   | URL                                              |
-| ----- | ------------------------------------------------ |
-| Front | http://localhost:5173                            |
-| API   | http://localhost:3000, documentation sur `/docs` |
+| App       | URL                                              |
+| --------- | ------------------------------------------------ |
+| Front     | http://localhost:5173                            |
+| API       | http://localhost:3000, documentation sur `/docs` |
+| Exécuteur | http://localhost:3200, appelé par l'API seule    |
 
 Ensuite, chaque jour : `pnpm infra:up`, puis `pnpm turbo run dev`. Les services de dev
 prennent des ports fixes : un projet à la fois, après `pnpm infra:down` dans l'autre.

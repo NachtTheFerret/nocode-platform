@@ -317,6 +317,32 @@ export const jobSchema = z.object({
   steps: z.array(jobStepSchema),
 });
 
+/** An application of Dev, as the executor runs it (ADR 0020). */
+export const devApplicationSchema = z.object({
+  applicationId: z.uuid(),
+  name: z.string(),
+  slug: z.string(),
+  status: z.enum(["running", "restarting", "stopped"]),
+  /** How many times it started again after a stop it did not ask for. */
+  restarts: z.int(),
+  startedAt: datetime.nullable(),
+  /** The end of what it wrote: its logs, its last start included. */
+  output: z.string(),
+});
+
+/** The Dev of a project: the commit it runs, its latest deploy, and each of its applications. */
+export const devStateSchema = z.object({
+  branch: z.string(),
+  /** The head of its branch in the repository; null while the branch is not there yet. */
+  head: z.string().nullable(),
+  /** The commit Dev runs, and since when; null before its first deploy. */
+  commit: z.string().nullable(),
+  deployedAt: datetime.nullable(),
+  /** Its latest deploy, as the executor keeps it until it restarts. */
+  job: jobSchema.nullable(),
+  applications: z.array(devApplicationSchema),
+});
+
 /** The latest jobs, the latest first: kept by the executor until it restarts. */
 export const jobsSchema = z.object({ jobs: z.array(jobSchema) });
 
@@ -325,3 +351,4 @@ export const startChecksSchema = z.object({ branch: branchNameSchema });
 export const jobsQuerySchema = z.object({ branch: branchNameSchema.optional() });
 
 export type Job = z.infer<typeof jobSchema>;
+export type DevState = z.infer<typeof devStateSchema>;

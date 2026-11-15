@@ -428,7 +428,7 @@ describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
         environment: "production",
       });
       const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
-      expect(dev).toMatchObject({ branch: "dev", commit: head });
+      expect(dev).toMatchObject({ branch: "dev", commit: head, deployedAt: expect.any(String) });
       expect(dev.apps).toEqual([
         expect.objectContaining({ id: "api", port, status: "running", restarts: 0 }),
       ]);

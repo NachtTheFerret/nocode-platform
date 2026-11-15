@@ -5,6 +5,7 @@ import { Module } from "@nestjs/common";
 import { LOOKUP } from "#src/projects/addresses";
 import { AdminClient } from "#src/projects/admin-client";
 import { ConnectionTestsController } from "#src/projects/connection-tests.controller";
+import { DevController } from "#src/projects/dev.controller";
 import { DevService } from "#src/projects/dev.service";
 import { DraftsController } from "#src/projects/drafts.controller";
 import { DraftsService } from "#src/projects/drafts.service";
@@ -30,6 +31,7 @@ import { ViewsService } from "#src/projects/views.service";
     RepositoryController,
     DraftsController,
     JobsController,
+    DevController,
   ],
   providers: [
     ProjectsService,

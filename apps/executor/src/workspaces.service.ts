@@ -490,6 +490,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         valkeyPassword: current?.valkeyPassword ?? devPassword(),
         slot: current?.slot ?? null,
         commit: current?.commit ?? null,
+        deployedAt: current?.deployedAt ?? null,
       };
       await this.devStore.write(projectId, next);
       return next;
@@ -507,6 +508,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     return {
       branch: config.branch,
       commit: config.commit,
+      deployedAt: config.deployedAt ?? null,
       apps: config.apps.map(({ id, port }) => ({
         id,
         port,
@@ -568,7 +570,12 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       },
       start: async () => {
         await this.stopDevApps(projectId);
-        await this.devStore.write(projectId, { ...config, slot, commit: job.commit });
+        await this.devStore.write(projectId, {
+          ...config,
+          slot,
+          commit: job.commit,
+          deployedAt: new Date().toISOString(),
+        });
         await this.startDevApps(projectId, { ...config, slot });
         return this.waitForDev(projectId, config);
       },

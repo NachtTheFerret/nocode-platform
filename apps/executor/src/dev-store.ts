@@ -20,6 +20,8 @@ export type DevConfig = {
   /** The folder Dev runs from, `a` or `b` in `dev/`, and its commit: none before a deploy. */
   slot: "a" | "b" | null;
   commit: string | null;
+  /** When that commit started to run; none before a deploy (an older file has none either). */
+  deployedAt?: string | null;
 };
 
 /** The ports of Dev, 4100 to 4999 by default: none of the tool's own. */

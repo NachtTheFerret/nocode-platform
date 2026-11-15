@@ -1,6 +1,6 @@
 import { randomBytes, randomUUIDv7 } from "node:crypto";
 
-import { ConflictException, Inject, Injectable, Logger } from "@nestjs/common";
+import { ConflictException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import {
   applicationsTable,
   type Db,
@@ -9,6 +9,7 @@ import {
   projectsTable,
   repositoriesTable,
 } from "@repo/db";
+import type { DevState } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
 
 import { DB } from "#src/database";
@@ -185,6 +186,78 @@ export class DevService {
       if (!(error instanceof ExecutorError && error.statusCode === 404)) throw error;
     }
     if (running !== head) await this.redeploy(projectId);
+  }
+
+  /** The environment that is Dev: 404 for one the tool does not deploy. */
+  private async devEnvironment(projectId: string, environmentId: string) {
+    const [environment] = await this.db
+      .select({
+        branch: environmentsTable.branch,
+        deployedByTool: environmentsTable.deployedByTool,
+      })
+      .from(environmentsTable)
+      .where(
+        and(eq(environmentsTable.id, environmentId), eq(environmentsTable.projectId, projectId)),
+      );
+    if (!environment) throw new NotFoundException("No such environment in this project");
+    if (!environment.deployedByTool) {
+      throw new NotFoundException("The tool does not deploy this environment");
+    }
+    return environment;
+  }
+
+  /**
+   * What Dev runs: its commit, the head of its branch, its latest deploy, and each application
+   * with its state and the end of what it wrote. Before a first deploy, no commit and no state.
+   */
+  async state(projectId: string, environmentId: string): Promise<DevState> {
+    const environment = await this.devEnvironment(projectId, environmentId);
+    const [dev, workspace, jobs, applications] = await Promise.all([
+      this.executor.describeDev(projectId).catch((error: unknown) => {
+        if (error instanceof ExecutorError && error.statusCode === 404) return null;
+        throw error;
+      }),
+      this.executor.describeWorkspace(projectId),
+      this.executor.jobs(projectId, undefined, "dev"),
+      this.db
+        .select({
+          id: applicationsTable.id,
+          slug: applicationsTable.slug,
+          name: applicationsTable.name,
+        })
+        .from(applicationsTable)
+        .where(and(eq(applicationsTable.projectId, projectId), eq(applicationsTable.type, "api")))
+        .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id)),
+    ]);
+    const branch = dev?.branch ?? environment.branch ?? DEV_BRANCH;
+    const running = new Map((dev?.apps ?? []).map((app) => [app.id, app]));
+    return {
+      branch,
+      head: workspace.branches.find((known) => known.name === branch)?.head ?? null,
+      commit: dev?.commit ?? null,
+      deployedAt: dev?.deployedAt ?? null,
+      job: jobs.jobs[0] ?? null,
+      applications: applications.map((application) => {
+        const app = running.get(application.slug);
+        return {
+          applicationId: application.id,
+          name: application.name,
+          slug: application.slug,
+          status: app?.status ?? "stopped",
+          restarts: app?.restarts ?? 0,
+          startedAt: app?.startedAt ?? null,
+          output: app?.output ?? "",
+        };
+      }),
+    };
+  }
+
+  /** « Redéployer »: Dev deployed again from the head of its branch, its job to follow. */
+  async deployNow(projectId: string, environmentId: string) {
+    await this.devEnvironment(projectId, environmentId);
+    const job = await this.redeploy(projectId);
+    if (!job) throw new NotFoundException("The tool does not deploy this environment");
+    return job;
   }
 
   /** Stops the Dev of a project, and removes its database: a Dev already gone is no error. */

@@ -269,6 +269,10 @@ export class ProjectsController {
     description:
       "The project has an environment of that name or identifier, or its applications changed",
   })
+  @ApiServiceUnavailableResponse({
+    description:
+      "Dev: the executor does not answer, or has no bases for it (dev_unavailable); nothing is saved",
+  })
   addEnvironment(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: environmentDeploymentsSchema })
@@ -284,6 +288,10 @@ export class ProjectsController {
   @ApiOkResponse({ standardSchema: environmentSchema })
   @ApiConflictResponse({
     description: "The project has an environment of that name, or its applications changed",
+  })
+  @ApiServiceUnavailableResponse({
+    description:
+      "Dev: the executor does not answer, or has no bases for it (dev_unavailable); nothing is saved",
   })
   saveEnvironment(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,

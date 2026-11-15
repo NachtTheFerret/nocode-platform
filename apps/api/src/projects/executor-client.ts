@@ -107,8 +107,9 @@ export interface ExecutorDevApp {
 
 export interface ExecutorDev {
   branch: string;
-  /** The commit Dev runs; null before its first deploy. */
+  /** The commit Dev runs, and since when; null before its first deploy. */
   commit: string | null;
+  deployedAt: string | null;
   apps: ExecutorDevApp[];
 }
 
@@ -276,10 +277,10 @@ export class ExecutorClient {
     return this.call<Job>("POST", projectId, "jobs", { body: { kind: "migrations", ...input } });
   }
 
-  /** The checks of a project, of a branch if asked: not the deploys of Dev. */
-  jobs(projectId: string, branch: string | undefined) {
+  /** The jobs of a kind, the checks by default, of a branch if asked: the latest first. */
+  jobs(projectId: string, branch: string | undefined, kind: Job["kind"] = "checks") {
     return this.call<{ jobs: Job[] }>("GET", projectId, "jobs", {
-      query: { kind: "checks", ...(branch === undefined ? {} : { branch }) },
+      query: { kind, ...(branch === undefined ? {} : { branch }) },
     });
   }
 

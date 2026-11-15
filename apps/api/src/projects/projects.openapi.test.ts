@@ -36,14 +36,16 @@ describe("the document of the routes of the projects", () => {
 
     expect(await answersOf()).toEqual({
       listProjects: ["200"],
+      readDev: ["200", "400", "404", "503"],
+      deployDev: ["202", "400", "404", "503"],
       createProject: ["201", "400", "409"],
       renameProject: ["200", "400", "404"],
       deleteProject: ["204", "400", "404", "503"],
       addApplication: ["201", "400", "404", "409"],
       renameApplication: ["200", "400", "404", "409"],
       deleteApplication: ["204", "400", "404"],
-      addEnvironment: ["201", "400", "404", "409"],
-      saveEnvironment: ["200", "400", "404", "409"],
+      addEnvironment: ["201", "400", "404", "409", "503"],
+      saveEnvironment: ["200", "400", "404", "409", "503"],
       deleteEnvironment: ["204", "400", "404"],
       testConnection: ["200", "400"],
       readEnvironmentMeta: relayed,

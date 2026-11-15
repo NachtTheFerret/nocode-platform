@@ -264,10 +264,9 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return job;
   }
 
-  async jobs(projectId: string, branch: string | undefined) {
+  async jobs(projectId: string, branch: string | undefined, kind: Job["kind"] = "checks") {
     this.record("jobs", projectId);
-    // The checks only, as the real one answers kind=checks.
-    const jobs = (this.jobsOf.get(projectId) ?? []).filter((job) => job.kind === "checks");
+    const jobs = (this.jobsOf.get(projectId) ?? []).filter((job) => job.kind === kind);
     return { jobs: branch === undefined ? jobs : jobs.filter((job) => job.branch === branch) };
   }
 
@@ -377,13 +376,14 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return {
       branch: dev.branch,
       commit: dev.commit,
+      deployedAt: dev.commit === null ? null : "2026-11-15T12:00:00.000Z",
       apps: dev.apps.map(({ id, port }) => ({
         id,
         port,
         status: "running",
         restarts: 0,
-        startedAt: null,
-        output: "",
+        startedAt: "2026-11-15T12:00:00.000Z",
+        output: `${id} écoute sur le port ${port}\n`,
       })),
     };
   }

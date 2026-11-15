@@ -1,0 +1,194 @@
+import "./styles.css";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+
+import {
+  getDeployDevMockHandler,
+  getListEnvironmentRunsMockHandler,
+  getListEnvironmentWorkflowsMockHandler,
+  getListProjectsMockHandler,
+  getReadDevMockHandler,
+  getReadEnvironmentEngineMockHandler,
+  getReadEnvironmentHealthMockHandler,
+  getReadEnvironmentPlanMockHandler,
+} from "#src/api/generated/api.msw";
+import type { DevState, Job, Project } from "#src/api/generated/api.schemas";
+import { engine, health, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const DEV = "0198f0b2-0000-7000-8000-0000000000d1";
+
+/** Boutique with Dev, which the tool deploys. */
+const boutique: Project = {
+  ...project,
+  environments: [
+    ...project.environments,
+    {
+      id: DEV,
+      slug: "dev",
+      name: "Dev",
+      icon: null,
+      color: null,
+      branch: null,
+      protected: false,
+      deployedByTool: true,
+      createdAt: "2026-11-15T10:00:00.000Z",
+      deployments: [{ applicationId: MAIN_API, url: "http://127.0.0.1:4100", keySetAt: null }],
+    },
+  ],
+};
+
+const step = (name: Job["steps"][number]["name"], status: Job["steps"][number]["status"]) => ({
+  name,
+  status,
+  startedAt: null,
+  endedAt: null,
+  exitCode: status === "failed" ? 1 : null,
+  output: status === "failed" ? "api:build: error TS2304: Cannot find name 'orders'." : "",
+});
+
+const deploy = (status: Job["status"], steps: Job["steps"]): Job => ({
+  id: "0198f0b2-0000-7000-8000-0000000000d2",
+  kind: "dev",
+  branch: "dev",
+  commit: "b".repeat(40),
+  status,
+  createdAt: "2026-11-15T10:00:00.000Z",
+  startedAt: "2026-11-15T10:00:00.000Z",
+  endedAt: status === "running" ? null : "2026-11-15T10:01:00.000Z",
+  steps,
+});
+
+/** Dev runs a, its branch went to b, whose build failed; its API restarted twice. */
+const failed: DevState = {
+  branch: "dev",
+  head: "b".repeat(40),
+  commit: "a".repeat(40),
+  deployedAt: "2026-11-15T09:00:00.000Z",
+  job: deploy("failed", [
+    step("checkout", "passed"),
+    step("install", "passed"),
+    step("build", "failed"),
+    step("database", "skipped"),
+    step("start", "skipped"),
+  ]),
+  applications: [
+    {
+      applicationId: MAIN_API,
+      name: "API principale",
+      slug: "api",
+      status: "running",
+      restarts: 2,
+      startedAt: "2026-11-15T09:00:00.000Z",
+      // Long enough to scroll: its last line at the bottom.
+      output: `${'{"level":30,"msg":"Mapped a route"}\n'.repeat(200)}{"level":30,"msg":"Nest application successfully started"}\n`,
+    },
+  ],
+};
+
+const worker = mockApi(
+  getListProjectsMockHandler({ projects: [boutique] }),
+  getReadEnvironmentHealthMockHandler(health),
+  getReadEnvironmentEngineMockHandler(engine),
+  getReadEnvironmentPlanMockHandler(),
+  getListEnvironmentWorkflowsMockHandler(workflows),
+  getListEnvironmentRunsMockHandler(runs),
+  getReadDevMockHandler(failed),
+);
+
+const page = "/projects/boutique/environments/dev";
+
+describe("the code Dev runs", () => {
+  it("says the commit Dev runs, a branch that went further, and a deploy that failed with its steps", async () => {
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+
+    await expect.element(card.getByText("aaaaaaa")).toBeVisible();
+    await expect.element(card.getByText("bbbbbbb")).toBeVisible();
+    await expect.element(card.getByText(/n'est pas encore déployé/)).toBeVisible();
+    await expect
+      .element(
+        card.getByText(
+          "Dernier déploiement en échec : construction. Dev fait tourner le code d'avant.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(card.getByText("relancée 2 fois", { exact: false })).toBeVisible();
+
+    await card.getByRole("button", { name: "Voir le détail" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Déploiement de dev" });
+    await expect
+      .element(dialog.getByText("Cannot find name 'orders'", { exact: false }))
+      .toBeVisible();
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+
+    await card.getByRole("button", { name: "Journaux de API principale" }).click();
+    const logs = screen.getByRole("dialog", { name: "Journaux de API principale" });
+    await expect
+      .element(logs.getByText("Nest application successfully started", { exact: false }))
+      .toBeVisible();
+    // Opened on its last lines.
+    const pre = logs.getByText("Nest application successfully started", { exact: false }).element();
+    expect(pre.scrollTop + pre.clientHeight).toBeGreaterThanOrEqual(pre.scrollHeight - 1);
+  });
+
+  it("deploys again when asked, and says the deploy under way", async () => {
+    let state = failed;
+    let asked = 0;
+    worker.use(
+      getReadDevMockHandler(() => state),
+      getDeployDevMockHandler(() => {
+        asked += 1;
+        state = {
+          ...failed,
+          job: deploy("running", [
+            step("checkout", "passed"),
+            step("install", "running"),
+            step("build", "pending"),
+            step("database", "pending"),
+            step("start", "pending"),
+          ]),
+        };
+        return state.job!;
+      }),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+    await card.getByRole("button", { name: "Redéployer" }).click();
+
+    await expect
+      .element(card.getByRole("status"))
+      .toHaveTextContent("Déploiement en cours : installation (pnpm install)");
+    expect(asked).toBe(1);
+    // Not twice at once.
+    await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeDisabled();
+  });
+
+  it("says why Dev cannot be read", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/dev", () =>
+        HttpResponse.json(
+          {
+            statusCode: 503,
+            problem: "executor_unavailable",
+            message: "The executor does not answer",
+          },
+          { status: 503 },
+        ),
+      ),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+    await expect
+      .element(card.getByText("Le serveur d'exécution ne répond pas : réessayez dans un instant."))
+      .toBeVisible();
+  });
+
+  it("shows nothing of it in an environment the tool does not deploy", async () => {
+    const screen = await renderApp("/projects/boutique/environments/local");
+    await expect.element(screen.getByRole("region", { name: "Santé" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("region", { name: "Code déployé" }))
+      .not.toBeInTheDocument();
+  });
+});

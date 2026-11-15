@@ -3382,6 +3382,72 @@ describe("the Dev of a project", () => {
     expect(executor.devs.has(id)).toBe(false);
   });
 
+  it("says what Dev runs: its commit, the head of its branch, its latest deploy, each API", async () => {
+    const { id, applications } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(DEV)
+      .expect(201);
+    const { body: state } = await api()
+      .get(`/projects/${id}/environments/${environment.id}/dev`)
+      .expect(200);
+    const head = executor.workspaces.get(id)!.branches.get("dev")!;
+    expect(state).toEqual({
+      branch: "dev",
+      head,
+      commit: head,
+      deployedAt: "2026-11-15T12:00:00.000Z",
+      job: expect.objectContaining({ kind: "dev", branch: "dev" }),
+      // The API only: a web app is not deployed by Dev yet.
+      applications: [
+        {
+          applicationId: applications[0]!.id,
+          name: "API principale",
+          slug: "api",
+          status: "running",
+          restarts: 0,
+          startedAt: "2026-11-15T12:00:00.000Z",
+          output: "api écoute sur le port 4100\n",
+        },
+      ],
+    });
+  });
+
+  it("deploys Dev again when asked, and only an environment the tool deploys", async () => {
+    const { id, applications } = await project();
+    const { body: dev } = await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    const { body: job } = await api()
+      .post(`/projects/${id}/environments/${dev.id}/dev/deploy`)
+      .expect(202);
+    expect(job).toMatchObject({ kind: "dev", branch: "dev", status: "queued" });
+    expect(deploys(id)).toBe(2);
+
+    const { body: staging } = await api()
+      .post(`/projects/${id}/environments`)
+      .send({
+        name: "Staging",
+        deployments: [
+          {
+            application: applications[0]!.id,
+            deployed: true,
+            url: "http://staging.test",
+            key: KEY,
+          },
+          { application: applications[1]!.id, deployed: false },
+        ],
+      })
+      .expect(201);
+    await api().get(`/projects/${id}/environments/${staging.id}/dev`).expect(404);
+    await api().post(`/projects/${id}/environments/${staging.id}/dev/deploy`).expect(404);
+    await api().get(`/projects/${id}/environments/${randomUUID()}/dev`).expect(404);
+    expect(deploys(id)).toBe(2);
+
+    // The executor down: 503, said as such.
+    executor.down = true;
+    const { body } = await api().get(`/projects/${id}/environments/${dev.id}/dev`).expect(503);
+    expect(body.problem).toBe("executor_unavailable");
+  });
+
   it("reaches Dev on this machine even when ENVIRONMENT_ADDRESSES is public", async () => {
     const server = createServer(serveAdminApi);
     const url = await listen(server);

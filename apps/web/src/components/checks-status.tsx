@@ -1,7 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleX, LoaderCircle, Play } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { getListJobsQueryKey, startChecks, useListJobs } from "#src/api/generated/api";
 import type { Job } from "#src/api/generated/api.schemas";
@@ -11,7 +11,7 @@ import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { cn } from "#src/lib/utils";
 
-const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
+export const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
   checkout: "Récupération du code",
   install: "Installation (pnpm install)",
   checks: "Vérifications (types, lint)",
@@ -30,7 +30,68 @@ const STEP_STATES: Record<Job["steps"][number]["status"], string> = {
   skipped: "sautée",
 };
 
-const running = (job: Job | undefined) => job?.status === "queued" || job?.status === "running";
+/** A job that has not ended yet: its page reads it again. */
+export const running = (job: Job | null | undefined) =>
+  job?.status === "queued" || job?.status === "running";
+
+/** The steps of a job, each with what it wrote, in a dialog. */
+export function JobDialog({
+  job,
+  open,
+  onOpenChange,
+  title,
+}: {
+  job: Job;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: ReactNode;
+}) {
+  return (
+    <DialogShell
+      open={open}
+      onOpenChange={onOpenChange}
+      className="flex max-h-[min(calc(100dvh-2rem),48rem)] w-[min(calc(100vw-2rem),56rem)] max-w-none flex-col gap-3 p-5"
+    >
+      <Dialog.Title className="text-base font-semibold">{title}</Dialog.Title>
+      <Dialog.Description className="text-sm text-muted-foreground">
+        {job.commit ? (
+          <>
+            Commit <code className="font-mono">{job.commit.slice(0, 7)}</code>, lancé{" "}
+            <Time value={job.createdAt} />.
+          </>
+        ) : (
+          "En attente du serveur d'exécution."
+        )}
+      </Dialog.Description>
+      <ol className="flex min-h-0 flex-col gap-3 overflow-auto">
+        {job.steps.map((step) => (
+          <li key={step.name} className="flex flex-col gap-1">
+            <span className="text-sm">
+              <span className="font-medium">{STEP_NAMES[step.name]}</span> :{" "}
+              <span
+                className={cn(
+                  step.status === "failed" && "text-destructive",
+                  step.status === "passed" && "text-status-completed",
+                )}
+              >
+                {STEP_STATES[step.status]}
+              </span>
+              {step.exitCode !== null && step.exitCode !== 0 && ` (code ${step.exitCode})`}
+            </span>
+            {step.output !== "" && (
+              <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap">
+                {step.output}
+              </pre>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="flex justify-end">
+        <Dialog.Close render={<Button variant="ghost" />}>Fermer</Dialog.Close>
+      </div>
+    </DialogShell>
+  );
+}
 
 /**
  * The checks of the branch, the CI of the tool (ADR 0019): the latest job, read again while it
@@ -123,51 +184,16 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
       </div>
       {failure !== undefined && <p className="text-destructive">{failure}</p>}
       {latest !== undefined && (
-        <DialogShell
+        <JobDialog
+          job={latest}
           open={open}
           onOpenChange={setOpen}
-          className="flex max-h-[min(calc(100dvh-2rem),48rem)] w-[min(calc(100vw-2rem),56rem)] max-w-none flex-col gap-3 p-5"
-        >
-          <Dialog.Title className="text-base font-semibold">
-            Vérifications de <code className="font-mono">{branch}</code>
-          </Dialog.Title>
-          <Dialog.Description className="text-sm text-muted-foreground">
-            {latest.commit ? (
-              <>
-                Commit <code className="font-mono">{latest.commit.slice(0, 7)}</code>, lancées{" "}
-                <Time value={latest.createdAt} />.
-              </>
-            ) : (
-              "En attente du serveur d'exécution."
-            )}
-          </Dialog.Description>
-          <ol className="flex min-h-0 flex-col gap-3 overflow-auto">
-            {latest.steps.map((step) => (
-              <li key={step.name} className="flex flex-col gap-1">
-                <span className="text-sm">
-                  <span className="font-medium">{STEP_NAMES[step.name]}</span> :{" "}
-                  <span
-                    className={cn(
-                      step.status === "failed" && "text-destructive",
-                      step.status === "passed" && "text-status-completed",
-                    )}
-                  >
-                    {STEP_STATES[step.status]}
-                  </span>
-                  {step.exitCode !== null && step.exitCode !== 0 && ` (code ${step.exitCode})`}
-                </span>
-                {step.output !== "" && (
-                  <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap">
-                    {step.output}
-                  </pre>
-                )}
-              </li>
-            ))}
-          </ol>
-          <div className="flex justify-end">
-            <Dialog.Close render={<Button variant="ghost" />}>Fermer</Dialog.Close>
-          </div>
-        </DialogShell>
+          title={
+            <>
+              Vérifications de <code className="font-mono">{branch}</code>
+            </>
+          }
+        />
       )}
     </div>
   );

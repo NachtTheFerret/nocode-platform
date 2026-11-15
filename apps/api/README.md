@@ -199,6 +199,15 @@ commit (`baseSha`, null pour un nouveau fichier).
   `POST …/repository/checks` les relance, `GET …/repository/jobs` et `…/jobs/:jobId` en donnent
   l'état et la fin des journaux ; l'éditeur montre le dernier.
 
+- **Dev (ADR 0020, 0021).** Un environnement « déployé par l'outil » (`deployedByTool`, un par
+  projet) est Dev : l'exécuteur construit sa branche et lance chaque API du projet, avec sa base.
+  L'API donne la clé de chaque API et prend l'adresse que l'exécuteur donne ; elle redéploie Dev
+  après chaque commit sur sa branche, une récupération qui l'a déplacée, ou une nouvelle API.
+  `GET …/environments/:environmentId/dev` dit le commit qui tourne, la tête de sa branche, son
+  dernier déploiement et l'état de chaque API avec ses journaux ;
+  `POST …/environments/:environmentId/dev/deploy` le redéploie. À la création d'un dépôt depuis
+  le monorepo de départ, l'API fait écrire et commiter sa première migration par l'exécuteur.
+
 Commandes : `pnpm turbo run dev --filter=@repo/api`, avec le `.env` qu'écrit `pnpm bootstrap`,
 et `pnpm turbo run openapi --filter=@repo/api`, qui écrit `openapi.json` pour le client du
 front.

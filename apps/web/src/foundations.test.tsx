@@ -5,7 +5,7 @@ import "./styles.css";
 import { Menu } from "@base-ui/react/menu";
 import { X } from "lucide-react";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
@@ -58,6 +58,40 @@ const transitions = () =>
 const within = (element: Element) =>
   transitions().filter((transition) =>
     element.contains((transition.effect as KeyframeEffect | null)?.target ?? null),
+  );
+
+/**
+ * Records, from now on, each property that starts to move: what a test reads of a motion, whatever
+ * the load. A fade of 150 ms is often over, and gone from `document.getAnimations()`, by the time a
+ * busy machine finds its element; its `transitionrun` was sent all the same. One that has not been
+ * sent yet still runs. Returns what moved, or moves, in an element and in what is inside it: each
+ * property once, sorted.
+ */
+function recordTransitions() {
+  const runs: TransitionEvent[] = [];
+  const record = (event: TransitionEvent) => void runs.push(event);
+  document.addEventListener("transitionrun", record, true);
+  onTestFinished(() => document.removeEventListener("transitionrun", record, true));
+  return (element: Element) =>
+    [
+      ...new Set([
+        ...runs
+          .filter((run) => element.contains(run.target as Node))
+          .map((run) => run.propertyName),
+        ...within(element).map((transition) => transition.transitionProperty),
+      ]),
+    ].toSorted();
+}
+
+/**
+ * The longest transition of `element`, in milliseconds, read from its style: the one it came in
+ * with, a transition taking its duration from the style it goes to.
+ */
+const longest = (element: Element) =>
+  Math.max(
+    ...getComputedStyle(element)
+      .transitionDuration.split(",")
+      .map((time) => Number.parseFloat(time) * (time.trim().endsWith("ms") ? 1 : 1000)),
   );
 
 describe("the text and the targets", () => {
@@ -154,12 +188,13 @@ describe("the theme", () => {
     applyPreferences({ ...DEFAULT_PREFERENCES, theme: "dark" });
     const screen = await render(<Button variant="outline">Réessayer</Button>);
     await expect.element(screen.getByRole("button")).toBeVisible();
+    const moved = recordTransitions();
 
     applyPreferences({ ...DEFAULT_PREFERENCES, theme: "light" });
 
-    expect(transitions()).toEqual([]);
+    expect(moved(document.documentElement)).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(transitions()).toEqual([]);
+    expect(moved(document.documentElement)).toEqual([]);
     expect(document.documentElement.dataset.switching).toBeUndefined();
   });
 });
@@ -178,32 +213,30 @@ function RowMenu() {
 describe("a menu", () => {
   it("comes in with a short fade from its trigger, opened with a pointer", async () => {
     const screen = await render(<RowMenu />);
+    const moved = recordTransitions();
 
     await screen.getByRole("button", { name: "Actions" }).click();
 
     const popup = screen.getByRole("menu");
     await expect.element(popup).toBeVisible();
-    const moving = within(popup.element());
-    expect(moving.map((transition) => transition.transitionProperty).toSorted()).toEqual([
-      "opacity",
-      "scale",
-    ]);
-    expect(
-      moving.every((transition) => Number(transition.effect?.getTiming().duration) <= 150),
-    ).toBe(true);
+    await expect.poll(() => moved(popup.element())).toEqual(["opacity", "scale"]);
+    expect(longest(popup.element())).toBeLessThanOrEqual(150);
   });
 
   it("opens at once from the keyboard, and closes at once with Escape", async () => {
     const screen = await render(<RowMenu />);
     screen.getByRole("button", { name: "Actions" }).element().focus();
+    const moved = recordTransitions();
 
     await userEvent.keyboard("{Enter}");
 
     const popup = screen.getByRole("menu");
     await expect.element(popup).toHaveAttribute("data-instant");
-    expect(within(popup.element())).toEqual([]);
+    const element = popup.element();
+    expect(moved(element)).toEqual([]);
     await userEvent.keyboard("{Escape}");
     await expect.element(popup).not.toBeInTheDocument();
+    expect(moved(element)).toEqual([]);
   });
 });
 
@@ -220,13 +253,12 @@ describe("a segmented control", () => {
         onChange={() => {}}
       />,
     );
+    const moved = recordTransitions();
 
     await userEvent.tab();
 
     expect(document.activeElement?.textContent).toBe("Sombre");
-    expect(transitions().map((transition) => transition.transitionProperty)).not.toContain(
-      "box-shadow",
-    );
+    expect(moved(document.documentElement)).not.toContain("box-shadow");
   });
 
   it("slides its thumb under the next choice, which it was drawn under at once", async () => {
@@ -281,6 +313,7 @@ describe("a control", () => {
 
 describe("a dialog", () => {
   it("comes in with a short fade the first time too, though it mounts already open", async () => {
+    const moved = recordTransitions();
     // As the palette and the sheet of shortcuts do: their code loads as they are first asked for.
     const screen = await render(
       <DialogShell open onOpenChange={() => {}} label="Palette">
@@ -291,19 +324,9 @@ describe("a dialog", () => {
     const dialog = screen.getByRole("dialog", { name: "Palette" });
     await expect.element(dialog).toBeInTheDocument();
     const backdrop = document.querySelector(".motion-backdrop")!;
-    expect(
-      within(dialog.element())
-        .map((transition) => transition.transitionProperty)
-        .toSorted(),
-    ).toEqual(["opacity", "scale"]);
-    expect(within(backdrop).map((transition) => transition.transitionProperty)).toEqual([
-      "opacity",
-    ]);
-    expect(
-      within(dialog.element()).every(
-        (transition) => Number(transition.effect?.getTiming().duration) <= 150,
-      ),
-    ).toBe(true);
+    await expect.poll(() => moved(dialog.element())).toEqual(["opacity", "scale"]);
+    await expect.poll(() => moved(backdrop)).toEqual(["opacity"]);
+    expect(longest(dialog.element())).toBeLessThanOrEqual(150);
     // And the focus in it from the first frame: typing is never held back.
     await expect.element(dialog).toHaveFocus();
   });

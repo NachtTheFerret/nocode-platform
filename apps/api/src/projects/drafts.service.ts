@@ -1,0 +1,237 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { type Db, draftsTable } from "@repo/db";
+import {
+  CONFLICT_MARKER,
+  type commitDraftsSchema,
+  type Draft,
+  type DraftSummary,
+  type saveDraftSchema,
+} from "@repo/schemas";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import type { z } from "zod";
+
+import { DB } from "#src/database";
+import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
+import { RepositoryService } from "#src/projects/repository.service";
+
+type Row = typeof draftsTable.$inferSelect;
+
+const kindOf = (row: Row): DraftSummary["kind"] =>
+  row.content === null ? "deleted" : row.baseSha === null ? "added" : "modified";
+
+const draftOf = (row: Row): Draft => ({
+  branch: row.branch,
+  path: row.path,
+  content: row.content,
+  base: row.base,
+  baseSha: row.baseSha,
+  updatedAt: row.updatedAt.toISOString(),
+});
+
+/**
+ * The drafts of the editor (ADR 0019): kept by the platform, by branch and path, saved as they
+ * are typed; merged with what the branch committed since; committed together, after which they go.
+ */
+@Injectable()
+export class DraftsService {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(RepositoryService) private readonly repositories: RepositoryService,
+    @Inject(ExecutorClient) private readonly executor: ExecutorClient,
+  ) {}
+
+  private where(projectId: string, branch: string, path: string) {
+    return and(
+      eq(draftsTable.projectId, projectId),
+      eq(draftsTable.branch, branch),
+      eq(draftsTable.path, path),
+    );
+  }
+
+  /** The row as it was read: unchanged since, by its text and base (a timestamp read in
+   * JavaScript loses its microseconds). */
+  private unchanged(row: Row) {
+    return and(
+      this.where(row.projectId, row.branch, row.path),
+      sql`${draftsTable.content} is not distinct from ${row.content}`,
+      eq(draftsTable.base, row.base),
+    );
+  }
+
+  private async row(projectId: string, branch: string, path: string) {
+    const [row] = await this.db
+      .select()
+      .from(draftsTable)
+      .where(this.where(projectId, branch, path));
+    if (!row) throw new ExecutorError(404, "not_found", `No draft of ${path} on ${branch}`);
+    return row;
+  }
+
+  /** The drafts of a branch, each with whether the branch changed its file since it started. */
+  async list(projectId: string, branch: string) {
+    await this.repositories.existing(projectId);
+    const rows = await this.db
+      .select()
+      .from(draftsTable)
+      .where(and(eq(draftsTable.projectId, projectId), eq(draftsTable.branch, branch)))
+      // By code point, as git sorts paths: not by the collation of the database.
+      .then((found) => found.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)));
+    const status = await this.executor.status(projectId, {
+      branch,
+      paths: rows.map((row) => row.path),
+    });
+    const current = new Map(status.files.map((file) => [file.path, file.sha]));
+    return {
+      branch,
+      head: status.head,
+      drafts: rows.map((row) => ({
+        path: row.path,
+        kind: kindOf(row),
+        base: row.base,
+        baseSha: row.baseSha,
+        updatedAt: row.updatedAt.toISOString(),
+        stale: (current.get(row.path) ?? null) !== row.baseSha,
+        conflicted: row.content?.includes(CONFLICT_MARKER) ?? false,
+      })),
+    };
+  }
+
+  async get(projectId: string, branch: string, path: string) {
+    await this.repositories.existing(projectId);
+    return draftOf(await this.row(projectId, branch, path));
+  }
+
+  /** Saves a draft as it is typed: the last save wins. */
+  async save(projectId: string, body: z.output<typeof saveDraftSchema>) {
+    await this.repositories.existing(projectId);
+    const [row] = await this.db
+      .insert(draftsTable)
+      .values({ projectId, ...body })
+      .onConflictDoUpdate({
+        target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
+        set: {
+          content: body.content,
+          base: body.base,
+          baseSha: body.baseSha,
+          updatedAt: sql`now()`,
+        },
+      })
+      .returning();
+    return draftOf(row!);
+  }
+
+  /** Gives up a draft: the file is as the branch has it. */
+  async discard(projectId: string, branch: string, path: string) {
+    await this.repositories.existing(projectId);
+    await this.db.delete(draftsTable).where(this.where(projectId, branch, path));
+  }
+
+  /**
+   * Merges a draft with the file at the head of its branch: its base moves to the head. A
+   * deletion keeps deleting the file as it is now; a file the branch deleted is created again.
+   */
+  async merge(projectId: string, branch: string, path: string) {
+    await this.repositories.existing(projectId);
+    const row = await this.row(projectId, branch, path);
+    let content = row.content;
+    let conflicts = 0;
+    let deleted = false;
+    let head: string;
+    let sha: string | null;
+    if (row.content === null) {
+      const status = await this.executor.status(projectId, { branch, paths: [path] });
+      head = status.head;
+      sha = status.files[0]?.sha ?? null;
+      if (sha === null) {
+        // The branch deleted it too: nothing left to draft.
+        await this.db.delete(draftsTable).where(this.where(projectId, branch, path));
+        return {
+          conflicts: 0,
+          deleted: true,
+          draft: { ...draftOf(row), base: head, baseSha: null },
+        };
+      }
+    } else {
+      const merged = await this.executor.merge(projectId, {
+        branch,
+        path,
+        base: row.base,
+        content: row.content,
+      });
+      ({ head, sha, conflicts, deleted } = merged);
+      content = merged.content;
+    }
+    const [updated] = await this.db
+      .update(draftsTable)
+      .set({ content, base: head, baseSha: sha, updatedAt: sql`now()` })
+      .where(this.unchanged(row))
+      .returning();
+    if (!updated) {
+      throw new ExecutorError(
+        409,
+        "branch_moved",
+        "The draft changed during the merge: merge it again",
+      );
+    }
+    return { conflicts, deleted, draft: draftOf(updated) };
+  }
+
+  /**
+   * Commits drafts of a branch on its head, if none is behind the branch nor holds conflict
+   * markers; then they go, unless one was saved again meanwhile.
+   */
+  async commit(projectId: string, body: z.output<typeof commitDraftsSchema>) {
+    await this.repositories.existing(projectId);
+    const paths = [...new Set(body.paths)];
+    const rows = await this.db
+      .select()
+      .from(draftsTable)
+      .where(
+        and(
+          eq(draftsTable.projectId, projectId),
+          eq(draftsTable.branch, body.branch),
+          inArray(draftsTable.path, paths),
+        ),
+      );
+    if (rows.length !== paths.length) {
+      const known = new Set(rows.map((row) => row.path));
+      throw new ExecutorError(
+        404,
+        "not_found",
+        `No draft of ${paths.filter((path) => !known.has(path)).join(", ")}`,
+      );
+    }
+    const conflicted = rows.filter((row) => row.content?.includes(CONFLICT_MARKER));
+    if (conflicted.length > 0) {
+      throw new ExecutorError(
+        409,
+        "draft_conflicts",
+        `Conflicts to settle in ${conflicted.map((row) => row.path).join(", ")}`,
+      );
+    }
+    const status = await this.executor.status(projectId, { branch: body.branch, paths });
+    const current = new Map(status.files.map((file) => [file.path, file.sha]));
+    const stale = rows.filter((row) => (current.get(row.path) ?? null) !== row.baseSha);
+    if (stale.length > 0) {
+      throw new ExecutorError(
+        409,
+        "draft_stale",
+        `The branch changed ${stale.map((row) => row.path).join(", ")} since: merge first`,
+      );
+    }
+    const result = await this.repositories.commit(projectId, {
+      branch: body.branch,
+      parent: status.head,
+      message: body.message,
+      author: body.author,
+      changes: rows.map((row) => ({ path: row.path, content: row.content })),
+    });
+    // What was saved again during the commit stays a draft, behind the branch now.
+    await this.db.transaction(async (tx) => {
+      for (const row of rows) {
+        await tx.delete(draftsTable).where(this.unchanged(row));
+      }
+    });
+    return { ...result, committed: rows.map((row) => row.path).toSorted() };
+  }
+}

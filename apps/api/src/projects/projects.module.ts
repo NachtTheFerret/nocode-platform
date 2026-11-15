@@ -5,6 +5,8 @@ import { Module } from "@nestjs/common";
 import { LOOKUP } from "#src/projects/addresses";
 import { AdminClient } from "#src/projects/admin-client";
 import { ConnectionTestsController } from "#src/projects/connection-tests.controller";
+import { DraftsController } from "#src/projects/drafts.controller";
+import { DraftsService } from "#src/projects/drafts.service";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorClient } from "#src/projects/executor-client";
 import { KeyVault } from "#src/projects/key-vault";
@@ -20,7 +22,12 @@ import { ViewsService } from "#src/projects/views.service";
  * executor holds.
  */
 @Module({
-  controllers: [ProjectsController, ConnectionTestsController, RepositoryController],
+  controllers: [
+    ProjectsController,
+    ConnectionTestsController,
+    RepositoryController,
+    DraftsController,
+  ],
   providers: [
     ProjectsService,
     ViewsService,
@@ -29,6 +36,7 @@ import { ViewsService } from "#src/projects/views.service";
     EnvironmentHealthService,
     ExecutorClient,
     RepositoryService,
+    DraftsService,
     { provide: LOOKUP, useValue: lookup },
   ],
 })

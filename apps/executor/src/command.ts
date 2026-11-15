@@ -18,9 +18,11 @@ export type CommandOptions = {
   /** The most bytes of standard output kept; past it the command is stopped. */
   maxOutput?: number;
   account?: Account;
+  /** Exit codes other than 0 that are an answer, not a failure: `git merge-file`'s conflicts. */
+  accept?: (exitCode: number) => boolean;
 };
 
-export type CommandResult = { stdout: Buffer; stderr: string };
+export type CommandResult = { stdout: Buffer; stderr: string; exitCode: number };
 
 /** Why a command failed: its exit code, a timeout, or an output larger than allowed. */
 export class CommandError extends Error {
@@ -99,8 +101,9 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
     child.on("close", (code) => {
       clearTimeout(timer);
       if (failed) reject(failed);
-      else if (code !== 0) reject(new CommandError("exit", code, err));
-      else resolve({ stdout: Buffer.concat(out), stderr: err });
+      else if (code !== 0 && !(code !== null && options.accept?.(code))) {
+        reject(new CommandError("exit", code, err));
+      } else resolve({ stdout: Buffer.concat(out), stderr: err, exitCode: code ?? 0 });
     });
     child.stdin.on("error", () => {
       // A command that exits before reading its input: its exit code tells what happened.

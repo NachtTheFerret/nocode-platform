@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import {
   type ExecutorClient,
@@ -173,7 +173,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return {
       branch,
       path,
-      sha: sha(),
+      sha: FakeExecutor.blob(content),
       size: Buffer.byteLength(content),
       commit: this.workspace(projectId).branches.get(branch)!,
       encoding: "utf-8" as const,
@@ -212,6 +212,58 @@ export class FakeExecutor implements Public<ExecutorClient> {
       commit,
       parent: input.parent,
       pushed: workspace.remote !== null,
+    };
+  }
+
+  /** The text of a file at a commit, or undefined where there is none. */
+  textAt(projectId: string, commit: string, path: string) {
+    return this.workspace(projectId).trees.get(commit)?.get(path);
+  }
+
+  /** A blob id for a text: equal texts, equal ids, as git's. */
+  static blob(text: string) {
+    return createHash("sha1")
+      .update(`blob ${Buffer.byteLength(text)}\0${text}`)
+      .digest("hex");
+  }
+
+  async status(projectId: string, input: { branch: string; paths: string[] }) {
+    this.record("status", projectId);
+    const workspace = this.workspace(projectId);
+    const head = workspace.branches.get(input.branch);
+    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${input.branch}`);
+    return {
+      head,
+      files: input.paths.map((path) => {
+        const text = this.textAt(projectId, head, path);
+        return { path, sha: text === undefined ? null : FakeExecutor.blob(text) };
+      }),
+    };
+  }
+
+  /** A merge of whole files: one side's change, or the two in conflict markers. */
+  async merge(
+    projectId: string,
+    input: { branch: string; path: string; base: string; content: string },
+  ) {
+    this.record("merge", projectId);
+    const head = this.workspace(projectId).branches.get(input.branch)!;
+    const theirs = this.textAt(projectId, head, input.path);
+    if (theirs === undefined) {
+      return { head, sha: null, content: input.content, conflicts: 0, deleted: true };
+    }
+    const base = this.textAt(projectId, input.base, input.path) ?? "";
+    const sha = FakeExecutor.blob(theirs);
+    if (theirs === base || theirs === input.content) {
+      return { head, sha, content: input.content, conflicts: 0, deleted: false };
+    }
+    if (input.content === base) return { head, sha, content: theirs, conflicts: 0, deleted: false };
+    return {
+      head,
+      sha,
+      content: `<<<<<<< Votre brouillon\n${input.content}=======\n${theirs}>>>>>>> Le dépôt\n`,
+      conflicts: 1,
+      deleted: false,
     };
   }
 

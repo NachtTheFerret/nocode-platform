@@ -58,8 +58,109 @@ const files: Record<string, string> = {
 /** What the explorer asked for: the branch and folder of each read. */
 const asked: string[] = [];
 
+const SHA = "a".repeat(40);
+
+/** The drafts the fake API keeps, by path, and what it was asked. */
+interface FakeDraft {
+  content: string | null;
+  stale?: boolean;
+}
+const serverDrafts = new Map<string, FakeDraft>();
+const saves: unknown[] = [];
+const discards: string[] = [];
+const merges: string[] = [];
+const commits: unknown[] = [];
+let mergeAnswer = { conflicts: 0, deleted: false, content: "" };
+let commitAnswer: { status: number; problem?: string } = { status: 201 };
+
+function resetDrafts() {
+  serverDrafts.clear();
+  saves.length = 0;
+  discards.length = 0;
+  merges.length = 0;
+  commits.length = 0;
+  commitAnswer = { status: 201 };
+}
+
+const draftBody = (path: string, draft: FakeDraft) => ({
+  branch: "main",
+  path,
+  content: draft.content,
+  base: HEAD,
+  baseSha: SHA,
+  updatedAt: "2026-11-15T10:00:00.000Z",
+});
+
+const draftHandlers = [
+  http.get("*/projects/:projectId/repository/drafts", () =>
+    HttpResponse.json({
+      branch: "main",
+      head: HEAD,
+      drafts: [...serverDrafts]
+        .toSorted(([a], [b]) => (a < b ? -1 : 1))
+        .map(([path, draft]) => ({
+          path,
+          kind: draft.content === null ? "deleted" : "modified",
+          base: HEAD,
+          baseSha: SHA,
+          updatedAt: "2026-11-15T10:00:00.000Z",
+          stale: draft.stale ?? false,
+          conflicted: draft.content?.includes("<<<<<<< Votre brouillon") ?? false,
+        })),
+    }),
+  ),
+  http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const draft = serverDrafts.get(path);
+    return draft
+      ? HttpResponse.json(draftBody(path, draft))
+      : HttpResponse.json(
+          { statusCode: 404, problem: "not_found", message: "No draft" },
+          { status: 404 },
+        );
+  }),
+  http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+    const body = (await request.json()) as { path: string; content: string | null };
+    saves.push(body);
+    serverDrafts.set(body.path, { content: body.content });
+    return HttpResponse.json(draftBody(body.path, { content: body.content }));
+  }),
+  http.delete("*/projects/:projectId/repository/drafts", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    discards.push(path);
+    serverDrafts.delete(path);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.post("*/projects/:projectId/repository/drafts/merge", async ({ request }) => {
+    const { path } = (await request.json()) as { path: string };
+    merges.push(path);
+    serverDrafts.set(path, { content: mergeAnswer.content });
+    return HttpResponse.json({
+      conflicts: mergeAnswer.conflicts,
+      deleted: mergeAnswer.deleted,
+      draft: draftBody(path, { content: mergeAnswer.content }),
+    });
+  }),
+  http.post("*/projects/:projectId/repository/commits", async ({ request }) => {
+    if (commitAnswer.status !== 201) {
+      return HttpResponse.json(
+        { statusCode: commitAnswer.status, problem: commitAnswer.problem, message: "Refused" },
+        { status: commitAnswer.status },
+      );
+    }
+    const body = (await request.json()) as { paths: string[] };
+    commits.push(body);
+    for (const path of body.paths) serverDrafts.delete(path);
+    return HttpResponse.json(
+      { branch: "main", commit: "b".repeat(40), parent: HEAD, pushed: true, committed: body.paths },
+      { status: 201 },
+    );
+  }),
+];
+
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
+  ...draftHandlers,
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
   http.get("*/projects/:projectId/repository/tree", ({ request }) => {
     const url = new URL(request.url);
@@ -183,62 +284,6 @@ describe("the editor of a project", () => {
     await expect.element(apps).toHaveFocus();
   });
 
-  it("keeps a change in the page, marks the file, and puts it back", async () => {
-    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
-    await expect.poll(editorText).toContain("AppModule");
-    document.querySelector<HTMLElement>(".cm-content")!.focus();
-    await userEvent.keyboard("// essai");
-
-    await expect.poll(editorText).toContain("// essai");
-    await expect
-      .element(screen.getByRole("status").filter({ hasText: "Modifié dans cette page" }))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("treeitem", { name: "app.module.ts, modifié dans cette page" }))
-      .toBeVisible();
-
-    // Another file and back: the change is still there.
-    await screen.getByRole("treeitem", { name: "package.json" }).click();
-    await expect.poll(editorText).toContain('"name": "boutique"');
-    await expect.element(screen.getByText("JSON", { exact: true })).toBeVisible();
-    await screen.getByRole("treeitem", { name: /^app\.module\.ts/ }).click();
-    await expect.poll(editorText).toContain("// essai");
-
-    await screen.getByRole("button", { name: "Rétablir" }).click();
-    await expect.poll(editorText).not.toContain("// essai");
-    await expect
-      .element(screen.getByRole("treeitem", { name: "app.module.ts" }))
-      .toBeInTheDocument();
-    await expect
-      .element(screen.getByText("Modifié dans cette page", { exact: false }))
-      .not.toBeInTheDocument();
-  });
-
-  it("asks before leaving with changes, and stays when told", async () => {
-    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
-    await expect.poll(editorText).toContain("AppModule");
-    document.querySelector<HTMLElement>(".cm-content")!.focus();
-    await userEvent.keyboard("// essai");
-    await expect.poll(editorText).toContain("// essai");
-
-    await screen.getByRole("link", { name: "Réglages du projet" }).click();
-    const dialog = screen.getByRole("alertdialog", { name: "Quitter l'éditeur ?" });
-    await expect.element(dialog).toBeVisible();
-    await expect.element(dialog.getByText(/^1 fichier modifié dans cette page/)).toBeVisible();
-    await dialog.getByRole("button", { name: "Rester" }).click();
-    await expect.element(dialog).not.toBeInTheDocument();
-    expect(screen.router.state.location.pathname).toBe(editor);
-
-    await screen.getByRole("link", { name: "Réglages du projet" }).click();
-    await screen
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Quitter sans les garder" })
-      .click();
-    await expect
-      .poll(() => screen.router.state.location.pathname)
-      .toBe("/projects/boutique/settings");
-  });
-
   it("opens a file a tool writes read only", async () => {
     const screen = await renderApp(`${editor}?path=pnpm-lock.yaml`);
     await expect.poll(editorText).toContain("lockfileVersion");
@@ -330,5 +375,137 @@ describe("the editor of a project", () => {
     const screen = await renderApp(editor);
     await expect.element(screen.getByText(/À faire sur un écran plus large/)).toBeVisible();
     await expect.element(screen.getByRole("tree")).not.toBeInTheDocument();
+  });
+});
+
+describe("the drafts of the editor", () => {
+  it("saves what is typed as a draft of the branch, marks the file, and gives it up", async () => {
+    resetDrafts();
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("// essai");
+
+    await expect.poll(() => saves.length).toBeGreaterThan(0);
+    expect(saves.at(-1)).toMatchObject({
+      branch: "main",
+      path: "apps/api/app.module.ts",
+      base: HEAD,
+      baseSha: SHA,
+    });
+    expect((saves.at(-1) as { content: string }).content).toContain("// essai");
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+    await expect
+      .element(screen.getByRole("treeitem", { name: "app.module.ts, modifié" }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Changements · 1" })).toBeEnabled();
+
+    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await expect.poll(() => discards).toEqual(["apps/api/app.module.ts"]);
+    await expect.poll(editorText).not.toContain("// essai");
+    await expect.element(screen.getByRole("treeitem", { name: "app.module.ts" })).toBeVisible();
+  });
+
+  it("opens a file with its draft", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });
+    const screen = await renderApp(`${editor}?path=package.json`);
+    await expect.poll(editorText).toContain('"name": "brouillon"');
+    await expect
+      .element(screen.getByRole("treeitem", { name: "package.json, modifié" }))
+      .toBeVisible();
+  });
+
+  it("merges a draft the branch went past, and says the conflicts it leaves", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "mine"\n}\n', stale: true });
+    mergeAnswer = {
+      conflicts: 1,
+      deleted: false,
+      content: "<<<<<<< Votre brouillon\nmine\n=======\ntheirs\n>>>>>>> Le dépôt\n",
+    };
+    const screen = await renderApp(`${editor}?path=package.json`);
+    await expect
+      .element(screen.getByRole("treeitem", { name: "package.json, modifié, à fusionner" }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+
+    await expect.poll(editorText).toContain("<<<<<<< Votre brouillon");
+    await expect.element(screen.getByText(/^1 conflit à résoudre/)).toBeVisible();
+    expect(merges).toEqual(["package.json"]);
+  });
+
+  it("shows a deletion, and keeps the file when asked", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: null });
+    const screen = await renderApp(`${editor}?path=package.json`);
+    await expect
+      .element(screen.getByText("Ce fichier sera supprimé au prochain commit."))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Garder le fichier" }).click();
+    await expect.poll(() => discards).toEqual(["package.json"]);
+    await expect.poll(editorText).toContain('"name": "boutique"');
+  });
+
+  it("commits the drafts checked, with a message and the author, and keeps the author", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "commité"\n}\n' });
+    serverDrafts.set("apps/api/app.module.ts", { content: "behind\n", stale: true });
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 2" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await expect.element(dialog).toBeVisible();
+
+    await expect
+      .element(dialog.getByRole("checkbox", { name: "Commiter apps/api/app.module.ts" }))
+      .toBeDisabled();
+    await expect.element(dialog.getByText("À fusionner dans l'éditeur")).toBeVisible();
+    await expect
+      .element(dialog.getByRole("checkbox", { name: "Commiter package.json" }))
+      .toBeChecked();
+    await dialog.getByRole("button", { name: /package\.json/ }).click();
+    await expect.element(dialog.getByText('  "name": "commité"')).toBeVisible();
+    await expect.element(dialog.getByText("+1 −1")).toBeVisible();
+
+    // Nothing is sent without a message and an author.
+    await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+    await expect.element(dialog.getByText("Écrivez un message de commit")).toBeVisible();
+    expect(commits).toEqual([]);
+
+    await dialog.getByRole("textbox", { name: "Message du commit" }).fill("chore: le nom");
+    await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+    await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+    await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(commits).toEqual([
+      {
+        branch: "main",
+        message: "chore: le nom",
+        author: { name: "Ada", email: "ada@example.com" },
+        paths: ["package.json"],
+      },
+    ]);
+    // The next commit starts from the same author.
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    await expect
+      .element(screen.getByRole("dialog").getByRole("textbox", { name: "Auteur" }))
+      .toHaveValue("Ada");
+  });
+
+  it("says why a commit is refused", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: "x\n" });
+    commitAnswer = { status: 409, problem: "draft_stale" };
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Message du commit" }).fill("m");
+    await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+    await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+    await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+    await expect
+      .element(dialog.getByText(/^La branche a changé un de ces fichiers depuis votre brouillon/))
+      .toBeVisible();
   });
 });

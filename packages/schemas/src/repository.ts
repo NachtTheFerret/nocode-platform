@@ -145,6 +145,10 @@ export const REPOSITORY_PROBLEMS = [
   "not_found",
   "invalid",
   "too_large",
+  /** The branch changed a draft's file since it started: merge it first. */
+  "draft_stale",
+  /** A draft still holds conflict markers. */
+  "draft_conflicts",
 ] as const;
 
 export const repositoryProblemSchema = z.enum(REPOSITORY_PROBLEMS);
@@ -159,3 +163,109 @@ export type Repository = z.infer<typeof repositorySchema>;
 export type RepositoryTree = z.infer<typeof repositoryTreeSchema>;
 export type RepositoryFile = z.infer<typeof repositoryFileSchema>;
 export type RepositoryProblem = z.infer<typeof repositoryProblemSchema>;
+
+/**
+ * A path in the repository, as the executor takes it: relative, with `/`, no `.` or `..` part, no
+ * `.git`, no control character, nothing git would read as an option.
+ */
+export const repositoryPathSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine((path) => {
+    const parts = path.split("/");
+    return (
+      !path.includes("\\") &&
+      // oxlint-disable-next-line no-control-regex -- control characters are what it refuses
+      !/[\u0000-\u001f\u007f]/.test(path) &&
+      !path.startsWith("-") &&
+      parts.every((part) => part !== "" && part !== "." && part !== ".." && part !== ".git")
+    );
+  }, "Un chemin du dépôt, sans « .. », « . », « .git » ni « / » au début ou à la fin");
+
+const objectIdSchema = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de commit");
+
+/** The text a draft holds at most: the most the editor reads of a file. */
+export const MAX_DRAFT_LENGTH = 2 * 1024 * 1024;
+
+/** A draft saved as it is typed: its text (null: the file is deleted), and where it started. */
+export const saveDraftSchema = z.object({
+  branch: branchNameSchema,
+  path: repositoryPathSchema,
+  content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus").nullable(),
+  /** The commit of the branch the file was read at. */
+  base: objectIdSchema,
+  /** The file's blob at `base`; null for a new file. */
+  baseSha: objectIdSchema.nullable(),
+});
+
+export const draftRefSchema = z.object({ branch: branchNameSchema, path: repositoryPathSchema });
+
+export const draftKindSchema = z.enum(["added", "modified", "deleted"]);
+
+export const draftSummarySchema = z.object({
+  path: z.string(),
+  kind: draftKindSchema,
+  base: z.string(),
+  baseSha: z.string().nullable(),
+  updatedAt: datetime,
+  /** The branch changed the file since the draft started: merge it before committing. */
+  stale: z.boolean(),
+  /** It still holds the markers of a conflict a merge left. */
+  conflicted: z.boolean(),
+});
+
+export const draftsSchema = z.object({
+  branch: z.string(),
+  /** The commit the branch is at. */
+  head: z.string(),
+  /** By path. */
+  drafts: z.array(draftSummarySchema),
+});
+
+export const draftSchema = z.object({
+  branch: z.string(),
+  path: z.string(),
+  content: z.string().nullable(),
+  base: z.string(),
+  baseSha: z.string().nullable(),
+  updatedAt: datetime,
+});
+
+/** What a merge did to a draft: its conflicts, or that the branch had deleted the file. */
+export const mergedDraftSchema = z.object({
+  conflicts: z.int(),
+  /** The branch deleted the file since: the draft now creates it again. */
+  deleted: z.boolean(),
+  draft: draftSchema,
+});
+
+/** The markers a merge leaves where both sides changed the same lines. */
+export const CONFLICT_MARKER = "<<<<<<< Votre brouillon";
+
+export const commitDraftsSchema = z.object({
+  branch: branchNameSchema,
+  message: z
+    .string()
+    .trim()
+    .min(1, "Écrivez un message de commit")
+    .max(10_000, "10 000 caractères au plus"),
+  author: z.object({
+    name: z.string().trim().min(1, "Votre nom, pour l'auteur du commit").max(200),
+    email: z.email("Une adresse e-mail").max(320),
+  }),
+  /** The drafts to commit, by path: the others stay. */
+  paths: z.array(repositoryPathSchema).min(1, "Cochez au moins un fichier").max(1000),
+});
+
+export const committedSchema = z.object({
+  branch: z.string(),
+  commit: z.string(),
+  parent: z.string().nullable(),
+  pushed: z.boolean(),
+  /** The drafts the commit took, now gone. */
+  committed: z.array(z.string()),
+});
+
+export type Draft = z.infer<typeof draftSchema>;
+export type DraftSummary = z.infer<typeof draftSummarySchema>;

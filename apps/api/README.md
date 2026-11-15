@@ -171,6 +171,23 @@ requête qui en a besoin, jamais rendu à la page (seuls ses 4 derniers caractè
 - L'image embarque la base du générateur (`dist/generator-base`, copiée par Rspack) et `oxfmt`,
   qui formate le monorepo de départ.
 
+### Les brouillons
+
+La table `drafts` garde les brouillons de l'éditeur, par projet, branche et chemin : leur texte
+(null pour un fichier supprimé), le commit d'où ils partent (`base`) et le blob du fichier à ce
+commit (`baseSha`, null pour un nouveau fichier).
+
+- `GET …/repository/drafts?branch=` liste les brouillons d'une branche, avec leur genre (ajouté,
+  modifié, supprimé), s'ils sont dépassés (`stale` : la branche a changé le fichier depuis) et
+  s'ils gardent des marques de conflit. `GET …/drafts/file`, `PUT …/drafts` (le dernier
+  enregistrement gagne) et `DELETE …/drafts` lisent, enregistrent et abandonnent un brouillon.
+- `POST …/drafts/merge` fusionne un brouillon avec le fichier de la tête de la branche
+  (`git merge-file` dans l'exécuteur) : il part alors de la tête.
+- `POST …/repository/commits` commite les brouillons nommés, sur la tête de la branche, avec
+  l'auteur que donne la page : refus `draft_stale` pour un brouillon dépassé, `draft_conflicts`
+  pour un brouillon qui garde des marques. Les brouillons commités partent, sauf ceux enregistrés
+  de nouveau entre-temps.
+
 Commandes : `pnpm turbo run dev --filter=@repo/api`, avec le `.env` qu'écrit `pnpm bootstrap`,
 et `pnpm turbo run openapi --filter=@repo/api`, qui écrit `openapi.json` pour le client du
 front.

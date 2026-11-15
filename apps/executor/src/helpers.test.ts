@@ -182,7 +182,11 @@ describe("Isolation", () => {
       if (bin === "id" && args[0] === "-u" && !exists)
         throw new CommandError("exit", 1, "no such user");
       if (bin === "useradd") exists = true;
-      return { stdout: Buffer.from(args[0] === "-u" ? "1001\n" : "1002\n"), stderr: "" };
+      return {
+        stdout: Buffer.from(args[0] === "-u" ? "1001\n" : "1002\n"),
+        stderr: "",
+        exitCode: 0,
+      };
     });
     expect(await isolation.account(id, "/workspaces/x")).toEqual({ uid: 1001, gid: 1002 });
     expect(await isolation.account(id, "/workspaces/x")).toEqual({ uid: 1001, gid: 1002 });

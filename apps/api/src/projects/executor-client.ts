@@ -225,6 +225,27 @@ export class ExecutorClient {
     );
   }
 
+  /** The blob of each path at the head of a branch, and the head. */
+  status(projectId: string, input: { branch: string; paths: string[] }) {
+    return this.call<{ head: string; files: { path: string; sha: string | null }[] }>(
+      "POST",
+      projectId,
+      "status",
+      { body: input },
+    );
+  }
+
+  /** A draft merged with the file at the head of its branch. */
+  merge(projectId: string, input: { branch: string; path: string; base: string; content: string }) {
+    return this.call<{
+      head: string;
+      sha: string | null;
+      content: string;
+      conflicts: number;
+      deleted: boolean;
+    }>("POST", projectId, "merges", { body: input });
+  }
+
   fetch(projectId: string, token: string | undefined) {
     return this.call<ExecutorWorkspace>("POST", projectId, "fetch", {
       body: token === undefined ? {} : { token },

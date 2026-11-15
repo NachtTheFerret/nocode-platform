@@ -1,0 +1,181 @@
+import { Link } from "@tanstack/react-router";
+import { GitCommitHorizontal } from "lucide-react";
+import { useId, useState } from "react";
+
+import { useListDrafts } from "#src/api/generated/api";
+import type { Project, Repository } from "#src/api/generated/api.schemas";
+import { ChangesDialog } from "#src/components/changes-dialog";
+import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
+import { FilePane } from "#src/components/file-pane";
+import { PageHeading } from "#src/components/page-heading";
+import { repositoryRefusal } from "#src/components/repository-settings";
+import { Button } from "#src/components/ui/button";
+import { Select } from "#src/components/ui/select";
+import { foldersAbove } from "#src/lib/files";
+import { projectEditorLink } from "#src/lib/links";
+
+const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
+
+/**
+ * The editor of a branch: the tree of its files beside the file open, its drafts marked, and the
+ * Changements dialog that commits them.
+ */
+export function EditorWorkspace({
+  project,
+  repository,
+  branch,
+  path,
+  onOpen,
+  onBranch,
+}: {
+  project: Project;
+  repository: Repository;
+  branch: string;
+  path: string | undefined;
+  onOpen: (path: string) => void;
+  onBranch: (branch: string) => void;
+}) {
+  const drafts = useListDrafts(project.id, { branch }, { query: { staleTime: 10_000 } });
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(path ? foldersAbove(path) : []),
+  );
+  const [changes, setChanges] = useState(false);
+  const branchId = useId();
+
+  // The folders of a file opened, open in the tree: once per file, so that one can close them.
+  const [openedFor, setOpenedFor] = useState(path);
+  if (path !== openedFor) {
+    setOpenedFor(path);
+    if (path) {
+      const missing = foldersAbove(path).filter((folder) => !expanded.has(folder));
+      if (missing.length > 0) setExpanded(new Set([...expanded, ...missing]));
+    }
+  }
+
+  const list = drafts.data?.drafts ?? [];
+  const marks = new Map<string, DraftMark>(
+    list.map((draft) => [
+      draft.path,
+      { kind: draft.kind, attention: draft.stale || draft.conflicted },
+    ]),
+  );
+  const workspace = repository.workspace!;
+  return (
+    <div className="grid h-[calc(100dvh-var(--header-h))] grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)] border-t">
+      <nav aria-label="Explorateur" className="flex min-h-0 flex-col border-r">
+        <div className="flex flex-col gap-2 border-b p-2">
+          <div className="flex flex-col gap-1">
+            <label htmlFor={branchId} className="text-xs font-medium text-muted-foreground">
+              Branche
+            </label>
+            <Select
+              id={branchId}
+              value={branch}
+              className="font-mono"
+              onChange={(event) => onBranch(event.target.value)}
+            >
+              {workspace.branches.map((known) => (
+                <option key={known.name} value={known.name}>
+                  {known.name}
+                  {known.name === workspace.defaultBranch ? " (par défaut)" : ""}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={list.length === 0}
+            onClick={() => setChanges(true)}
+          >
+            <GitCommitHorizontal aria-hidden /> Changements · {list.length}
+          </Button>
+          {drafts.isError && (
+            <p className="text-xs text-destructive">
+              Les brouillons n'ont pas pu se lire : {repositoryRefusal(drafts.error)}
+            </p>
+          )}
+          {repository.remote === null && (
+            <p className="text-xs text-status-waiting">
+              Sans dépôt distant : le code n'existe que dans le serveur d'exécution.
+            </p>
+          )}
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <FileExplorer
+            projectId={project.id}
+            branch={branch}
+            selected={path}
+            marks={marks}
+            expanded={expanded}
+            onToggle={(folder, open) =>
+              setExpanded((current) => {
+                const next = new Set(current);
+                if (open) next.add(folder);
+                else next.delete(folder);
+                return next;
+              })
+            }
+            onOpen={(entry) => onOpen(entry.path)}
+          />
+        </div>
+      </nav>
+      <section aria-label="Éditeur" className="flex min-h-0 min-w-0 flex-col">
+        {path ? (
+          <FilePane
+            key={`${branch}\u0000${path}`}
+            project={project}
+            branch={branch}
+            path={path}
+            summary={list.find((draft) => draft.path === path)}
+          />
+        ) : (
+          <div className="flex flex-col gap-4 p-6">
+            <PageHeading>Éditeur</PageHeading>
+            <p className="text-sm text-muted-foreground">
+              Aucun fichier ouvert : choisissez-en un dans l'explorateur.
+            </p>
+            {list.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <h2 className="text-sm font-semibold">Brouillons sur {branch}</h2>
+                <ul className="flex flex-col gap-1 text-sm">
+                  {list.map((draft) => (
+                    <li key={draft.path}>
+                      <Link
+                        {...projectEditorLink(project.slug, { branch, path: draft.path })}
+                        className="font-mono underline-offset-4 hover:underline"
+                      >
+                        {draft.path}
+                      </Link>{" "}
+                      <span className="text-muted-foreground">
+                        {WORDS[draft.kind]}
+                        {draft.stale
+                          ? ", à fusionner"
+                          : draft.conflicted
+                            ? ", conflits à résoudre"
+                            : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+      {drafts.data && (
+        <ChangesDialog
+          project={project}
+          branch={branch}
+          drafts={drafts.data}
+          open={changes}
+          onOpenChange={setChanges}
+          onOpenFile={(file) => {
+            setChanges(false);
+            onOpen(file);
+          }}
+        />
+      )}
+    </div>
+  );
+}

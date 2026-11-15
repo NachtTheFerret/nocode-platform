@@ -2569,3 +2569,286 @@ describe("the repository of a project", () => {
     expect(executor.calls).toEqual([]);
   });
 });
+
+describe("the drafts of a project", () => {
+  const executor = new FakeExecutor();
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+  const author = { name: "Ada", email: "ada@example.com" };
+
+  /** A project with its starter monorepo on main, and the head of main. */
+  async function started() {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Brouillons", applications: [] })
+      .expect(201);
+    const id = body.id as string;
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const head = executor.workspaces.get(id)!.branches.get("main")!;
+    return { id, head };
+  }
+
+  /** The file as the editor reads it: its text and blob, at the head. */
+  async function read(id: string, path: string) {
+    const { body } = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path })
+      .expect(200);
+    return body as { content: string; sha: string; commit: string };
+  }
+
+  function save(id: string, draft: object) {
+    return api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({ branch: "main", ...draft });
+  }
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) => builder.overrideProvider(ExecutorClient).useValue(executor),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("saves drafts as they are typed, and lists them by kind", async () => {
+    const { id, head } = await started();
+    const file = await read(id, "README.md");
+    await save(id, {
+      path: "README.md",
+      content: "# Changé\n",
+      base: head,
+      baseSha: file.sha,
+    }).expect(200);
+    const last = await save(id, {
+      path: "README.md",
+      content: "# Changé deux fois\n",
+      base: head,
+      baseSha: file.sha,
+    }).expect(200);
+    expect(last.body).toMatchObject({ content: "# Changé deux fois\n", base: head });
+    await save(id, { path: "docs/new.md", content: "Nouveau\n", base: head, baseSha: null }).expect(
+      200,
+    );
+    const turbo = await read(id, "turbo.json");
+    await save(id, { path: "turbo.json", content: null, base: head, baseSha: turbo.sha }).expect(
+      200,
+    );
+
+    const { body } = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(body.head).toBe(head);
+    expect(
+      body.drafts.map((draft: { path: string; kind: string; stale: boolean }) => [
+        draft.path,
+        draft.kind,
+        draft.stale,
+      ]),
+    ).toEqual([
+      ["README.md", "modified", false],
+      ["docs/new.md", "added", false],
+      ["turbo.json", "deleted", false],
+    ]);
+    const draft = await api()
+      .get(`/projects/${id}/repository/drafts/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    expect(draft.body.content).toBe("# Changé deux fois\n");
+
+    await api()
+      .delete(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(204);
+    await api()
+      .get(`/projects/${id}/repository/drafts/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(404);
+  });
+
+  it("commits the drafts checked, with the author given, and keeps the others", async () => {
+    const { id, head } = await started();
+    const readme = await read(id, "README.md");
+    await save(id, {
+      path: "README.md",
+      content: "# Commité\n",
+      base: head,
+      baseSha: readme.sha,
+    }).expect(200);
+    await save(id, {
+      path: "docs/later.md",
+      content: "Plus tard\n",
+      base: head,
+      baseSha: null,
+    }).expect(200);
+    const turbo = await read(id, "turbo.json");
+    await save(id, { path: "turbo.json", content: null, base: head, baseSha: turbo.sha }).expect(
+      200,
+    );
+
+    const { body } = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({
+        branch: "main",
+        message: "docs: le README",
+        author,
+        paths: ["README.md", "turbo.json"],
+      })
+      .expect(201);
+    expect(body).toMatchObject({
+      parent: head,
+      pushed: false,
+      committed: ["README.md", "turbo.json"],
+    });
+    const commit = executor.commits.at(-1)!;
+    expect(commit).toMatchObject({
+      branch: "main",
+      parent: head,
+      message: "docs: le README",
+      author,
+    });
+    expect(commit.changes).toEqual(
+      expect.arrayContaining([
+        { path: "README.md", content: "# Commité\n" },
+        { path: "turbo.json", content: null },
+      ]),
+    );
+    expect((await read(id, "README.md")).content).toBe("# Commité\n");
+    const left = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(left.body.drafts.map((draft: { path: string }) => draft.path)).toEqual([
+      "docs/later.md",
+    ]);
+  });
+
+  it("refuses a draft the branch went past, merges it, and commits once its conflicts are settled", async () => {
+    const { id, head } = await started();
+    const readme = await read(id, "README.md");
+    await save(id, {
+      path: "README.md",
+      content: "# Mon brouillon\n",
+      base: head,
+      baseSha: readme.sha,
+    }).expect(200);
+    // Someone else commits the same file on the branch.
+    await executor.commit(id, {
+      branch: "main",
+      parent: head,
+      message: "Elsewhere",
+      author,
+      changes: [{ path: "README.md", content: "# Leur version\n" }],
+    });
+
+    const listed = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(listed.body.drafts[0]).toMatchObject({ path: "README.md", stale: true });
+    const stale = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({ branch: "main", message: "Mine", author, paths: ["README.md"] })
+      .expect(409);
+    expect(stale.body.problem).toBe("draft_stale");
+
+    const merged = await api()
+      .post(`/projects/${id}/repository/drafts/merge`)
+      .send({ branch: "main", path: "README.md" })
+      .expect(200);
+    expect(merged.body).toMatchObject({ conflicts: 1, deleted: false });
+    expect(merged.body.draft.content).toContain("<<<<<<< Votre brouillon");
+    const conflicted = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({ branch: "main", message: "Mine", author, paths: ["README.md"] })
+      .expect(409);
+    expect(conflicted.body.problem).toBe("draft_conflicts");
+
+    // Settled by hand, on the base the merge gave.
+    await save(id, {
+      path: "README.md",
+      content: "# Les deux\n",
+      base: merged.body.draft.base,
+      baseSha: merged.body.draft.baseSha,
+    }).expect(200);
+    await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({ branch: "main", message: "Mine", author, paths: ["README.md"] })
+      .expect(201);
+    expect((await read(id, "README.md")).content).toBe("# Les deux\n");
+  });
+
+  it("creates again a file the branch deleted since the draft", async () => {
+    const { id, head } = await started();
+    const readme = await read(id, "README.md");
+    await save(id, {
+      path: "README.md",
+      content: "# Gardé\n",
+      base: head,
+      baseSha: readme.sha,
+    }).expect(200);
+    await executor.commit(id, {
+      branch: "main",
+      parent: head,
+      message: "Gone",
+      author,
+      changes: [{ path: "README.md", content: null }],
+    });
+    const { body } = await api()
+      .post(`/projects/${id}/repository/drafts/merge`)
+      .send({ branch: "main", path: "README.md" })
+      .expect(200);
+    expect(body).toMatchObject({ deleted: true, draft: { baseSha: null, content: "# Gardé\n" } });
+    const listed = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(listed.body.drafts[0]).toMatchObject({ kind: "added", stale: false });
+  });
+
+  it("refuses what is not a draft of the repository", async () => {
+    const { id, head } = await started();
+    for (const path of ["../x", "/etc/passwd", "a/.git/config", "-x", "a\\b"]) {
+      await save(id, { path, content: "x", base: head, baseSha: null }).expect(400);
+    }
+    await save(id, { path: "a.ts", content: "x", base: "nope", baseSha: null }).expect(400);
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({ branch: "-x", path: "a.ts", content: "x", base: head, baseSha: null })
+      .expect(400);
+    for (const body of [
+      { message: " ", author, paths: ["a.ts"] },
+      { message: "m", author: { name: "Ada", email: "pas une adresse" }, paths: ["a.ts"] },
+      { message: "m", author, paths: [] },
+    ]) {
+      await api()
+        .post(`/projects/${id}/repository/commits`)
+        .send({ branch: "main", ...body })
+        .expect(400);
+    }
+    const missing = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({ branch: "main", message: "m", author, paths: ["nope.ts"] })
+      .expect(404);
+    expect(missing.body.problem).toBe("not_found");
+  });
+
+  it("has none for a project without a repository", async () => {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Sans dépôt", applications: [] })
+      .expect(201);
+    await api().get(`/projects/${body.id}/repository/drafts`).query({ branch: "main" }).expect(404);
+  });
+});

@@ -50,6 +50,7 @@ export type GitOptions = {
   input?: string | Buffer;
   env?: Record<string, string>;
   maxOutput?: number;
+  accept?: (exitCode: number) => boolean;
 };
 
 /** Runs git on the repository: the arguments go after `git --git-dir=<repo>`. */
@@ -444,6 +445,71 @@ export class Repository {
     } catch (error) {
       remoteFailure(error);
     }
+  }
+
+  /**
+   * The blob of each path at the head of a branch, or null where there is none: what a draft
+   * compares with the blob it started from.
+   */
+  async status(branch: string, paths: string[]) {
+    const head = await this.requireHead(branch);
+    const files = paths.map((path) => repoPath(path));
+    const blobs = new Map<string, string>();
+    if (files.length > 0) {
+      const { stdout } = await this.git(["ls-tree", "-z", head, "--", ...files]);
+      for (const record of stdout.toString().split("\0").filter(Boolean)) {
+        const tab = record.indexOf("\t");
+        const [, kind, sha] = record.slice(0, tab).split(" ");
+        if (kind === "blob") blobs.set(record.slice(tab + 1), sha!);
+      }
+    }
+    return { head, files: files.map((path) => ({ path, sha: blobs.get(path) ?? null })) };
+  }
+
+  /** The blob of a path at a commit, or null where there is none. */
+  private async blobAt(commit: string, path: string) {
+    const type = await this.typeOf(commit, path);
+    if (type === null) return null;
+    if (type !== "blob") throw new InvalidRequest(`${path} is not a file`);
+    return (await this.git(["rev-parse", `${commit}:${path}`])).stdout.toString().trim();
+  }
+
+  /**
+   * Merges a draft started at `base` with the file at the head of the branch, as `git merge-file`
+   * does: the changes of both, and conflict markers where both changed the same lines. A file
+   * deleted on the branch since is a conflict the page settles: nothing to merge into.
+   */
+  async merge(input: { branch: string; path: string; base: string; content: string }) {
+    const file = repoPath(input.path);
+    const base = objectId(input.base);
+    const head = await this.requireHead(input.branch);
+    const theirs = await this.blobAt(head, file);
+    if (theirs === null) {
+      return { head, sha: null, content: input.content, conflicts: 0, deleted: true };
+    }
+    const write = async (text: string) =>
+      (await this.git(["hash-object", "-w", "--stdin"], { input: text })).stdout.toString().trim();
+    const ours = await write(input.content);
+    const ancestor = (await this.blobAt(base, file)) ?? (await write(""));
+    const { stdout, exitCode } = await this.git(
+      [
+        "merge-file",
+        "-p",
+        "--object-id",
+        "-L",
+        "Votre brouillon",
+        "-L",
+        "Base",
+        "-L",
+        "Le dépôt",
+        ours,
+        ancestor,
+        theirs,
+      ],
+      // Its exit code is the number of conflicts; a negative one, read as 255, is a failure.
+      { accept: (code) => code > 0 && code < 128 },
+    );
+    return { head, sha: theirs, content: stdout.toString(), conflicts: exitCode, deleted: false };
   }
 
   /** Takes the branches of the remote as they are: the remote is the reference. */

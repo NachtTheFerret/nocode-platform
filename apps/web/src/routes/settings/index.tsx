@@ -6,6 +6,7 @@ import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { Button } from "#src/components/ui/button";
+import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import {
   type Preferences,
@@ -156,6 +157,35 @@ function SettingsPage() {
             <Button variant="outline" size="sm" onClick={() => resetPreferences(["tables"])}>
               <RotateCcw aria-hidden /> Réinitialiser les colonnes
             </Button>
+          </Setting>
+        </Section>
+
+        <Section title="Commits">
+          <Setting
+            label="Votre nom"
+            hint="Les commits de l'éditeur portent ce nom et cet e-mail, gardés dans ce navigateur jusqu'à l'arrivée des comptes."
+          >
+            <Input
+              aria-label="Votre nom"
+              value={preferences.author.name}
+              autoComplete="name"
+              className="w-64"
+              onChange={(event) =>
+                setPreferences({ author: { ...preferences.author, name: event.target.value } })
+              }
+            />
+          </Setting>
+          <Setting label="Votre e-mail">
+            <Input
+              aria-label="Votre e-mail"
+              type="email"
+              value={preferences.author.email}
+              autoComplete="email"
+              className="w-64"
+              onChange={(event) =>
+                setPreferences({ author: { ...preferences.author, email: event.target.value } })
+              }
+            />
           </Setting>
         </Section>
 

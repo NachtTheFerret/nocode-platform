@@ -40,6 +40,12 @@ export const DATABASE = { name: "nocode", role: "app_rw" };
 /** The Valkey user of the API. */
 export const VALKEY_USER = "nocode";
 
+/**
+ * The executor's role in Postgres and user in Valkey: they make the role, the database and the
+ * Valkey user of each project's Dev (ADR 0021), and nothing else.
+ */
+export const EXECUTOR = { role: "nocode_executor", valkeyUser: "executor" };
+
 /** The users of `/etc/passwd`, by name. */
 export function parsePasswd(text: string) {
   const users = new Map<string, Account>();
@@ -72,14 +78,21 @@ export function pgHba() {
  */
 export function bootstrapSql(secrets: Secrets) {
   const { name, role } = DATABASE;
+  const executor = EXECUTOR.role;
   return `\\set ON_ERROR_STOP on
 \\set password '${secrets.appRwPassword}'
+\\set executor_password '${secrets.executorDatabasePassword}'
 SELECT 'CREATE ROLE ${role}' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${role}')\\gexec
 ALTER ROLE ${role} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'password';
 SELECT 'CREATE DATABASE ${name} OWNER ${role}' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${name}')\\gexec
 -- Its owner alone connects to it; nobody but the superuser to the database postgres.
 REVOKE ALL ON DATABASE ${name} FROM PUBLIC;
 REVOKE ALL ON DATABASE postgres FROM PUBLIC;
+-- The executor makes the roles and the databases of Dev: it can only change those it made, and
+-- reaches the database postgres only, to do so.
+SELECT 'CREATE ROLE ${executor}' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${executor}')\\gexec
+ALTER ROLE ${executor} WITH LOGIN NOSUPERUSER CREATEDB CREATEROLE PASSWORD :'executor_password';
+GRANT CONNECT ON DATABASE postgres TO ${executor};
 `;
 }
 
@@ -100,11 +113,15 @@ export function valkeyConfig() {
 }
 
 /**
- * The users of Valkey: no default user, the API's with its password (as a hash). The other lines
- * stay, as Valkey or a later version of the tool wrote them (the users of the projects' Dev).
+ * The users of Valkey: no default user, the API's and the executor's with their passwords (as a
+ * hash). The executor's may only manage users and clear the keys of a project. The other lines
+ * stay, as Valkey wrote them: the users of the projects' Dev, which the executor makes.
  */
-export function valkeyAcl(existing: string | undefined, password: string) {
-  const ours = new Set(["default", VALKEY_USER]);
+export function valkeyAcl(
+  existing: string | undefined,
+  passwords: { api: string; executor: string },
+) {
+  const ours = new Set(["default", VALKEY_USER, EXECUTOR.valkeyUser]);
   const kept = (existing ?? "")
     .split("\n")
     .map((line) => line.trim())
@@ -112,10 +129,12 @@ export function valkeyAcl(existing: string | undefined, password: string) {
       const [keyword, name] = line.split(/\s+/);
       return keyword === "user" && name !== undefined && !ours.has(name);
     });
-  const hash = createHash("sha256").update(password).digest("hex");
+  const hash = (password: string) => createHash("sha256").update(password).digest("hex");
   return [
     "user default off resetpass -@all",
-    `user ${VALKEY_USER} on #${hash} ~* &* +@all`,
+    `user ${VALKEY_USER} on #${hash(passwords.api)} ~* &* +@all`,
+    `user ${EXECUTOR.valkeyUser} on #${hash(passwords.executor)} ~p_* resetchannels -@all ` +
+      "+acl|setuser +acl|deluser +acl|save +scan +unlink +ping",
     ...kept,
     "",
   ].join("\n");
@@ -191,6 +210,9 @@ export function services({ secrets, env, users }: Context): Service[] {
         PORT: String(PORTS.executor),
         WORKSPACES_DIR: PATHS.workspaces,
         EXECUTOR_SECRET: secrets.executorSecret,
+        // The executor's own role and user, which make those of each project's Dev.
+        DEV_DATABASE_URL: `postgres://${EXECUTOR.role}:${secrets.executorDatabasePassword}@127.0.0.1:${PORTS.postgres}/postgres`,
+        DEV_VALKEY_URL: `redis://${EXECUTOR.valkeyUser}:${secrets.executorValkeyPassword}@127.0.0.1:${PORTS.valkey}`,
         ...optional(env, "LOG_LEVEL", "TZ"),
       },
     },

@@ -237,6 +237,12 @@ export const environmentDeploymentsSchema = z.object({
   branch: branchNameSchema.nullable().optional(),
   /** Its branch read only in the tool. Left out, it stays as it is. */
   protected: z.boolean().optional(),
+  /**
+   * Dev (ADR 0020): the executor deploys each API of the project at each commit on its branch,
+   * at addresses and with keys of the tool's own; `deployments` then names none. Left out, it
+   * stays as it is.
+   */
+  deployedByTool: z.boolean().optional(),
   deployments: deploymentsInput,
 });
 
@@ -294,6 +300,8 @@ export const environmentSchema = z.object({
   branch: z.string().nullable(),
   /** Its branch opens read only in the editor, and takes no commit from the tool. */
   protected: z.boolean(),
+  /** Dev: the executor deploys it at each commit on its branch; its addresses are automatic. */
+  deployedByTool: z.boolean(),
   createdAt: z.iso.datetime({ offset: true }),
   /** In the order the applications were declared. */
   deployments: z.array(deploymentSchema),

@@ -12,7 +12,11 @@
         "ALLOW_FILE_REMOTES",
         "PNPM",
         "CHECK_ARGS",
-        "JOB_STEP_TIMEOUT_MS"
+        "JOB_STEP_TIMEOUT_MS",
+        "DEV_DATABASE_URL",
+        "DEV_VALKEY_URL",
+        "DEV_PORTS",
+        "DEV_START_TIMEOUT_MS"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env"]
     }

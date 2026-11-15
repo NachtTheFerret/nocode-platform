@@ -37,6 +37,7 @@ import {
 } from "@repo/schemas";
 import { z } from "zod";
 
+import { DevService } from "#src/projects/dev.service";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
 
@@ -74,7 +75,10 @@ const OnTheRepository = () =>
 @UseFilters(ExecutorErrorFilter)
 @Controller("projects/:projectId/repository")
 export class RepositoryController {
-  constructor(@Inject(RepositoryService) private readonly repositories: RepositoryService) {}
+  constructor(
+    @Inject(RepositoryService) private readonly repositories: RepositoryService,
+    @Inject(DevService) private readonly dev: DevService,
+  ) {}
 
   /** Its address and token hint, and its branches as the executor holds them (null if down). */
   @Get()
@@ -135,8 +139,15 @@ export class RepositoryController {
   @SerializeOptions({ schema: repositorySchema })
   @ApiOkResponse({ standardSchema: repositorySchema })
   @ApiConflictResponse({ description: "The project has no remote", standardSchema: error })
-  fetchRepository(@Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>) {
-    return this.repositories.fetch(projectId);
+  async fetchRepository(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+  ) {
+    const repository = await this.repositories.fetch(projectId);
+    // Dev deploys again when the fetch moved its branch.
+    if (repository.workspace) {
+      this.dev.inBackground(projectId, this.dev.afterFetch(projectId, repository.workspace));
+    }
+    return repository;
   }
 
   @Post("branches")

@@ -47,6 +47,7 @@ const staging: Environment = {
   color: null,
   branch: null,
   protected: false,
+  deployedByTool: false,
   createdAt: "2026-11-12T09:00:00.000Z",
   deployments: [
     {
@@ -138,6 +139,7 @@ describe("a new environment", () => {
         color: null,
         branch: null,
         protected: false,
+        deployedByTool: false,
         deployments: [
           {
             application: MAIN_API,
@@ -149,6 +151,39 @@ describe("a new environment", () => {
         ],
       },
     ]);
+  });
+
+  it("makes Dev, which the tool deploys: no address, no key, no test", async () => {
+    const tested: unknown[] = [];
+    const sent: unknown[] = [];
+    const dev = { ...staging, name: "Dev", slug: "dev", deployedByTool: true };
+    worker.use(
+      getTestConnectionMockHandler(async ({ request }) => {
+        tested.push(await request.json());
+        return { state: "up", self: "api", revision: 2, ms: 84 };
+      }),
+      getAddEnvironmentMockHandler(async ({ request }) => {
+        sent.push(await request.json());
+        return dev;
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/new");
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Dev");
+    await screen.getByRole("switch", { name: "Déployé par l'outil" }).click();
+
+    await expect.element(screen.getByRole("textbox", { name: "Adresse" })).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("adresse et clé données à l'enregistrement"))
+      .toBeVisible();
+    await expect.element(screen.getByText("pas encore déployée par l'outil")).toBeVisible();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Branche du dépôt" }))
+      .toHaveAttribute("placeholder", "dev");
+    await screen.getByRole("button", { name: "Créer l'environnement" }).click();
+
+    await expect.poll(() => sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ name: "Dev", deployedByTool: true, deployments: [] });
+    expect(tested).toEqual([]);
   });
 
   it("proposes its identifier from its name until one is typed", async () => {
@@ -340,6 +375,7 @@ describe("the settings of an environment", () => {
         color: null,
         branch: null,
         protected: false,
+        deployedByTool: false,
         deployments: [
           { application: MAIN_API, deployed: true, url: "http://localhost:3000" },
           { application: SITE, deployed: true, url: "http://localhost:5173" },

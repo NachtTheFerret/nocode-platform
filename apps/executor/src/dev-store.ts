@@ -1,0 +1,124 @@
+import { randomBytes } from "node:crypto";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { InvalidRequest, PROJECT_ID } from "#src/names";
+
+/** An application of Dev: its folder in `apps/`, its admin key, the port it listens on. */
+export type DevApp = { id: string; adminKey: string; port: number };
+
+/**
+ * The Dev of a project, as the executor keeps it: what to deploy, and where it runs. The API
+ * gives the branch and the applications; the executor makes the ports and the passwords.
+ */
+export type DevConfig = {
+  branch: string;
+  apps: DevApp[];
+  /** The passwords of its role in Postgres and of its user in Valkey: made once. */
+  databasePassword: string;
+  valkeyPassword: string;
+  /** The folder Dev runs from, `a` or `b` in `dev/`, and its commit: none before a deploy. */
+  slot: "a" | "b" | null;
+  commit: string | null;
+};
+
+/** The ports of Dev, 4100 to 4999 by default: none of the tool's own. */
+export type PortRange = { first: number; last: number };
+
+/** The name of an application's folder in `apps/`, which is its package name too. */
+const APP_ID = /^[a-z0-9][a-z0-9-]{0,49}$/;
+
+export function appId(id: string) {
+  if (!APP_ID.test(id)) throw new InvalidRequest(`Not an application folder: ${id}`);
+  return id;
+}
+
+/** A password of Dev: hex, so that it goes in a URL and in SQL as it is. */
+export function devPassword() {
+  return randomBytes(24).toString("hex");
+}
+
+/**
+ * The port of each application: the one it had, or the lowest that no application of any
+ * project holds. Ports stay with their application from one deploy to the next.
+ */
+export function allocatePorts(
+  wanted: string[],
+  current: DevApp[],
+  taken: Set<number>,
+  range: PortRange,
+) {
+  const held = new Set(taken);
+  const ports = new Map<string, number>();
+  for (const app of current) {
+    if (wanted.includes(app.id)) ports.set(app.id, app.port);
+  }
+  for (const port of ports.values()) held.add(port);
+  for (const id of wanted) {
+    if (ports.has(id)) continue;
+    let port = range.first;
+    while (held.has(port)) port += 1;
+    if (port > range.last) throw new InvalidRequest("No port of Dev is free");
+    ports.set(id, port);
+    held.add(port);
+  }
+  return ports;
+}
+
+/**
+ * The configurations of Dev, one file per project in `<workspaces>/.dev`, which root alone
+ * reads: they hold the admin keys and the passwords. Not in the folder of a project, whose
+ * user could change them.
+ */
+export class DevStore {
+  private readonly dir: string;
+
+  constructor(root: string) {
+    this.dir = join(root, ".dev");
+  }
+
+  private path(projectId: string) {
+    if (!PROJECT_ID.test(projectId)) throw new InvalidRequest("The project id must be a uuid");
+    return join(this.dir, `${projectId}.json`);
+  }
+
+  async read(projectId: string): Promise<DevConfig | undefined> {
+    try {
+      return JSON.parse(await readFile(this.path(projectId), "utf8")) as DevConfig;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
+  async write(projectId: string, config: DevConfig) {
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    await chmod(this.dir, 0o700);
+    const path = this.path(projectId);
+    // Written aside, then put in place: a stop halfway leaves the old file whole.
+    await writeFile(`${path}.next`, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    await rename(`${path}.next`, path);
+  }
+
+  async remove(projectId: string) {
+    await rm(this.path(projectId), { force: true });
+  }
+
+  /** Every project that has a Dev. */
+  async list() {
+    let names: string[];
+    try {
+      names = await readdir(this.dir);
+    } catch {
+      return [];
+    }
+    const configs: { projectId: string; config: DevConfig }[] = [];
+    for (const name of names) {
+      const projectId = name.replace(/\.json$/, "");
+      if (!name.endsWith(".json") || !PROJECT_ID.test(projectId)) continue;
+      const config = await this.read(projectId);
+      if (config) configs.push({ projectId, config });
+    }
+    return configs;
+  }
+}

@@ -1,7 +1,28 @@
 import { randomUUID } from "node:crypto";
 
-/** What a job does, step after step: the folder of the branch, its install, its checks. */
-export type StepName = "checkout" | "install" | "checks";
+/**
+ * What a job does, step after step. The checks: the folder of the branch, its install, its
+ * checks. A deploy of Dev: the same folder and install, the build, the database and Valkey of
+ * the project, then the start of its applications. The migrations: the same folder and install,
+ * drizzle-kit, then a commit of what it wrote.
+ */
+export type StepName =
+  | "checkout"
+  | "install"
+  | "checks"
+  | "build"
+  | "database"
+  | "start"
+  | "generate"
+  | "commit";
+
+export type JobKind = "checks" | "dev" | "migrations";
+
+const STEPS: Record<JobKind, StepName[]> = {
+  checks: ["checkout", "install", "checks"],
+  dev: ["checkout", "install", "build", "database", "start"],
+  migrations: ["checkout", "install", "generate", "commit"],
+};
 
 export interface JobStep {
   name: StepName;
@@ -15,7 +36,7 @@ export interface JobStep {
 
 export interface Job {
   id: string;
-  kind: "checks";
+  kind: JobKind;
   branch: string;
   /** The commit it checks out; null until it is read. */
   commit: string | null;
@@ -36,7 +57,7 @@ export function tail(text: string, size = OUTPUT_TAIL) {
   return text.length <= size ? text : `…\n${text.slice(text.length - size)}`;
 }
 
-export function newJob(branch: string): Job {
+export function newJob(branch: string, kind: JobKind = "checks"): Job {
   const step = (name: StepName): JobStep => ({
     name,
     status: "pending",
@@ -47,14 +68,14 @@ export function newJob(branch: string): Job {
   });
   return {
     id: randomUUID(),
-    kind: "checks",
+    kind,
     branch,
     commit: null,
     status: "queued",
     createdAt: new Date().toISOString(),
     startedAt: null,
     endedAt: null,
-    steps: [step("checkout"), step("install"), step("checks")],
+    steps: STEPS[kind].map(step),
   };
 }
 
@@ -68,9 +89,12 @@ export class JobBoard {
     return job;
   }
 
-  list(projectId: string, branch?: string) {
-    const list = this.jobs.get(projectId) ?? [];
-    return branch === undefined ? list : list.filter((job) => job.branch === branch);
+  list(projectId: string, branch?: string, kind?: JobKind) {
+    return (this.jobs.get(projectId) ?? []).filter(
+      (job) =>
+        (branch === undefined || job.branch === branch) &&
+        (kind === undefined || job.kind === kind),
+    );
   }
 
   get(projectId: string, id: string) {

@@ -18,6 +18,8 @@ const secrets: Secrets = {
   valkeyPassword: "2".repeat(48),
   environmentKeysSecret: "3".repeat(64),
   executorSecret: "4".repeat(64),
+  executorDatabasePassword: "5".repeat(48),
+  executorValkeyPassword: "6".repeat(48),
 };
 
 const users = {
@@ -59,6 +61,12 @@ describe("Postgres", () => {
     expect(sql).toContain("NOSUPERUSER NOCREATEDB NOCREATEROLE");
     expect(sql).toContain("REVOKE ALL ON DATABASE nocode FROM PUBLIC");
     expect(sql).toContain("REVOKE ALL ON DATABASE postgres FROM PUBLIC");
+    // The executor makes the roles and databases of Dev, with a role of its own.
+    expect(sql).toContain(`\\set executor_password '${secrets.executorDatabasePassword}'`);
+    expect(sql).toContain(
+      "ALTER ROLE nocode_executor WITH LOGIN NOSUPERUSER CREATEDB CREATEROLE PASSWORD :'executor_password'",
+    );
+    expect(sql).toContain("GRANT CONNECT ON DATABASE postgres TO nocode_executor");
     // Made only when missing.
     expect(sql).toMatch(/SELECT 'CREATE DATABASE nocode OWNER app_rw' WHERE NOT EXISTS .*\\gexec/);
 
@@ -72,6 +80,11 @@ describe("Postgres", () => {
 
 describe("Valkey", () => {
   const hash = createHash("sha256").update(secrets.valkeyPassword).digest("hex");
+  const executorHash = createHash("sha256").update(secrets.executorValkeyPassword).digest("hex");
+  const passwords = { api: secrets.valkeyPassword, executor: secrets.executorValkeyPassword };
+  const executorLine =
+    `user executor on #${executorHash} ~p_* resetchannels -@all ` +
+    "+acl|setuser +acl|deluser +acl|save +scan +unlink +ping";
 
   it("listens on this machine only, every write logged", () => {
     const config = valkeyConfig();
@@ -80,22 +93,27 @@ describe("Valkey", () => {
     expect(config).toContain("aclfile /data/valkey/users.acl\n");
   });
 
-  it("has no default user, and the API's by a hash of its password", () => {
-    const acl = valkeyAcl(undefined, secrets.valkeyPassword);
-    expect(acl).toBe(`user default off resetpass -@all\nuser nocode on #${hash} ~* &* +@all\n`);
+  it("has no default user, the API's and the executor's by a hash of their passwords", () => {
+    const acl = valkeyAcl(undefined, passwords);
+    expect(acl).toBe(
+      `user default off resetpass -@all\nuser nocode on #${hash} ~* &* +@all\n${executorLine}\n`,
+    );
     expect(acl).not.toContain(secrets.valkeyPassword);
+    expect(acl).not.toContain(secrets.executorValkeyPassword);
   });
 
   it("keeps the other users, and sets its own again", () => {
     const existing = [
       "user default on nopass ~* &* +@all",
       "user nocode on #old ~* &* +@all",
+      "user executor on #old ~* +@all",
       "user p_0f8b3c1e on #abc ~p_0f8b3c1e:* resetchannels -@all +@read",
       "",
     ].join("\n");
-    expect(valkeyAcl(existing, secrets.valkeyPassword).split("\n")).toEqual([
+    expect(valkeyAcl(existing, passwords).split("\n")).toEqual([
       "user default off resetpass -@all",
       `user nocode on #${hash} ~* &* +@all`,
+      executorLine,
       "user p_0f8b3c1e on #abc ~p_0f8b3c1e:* resetchannels -@all +@read",
       "",
     ]);
@@ -128,7 +146,7 @@ describe("services", () => {
     });
   });
 
-  it("give the executor its secret and no password of the database or of Valkey", () => {
+  it("give the executor its secret and its own role and user, no password of the API", () => {
     const { env, user } = service("executor");
     // Root: it makes the users of the projects.
     expect(user).toBeUndefined();
@@ -137,6 +155,8 @@ describe("services", () => {
       PORT: "3200",
       WORKSPACES_DIR: "/data/workspaces",
       EXECUTOR_SECRET: secrets.executorSecret,
+      DEV_DATABASE_URL: `postgres://nocode_executor:${secrets.executorDatabasePassword}@127.0.0.1:5432/postgres`,
+      DEV_VALKEY_URL: `redis://executor:${secrets.executorValkeyPassword}@127.0.0.1:6379`,
     });
     const values = Object.values(env).join(" ");
     expect(values).not.toContain(secrets.appRwPassword);

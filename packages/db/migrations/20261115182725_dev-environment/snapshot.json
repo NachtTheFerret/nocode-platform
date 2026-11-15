@@ -1,0 +1,91 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c81ab207-17bd-410f-84bb-b91855ce17d2",
+  "prevIds": [
+    "1f9d7437-aa0c-4d1e-b5fe-279b8bc6b729"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environments",
+        "deployed_by_tool"
+      ],
+      "writes": [
+        "s|col|public.environments.deployed_by_tool",
+        "n|col|public.environments.deployed_by_tool",
+        "e|col|public.environments.deployed_by_tool"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environments",
+        "environments_deployed_by_tool_index"
+      ],
+      "writes": [
+        "s|idx|public.environments_deployed_by_tool_index",
+        "n|idx|public.environments_deployed_by_tool_index",
+        "e|idx|public.environments_deployed_by_tool_index",
+        "n|rel|public.environments_deployed_by_tool_index"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.environments.project_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environments",
+        "name": "deployed_by_tool",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environments",
+        "name": "environments_deployed_by_tool_index",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "project_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"deployed_by_tool\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

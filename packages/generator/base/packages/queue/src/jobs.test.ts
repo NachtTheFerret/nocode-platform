@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { createConnection } from "./connection";
@@ -135,4 +135,32 @@ describe("a job, while Valkey does not answer", () => {
     await downGreets.queue.close();
     down.disconnect();
   }, 1000);
+});
+
+describe("the prefix of the keys", () => {
+  it("puts every key of a queue under VALKEY_PREFIX, so that an ACL keeps a project to its own", async () => {
+    const prefix = `tests-${crypto.randomUUID().slice(0, 8)}`;
+    vi.stubEnv("VALKEY_PREFIX", prefix);
+    const job = defineJob(`tests-prefixed-${crypto.randomUUID()}`, greetSchema);
+    const jobs = job.createQueue(connection);
+    try {
+      await jobs.add({ name: "Ada" });
+      const keys = await connection.keys(`*${jobs.queue.name}*`);
+      expect(keys.length).toBeGreaterThan(0);
+      expect(keys.every((key) => key.startsWith(`${prefix}:`))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      await jobs.queue.obliterate({ force: true });
+      await jobs.queue.close();
+    }
+  });
+
+  it("refuses a prefix that is not a plain name", async () => {
+    vi.stubEnv("VALKEY_PREFIX", "a b:*");
+    try {
+      expect(() => defineJob("tests-bad-prefix", greetSchema).createQueue(connection)).toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

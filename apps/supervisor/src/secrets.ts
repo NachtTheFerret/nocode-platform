@@ -11,6 +11,9 @@ export type Secrets = {
   /** Seals the admin keys of the environments: lost, no key opens any more. */
   environmentKeysSecret: string;
   executorSecret: string;
+  /** The executor's own, to make the database and the Valkey user of each project's Dev. */
+  executorDatabasePassword: string;
+  executorValkeyPassword: string;
 };
 
 /** The size of each secret, in bytes; it is kept in hex. */
@@ -19,6 +22,8 @@ const SIZES: Record<keyof Secrets, number> = {
   valkeyPassword: 24,
   environmentKeysSecret: 32,
   executorSecret: 32,
+  executorDatabasePassword: 24,
+  executorValkeyPassword: 24,
 };
 
 export class SecretsError extends Error {}

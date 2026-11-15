@@ -40,6 +40,26 @@ export function appEnv(runtimeEnv: RuntimeEnv = process.env) {
         .int()
         .positive()
         .default(15 * 60_000),
+      // Dev (ADR 0020, 0021): where the executor makes a role and a database for each project,
+      // with a role that may create them, and a Valkey user, with a user that may run ACL
+      // SETUSER. Without both, Dev cannot run (503).
+      DEV_DATABASE_URL: z.url().optional(),
+      DEV_VALKEY_URL: z.url().optional(),
+      // The ports the applications of Dev listen on, first-last: none of the tool's own.
+      DEV_PORTS: z
+        .string()
+        .regex(/^\d+-\d+$/, "first-last, as 4100-4999")
+        .default("4100-4999")
+        .transform((range) => {
+          const [first, last] = range.split("-").map(Number) as [number, number];
+          return { first, last };
+        })
+        .refine(({ first, last }) => first > 1024 && first <= last && last < 65536, {
+          message: "A range of ports above 1024",
+        }),
+      // The longest an application of Dev may take to answer /health after its start: it
+      // migrates its database first.
+      DEV_START_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

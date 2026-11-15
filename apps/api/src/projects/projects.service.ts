@@ -5,6 +5,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import {
@@ -37,6 +38,7 @@ import type { z } from "zod";
 
 import { DB } from "#src/database";
 import type { AdminTarget } from "#src/projects/admin-client";
+import { DevService } from "#src/projects/dev.service";
 import { KeyVault } from "#src/projects/key-vault";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -68,6 +70,7 @@ const ENVIRONMENT_SLUG = "environments_project_id_slug_index";
 const ENVIRONMENT_NAME = "environments_project_id_name_index";
 const APPLICATION_SLUG = "applications_project_id_slug_index";
 const APPLICATION_NAME = "applications_project_id_name_index";
+const ONE_DEV = "environments_deployed_by_tool_index";
 
 /** Another request took the identifier between the read and the write: so many tries at most. */
 const SLUG_TRIES = 5;
@@ -132,14 +135,32 @@ function conflictOf(error: unknown, what: string) {
   if (isUnique(error, APPLICATION_NAME)) {
     return new ConflictException(`The project has an application named ${what}`);
   }
+  if (isUnique(error, ONE_DEV)) {
+    return new ConflictException("The project has an environment that the tool deploys already");
+  }
   return undefined;
+}
+
+/** Dev names no address: the tool takes those of the executor. */
+function noManualDeployment(body: {
+  deployedByTool?: boolean | undefined;
+  deployments: DeploymentInput[];
+}) {
+  if (body.deployedByTool && body.deployments.some((input) => input.deployed)) {
+    throw new BadRequestException(
+      "An environment the tool deploys takes no address: the executor gives them",
+    );
+  }
 }
 
 @Injectable()
 export class ProjectsService {
+  private readonly logger = new Logger(ProjectsService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(KeyVault) private readonly vault: KeyVault,
+    @Inject(DevService) private readonly dev: DevService,
   ) {}
 
   /** The projects, with their applications and environments: all of them, or those of `ids`. */
@@ -199,6 +220,7 @@ export class ProjectsService {
           color: row.color as Environment["color"],
           branch: row.branch,
           protected: row.protected,
+          deployedByTool: row.deployedByTool,
           createdAt: row.createdAt.toISOString(),
           deployments: deployed,
         };
@@ -329,7 +351,7 @@ export class ProjectsService {
     body: z.output<typeof newApplicationSchema>,
   ): Promise<Application> {
     try {
-      return await this.db.transaction(async (tx) => {
+      const application = await this.db.transaction(async (tx) => {
         await this.lockProject(tx, projectId);
         const [{ applications } = { applications: 0 }] = await tx
           .select({ applications: count() })
@@ -344,6 +366,9 @@ export class ProjectsService {
           .returning();
         return applicationOf(row!);
       });
+      // Dev runs each API of the project: a new one too.
+      this.dev.inBackground(projectId, this.dev.redeploy(projectId));
+      return application;
     } catch (error) {
       throw conflictOf(error, isUnique(error, APPLICATION_SLUG) ? body.slug : body.name) ?? error;
     }
@@ -383,6 +408,7 @@ export class ProjectsService {
     if (deleted.length === 0) {
       throw new NotFoundException("No such application in this project");
     }
+    this.dev.inBackground(projectId, this.dev.redeploy(projectId));
   }
 
   /** An environment, and what it deploys of each application of the project. */
@@ -390,6 +416,7 @@ export class ProjectsService {
     projectId: string,
     body: z.output<typeof environmentDeploymentsSchema>,
   ): Promise<Environment> {
+    noManualDeployment(body);
     let id: string;
     try {
       id = await withSlug(
@@ -417,8 +444,13 @@ export class ProjectsService {
                 color: body.color ?? null,
                 branch: body.branch ?? null,
                 protected: body.protected ?? false,
+                deployedByTool: body.deployedByTool ?? false,
               })
               .returning();
+            if (environment!.deployedByTool) {
+              await this.dev.deploy(tx, environment!);
+              return environment!.id;
+            }
             const inputs = covering(applications, body.deployments);
             for (const application of applications) {
               await this.deploy(
@@ -450,9 +482,19 @@ export class ProjectsService {
     environmentId: string,
     body: z.output<typeof saveEnvironmentSchema>,
   ): Promise<Environment> {
+    noManualDeployment(body);
     try {
       await this.db.transaction(async (tx) => {
         await this.lockProject(tx, projectId);
+        const [before] = await tx
+          .select({ deployedByTool: environmentsTable.deployedByTool })
+          .from(environmentsTable)
+          .where(
+            and(
+              eq(environmentsTable.id, environmentId),
+              eq(environmentsTable.projectId, projectId),
+            ),
+          );
         const [environment] = await tx
           .update(environmentsTable)
           .set({
@@ -461,6 +503,7 @@ export class ProjectsService {
             ...(body.color === undefined ? {} : { color: body.color }),
             ...(body.branch === undefined ? {} : { branch: body.branch }),
             ...(body.protected === undefined ? {} : { protected: body.protected }),
+            ...(body.deployedByTool === undefined ? {} : { deployedByTool: body.deployedByTool }),
           })
           .where(
             and(
@@ -469,9 +512,16 @@ export class ProjectsService {
             ),
           )
           .returning();
-        if (!environment) {
+        if (!environment || !before) {
           throw new NotFoundException("No such environment in this project");
         }
+        // Dev deploys again with what changed (its branch); an environment that stops being Dev
+        // takes the addresses of the form, and the executor drops its Dev.
+        if (environment.deployedByTool) {
+          await this.dev.deploy(tx, environment);
+          return;
+        }
+        if (before.deployedByTool) await this.dev.remove(projectId);
         const applications = await this.applicationsOf(tx, projectId);
         const inputs = covering(applications, body.deployments);
         const existing = new Map(
@@ -563,9 +613,18 @@ export class ProjectsService {
       .where(
         and(eq(environmentsTable.id, environmentId), eq(environmentsTable.projectId, projectId)),
       )
-      .returning({ id: environmentsTable.id });
+      .returning({ id: environmentsTable.id, deployedByTool: environmentsTable.deployedByTool });
     if (deleted.length === 0) {
       throw new NotFoundException("No such environment in this project");
+    }
+    // Its applications stop and its database goes. An executor that does not answer keeps them
+    // until the project goes, or has a Dev again, which takes them back.
+    if (deleted[0]!.deployedByTool) {
+      await this.dev.remove(projectId).catch((error: unknown) => {
+        this.logger.warn(
+          `Dev of ${projectId} not removed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     }
   }
 
@@ -581,7 +640,7 @@ export class ProjectsService {
     environmentId: string;
   }): Promise<Deployed[]> {
     const [environment] = await this.db
-      .select({ id: environmentsTable.id })
+      .select({ id: environmentsTable.id, deployedByTool: environmentsTable.deployedByTool })
       .from(environmentsTable)
       .where(
         and(eq(environmentsTable.id, environmentId), eq(environmentsTable.projectId, projectId)),
@@ -607,7 +666,7 @@ export class ProjectsService {
       name,
       type,
       url: deployment.url,
-      target: () => this.open(deployment),
+      target: () => this.open(deployment, environment.deployedByTool),
       plan: (deployment.plan as AdminApp | null) ?? null,
       planReadAt: deployment.planReadAt,
     }));
@@ -618,12 +677,12 @@ export class ProjectsService {
    * and its address (its row was changed outside the platform) is never sent: it fails, as an
    * error of the platform.
    */
-  private async open(row: { id: string; url: string; adminKey: string | null }) {
+  private async open(row: { id: string; url: string; adminKey: string | null }, dev = false) {
     if (!row.adminKey) {
       throw new NotFoundException("No key is kept for this API");
     }
     const key = this.vault.open(row.adminKey, { deploymentId: row.id, url: row.url });
-    return { url: row.url, key };
+    return { url: row.url, key, ...(dev ? { dev: true } : {}) };
   }
 
   /**

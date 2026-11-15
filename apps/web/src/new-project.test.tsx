@@ -45,6 +45,7 @@ const created: Project = {
       color: null,
       branch: null,
       protected: false,
+      deployedByTool: false,
       createdAt: "2026-11-12T09:00:00.000Z",
       deployments: [],
     },

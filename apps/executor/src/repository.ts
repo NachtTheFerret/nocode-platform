@@ -9,7 +9,7 @@ import { branchName, InvalidRequest, objectId, repoPath } from "#src/names";
 export class NotFound extends Error {
   constructor(
     message: string,
-    readonly code?: "no_workspace",
+    readonly code?: "no_workspace" | "no_dev",
   ) {
     super(message);
   }

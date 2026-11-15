@@ -5,6 +5,7 @@ import { Module } from "@nestjs/common";
 import { LOOKUP } from "#src/projects/addresses";
 import { AdminClient } from "#src/projects/admin-client";
 import { ConnectionTestsController } from "#src/projects/connection-tests.controller";
+import { DevService } from "#src/projects/dev.service";
 import { DraftsController } from "#src/projects/drafts.controller";
 import { DraftsService } from "#src/projects/drafts.service";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
@@ -39,6 +40,7 @@ import { ViewsService } from "#src/projects/views.service";
     ExecutorClient,
     RepositoryService,
     DraftsService,
+    DevService,
     { provide: LOOKUP, useValue: lookup },
   ],
 })

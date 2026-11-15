@@ -31,6 +31,7 @@ const BUNDLED_BASE = join(import.meta.dirname, "generator-base");
 /** Who commits what the platform writes itself, such as the monorepo a project starts from. */
 export const PLATFORM_AUTHOR = { name: "Outil no-code", email: "nocode@localhost" };
 export const STARTER_MESSAGE = "chore: monorepo de départ";
+export const MIGRATION_MESSAGE = "chore: première migration de la base";
 
 type Row = typeof repositoriesTable.$inferSelect;
 
@@ -226,6 +227,20 @@ export class RepositoryService {
           fetchedAt: url === null ? null : new Date(),
         })
         .returning();
+      if (body.start === "empty") {
+        // The first migration of its tables, as pnpm bootstrap writes it on a developer's
+        // machine: the executor writes it with the project's own drizzle-kit, and commits it
+        // after the starter, in the background. Dev needs it to build.
+        this.executor
+          .startMigrations(projectId, {
+            branch: body.defaultBranch,
+            name: "init",
+            message: MIGRATION_MESSAGE,
+            author: PLATFORM_AUTHOR,
+            token: body.remote?.token,
+          })
+          .catch(() => undefined);
+      }
       return this.view(row, workspace);
     } catch (error) {
       // The project went meanwhile, or another request made its repository first.
@@ -263,6 +278,12 @@ export class RepositoryService {
       .where(eq(repositoriesTable.projectId, projectId))
       .returning();
     return this.view(updated, workspace);
+  }
+
+  /** The token of the remote, to push a branch: none without a remote. */
+  async remoteToken(projectId: string) {
+    const row = await this.row(projectId);
+    return row ? this.token(row) : undefined;
   }
 
   /** Takes the branches of the remote as they are. */

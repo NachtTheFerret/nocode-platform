@@ -29,6 +29,7 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DB } from "#src/database";
+import { apiEnv } from "#src/env";
 import { LOOKUP } from "#src/projects/addresses";
 import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
@@ -472,6 +473,7 @@ describe("the projects of the platform and their environments", () => {
             color: null,
             branch: null,
             protected: false,
+            deployedByTool: false,
             createdAt: expect.any(String),
             deployments: [
               {
@@ -3098,5 +3100,305 @@ describe("the checks of a project", () => {
       .expect(201);
     await api().post(`/projects/${bare.id}/repository/checks`).send({ branch: "main" }).expect(404);
     await api().get(`/projects/${bare.id}/repository/jobs`).expect(404);
+  });
+});
+
+describe("the Dev of a project", () => {
+  const executor = new FakeExecutor();
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+  const DEV = { name: "Dev", deployedByTool: true, deployments: [] };
+  const SITE = { slug: "site", name: "Site", type: "web" } as const;
+  const author = { name: "Ada", email: "ada@example.com" };
+
+  /** A project with an API and a web app, and its repository unless asked otherwise. */
+  async function project({ repository = true } = {}) {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Avec Dev", applications: [MAIN_API, SITE] })
+      .expect(201);
+    if (repository) {
+      await api().put(`/projects/${body.id}/repository`).send({ start: "empty" }).expect(201);
+    }
+    return body as { id: string; applications: { id: string; slug: string }[] };
+  }
+
+  /** A project as the list of projects gives it. */
+  async function read(id: string) {
+    const { body } = await api().get("/projects").expect(200);
+    return body.projects.find((item: { id: string }) => item.id === id);
+  }
+
+  const deploys = (id: string) =>
+    executor.calls.filter((call) => call.action === "deployDev" && call.projectId === id).length;
+
+  /** A commit on `branch` through drafts, as the editor makes it. */
+  async function commit(id: string, branch: string) {
+    const head = executor.workspaces.get(id)!.branches.get(branch)!;
+    const readme = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch, path: "README.md" })
+      .expect(200);
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({
+        branch,
+        path: "README.md",
+        content: `${randomUUID()}\n`,
+        base: head,
+        baseSha: readme.body.sha,
+      })
+      .expect(200);
+    await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({ branch, message: "m", author, paths: ["README.md"] })
+      .expect(201);
+  }
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) => builder.overrideProvider(ExecutorClient).useValue(executor),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+  });
+
+  it("deploys each API with an address and a key of the tool's own, its branch made from the default one", async () => {
+    const { id, applications } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(DEV)
+      .expect(201);
+    expect(environment).toMatchObject({ name: "Dev", deployedByTool: true, branch: null });
+    // The API only: a web app is not deployed by Dev yet.
+    expect(environment.deployments).toEqual([
+      {
+        applicationId: applications[0]!.id,
+        url: "http://127.0.0.1:4100",
+        keySetAt: expect.any(String),
+      },
+    ]);
+    expect(executor.workspaces.get(id)!.branches.has("dev")).toBe(true);
+    const deployed = executor.devs.get(id)!;
+    expect(deployed.branch).toBe("dev");
+    expect(deployed.apps).toEqual([
+      { id: "api", adminKey: expect.stringMatching(/^[0-9a-f]{64}$/), port: 4100 },
+    ]);
+    // Sealed in the database, never in clear, and never sent back.
+    const [row] = await db
+      .select()
+      .from(deploymentsTable)
+      .where(eq(deploymentsTable.environmentId, environment.id));
+    expect(row!.adminKey).not.toContain(deployed.apps[0]!.adminKey);
+    expect(JSON.stringify(environment)).not.toContain(deployed.apps[0]!.adminKey);
+    // Saved again, it deploys again with the same key and the same address.
+    await api()
+      .put(`/projects/${id}/environments/${environment.id}`)
+      .send({ name: "Dev", deployments: [] })
+      .expect(200);
+    expect(deploys(id)).toBe(2);
+    expect(executor.devs.get(id)!.apps).toEqual(deployed.apps);
+  });
+
+  it("asks the executor for the first migration after the starter, and not for a remote's code", async () => {
+    const { id } = await project();
+    expect(executor.migrations).toEqual([{ projectId: id, branch: "main", name: "init" }]);
+    // With a remote, it pushes the commit: the token goes with the job.
+    const remote = "https://git.example.com/team/starter.git";
+    executor.remotes.set(remote, { defaultBranch: "main", branches: new Map(), token: "t0k3n" });
+    const { body: linked } = await api()
+      .post("/projects")
+      .send({ name: "Avec dépôt", applications: [MAIN_API] })
+      .expect(201);
+    await api()
+      .put(`/projects/${linked.id}/repository`)
+      .send({ start: "empty", remote: { url: remote, token: "t0k3n" } })
+      .expect(201);
+    expect(executor.migrations.at(-1)).toEqual({
+      projectId: linked.id,
+      branch: "main",
+      name: "init",
+      token: "t0k3n",
+    });
+    // A remote's code comes with its own migrations.
+    const { body: existing } = await api()
+      .post("/projects")
+      .send({ name: "Code existant", applications: [MAIN_API] })
+      .expect(201);
+    await api()
+      .put(`/projects/${existing.id}/repository`)
+      .send({ start: "remote", remote: { url: remote, token: "t0k3n" } })
+      .expect(201);
+    expect(executor.migrations.map((item) => item.projectId)).not.toContain(existing.id);
+  });
+
+  it("deploys again at each commit on its branch, and not on another one", async () => {
+    const { id } = await project();
+    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    expect(deploys(id)).toBe(1);
+    await commit(id, "dev");
+    await vi.waitFor(() => expect(deploys(id)).toBe(2));
+    await commit(id, "main");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(deploys(id)).toBe(2);
+    // A commit goes through even when Dev cannot deploy.
+    executor.devUnavailable = true;
+    await commit(id, "dev");
+  });
+
+  it("deploys again after a fetch that moved its branch, and only then", async () => {
+    const remote = "https://git.example.com/team/dev.git";
+    executor.remotes.set(remote, { defaultBranch: "main", branches: new Map() });
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Avec Dev distant", applications: [MAIN_API] })
+      .expect(201);
+    const id = body.id as string;
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", remote: { url: remote } })
+      .expect(201);
+    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    expect(deploys(id)).toBe(1);
+    // A developer pushed on dev.
+    executor.remotes.get(remote)!.branches.set("dev", "f".repeat(40));
+    await api().post(`/projects/${id}/repository/fetch`).expect(200);
+    await vi.waitFor(() => expect(deploys(id)).toBe(2));
+    expect(executor.devs.get(id)!.commit).toBe("f".repeat(40));
+    // Nothing moved: no deploy.
+    await api().post(`/projects/${id}/repository/fetch`).expect(200);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(deploys(id)).toBe(2);
+  });
+
+  it("deploys again when the project gets a new API, and leaves a project without Dev alone", async () => {
+    const { id } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(DEV)
+      .expect(201);
+    await api()
+      .post(`/projects/${id}/applications`)
+      .send({ slug: "shipping", name: "Livraison", type: "api" })
+      .expect(201);
+    await vi.waitFor(() =>
+      expect(executor.devs.get(id)!.apps.map((app) => app.id)).toEqual(["api", "shipping"]),
+    );
+    const now = await read(id);
+    const dev = now.environments.find((item: { id: string }) => item.id === environment.id);
+    expect(dev.deployments.map((item: { url: string }) => item.url)).toEqual([
+      "http://127.0.0.1:4100",
+      "http://127.0.0.1:4101",
+    ]);
+
+    const other = await project();
+    await api()
+      .post(`/projects/${other.id}/applications`)
+      .send({ slug: "shipping", name: "Livraison", type: "api" })
+      .expect(201);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(deploys(other.id)).toBe(0);
+  });
+
+  it("refuses a Dev without repository, a second one, and addresses given by hand", async () => {
+    const bare = await project({ repository: false });
+    await api().post(`/projects/${bare.id}/environments`).send(DEV).expect(409);
+    const after = await read(bare.id);
+    expect(after.environments).toEqual([]);
+
+    const { id, applications } = await project();
+    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    const second = await api()
+      .post(`/projects/${id}/environments`)
+      .send({ ...DEV, name: "Dev 2" })
+      .expect(409);
+    expect(second.body.message).toBe(
+      "The project has an environment that the tool deploys already",
+    );
+    await api()
+      .post(`/projects/${id}/environments`)
+      .send({
+        name: "Autre",
+        deployedByTool: true,
+        deployments: [
+          { application: applications[0]!.id, deployed: true, url: "http://127.0.0.1:9", key: KEY },
+        ],
+      })
+      .expect(400);
+  });
+
+  it("answers 503 when the executor cannot make the bases of Dev, and keeps no environment", async () => {
+    const { id } = await project();
+    executor.devUnavailable = true;
+    const { body } = await api().post(`/projects/${id}/environments`).send(DEV).expect(503);
+    expect(body.problem).toBe("dev_unavailable");
+    const after = await read(id);
+    expect(after.environments).toEqual([]);
+  });
+
+  it("drops Dev with its environment, or when the environment stops being Dev", async () => {
+    const { id, applications } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(DEV)
+      .expect(201);
+    // No longer Dev: its addresses are those of the form, an API with its key.
+    const { body: manual } = await api()
+      .put(`/projects/${id}/environments/${environment.id}`)
+      .send({
+        name: "Dev",
+        deployedByTool: false,
+        deployments: [
+          { application: applications[0]!.id, deployed: true, url: "http://dev.test", key: KEY },
+          { application: applications[1]!.id, deployed: false },
+        ],
+      })
+      .expect(200);
+    expect(manual).toMatchObject({ deployedByTool: false });
+    expect(manual.deployments.map((item: { url: string }) => item.url)).toEqual([
+      "http://dev.test",
+    ]);
+    expect(executor.devs.has(id)).toBe(false);
+
+    const { body: again } = await api()
+      .put(`/projects/${id}/environments/${environment.id}`)
+      .send({ name: "Dev", deployedByTool: true, deployments: [] })
+      .expect(200);
+    expect(again.deployments.map((item: { url: string }) => item.url)).toEqual([
+      "http://127.0.0.1:4100",
+    ]);
+    await api().delete(`/projects/${id}/environments/${environment.id}`).expect(204);
+    expect(executor.devs.has(id)).toBe(false);
+  });
+
+  it("reaches Dev on this machine even when ENVIRONMENT_ADDRESSES is public", async () => {
+    const server = createServer(serveAdminApi);
+    const url = await listen(server);
+    const client = new AdminClient(
+      apiEnv({ ...process.env, ENVIRONMENT_KEYS_SECRET: SECRET, ENVIRONMENT_ADDRESSES: "public" }),
+      lookupOfTests,
+    );
+    try {
+      mode = "ok";
+      await expect(client.meta({ url, key: KEY })).rejects.toMatchObject({ problem: "blocked" });
+      await expect(client.meta({ url, key: KEY, dev: true })).resolves.toMatchObject({
+        revision: expect.any(Number),
+      });
+    } finally {
+      await client.onApplicationShutdown();
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });

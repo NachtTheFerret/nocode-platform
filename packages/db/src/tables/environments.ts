@@ -29,10 +29,19 @@ export const environmentsTable = snakeCase.table(
      * Staging and Production, once GitHub or GitLab rules do not stand in.
      */
     protected: boolean().notNull().default(false),
+    /**
+     * Dev (ADR 0020): the executor builds its branch and runs each API of the project at each
+     * commit; their addresses and keys are the tool's own. One per project at most.
+     */
+    deployedByTool: boolean().notNull().default(false),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex().on(table.projectId, table.name),
+    // Named by hand: the API tells this refusal apart.
+    uniqueIndex("environments_deployed_by_tool_index")
+      .on(table.projectId)
+      .where(sql`${table.deployedByTool}`),
     uniqueIndex().on(table.projectId, table.slug),
     // What the deployments point to, with their project: never an environment of another project.
     uniqueIndex().on(table.projectId, table.id),

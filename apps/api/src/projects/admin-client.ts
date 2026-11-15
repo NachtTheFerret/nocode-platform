@@ -94,6 +94,11 @@ export interface AdminTarget {
   /** The address of the API, without /admin/v1. */
   url: string;
   key: string;
+  /**
+   * An address of Dev, which the tool gave itself on the machine of its executor: reached
+   * whatever ENVIRONMENT_ADDRESSES says of this machine, never the addresses always refused.
+   */
+  dev?: boolean;
 }
 
 /** What an answer other than 2xx means, for a call. */
@@ -303,14 +308,21 @@ export class AdminClient implements OnApplicationShutdown {
   private readonly inflight = new Map<string, Promise<unknown>>();
   /** Its connections, kept alive between calls, to the addresses ENVIRONMENT_ADDRESSES allows. */
   private readonly agent: Dispatcher;
+  /** Those to the applications of Dev, on the machine of the executor. */
+  private readonly devAgent: Dispatcher;
 
   constructor(@Inject(ENV) env: ApiEnv, @Inject(LOOKUP) lookup: LookupFunction) {
     this.agent = environmentAgent(env.ENVIRONMENT_ADDRESSES, lookup);
+    this.devAgent = environmentAgent("any", lookup);
   }
 
   /** Once the server no longer takes requests: the calls under way end, then their connections. */
   async onApplicationShutdown() {
-    await this.agent.close();
+    await Promise.all([this.agent.close(), this.devAgent.close()]);
+  }
+
+  private dispatcher(target: AdminTarget) {
+    return target.dev ? this.devAgent : this.agent;
   }
 
   /**
@@ -362,7 +374,7 @@ export class AdminClient implements OnApplicationShutdown {
     const target = { url, key: "" };
     const address = new URL(`${url}/docs-json`);
     return this.shared(`${url} docs-json`, async () => {
-      const response = await call(this.agent, target, address);
+      const response = await call(this.dispatcher(target), target, address);
       if (response.status === 404) {
         await discard(response);
         throw new EnvironmentError(
@@ -475,7 +487,7 @@ export class AdminClient implements OnApplicationShutdown {
     { on404, on400 }: Required<Reading>,
     maxBytes: number,
   ): Promise<z.output<Schema>> {
-    const response = await call(this.agent, target, url);
+    const response = await call(this.dispatcher(target), target, url);
     if (response.status === 404 && on404 === "resource") {
       await discard(response);
       // A closed admin API answers 404 to everything: its meta, kept a minute, tells them apart.

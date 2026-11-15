@@ -241,6 +241,8 @@ async function bootstrap() {
       /^EXECUTOR_SECRET=.*$/m,
       `EXECUTOR_SECRET=${sharedSecret(root, ["apps/api", "apps/executor"], "EXECUTOR_SECRET")}`,
     ],
+    // The executor makes the database of each project's Dev with the superuser of dev.
+    [/\/\/postgres:[^@]*@([^/]+)\/postgres$/gm, `//postgres:${postgres}@$1/postgres`],
     [/\/\/app_rw:[^@]*@([^/]+)\/app$/gm, `//app_rw:${rw}@$1/${db}`],
     [/\/\/app_ro:[^@]*@([^/]+)\/app$/gm, `//app_ro:${ro}@$1/${db}`],
   ];

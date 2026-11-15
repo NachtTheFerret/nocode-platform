@@ -1,0 +1,2 @@
+ALTER TABLE "environments" ADD COLUMN "deployed_by_tool" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "environments_deployed_by_tool_index" ON "environments" ("project_id") WHERE "deployed_by_tool";

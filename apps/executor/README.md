@@ -32,6 +32,9 @@ branches ne se marchent pas dessus.
 - Les dépôts distants sont en `https`, sans identifiants dans l'adresse : le jeton passe à
   chaque requête, et seule la commande git qui en a besoin le voit (`GIT_ASKPASS`).
 - Un projet fait une action à la fois ; deux projets ne s'attendent pas.
+- Un refus 409 porte un `code` (`branch_moved`, `remote_moved`, `remote_not_empty`…), un 404
+  d'espace absent `no_workspace`, un 502 la `reason` du dépôt distant : l'API en tire le message
+  de la page. Un dépôt relié garde sa branche par défaut. Une requête porte 64 Mo au plus.
 
 ## Sécurité
 

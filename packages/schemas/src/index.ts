@@ -1,3 +1,4 @@
 // Shared by the browser and Node, one file per subject, each exported here.
 export * from "./admin";
 export * from "./projects";
+export * from "./repository";

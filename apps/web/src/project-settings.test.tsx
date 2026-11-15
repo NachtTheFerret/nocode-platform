@@ -9,8 +9,8 @@ import {
   getListProjectsMockHandler,
   getRenameProjectMockHandler,
 } from "#src/api/generated/api.msw";
-import type { Project } from "#src/api/generated/api.schemas";
-import { LOCAL, MAIN_API, project } from "#src/test-fixtures";
+import type { Project, Repository } from "#src/api/generated/api.schemas";
+import { linkedRepository, LOCAL, localRepository, MAIN_API, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const SITE = "0198f0b2-0000-7000-8000-0000000000c1";
@@ -338,5 +338,196 @@ describe("the settings of a project", () => {
 
     await expect.poll(() => screen.router.state.location.pathname).not.toBe(settings);
     expect(deleted).toBe(1);
+  });
+});
+
+describe("the repository of a project", () => {
+  const repositoryOf = (repository: Repository) =>
+    http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository));
+
+  it("makes one from scratch for a project that has none, then says its code lives only there", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      http.put("*/projects/:projectId/repository", async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(localRepository, { status: 201 });
+      }),
+    );
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await expect.element(section.getByText("Ce projet n'a pas encore de dépôt.")).toBeVisible();
+    await section.getByRole("textbox", { name: "Branche principale" }).fill("dev");
+    await section.getByRole("button", { name: "Créer le dépôt" }).click();
+
+    await expect
+      .element(section.getByRole("list").getByText("main", { exact: true }))
+      .toBeVisible();
+    await expect.element(section.getByText("par défaut")).toBeVisible();
+    await expect.element(section.getByText("1a2b3c4")).toBeVisible();
+    await expect.element(section.getByText("Sans dépôt distant")).toBeVisible();
+    expect(sent).toEqual([{ start: "empty", defaultBranch: "dev" }]);
+  });
+
+  it("links an empty remote, and never shows the token again", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      repositoryOf(localRepository),
+      http.put("*/projects/:projectId/repository/remote", async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(linkedRepository);
+      }),
+    );
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section
+      .getByRole("textbox", { name: "Adresse du dépôt" })
+      .fill("https://github.com/equipe/boutique.git");
+    await section.getByLabelText("Jeton d'accès").fill("ghp_a-token-3f9a");
+    await section.getByRole("button", { name: "Relier le dépôt" }).click();
+
+    await expect.element(section.getByText("https://github.com/equipe/boutique.git")).toBeVisible();
+    await expect.element(section.getByText("3f9a")).toBeVisible();
+    await expect.element(section.getByText("Sans dépôt distant")).not.toBeInTheDocument();
+    expect(sent).toEqual([
+      { url: "https://github.com/equipe/boutique.git", token: "ghp_a-token-3f9a" },
+    ]);
+  });
+
+  it("says why the remote is refused: not empty", async () => {
+    worker.use(
+      repositoryOf(localRepository),
+      http.put("*/projects/:projectId/repository/remote", () =>
+        HttpResponse.json(
+          { statusCode: 409, problem: "remote_not_empty", message: "not empty" },
+          { status: 409 },
+        ),
+      ),
+    );
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section
+      .getByRole("textbox", { name: "Adresse du dépôt" })
+      .fill("https://github.com/equipe/boutique.git");
+    await section.getByRole("button", { name: "Relier le dépôt" }).click();
+    await expect
+      .element(section.getByRole("alert"))
+      .toHaveTextContent(
+        "Ce dépôt n'est pas vide : donnez un dépôt vide, ou partez d'un dépôt existant.",
+      );
+  });
+
+  it("replaces the token, and says when the remote refuses the new one", async () => {
+    let tries = 0;
+    worker.use(
+      repositoryOf(linkedRepository),
+      http.put("*/projects/:projectId/repository/token", () => {
+        tries += 1;
+        return tries === 1
+          ? HttpResponse.json(
+              { statusCode: 502, problem: "remote_auth", message: "refused" },
+              { status: 502 },
+            )
+          : HttpResponse.json({
+              ...linkedRepository,
+              remote: { ...linkedRepository.remote!, tokenHint: "77aa" },
+            });
+      }),
+    );
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section.getByRole("button", { name: "Remplacer le jeton" }).click();
+    await section.getByLabelText("Nouveau jeton").fill("ghp_wrong-0000");
+    await section.getByRole("button", { name: "Remplacer", exact: true }).click();
+    await expect
+      .element(section.getByRole("alert"))
+      .toHaveTextContent(
+        "Le dépôt distant refuse le jeton : il doit pouvoir lire et pousser sur ce dépôt.",
+      );
+    await section.getByLabelText("Nouveau jeton").fill("ghp_right-77aa");
+    await section.getByRole("button", { name: "Remplacer", exact: true }).click();
+    await expect.element(section.getByText("77aa")).toBeVisible();
+    await expect.element(section.getByLabelText("Nouveau jeton")).not.toBeInTheDocument();
+  });
+
+  it("fetches the remote now", async () => {
+    let fetches = 0;
+    worker.use(
+      repositoryOf(linkedRepository),
+      http.post("*/projects/:projectId/repository/fetch", () => {
+        fetches += 1;
+        return HttpResponse.json({
+          ...linkedRepository,
+          workspace: {
+            defaultBranch: "main",
+            branches: [
+              ...linkedRepository.workspace!.branches,
+              { name: "staging", head: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432" },
+            ],
+          },
+        });
+      }),
+    );
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section.getByRole("button", { name: "Récupérer maintenant" }).click();
+    await expect
+      .element(section.getByRole("list").getByText("staging", { exact: true }))
+      .toBeVisible();
+    expect(fetches).toBe(1);
+  });
+
+  it("creates a branch from another", async () => {
+    const sent: unknown[] = [];
+    let repository = linkedRepository;
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+      http.post("*/projects/:projectId/repository/branches", async ({ request }) => {
+        sent.push(await request.json());
+        repository = {
+          ...linkedRepository,
+          workspace: {
+            defaultBranch: "main",
+            branches: [
+              { name: "feature/commandes", head: linkedRepository.workspace!.branches[0]!.head },
+              ...linkedRepository.workspace!.branches,
+            ],
+          },
+        };
+        return HttpResponse.json(
+          {
+            name: "feature/commandes",
+            head: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+            pushed: true,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section.getByRole("textbox", { name: "Nouvelle branche" }).fill("feature/commandes");
+    await section.getByRole("button", { name: "Créer la branche" }).click();
+    await expect
+      .element(section.getByRole("list").getByText("feature/commandes", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(section.getByRole("textbox", { name: "Nouvelle branche" }))
+      .toHaveValue("");
+    expect(sent).toEqual([{ name: "feature/commandes", from: "main" }]);
+  });
+
+  it("still shows the remote while the executor does not answer", async () => {
+    worker.use(repositoryOf({ ...linkedRepository, workspace: null }));
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await expect.element(section.getByText("https://github.com/equipe/boutique.git")).toBeVisible();
+    await expect
+      .element(
+        section.getByText(
+          "Le serveur d'exécution ne répond pas : les branches ne se lisent pas pour l'instant.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(section.getByRole("button", { name: "Réessayer" })).toBeVisible();
   });
 });

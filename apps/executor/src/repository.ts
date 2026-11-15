@@ -5,10 +5,35 @@ import { join } from "node:path";
 import { CommandError, type CommandResult, GIT_DEV_NULL } from "#src/command";
 import { branchName, InvalidRequest, objectId, repoPath } from "#src/names";
 
-/** What the API asked for does not exist: a 404. */
-export class NotFound extends Error {}
-/** What the API asked for clashes with the state of the repository: a 409. */
-export class Conflict extends Error {}
+/** What the API asked for does not exist: a 404, `no_workspace` when the project has none. */
+export class NotFound extends Error {
+  constructor(
+    message: string,
+    readonly code?: "no_workspace",
+  ) {
+    super(message);
+  }
+}
+
+/** Why an action clashes with the state of the repository, for the API to tell the user. */
+export type ConflictCode =
+  | "workspace_exists"
+  | "branch_exists"
+  | "branch_moved"
+  | "remote_moved"
+  | "has_remote"
+  | "no_remote"
+  | "remote_not_empty";
+
+/** What the API asked for clashes with the state of the repository: a 409, with its code. */
+export class Conflict extends Error {
+  constructor(
+    message: string,
+    readonly code: ConflictCode,
+  ) {
+    super(message);
+  }
+}
 /** The file is too large to send to the editor: a 413. */
 export class TooLarge extends Error {}
 /** The remote repository refused or failed: a 502, with the reason. */
@@ -141,7 +166,8 @@ export class Repository {
     try {
       await this.git(["update-ref", `refs/heads/${branchName(name)}`, head, ZERO]);
     } catch (error) {
-      if (error instanceof CommandError) throw new Conflict(`The branch ${name} already exists`);
+      if (error instanceof CommandError)
+        throw new Conflict(`The branch ${name} already exists`, "branch_exists");
       throw error;
     }
     return { name, head };
@@ -242,6 +268,7 @@ export class Repository {
         current === null
           ? `The branch ${branch} does not exist`
           : `The branch ${branch} moved: it is at ${current}`,
+        "branch_moved",
       );
     }
 
@@ -298,7 +325,9 @@ export class Repository {
       try {
         await this.git(["update-ref", `refs/heads/${branch}`, commit, parent ?? ZERO]);
       } catch (error) {
-        if (error instanceof CommandError) throw new Conflict(`The branch ${branch} moved`);
+        if (error instanceof CommandError) {
+          throw new Conflict(`The branch ${branch} moved`, "branch_moved");
+        }
         throw error;
       }
       return { branch, commit, parent };
@@ -307,8 +336,11 @@ export class Repository {
     }
   }
 
+  /** The id of the empty tree, which git always knows: nothing is written for it. */
   private async emptyTree() {
-    return (await this.git(["mktree", "-z"], { input: "" })).stdout.toString().trim();
+    return (await this.git(["hash-object", "-t", "tree", "--stdin"], { input: "" })).stdout
+      .toString()
+      .trim();
   }
 
   /**
@@ -401,6 +433,19 @@ export class Repository {
     }
   }
 
+  /** The default branch of the remote, or null when it has none (an empty remote). */
+  async remoteDefaultBranch(auth: RemoteAuth) {
+    try {
+      const { stdout } = await this.git(["ls-remote", "--symref", "origin", "HEAD"], {
+        env: authEnv(auth),
+      });
+      const name = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(stdout.toString())?.[1];
+      return name === undefined ? null : branchName(name);
+    } catch (error) {
+      remoteFailure(error);
+    }
+  }
+
   /** Takes the branches of the remote as they are: the remote is the reference. */
   async fetch(auth: RemoteAuth) {
     try {
@@ -423,7 +468,10 @@ export class Repository {
         error instanceof CommandError &&
         /rejected|non-fast-forward|fetch first|stale info/.test(error.stderr)
       ) {
-        throw new Conflict("The remote repository moved: fetch it, then commit again");
+        throw new Conflict(
+          "The remote repository moved: fetch it, then commit again",
+          "remote_moved",
+        );
       }
       remoteFailure(error);
     }

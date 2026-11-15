@@ -17,3 +17,4 @@ export {
   type MergeResult,
 } from "./project";
 export { readDefinition } from "./read";
+export { starterFiles } from "./starter";

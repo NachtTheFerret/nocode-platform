@@ -49,6 +49,8 @@ services:
       ENVIRONMENT_KEYS_SECRET: ${ENVIRONMENT_KEYS_SECRET:?}
       # Caddy passes the Host of the page on: the API answers under the name of the site.
       ALLOWED_HOSTS: ${SITE_ADDRESS:?}
+      EXECUTOR_URL: http://executor:3200
+      EXECUTOR_SECRET: ${EXECUTOR_SECRET:?}
       # feature:queue
       VALKEY_URL: redis://valkey:6379/0
       # end feature:queue

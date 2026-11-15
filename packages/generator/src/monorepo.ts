@@ -118,6 +118,11 @@ ${JSON.stringify(task)}`,
 export interface BaseOptions {
   /** Keeps the tests of the engine: for check-project only. */
   engineTests?: boolean;
+  /**
+   * Where the base is, when it is not next to this code: an app that bundles the generator ships
+   * a copy of it.
+   */
+  base?: string;
 }
 
 /**
@@ -158,11 +163,11 @@ function appFiles(
 function baseOf(
   title: string,
   apps: GeneratedApp[],
-  { engineTests = false }: BaseOptions = {},
+  { engineTests = false, base = BASE }: BaseOptions = {},
 ): GeneratedFile[] {
   const name = projectName(title);
-  return baseFiles().flatMap((path) => {
-    const file = relative(BASE, path).replaceAll("\\", "/");
+  return baseFiles(base).flatMap((path) => {
+    const file = relative(base, path).replaceAll("\\", "/");
     if (!engineTests && ENGINE_TESTS.test(file)) {
       return [];
     }

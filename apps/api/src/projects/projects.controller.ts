@@ -25,6 +25,7 @@ import {
   ApiOkResponse,
   ApiParam,
   ApiQuery,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
 import {
@@ -64,7 +65,9 @@ import { z } from "zod";
 
 import { AdminClient, EnvironmentErrorFilter } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
+import { ExecutorErrorFilter } from "#src/projects/executor-client";
 import { ProjectsService } from "#src/projects/projects.service";
+import { RepositoryService } from "#src/projects/repository.service";
 import { routesOf } from "#src/projects/routes";
 import { ViewsService } from "#src/projects/views.service";
 
@@ -167,7 +170,7 @@ const RelaysAnEnvironment = (schema: z.ZodType, id: string, ...more: string[]) =
  * of its runs: the platform relays it, with the key it keeps sealed.
  */
 @ApiTags("projects")
-@UseFilters(EnvironmentErrorFilter)
+@UseFilters(EnvironmentErrorFilter, ExecutorErrorFilter)
 @Controller("projects")
 export class ProjectsController {
   constructor(
@@ -175,6 +178,7 @@ export class ProjectsController {
     @Inject(AdminClient) private readonly admin: AdminClient,
     @Inject(EnvironmentHealthService) private readonly health: EnvironmentHealthService,
     @Inject(ViewsService) private readonly views: ViewsService,
+    @Inject(RepositoryService) private readonly repositories: RepositoryService,
   ) {}
 
   @Get()
@@ -246,10 +250,14 @@ export class ProjectsController {
   @Delete(":projectId")
   @HttpCode(204)
   @OnAProject("No such project", "projectId")
-  @ApiNoContentResponse({ description: "Removed, with its environments" })
+  @ApiNoContentResponse({ description: "Removed, with its environments and its workspace" })
+  @ApiServiceUnavailableResponse({
+    description: "The executor, which holds its workspace, does not answer: nothing is removed",
+  })
   async deleteProject(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
   ) {
+    await this.repositories.forget(projectId);
     await this.projects.remove(projectId);
   }
 

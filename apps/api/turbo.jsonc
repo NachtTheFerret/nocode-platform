@@ -23,6 +23,8 @@
         "LOG_LEVEL",
         "ENVIRONMENT_KEYS_SECRET",
         "ENVIRONMENT_ADDRESSES",
+        "EXECUTOR_URL",
+        "EXECUTOR_SECRET",
         "ALLOWED_HOSTS",
         "HOST",
       ],

@@ -22,6 +22,7 @@ import type { Application, Project, Projects } from "#src/api/generated/api.sche
 import { AppearanceFields } from "#src/components/appearance-fields";
 import { ConfirmDeletion } from "#src/components/confirm-deletion";
 import { errorMessage, FormError } from "#src/components/form";
+import { RepositorySection } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
@@ -76,7 +77,7 @@ function deployedIn(project: Project, applicationId: string) {
 
 /**
  * The settings of a project: its name (its identifier is fixed, it is in the addresses), its
- * applications (renamed, added, deleted), and its deletion.
+ * applications (renamed, added, deleted), its repository, and its deletion.
  */
 export function ProjectSettings({ project }: { project: Project }) {
   const id = useId();
@@ -124,6 +125,8 @@ export function ProjectSettings({ project }: { project: Project }) {
         ))}
         <NewApplication project={project} write={write} />
       </section>
+
+      <RepositorySection project={project} />
 
       <section
         aria-labelledby={`${id}-danger`}

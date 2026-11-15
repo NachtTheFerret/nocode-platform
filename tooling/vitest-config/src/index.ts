@@ -1,6 +1,6 @@
 import { testDatabaseUrl } from "@repo/vitest-config/database";
 import { loadEnv } from "vite";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 /**
  * Config for the packages and apps tested against real services: the `.env`
@@ -16,6 +16,7 @@ export function defineNodeConfig(dir: string) {
         env[key] = testDatabaseUrl(value);
       }
     }
-    return { test: { env } };
+    // What a build writes is no test: the API ships the base of the generator, tests included.
+    return { test: { env, exclude: [...configDefaults.exclude, "dist/**"] } };
   });
 }

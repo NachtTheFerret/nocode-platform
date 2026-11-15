@@ -29,12 +29,14 @@ async function answersOf() {
 describe("the document of the routes of the projects", () => {
   it("says every answer a route gives, not only its success", async () => {
     const relayed = ["200", "400", "404", "502"];
+    /** What the executor or the remote may answer, on top of `more`. */
+    const repository = (...more: string[]) => [...more, "400", "404", "502", "503"].toSorted();
 
     expect(await answersOf()).toEqual({
       listProjects: ["200"],
       createProject: ["201", "400", "409"],
       renameProject: ["200", "400", "404"],
-      deleteProject: ["204", "400", "404"],
+      deleteProject: ["204", "400", "404", "503"],
       addApplication: ["201", "400", "404", "409"],
       renameApplication: ["200", "400", "404", "409"],
       deleteApplication: ["204", "400", "404"],
@@ -58,6 +60,14 @@ describe("the document of the routes of the projects", () => {
       saveView: ["200", "400", "404", "409"],
       deleteSavedView: ["204", "400", "404"],
       saveFluxLayout: ["200", "400", "404"],
+      getRepository: repository("200"),
+      createRepository: repository("201", "409"),
+      linkRemote: repository("200", "409"),
+      replaceRepositoryToken: repository("200", "409"),
+      fetchRepository: repository("200", "409"),
+      createRepositoryBranch: repository("201", "409"),
+      readRepositoryTree: repository("200"),
+      readRepositoryFile: repository("200"),
     });
   });
 });

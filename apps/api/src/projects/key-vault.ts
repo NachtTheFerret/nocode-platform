@@ -80,6 +80,15 @@ export class KeyVault {
   }
 }
 
+/**
+ * The binding of the token of a project's repository: `repository/` before the project's id, so
+ * that a token copied to a deployment, whose id is a bare uuid, does not open there, nor the other
+ * way round.
+ */
+export function repositoryBinding(projectId: string, url: string): Binding {
+  return { deploymentId: `repository/${projectId}`, url };
+}
+
 /** An id is a uuid and an address holds no line break: the two cannot run into each other. */
 function additionalData({ deploymentId, url }: Binding) {
   return Buffer.from(`${deploymentId}\n${url}`, "utf8");

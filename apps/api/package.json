@@ -37,6 +37,7 @@
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",
     "undici": "catalog:",
+    "ws": "catalog:",
     "zod": "catalog:",
     "zod-openapi": "catalog:"
   },
@@ -49,6 +50,7 @@
     "@rspack/core": "catalog:",
     "@types/node": "catalog:",
     "@types/supertest": "catalog:",
+    "@types/ws": "catalog:",
     "supertest": "catalog:",
     "tsconfig-paths-webpack-plugin": "catalog:",
     "vite": "catalog:",

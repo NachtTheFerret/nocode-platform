@@ -24,6 +24,8 @@ const proxy = {
     rewrite: (path: string) => path.replace(/^\/api/, ""),
     agent: https ? new HttpsAgent({ keepAlive: true }) : new Agent({ keepAlive: true }),
     changeOrigin: https,
+    // The language server of the editor: a WebSocket of the API.
+    ws: true,
   },
 };
 

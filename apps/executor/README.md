@@ -68,6 +68,23 @@ développeur, puis commite ce qu'il a écrit sur la branche :
 L'API le lance à la création d'un dépôt depuis le monorepo de départ (`init`) : sans sa première
 migration, Dev ne peut pas le construire.
 
+## Le serveur de langage
+
+Un WebSocket, `/v1/projects/:projectId/lsp?branch=<branche>`, que seule l'API ouvre, avec le
+secret en `Authorization: Bearer`. Chaque connexion lance le serveur de langage du TypeScript 7 du
+projet (`tsc --lsp --stdio`, le `tsc` que ses vérifications lancent) :
+
+- dans `work/<branche>`, le dossier que les vérifications de la branche ont installé, sous
+  l'utilisateur du projet, en priorité basse, sans rien de l'environnement de l'exécuteur ;
+- les messages du protocole passent tels quels, leurs fichiers nommés `file:///projet/…` du côté
+  de l'éditeur : jamais un chemin de cette machine ;
+- trois à la fois par projet au plus ; une connexion muette 30 min se ferme ; le serveur s'arrête
+  avec elle.
+
+Les refus ferment la connexion avec un code que l'éditeur lit : 4401 sans le secret, 4400 une
+branche ou un projet invalides, 4404 sans espace, 4409 une branche pas encore installée, 4429 trop
+de connexions, 4408 l'inactivité, 4500 un serveur qui s'arrête.
+
 ## Dev
 
 `PUT dev` (`{ branch, apps: [{ id, adminKey }] }`) déploie le Dev d'un projet (ADR 0020, 0021) :

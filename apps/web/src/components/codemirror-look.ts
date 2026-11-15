@@ -71,6 +71,31 @@ export const theme = EditorView.theme({
     backgroundColor: "color-mix(in oklch, var(--primary) 30%, transparent)",
   },
   ".cm-panels": { backgroundColor: "var(--popover)", color: "var(--popover-foreground)" },
+  // The tooltips of the language server (completion, errors, hover), in the colours of a menu.
+  ".cm-tooltip": {
+    backgroundColor: "var(--popover)",
+    color: "var(--popover-foreground)",
+    border: "1px solid var(--border)",
+    borderRadius: "var(--radius-md)",
+    boxShadow: "0 4px 16px color-mix(in oklch, black 25%, transparent)",
+    fontFamily: "var(--font-mono)",
+    fontSize: "var(--code-size)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+    fontFamily: "var(--font-mono)",
+    maxHeight: "16rem",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "2px 8px" },
+  ".cm-tooltip-autocomplete ul li[aria-selected]": {
+    backgroundColor: "var(--accent)",
+    color: "var(--accent-foreground)",
+  },
+  ".cm-completionDetail": { color: "var(--muted-foreground)", marginLeft: "0.75rem" },
+  ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "600" },
+  ".cm-diagnostic": { padding: "4px 8px" },
+  ".cm-diagnostic-error": { borderLeft: "3px solid var(--destructive)" },
+  ".cm-diagnostic-warning": { borderLeft: "3px solid var(--status-waiting)" },
+  ".cm-diagnosticSource": { color: "var(--muted-foreground)" },
   ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
   ".cm-panel.cm-search": { padding: "4px 32px 6px 8px" },
   ".cm-panel.cm-search label": {

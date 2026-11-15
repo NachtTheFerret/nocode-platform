@@ -14,7 +14,7 @@ import {
   search,
   searchKeymap,
 } from "@codemirror/search";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -26,7 +26,20 @@ import {
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
+import { languageServer as languageServerOf } from "#src/components/language-server";
 import type { FileLanguage } from "#src/lib/files";
+import type { LanguageServerClient } from "#src/lib/language-server";
+
+/** The language server of a file: its client, the path it names it by, its language. */
+export interface FileLanguageServer {
+  client: LanguageServerClient;
+  path: string;
+  languageId: "typescript" | "typescriptreact" | "javascript" | "javascriptreact";
+}
+
+function serverOf(server: FileLanguageServer | undefined): Extension {
+  return server ? languageServerOf(server.client, server.path, server.languageId) : [];
+}
 
 // CodeMirror 6 for the files of a repository: loaded with the editor's page only.
 
@@ -69,6 +82,7 @@ export default function FileEditor({
   language,
   readOnly,
   labelledBy,
+  languageServer,
   onChange,
   onCursor,
   onReady,
@@ -80,6 +94,8 @@ export default function FileEditor({
   readOnly: boolean;
   /** The id of what names the file: a screen reader names the editor by it. */
   labelledBy: string;
+  /** Completion, errors and hover from the project's TypeScript; none for other files. */
+  languageServer?: FileLanguageServer | undefined;
   onChange: (text: string) => void;
   onCursor: (cursor: Cursor) => void;
   onReady: (handle: FileEditorHandle) => void;
@@ -89,9 +105,30 @@ export default function FileEditor({
   /** The state each file was left in: its history and its caret, when the viewer comes back. */
   const states = useRef(new Map<string, EditorState>());
   const shown = useRef(fileKey);
-  const latest = useRef({ text, language, readOnly, labelledBy, onChange, onCursor, onReady });
+  // The language server goes in a compartment: another client (a reconnection) takes its place
+  // without losing the history of the file.
+  const server = useRef(new Compartment());
+  const latest = useRef({
+    text,
+    language,
+    readOnly,
+    labelledBy,
+    languageServer,
+    onChange,
+    onCursor,
+    onReady,
+  });
   useEffect(() => {
-    latest.current = { text, language, readOnly, labelledBy, onChange, onCursor, onReady };
+    latest.current = {
+      text,
+      language,
+      readOnly,
+      labelledBy,
+      languageServer,
+      onChange,
+      onCursor,
+      onReady,
+    };
   });
 
   const stateFor = (doc: string) => {
@@ -117,6 +154,7 @@ export default function FileEditor({
         highlightActiveLineGutter(),
         highlightSelectionMatches(),
         languageOf(options.language),
+        server.current.of(serverOf(options.languageServer)),
         syntaxHighlighting(highlight),
         search({ top: true }),
         // Tab leaves the editor, as it leaves any field: no keyboard trap.
@@ -177,6 +215,17 @@ export default function FileEditor({
       editor.dispatch({ changes: { from: 0, to: current.length, insert: text } });
     }
   }, [text, fileKey]);
+
+  // Another client of the language server, or none: the file takes it as it is.
+  const client = languageServer?.client;
+  const path = languageServer?.path;
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor) return;
+    editor.dispatch({
+      effects: server.current.reconfigure(serverOf(latest.current.languageServer)),
+    });
+  }, [client, path]);
 
   return <div ref={host} className="h-full min-h-0" />;
 }

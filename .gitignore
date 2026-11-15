@@ -5,6 +5,7 @@ dist/
 .env.prod
 .vitest/
 .tanstack/
+.workspaces/
 apps/api/openapi.json
 apps/web/src/api/generated/
 apps/*/src/routeTree.gen.ts

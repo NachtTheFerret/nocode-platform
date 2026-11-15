@@ -1,0 +1,218 @@
+import { timingSafeEqual } from "node:crypto";
+
+import {
+  type ArgumentsHost,
+  Body,
+  Catch,
+  type CanActivate,
+  Controller,
+  Delete,
+  type ExceptionFilter,
+  type ExecutionContext,
+  Get,
+  HttpCode,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  Param,
+  Post,
+  Put,
+  Query,
+  UseFilters,
+  UseGuards,
+} from "@nestjs/common";
+import { z } from "zod";
+
+import { CommandError } from "#src/command";
+import { type AppEnv, ENV } from "#src/env";
+import { InvalidRequest } from "#src/names";
+import { Conflict, NotFound, RemoteFailure, TooLarge } from "#src/repository";
+import { WorkspacesService } from "#src/workspaces.service";
+
+/** Every action needs the secret shared with the API, as a bearer token. */
+@Injectable()
+export class SecretGuard implements CanActivate {
+  constructor(@Inject(ENV) private readonly env: AppEnv) {}
+
+  canActivate(context: ExecutionContext) {
+    const secret = this.env.EXECUTOR_SECRET;
+    if (!secret) {
+      throw new HttpException({ title: "EXECUTOR_SECRET is not set: run pnpm bootstrap" }, 503);
+    }
+    const request = context.switchToHttp().getRequest<{ headers: { authorization?: string } }>();
+    const header = request.headers.authorization ?? "";
+    const given = Buffer.from(header.replace(/^Bearer /, ""));
+    const expected = Buffer.from(secret);
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      throw new HttpException({ title: "Wrong or missing secret" }, 401);
+    }
+    return true;
+  }
+}
+
+type ProblemResponse = {
+  status(code: number): ProblemResponse;
+  type(value: string): ProblemResponse;
+  json(body: object): void;
+};
+
+/** The errors of the workspaces as problems: a status, a title, and what failed. */
+@Catch()
+export class WorkspaceErrors implements ExceptionFilter {
+  private readonly logger = new Logger(WorkspaceErrors.name);
+
+  catch(error: unknown, host: ArgumentsHost) {
+    const response = host.switchToHttp().getResponse<ProblemResponse>();
+    const problem = (status: number, title: string, extra: object = {}) =>
+      response
+        .status(status)
+        .type("application/problem+json")
+        .json({ ...extra, status, title });
+    if (error instanceof HttpException) {
+      // The validation errors keep their details.
+      const body = error.getResponse();
+      return typeof body === "string"
+        ? problem(error.getStatus(), body)
+        : problem(error.getStatus(), (body as { title?: string }).title ?? error.message, body);
+    }
+    if (error instanceof InvalidRequest) return problem(400, error.message);
+    if (error instanceof NotFound) return problem(404, error.message);
+    if (error instanceof Conflict) return problem(409, error.message);
+    if (error instanceof TooLarge) return problem(413, error.message);
+    if (error instanceof RemoteFailure)
+      return problem(502, error.message, { reason: error.reason });
+    if (error instanceof CommandError && error.reason === "timeout")
+      return problem(504, error.message);
+    this.logger.error(error);
+    return problem(500, "Unexpected error");
+  }
+}
+
+const remoteSchema = z.object({
+  url: z.string().min(1).max(2048),
+  token: z.string().min(1).max(4096).optional(),
+});
+
+const createSchema = z.object({
+  defaultBranch: z.string().min(1).max(200),
+  remote: remoteSchema.optional(),
+});
+
+const branchSchema = z.object({
+  name: z.string().min(1).max(200),
+  from: z.string().min(1).max(200),
+  token: z.string().min(1).max(4096).optional(),
+});
+
+const readSchema = z.object({
+  branch: z.string().min(1).max(200),
+  path: z.string().max(1024).default(""),
+});
+
+const commitSchema = z.object({
+  branch: z.string().min(1).max(200),
+  parent: z.string().length(40).nullable(),
+  message: z.string().trim().min(1).max(10_000),
+  author: z.object({
+    name: z.string().trim().min(1).max(200),
+    email: z.string().trim().min(3).max(320),
+  }),
+  changes: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(1024),
+        content: z
+          .string()
+          .max(2 * 1024 * 1024)
+          .nullable(),
+      }),
+    )
+    .min(1)
+    .max(1000),
+  token: z.string().min(1).max(4096).optional(),
+});
+
+const tokenSchema = z.object({ token: z.string().min(1).max(4096).optional() });
+
+/**
+ * The closed list of actions the API may ask for a project's workspace. Nothing here runs a
+ * command the API chooses: every action is a fixed sequence of git commands.
+ */
+@Controller("v1/projects/:projectId")
+@UseGuards(SecretGuard)
+@UseFilters(WorkspaceErrors)
+export class WorkspacesController {
+  constructor(private readonly workspaces: WorkspacesService) {}
+
+  @Put("workspace")
+  @HttpCode(201)
+  createWorkspace(
+    @Param("projectId") projectId: string,
+    @Body({ schema: createSchema }) body: z.output<typeof createSchema>,
+  ) {
+    return this.workspaces.create(projectId, body);
+  }
+
+  @Get("workspace")
+  describeWorkspace(@Param("projectId") projectId: string) {
+    return this.workspaces.describe(projectId);
+  }
+
+  @Delete("workspace")
+  @HttpCode(204)
+  async deleteWorkspace(@Param("projectId") projectId: string) {
+    await this.workspaces.delete(projectId);
+  }
+
+  @Post("branches")
+  @HttpCode(201)
+  createBranch(
+    @Param("projectId") projectId: string,
+    @Body({ schema: branchSchema }) body: z.output<typeof branchSchema>,
+  ) {
+    return this.workspaces.createBranch(projectId, body);
+  }
+
+  @Get("tree")
+  readTree(
+    @Param("projectId") projectId: string,
+    @Query({ schema: readSchema }) query: z.output<typeof readSchema>,
+  ) {
+    return this.workspaces.tree(projectId, query.branch, query.path);
+  }
+
+  @Get("file")
+  readFile(
+    @Param("projectId") projectId: string,
+    @Query({ schema: readSchema }) query: z.output<typeof readSchema>,
+  ) {
+    return this.workspaces.file(projectId, query.branch, query.path);
+  }
+
+  @Post("commits")
+  @HttpCode(201)
+  commit(
+    @Param("projectId") projectId: string,
+    @Body({ schema: commitSchema }) body: z.output<typeof commitSchema>,
+  ) {
+    return this.workspaces.commit(projectId, body);
+  }
+
+  @Post("fetch")
+  @HttpCode(200)
+  fetch(
+    @Param("projectId") projectId: string,
+    @Body({ schema: tokenSchema }) body: z.output<typeof tokenSchema>,
+  ) {
+    return this.workspaces.fetch(projectId, body.token);
+  }
+
+  @Put("remote")
+  linkRemote(
+    @Param("projectId") projectId: string,
+    @Body({ schema: remoteSchema }) body: z.output<typeof remoteSchema>,
+  ) {
+    return this.workspaces.linkRemote(projectId, body);
+  }
+}

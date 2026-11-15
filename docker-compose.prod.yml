@@ -52,6 +52,9 @@ services:
       # feature:queue
       VALKEY_URL: redis://valkey:6379/0
       # end feature:queue
+    networks:
+      - default
+      - executor
     healthcheck:
       <<: *node-healthcheck
       test:
@@ -68,6 +71,44 @@ services:
       valkey:
         condition: service_healthy
       # end feature:queue
+
+  # Runs git, and later the Dev of each project, in a workspace of its own (ADR 0020). Only the
+  # API reaches it, with the secret: it is on a network of their own, apart from Postgres and
+  # Caddy, and publishes no port.
+  executor:
+    build:
+      context: .
+      dockerfile: apps/executor/Dockerfile
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      EXECUTOR_SECRET: ${EXECUTOR_SECRET:?}
+    volumes:
+      - workspaces:/workspaces
+    networks:
+      - executor
+    # Root, to make a system user for each project and run its commands as that user; with
+    # nothing more than that takes.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      <<: *node-healthcheck
+      start_period: 30s
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3200/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
 
   postgres:
     build: docker/postgres
@@ -100,10 +141,14 @@ services:
       retries: 30
   # end feature:queue
 
+networks:
+  executor:
+
 volumes:
   caddy-data:
   caddy-config:
   postgres-data:
+  workspaces:
   # feature:queue
   valkey-data:
   # end feature:queue

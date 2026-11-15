@@ -1,0 +1,451 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { AppModule } from "#src/app.module";
+import { configureApp } from "#src/app.setup";
+import { runCommand } from "#src/command";
+import { appEnv, ENV } from "#src/env";
+import { InvalidRequest } from "#src/names";
+import { WorkspacesService } from "#src/workspaces.service";
+
+const SECRET = "ab".repeat(32);
+const author = { name: "Ada", email: "ada@example.com" };
+
+let root: string;
+let app: INestApplication;
+
+async function startApp(values: Record<string, string>) {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(ENV)
+    .useValue(appEnv({ LOG_LEVEL: "silent", ISOLATE: "off", ...values }))
+    .compile();
+  const started = configureApp(moduleRef.createNestApplication({ bufferLogs: true }));
+  await started.init();
+  return started;
+}
+
+/** git as a developer runs it, outside the executor. */
+async function git(cwd: string, ...args: string[]) {
+  const { stdout } = await runCommand(
+    "git",
+    ["-c", "user.name=Grace", "-c", "user.email=grace@example.com", ...args],
+    { cwd, timeoutMs: 30_000 },
+  );
+  return stdout.toString().trim();
+}
+
+/** A bare repository standing for GitHub, and a clone of it where a developer works. */
+async function remote(name: string, files: Record<string, string | Buffer> = {}) {
+  const origin = join(root, `${name}.git`);
+  const work = join(root, `${name}-work`);
+  await git(root, "init", "--bare", "--initial-branch=main", origin);
+  await git(root, "init", "--initial-branch=main", work);
+  await git(work, "remote", "add", "origin", origin);
+  if (Object.keys(files).length > 0) {
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(join(work, path, ".."), { recursive: true });
+      await writeFile(join(work, path), content);
+    }
+    await git(work, "add", "-A");
+    await git(work, "commit", "-m", "Start");
+    await git(work, "push", "origin", "main");
+  }
+  return { origin, work };
+}
+
+function api(method: "get" | "post" | "put" | "delete", path: string) {
+  return request(app.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
+}
+
+async function newWorkspace(remoteUrl?: string) {
+  const id = randomUUID();
+  await api("put", `/v1/projects/${id}/workspace`)
+    .send({ defaultBranch: "main", ...(remoteUrl ? { remote: { url: remoteUrl } } : {}) })
+    .expect(201);
+  return id;
+}
+
+function commit(id: string, parent: string | null, changes: object[], branch = "main") {
+  return api("post", `/v1/projects/${id}/commits`).send({
+    branch,
+    parent,
+    message: "Change",
+    author,
+    changes,
+  });
+}
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "executor-"));
+  app = await startApp({
+    EXECUTOR_SECRET: SECRET,
+    WORKSPACES_DIR: join(root, "workspaces"),
+    ALLOW_FILE_REMOTES: "true",
+  });
+});
+
+afterAll(async () => {
+  await app?.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("the secret", () => {
+  it("is required", async () => {
+    const id = randomUUID();
+    await request(app.getHttpServer()).get(`/v1/projects/${id}/workspace`).expect(401);
+    await request(app.getHttpServer())
+      .get(`/v1/projects/${id}/workspace`)
+      .set("Authorization", `Bearer ${"cd".repeat(32)}`)
+      .expect(401);
+    await request(app.getHttpServer())
+      .get(`/v1/projects/${id}/workspace`)
+      .set("Authorization", "Bearer short")
+      .expect(401);
+  });
+
+  it("refuses every action while it is not set", async () => {
+    const unset = await startApp({ WORKSPACES_DIR: join(root, "unset") });
+    try {
+      const { body } = await request(unset.getHttpServer())
+        .get(`/v1/projects/${randomUUID()}/workspace`)
+        .set("Authorization", "Bearer ")
+        .expect(503);
+      expect(body.title).toContain("EXECUTOR_SECRET");
+    } finally {
+      await unset.close();
+    }
+  });
+});
+
+describe("a workspace without a remote", () => {
+  it("starts empty, and exists once", async () => {
+    const id = randomUUID();
+    const { body } = await api("put", `/v1/projects/${id}/workspace`)
+      .send({ defaultBranch: "dev" })
+      .expect(201);
+    expect(body).toEqual({ defaultBranch: "dev", remote: null, branches: [] });
+    await api("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(409);
+    await api("get", `/v1/projects/${id}/workspace`).expect(200);
+  });
+
+  it("is not found before it is made, and after it is deleted", async () => {
+    const id = await newWorkspace();
+    await api("delete", `/v1/projects/${id}/workspace`).expect(204);
+    await api("get", `/v1/projects/${id}/workspace`).expect(404);
+    await api("get", `/v1/projects/${randomUUID()}/workspace`).expect(404);
+  });
+
+  it("refuses a project id that is not a uuid", async () => {
+    await api("get", "/v1/projects/..%2F..%2Fetc/workspace").expect(400);
+    await api("put", "/v1/projects/ABC/workspace").send({ defaultBranch: "main" }).expect(400);
+  });
+
+  it("commits, then reads folders and files", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [
+      { path: "apps/api/src/orders.workflow.ts", content: "export const a = 1;\n" },
+      { path: "README.md", content: "# Projet\n" },
+    ]).expect(201);
+    expect(first.body).toMatchObject({ branch: "main", parent: null, pushed: false });
+    expect(first.body.commit).toMatch(/^[0-9a-f]{40}$/);
+
+    const root = await api("get", `/v1/projects/${id}/tree`).query({ branch: "main" }).expect(200);
+    expect(root.body.entries).toEqual([
+      { name: "apps", path: "apps", type: "folder", size: null },
+      { name: "README.md", path: "README.md", type: "file", size: 9 },
+    ]);
+    const src = await api("get", `/v1/projects/${id}/tree`)
+      .query({ branch: "main", path: "apps/api/src" })
+      .expect(200);
+    expect(src.body.entries.map((entry: { path: string }) => entry.path)).toEqual([
+      "apps/api/src/orders.workflow.ts",
+    ]);
+
+    const file = await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path: "apps/api/src/orders.workflow.ts" })
+      .expect(200);
+    expect(file.body).toMatchObject({
+      encoding: "utf-8",
+      content: "export const a = 1;\n",
+      commit: first.body.commit,
+    });
+
+    const second = await commit(id, first.body.commit, [
+      { path: "README.md", content: null },
+      { path: "apps/api/src/orders.workflow.ts", content: "export const a = 2;\n" },
+    ]).expect(201);
+    expect(second.body.parent).toBe(first.body.commit);
+    await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(404);
+    const workspace = await api("get", `/v1/projects/${id}/workspace`).expect(200);
+    expect(workspace.body.branches).toEqual([{ name: "main", head: second.body.commit }]);
+  });
+
+  it("refuses a commit made on a head that moved, and writes nothing", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);
+    const second = await commit(id, first.body.commit, [{ path: "a.ts", content: "2" }]).expect(
+      201,
+    );
+    const late = await commit(id, first.body.commit, [{ path: "a.ts", content: "3" }]).expect(409);
+    expect(late.body.title).toContain(second.body.commit);
+    await commit(id, null, [{ path: "a.ts", content: "4" }]).expect(409);
+    const file = await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path: "a.ts" })
+      .expect(200);
+    expect(file.body.content).toBe("2");
+  });
+
+  it("refuses a commit that changes nothing", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);
+    await commit(id, first.body.commit, [{ path: "a.ts", content: "1" }]).expect(400);
+    await commit(id, first.body.commit, [{ path: "missing.ts", content: null }]).expect(400);
+    await commit(id, first.body.commit, []).expect(400);
+  });
+
+  it("refuses a file where a folder is, and a folder where a file is", async () => {
+    const id = await newWorkspace();
+    await commit(id, null, [
+      { path: "a", content: "1" },
+      { path: "a/b", content: "2" },
+    ]).expect(400);
+    const first = await commit(id, null, [
+      { path: "src/a.ts", content: "1" },
+      { path: "src/b.ts", content: "2" },
+      { path: "c.ts", content: "3" },
+    ]).expect(201);
+    const lost = await commit(id, first.body.commit, [{ path: "src", content: "file" }]).expect(
+      400,
+    );
+    expect(lost.body.title).toContain("src/a.ts");
+    await commit(id, first.body.commit, [{ path: "c.ts/d.ts", content: "4" }]).expect(400);
+    // Named one by one, the folder may become a file.
+    await commit(id, first.body.commit, [
+      { path: "src/a.ts", content: null },
+      { path: "src/b.ts", content: null },
+      { path: "src", content: "file" },
+    ]).expect(201);
+  });
+
+  it("reads a file name with glob characters as a name", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [
+      { path: "a.ts", content: "1" },
+      { path: "[a].ts", content: "2" },
+    ]).expect(201);
+    await commit(id, first.body.commit, [{ path: "[a].ts", content: "3" }]).expect(201);
+    const file = await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path: "a.ts" })
+      .expect(200);
+    expect(file.body.content).toBe("1");
+  });
+
+  it("refuses paths outside the repository, and branch names git would misread", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);
+    for (const path of [
+      "../a.ts",
+      "a/../../b",
+      "/etc/passwd",
+      ".git/config",
+      "a\\b",
+      "-x",
+      "a\nb",
+      "./a.ts",
+    ]) {
+      await commit(id, first.body.commit, [{ path, content: "x" }]).expect(400);
+      await api("get", `/v1/projects/${id}/file`).query({ branch: "main", path }).expect(400);
+    }
+    await commit(id, first.body.commit, [
+      { path: "a.ts", content: "2" },
+      { path: "a.ts", content: "3" },
+    ]).expect(400);
+    for (const branch of ["-x", "a..b", "main.lock", ".hidden", "a b", "HEAD@{1}"]) {
+      await api("get", `/v1/projects/${id}/tree`).query({ branch }).expect(400);
+    }
+    await api("get", `/v1/projects/${id}/tree`).query({ branch: "nope" }).expect(404);
+    await api("get", `/v1/projects/${id}/tree`).query({ branch: "main", path: "a.ts" }).expect(400);
+    await api("get", `/v1/projects/${id}/file`).query({ branch: "main", path: "" }).expect(400);
+  });
+
+  it("creates branches from another one", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);
+    const { body } = await api("post", `/v1/projects/${id}/branches`)
+      .send({ name: "feature/orders", from: "main" })
+      .expect(201);
+    expect(body).toEqual({ name: "feature/orders", head: first.body.commit, pushed: false });
+    await api("post", `/v1/projects/${id}/branches`)
+      .send({ name: "feature/orders", from: "main" })
+      .expect(409);
+    await api("post", `/v1/projects/${id}/branches`).send({ name: "x", from: "nope" }).expect(404);
+    await commit(id, first.body.commit, [{ path: "a.ts", content: "2" }], "feature/orders").expect(
+      201,
+    );
+    const main = await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path: "a.ts" })
+      .expect(200);
+    expect(main.body.content).toBe("1");
+  });
+
+  it("runs one commit at a time: of several on the same head, one wins", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [{ path: "a.ts", content: "0" }]).expect(201);
+    const results = await Promise.all(
+      [1, 2, 3, 4, 5].map((n) =>
+        commit(id, first.body.commit, [{ path: "a.ts", content: `${n}` }]),
+      ),
+    );
+    expect(results.map((result) => result.status).toSorted((a, b) => a - b)).toEqual([
+      201, 409, 409, 409, 409,
+    ]);
+  });
+});
+
+describe("a workspace with a remote", () => {
+  it("takes the branches of the remote, and reads what the editor cannot show", async () => {
+    const { origin } = await remote("files", {
+      "logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]),
+      "latin1.txt": Buffer.from([0x63, 0x61, 0x66, 0xe9]),
+      "big.txt": "a".repeat(2 * 1024 * 1024 + 1),
+      "src/a.ts": "1",
+    });
+    const id = randomUUID();
+    const { body } = await api("put", `/v1/projects/${id}/workspace`)
+      .send({ defaultBranch: "main", remote: { url: origin } })
+      .expect(201);
+    expect(body.remote).toEqual({ url: origin });
+    expect(body.branches.map((branch: { name: string }) => branch.name)).toEqual(["main"]);
+    for (const path of ["logo.png", "latin1.txt"]) {
+      const file = await api("get", `/v1/projects/${id}/file`)
+        .query({ branch: "main", path })
+        .expect(200);
+      expect(file.body).toMatchObject({ encoding: "binary", content: null });
+    }
+    await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path: "big.txt" })
+      .expect(413);
+  });
+
+  it("pushes each commit, keeps an executable file executable", async () => {
+    const { origin, work } = await remote("push", { "run.sh": "echo 1\n" });
+    await git(work, "update-index", "--chmod=+x", "run.sh");
+    await git(work, "commit", "-m", "Executable");
+    await git(work, "push", "origin", "main");
+    const id = await newWorkspace(origin);
+    const head = await git(work, "rev-parse", "HEAD");
+    const { body } = await commit(id, head, [{ path: "run.sh", content: "echo 2\n" }]).expect(201);
+    expect(body.pushed).toBe(true);
+    expect(await git(root, `--git-dir=${origin}`, "rev-parse", "main")).toBe(body.commit);
+    expect(await git(root, `--git-dir=${origin}`, "ls-tree", "main", "run.sh")).toMatch(/^100755 /);
+  });
+
+  it("refuses a commit when the remote moved, then fetches it", async () => {
+    const { origin, work } = await remote("moved", { "a.ts": "1" });
+    const id = await newWorkspace(origin);
+    const start = await git(work, "rev-parse", "HEAD");
+    await writeFile(join(work, "b.ts"), "outside");
+    await git(work, "add", "-A");
+    await git(work, "commit", "-m", "Outside the tool");
+    await git(work, "push", "origin", "main");
+    const outside = await git(work, "rev-parse", "HEAD");
+
+    const refused = await commit(id, start, [{ path: "a.ts", content: "2" }]).expect(409);
+    expect(refused.body.title).toContain("fetch");
+    const before = await api("get", `/v1/projects/${id}/workspace`).expect(200);
+    expect(before.body.branches).toEqual([{ name: "main", head: start }]);
+
+    const fetched = await api("post", `/v1/projects/${id}/fetch`).send({}).expect(200);
+    expect(fetched.body.branches).toEqual([{ name: "main", head: outside }]);
+    await commit(id, outside, [{ path: "a.ts", content: "2" }]).expect(201);
+  });
+
+  it("pushes a new branch, so that the next fetch keeps it", async () => {
+    const { origin } = await remote("branch", { "a.ts": "1" });
+    const id = await newWorkspace(origin);
+    const { body } = await api("post", `/v1/projects/${id}/branches`)
+      .send({ name: "dev", from: "main" })
+      .expect(201);
+    expect(body.pushed).toBe(true);
+    await api("post", `/v1/projects/${id}/fetch`).send({}).expect(200);
+    const workspace = await api("get", `/v1/projects/${id}/workspace`).expect(200);
+    expect(workspace.body.branches.map((branch: { name: string }) => branch.name)).toEqual([
+      "dev",
+      "main",
+    ]);
+  });
+
+  it("leaves nothing behind when the remote cannot be reached", async () => {
+    const id = randomUUID();
+    const { body } = await api("put", `/v1/projects/${id}/workspace`)
+      .send({ defaultBranch: "main", remote: { url: join(root, "nowhere.git") } })
+      .expect(502);
+    expect(body.reason).toBe("unreachable");
+    await api("get", `/v1/projects/${id}/workspace`).expect(404);
+  });
+
+  it("refuses an address that is not https, or that holds credentials", async () => {
+    for (const url of [
+      "http://example.com/a.git",
+      "https://me:secret@example.com/a.git",
+      "ext::sh",
+      "a",
+    ]) {
+      await api("put", `/v1/projects/${randomUUID()}/workspace`)
+        .send({ defaultBranch: "main", remote: { url } })
+        .expect(400);
+    }
+  });
+
+  it("refuses a local path unless the tests allow it", async () => {
+    const service = new WorkspacesService(appEnv({ WORKSPACES_DIR: join(root, "strict") }));
+    await expect(
+      service.create(randomUUID(), { defaultBranch: "main", remote: { url: join(root, "a.git") } }),
+    ).rejects.toThrow(InvalidRequest);
+    await expect(service.linkRemote(randomUUID(), { url: join(root, "a.git") })).rejects.toThrow(
+      InvalidRequest,
+    );
+  });
+});
+
+describe("linking a remote", () => {
+  it("pushes every branch to an empty remote, once", async () => {
+    const id = await newWorkspace();
+    const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);
+    await api("post", `/v1/projects/${id}/branches`)
+      .send({ name: "dev", from: "main" })
+      .expect(201);
+    const { origin } = await remote("link");
+    const { body } = await api("put", `/v1/projects/${id}/remote`)
+      .send({ url: origin })
+      .expect(200);
+    expect(body.remote).toEqual({ url: origin });
+    expect(await git(root, `--git-dir=${origin}`, "rev-parse", "main", "dev")).toBe(
+      `${first.body.commit}\n${first.body.commit}`,
+    );
+    await api("put", `/v1/projects/${id}/remote`).send({ url: origin }).expect(409);
+  });
+
+  it("refuses a remote that already holds branches, and keeps none", async () => {
+    const id = await newWorkspace();
+    await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);
+    const { origin } = await remote("full", { "b.ts": "2" });
+    await api("put", `/v1/projects/${id}/remote`).send({ url: origin }).expect(409);
+    const workspace = await api("get", `/v1/projects/${id}/workspace`).expect(200);
+    expect(workspace.body.remote).toBeNull();
+  });
+
+  it("has nothing to fetch without a remote", async () => {
+    const id = await newWorkspace();
+    await api("post", `/v1/projects/${id}/fetch`).send({}).expect(409);
+  });
+});

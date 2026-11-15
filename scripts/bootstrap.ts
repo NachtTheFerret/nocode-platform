@@ -75,6 +75,22 @@ export function parseFeatures(answer = "") {
 }
 
 /**
+ * A secret several apps share, as the API and the executor share EXECUTOR_SECRET: the value one
+ * of their .env files holds already, or a new one. Two apps given two values would refuse each
+ * other.
+ */
+export function sharedSecret(root: string, dirs: string[], name: string) {
+  for (const dir of dirs) {
+    const target = join(root, dir, ".env");
+    const value = existsSync(target) ? parseEnv(readFileSync(target, "utf8"))[name] : undefined;
+    if (value) {
+      return value;
+    }
+  }
+  return randomBytes(32).toString("hex");
+}
+
+/**
  * An existing .env with the variables of `env`, its example filled in, that it lacks. They keep
  * their feature markers, so that deleting the feature takes them away again.
  */
@@ -221,6 +237,11 @@ async function bootstrap() {
     [/^APP_DB=.*$/m, `APP_DB=${db}`],
     // The platform's own: the key that seals the admin keys of the projects' environments.
     [/^ENVIRONMENT_KEYS_SECRET=.*$/m, `ENVIRONMENT_KEYS_SECRET=${randomBytes(32).toString("hex")}`],
+    // The API sends it with each request to the executor, which refuses any other.
+    [
+      /^EXECUTOR_SECRET=.*$/m,
+      `EXECUTOR_SECRET=${sharedSecret(root, ["apps/api", "apps/executor"], "EXECUTOR_SECRET")}`,
+    ],
     [/\/\/app_rw:[^@]*@([^/]+)\/app$/gm, `//app_rw:${rw}@$1/${db}`],
     [/\/\/app_ro:[^@]*@([^/]+)\/app$/gm, `//app_ro:${ro}@$1/${db}`],
   ];

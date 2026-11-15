@@ -1,0 +1,447 @@
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+
+import { CommandError, type CommandResult, GIT_DEV_NULL } from "#src/command";
+import { branchName, InvalidRequest, objectId, repoPath } from "#src/names";
+
+/** What the API asked for does not exist: a 404. */
+export class NotFound extends Error {}
+/** What the API asked for clashes with the state of the repository: a 409. */
+export class Conflict extends Error {}
+/** The file is too large to send to the editor: a 413. */
+export class TooLarge extends Error {}
+/** The remote repository refused or failed: a 502, with the reason. */
+export class RemoteFailure extends Error {
+  constructor(
+    readonly reason: "auth" | "unreachable" | "other",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type GitOptions = {
+  input?: string | Buffer;
+  env?: Record<string, string>;
+  maxOutput?: number;
+};
+
+/** Runs git on the repository: the arguments go after `git --git-dir=<repo>`. */
+export type Git = (args: string[], options?: GitOptions) => Promise<CommandResult>;
+
+export type Change = { path: string; content: string | null };
+
+export type CommitInput = {
+  branch: string;
+  /** The head the change was made on; null for the first commit of a branch. */
+  parent: string | null;
+  message: string;
+  author: { name: string; email: string };
+  changes: Change[];
+};
+
+export type TreeEntry = {
+  name: string;
+  path: string;
+  type: "folder" | "file" | "symlink" | "submodule";
+  size: number | null;
+};
+
+const ZERO = "0".repeat(40);
+
+/** The credentials of a remote operation: the token, which only the git command sees. */
+export type RemoteAuth = { askpass: string; token: string | undefined };
+
+function authEnv(auth: RemoteAuth): Record<string, string> {
+  return auth.token ? { GIT_ASKPASS: auth.askpass, NOCODE_GIT_TOKEN: auth.token } : {};
+}
+
+function remoteFailure(error: unknown): never {
+  if (error instanceof CommandError) {
+    const text = error.stderr.toLowerCase();
+    if (
+      /authentication failed|could not read username|terminal prompts disabled|403|401/.test(text)
+    ) {
+      throw new RemoteFailure("auth", "The remote repository refused the token");
+    }
+    if (
+      /could not resolve host|unable to access|connection|timed out|does not appear to be a git repository|not found/.test(
+        text,
+      )
+    ) {
+      throw new RemoteFailure("unreachable", "The remote repository could not be reached");
+    }
+    if (error.reason === "timeout") {
+      throw new RemoteFailure("unreachable", "The remote repository took too long to answer");
+    }
+    throw new RemoteFailure("other", error.message);
+  }
+  throw error;
+}
+
+/**
+ * The git repository of a project: bare, so that every branch is read and committed without a
+ * checkout, and two actions on two branches never step on each other's files.
+ */
+export class Repository {
+  constructor(
+    readonly dir: string,
+    private readonly git: Git,
+  ) {}
+
+  async defaultBranch() {
+    return (await this.git(["symbolic-ref", "--short", "HEAD"])).stdout.toString().trim();
+  }
+
+  async setDefaultBranch(name: string) {
+    await this.git(["symbolic-ref", "HEAD", `refs/heads/${branchName(name)}`]);
+  }
+
+  async branches() {
+    const { stdout } = await this.git([
+      "for-each-ref",
+      "--format=%(refname:short)%00%(objectname)",
+      "refs/heads",
+    ]);
+    return stdout
+      .toString()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [name, head] = line.split("\0");
+        return { name: name!, head: head! };
+      });
+  }
+
+  /** The commit a branch points to, or null when the branch does not exist. */
+  async head(branch: string) {
+    try {
+      const { stdout } = await this.git([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/heads/${branchName(branch)}^{commit}`,
+      ]);
+      return stdout.toString().trim();
+    } catch (error) {
+      if (error instanceof CommandError && error.reason === "exit") return null;
+      throw error;
+    }
+  }
+
+  private async requireHead(branch: string) {
+    const head = await this.head(branch);
+    if (!head) throw new NotFound(`No branch ${branch}`);
+    return head;
+  }
+
+  async createBranch(name: string, from: string) {
+    const head = await this.requireHead(from);
+    try {
+      await this.git(["update-ref", `refs/heads/${branchName(name)}`, head, ZERO]);
+    } catch (error) {
+      if (error instanceof CommandError) throw new Conflict(`The branch ${name} already exists`);
+      throw error;
+    }
+    return { name, head };
+  }
+
+  /** The type of what a path names in a commit: tree, blob, commit (a submodule), or null. */
+  private async typeOf(commit: string, path: string) {
+    try {
+      const spec = path === "" ? `${commit}^{tree}` : `${commit}:${path}`;
+      return (await this.git(["cat-file", "-t", spec])).stdout.toString().trim();
+    } catch (error) {
+      if (error instanceof CommandError && error.reason === "exit") return null;
+      throw error;
+    }
+  }
+
+  /** The entries of a folder on a branch: folders first, then files, by name. */
+  async tree(branch: string, path: string) {
+    const folder = repoPath(path, { allowRoot: true });
+    const head = await this.requireHead(branch);
+    const type = await this.typeOf(head, folder);
+    if (type === null) throw new NotFound(`No folder ${folder} on ${branch}`);
+    if (type !== "tree") throw new InvalidRequest(`${folder} is not a folder`);
+    const spec = folder === "" ? head : `${head}:${folder}`;
+    const { stdout } = await this.git(["ls-tree", "-z", "--long", spec]);
+    const entries: TreeEntry[] = stdout
+      .toString()
+      .split("\0")
+      .filter(Boolean)
+      .map((record) => {
+        const tab = record.indexOf("\t");
+        const [mode, kind, , size] = record.slice(0, tab).split(/\s+/);
+        const name = record.slice(tab + 1);
+        const entryType: TreeEntry["type"] =
+          kind === "tree"
+            ? "folder"
+            : kind === "commit"
+              ? "submodule"
+              : mode === "120000"
+                ? "symlink"
+                : "file";
+        return {
+          name,
+          path: folder === "" ? name : `${folder}/${name}`,
+          type: entryType,
+          size: entryType === "file" ? Number(size) : null,
+        };
+      });
+    return entries.toSorted(
+      (a, b) =>
+        Number(b.type === "folder") - Number(a.type === "folder") || a.name.localeCompare(b.name),
+    );
+  }
+
+  /** A file on a branch, as text when it is UTF-8 without a NUL byte. */
+  async readFile(branch: string, path: string, maxBytes: number) {
+    const file = repoPath(path);
+    const head = await this.requireHead(branch);
+    const type = await this.typeOf(head, file);
+    if (type === null) throw new NotFound(`No file ${file} on ${branch}`);
+    if (type !== "blob") throw new InvalidRequest(`${file} is not a file`);
+    const sha = (await this.git(["rev-parse", `${head}:${file}`])).stdout.toString().trim();
+    const size = Number((await this.git(["cat-file", "-s", sha])).stdout.toString().trim());
+    if (size > maxBytes) throw new TooLarge(`${file} is ${size} bytes, over ${maxBytes}`);
+    const { stdout } = await this.git(["cat-file", "blob", sha], { maxOutput: maxBytes });
+    let content: string | null = null;
+    if (!stdout.subarray(0, 8000).includes(0)) {
+      try {
+        content = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+      } catch {
+        content = null;
+      }
+    }
+    return {
+      path: file,
+      sha,
+      size,
+      commit: head,
+      encoding: content === null ? ("binary" as const) : ("utf-8" as const),
+      content,
+    };
+  }
+
+  /**
+   * Commits changes on a branch without a checkout, from the head they were made on. The branch
+   * moves only if it still points to that head: a branch that moved meanwhile is a conflict, and
+   * nothing is written.
+   */
+  async commit(input: CommitInput) {
+    const branch = branchName(input.branch);
+    const parent = input.parent === null ? null : objectId(input.parent);
+    if (input.changes.length === 0) throw new InvalidRequest("Nothing to commit");
+    const paths = input.changes.map((change) => repoPath(change.path));
+    if (new Set(paths).size !== paths.length) throw new InvalidRequest("A path appears twice");
+    const current = await this.head(branch);
+    if (current !== parent) {
+      throw new Conflict(
+        current === null
+          ? `The branch ${branch} does not exist`
+          : `The branch ${branch} moved: it is at ${current}`,
+      );
+    }
+
+    const index = join(this.dir, `nocode-index-${randomUUID()}`);
+    const env = { GIT_INDEX_FILE: index };
+    try {
+      await this.git(parent ? ["read-tree", parent] : ["read-tree", "--empty"], { env });
+      const modes = parent ? await this.modes(parent, paths) : new Map<string, string>();
+      const lines: string[] = [];
+      for (const change of input.changes) {
+        if (change.content === null) {
+          lines.push(`0 ${ZERO}\t${change.path}`);
+          continue;
+        }
+        const hash = (
+          await this.git(["hash-object", "-w", "--stdin"], { input: change.content })
+        ).stdout
+          .toString()
+          .trim();
+        lines.push(`${modes.get(change.path) ?? "100644"} ${hash}\t${change.path}`);
+      }
+      try {
+        await this.git(["update-index", "-z", "--index-info"], {
+          env,
+          input: `${lines.join("\0")}\0`,
+        });
+      } catch (error) {
+        // A file where a folder is, or the other way round.
+        if (error instanceof CommandError && error.reason === "exit") {
+          throw new InvalidRequest(error.message);
+        }
+        throw error;
+      }
+      const tree = (await this.git(["write-tree"], { env })).stdout.toString().trim();
+      await this.checkChanges(
+        parent ? `${parent}^{tree}` : await this.emptyTree(),
+        tree,
+        input.changes,
+      );
+      const author = {
+        GIT_AUTHOR_NAME: input.author.name,
+        GIT_AUTHOR_EMAIL: input.author.email,
+        GIT_COMMITTER_NAME: input.author.name,
+        GIT_COMMITTER_EMAIL: input.author.email,
+      };
+      const commit = (
+        await this.git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"], {
+          env: author,
+          input: input.message,
+        })
+      ).stdout
+        .toString()
+        .trim();
+      try {
+        await this.git(["update-ref", `refs/heads/${branch}`, commit, parent ?? ZERO]);
+      } catch (error) {
+        if (error instanceof CommandError) throw new Conflict(`The branch ${branch} moved`);
+        throw error;
+      }
+      return { branch, commit, parent };
+    } finally {
+      await rm(index, { force: true });
+    }
+  }
+
+  private async emptyTree() {
+    return (await this.git(["mktree", "-z"], { input: "" })).stdout.toString().trim();
+  }
+
+  /**
+   * Checks that a commit changes the files it names and no other: in an index, a file put where
+   * a folder is replaces the whole folder, and a folder put where a file is replaces the file.
+   */
+  private async checkChanges(base: string, tree: string, changes: Change[]) {
+    const named = new Set(changes.map((change) => change.path));
+    const { stdout } = await this.git([
+      "diff-tree",
+      "-r",
+      "-z",
+      "--name-only",
+      "--no-renames",
+      base,
+      tree,
+    ]);
+    const touched = stdout.toString().split("\0").filter(Boolean);
+    if (touched.length === 0) throw new InvalidRequest("Nothing to commit: no file changes");
+    const lost = touched.find((path) => !named.has(path));
+    if (lost !== undefined) {
+      throw new InvalidRequest(`A file cannot take the place of a folder: ${lost} would be lost`);
+    }
+    const written = changes
+      .filter((change) => change.content !== null)
+      .map((change) => change.path);
+    if (written.length === 0) return;
+    const listed = await this.git(["ls-tree", "-z", tree, "--", ...written]);
+    const files = new Set(
+      listed.stdout
+        .toString()
+        .split("\0")
+        .filter((record) => record.includes(" blob "))
+        .map((record) => record.slice(record.indexOf("\t") + 1)),
+    );
+    const missing = written.find((path) => !files.has(path));
+    if (missing !== undefined) {
+      throw new InvalidRequest(`${missing} cannot be both a file and a folder`);
+    }
+  }
+
+  /** The modes of paths in a commit, to keep an executable file executable. */
+  private async modes(commit: string, paths: string[]) {
+    const { stdout } = await this.git(["ls-tree", "-z", commit, "--", ...paths]);
+    const modes = new Map<string, string>();
+    for (const record of stdout.toString().split("\0").filter(Boolean)) {
+      const tab = record.indexOf("\t");
+      const mode = record.slice(0, tab).split(" ")[0]!;
+      if (mode === "100755" || mode === "100644") modes.set(record.slice(tab + 1), mode);
+    }
+    return modes;
+  }
+
+  /** Puts a branch back where it was, after a push the remote refused. */
+  async moveBack(branch: string, from: string, to: string | null) {
+    await this.git(
+      to === null
+        ? ["update-ref", "-d", `refs/heads/${branchName(branch)}`, from]
+        : ["update-ref", `refs/heads/${branchName(branch)}`, to, from],
+    );
+  }
+
+  async remoteUrl() {
+    try {
+      return (await this.git(["config", "--get", "remote.origin.url"])).stdout.toString().trim();
+    } catch (error) {
+      if (error instanceof CommandError && error.reason === "exit") return null;
+      throw error;
+    }
+  }
+
+  async setRemote(url: string) {
+    const current = await this.remoteUrl();
+    await this.git(
+      current === null ? ["remote", "add", "origin", url] : ["remote", "set-url", "origin", url],
+    );
+  }
+
+  async unsetRemote() {
+    if ((await this.remoteUrl()) !== null) await this.git(["remote", "remove", "origin"]);
+  }
+
+  /** Whether the remote has no branch at all. */
+  async remoteIsEmpty(auth: RemoteAuth) {
+    try {
+      const { stdout } = await this.git(["ls-remote", "--heads", "origin"], { env: authEnv(auth) });
+      return stdout.toString().trim() === "";
+    } catch (error) {
+      remoteFailure(error);
+    }
+  }
+
+  /** Takes the branches of the remote as they are: the remote is the reference. */
+  async fetch(auth: RemoteAuth) {
+    try {
+      await this.git(["fetch", "--prune", "--no-tags", "origin", "+refs/heads/*:refs/heads/*"], {
+        env: authEnv(auth),
+      });
+    } catch (error) {
+      remoteFailure(error);
+    }
+  }
+
+  /** Pushes a branch; a remote that moved is a conflict, which the caller resolves by a fetch. */
+  async push(branch: string, commit: string, auth: RemoteAuth) {
+    try {
+      await this.git(["push", "origin", `${commit}:refs/heads/${branchName(branch)}`], {
+        env: authEnv(auth),
+      });
+    } catch (error) {
+      if (
+        error instanceof CommandError &&
+        /rejected|non-fast-forward|fetch first|stale info/.test(error.stderr)
+      ) {
+        throw new Conflict("The remote repository moved: fetch it, then commit again");
+      }
+      remoteFailure(error);
+    }
+  }
+
+  /** Pushes every branch to an empty remote, when a project links its remote. */
+  async pushAll(auth: RemoteAuth) {
+    try {
+      await this.git(["push", "origin", "refs/heads/*:refs/heads/*"], {
+        env: authEnv(auth),
+      });
+    } catch (error) {
+      remoteFailure(error);
+    }
+  }
+}
+
+/** The options every git command of a repository gets: no hook, ever. */
+export function gitPrefix(dir: string) {
+  return [`--git-dir=${dir}`, "-c", `core.hooksPath=${GIT_DEV_NULL}`];
+}

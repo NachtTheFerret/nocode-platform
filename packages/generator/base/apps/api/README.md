@@ -58,7 +58,10 @@ partagent la base (rôle `app_rw`) ; chacune sert ses modules et exécute leurs 
   | `POST /admin/v1/test/reset`             | Vide les tables du projet et les runs, étapes et émissions du moteur, puis écrit le jeu d'essai de `packages/db/src/seed.ts`                                                          |
   | `POST /admin/v1/test/request`           | Appelle une route de l'application comme un client, et rend sa réponse (1 Mo au plus) ; jamais une route de `/admin`                                                                  |
 
-  Un run se laisse repartir par l'application qui fait tourner son workflow (404 ailleurs).
+  Un run se laisse repartir par l'application qui fait tourner son workflow (404 ailleurs). Les écritures du
+  mode test viennent de la page de la console, un autre site : la protection contre les écritures
+  cross-site (`enableCsrfProtection`) les laisse passer en développement, et elles seules ; la clé
+  les protège, qu'aucune autre page ne connaît.
 
 - Au démarrage, l'API applique les migrations en attente, une API à la fois, puis démarre le moteur
   de workflows, qui ne prend que les runs de ses workflows.

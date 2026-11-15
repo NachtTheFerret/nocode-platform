@@ -15,6 +15,7 @@ import {
   Post,
   Put,
   Query,
+  RequestMethod,
   SerializeOptions,
   UseGuards,
 } from "@nestjs/common";
@@ -41,6 +42,21 @@ import { AdminKeyGuard } from "#src/admin/admin.guard";
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
 import { ENGINE, WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";
+
+/**
+ * The writes of the test mode, which the console sends from a page of another site: the
+ * protection against cross-site writes lets them through in development. The key protects them,
+ * which no other page knows, as it protects the reads.
+ */
+export const TEST_WRITES = [
+  { path: "admin/v1/test/breakpoints", method: RequestMethod.PUT },
+  { path: "admin/v1/test/runs", method: RequestMethod.POST },
+  { path: "admin/v1/test/runs/:id/resume", method: RequestMethod.POST },
+  { path: "admin/v1/test/runs/:id/advance", method: RequestMethod.POST },
+  { path: "admin/v1/test/events", method: RequestMethod.POST },
+  { path: "admin/v1/test/reset", method: RequestMethod.POST },
+  { path: "admin/v1/test/request", method: RequestMethod.POST },
+];
 
 /** At most this much of the answer of a route is given back, in bytes. */
 const MAX_ANSWER_BYTES = 1024 * 1024;

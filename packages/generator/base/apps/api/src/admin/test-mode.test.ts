@@ -165,6 +165,24 @@ describe("the test mode of the admin API, in development", () => {
       .expect(400);
   });
 
+  it("takes the writes of the console from another site, but not the other writes", async () => {
+    await call("put", "/admin/v1/test/breakpoints")
+      .set("Origin", "https://outil.example.fr")
+      .set("Sec-Fetch-Site", "cross-site")
+      .send({ breakpoints: [] })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post("/admin/v1/test/reset")
+      .set("Origin", "https://outil.example.fr")
+      .set("Sec-Fetch-Site", "cross-site")
+      .expect(401);
+    await request(app.getHttpServer())
+      .post("/health")
+      .set("Origin", "https://outil.example.fr")
+      .set("Sec-Fetch-Site", "cross-site")
+      .expect(403);
+  });
+
   it("needs the key, as the rest of the admin API", async () => {
     await request(app.getHttpServer()).get("/admin/v1/test/breakpoints").expect(401);
   });

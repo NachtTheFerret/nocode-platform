@@ -33,26 +33,41 @@ const postgres = known.POSTGRES_PASSWORD ?? secret();
 const readWrite = known.APP_RW_PASSWORD ?? secret();
 const readOnly = known.APP_RO_PASSWORD ?? secret();
 
-/** The key of the admin API: one per app, so that each can be given or revoked alone. */
-const ADMIN_KEY = /^ADMIN_API_KEY=.*$/m;
+/**
+ * The key of the admin API, in development: the same for every app, as the console of the
+ * platform links Local with one key; the one an app already has, or a new one. In
+ * production, each app is given its own by its host.
+ */
+const ADMIN_KEY = /^ADMIN_API_KEY=(.*)$/m;
+const localKey =
+  envFolders()
+    .map((folder) => join(root, folder, ".env"))
+    .filter((path) => existsSync(path))
+    .map((path) => ADMIN_KEY.exec(readFileSync(path, "utf8"))?.[1]?.trim() ?? "")
+    .find((key) => key !== "") ?? secret();
 
 for (const folder of envFolders()) {
   const target = join(root, folder, ".env");
   const example = readFileSync(join(root, folder, ".env.example"), "utf8");
   if (existsSync(target)) {
-    // An app made before the admin API gets its key, and keeps the rest. A key left empty on
-    // purpose closes the admin API: it stays so.
+    // An app made before the admin API gets its key, and keeps the rest; one made when each app
+    // had a key of its own takes that of the others. A key left empty on purpose closes the admin
+    // API: it stays so.
     const kept = readFileSync(target, "utf8");
-    if (ADMIN_KEY.test(example) && !ADMIN_KEY.test(kept)) {
-      writeFileSync(target, `${kept.trimEnd()}\nADMIN_API_KEY=${secret()}\n`);
+    const key = ADMIN_KEY.exec(kept)?.[1]?.trim();
+    if (ADMIN_KEY.test(example) && key === undefined) {
+      writeFileSync(target, `${kept.trimEnd()}\nADMIN_API_KEY=${localKey}\n`);
       console.log(`Added the key of the admin API to ${folder}/.env`);
+    } else if (key !== undefined && key !== "" && key !== localKey) {
+      writeFileSync(target, kept.replace(ADMIN_KEY, `ADMIN_API_KEY=${localKey}`));
+      console.log(`Gave ${folder}/.env the key of the admin API of the other apps`);
     } else {
       console.log(`Kept ${folder}/.env`);
     }
     continue;
   }
   const env = example
-    .replace(ADMIN_KEY, `ADMIN_API_KEY=${secret()}`)
+    .replace(ADMIN_KEY, `ADMIN_API_KEY=${localKey}`)
     .replace(/^POSTGRES_PASSWORD=.*$/m, `POSTGRES_PASSWORD=${postgres}`)
     .replace(/^APP_RW_PASSWORD=.*$/m, `APP_RW_PASSWORD=${readWrite}`)
     .replace(/^APP_RO_PASSWORD=.*$/m, `APP_RO_PASSWORD=${readOnly}`)
@@ -77,4 +92,6 @@ if (!hasMigrations) {
 run("pnpm --filter @repo/db db:migrate");
 run("pnpm --filter @repo/db db:migrate:test");
 console.log("\nReady: pnpm turbo run dev.");
-console.log("The key of the admin API of each app is ADMIN_API_KEY, in the .env of the app.");
+console.log(
+  "The key of the admin API is ADMIN_API_KEY, the same in the .env of each app: the console of the platform links Local with it.",
+);

@@ -52,6 +52,8 @@ const metaResponse = z
     now: instant,
     /** Revision 2: which app of the project answers. */
     app: z.object({ id: z.string() }),
+    /** Revision 4: the git branch of the code that runs, in development; none in production. */
+    branch: z.string().nullable(),
   })
   .meta({ id: "AdminMeta" });
 

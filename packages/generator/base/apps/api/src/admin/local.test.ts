@@ -1,0 +1,115 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { INestApplication } from "@nestjs/common";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { branchOf } from "#src/admin/local";
+import { startApp } from "#src/testing";
+
+const KEY = "k".repeat(40);
+
+describe("the branch Local runs", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "local-branch-"));
+  });
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("is the branch checked out where the app runs, from any folder under the repository", async () => {
+    const repository = join(root, "repository");
+    await mkdir(join(repository, ".git"), { recursive: true });
+    await mkdir(join(repository, "apps", "api"), { recursive: true });
+    await writeFile(join(repository, ".git", "HEAD"), "ref: refs/heads/feature/notify\n");
+    expect(await branchOf(join(repository, "apps", "api"))).toBe("feature/notify");
+  });
+
+  it("follows a worktree to its git folder, and says none for a commit checked out", async () => {
+    const gitDir = join(root, "main", ".git", "worktrees", "other");
+    await mkdir(gitDir, { recursive: true });
+    await writeFile(join(gitDir, "HEAD"), "ref: refs/heads/dev\n");
+    const worktree = join(root, "other");
+    await mkdir(worktree, { recursive: true });
+    await writeFile(join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+    expect(await branchOf(worktree)).toBe("dev");
+
+    await writeFile(join(gitDir, "HEAD"), `${"a".repeat(40)}\n`);
+    expect(await branchOf(worktree)).toBeNull();
+  });
+});
+
+describe("the admin API read from a browser, in development", () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    app = await startApp({ env: { ADMIN_API_KEY: KEY } });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("answers a page of any site, which still needs the key", async () => {
+    const { headers } = await request(app.getHttpServer())
+      .get("/admin/v1/meta")
+      .set("Origin", "https://outil.example.fr")
+      .set("Authorization", `Bearer ${KEY}`)
+      .expect(200);
+    expect(headers["access-control-allow-origin"]).toBe("*");
+    expect(headers["access-control-allow-credentials"]).toBeUndefined();
+    await request(app.getHttpServer())
+      .get("/admin/v1/meta")
+      .set("Origin", "https://outil.example.fr")
+      .expect(401);
+  });
+
+  it("tells Chrome that a page may reach this machine, before it asks", async () => {
+    const { headers } = await request(app.getHttpServer())
+      .options("/admin/v1/runs")
+      .set("Origin", "https://outil.example.fr")
+      .set("Access-Control-Request-Method", "GET")
+      .set("Access-Control-Request-Headers", "authorization")
+      .set("Access-Control-Request-Private-Network", "true")
+      .expect(204);
+    expect(headers).toMatchObject({
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "authorization, content-type",
+      "access-control-allow-private-network": "true",
+    });
+  });
+
+  it("answers nothing more to a page of another site on the routes of the app", async () => {
+    const { headers } = await request(app.getHttpServer())
+      .get("/health")
+      .set("Origin", "https://outil.example.fr");
+    expect(headers["access-control-allow-origin"]).toBeUndefined();
+  });
+});
+
+describe("the admin API in production", () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    app = await startApp({ env: { ADMIN_API_KEY: KEY, NODE_ENV: "production" } });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("answers no page of another site, and says no branch", async () => {
+    const { headers, body } = await request(app.getHttpServer())
+      .get("/admin/v1/meta")
+      .set("Origin", "https://outil.example.fr")
+      .set("Authorization", `Bearer ${KEY}`)
+      .expect(200);
+    expect(headers["access-control-allow-origin"]).toBeUndefined();
+    expect(body.branch).toBeNull();
+  });
+});

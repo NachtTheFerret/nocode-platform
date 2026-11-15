@@ -12,9 +12,13 @@ partagent la base (rôle `app_rw`) ; chacune sert ses modules et exécute leurs 
 - `/health` vérifie Postgres et Valkey ; `/docs` affiche la documentation OpenAPI.
 - `/admin/v1` est l'API d'administration : elle lit les workflows et les runs de tout le projet,
   puisque ses API partagent la base. Elle demande la clé `ADMIN_API_KEY` du `.env`, en
-  `Authorization: Bearer <clé>` ; `pnpm bootstrap` en écrit une par API, et sans clé elle est
-  fermée (404). L'outil no-code s'en sert pour suivre les runs, et n'importe quel client aussi :
-  elle est décrite dans `/docs`, sous « admin ».
+  `Authorization: Bearer <clé>` ; `pnpm bootstrap` écrit la même dans le `.env` de chaque API, et
+  sans clé elle est fermée (404). L'outil no-code s'en sert pour suivre les runs, et n'importe quel
+  client aussi : elle est décrite dans `/docs`, sous « admin ».
+- En développement, la console de l'outil lit ce projet depuis le navigateur (« Sur votre
+  machine ») : `/admin/v1` et `/docs-json` répondent à une page de tout site,
+  sans cookie, et la clé reste exigée ; `meta` dit la branche sortie (`branch`). En production
+  (`NODE_ENV=production`), rien de cela : aucune page d'un autre site, et `branch` vaut `null`.
 
   | Route                               | Réponse                                                                                                                                                                                                                                                                                            |
   | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

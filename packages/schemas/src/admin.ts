@@ -40,6 +40,8 @@ export const ADMIN_FEATURES = [
   "engine.overdue.workflows",
   "runs.filters",
   "runs.facets",
+  // Revision 4: the git branch of the code that runs, in development.
+  "meta.branch",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -56,6 +58,8 @@ export const adminMetaSchema = z.object({
   now: instant,
   /** Revision 2: which app of the project answers, by its id in the definition. */
   app: z.object({ id: z.string() }).optional(),
+  /** Revision 4: the git branch of the code that runs, in development (Local); none otherwise. */
+  branch: z.string().nullable().optional(),
 });
 
 /** A step of the journal for an operator: a compensation and an emission are not steps of the flow. */

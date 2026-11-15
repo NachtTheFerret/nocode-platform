@@ -30,9 +30,9 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 3;
+export const ADMIN_REVISION = 4;
 
-/** What each revision adds to the one before, by name: revision 1, then 2, then 3. */
+/** What each revision adds to the one before, by name: revision 1, then 2, 3 and 4. */
 export const ADMIN_FEATURES = [
   "meta",
   "workflows.counts",
@@ -44,6 +44,8 @@ export const ADMIN_FEATURES = [
   "engine.overdue.workflows",
   "runs.filters",
   "runs.facets",
+  // Revision 4: the branch of the code that runs, in development (Local).
+  "meta.branch",
 ] as const;
 
 /** What the runs are sorted by: when they started, or how long they lasted (or last, so far). */
@@ -208,7 +210,10 @@ export interface AdminApp {
  * database; `app` says which one answers, so that a client that reached another app than the one
  * it meant sees it.
  */
-export function createAdmin(db: WorkflowDb, { app }: { app: AdminApp }) {
+export function createAdmin(
+  db: WorkflowDb,
+  { app, branch = null }: { app: AdminApp; branch?: string | null },
+) {
   return {
     /** What this admin API serves, for a client that reads projects of several revisions. */
     async meta() {
@@ -221,6 +226,8 @@ export function createAdmin(db: WorkflowDb, { app }: { app: AdminApp }) {
         limits: { runs: MAX_RUNS, steps: MAX_STEPS },
         now: clock,
         app: { id: app.id },
+        // The branch of the code that runs, read once at its start: none in production.
+        branch,
       };
     },
 

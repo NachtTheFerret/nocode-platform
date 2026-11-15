@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Play, X } from "lucide-react";
 import { z } from "zod";
 
 import { useGetRepository } from "#src/api/generated/api";
@@ -8,7 +8,7 @@ import { EditorWorkspace } from "#src/components/editor-workspace";
 import { useProjectOf } from "#src/components/environment-state";
 import { LoadError, QueryState } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
-import { PageHeader } from "#src/components/page-header";
+import { HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { buttonVariants } from "#src/components/ui/button";
 import { fileName } from "#src/lib/files";
@@ -19,6 +19,8 @@ export const Route = createFileRoute("/projects/$project/editor/")({
   validateSearch: z.object({
     branch: z.string().optional().catch(undefined),
     path: z.string().optional().catch(undefined),
+    /** The test mode: Local, driven from the editor (ADR 0020). */
+    test: z.boolean().optional().catch(undefined),
   }),
   component: EditorPage,
 });
@@ -44,7 +46,22 @@ function EditorPage() {
             link: projectLink(params.project),
           },
           { label: "Éditeur" },
+          ...(search.test ? [{ label: "Mode test" }] : []),
         ]}
+        actions={
+          project &&
+          wide && (
+            <HeaderAction
+              icon={search.test ? <X aria-hidden /> : <Play aria-hidden />}
+              label={search.test ? "Quitter le mode test" : "Tester"}
+              link={projectEditorLink(project.slug, {
+                ...(search.branch === undefined ? {} : { branch: search.branch }),
+                ...(search.path === undefined ? {} : { path: search.path }),
+                ...(search.test ? {} : { test: true }),
+              })}
+            />
+          )
+        }
       />
       {!wide ? (
         <PageBody width="narrow">
@@ -61,6 +78,7 @@ function EditorPage() {
           project={project}
           branch={search.branch}
           path={search.path}
+          test={search.test === true}
         />
       ) : (
         <PageBody width="form">
@@ -93,10 +111,12 @@ function RepositoryGate({
   project,
   branch,
   path,
+  test,
 }: {
   project: Project;
   branch: string | undefined;
   path: string | undefined;
+  test: boolean;
 }) {
   const navigate = Route.useNavigate();
   const query = useGetRepository(project.id);
@@ -169,6 +189,7 @@ function RepositoryGate({
       repository={repository}
       branch={shown}
       path={path}
+      test={test}
       onOpen={(file) => void navigate({ search: (previous) => ({ ...previous, path: file }) })}
       onBranch={(name) => void navigate({ search: (previous) => ({ ...previous, branch: name }) })}
     />

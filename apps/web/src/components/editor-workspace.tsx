@@ -10,6 +10,7 @@ import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
 import { PageHeading } from "#src/components/page-heading";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { TestMode } from "#src/components/test-mode/test-mode";
 import { Button } from "#src/components/ui/button";
 import { Select } from "#src/components/ui/select";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
@@ -27,6 +28,7 @@ export function EditorWorkspace({
   repository,
   branch,
   path,
+  test = false,
   onOpen,
   onBranch,
 }: {
@@ -34,6 +36,8 @@ export function EditorWorkspace({
   repository: Repository;
   branch: string;
   path: string | undefined;
+  /** The test mode in place of the file open (ADR 0020). */
+  test?: boolean;
   onOpen: (path: string) => void;
   onBranch: (branch: string) => void;
 }) {
@@ -146,8 +150,13 @@ export function EditorWorkspace({
           />
         </div>
       </nav>
-      <section aria-label="Éditeur" className="flex min-h-0 min-w-0 flex-col">
-        {path ? (
+      <section
+        aria-label={test ? "Mode test" : "Éditeur"}
+        className="flex min-h-0 min-w-0 flex-col"
+      >
+        {test ? (
+          <TestMode project={project} />
+        ) : path ? (
           <FilePane
             key={`${branch}\u0000${path}`}
             project={project}

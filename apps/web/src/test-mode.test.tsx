@@ -1,0 +1,280 @@
+import "./styles.css";
+import type { AdminApp } from "@repo/schemas";
+import { HttpResponse, http } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
+import type { AdminMeta, AdminRun, Project, Repository } from "#src/api/generated/api.schemas";
+import { forgetLocal } from "#src/lib/local/relay";
+import {
+  engine,
+  LOCAL,
+  linkedRepository,
+  MAIN_API,
+  meta,
+  PROJECT,
+  project,
+  run,
+  workflows,
+} from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const KEY = "a-local-admin-key-of-forty-characters-xx";
+const ADMIN = "http://localhost:3000/admin/v1";
+
+/** Boutique, whose Local is read by this browser at http://localhost:3000. */
+const boutique: Project = {
+  ...project,
+  environments: project.environments.map((environment) =>
+    environment.id === LOCAL
+      ? {
+          ...environment,
+          readByBrowser: true,
+          deployments: [{ applicationId: MAIN_API, url: "http://localhost:3000", keySetAt: null }],
+        }
+      : environment,
+  ),
+};
+
+const repository: Repository = {
+  ...linkedRepository,
+  workspace: { defaultBranch: "main", branches: [{ name: "main", head: "a".repeat(40) }] },
+};
+
+/** The API of Local: a workflow started by an event, one by a route, and its events. */
+const app: AdminApp = {
+  id: "api",
+  port: 3000,
+  serves: { root: true, modules: [] },
+  workflows: [
+    {
+      slug: "ship-order",
+      name: "Expédier",
+      version: 1,
+      inRequest: false,
+      versions: [
+        { version: 1, trigger: { type: "event", event: "order.created" }, emits: [], waits: [] },
+      ],
+    },
+    {
+      slug: "create-order",
+      name: "Créer une commande",
+      version: 1,
+      inRequest: true,
+      versions: [
+        {
+          version: 1,
+          trigger: { type: "http", method: "POST", path: "/orders" },
+          emits: [],
+          waits: [],
+        },
+      ],
+    },
+  ],
+  events: [{ name: "order.created", label: "Commande créée" }],
+};
+
+const localMeta: AdminMeta = {
+  ...meta,
+  revision: 5,
+  features: [...meta.features, "meta.app", "app", "test"],
+  app: { id: "api" },
+};
+
+const sleeping: AdminRun = { ...run, workflow: "ship-order", status: "sleeping" };
+
+/** What Local was asked by the test mode, and what the tool was asked of Local: never anything. */
+let asked: { method: string; path: string; body: unknown }[] = [];
+let toTool: string[] = [];
+let emissions: {
+  id: string;
+  seq: number;
+  event: string;
+  payload: unknown;
+  sourceRunId: string | null;
+}[] = [];
+
+const emission = (
+  id: string,
+  seq: number,
+  payload: unknown,
+  sourceRunId: string | null = null,
+) => ({
+  id,
+  seq,
+  event: "order.created",
+  payload,
+  sourceRunId,
+  sourceStepKey: null,
+  createdAt: "2026-11-10T11:00:00.000Z",
+  dispatchedAt: "2026-11-10T11:00:00.000Z",
+});
+
+const worker = mockApi(
+  getListProjectsMockHandler({ projects: [boutique] }),
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/tree", () => HttpResponse.json({ entries: [] })),
+  http.get("*/projects/:projectId/repository/drafts", () => HttpResponse.json({ drafts: [] })),
+  http.get(`*/projects/:projectId/environments/${LOCAL}/*`, ({ request }) => {
+    toTool.push(new URL(request.url).pathname);
+    return HttpResponse.json({ statusCode: 409 }, { status: 409 });
+  }),
+  http.all(`${ADMIN}/test/*`, async ({ request }) => {
+    const url = new URL(request.url);
+    const path = url.pathname.slice(`/admin/v1/test/`.length);
+    const body = request.method === "GET" ? undefined : await request.json().catch(() => undefined);
+    asked.push({ method: request.method, path, body });
+    if (path === "events" && request.method === "GET") {
+      return HttpResponse.json({ emissions, last: emissions.at(-1)?.seq ?? null });
+    }
+    if (path === "events") {
+      const sent = emission(
+        "0198f0b2-0000-7000-8000-0000000000e9",
+        9,
+        (body as { payload: unknown }).payload,
+      );
+      emissions = [...emissions, sent];
+      return HttpResponse.json({ id: sent.id }, { status: 201 });
+    }
+    if (path === "request") {
+      return HttpResponse.json({
+        status: 201,
+        contentType: "application/json; charset=utf-8",
+        body: '{"id":"order-1"}',
+        truncated: false,
+        ms: 12,
+      });
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.get(`${ADMIN}/*`, ({ request }) => {
+    const path = new URL(request.url).pathname.slice("/admin/v1/".length);
+    if (request.headers.get("authorization") !== `Bearer ${KEY}`) {
+      return HttpResponse.json({ statusCode: 401 }, { status: 401 });
+    }
+    if (path === "meta") return HttpResponse.json(localMeta);
+    if (path === "app") return HttpResponse.json(app);
+    if (path === "workflows") return HttpResponse.json(workflows);
+    if (path === "engine") return HttpResponse.json(engine);
+    if (path === "runs") return HttpResponse.json({ runs: [sleeping], next: null });
+    if (path === `runs/${sleeping.id}`) return HttpResponse.json(sleeping);
+    return HttpResponse.json({ statusCode: 404 }, { status: 404 });
+  }),
+  http.get("http://localhost:3000/docs-json", () =>
+    HttpResponse.json({
+      openapi: "3.1.0",
+      paths: {
+        "/orders": {
+          post: {
+            operationId: "createOrder",
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { quantity: { type: "integer", example: 2 } },
+                  },
+                },
+              },
+            },
+            responses: { "201": { description: "Créée" } },
+          },
+        },
+      },
+    }),
+  ),
+);
+
+const page = "/projects/boutique/editor?test=true";
+
+beforeEach(() => {
+  asked = [];
+  toTool = [];
+  emissions = [
+    emission("0198f0b2-0000-7000-8000-0000000000e1", 1, { order_id: "o-1", quantity: 3 }),
+  ];
+  localStorage.clear();
+  forgetLocal();
+});
+
+describe("the test mode of the editor", () => {
+  it("asks for an environment « Sur votre machine » when the project has none", async () => {
+    worker.use(getListProjectsMockHandler({ projects: [project] }));
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByRole("link", { name: "Ajouter un environnement" }))
+      .toBeVisible();
+  });
+
+  it("sends to the dashboard of Local to link it, until this browser has its key", async () => {
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByRole("link", { name: "Relier votre projet local" }))
+      .toBeVisible();
+  });
+
+  it("emits the event of a workflow, from the payload of its last emission, and says it sent it", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    const region = screen.getByRole("region", { name: "Votre projet local" });
+    await expect.element(region.getByText("répond")).toBeVisible();
+
+    const field = screen.getByLabelText("Contenu de order.created");
+    await expect
+      .element(field)
+      .toHaveValue(JSON.stringify({ order_id: "o-1", quantity: 3 }, null, 2));
+    await field.fill('{ "order_id": "o-2", "quantity": 1 }');
+    await screen.getByRole("button", { name: "Émettre order.created" }).click();
+
+    await expect
+      .poll(() => asked.find((call) => call.path === "events" && call.method === "POST")?.body)
+      .toEqual({ event: "order.created", payload: { order_id: "o-2", quantity: 1 } });
+    await expect.element(screen.getByRole("cell", { name: "envoyé par vous" })).toBeVisible();
+    expect(toTool).toEqual([]);
+  });
+
+  it("refuses JSON that is none before it sends anything", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    const field = screen.getByLabelText("Contenu de order.created");
+    await field.fill("{ order_id: ");
+    await expect.element(screen.getByText(/Ce n'est pas du JSON/)).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Émettre order.created" }))
+      .toBeDisabled();
+  });
+
+  it("sends a request to the route of a workflow, with the example of its OpenAPI, and shows the answer", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await screen.getByLabelText("Workflow").selectOptions("create-order");
+    await expect
+      .element(screen.getByLabelText("Corps (JSON)"))
+      .toHaveValue(JSON.stringify({ quantity: 2 }, null, 2));
+    await screen.getByRole("button", { name: "Envoyer la requête" }).click();
+
+    await expect
+      .poll(() => asked.find((call) => call.path === "request")?.body)
+      .toEqual({ method: "POST", path: "/orders", body: { quantity: 2 } });
+    await expect.element(screen.getByText("HTTP 201")).toBeVisible();
+  });
+
+  it("moves a sleeping run on in time, and resets the database after asking", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Avancer le temps" }).click();
+    await expect
+      .poll(() => asked.some((call) => call.path === `runs/${sleeping.id}/advance`))
+      .toBe(true);
+
+    await screen.getByRole("tab", { name: "Base de Local" }).click();
+    await screen.getByRole("button", { name: "Réinitialiser la base (jeu d'essai)" }).click();
+    expect(asked.some((call) => call.path === "reset")).toBe(false);
+    await screen.getByRole("alertdialog").getByRole("button", { name: "Réinitialiser" }).click();
+    await expect.poll(() => asked.some((call) => call.path === "reset")).toBe(true);
+    await expect
+      .element(screen.getByText("La base de Local ne contient plus que le jeu d'essai."))
+      .toBeVisible();
+  });
+});

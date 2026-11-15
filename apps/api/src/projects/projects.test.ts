@@ -14,6 +14,7 @@ import {
   projectsTable,
   repositoriesTable,
 } from "@repo/db";
+import { OPENAPI } from "@repo/environment-reader/routes.fixture";
 import {
   ADMIN_FEATURES,
   type AdminApp,
@@ -39,7 +40,6 @@ import { FakeExecutor } from "#src/projects/executor.fixture";
 import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
 import { ProjectsService } from "#src/projects/projects.service";
 import { PLATFORM_AUTHOR, STARTER_MESSAGE } from "#src/projects/repository.service";
-import { OPENAPI } from "#src/projects/routes.fixture";
 import { nowhere, startApp } from "#src/testing";
 
 const SECRET = "ab".repeat(32);
@@ -475,6 +475,7 @@ describe("the projects of the platform and their environments", () => {
             branch: null,
             protected: false,
             deployedByTool: false,
+            readByBrowser: false,
             createdAt: expect.any(String),
             deployments: [
               {
@@ -3600,5 +3601,163 @@ describe("the language server of the editor", () => {
     );
     expect(await open(`/projects/${id}/repository/tree`).refused).toBe(404);
     expect(seen).toEqual([]);
+  });
+});
+
+describe("Local, read by the browser", () => {
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+  const SITE = { slug: "site", name: "Site", type: "web" } as const;
+
+  /** A project with an API and a web app, as the list of the projects gives it. */
+  async function project() {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Avec Local", applications: [MAIN_API, SITE] })
+      .expect(201);
+    return body as { id: string; applications: { id: string; slug: string }[] };
+  }
+
+  /** Local: each application at its address on the machine, and no key. */
+  const local = (applications: { id: string }[], more: Record<string, unknown> = {}) => ({
+    name: "Local",
+    readByBrowser: true,
+    deployments: [
+      { application: applications[0]!.id, deployed: true, url: "http://localhost:3000" },
+      { application: applications[1]!.id, deployed: true, url: "http://localhost:5173" },
+    ],
+    ...more,
+  });
+
+  beforeAll(async () => {
+    app = await startApp({ env: { ENVIRONMENT_KEYS_SECRET: SECRET } });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+  });
+
+  it("keeps its addresses on the machine of the developer, and no key", async () => {
+    const { id, applications } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(local(applications))
+      .expect(201);
+    expect(environment).toMatchObject({
+      name: "Local",
+      readByBrowser: true,
+      deployedByTool: false,
+    });
+    expect(environment.deployments).toEqual([
+      { applicationId: applications[0]!.id, url: "http://localhost:3000", keySetAt: null },
+      { applicationId: applications[1]!.id, url: "http://localhost:5173", keySetAt: null },
+    ]);
+    const rows = await db
+      .select({ adminKey: deploymentsTable.adminKey })
+      .from(deploymentsTable)
+      .where(eq(deploymentsTable.environmentId, environment.id));
+    expect(rows.map((row) => row.adminKey)).toEqual([null, null]);
+  });
+
+  it("never calls it: each route that reads an environment answers 409", async () => {
+    const { id, applications } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(local(applications))
+      .expect(201);
+    const base = `/projects/${id}/environments/${environment.id}`;
+    for (const path of [
+      "meta",
+      "workflows",
+      "engine",
+      "runs",
+      "runs/facets",
+      `runs/${RUN}`,
+      `runs/${RUN}/steps/label`,
+      "health",
+      "plan",
+      `applications/${applications[0]!.id}/routes`,
+    ]) {
+      const { body } = await api().get(`${base}/${path}`).expect(409);
+      expect(body.message).toMatch(/read by the browser/);
+    }
+  });
+
+  it("refuses a key, a second Local, and a Local the tool deploys", async () => {
+    const { id, applications } = await project();
+    const withKey = local(applications);
+    withKey.deployments[0] = { ...withKey.deployments[0]!, key: KEY } as never;
+    await api().post(`/projects/${id}/environments`).send(withKey).expect(400);
+    await api()
+      .post(`/projects/${id}/environments`)
+      .send(local(applications, { deployedByTool: true, deployments: [] }))
+      .expect(400);
+    await api().post(`/projects/${id}/environments`).send(local(applications)).expect(201);
+    const { body } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(local(applications, { name: "Local 2" }))
+      .expect(409);
+    expect(body.message).toMatch(/browser reads already/);
+  });
+
+  it("forgets the keys it kept once it becomes Local, and takes them again after", async () => {
+    const { id, applications } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send({
+        name: "Local",
+        deployments: [
+          {
+            application: applications[0]!.id,
+            deployed: true,
+            url: "http://localhost:3000",
+            key: KEY,
+          },
+          { application: applications[1]!.id, deployed: false },
+        ],
+      })
+      .expect(201);
+    expect(environment.deployments[0].keySetAt).not.toBeNull();
+
+    const { body: saved } = await api()
+      .put(`/projects/${id}/environments/${environment.id}`)
+      .send(local(applications))
+      .expect(200);
+    expect(saved).toMatchObject({ readByBrowser: true });
+    expect(saved.deployments.map((item: { keySetAt: unknown }) => item.keySetAt)).toEqual([
+      null,
+      null,
+    ]);
+
+    // Read by the platform again: an API needs its key.
+    await api()
+      .put(`/projects/${id}/environments/${environment.id}`)
+      .send(local(applications, { readByBrowser: false }))
+      .expect(400);
+    const { body: back } = await api()
+      .put(`/projects/${id}/environments/${environment.id}`)
+      .send({
+        name: "Local",
+        readByBrowser: false,
+        deployments: [
+          {
+            application: applications[0]!.id,
+            deployed: true,
+            url: "http://localhost:3000",
+            key: KEY,
+          },
+          { application: applications[1]!.id, deployed: false },
+        ],
+      })
+      .expect(200);
+    expect(back).toMatchObject({ readByBrowser: false });
+    expect(back.deployments[0].keySetAt).not.toBeNull();
   });
 });

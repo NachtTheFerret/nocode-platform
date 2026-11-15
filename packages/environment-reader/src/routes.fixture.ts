@@ -1,4 +1,4 @@
-import type { OpenApiDocument } from "#src/projects/routes";
+import type { OpenApiDocument } from "./routes";
 
 /** A document as a generated API serves it: its routes, the admin API's, and their schemas. */
 export const OPENAPI: OpenApiDocument = {

@@ -1,0 +1,121 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "08cce5a6-709a-41ea-b802-0ddba0b480a9",
+  "prevIds": [
+    "c81ab207-17bd-410f-84bb-b91855ce17d2"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "environments",
+        "read_by_browser"
+      ],
+      "writes": [
+        "s|col|public.environments.read_by_browser",
+        "n|col|public.environments.read_by_browser",
+        "e|col|public.environments.read_by_browser"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environments",
+        "environments_read_by_browser_index"
+      ],
+      "writes": [
+        "s|idx|public.environments_read_by_browser_index",
+        "n|idx|public.environments_read_by_browser_index",
+        "e|idx|public.environments_read_by_browser_index",
+        "n|rel|public.environments_read_by_browser_index"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.environments.project_id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "environments"
+      ],
+      "writes": [
+        "s|ck|public.environments.environments_deployed_or_read_check",
+        "n|ck|public.environments.environments_deployed_or_read_check",
+        "e|ck|public.environments.environments_deployed_or_read_check",
+        "n|con|public.environments.environments_deployed_or_read_check"
+      ],
+      "reads": [
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.environments.deployed_by_tool",
+        "n|col|public.environments.read_by_browser"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environments",
+        "name": "read_by_browser",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environments",
+        "name": "environments_read_by_browser_index",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "project_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"read_by_browser\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "environments",
+        "name": "environments_deployed_or_read_check",
+        "value": "not (\"deployed_by_tool\" and \"read_by_browser\")",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

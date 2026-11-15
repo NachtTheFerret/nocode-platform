@@ -78,6 +78,10 @@ pris par les pages de la console).
 
 - L'adresse d'un environnement est en http(s), sans identifiant, `?` ni `#`, de 2 048 caractères
   au plus ; l'outil en garde l'origine et le chemin. Les adresses locales restent permises.
+- Un environnement « Sur votre machine » (`readByBrowser`, Local, ADR 0020) est lu par le
+  navigateur, avec la clé qu'il garde : l'API garde ses adresses, refuse une clé (400) et oublie
+  celles qu'elle gardait, et ne l'appelle jamais : ses routes de lecture lui répondent 409. Un par
+  projet (409), jamais déployé par l'outil (400).
 - La clé `ADMIN_API_KEY` d'un environnement (32 à 512 caractères ASCII visibles) est scellée en
   AES-256-GCM avec `ENVIRONMENT_KEYS_SECRET`, qu'écrit `pnpm bootstrap` (en production :
   `openssl rand -hex 32`, gardé à part de la base ; l'API refuse de démarrer sans lui) : une

@@ -1,0 +1,186 @@
+import "./styles.css";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import {
+  getListProjectsMockHandler,
+  getReadEnvironmentPlanMockHandler,
+} from "#src/api/generated/api.msw";
+import type { AdminMeta, Project } from "#src/api/generated/api.schemas";
+import { forgetLocal, localAnswer } from "#src/lib/local/relay";
+import {
+  engine,
+  health,
+  LOCAL,
+  MAIN_API,
+  meta,
+  PROJECT,
+  project,
+  workflows,
+} from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const KEY = "a-local-admin-key-of-forty-characters-xx";
+const ADMIN = "http://localhost:3000/admin/v1";
+
+/** Boutique, whose Local is read by this browser at http://localhost:3000. */
+const boutique: Project = {
+  ...project,
+  environments: project.environments.map((environment) =>
+    environment.id === LOCAL
+      ? {
+          ...environment,
+          readByBrowser: true,
+          deployments: [{ applicationId: MAIN_API, url: "http://localhost:3000", keySetAt: null }],
+        }
+      : environment,
+  ),
+};
+
+const localMeta: AdminMeta = {
+  ...meta,
+  revision: 4,
+  features: [...meta.features],
+  app: { id: "api" },
+};
+
+/** What the tool was asked of Local, which it must never be; and what Local was asked, with its key. */
+let toTool: string[] = [];
+let toLocal: { path: string; authorization: string | null }[] = [];
+
+const worker = mockApi(
+  getListProjectsMockHandler({ projects: [boutique] }),
+  getReadEnvironmentPlanMockHandler({ applications: [] }),
+  http.get(`*/projects/:projectId/environments/${LOCAL}/*`, ({ request }) => {
+    toTool.push(new URL(request.url).pathname);
+    return HttpResponse.json({ statusCode: 409, message: "Read by the browser" }, { status: 409 });
+  }),
+  http.get(`${ADMIN}/*`, ({ request }) => {
+    const url = new URL(request.url);
+    const authorization = request.headers.get("authorization");
+    toLocal.push({ path: url.pathname, authorization });
+    if (authorization !== `Bearer ${KEY}`) {
+      return HttpResponse.json({ statusCode: 401 }, { status: 401 });
+    }
+    switch (url.pathname.slice("/admin/v1/".length)) {
+      case "meta":
+        return HttpResponse.json(localMeta);
+      case "workflows":
+        return HttpResponse.json(workflows);
+      case "engine":
+        return HttpResponse.json(engine);
+      default:
+        return HttpResponse.json({ statusCode: 404 }, { status: 404 });
+    }
+  }),
+);
+
+const page = "/projects/boutique/environments/local";
+
+beforeEach(() => {
+  toTool = [];
+  toLocal = [];
+  localStorage.clear();
+  forgetLocal();
+});
+
+describe("Local, read by this browser", () => {
+  it("links the project on this machine with its key, kept in this browser only", async () => {
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Relier votre projet local" });
+    await expect.element(card.getByText("API principale sur le port 3000.")).toBeVisible();
+
+    const field = card.getByLabelText("3. Collez la clé d'administration locale");
+    await field.fill("trop courte");
+    await card.getByRole("button", { name: "Relier" }).click();
+    await expect.element(card.getByText(/32 caractères au moins/)).toBeVisible();
+
+    await field.fill(KEY);
+    await card.getByRole("button", { name: "Relier" }).click();
+    await expect
+      .element(screen.getByText(/Sur votre machine · lu par ce navigateur sur/))
+      .toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "Santé" })).toBeVisible();
+
+    expect(localStorage.getItem(`nocode.local-key.${PROJECT}.${LOCAL}`)).toBe(KEY);
+    expect(toLocal.map((call) => call.path)).toContain("/admin/v1/meta");
+    expect(toLocal.every((call) => call.authorization === `Bearer ${KEY}`)).toBe(true);
+    // Neither its data nor its key went through the tool.
+    expect(toTool).toEqual([]);
+  });
+
+  it("forgets the key of this browser, and asks it again", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Oublier la clé de ce navigateur" }).click();
+
+    await expect
+      .element(screen.getByRole("region", { name: "Relier votre projet local" }))
+      .toBeVisible();
+    expect(localStorage.getItem(`nocode.local-key.${PROJECT}.${LOCAL}`)).toBeNull();
+  });
+
+  it("shows its last values, greyed, while nothing answers on this machine", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    localStorage.setItem(`nocode.local-health.${LOCAL}`, JSON.stringify(health));
+    worker.use(http.get(`${ADMIN}/*`, () => HttpResponse.error()));
+    const screen = await renderApp(page);
+
+    const notice = screen
+      .getByRole("alert")
+      .filter({ hasText: "Votre projet local ne répond pas" });
+    await expect.element(notice).toBeVisible();
+    await expect.element(notice.getByText("localhost:3000")).toBeVisible();
+    const last = screen.getByRole("group", {
+      name: "Dernières valeurs lues de votre projet local",
+    });
+    await expect.element(last).toBeVisible();
+    await expect.element(last.getByRole("region", { name: "Santé" })).toBeVisible();
+    expect(toTool).toEqual([]);
+  });
+
+  it("answers as the API of the tool: the problem of Local, a 404 for what is not there", async () => {
+    // The list of the projects makes it known.
+    await renderApp(page);
+    await expect
+      .poll(() => localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))
+      .toBeDefined();
+
+    const refused = (await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))!;
+    expect(refused.status).toBe(502);
+    expect(await refused.json()).toMatchObject({ problem: "refused" });
+
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const answered = (await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))!;
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toMatchObject({ revision: 4, app: { id: "api" } });
+
+    // Stopped: what it said a moment ago no longer stands, once a call failed.
+    worker.use(http.get(`${ADMIN}/*`, () => HttpResponse.error()));
+    const stopped = (await localAnswer(
+      `/projects/${PROJECT}/environments/${LOCAL}/workflows`,
+      {},
+    ))!;
+    expect(await stopped.json()).toMatchObject({ problem: "unreachable" });
+    const asleep = (await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))!;
+    expect(asleep.status).toBe(502);
+    expect(await asleep.json()).toMatchObject({ problem: "unreachable" });
+    worker.resetHandlers();
+
+    const missing = (await localAnswer(
+      `/projects/${PROJECT}/environments/${LOCAL}/applications/${PROJECT}/routes`,
+      {},
+    ))!;
+    expect(missing.status).toBe(404);
+    // Another environment, or a write: the API of the tool.
+    expect(
+      await localAnswer(
+        `/projects/${PROJECT}/environments/${project.environments[1]!.id}/meta`,
+        {},
+      ),
+    ).toBeUndefined();
+    expect(
+      await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}`, { method: "PUT" }),
+    ).toBeUndefined();
+  });
+});

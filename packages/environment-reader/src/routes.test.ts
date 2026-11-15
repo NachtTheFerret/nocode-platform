@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { routesOf } from "#src/projects/routes";
-import { OPENAPI } from "#src/projects/routes.fixture";
+import { routesOf } from "./routes";
+import { OPENAPI } from "./routes.fixture";
 
 describe("the routes of an API, from its OpenAPI", () => {
   it("gives each route, by path then method, without those of the admin API", () => {

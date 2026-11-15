@@ -21,6 +21,7 @@
     "@nestjs/terminus": "catalog:",
     "@repo/db": "workspace:*",
     "@repo/env": "workspace:*",
+    "@repo/environment-reader": "workspace:*",
     "@repo/generator": "workspace:*",
     "@repo/logger": "workspace:*",
     "@repo/queue": "workspace:*",

@@ -44,13 +44,23 @@ Postgres source de vérité, BullMQ seulement pour le réveil, les tables `wf`.
 
 - **Le navigateur appelle `localhost` directement.** En mode développement seulement, l'API d'administration
   des projets générés accepte ces appels :
-  - l'en-tête qui autorise l'adresse de l'outil, donnée par une variable d'environnement du projet ;
+  - l'en-tête qui autorise une page de tout site, sans cookie : la clé protège l'API, et un autre site ne
+    la connaît pas. L'outil peut ainsi être hébergé n'importe où sans rien régler dans le projet ;
   - l'en-tête qu'exige Chrome pour un accès au réseau local.
 
   Chrome demande la permission une fois. Firefox l'accorde. Safari, plus strict, reste à vérifier.
 
 - **L'outil vérifie à qui il parle.** À la première connexion, `GET /admin/v1/meta` doit répondre le même
-  projet. Il dit aussi la branche que le développeur a sortie.
+  projet. Il dit aussi la branche que le développeur a sortie. Pour l'instant, l'outil compare
+  l'identifiant de l'application qui répond (`meta.app.id`) à celui qu'il attend.
+- **Local est un choix du formulaire** de l'environnement, « Sur votre machine », un par projet, à part de
+  Dev. L'outil garde ses adresses, jamais sa clé, et ne l'appelle jamais : ses routes de lecture lui
+  répondent 409. `pnpm bootstrap` donne la même clé à chaque application du projet : le navigateur en garde
+  une.
+- **Le navigateur lit Local avec le même code que le serveur.** La lecture d'un environnement (le lecteur
+  de l'API d'administration, la santé, les routes) est dans un paquet partagé, `@repo/environment-reader`.
+  Le client de la console sert depuis le navigateur les routes d'un environnement lu par le navigateur, avec
+  les mêmes réponses que l'API de l'outil.
 - **Les outils du mode test** (point d'arrêt, avancer le temps, envoyer un événement, réinitialiser la base)
   sont des routes de l'API d'administration actives en développement seulement.
 - **Un projet local éteint** n'efface rien : la console affiche « Votre projet local ne répond pas », avec

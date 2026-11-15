@@ -8,7 +8,7 @@ import type {
   RunStatus,
 } from "@repo/schemas";
 
-import { stateOf } from "#src/projects/environment-state";
+import { stateOf } from "./environment-state";
 
 /** The statuses of a run that is not finished. */
 const ACTIVE: readonly RunStatus[] = ["pending", "running", "sleeping", "waiting", "paused"];

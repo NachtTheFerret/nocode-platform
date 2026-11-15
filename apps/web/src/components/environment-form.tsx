@@ -104,6 +104,9 @@ export function EnvironmentForm({
   const [protectedBranch, setProtectedBranch] = useState(environment?.protected ?? false);
   // Dev (ADR 0020): the executor deploys it; its addresses and keys are the tool's own.
   const [byTool, setByTool] = useState(environment?.deployedByTool ?? false);
+  // Local (ADR 0020): the browser reads it on this machine, with a key it keeps; the server of the
+  // tool never reaches it.
+  const [byBrowser, setByBrowser] = useState(environment?.readByBrowser ?? false);
   const [drafts, setDrafts] = useState(() => draftsOf(project, environment));
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
@@ -144,6 +147,7 @@ export function EnvironmentForm({
     branch: branch.trim() === "" ? null : branch.trim(),
     protected: protectedBranch,
     deployedByTool: byTool,
+    readByBrowser: byBrowser,
     deployments: (byTool ? [] : project.applications).map((application) => {
       const draft = draftOf(application.id);
       return draft.deployed
@@ -151,7 +155,7 @@ export function EnvironmentForm({
             application: application.id,
             deployed: true as const,
             url: draft.url,
-            ...(keyOf(application, draft, keptOf(application.id)) === "typed"
+            ...(!byBrowser && keyOf(application, draft, keptOf(application.id)) === "typed"
               ? { key: draft.key }
               : {}),
           }
@@ -172,8 +176,9 @@ export function EnvironmentForm({
           : String(first);
       found[path] ??= issue.message;
     }
-    // A key is the server's to require; said here first, by the field that needs it.
-    for (const application of deployed) {
+    // A key is the server's to require; said here first, by the field that needs it. Local has
+    // none: the browser keeps it.
+    for (const application of byBrowser ? [] : deployed) {
       const draft = draftOf(application.id);
       const kept = keptOf(application.id);
       if (keyOf(application, draft, kept) === "missing") {
@@ -237,9 +242,9 @@ export function EnvironmentForm({
       return;
     }
     setSending(true);
-    // What was not tested is, now; what was keeps its answer.
+    // What was not tested is, now; what was keeps its answer. Local is the browser's to read.
     const results = await Promise.all(
-      deployed.map((application) => {
+      (byBrowser ? [] : deployed).map((application) => {
         const test = tests.tests[application.id];
         return test?.status === "done"
           ? Promise.resolve(test.result)
@@ -250,7 +255,7 @@ export function EnvironmentForm({
       }),
     );
     setSending(false);
-    const failed = deployed.flatMap((application, index) => {
+    const failed = (byBrowser ? [] : deployed).flatMap((application, index) => {
       const result = results[index]!;
       return resultOk(result, application.slug)
         ? []
@@ -285,16 +290,18 @@ export function EnvironmentForm({
   const untested = done.filter((test) => test?.status !== "done").length;
   const summary = byTool
     ? "L'outil donne leurs adresses et leurs clés."
-    : deployed.length === 0
-      ? "Aucune application déployée."
-      : failing === 0 && untested === 0
-        ? "Chaque application répond."
-        : `Testez chaque application : ${[
-            failing > 0 ? countOf(failing, "échec") : undefined,
-            untested > 0 ? `${untested} à tester` : undefined,
-          ]
-            .filter(Boolean)
-            .join(", ")}.`;
+    : byBrowser
+      ? "Ce navigateur lit chaque application sur votre machine, avec la clé qu'il garde."
+      : deployed.length === 0
+        ? "Aucune application déployée."
+        : failing === 0 && untested === 0
+          ? "Chaque application répond."
+          : `Testez chaque application : ${[
+              failing > 0 ? countOf(failing, "échec") : undefined,
+              untested > 0 ? `${untested} à tester` : undefined,
+            ]
+              .filter(Boolean)
+              .join(", ")}.`;
 
   const kept = environment?.deployments ?? [];
   const keys = kept.filter((deployment) => deployment.keySetAt !== null);
@@ -432,6 +439,7 @@ export function EnvironmentForm({
                   aria-describedby={`${id}-by-tool-description`}
                   onCheckedChange={(checked) => {
                     setByTool(checked);
+                    if (checked) setByBrowser(false);
                     setSaved(false);
                   }}
                   className="hit-area inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border bg-muted transition-colors data-[checked]:bg-primary"
@@ -446,6 +454,28 @@ export function EnvironmentForm({
                 par projet, qui a besoin de son dépôt.
               </p>
             </div>
+            <div className="flex flex-col gap-1.5 @lg/page:col-span-2">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <Switch.Root
+                  checked={byBrowser}
+                  aria-describedby={`${id}-by-browser-description`}
+                  onCheckedChange={(checked) => {
+                    setByBrowser(checked);
+                    if (checked) setByTool(false);
+                    setSaved(false);
+                  }}
+                  className="hit-area inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border bg-muted transition-colors data-[checked]:bg-primary"
+                >
+                  <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-background shadow transition-transform data-[checked]:translate-x-4" />
+                </Switch.Root>
+                Sur votre machine
+              </label>
+              <p id={`${id}-by-browser-description`} className="text-sm text-muted-foreground">
+                Pour Local : le projet que <code className="font-mono">pnpm dev</code> lance chez
+                vous. Ce navigateur le lit directement, avec la clé qu'il garde : ni ses données ni
+                sa clé ne passent par le serveur de l'outil. Un seul par projet.
+              </p>
+            </div>
           </div>
         </section>
 
@@ -455,8 +485,10 @@ export function EnvironmentForm({
               Applications
             </h2>
             <p className="text-sm text-muted-foreground">
-              {countOf(project.applications.length, "application")} · adresse et clé de chacune dans{" "}
-              {where}
+              {countOf(project.applications.length, "application")} ·{" "}
+              {byBrowser
+                ? "adresse de chacune sur votre machine"
+                : `adresse et clé de chacune dans ${where}`}
             </p>
           </div>
           {byTool && (
@@ -490,6 +522,7 @@ export function EnvironmentForm({
                   value={draft}
                   kept={kept}
                   onChange={(value) => change(application.id, value)}
+                  browser={byBrowser}
                   test={tests.tests[application.id]}
                   onTest={() =>
                     void tests.run(application.id, testBody(application, draft, kept, stored))
@@ -540,7 +573,7 @@ export function EnvironmentForm({
           </div>
         </section>
 
-        {!byTool && (
+        {!byTool && !byBrowser && (
           <section
             aria-labelledby={`${id}-check`}
             className="flex flex-col gap-3 rounded-xl border bg-card p-4"

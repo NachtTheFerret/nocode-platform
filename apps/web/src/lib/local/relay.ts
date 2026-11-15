@@ -1,0 +1,390 @@
+import {
+  AdminReader,
+  type AdminTarget,
+  type Answer,
+  asQuery,
+  type Deployed,
+  EnvironmentError,
+  EnvironmentReader,
+  isTimeout,
+  needsRevision3,
+  RelayRefusal,
+  requestOf,
+  routesOf,
+} from "@repo/environment-reader";
+// The relay of the browser (ADR 0020): the routes of an environment the browser reads, Local,
+// answered here as the API of the tool answers them for the others, by the same reader
+// (@repo/environment-reader), and the project on this machine called by this browser with the key
+// it keeps. Neither the data of Local nor its key reach the server of the tool.
+import {
+  type AdminApp,
+  adminEngineSchema,
+  adminRunFacetsSchema,
+  adminRunSchema,
+  adminRunsSchema,
+  adminStepSchema,
+  type EnvironmentHealth,
+  RUN_SORTS,
+  runConditionsSchema,
+} from "@repo/schemas";
+import { z } from "zod";
+
+import { localKey } from "#src/lib/local/key";
+
+/** The most runs a page asks for, as the API of the tool allows. */
+const MAX_RUNS_PER_PAGE = 100;
+
+const runsQuery = runConditionsSchema.extend({
+  sort: z.enum(RUN_SORTS).optional(),
+  order: z.enum(["asc", "desc"]).optional(),
+  after: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_RUNS_PER_PAGE).optional(),
+});
+
+/** An application of a project, as the list of the projects gives it. */
+interface ListedApplication {
+  id: string;
+  slug: string;
+  name: string;
+  type: "api" | "web";
+}
+
+/** An environment as the list of the projects gives it: what the relay needs of it. */
+interface ListedEnvironment {
+  id: string;
+  readByBrowser?: boolean;
+  deployments: { applicationId: string; url: string }[];
+}
+
+interface ListedProject {
+  id: string;
+  applications: ListedApplication[];
+  environments: ListedEnvironment[];
+}
+
+/** An environment this browser reads: its project, and what it deploys. */
+interface LocalEnvironment {
+  projectId: string;
+  environmentId: string;
+  deployed: Omit<Deployed, "target" | "plan" | "planReadAt">[];
+}
+
+/** The environments this browser reads, by id, from the last list of the projects. */
+const registry = new Map<string, LocalEnvironment>();
+
+const PLAN_PREFIX = "nocode.local-plan";
+const HEALTH_PREFIX = "nocode.local-health";
+
+/**
+ * The last health of Local in which its runs were read, kept in this browser: what the dashboard
+ * shows, greyed, while the project on this machine is not started.
+ */
+export function lastLocalHealth(environmentId: string): EnvironmentHealth | null {
+  try {
+    return JSON.parse(
+      window.localStorage.getItem(`${HEALTH_PREFIX}.${environmentId}`) ?? "null",
+    ) as EnvironmentHealth | null;
+  } catch {
+    return null;
+  }
+}
+
+function keepHealth(environmentId: string, health: EnvironmentHealth) {
+  if (health.environment.state !== "up") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(`${HEALTH_PREFIX}.${environmentId}`, JSON.stringify(health));
+  } catch {
+    // This browser keeps nothing: nothing to show greyed.
+  }
+}
+
+/** The last description an app of Local gave, kept in this browser while it is at that address. */
+function keptPlan(deploymentId: string, url: string) {
+  try {
+    const kept = JSON.parse(
+      window.localStorage.getItem(`${PLAN_PREFIX}.${deploymentId}`) ?? "null",
+    ) as {
+      url: string;
+      app: AdminApp;
+      at: string;
+    } | null;
+    return kept?.url === url ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepPlan(deploymentId: string, url: string, app: AdminApp) {
+  try {
+    window.localStorage.setItem(
+      `${PLAN_PREFIX}.${deploymentId}`,
+      JSON.stringify({ url, app, at: new Date().toISOString() }),
+    );
+  } catch {
+    // This browser keeps nothing: the plan is read again.
+  }
+  return Promise.resolve();
+}
+
+/**
+ * How this browser calls Local. The admin API and its document answer a page of any site in
+ * development (CORS); the page of a web app does not: it is asked without CORS, and an answer
+ * that cannot be read says only that the app answers.
+ */
+async function transport(target: AdminTarget, url: URL): Promise<Answer> {
+  const page = target.key === "" && !url.pathname.endsWith("/docs-json");
+  const { headers, signal, redirect } = requestOf(target);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: page ? {} : (headers as Record<string, string>),
+      signal,
+      redirect,
+      mode: page ? "no-cors" : "cors",
+      credentials: "omit",
+      cache: "no-store",
+    });
+  } catch (error) {
+    // What Local said lately no longer holds: started again, it may be another project, and its
+    // applications are told to answer no more than they do.
+    admin.forget();
+    throw new EnvironmentError(
+      "unreachable",
+      isTimeout(error)
+        ? `${target.url} did not answer within 5 s`
+        : `${target.url} cannot be reached from this browser: the project is not started, or the browser refused to reach this machine`,
+    );
+  }
+  if (response.type === "opaque") {
+    // A page that answered, whose status this browser does not tell.
+    return { status: 200, ok: true, headers: response.headers, body: null };
+  }
+  if (response.type === "opaqueredirect") {
+    return { status: 302, ok: false, headers: new Headers(), body: null };
+  }
+  return response;
+}
+
+const admin = new AdminReader({ transport, lost: (error) => error instanceof TypeError });
+
+const reader = new EnvironmentReader({
+  admin,
+  deployed: ({ environmentId }) => {
+    const local = registry.get(environmentId);
+    if (!local) {
+      return Promise.reject(new RelayRefusal(404, "No such environment in this project"));
+    }
+    return Promise.resolve(
+      local.deployed.map((item) => {
+        const plan = keptPlan(item.deploymentId, item.url);
+        return {
+          ...item,
+          plan: plan?.app ?? null,
+          planReadAt: plan ? new Date(plan.at) : null,
+          target: () => {
+            const key = localKey(local.projectId, local.environmentId);
+            if (key === null) {
+              return Promise.reject(
+                new EnvironmentError(
+                  "refused",
+                  "This browser has not the key of Local: link your local project",
+                ),
+              );
+            }
+            return Promise.resolve({ url: item.url, key });
+          },
+        };
+      }),
+    );
+  },
+  keepPlan,
+});
+
+/** Keeps the environments the browser reads, from a list of the projects the API gave. */
+export function rememberProjects(url: string, options: RequestInit, data: unknown) {
+  if (
+    (options.method ?? "GET").toUpperCase() !== "GET" ||
+    !new URL(url, window.location.origin).pathname.endsWith("/projects")
+  ) {
+    return;
+  }
+  const projects = (data as { projects?: ListedProject[] }).projects;
+  if (!Array.isArray(projects)) {
+    return;
+  }
+  registry.clear();
+  for (const project of projects) {
+    for (const environment of project.environments) {
+      if (environment.readByBrowser !== true) {
+        continue;
+      }
+      registry.set(environment.id, {
+        projectId: project.id,
+        environmentId: environment.id,
+        deployed: environment.deployments.flatMap((deployment) => {
+          const application = project.applications.find(
+            (item) => item.id === deployment.applicationId,
+          );
+          return application
+            ? [
+                {
+                  deploymentId: `${environment.id}:${application.id}`,
+                  applicationId: application.id,
+                  slug: application.slug,
+                  name: application.name,
+                  type: application.type,
+                  url: deployment.url.replace(/\/+$/, ""),
+                },
+              ]
+            : [];
+        }),
+      });
+    }
+  }
+}
+
+/** Whether this browser reads the environment: Local, once the list of the projects said so. */
+export function readsLocally(environmentId: string) {
+  return registry.has(environmentId);
+}
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
+/** An error of the reader as the API of the tool answers it. */
+function answerOf(error: unknown) {
+  if (error instanceof EnvironmentError) {
+    return json(502, { statusCode: 502, problem: error.problem, message: error.message });
+  }
+  if (error instanceof RelayRefusal) {
+    return json(error.status, {
+      statusCode: error.status,
+      message: error.message,
+      error: error.status === 404 ? "Not Found" : "Bad Request",
+    });
+  }
+  if (error instanceof z.ZodError) {
+    return json(400, { statusCode: 400, message: "Validation failed", error: "Bad Request" });
+  }
+  throw error;
+}
+
+const ROUTE =
+  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes)$/;
+
+/**
+ * The answer to a request of the generated client, when it asks a route of an environment this
+ * browser reads; undefined for any other, which the API of the tool answers.
+ */
+export async function localAnswer(
+  url: string,
+  options: RequestInit,
+): Promise<Response | undefined> {
+  if ((options.method ?? "GET").toUpperCase() !== "GET") {
+    return undefined;
+  }
+  const address = new URL(url, window.location.origin);
+  const match = ROUTE.exec(address.pathname);
+  if (!match || !registry.has(match[2]!)) {
+    return undefined;
+  }
+  const [, projectId, environmentId, route, runId, stepRunId, stepKey, applicationId] =
+    match as unknown as (string | undefined)[];
+  const params = { projectId: projectId!, environmentId: environmentId! };
+  const query = Object.fromEntries(address.searchParams);
+  try {
+    switch (route) {
+      case "meta":
+        return json(200, await reader.read(params, (target) => admin.meta(target)));
+      case "workflows": {
+        const { workflows } = await reader.read(params, (target) => admin.workflows(target));
+        return json(200, { workflows });
+      }
+      case "engine":
+        return json(
+          200,
+          await reader.read(params, async (target) => {
+            await admin.require(target, "engine");
+            return admin.get(target, "engine", adminEngineSchema);
+          }),
+        );
+      case "runs": {
+        const parsed = runsQuery.parse(query);
+        return json(
+          200,
+          await reader.read(params, async (target) => {
+            if (needsRevision3(parsed)) {
+              await admin.require(target, "runs.filters");
+            }
+            return admin.get(target, "runs", adminRunsSchema, {
+              query: asQuery(parsed),
+              on400: "relay",
+            });
+          }),
+        );
+      }
+      case "runs/facets": {
+        const parsed = runConditionsSchema.parse(query);
+        return json(
+          200,
+          await reader.read(params, async (target) => {
+            await admin.require(target, "runs.facets");
+            return admin.get(target, "runs/facets", adminRunFacetsSchema, {
+              query: asQuery(parsed),
+              on400: "relay",
+            });
+          }),
+        );
+      }
+      case "health": {
+        const health = await reader.health(params);
+        keepHealth(params.environmentId, health);
+        return json(200, health);
+      }
+      case "plan":
+        return json(200, await reader.plan(params));
+      default:
+        break;
+    }
+    if (runId !== undefined) {
+      return json(
+        200,
+        await reader.read(params, (target) =>
+          admin.get(target, `runs/${runId}`, adminRunSchema, { on404: "resource" }),
+        ),
+      );
+    }
+    if (stepRunId !== undefined && stepKey !== undefined) {
+      // As the API of the tool: the key as the route reads it, encoded again for the project.
+      const path = `runs/${stepRunId}/steps/${encodeURIComponent(decodeURIComponent(stepKey))}`;
+      return json(
+        200,
+        await reader.read(params, (target) =>
+          admin.get(target, path, adminStepSchema, { on404: "resource" }),
+        ),
+      );
+    }
+    const deployed = registry
+      .get(params.environmentId)
+      ?.deployed.find((item) => item.applicationId === applicationId);
+    if (deployed?.type !== "api") {
+      throw new RelayRefusal(404, "No API of this id is deployed in this environment");
+    }
+    const document = await admin.openApi(deployed.url);
+    return json(200, { readAt: new Date().toISOString(), routes: routesOf(document) });
+  } catch (error) {
+    return answerOf(error);
+  }
+}
+
+/** Forgets what was read of Local: for the tests. */
+export function forgetLocal() {
+  registry.clear();
+  admin.forget();
+  reader.forget();
+}

@@ -32,6 +32,7 @@ const boutique: Project = {
       branch: null,
       protected: false,
       deployedByTool: true,
+      readByBrowser: false,
       createdAt: "2026-11-15T10:00:00.000Z",
       deployments: [{ applicationId: MAIN_API, url: "http://127.0.0.1:4100", keySetAt: null }],
     },

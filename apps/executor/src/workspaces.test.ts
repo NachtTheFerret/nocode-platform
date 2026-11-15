@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -539,5 +540,179 @@ describe("linking a remote", () => {
   it("has nothing to fetch without a remote", async () => {
     const id = await newWorkspace();
     await api("post", `/v1/projects/${id}/fetch`).send({}).expect(409);
+  });
+});
+
+describe("the checks of a branch", () => {
+  let checks: INestApplication;
+  const call = (method: "get" | "post" | "put", path: string) =>
+    request(checks.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
+
+  /** A project with a check of its own, and no dependency: pnpm installs it offline. */
+  const PROJECT = {
+    "package.json": JSON.stringify({
+      name: "essai",
+      private: true,
+      scripts: { check: "node check.mjs" },
+    }),
+    "check.mjs":
+      'import { readFileSync } from "node:fs";\n' +
+      'const state = readFileSync("state.txt", "utf8").trim();\n' +
+      'if (state !== "ok") { console.error(`Vérification en échec : ${state}`); process.exit(1); }\n' +
+      'console.log("Tout va bien");\n',
+    "state.txt": "ok\n",
+  };
+
+  async function project(files: Record<string, string> = PROJECT) {
+    const id = randomUUID();
+    await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "main" }).expect(201);
+    const { body } = await call("post", `/v1/projects/${id}/commits`)
+      .send({
+        branch: "main",
+        parent: null,
+        message: "Start",
+        author,
+        changes: Object.entries(files).map(([path, content]) => ({ path, content })),
+      })
+      .expect(201);
+    return { id, head: body.commit as string };
+  }
+
+  /** The job once it ended. */
+  async function ended(id: string, jobId: string) {
+    for (let attempt = 0; attempt < 600; attempt += 1) {
+      const { body } = await call("get", `/v1/projects/${id}/jobs/${jobId}`).expect(200);
+      if (body.status === "passed" || body.status === "failed") return body;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error("The job did not end");
+  }
+
+  beforeAll(async () => {
+    checks = await startApp({
+      EXECUTOR_SECRET: SECRET,
+      WORKSPACES_DIR: join(root, "checks"),
+      // The pnpm that runs these tests: an executable of its own, on Windows too.
+      PNPM: process.env.npm_execpath ?? "pnpm",
+      CHECK_ARGS: "run check",
+    });
+  });
+
+  afterAll(async () => {
+    await checks?.close();
+  });
+
+  it("installs the head of the branch in its folder, then checks it", async () => {
+    const { id, head } = await project();
+    const { body: started } = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    expect(started).toMatchObject({ kind: "checks", branch: "main" });
+
+    const job = await ended(id, started.id);
+    expect(job).toMatchObject({ status: "passed", commit: head });
+    expect(
+      job.steps.map((step: { name: string; status: string }) => [step.name, step.status]),
+    ).toEqual([
+      ["checkout", "passed"],
+      ["install", "passed"],
+      ["checks", "passed"],
+    ]);
+    expect(job.steps[2].output).toContain("Tout va bien");
+    const work = join(root, "checks", id, "work", "main");
+    expect(existsSync(join(work, "check.mjs"))).toBe(true);
+    expect(existsSync(join(work, "node_modules"))).toBe(true);
+  }, 120_000);
+
+  it("says why the checks failed", async () => {
+    const { id } = await project({ ...PROJECT, "state.txt": "cassé\n" });
+    const { body: started } = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    const job = await ended(id, started.id);
+    expect(job.status).toBe("failed");
+    expect(job.steps[2]).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(job.steps[2].output).toContain("Vérification en échec : cassé");
+  }, 120_000);
+
+  it("skips the checks after an install that fails", async () => {
+    const { id } = await project({ ...PROJECT, "package.json": "{ not json" });
+    const { body: started } = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    const job = await ended(id, started.id);
+    expect(job.steps.map((step: { status: string }) => step.status)).toEqual([
+      "passed",
+      "failed",
+      "skipped",
+    ]);
+  }, 120_000);
+
+  it("takes the files of the next commit, and keeps what the install made", async () => {
+    const { id, head } = await project();
+    const first = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    await ended(id, first.body.id);
+    const next = await call("post", `/v1/projects/${id}/commits`)
+      .send({
+        branch: "main",
+        parent: head,
+        message: "Next",
+        author,
+        changes: [
+          { path: "state.txt", content: null },
+          { path: "check.mjs", content: 'console.log("Plus de fichier d\'état");\n' },
+        ],
+      })
+      .expect(201);
+    const second = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    const job = await ended(id, second.body.id);
+    expect(job).toMatchObject({ status: "passed", commit: next.body.commit });
+    const work = join(root, "checks", id, "work", "main");
+    expect(existsSync(join(work, "state.txt"))).toBe(false);
+    expect(existsSync(join(work, "node_modules"))).toBe(true);
+
+    // The latest first, of the branch asked.
+    const { body } = await call("get", `/v1/projects/${id}/jobs`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(body.jobs.map((listed: { id: string }) => listed.id)).toEqual([
+      second.body.id,
+      first.body.id,
+    ]);
+  }, 120_000);
+
+  it("runs one job of a project at a time", async () => {
+    const { id } = await project();
+    const [a, b] = await Promise.all([
+      call("post", `/v1/projects/${id}/jobs`).send({ kind: "checks", branch: "main" }).expect(202),
+      call("post", `/v1/projects/${id}/jobs`).send({ kind: "checks", branch: "main" }).expect(202),
+    ]);
+    const first = await ended(id, a.body.id);
+    const second = await ended(id, b.body.id);
+    const [before, after] = [first, second].toSorted((x, y) =>
+      String(x.startedAt).localeCompare(String(y.startedAt)),
+    );
+    expect(Date.parse(after.startedAt)).toBeGreaterThanOrEqual(Date.parse(before.endedAt));
+  }, 120_000);
+
+  it("refuses a branch or a job that is not there", async () => {
+    const { id } = await project();
+    await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "nope" })
+      .expect(404);
+    await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "-x" })
+      .expect(400);
+    await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "deploy", branch: "main" })
+      .expect(400);
+    await call("get", `/v1/projects/${id}/jobs/${randomUUID()}`).expect(404);
+    await call("post", `/v1/projects/${randomUUID()}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(404);
   });
 });

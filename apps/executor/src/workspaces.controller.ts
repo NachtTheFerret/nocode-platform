@@ -147,6 +147,9 @@ const mergeSchema = z.object({
   content: z.string().max(2 * 1024 * 1024),
 });
 
+const checksSchema = z.object({ kind: z.literal("checks"), branch: z.string().min(1).max(200) });
+const jobsQuery = z.object({ branch: z.string().min(1).max(200).optional() });
+
 const tokenSchema = z.object({ token: z.string().min(1).max(4096).optional() });
 
 /**
@@ -231,6 +234,30 @@ export class WorkspacesController {
     @Body({ schema: mergeSchema }) body: z.output<typeof mergeSchema>,
   ) {
     return this.workspaces.merge(projectId, body);
+  }
+
+  /** Starts the checks of a branch in the background: 202, and the job to follow. */
+  @Post("jobs")
+  @HttpCode(202)
+  startJob(
+    @Param("projectId") projectId: string,
+    @Body({ schema: checksSchema }) body: z.output<typeof checksSchema>,
+  ) {
+    return this.workspaces.startChecks(projectId, body);
+  }
+
+  /** The latest jobs of a project, of a branch if asked, the latest first. */
+  @Get("jobs")
+  listJobs(
+    @Param("projectId") projectId: string,
+    @Query({ schema: jobsQuery }) query: z.output<typeof jobsQuery>,
+  ) {
+    return this.workspaces.jobs(projectId, query.branch);
+  }
+
+  @Get("jobs/:jobId")
+  readJob(@Param("projectId") projectId: string, @Param("jobId") jobId: string) {
+    return this.workspaces.job(projectId, jobId);
   }
 
   @Post("fetch")

@@ -142,6 +142,8 @@ production, la même commande sur le service `postgres` de `docker-compose.prod.
 de sa base. La
 migration des applications (ADR 0017) déplace les environnements : c'est le cas.
 
+Pas à pas sur un serveur Debian : [docs/deploiement.md](docs/deploiement.md).
+
 En production, `docker-compose.prod.yml` se lance avec `.env.prod` (copie de
 `.env.prod.example`) : `BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -f
 docker-compose.prod.yml --env-file .env.prod up -d --build`. La variable garde identique une

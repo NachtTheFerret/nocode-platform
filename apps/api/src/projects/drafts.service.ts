@@ -257,6 +257,9 @@ export class DraftsService {
         await tx.delete(draftsTable).where(this.unchanged(row));
       }
     });
+    // The CI of the tool (ADR 0019): the commit is checked in the background; a failure to
+    // start it takes nothing from the commit.
+    this.executor.startChecks(projectId, body.branch).catch(() => undefined);
     return { ...result, committed: rows.map((row) => row.path).toSorted() };
   }
 }

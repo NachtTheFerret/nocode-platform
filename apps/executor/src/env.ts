@@ -30,6 +30,16 @@ export function appEnv(runtimeEnv: RuntimeEnv = process.env) {
         .enum(["true", "false"])
         .default("false")
         .transform((value) => value === "true"),
+      // pnpm, which installs and checks the projects: on the PATH in the image.
+      PNPM: z.string().default("pnpm"),
+      // What checks a project once installed, after `pnpm`: its CI, as ADR 0019 has it.
+      CHECK_ARGS: z.string().default("turbo run typecheck lint --output-logs=errors-only"),
+      // The longest a step of a job (an install, the checks) may run.
+      JOB_STEP_TIMEOUT_MS: z.coerce
+        .number()
+        .int()
+        .positive()
+        .default(15 * 60_000),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

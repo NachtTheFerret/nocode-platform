@@ -864,6 +864,22 @@ dans l'exécuteur) ; commités par la fenêtre « Changements », avec l'auteur 
 | S     | Dans l'éditeur, une branche protégée s'ouvre en « Lecture seule : branche protégée » : la frappe ne change rien, rien ne s'enregistre, « Changements » est fermé                                        | couvert : `web/editor.test.tsx`                                                                                                      |
 | I     | Un nom de branche que git lirait autrement est refusé dans le formulaire                                                                                                                                | couvert : `web/environment-form.test.tsx`, `api/projects/projects.test.ts`                                                           |
 
+## Vérifier une branche
+
+Les vérifications de l'exécuteur, la CI de l'outil (ADR 0019) : le code de la branche, `pnpm
+install`, puis les vérifications du projet.
+
+| Cond. | Attendu                                                                                                                     | Statut et test                                                                             |
+| ----- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| N     | La tête de la branche s'installe dans son dossier, puis se vérifie ; chaque étape réussie                                   | couvert : `executor/workspaces.test.ts` › the checks of a branch (avec le vrai pnpm)       |
+| N     | Un commit de l'outil lance les vérifications de sa branche ; l'éditeur montre la dernière, en cours, réussie ou en échec    | couvert : `api/projects/projects.test.ts` › the checks of a project, `web/editor.test.tsx` |
+| B     | Le dossier d'une branche prend les fichiers du commit suivant, et garde `node_modules`                                      | couvert : `executor/workspaces.test.ts`                                                    |
+| X     | Une vérification en échec dit son étape et la fin de ce qu'elle a écrit ; une installation en échec saute les vérifications | couvert : `executor/workspaces.test.ts`, `web/editor.test.tsx`                             |
+| X     | Le commit passe même si les vérifications ne démarrent pas                                                                  | couvert : `api/projects/projects.test.ts`                                                  |
+| C     | Un travail à la fois par projet                                                                                             | couvert : `executor/workspaces.test.ts`                                                    |
+| I     | Une branche, un travail ou un genre de travail inconnus : 404 ou 400                                                        | couvert : `executor/workspaces.test.ts`, `api/projects/projects.test.ts`                   |
+| E     | Dans l'image, pnpm installe un monorepo de départ réel et le vérifie, sous l'utilisateur du projet                          | manuel : à faire avec la PR 5b, qui lance Dev dans l'image                                 |
+
 ## Droits et données
 
 | Cond. | Attendu                                                                                                            | Statut et test                                                                                                                             |

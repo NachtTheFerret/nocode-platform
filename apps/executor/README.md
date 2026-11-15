@@ -38,6 +38,21 @@ branches ne se marchent pas dessus.
   d'espace absent `no_workspace`, un 502 la `reason` du dépôt distant : l'API en tire le message
   de la page. Un dépôt relié garde sa branche par défaut. Une requête porte 64 Mo au plus.
 
+## Les vérifications
+
+`POST jobs` (`{ kind: "checks", branch }`) vérifie une branche en tâche de fond, comme une CI
+(ADR 0019) : `GET jobs` et `GET jobs/:jobId` en donnent l'état, la dernière d'abord.
+
+1. **Le code** : la tête de la branche dans `work/<branche>` du dossier du projet (`git read-tree
+   -u --reset`) ; ce que git n'y a pas écrit (`node_modules`) reste d'une fois sur l'autre.
+2. **L'installation** : `pnpm install`, avec un magasin pnpm propre au projet.
+3. **Les vérifications** : `pnpm` suivi de `CHECK_ARGS` (`turbo run typecheck lint` par défaut).
+
+Chaque étape tourne sous l'utilisateur du projet, en priorité basse (`nice`), avec
+`JOB_STEP_TIMEOUT_MS` au plus (15 min) ; elle garde la fin de ce qu'elle a écrit. Une étape en
+échec saute les suivantes. Un travail à la fois par projet, à part des actions sur son dépôt, qui
+ne l'attendent pas. Les travaux vivent en mémoire : un redémarrage les oublie.
+
 ## Sécurité
 
 - Les chemins et les noms de branches sont vérifiés avant git : pas de `..`, de chemin absolu,

@@ -126,6 +126,8 @@ const fallbacks = [
   http.put("*/projects/:projectId/repository", () =>
     HttpResponse.json(localRepository, { status: 201 }),
   ),
+  // No job of the executor yet.
+  http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
   // No view of the runs saved.
   http.get("*/projects/:projectId/views", () => HttpResponse.json({ views: [] })),
   // No route documented.

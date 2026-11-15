@@ -76,6 +76,9 @@ describe("the document of the routes of the projects", () => {
       discardDraft: drafts("204"),
       mergeDraft: drafts("200", "409"),
       commitDrafts: [...drafts("201", "409"), "502"].toSorted(),
+      startChecks: drafts("202"),
+      listJobs: drafts("200"),
+      readJob: drafts("200"),
     });
   });
 });

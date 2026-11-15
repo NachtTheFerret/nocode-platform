@@ -271,3 +271,39 @@ export const committedSchema = z.object({
 
 export type Draft = z.infer<typeof draftSchema>;
 export type DraftSummary = z.infer<typeof draftSummarySchema>;
+
+/** What a job does, step after step: the folder of the branch, its install, its checks. */
+export const JOB_STEPS = ["checkout", "install", "checks"] as const;
+
+export const jobStepSchema = z.object({
+  name: z.enum(JOB_STEPS),
+  status: z.enum(["pending", "running", "passed", "failed", "skipped"]),
+  startedAt: datetime.nullable(),
+  endedAt: datetime.nullable(),
+  exitCode: z.int().nullable(),
+  /** The end of what it wrote: enough to see why it failed. */
+  output: z.string(),
+});
+
+/** A job of the executor on a branch: its checks, the CI of the tool (ADR 0019). */
+export const jobSchema = z.object({
+  id: z.uuid(),
+  kind: z.literal("checks"),
+  branch: z.string(),
+  /** The commit it checks; null until it is read. */
+  commit: z.string().nullable(),
+  status: z.enum(["queued", "running", "passed", "failed"]),
+  createdAt: datetime,
+  startedAt: datetime.nullable(),
+  endedAt: datetime.nullable(),
+  steps: z.array(jobStepSchema),
+});
+
+/** The latest jobs, the latest first: kept by the executor until it restarts. */
+export const jobsSchema = z.object({ jobs: z.array(jobSchema) });
+
+export const startChecksSchema = z.object({ branch: branchNameSchema });
+
+export const jobsQuerySchema = z.object({ branch: branchNameSchema.optional() });
+
+export type Job = z.infer<typeof jobSchema>;

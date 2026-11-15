@@ -9,7 +9,10 @@
         "WORKSPACES_DIR",
         "ISOLATE",
         "COMMAND_TIMEOUT_MS",
-        "ALLOW_FILE_REMOTES"
+        "ALLOW_FILE_REMOTES",
+        "PNPM",
+        "CHECK_ARGS",
+        "JOB_STEP_TIMEOUT_MS"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env"]
     }

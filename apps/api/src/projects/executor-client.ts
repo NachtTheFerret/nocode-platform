@@ -5,7 +5,7 @@ import {
   Inject,
   Injectable,
 } from "@nestjs/common";
-import type { RepositoryProblem } from "@repo/schemas";
+import type { Job, RepositoryProblem } from "@repo/schemas";
 
 import { type ApiEnv, ENV } from "#src/env";
 
@@ -233,6 +233,24 @@ export class ExecutorClient {
       "status",
       { body: input },
     );
+  }
+
+  /** Starts the checks of a branch in the background. */
+  startChecks(projectId: string, branch: string) {
+    return this.call<Job>("POST", projectId, "jobs", { body: { kind: "checks", branch } });
+  }
+
+  jobs(projectId: string, branch: string | undefined) {
+    return this.call<{ jobs: Job[] }>(
+      "GET",
+      projectId,
+      "jobs",
+      branch === undefined ? {} : { query: { branch } },
+    );
+  }
+
+  job(projectId: string, jobId: string) {
+    return this.call<Job>("GET", projectId, `jobs/${encodeURIComponent(jobId)}`);
   }
 
   /** A draft merged with the file at the head of its branch. */

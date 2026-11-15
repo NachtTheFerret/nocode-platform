@@ -18,12 +18,14 @@ import {
   defineWorkflow,
   type Engine,
   type EventDefinition,
+  TestTools,
   WorkflowError,
   type WorkflowDefinition,
 } from "@repo/workflow";
 import type { Redis } from "ioredis";
 
 import { DB } from "#src/database";
+import { type ApiEnv, ENV } from "#src/env";
 import { IDENTITY } from "#src/identity";
 import { VALKEY } from "#src/valkey";
 import {
@@ -108,8 +110,8 @@ class WorkflowEventsModule {}
     { provide: WORKFLOW_CATALOG, inject: [DiscoveryService], useFactory: catalogOf },
     {
       provide: ENGINE,
-      inject: [DB, VALKEY, WORKFLOW_CATALOG],
-      useFactory: (db: Db, connection: Redis, catalog: WorkflowCatalog) => {
+      inject: [DB, VALKEY, WORKFLOW_CATALOG, ENV],
+      useFactory: (db: Db, connection: Redis, catalog: WorkflowCatalog, env: ApiEnv) => {
         const workflows = [...catalog.definitions.values()];
         const durable = new Set(
           workflows
@@ -129,6 +131,8 @@ class WorkflowEventsModule {}
           ),
           events: catalog.events,
           logger: new Logger("Workflows"),
+          // The breakpoints of the test mode: in development only.
+          ...(env.NODE_ENV !== "production" && { testTools: new TestTools() }),
         });
       },
     },

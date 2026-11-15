@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, or, type SQL, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, type SQL, sql, type SQLWrapper } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Json } from "./codec";
@@ -363,6 +363,85 @@ export class Store {
         leaseUntil: null,
       })
       .where(eq(wfRuns.id, runId));
+  }
+
+  // The test mode, in development only.
+
+  /**
+   * Stops the run before its step `stepKey`, at a breakpoint: the step `pending` with no time to
+   * be due, which tells it from a retry, and the run `paused` until it is let go on.
+   */
+  async pause(tx: WorkflowDb, runId: string, stepKey: string, input: Json | undefined) {
+    await this.writeStep(tx, runId, stepKey, { status: "pending", input });
+    await tx.update(wfSteps).set({ wakeAt: null }).where(stepIs(runId, stepKey));
+    await tx
+      .update(wfRuns)
+      .set({ status: "paused", wakeAt: null, leaseOwner: null, leaseUntil: null })
+      .where(eq(wfRuns.id, runId));
+  }
+
+  /** The step a paused run stopped before; none for a run that is not paused. */
+  async pausedAt(runId: string): Promise<string | undefined> {
+    const [row] = await this.db
+      .select({ stepKey: wfSteps.stepKey })
+      .from(wfSteps)
+      .innerJoin(wfRuns, eq(wfRuns.id, wfSteps.runId))
+      .where(
+        and(
+          eq(wfSteps.runId, runId),
+          eq(wfRuns.status, "paused"),
+          eq(wfSteps.kind, "step"),
+          eq(wfSteps.status, "pending"),
+          isNull(wfSteps.wakeAt),
+        ),
+      );
+    return row?.stepKey;
+  }
+
+  /** Makes a paused run due at once. None for a run that is not paused. */
+  async unpause(runId: string): Promise<WakeUp | undefined> {
+    const [row] = await this.db
+      .update(wfRuns)
+      .set({ status: "pending", wakeAt: CLOCK })
+      .where(and(eq(wfRuns.id, runId), eq(wfRuns.status, "paused")))
+      .returning({ dueAt: dueAtOf(wfRuns.wakeAt) });
+    return row && { runId, dueAt: String(row.dueAt) };
+  }
+
+  /**
+   * Ends now the sleep, the wait or the delay before a retry of a run, as if its time had come:
+   * « Avancer le temps ». A wait ends as it times out. None for a run that is not asleep or
+   * waiting, or already due.
+   */
+  async advance(runId: string): Promise<WakeUp | undefined> {
+    return this.transaction(async (tx) => {
+      const [row] = await tx
+        .update(wfRuns)
+        .set({ wakeAt: CLOCK })
+        .where(
+          and(
+            eq(wfRuns.id, runId),
+            inArray(wfRuns.status, ["sleeping", "waiting"]),
+            sql`${wfRuns.wakeAt} > ${CLOCK}`,
+          ),
+        )
+        .returning({ dueAt: dueAtOf(wfRuns.wakeAt) });
+      if (!row) {
+        return undefined;
+      }
+      // After the run: its step is due no later than the run is claimed.
+      await tx
+        .update(wfSteps)
+        .set({ wakeAt: CLOCK })
+        .where(
+          and(
+            eq(wfSteps.runId, runId),
+            eq(wfSteps.status, "pending"),
+            sql`${wfSteps.wakeAt} > ${CLOCK}`,
+          ),
+        );
+      return { runId, dueAt: String(row.dueAt) };
+    });
   }
 
   private async finishRun(

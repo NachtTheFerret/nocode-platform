@@ -44,7 +44,7 @@ export function localCors(request: IncomingMessage, response: ServerResponse, ne
   response.setHeader("Access-Control-Allow-Origin", "*");
   response.setHeader("Vary", "Origin");
   if (request.method === "OPTIONS") {
-    response.setHeader("Access-Control-Allow-Methods", "GET, POST");
+    response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT");
     response.setHeader("Access-Control-Allow-Headers", "authorization, content-type");
     response.setHeader("Access-Control-Max-Age", "600");
     if (request.headers["access-control-request-private-network"] === "true") {

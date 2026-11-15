@@ -44,6 +44,22 @@ partagent la base (rôle `app_rw`) ; chacune sert ses modules et exécute leurs 
   prend jamais les connexions du moteur. La clé est faite de 32 à 512 caractères ASCII visibles,
   sans espace.
 
+- En développement, `/admin/v1/test` sert le mode test de la console (révision 5, `meta.test`),
+  derrière la même clé ; en production, ces routes ne sont pas là (404) :
+
+  | Route                                   | Ce qu'elle fait                                                                                                                                                                       |
+  | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `GET`, `PUT /admin/v1/test/breakpoints` | Les points d'arrêt de l'application : un run de ce workflow s'arrête (`paused`) avant son étape de cette clé. Gardés en mémoire : ils partent quand elle redémarre (`meta.startedAt`) |
+  | `POST /admin/v1/test/runs`              | Lance un run d'un workflow de l'application avec cette entrée                                                                                                                         |
+  | `POST /admin/v1/test/runs/:id/resume`   | Laisse repartir un run arrêté, jusqu'à sa fin, ou (`step`) jusqu'à son étape suivante                                                                                                 |
+  | `POST /admin/v1/test/runs/:id/advance`  | Avance le temps : le sommeil, l'attente ou le délai avant un nouvel essai du run finit maintenant ; une attente finit comme à son expiration                                          |
+  | `POST /admin/v1/test/events`            | Émet un événement que l'application connaît, comme le ferait son code                                                                                                                 |
+  | `GET /admin/v1/test/events`             | Les émissions du projet, les dernières ou celles après `after`, avec ce qui les a émises                                                                                              |
+  | `POST /admin/v1/test/reset`             | Vide les tables du projet et les runs, étapes et émissions du moteur, puis écrit le jeu d'essai de `packages/db/src/seed.ts`                                                          |
+  | `POST /admin/v1/test/request`           | Appelle une route de l'application comme un client, et rend sa réponse (1 Mo au plus) ; jamais une route de `/admin`                                                                  |
+
+  Un run se laisse repartir par l'application qui fait tourner son workflow (404 ailleurs).
+
 - Au démarrage, l'API applique les migrations en attente, une API à la fois, puis démarre le moteur
   de workflows, qui ne prend que les runs de ses workflows.
 

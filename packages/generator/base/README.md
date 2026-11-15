@@ -45,4 +45,5 @@ Le package d'un sous-module joint son chemin par des tirets (`orders/shipping` �
 `packages/orders-shipping`) ; ce que plusieurs API utilisent de la racine va dans `packages/shared`.
 
 Une table de plus : un fichier dans `packages/db/src/tables`, exporté par `schema.ts`, puis
-`pnpm --filter @repo/db db:generate`.
+`pnpm --filter @repo/db db:generate`. Le jeu d'essai est dans `packages/db/src/seed.ts` : le mode test de
+l'outil no-code l'écrit dans la base de développement quand il la réinitialise.

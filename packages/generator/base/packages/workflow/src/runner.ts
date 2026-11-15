@@ -17,6 +17,7 @@ import { swallowedStatement, WorkflowError } from "./errors";
 import { type FaultPoint, type Faults, SimulatedCrash } from "./faults";
 import type { Registry } from "./registry";
 import { type ClaimedRun, LeaseLost, type StepRow, type Store } from "./store";
+import type { TestTools } from "./test-tools";
 
 /** Stops a replay at a sleep or a wait: nothing stays in memory, a wake-up starts over. */
 class Suspend extends Error {}
@@ -75,12 +76,16 @@ export interface RunnerDeps {
   logger: EngineLogger;
   heartbeatMs: number;
   maxOutputBytes: number;
+  /** The breakpoints of the test mode, in development only. */
+  testTools?: TestTools | undefined;
 }
 
 /** What one execution of a run shares between its contexts. */
 interface Execution {
   deps: RunnerDeps;
   run: ClaimedRun;
+  /** The workflow of the run, which the breakpoints name. */
+  slug: string;
   steps: Map<string, StepRow>;
   /** The keys this execution went through: unlike `steps`, it starts empty on a replay. */
   seen: Set<string>;
@@ -315,6 +320,11 @@ class DurableContext implements WorkflowContext {
       attempt: (known?.attempts ?? 0) + 1,
     };
     const input = this.journalInput(options);
+    if (this.execution.deps.testTools?.stopsAt(this.runId, this.execution.slug, key)) {
+      // Before its function: the journal shows what the step is about to work on.
+      await this.guarded((tx) => this.store.pause(tx, this.runId, key, input));
+      return this.throwSuspend();
+    }
     const result = await (options.transactional
       ? this.attemptInTransaction(key, info, fn, input)
       : this.attempt(key, info, fn, input));
@@ -691,6 +701,7 @@ export async function executeRun(
   const execution: Execution = {
     deps,
     run,
+    slug: identity.slug,
     steps: new Map(),
     seen: new Set(),
     undos: [],

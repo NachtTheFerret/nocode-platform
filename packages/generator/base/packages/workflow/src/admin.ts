@@ -30,9 +30,9 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 4;
+export const ADMIN_REVISION = 5;
 
-/** What each revision adds to the one before, by name: revision 1, then 2, 3 and 4. */
+/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4 and 5. */
 export const ADMIN_FEATURES = [
   "meta",
   "workflows.counts",
@@ -46,7 +46,12 @@ export const ADMIN_FEATURES = [
   "runs.facets",
   // Revision 4: the branch of the code that runs, in development (Local).
   "meta.branch",
+  // Revision 5: the test mode, in development (`meta.test`, `/admin/v1/test`).
+  "test",
 ] as const;
+
+/** At most this many emissions in a page of the test mode. */
+export const MAX_EMISSIONS = 100;
 
 /** What the runs are sorted by: when they started, or how long they lasted (or last, so far). */
 export const RUN_SORTS = ["createdAt", "duration"] as const;
@@ -212,8 +217,19 @@ export interface AdminApp {
  */
 export function createAdmin(
   db: WorkflowDb,
-  { app, branch = null }: { app: AdminApp; branch?: string | null },
+  {
+    app,
+    branch = null,
+    test = false,
+  }: {
+    app: AdminApp;
+    branch?: string | null;
+    /** Whether the test mode is open: in development only. */
+    test?: boolean;
+  },
 ) {
+  // When this process started: a console of the test mode sends its breakpoints again after it.
+  const startedAt = new Date();
   return {
     /** What this admin API serves, for a client that reads projects of several revisions. */
     async meta() {
@@ -228,6 +244,41 @@ export function createAdmin(
         app: { id: app.id },
         // The branch of the code that runs, read once at its start: none in production.
         branch,
+        test,
+        startedAt,
+      };
+    },
+
+    /**
+     * The emissions of the project, in the order they were recorded, for the test mode: those
+     * after `after` (a `seq`), or the last ones. Each with what emitted it, a run or none (an
+     * emission from outside the engine: a route of the app, or the test mode).
+     */
+    async emissions({ after, limit = MAX_EMISSIONS }: { after?: number; limit?: number } = {}) {
+      const rows = await db
+        .select({
+          id: wfEventOccurrences.id,
+          seq: wfEventOccurrences.seq,
+          event: wfEvents.name,
+          payload: wfEventOccurrences.payload,
+          sourceRunId: wfEventOccurrences.sourceRunId,
+          sourceStepKey: wfEventOccurrences.sourceStepKey,
+          createdAt: wfEventOccurrences.createdAt,
+          dispatchedAt: wfEventOccurrences.dispatchedAt,
+        })
+        .from(wfEventOccurrences)
+        .innerJoin(wfEvents, eq(wfEvents.id, wfEventOccurrences.eventId))
+        .where(after === undefined ? undefined : sql`${wfEventOccurrences.seq} > ${after}`)
+        .orderBy(after === undefined ? desc(wfEventOccurrences.seq) : asc(wfEventOccurrences.seq))
+        .limit(limit);
+      const ordered = after === undefined ? rows.toReversed() : rows;
+      return {
+        emissions: ordered.map((row) => ({
+          ...row,
+          seq: Number(row.seq),
+          payload: readable(row.payload),
+        })),
+        last: ordered.at(-1)?.seq ?? after ?? null,
       };
     },
 

@@ -54,6 +54,10 @@ const metaResponse = z
     app: z.object({ id: z.string() }),
     /** Revision 4: the git branch of the code that runs, in development; none in production. */
     branch: z.string().nullable(),
+    /** Revision 5: whether the test mode is open (`/admin/v1/test`): in development only. */
+    test: z.boolean(),
+    /** Revision 5: when this process started; the breakpoints of the test mode go with it. */
+    startedAt: z.iso.datetime({ offset: true }),
   })
   .meta({ id: "AdminMeta" });
 

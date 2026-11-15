@@ -60,6 +60,15 @@ export function EditorWorkspace({
     ]),
   );
   const workspace = repository.workspace!;
+  // A protected environment's branch: read only, as git hosts make it.
+  const protectedBy = project.environments.find(
+    (environment) => environment.protected && environment.branch === branch,
+  );
+  const protectedNames = new Set(
+    project.environments
+      .filter((environment) => environment.protected && environment.branch !== null)
+      .map((environment) => environment.branch),
+  );
   return (
     <div className="grid h-[calc(100dvh-var(--header-h))] grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)] border-t">
       <nav aria-label="Explorateur" className="flex min-h-0 flex-col border-r">
@@ -74,18 +83,26 @@ export function EditorWorkspace({
               className="font-mono"
               onChange={(event) => onBranch(event.target.value)}
             >
-              {workspace.branches.map((known) => (
-                <option key={known.name} value={known.name}>
-                  {known.name}
-                  {known.name === workspace.defaultBranch ? " (par défaut)" : ""}
-                </option>
-              ))}
+              {workspace.branches.map((known) => {
+                const notes = [
+                  known.name === workspace.defaultBranch ? "par défaut" : undefined,
+                  protectedNames.has(known.name) ? "protégée" : undefined,
+                ].filter((note) => note !== undefined);
+                return (
+                  <option key={known.name} value={known.name}>
+                    {notes.length > 0 ? `${known.name} (${notes.join(", ")})` : known.name}
+                  </option>
+                );
+              })}
             </Select>
           </div>
+          {protectedBy && (
+            <p className="text-xs">Lecture seule : branche protégée ({protectedBy.name}).</p>
+          )}
           <Button
             variant="outline"
             size="sm"
-            disabled={list.length === 0}
+            disabled={list.length === 0 || protectedBy !== undefined}
             onClick={() => setChanges(true)}
           >
             <GitCommitHorizontal aria-hidden /> Changements · {list.length}
@@ -128,6 +145,7 @@ export function EditorWorkspace({
             branch={branch}
             path={path}
             summary={list.find((draft) => draft.path === path)}
+            readOnlyBranch={protectedBy ? "branche protégée" : undefined}
           />
         ) : (
           <div className="flex flex-col gap-4 p-6">

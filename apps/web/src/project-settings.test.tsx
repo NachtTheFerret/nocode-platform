@@ -531,3 +531,29 @@ describe("the repository of a project", () => {
     await expect.element(section.getByRole("button", { name: "Réessayer" })).toBeVisible();
   });
 });
+
+describe("the branches of the environments", () => {
+  it("shows the branch of each environment and its protection, set in its form", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            environments: boutique.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(settings);
+    const table = screen.getByRole("table", { name: "Branches des environnements" });
+    await expect.element(table.getByRole("row", { name: /Production main oui/ })).toBeVisible();
+    await expect.element(table.getByRole("row", { name: /Local — non/ })).toBeVisible();
+    await expect
+      .element(table.getByRole("link", { name: "Modifier Production" }))
+      .toHaveAttribute("href", "/projects/boutique/environments/production/settings");
+  });
+});

@@ -188,6 +188,12 @@ commit (`baseSha`, null pour un nouveau fichier).
   pour un brouillon qui garde des marques. Les brouillons commités partent, sauf ceux enregistrés
   de nouveau entre-temps.
 
+- **Les branches protégées (ADR 0020).** Chaque environnement porte la branche qu'il fait
+  tourner (`branch`) et un drapeau `protected`, réglés dans son formulaire. La branche d'un
+  environnement protégé refuse brouillons, fusions et commits (`branch_protected`, 409) : elle
+  s'ouvre en lecture seule dans l'éditeur. Une fois GitHub ou GitLab reliés, leurs règles
+  prendront le relais.
+
 Commandes : `pnpm turbo run dev --filter=@repo/api`, avec le `.env` qu'écrit `pnpm bootstrap`,
 et `pnpm turbo run openapi --filter=@repo/api`, qui écrit `openapi.json` pour le client du
 front.

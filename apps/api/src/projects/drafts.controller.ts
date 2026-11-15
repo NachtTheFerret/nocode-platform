@@ -101,6 +101,10 @@ export class DraftsController {
   @OnTheDrafts()
   @SerializeOptions({ schema: draftSchema })
   @ApiOkResponse({ standardSchema: draftSchema })
+  @ApiConflictResponse({
+    description: "The branch is the one of a protected environment",
+    standardSchema: error,
+  })
   saveDraft(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: saveDraftSchema }) body: z.output<typeof saveDraftSchema>,

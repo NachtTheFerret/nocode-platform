@@ -39,6 +39,8 @@ export const project: Project = {
       name: "Local",
       icon: null,
       color: null,
+      branch: null,
+      protected: false,
       createdAt: "2026-11-10T09:00:00.000Z",
       deployments: [
         {
@@ -54,6 +56,8 @@ export const project: Project = {
       name: "Production",
       icon: null,
       color: null,
+      branch: null,
+      protected: false,
       createdAt: "2026-11-10T09:01:00.000Z",
       deployments: [
         {

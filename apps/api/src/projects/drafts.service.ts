@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { type Db, draftsTable } from "@repo/db";
+import { type Db, draftsTable, environmentsTable } from "@repo/db";
 import {
   CONFLICT_MARKER,
   type commitDraftsSchema,
@@ -58,6 +58,28 @@ export class DraftsService {
     );
   }
 
+  /** A protected environment's branch is read only in the tool: no draft, no merge, no commit. */
+  private async refuseProtected(projectId: string, branch: string) {
+    const [environment] = await this.db
+      .select({ name: environmentsTable.name })
+      .from(environmentsTable)
+      .where(
+        and(
+          eq(environmentsTable.projectId, projectId),
+          eq(environmentsTable.branch, branch),
+          eq(environmentsTable.protected, true),
+        ),
+      )
+      .limit(1);
+    if (environment) {
+      throw new ExecutorError(
+        409,
+        "branch_protected",
+        `The branch ${branch} is the one of ${environment.name}, which is protected`,
+      );
+    }
+  }
+
   private async row(projectId: string, branch: string, path: string) {
     const [row] = await this.db
       .select()
@@ -104,6 +126,7 @@ export class DraftsService {
   /** Saves a draft as it is typed: the last save wins. */
   async save(projectId: string, body: z.output<typeof saveDraftSchema>) {
     await this.repositories.existing(projectId);
+    await this.refuseProtected(projectId, body.branch);
     const [row] = await this.db
       .insert(draftsTable)
       .values({ projectId, ...body })
@@ -132,6 +155,7 @@ export class DraftsService {
    */
   async merge(projectId: string, branch: string, path: string) {
     await this.repositories.existing(projectId);
+    await this.refuseProtected(projectId, branch);
     const row = await this.row(projectId, branch, path);
     let content = row.content;
     let conflicts = 0;
@@ -182,6 +206,7 @@ export class DraftsService {
    */
   async commit(projectId: string, body: z.output<typeof commitDraftsSchema>) {
     await this.repositories.existing(projectId);
+    await this.refuseProtected(projectId, body.branch);
     const paths = [...new Set(body.paths)];
     const rows = await this.db
       .select()

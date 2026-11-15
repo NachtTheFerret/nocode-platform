@@ -509,3 +509,39 @@ describe("the drafts of the editor", () => {
       .toBeVisible();
   });
 });
+
+describe("a protected branch", () => {
+  it("opens read only, and takes neither a draft nor a commit", async () => {
+    resetDrafts();
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(`${editor}?path=package.json`);
+    await expect.poll(editorText).toContain('"name": "boutique"');
+    await expect.element(screen.getByText("Lecture seule : branche protégée.")).toBeVisible();
+    await expect
+      .element(screen.getByText("Lecture seule : branche protégée (Production)."))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /^Changements/ })).toBeDisabled();
+    await expect
+      .element(screen.getByRole("option", { name: "main (par défaut, protégée)" }))
+      .toBeInTheDocument();
+
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("changed");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(editorText()).not.toContain("changed");
+    expect(saves).toEqual([]);
+  });
+});

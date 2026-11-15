@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { adminAppSchema, runStatusSchema } from "./admin";
+import { branchNameSchema } from "./repository";
 
 // The projects of the platform and their environments, as its API and its pages share them.
 
@@ -232,6 +233,10 @@ export const environmentDeploymentsSchema = z.object({
   name: environmentName,
   slug: slug(true).optional(),
   ...appearance,
+  /** The branch it runs; null: none. Left out, it stays as it is. */
+  branch: branchNameSchema.nullable().optional(),
+  /** Its branch read only in the tool. Left out, it stays as it is. */
+  protected: z.boolean().optional(),
   deployments: deploymentsInput,
 });
 
@@ -285,6 +290,10 @@ export const environmentSchema = z.object({
   name: z.string(),
   icon: placeIconSchema.nullable(),
   color: placeColorSchema.nullable(),
+  /** The branch of the repository it runs; null until set. */
+  branch: z.string().nullable(),
+  /** Its branch opens read only in the editor, and takes no commit from the tool. */
+  protected: z.boolean(),
   createdAt: z.iso.datetime({ offset: true }),
   /** In the order the applications were declared. */
   deployments: z.array(deploymentSchema),

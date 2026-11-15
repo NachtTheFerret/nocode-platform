@@ -72,7 +72,7 @@ describe("the document of the routes of the projects", () => {
       readRepositoryFile: repository("200"),
       listDrafts: drafts("200"),
       readDraft: drafts("200"),
-      saveDraft: drafts("200"),
+      saveDraft: drafts("200", "409"),
       discardDraft: drafts("204"),
       mergeDraft: drafts("200", "409"),
       commitDrafts: [...drafts("201", "409"), "502"].toSorted(),

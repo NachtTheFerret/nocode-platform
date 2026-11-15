@@ -45,6 +45,8 @@ const staging: Environment = {
   name: "Staging",
   icon: null,
   color: null,
+  branch: null,
+  protected: false,
   createdAt: "2026-11-12T09:00:00.000Z",
   deployments: [
     {
@@ -134,6 +136,8 @@ describe("a new environment", () => {
         slug: "staging",
         icon: null,
         color: null,
+        branch: null,
+        protected: false,
         deployments: [
           {
             application: MAIN_API,
@@ -334,6 +338,8 @@ describe("the settings of an environment", () => {
         name: "Local 2",
         icon: null,
         color: null,
+        branch: null,
+        protected: false,
         deployments: [
           { application: MAIN_API, deployed: true, url: "http://localhost:3000" },
           { application: SITE, deployed: true, url: "http://localhost:5173" },
@@ -341,6 +347,39 @@ describe("the settings of an environment", () => {
       },
     ]);
     expect(screen.router.state.location.pathname).toBe(settings);
+  });
+
+  it("saves the branch it runs, and protects it", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      getSaveEnvironmentMockHandler(async ({ request }) => {
+        sent.push(await request.json());
+        return { ...local, branch: "main", protected: true };
+      }),
+    );
+    const screen = await renderApp(settings);
+    await screen.getByRole("textbox", { name: "Branche du dépôt" }).fill("main");
+    await screen.getByRole("switch", { name: "Protégé" }).click();
+    await screen.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(screen.getByText("Enregistré.")).toBeVisible();
+    expect(sent).toEqual([expect.objectContaining({ branch: "main", protected: true })]);
+  });
+
+  it("refuses a branch name git would read otherwise", async () => {
+    let puts = 0;
+    worker.use(
+      getSaveEnvironmentMockHandler(() => {
+        puts += 1;
+        return local;
+      }),
+    );
+    const screen = await renderApp(settings);
+    await screen.getByRole("textbox", { name: "Branche du dépôt" }).fill("main..old");
+    await screen.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(screen.getByText(/^Pas de « \.\. », de partie vide/)).toBeVisible();
+    expect(puts).toBe(0);
   });
 
   it("asks the key again for a new address, and sends neither before it is given", async () => {

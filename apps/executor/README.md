@@ -1,8 +1,8 @@
 # @repo/executor
 
 Le serveur d'exécution de l'outil ([ADR 0020](../../docs/decisions/0020-environnements-executeur-et-conventions.md)) :
-il tient le dépôt git de chaque projet, et plus tard son Dev. App NestJS 12, construite par le
-CLI Nest avec Rspack, comme l'API.
+il tient le dépôt git de chaque projet, et fait tourner son Dev. App NestJS 12, construite par
+le CLI Nest avec Rspack, comme l'API.
 
 Seule l'API l'appelle, avec le secret `EXECUTOR_SECRET` en `Authorization: Bearer` : sans lui,
 401 ; tant qu'il n'est pas défini, 503 sur toute action. Il n'exécute aucune commande que
@@ -53,6 +53,58 @@ Chaque étape tourne sous l'utilisateur du projet, en priorité basse (`nice`), 
 échec saute les suivantes. Un travail à la fois par projet, à part des actions sur son dépôt, qui
 ne l'attendent pas. Les travaux vivent en mémoire : un redémarrage les oublie.
 
+## Les migrations
+
+`POST jobs` (`{ kind: "migrations", branch, name?, message, author, token? }`) écrit les
+migrations d'un projet avec son propre drizzle-kit, comme `pnpm bootstrap` sur la machine d'un
+développeur, puis commite ce qu'il a écrit sur la branche :
+
+1. **Le code** et **l'installation**, dans le même dossier que les vérifications ;
+2. **La génération** : `pnpm --filter @repo/db db:generate`, avec `--name` s'il est donné ;
+3. **Le commit** des fichiers de `packages/db/migrations` que la tête de la branche n'a pas, ou
+   a autrement, sur le commit d'où ils viennent : une branche qui a bougé entre-temps le refuse.
+   Rien de nouveau : pas de commit.
+
+L'API le lance à la création d'un dépôt depuis le monorepo de départ (`init`) : sans sa première
+migration, Dev ne peut pas le construire.
+
+## Dev
+
+`PUT dev` (`{ branch, apps: [{ id, adminKey }] }`) déploie le Dev d'un projet (ADR 0020, 0021) :
+l'API donne sa branche et la clé d'administration de chaque API ; l'exécuteur répond aussitôt
+202, avec le port de chaque application et le travail à suivre (`kind: "dev"`). Chaque
+déploiement redonne tout. `GET dev` dit sa branche, le commit qui tourne et l'état de chaque
+application (en marche, relancée, arrêtée, la fin de ce qu'elle a écrit) ; `DELETE dev` l'arrête
+et supprime ses dossiers, sa base et son utilisateur Valkey.
+
+1. **Le code** : la tête de la branche dans `dev/a` ou `dev/b`, le dossier qui ne tourne pas.
+   Une branche que le dépôt n'a pas est faite depuis sa branche par défaut (et poussée avec le
+   jeton) : dans le travail, donc après ceux d'avant, la première migration comprise.
+2. **L'installation** : `pnpm install`, avec le magasin du projet.
+3. **La construction** : `pnpm turbo run build`, filtré sur ses applications.
+4. **La base** : un rôle et une base Postgres au nom de l'utilisateur du projet, qui n'atteint
+   que la sienne et ne crée ni rôle ni base ; un utilisateur Valkey limité aux clés et canaux de
+   son préfixe, sans les commandes `dangerous` (`KEYS`, `FLUSHALL`, `CONFIG`…).
+5. **Le démarrage** : les anciennes applications s'arrêtent, les nouvelles partent de l'autre
+   dossier (`node dist/main.js` dans `apps/<id>`, sous l'utilisateur du projet, en priorité
+   basse, 512 Mo de mémoire JavaScript), puis chacune doit répondre `/health` dans
+   `DEV_START_TIMEOUT_MS` (2 min) : elle migre sa base d'abord.
+
+- Une construction en échec laisse tourner le dernier Dev construit.
+- Chaque application reçoit `PORT`, `DATABASE_URL`, `VALKEY_URL`, `VALKEY_PREFIX`,
+  `ADMIN_API_KEY`, `NODE_ENV=production`, et rien de l'environnement de l'exécuteur. Son port
+  (`DEV_PORTS`, 4100 à 4999) reste le même d'un déploiement à l'autre.
+- Une application qui s'arrête repart après 1 s, puis une attente qui double, jusqu'à 30 s.
+- Au démarrage de l'exécuteur, chaque Dev repart de sa dernière construction, après l'arrêt des
+  processus qu'un arrêt brutal de l'exécuteur aurait laissés à l'utilisateur du projet.
+- La configuration de chaque Dev (ses clés, ses mots de passe, ses ports) est dans
+  `WORKSPACES_DIR/.dev/<id du projet>.json`, que root seul lit : pas dans le dossier du projet,
+  que son utilisateur pourrait changer.
+- Les bases se font avec `DEV_DATABASE_URL` (un rôle qui peut créer des rôles et des bases) et
+  `DEV_VALKEY_URL` (un utilisateur qui peut lancer `ACL SETUSER`) ; sans les deux, 503
+  `dev_unavailable`. Dans l'image, le superviseur donne à l'exécuteur un rôle et un utilisateur
+  à lui ; en développement, `pnpm bootstrap` écrit ceux de `docker/compose.yaml`.
+
 ## Sécurité
 
 - Les chemins et les noms de branches sont vérifiés avant git : pas de `..`, de chemin absolu,
@@ -77,7 +129,8 @@ ne l'attendent pas. Les travaux vivent en mémoire : un redémarrage les oublie.
   le même `EXECUTOR_SECRET` que celui de `apps/api`.
 - Port 3200 par défaut (`PORT`), sur `127.0.0.1` (`HOST`).
 - Les tests lancent le vrai git, sur des dossiers temporaires, avec des dépôts distants locaux
-  (`ALLOW_FILE_REMOTES`, réservé aux tests).
+  (`ALLOW_FILE_REMOTES`, réservé aux tests). Ceux de Dev ont besoin de `pnpm infra:up` : ils
+  font de vraies bases dans le Postgres et le Valkey de développement.
 - Les `@repo/*` sont bundlés : leurs dépendances externes doivent aussi être déclarées ici
   (voir `docs/decisions/0004-dependances-des-apps-bundlees.md`).
 - Image : celle de l'outil, le `Dockerfile` de la racine (`docs/deploiement.md`).

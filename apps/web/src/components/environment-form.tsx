@@ -102,6 +102,8 @@ export function EnvironmentForm({
   const [slugTyped, setSlugTyped] = useState(false);
   const [branch, setBranch] = useState(environment?.branch ?? "");
   const [protectedBranch, setProtectedBranch] = useState(environment?.protected ?? false);
+  // Dev (ADR 0020): the executor deploys it; its addresses and keys are the tool's own.
+  const [byTool, setByTool] = useState(environment?.deployedByTool ?? false);
   const [drafts, setDrafts] = useState(() => draftsOf(project, environment));
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
@@ -130,7 +132,9 @@ export function EnvironmentForm({
   const keptOf = (applicationId: string): KeptDeployment | undefined =>
     environment?.deployments.find((deployment) => deployment.applicationId === applicationId);
   const draftOf = (applicationId: string) => drafts[applicationId] ?? emptyDeployment();
-  const deployed = project.applications.filter((application) => draftOf(application.id).deployed);
+  const deployed = byTool
+    ? []
+    : project.applications.filter((application) => draftOf(application.id).deployed);
 
   const body = () => ({
     name,
@@ -139,7 +143,8 @@ export function EnvironmentForm({
     ...(adding ? { slug: environmentSlug } : {}),
     branch: branch.trim() === "" ? null : branch.trim(),
     protected: protectedBranch,
-    deployments: project.applications.map((application) => {
+    deployedByTool: byTool,
+    deployments: (byTool ? [] : project.applications).map((application) => {
       const draft = draftOf(application.id);
       return draft.deployed
         ? {
@@ -278,8 +283,9 @@ export function EnvironmentForm({
     return test?.status === "done" && !resultOk(test.result, application.slug);
   }).length;
   const untested = done.filter((test) => test?.status !== "done").length;
-  const summary =
-    deployed.length === 0
+  const summary = byTool
+    ? "L'outil donne leurs adresses et leurs clés."
+    : deployed.length === 0
       ? "Aucune application déployée."
       : failing === 0 && untested === 0
         ? "Chaque application répond."
@@ -383,7 +389,7 @@ export function EnvironmentForm({
               <Input
                 id={`${id}-branch`}
                 value={branch}
-                placeholder="main"
+                placeholder={byTool ? "dev" : "main"}
                 autoComplete="off"
                 spellCheck={false}
                 className="font-mono"
@@ -419,6 +425,27 @@ export function EnvironmentForm({
                 Staging et Production.
               </p>
             </div>
+            <div className="flex flex-col gap-1.5 @lg/page:col-span-2">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <Switch.Root
+                  checked={byTool}
+                  aria-describedby={`${id}-by-tool-description`}
+                  onCheckedChange={(checked) => {
+                    setByTool(checked);
+                    setSaved(false);
+                  }}
+                  className="hit-area inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border bg-muted transition-colors data-[checked]:bg-primary"
+                >
+                  <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-background shadow transition-transform data-[checked]:translate-x-4" />
+                </Switch.Root>
+                Déployé par l'outil
+              </label>
+              <p id={`${id}-by-tool-description`} className="text-sm text-muted-foreground">
+                Pour Dev : l'outil construit sa branche (dev si aucune) et lance chaque API du
+                projet à chaque commit, avec sa propre base. Adresses et clés automatiques. Un seul
+                par projet, qui a besoin de son dépôt.
+              </p>
+            </div>
           </div>
         </section>
 
@@ -432,28 +459,48 @@ export function EnvironmentForm({
               {where}
             </p>
           </div>
-          {project.applications.map((application) => {
-            const draft = draftOf(application.id);
-            const kept = keptOf(application.id);
-            return (
-              <DeploymentFields
-                key={application.id}
-                application={application}
-                environmentName={name}
-                value={draft}
-                kept={kept}
-                onChange={(value) => change(application.id, value)}
-                test={tests.tests[application.id]}
-                onTest={() =>
-                  void tests.run(application.id, testBody(application, draft, kept, stored))
-                }
-                errors={{
-                  url: errors[`${application.id}.url`],
-                  key: errors[`${application.id}.key`],
-                }}
-              />
-            );
-          })}
+          {byTool && (
+            <ul className="flex flex-col gap-1.5 rounded-xl border bg-card p-4 text-sm">
+              {project.applications.map((application) => {
+                const kept = keptOf(application.id);
+                return (
+                  <li key={application.id} className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-medium">{application.name}</span>
+                    <span className="text-muted-foreground">
+                      {application.type === "web"
+                        ? "pas encore déployée par l'outil"
+                        : kept
+                          ? kept.url
+                          : "adresse et clé données à l'enregistrement"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {!byTool &&
+            project.applications.map((application) => {
+              const draft = draftOf(application.id);
+              const kept = keptOf(application.id);
+              return (
+                <DeploymentFields
+                  key={application.id}
+                  application={application}
+                  environmentName={name}
+                  value={draft}
+                  kept={kept}
+                  onChange={(value) => change(application.id, value)}
+                  test={tests.tests[application.id]}
+                  onTest={() =>
+                    void tests.run(application.id, testBody(application, draft, kept, stored))
+                  }
+                  errors={{
+                    url: errors[`${application.id}.url`],
+                    key: errors[`${application.id}.key`],
+                  }}
+                />
+              );
+            })}
         </section>
 
         <section
@@ -493,50 +540,52 @@ export function EnvironmentForm({
           </div>
         </section>
 
-        <section
-          aria-labelledby={`${id}-check`}
-          className="flex flex-col gap-3 rounded-xl border bg-card p-4"
-        >
-          <h2 id={`${id}-check`} className="text-base font-semibold">
-            Vérifier
-          </h2>
-          <ul className="flex flex-col gap-1.5 text-sm pointer-coarse:gap-6">
-            {project.applications.map((application) => {
-              const draft = draftOf(application.id);
-              const test = tests.tests[application.id];
-              const text = !draft.deployed
-                ? "non déployée"
-                : test === undefined
-                  ? "à tester"
-                  : test.status === "testing"
-                    ? "test en cours…"
-                    : resultShort(test.result, application.slug);
-              return (
-                <li key={application.id} className="flex flex-wrap items-baseline gap-x-2">
-                  <Link
-                    to="."
-                    hash={application.slug}
-                    className="hit-area font-medium underline-offset-4 hover:underline"
-                  >
-                    {application.name}
-                  </Link>
-                  <span
-                    className={cn(
-                      test?.status === "done" &&
-                        draft.deployed &&
-                        (resultOk(test.result, application.slug)
-                          ? "text-status-completed"
-                          : "text-destructive"),
-                      (test?.status !== "done" || !draft.deployed) && "text-muted-foreground",
-                    )}
-                  >
-                    {text}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+        {!byTool && (
+          <section
+            aria-labelledby={`${id}-check`}
+            className="flex flex-col gap-3 rounded-xl border bg-card p-4"
+          >
+            <h2 id={`${id}-check`} className="text-base font-semibold">
+              Vérifier
+            </h2>
+            <ul className="flex flex-col gap-1.5 text-sm pointer-coarse:gap-6">
+              {project.applications.map((application) => {
+                const draft = draftOf(application.id);
+                const test = tests.tests[application.id];
+                const text = !draft.deployed
+                  ? "non déployée"
+                  : test === undefined
+                    ? "à tester"
+                    : test.status === "testing"
+                      ? "test en cours…"
+                      : resultShort(test.result, application.slug);
+                return (
+                  <li key={application.id} className="flex flex-wrap items-baseline gap-x-2">
+                    <Link
+                      to="."
+                      hash={application.slug}
+                      className="hit-area font-medium underline-offset-4 hover:underline"
+                    >
+                      {application.name}
+                    </Link>
+                    <span
+                      className={cn(
+                        test?.status === "done" &&
+                          draft.deployed &&
+                          (resultOk(test.result, application.slug)
+                            ? "text-status-completed"
+                            : "text-destructive"),
+                        (test?.status !== "done" || !draft.deployed) && "text-muted-foreground",
+                      )}
+                    >
+                      {text}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         <FormError message={failure} />
         {/* On a phone, what the tests say comes first, on its own line, then the two buttons. */}

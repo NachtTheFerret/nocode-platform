@@ -15,6 +15,11 @@ const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
   checkout: "Récupération du code",
   install: "Installation (pnpm install)",
   checks: "Vérifications (types, lint)",
+  build: "Construction",
+  database: "Base et Valkey",
+  start: "Démarrage des applications",
+  generate: "Migrations (drizzle-kit)",
+  commit: "Commit des migrations",
 };
 
 const STEP_STATES: Record<Job["steps"][number]["status"], string> = {

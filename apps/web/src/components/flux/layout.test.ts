@@ -43,6 +43,7 @@ function chain(count: number) {
     color: null,
     branch: null,
     protected: false,
+    deployedByTool: false,
     createdAt: "2026-11-12T09:00:00.000Z",
     deployments: applications.map((application, index) => ({
       applicationId: application.id,

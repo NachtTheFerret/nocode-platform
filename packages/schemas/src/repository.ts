@@ -151,6 +151,8 @@ export const REPOSITORY_PROBLEMS = [
   "draft_conflicts",
   /** The branch is the one of a protected environment: read only in the tool. */
   "branch_protected",
+  /** The executor has no Postgres or no Valkey to make the bases of Dev in. */
+  "dev_unavailable",
 ] as const;
 
 export const repositoryProblemSchema = z.enum(REPOSITORY_PROBLEMS);
@@ -272,8 +274,21 @@ export const committedSchema = z.object({
 export type Draft = z.infer<typeof draftSchema>;
 export type DraftSummary = z.infer<typeof draftSummarySchema>;
 
-/** What a job does, step after step: the folder of the branch, its install, its checks. */
-export const JOB_STEPS = ["checkout", "install", "checks"] as const;
+/**
+ * What a job does, step after step. The checks: the folder of the branch, its install, its
+ * checks. A deploy of Dev: the same folder and install, the build, its database and Valkey, then
+ * the start of its applications.
+ */
+export const JOB_STEPS = [
+  "checkout",
+  "install",
+  "checks",
+  "build",
+  "database",
+  "start",
+  "generate",
+  "commit",
+] as const;
 
 export const jobStepSchema = z.object({
   name: z.enum(JOB_STEPS),
@@ -285,10 +300,13 @@ export const jobStepSchema = z.object({
   output: z.string(),
 });
 
-/** A job of the executor on a branch: its checks, the CI of the tool (ADR 0019). */
+/**
+ * A job of the executor on a branch: its checks (ADR 0019), a deploy of Dev (ADR 0020), or its
+ * migrations written and committed.
+ */
 export const jobSchema = z.object({
   id: z.uuid(),
-  kind: z.literal("checks"),
+  kind: z.enum(["checks", "dev", "migrations"]),
   branch: z.string(),
   /** The commit it checks; null until it is read. */
   commit: z.string().nullable(),

@@ -3,11 +3,18 @@ import type { Redis } from "ioredis";
 import type { z } from "zod";
 
 import { assertConnected } from "./connection";
+import { valkeyPrefix } from "./env";
 
 /**
  * A passing failure (the database restarting) does not lose a job: five attempts over about
  * fifteen seconds. A done job is forgotten; a failed one stays a week, for inspection.
  */
+/** The prefix of VALKEY_PREFIX for the queues and workers, BullMQ's own (`bull`) without it. */
+function prefixed() {
+  const prefix = valkeyPrefix();
+  return prefix ? { prefix } : {};
+}
+
 const JOB_OPTIONS = {
   attempts: 5,
   backoff: { type: "exponential", delay: 1000 },
@@ -30,7 +37,11 @@ export function defineJob<Schema extends z.ZodType>(name: string, schema: Schema
   return {
     /** The queue of this kind of job, and how to add one to it. */
     createQueue(connection: Redis) {
-      const queue = new Queue<DataJob>(name, { connection, defaultJobOptions: JOB_OPTIONS });
+      const queue = new Queue<DataJob>(name, {
+        connection,
+        ...prefixed(),
+        defaultJobOptions: JOB_OPTIONS,
+      });
       return {
         queue,
         /** Fails at once while Valkey is unreachable, so that the caller can tell. */
@@ -64,7 +75,7 @@ export function defineJob<Schema extends z.ZodType>(name: string, schema: Schema
           }
           await handle(parsed.data);
         },
-        { connection, ...options },
+        { connection, ...prefixed(), ...options },
       );
     },
   };

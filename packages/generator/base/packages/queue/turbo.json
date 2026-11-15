@@ -3,7 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "env": ["VALKEY_URL"],
+      "env": ["VALKEY_URL", "VALKEY_PREFIX"],
       "inputs": ["$TURBO_DEFAULT$", ".env"]
     }
   }

@@ -5,6 +5,7 @@ import type { Job } from "@repo/schemas";
 import {
   type ExecutorClient,
   type ExecutorCommit,
+  type ExecutorDev,
   ExecutorError,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
@@ -41,6 +42,17 @@ export class FakeExecutor implements Public<ExecutorClient> {
   readonly commits: (ExecutorCommit & { projectId: string })[] = [];
   /** The executor does not answer. */
   down = false;
+  /** The Dev of each project, as deployed: its branch, and each API with its key and port. */
+  readonly devs = new Map<
+    string,
+    {
+      branch: string;
+      commit: string | null;
+      apps: { id: string; adminKey: string; port: number }[];
+    }
+  >();
+  /** The executor has no Postgres or Valkey for Dev. */
+  devUnavailable = false;
 
   reset() {
     this.workspaces.clear();
@@ -48,7 +60,10 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.calls.length = 0;
     this.commits.length = 0;
     this.jobsOf.clear();
+    this.devs.clear();
+    this.migrations.length = 0;
     this.down = false;
+    this.devUnavailable = false;
   }
 
   private record(action: string, projectId: string, token?: string) {
@@ -121,6 +136,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
   async deleteWorkspace(projectId: string) {
     this.record("deleteWorkspace", projectId);
     this.workspaces.delete(projectId);
+    // Its Dev goes with it, as in the real one.
+    this.devs.delete(projectId);
   }
 
   async createBranch(
@@ -249,8 +266,131 @@ export class FakeExecutor implements Public<ExecutorClient> {
 
   async jobs(projectId: string, branch: string | undefined) {
     this.record("jobs", projectId);
-    const jobs = this.jobsOf.get(projectId) ?? [];
+    // The checks only, as the real one answers kind=checks.
+    const jobs = (this.jobsOf.get(projectId) ?? []).filter((job) => job.kind === "checks");
     return { jobs: branch === undefined ? jobs : jobs.filter((job) => job.branch === branch) };
+  }
+
+  /** Ports from 4100, each application keeping its own, as the real one gives them. */
+  async deployDev(
+    projectId: string,
+    input: { branch: string; apps: { id: string; adminKey: string }[]; token?: string | undefined },
+  ) {
+    this.record("deployDev", projectId, input.token);
+    if (this.devUnavailable) {
+      throw new ExecutorError(
+        503,
+        "dev_unavailable",
+        "Dev needs DEV_DATABASE_URL and DEV_VALKEY_URL",
+      );
+    }
+    // A branch the repository lacks is made from its default branch, as the real one does.
+    const workspace = this.workspace(projectId);
+    if (!workspace.branches.has(input.branch)) {
+      workspace.branches.set(input.branch, workspace.branches.get(workspace.defaultBranch)!);
+    }
+    const head = workspace.branches.get(input.branch);
+    const taken = new Set(
+      [...this.devs.entries()]
+        .filter(([id]) => id !== projectId)
+        .flatMap(([, dev]) => dev.apps.map((app) => app.port)),
+    );
+    const current = this.devs.get(projectId)?.apps ?? [];
+    const apps = input.apps.map((app) => {
+      let port = current.find((known) => known.id === app.id)?.port;
+      if (port === undefined) {
+        port = 4100;
+        while (taken.has(port) || current.some((known) => known.port === port)) port += 1;
+      }
+      taken.add(port);
+      return { ...app, port };
+    });
+    this.devs.set(projectId, { branch: input.branch, commit: head ?? null, apps });
+    const job: Job = {
+      id: randomUUID(),
+      kind: "dev",
+      branch: input.branch,
+      commit: null,
+      status: "queued",
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      endedAt: null,
+      steps: (["checkout", "install", "build", "database", "start"] as const).map((name) => ({
+        name,
+        status: "pending" as const,
+        startedAt: null,
+        endedAt: null,
+        exitCode: null,
+        output: "",
+      })),
+    };
+    this.jobsOf.set(projectId, [job, ...(this.jobsOf.get(projectId) ?? [])]);
+    return { apps: apps.map(({ id, port }) => ({ id, port })), job };
+  }
+
+  /** The migrations asked, by project: queued, as the real one returns them. */
+  readonly migrations: { projectId: string; branch: string; name?: string; token?: string }[] = [];
+
+  async startMigrations(
+    projectId: string,
+    input: {
+      branch: string;
+      name?: string;
+      message: string;
+      author: { name: string; email: string };
+      token?: string | undefined;
+    },
+  ) {
+    this.record("startMigrations", projectId, input.token);
+    this.migrations.push({
+      projectId,
+      branch: input.branch,
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.token ? { token: input.token } : {}),
+    });
+    const job: Job = {
+      id: randomUUID(),
+      kind: "migrations",
+      branch: input.branch,
+      commit: null,
+      status: "queued",
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      endedAt: null,
+      steps: (["checkout", "install", "generate", "commit"] as const).map((name) => ({
+        name,
+        status: "pending" as const,
+        startedAt: null,
+        endedAt: null,
+        exitCode: null,
+        output: "",
+      })),
+    };
+    this.jobsOf.set(projectId, [job, ...(this.jobsOf.get(projectId) ?? [])]);
+    return job;
+  }
+
+  async describeDev(projectId: string): Promise<ExecutorDev> {
+    this.record("describeDev", projectId);
+    const dev = this.devs.get(projectId);
+    if (!dev) throw new ExecutorError(404, "not_found", "This project has no Dev");
+    return {
+      branch: dev.branch,
+      commit: dev.commit,
+      apps: dev.apps.map(({ id, port }) => ({
+        id,
+        port,
+        status: "running",
+        restarts: 0,
+        startedAt: null,
+        output: "",
+      })),
+    };
+  }
+
+  async deleteDev(projectId: string) {
+    this.record("deleteDev", projectId);
+    this.devs.delete(projectId);
   }
 
   async job(projectId: string, jobId: string) {

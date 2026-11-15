@@ -86,13 +86,13 @@ le domaine.
 
 ## Ce que l'image fait tourner
 
-| Processus   | Utilisateur | Rôle                                                                                           |
-| ----------- | ----------- | ---------------------------------------------------------------------------------------------- |
-| Caddy       | `caddy`     | Le site, `/api` relayé vers l'API ; les ports 80 et 443                                        |
-| L'API       | `nocode`    | La console, les projets ; la seule à lire les secrets de l'outil                               |
-| L'exécuteur | root        | Le dépôt de chaque projet, son installation et ses vérifications, sous l'utilisateur du projet |
-| Postgres    | `postgres`  | La base de l'outil                                                                             |
-| Valkey      | `valkey`    | Le réveil des workflows de l'outil                                                             |
+| Processus   | Utilisateur | Rôle                                                                                  |
+| ----------- | ----------- | ------------------------------------------------------------------------------------- |
+| Caddy       | `caddy`     | Le site, `/api` relayé vers l'API ; les ports 80 et 443                               |
+| L'API       | `nocode`    | La console, les projets ; la seule à lire les secrets de l'outil                      |
+| L'exécuteur | root        | Le dépôt de chaque projet, ses vérifications et son Dev, sous l'utilisateur du projet |
+| Postgres    | `postgres`  | La base de l'outil, et une base par projet pour Dev                                   |
+| Valkey      | `valkey`    | Le réveil des workflows de l'outil, et ceux de Dev                                    |
 
 Un superviseur (`apps/supervisor`) les lance dans l'ordre, relance celui qui s'arrête, et les
 arrête tous proprement avec le conteneur. Postgres, Valkey, l'API et l'exécuteur n'écoutent que

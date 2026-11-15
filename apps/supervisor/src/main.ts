@@ -142,7 +142,14 @@ async function main() {
     const aclPath = `${PATHS.valkey}/users.acl`;
     const acl = (await exists(aclPath)) ? await readFile(aclPath, "utf8") : undefined;
     await file(`${PATHS.valkey}/valkey.conf`, valkeyConfig(), users.valkey);
-    await file(aclPath, valkeyAcl(acl, secrets.valkeyPassword), users.valkey);
+    await file(
+      aclPath,
+      valkeyAcl(acl, {
+        api: secrets.valkeyPassword,
+        executor: secrets.executorValkeyPassword,
+      }),
+      users.valkey,
+    );
     valkey.start();
     await waitFor("Valkey", async () => !stopping && (await listening(PORTS.valkey)), {
       timeoutMs: 5 * 60_000,

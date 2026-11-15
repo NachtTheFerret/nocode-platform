@@ -25,6 +25,7 @@ import {
 import { z } from "zod";
 
 import { CommandError } from "#src/command";
+import { DevUnavailable } from "#src/dev-backends";
 import { type AppEnv, ENV } from "#src/env";
 import { InvalidRequest } from "#src/names";
 import { Conflict, NotFound, RemoteFailure, TooLarge } from "#src/repository";
@@ -82,6 +83,9 @@ export class WorkspaceErrors implements ExceptionFilter {
     }
     if (error instanceof Conflict) return problem(409, error.message, { code: error.code });
     if (error instanceof TooLarge) return problem(413, error.message);
+    if (error instanceof DevUnavailable) {
+      return problem(503, error.message, { code: "dev_unavailable" });
+    }
     if (error instanceof RemoteFailure)
       return problem(502, error.message, { reason: error.reason });
     if (error instanceof CommandError && error.reason === "timeout")
@@ -147,8 +151,43 @@ const mergeSchema = z.object({
   content: z.string().max(2 * 1024 * 1024),
 });
 
-const checksSchema = z.object({ kind: z.literal("checks"), branch: z.string().min(1).max(200) });
-const jobsQuery = z.object({ branch: z.string().min(1).max(200).optional() });
+const jobSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("checks"), branch: z.string().min(1).max(200) }),
+  // The migrations drizzle-kit writes, committed on the branch by the author given.
+  z.object({
+    kind: z.literal("migrations"),
+    branch: z.string().min(1).max(200),
+    name: z
+      .string()
+      .regex(/^[a-z0-9_-]{1,50}$/)
+      .optional(),
+    message: z.string().trim().min(1).max(10_000),
+    author: z.object({
+      name: z.string().trim().min(1).max(200),
+      email: z.string().trim().min(3).max(320),
+    }),
+    token: z.string().min(1).max(4096).optional(),
+  }),
+]);
+const jobsQuery = z.object({
+  branch: z.string().min(1).max(200).optional(),
+  kind: z.enum(["checks", "dev", "migrations"]).optional(),
+});
+
+const devSchema = z.object({
+  branch: z.string().min(1).max(200),
+  // Pushes the branch, when the repository lacks it and has a remote.
+  token: z.string().min(1).max(4096).optional(),
+  // An admin key as the generated APIs take it: visible ASCII, no space.
+  apps: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(50),
+        adminKey: z.string().regex(/^[!-~]{32,512}$/),
+      }),
+    )
+    .max(12),
+});
 
 const tokenSchema = z.object({ token: z.string().min(1).max(4096).optional() });
 
@@ -236,14 +275,19 @@ export class WorkspacesController {
     return this.workspaces.merge(projectId, body);
   }
 
-  /** Starts the checks of a branch in the background: 202, and the job to follow. */
+  /**
+   * Starts a job in the background, the checks or the migrations of a branch: 202, and the job
+   * to follow.
+   */
   @Post("jobs")
   @HttpCode(202)
   startJob(
     @Param("projectId") projectId: string,
-    @Body({ schema: checksSchema }) body: z.output<typeof checksSchema>,
+    @Body({ schema: jobSchema }) body: z.output<typeof jobSchema>,
   ) {
-    return this.workspaces.startChecks(projectId, body);
+    return body.kind === "checks"
+      ? this.workspaces.startChecks(projectId, body)
+      : this.workspaces.startMigrations(projectId, body);
   }
 
   /** The latest jobs of a project, of a branch if asked, the latest first. */
@@ -252,12 +296,37 @@ export class WorkspacesController {
     @Param("projectId") projectId: string,
     @Query({ schema: jobsQuery }) query: z.output<typeof jobsQuery>,
   ) {
-    return this.workspaces.jobs(projectId, query.branch);
+    return this.workspaces.jobs(projectId, query.branch, query.kind);
   }
 
   @Get("jobs/:jobId")
   readJob(@Param("projectId") projectId: string, @Param("jobId") jobId: string) {
     return this.workspaces.job(projectId, jobId);
+  }
+
+  /**
+   * Deploys the Dev of a project, its branch and the key of each application given: 202, the
+   * port of each application, and the job to follow. Each deploy gives them all again.
+   */
+  @Put("dev")
+  @HttpCode(202)
+  deployDev(
+    @Param("projectId") projectId: string,
+    @Body({ schema: devSchema }) body: z.output<typeof devSchema>,
+  ) {
+    return this.workspaces.deployDev(projectId, body);
+  }
+
+  @Get("dev")
+  describeDev(@Param("projectId") projectId: string) {
+    return this.workspaces.describeDev(projectId);
+  }
+
+  /** Stops the Dev of a project and removes its folders, its database and its Valkey user. */
+  @Delete("dev")
+  @HttpCode(204)
+  async deleteDev(@Param("projectId") projectId: string) {
+    await this.workspaces.deleteDev(projectId);
   }
 
   @Post("fetch")

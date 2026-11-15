@@ -11,6 +11,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
+import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
 
@@ -38,6 +39,7 @@ export class DraftsService {
     @Inject(DB) private readonly db: Db,
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
+    @Inject(DevService) private readonly dev: DevService,
   ) {}
 
   private where(projectId: string, branch: string, path: string) {
@@ -260,6 +262,8 @@ export class DraftsService {
     // The CI of the tool (ADR 0019): the commit is checked in the background; a failure to
     // start it takes nothing from the commit.
     this.executor.startChecks(projectId, body.branch).catch(() => undefined);
+    // Dev deploys each commit on its branch (ADR 0020), in the background as well.
+    this.dev.inBackground(projectId, this.dev.redeploy(projectId, { branch: body.branch }));
     return { ...result, committed: rows.map((row) => row.path).toSorted() };
   }
 }

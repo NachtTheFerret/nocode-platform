@@ -21,8 +21,11 @@ et l'exécuteur, puis Valkey et Postgres, chacun en 8 s au plus.
 
 ## Les secrets
 
-`/data/secrets.json` garde les mots de passe de l'API dans Postgres et Valkey, que chaque
-démarrage remet, et les deux secrets de l'API (`ENVIRONMENT_KEYS_SECRET`, `EXECUTOR_SECRET`). Un
+`/data/secrets.json` garde les mots de passe de l'API et de l'exécuteur dans Postgres et Valkey,
+que chaque démarrage remet, et les deux secrets de l'API (`ENVIRONMENT_KEYS_SECRET`,
+`EXECUTOR_SECRET`). Le rôle de l'exécuteur, `nocode_executor`, ne fait que créer les rôles et les
+bases de Dev, et n'atteint que la base `postgres` ; son utilisateur Valkey, `executor`, ne fait
+que gérer les utilisateurs et vider les clés d'un projet supprimé. Un
 secret qui manque (un fichier d'une version plus ancienne) est fait ; une valeur abîmée arrête le
 démarrage, car en refaire une perdrait toutes les clés scellées.
 

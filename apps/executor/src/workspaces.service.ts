@@ -1,12 +1,22 @@
-import { chmod, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationShutdown,
+  type OnModuleInit,
+} from "@nestjs/common";
 
-import { CommandError, runCommand } from "#src/command";
+import { baseEnv, CommandError, runCommand } from "#src/command";
+import { DevBackends, DevUnavailable } from "#src/dev-backends";
+import { DevProcess, killProcessesOf } from "#src/dev-process";
+import { allocatePorts, appId, type DevConfig, devPassword, DevStore } from "#src/dev-store";
 import { type AppEnv, ENV } from "#src/env";
-import { Isolation, isolationEnabled } from "#src/isolation";
+import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
 import { type Job, JobBoard, newJob, type StepName, tail } from "#src/jobs";
 import { Locks } from "#src/locks";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
@@ -24,22 +34,60 @@ export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 export type RemoteInput = { url: string; token?: string | undefined };
 
+/** A step of a job: an exit code other than 0 is an answer (it failed), not an error. */
+type StepRun = () => Promise<{ exitCode: number; output: string }>;
+
+/**
+ * What the API asks of a project's Dev: its branch, and the admin key of each application. A
+ * branch the repository lacks is made from its default branch, pushed with the token.
+ */
+export type DevInput = {
+  branch: string;
+  apps: { id: string; adminKey: string }[];
+  token?: string | undefined;
+};
+
+/** What the API asks of a migrations job: the commit it makes of what drizzle-kit wrote. */
+export type MigrationsInput = {
+  branch: string;
+  /** The name drizzle-kit gives the migration: `init` for the first one. */
+  name?: string | undefined;
+  message: string;
+  author: { name: string; email: string };
+  token?: string | undefined;
+};
+
+/** Where drizzle-kit writes the migrations of a project, as `pnpm bootstrap` has them. */
+const MIGRATIONS = "packages/db/migrations";
+
+/** The id git gives a file: equal contents, equal ids. */
+function blobOf(content: Buffer) {
+  return createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+}
+
 /**
  * The workspaces of the projects: a folder each, with a bare git repository. Every action on a
  * project waits for the one before it, and runs as the project's own system user when
  * isolation is on.
  */
 @Injectable()
-export class WorkspacesService implements OnModuleInit {
+export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   private readonly root: string;
   private readonly locks = new Locks();
   private readonly board = new JobBoard();
   private readonly isolation: Isolation;
+  private readonly devStore: DevStore;
+  private readonly devBackends: DevBackends;
+  /** The applications of Dev that run, by project then by application. */
+  private readonly devApps = new Map<string, Map<string, DevProcess>>();
+  private readonly logger = new Logger(WorkspacesService.name);
   private askpass = "";
 
   constructor(@Inject(ENV) private readonly env: AppEnv) {
     this.root = resolve(env.WORKSPACES_DIR);
     this.isolation = new Isolation(isolationEnabled(env.ISOLATE), runCommand);
+    this.devStore = new DevStore(this.root);
+    this.devBackends = new DevBackends(env.DEV_DATABASE_URL, env.DEV_VALKEY_URL);
   }
 
   async onModuleInit() {
@@ -53,8 +101,17 @@ export class WorkspacesService implements OnModuleInit {
     );
     await chmod(this.askpass, 0o755);
     // The users of the projects live in the container: a new one makes them again first.
-    const logger = new Logger(WorkspacesService.name);
-    await this.isolation.restore(this.root, (message) => logger.warn(message));
+    await this.isolation.restore(this.root, (message) => this.logger.warn(message));
+    // Dev runs again as it was, from what its last deploy built: in the background.
+    void this.bootDev();
+  }
+
+  async onApplicationShutdown() {
+    await Promise.all(
+      [...this.devApps.values()].flatMap((apps) =>
+        [...apps.values()].map((app) => app.stop(5_000)),
+      ),
+    );
   }
 
   private home(projectId: string) {
@@ -167,6 +224,7 @@ export class WorkspacesService implements OnModuleInit {
 
   delete(projectId: string) {
     return this.locks.run(projectId, async () => {
+      await this.removeDev(projectId);
       await rm(this.home(projectId), { recursive: true, force: true });
       await this.isolation.forget(projectId);
       this.board.forget(projectId);
@@ -185,14 +243,21 @@ export class WorkspacesService implements OnModuleInit {
       if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
     });
     const job = this.board.add(projectId, newJob(branch));
-    void this.locks.run(`${projectId}#work`, () => this.runJob(projectId, job));
+    const work = join(this.home(projectId), "work", branch.replaceAll("/", "~"));
+    void this.locks.run(`${projectId}#work`, () =>
+      this.runJob(job, {
+        checkout: () => this.checkout(projectId, job, work),
+        install: () => this.install(projectId, work),
+        checks: () => this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean)),
+      }),
+    );
     return job;
   }
 
-  jobs(projectId: string, branch: string | undefined) {
+  jobs(projectId: string, branch: string | undefined, kind?: Job["kind"]) {
     validProjectId(projectId);
     return {
-      jobs: this.board.list(projectId, branch === undefined ? undefined : branchName(branch)),
+      jobs: this.board.list(projectId, branch === undefined ? undefined : branchName(branch), kind),
     };
   }
 
@@ -203,17 +268,10 @@ export class WorkspacesService implements OnModuleInit {
     return job;
   }
 
-  private async runJob(projectId: string, job: Job) {
+  /** Runs the steps of a job in order: a step that fails skips the ones after it. */
+  private async runJob(job: Job, runs: Partial<Record<StepName, StepRun>>) {
     job.status = "running";
     job.startedAt = new Date().toISOString();
-    const home = this.home(projectId);
-    const work = join(home, "work", job.branch.replaceAll("/", "~"));
-    const runs: Record<StepName, () => Promise<{ exitCode: number; output: string }>> = {
-      checkout: () => this.checkout(projectId, job, work),
-      install: () =>
-        this.pnpm(projectId, work, ["install", "--store-dir", join(home, ".pnpm-store")]),
-      checks: () => this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean)),
-    };
     let failed = false;
     for (const step of job.steps) {
       if (failed) {
@@ -223,7 +281,9 @@ export class WorkspacesService implements OnModuleInit {
       step.status = "running";
       step.startedAt = new Date().toISOString();
       try {
-        const { exitCode, output } = await runs[step.name]();
+        const run = runs[step.name];
+        if (!run) throw new Error(`No step ${step.name}`);
+        const { exitCode, output } = await run();
         step.exitCode = exitCode;
         step.output = output;
         step.status = exitCode === 0 ? "passed" : "failed";
@@ -246,11 +306,11 @@ export class WorkspacesService implements OnModuleInit {
   /** The head of the branch in its folder, owned by the project's user. */
   private checkout(projectId: string, job: Job, work: string) {
     return this.locks.run(projectId, async () => {
-      const { repository, account, home } = await this.repository(projectId);
+      const { repository, account } = await this.repository(projectId);
       const commit = await repository.head(job.branch);
       if (commit === null) throw new NotFound(`No branch ${job.branch}`);
       job.commit = commit;
-      for (const folder of [join(home, "work"), work]) {
+      for (const folder of [dirname(work), work]) {
         try {
           await stat(folder);
         } catch {
@@ -263,11 +323,25 @@ export class WorkspacesService implements OnModuleInit {
     });
   }
 
+  /** `pnpm install` in a folder, with the project's own store. */
+  private install(projectId: string, folder: string) {
+    return this.pnpm(projectId, folder, [
+      "install",
+      "--store-dir",
+      join(this.home(projectId), ".pnpm-store"),
+    ]);
+  }
+
   /**
    * pnpm in the folder of a branch, as the project's user, at a low priority on Linux: an exit
    * code other than 0 is an answer (the checks failed), not an error.
    */
-  private async pnpm(projectId: string, work: string, args: string[]) {
+  private async pnpm(
+    projectId: string,
+    work: string,
+    args: string[],
+    extra: Record<string, string> = {},
+  ) {
     const home = this.home(projectId);
     const account = await this.isolation.account(projectId, home);
     const linux = process.platform === "linux";
@@ -285,10 +359,312 @@ export class WorkspacesService implements OnModuleInit {
           CI: "true",
           TURBO_TELEMETRY_DISABLED: "1",
           NODE_OPTIONS: "--max-old-space-size=2048",
+          ...extra,
         },
       },
     );
     return { exitCode, output: tail(`${stdout.toString()}${stderr}`) };
+  }
+
+  /**
+   * Writes the migrations of a project's tables with its own drizzle-kit, as `pnpm bootstrap`
+   * does on a developer's machine, and commits what it wrote on the branch: the first one after
+   * the starter monorepo, which Dev needs to build. A job in the background, after those before
+   * it; the jobs after it (a deploy of Dev) find the commit.
+   */
+  async startMigrations(projectId: string, input: MigrationsInput) {
+    const branch = branchName(input.branch);
+    await this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
+    });
+    const job = this.board.add(projectId, newJob(branch, "migrations"));
+    const work = join(this.home(projectId), "work", branch.replaceAll("/", "~"));
+    void this.locks.run(`${projectId}#work`, () =>
+      this.runJob(job, {
+        checkout: () => this.checkout(projectId, job, work),
+        install: () => this.install(projectId, work),
+        // drizzle-kit generate reads the schema only: the address is never reached.
+        generate: () =>
+          this.pnpm(
+            projectId,
+            work,
+            ["--filter", "@repo/db", "db:generate", ...(input.name ? ["--name", input.name] : [])],
+            { DATABASE_URL: "postgres://generate@127.0.0.1:1/generate" },
+          ),
+        commit: () => this.commitMigrations(projectId, job, work, input),
+      }),
+    );
+    return job;
+  }
+
+  /** Commits the files of the migrations that the head of the branch lacks or has otherwise. */
+  private async commitMigrations(
+    projectId: string,
+    job: Job,
+    work: string,
+    input: MigrationsInput,
+  ) {
+    let names: string[];
+    try {
+      names = await readdir(join(work, MIGRATIONS), { recursive: true });
+    } catch {
+      return { exitCode: 0, output: "No migration: the project has no packages/db\n" };
+    }
+    const files: { path: string; content: Buffer }[] = [];
+    for (const name of names) {
+      const path = `${MIGRATIONS}/${name.replaceAll("\\", "/")}`;
+      if ((await stat(join(work, path))).isFile()) {
+        files.push({ path, content: await readFile(join(work, path)) });
+      }
+    }
+    const { files: atHead } = await this.status(projectId, {
+      branch: job.branch,
+      paths: files.map((file) => file.path),
+    });
+    const known = new Map(atHead.map((file) => [file.path, file.sha]));
+    const changes = files
+      .filter((file) => known.get(file.path) !== blobOf(file.content))
+      .map((file) => ({ path: file.path, content: file.content.toString("utf8") }));
+    if (changes.length === 0) return { exitCode: 0, output: "No new migration\n" };
+    // On the commit it was written from: a branch that moved meanwhile refuses it.
+    const result = await this.commit(projectId, {
+      branch: job.branch,
+      parent: job.commit,
+      message: input.message,
+      author: input.author,
+      changes,
+      token: input.token,
+    });
+    return {
+      exitCode: 0,
+      output: `${changes.map((change) => change.path).join("\n")}\nCommit ${result.commit}${result.pushed ? ", pushed" : ""}\n`,
+    };
+  }
+
+  /** Makes a branch from the default one when the repository lacks it. */
+  private async ensureBranch(projectId: string, branch: string, token: string | undefined) {
+    const from = await this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return (await repository.head(branch)) === null ? repository.defaultBranch() : null;
+    });
+    if (from === null) return;
+    try {
+      await this.createBranch(projectId, { name: branch, from, token });
+    } catch (error) {
+      // Made meanwhile by another request: it is there.
+      if (!(error instanceof Conflict && error.code === "branch_exists")) throw error;
+    }
+  }
+
+  // ---- Dev (ADR 0020, 0021): the applications of a project, run by the executor ----
+
+  /**
+   * Deploys the Dev of a project: the head of its branch built in the folder that does not run,
+   * its database and Valkey user made, then its applications started from there in place of the
+   * old ones. A build that fails leaves the old ones running. Answers at once with the port of
+   * each application, which stays the same from one deploy to the next.
+   */
+  async deployDev(projectId: string, input: DevInput) {
+    const branch = branchName(input.branch);
+    const ids = input.apps.map((app) => appId(app.id));
+    if (new Set(ids).size !== ids.length) throw new InvalidRequest("An application is twice");
+    if (!this.devBackends.available) {
+      throw new DevUnavailable("Dev needs DEV_DATABASE_URL and DEV_VALKEY_URL");
+    }
+    // Its workspace must be there; its branch is made by the job, after the jobs before it.
+    await this.locks.run(projectId, () => this.repository(projectId));
+    const config = await this.locks.run(`${projectId}#dev`, async () => {
+      const others = (await this.devStore.list()).filter((entry) => entry.projectId !== projectId);
+      const taken = new Set(others.flatMap((entry) => entry.config.apps.map((app) => app.port)));
+      const current = await this.devStore.read(projectId);
+      const ports = allocatePorts(ids, current?.apps ?? [], taken, this.env.DEV_PORTS);
+      const next: DevConfig = {
+        branch,
+        apps: input.apps.map((app) => ({
+          id: app.id,
+          adminKey: app.adminKey,
+          port: ports.get(app.id) ?? 0,
+        })),
+        databasePassword: current?.databasePassword ?? devPassword(),
+        valkeyPassword: current?.valkeyPassword ?? devPassword(),
+        slot: current?.slot ?? null,
+        commit: current?.commit ?? null,
+      };
+      await this.devStore.write(projectId, next);
+      return next;
+    });
+    const job = this.board.add(projectId, newJob(branch, "dev"));
+    void this.locks.run(`${projectId}#work`, () => this.runDeploy(projectId, job, input.token));
+    return { apps: config.apps.map(({ id, port }) => ({ id, port })), job };
+  }
+
+  /** The Dev of a project: its branch, its commit, and how each application runs. */
+  async describeDev(projectId: string) {
+    const config = await this.devStore.read(validProjectId(projectId));
+    if (!config) throw new NotFound("This project has no Dev", "no_dev");
+    const running = this.devApps.get(projectId);
+    return {
+      branch: config.branch,
+      commit: config.commit,
+      apps: config.apps.map(({ id, port }) => ({
+        id,
+        port,
+        ...(running?.get(id)?.current ?? {
+          status: "stopped" as const,
+          restarts: 0,
+          startedAt: null,
+          output: "",
+        }),
+      })),
+    };
+  }
+
+  /** Stops the Dev of a project and removes it: its folders, its database, its Valkey user. */
+  deleteDev(projectId: string) {
+    return this.locks.run(`${projectId}#work`, () => this.removeDev(validProjectId(projectId)));
+  }
+
+  private async removeDev(projectId: string) {
+    await this.stopDevApps(projectId);
+    const config = await this.devStore.read(projectId);
+    if (!config) return;
+    if (this.devBackends.available) await this.devBackends.drop(projectUser(projectId));
+    await rm(join(this.home(projectId), "dev"), { recursive: true, force: true });
+    await this.devStore.remove(projectId);
+  }
+
+  private async runDeploy(projectId: string, job: Job, token?: string) {
+    // The configuration as it is now: a later deploy may have changed it while this one waited.
+    const config = await this.devStore.read(projectId);
+    if (!config) {
+      job.status = "failed";
+      job.endedAt = new Date().toISOString();
+      return;
+    }
+    const slot = config.slot === "a" ? "b" : "a";
+    const folder = join(this.home(projectId), "dev", slot);
+    await this.runJob(job, {
+      checkout: async () => {
+        await this.ensureBranch(projectId, config.branch, token);
+        return this.checkout(projectId, job, folder);
+      },
+      install: () => this.install(projectId, folder),
+      build: () =>
+        this.pnpm(projectId, folder, [
+          "turbo",
+          "run",
+          "build",
+          ...config.apps.map((app) => `--filter=${app.id}`),
+          "--output-logs=errors-only",
+        ]),
+      database: async () => {
+        const name = projectUser(projectId);
+        await this.devBackends.ensure(name, {
+          database: config.databasePassword,
+          valkey: config.valkeyPassword,
+        });
+        return { exitCode: 0, output: `Postgres: database ${name}\nValkey: user ${name}\n` };
+      },
+      start: async () => {
+        await this.stopDevApps(projectId);
+        await this.devStore.write(projectId, { ...config, slot, commit: job.commit });
+        await this.startDevApps(projectId, { ...config, slot });
+        return this.waitForDev(projectId, config);
+      },
+    });
+  }
+
+  /** Starts the applications of a project's Dev, from the folder of its last deploy. */
+  private async startDevApps(projectId: string, config: DevConfig) {
+    if (config.slot === null) return;
+    const home = this.home(projectId);
+    const account = await this.isolation.account(projectId, home);
+    const name = projectUser(projectId);
+    const folder = join(home, "dev", config.slot);
+    const linux = process.platform === "linux";
+    const apps = new Map<string, DevProcess>();
+    for (const app of config.apps) {
+      const env = {
+        ...baseEnv(home),
+        NODE_ENV: "production",
+        PORT: String(app.port),
+        LOG_LEVEL: "info",
+        DATABASE_URL: this.devBackends.databaseUrlFor(name, config.databasePassword),
+        VALKEY_URL: this.devBackends.valkeyUrlFor(name, config.valkeyPassword),
+        VALKEY_PREFIX: name,
+        ADMIN_API_KEY: app.adminKey,
+        NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps",
+      };
+      // The executor's own Node: the version of the tool, which the projects ask for too.
+      const node = [process.execPath, "dist/main.js"];
+      const running = new DevProcess({
+        command: linux ? "nice" : process.execPath,
+        args: linux ? ["-n", "10", ...node] : node.slice(1),
+        cwd: join(folder, "apps", app.id),
+        env,
+        account,
+      });
+      apps.set(app.id, running);
+      running.start();
+    }
+    this.devApps.set(projectId, apps);
+  }
+
+  private async stopDevApps(projectId: string) {
+    const apps = this.devApps.get(projectId);
+    this.devApps.delete(projectId);
+    await Promise.all([...(apps?.values() ?? [])].map((app) => app.stop()));
+  }
+
+  /** Waits for each application to answer /health: it migrates its database first. */
+  private async waitForDev(projectId: string, config: DevConfig) {
+    const until = Date.now() + this.env.DEV_START_TIMEOUT_MS;
+    const lines: string[] = [];
+    let failed = false;
+    for (const app of config.apps) {
+      const url = `http://127.0.0.1:${app.port}/health`;
+      let ok = false;
+      while (!ok && Date.now() < until) {
+        try {
+          ok = (await fetch(url, { signal: AbortSignal.timeout(2_000) })).ok;
+        } catch {
+          ok = false;
+        }
+        if (!ok) await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      if (ok) {
+        lines.push(`${app.id}: port ${app.port}, answers`);
+      } else {
+        failed = true;
+        const output = this.devApps.get(projectId)?.get(app.id)?.current.output ?? "";
+        lines.push(
+          `${app.id}: port ${app.port}, does not answer /health\n${tail(output, 8 * 1024)}`,
+        );
+      }
+    }
+    return { exitCode: failed ? 1 : 0, output: `${lines.join("\n")}\n` };
+  }
+
+  /**
+   * At the start of the executor: the applications of every Dev start again from their last
+   * build, after the processes a crash of the executor left behind are stopped.
+   */
+  private async bootDev() {
+    for (const { projectId, config } of await this.devStore.list()) {
+      try {
+        if (config.slot === null) continue;
+        const account = await this.isolation.account(projectId, this.home(projectId));
+        if (account) await killProcessesOf(account.uid);
+        await this.devBackends.ensure(projectUser(projectId), {
+          database: config.databasePassword,
+          valkey: config.valkeyPassword,
+        });
+        await this.startDevApps(projectId, config);
+      } catch (error) {
+        this.logger.warn(`The Dev of ${projectId} cannot start again: ${(error as Error).message}`);
+      }
+    }
   }
 
   /**

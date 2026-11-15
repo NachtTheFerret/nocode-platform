@@ -78,6 +78,7 @@ function problemOf(status: number, body: ExecutorProblem): [number, RepositoryPr
   if (status === 400) return [400, "invalid"];
   if (status === 404) return [404, "not_found"];
   if (status === 413) return [413, "too_large"];
+  if (status === 503 && body.code === "dev_unavailable") return [503, "dev_unavailable"];
   // 401, 503: the executor refuses the platform, which is how it is set up, not the user's doing.
   return [503, "executor_unavailable"];
 }
@@ -91,6 +92,24 @@ export interface ExecutorWorkspace {
   defaultBranch: string;
   remote: { url: string } | null;
   branches: ExecutorBranch[];
+}
+
+/** An application of Dev as the executor runs it: never its key. */
+export interface ExecutorDevApp {
+  id: string;
+  port: number;
+  status: "running" | "restarting" | "stopped";
+  restarts: number;
+  startedAt: string | null;
+  /** The end of what it wrote. */
+  output: string;
+}
+
+export interface ExecutorDev {
+  branch: string;
+  /** The commit Dev runs; null before its first deploy. */
+  commit: string | null;
+  apps: ExecutorDevApp[];
 }
 
 export interface ExecutorCommit {
@@ -240,13 +259,54 @@ export class ExecutorClient {
     return this.call<Job>("POST", projectId, "jobs", { body: { kind: "checks", branch } });
   }
 
+  /**
+   * Writes the migrations of a project with its own drizzle-kit, and commits them on the branch,
+   * in the background: the first one after the starter monorepo.
+   */
+  startMigrations(
+    projectId: string,
+    input: {
+      branch: string;
+      name?: string;
+      message: string;
+      author: { name: string; email: string };
+      token?: string | undefined;
+    },
+  ) {
+    return this.call<Job>("POST", projectId, "jobs", { body: { kind: "migrations", ...input } });
+  }
+
+  /** The checks of a project, of a branch if asked: not the deploys of Dev. */
   jobs(projectId: string, branch: string | undefined) {
-    return this.call<{ jobs: Job[] }>(
-      "GET",
-      projectId,
-      "jobs",
-      branch === undefined ? {} : { query: { branch } },
-    );
+    return this.call<{ jobs: Job[] }>("GET", projectId, "jobs", {
+      query: { kind: "checks", ...(branch === undefined ? {} : { branch }) },
+    });
+  }
+
+  /**
+   * Deploys the Dev of a project: its branch and the key of each API, given again each time.
+   * Answers at once with the port of each application, and the job of the deploy.
+   */
+  deployDev(
+    projectId: string,
+    input: {
+      branch: string;
+      apps: { id: string; adminKey: string }[];
+      token?: string | undefined;
+    },
+  ) {
+    return this.call<{ apps: { id: string; port: number }[]; job: Job }>("PUT", projectId, "dev", {
+      body: input,
+    });
+  }
+
+  describeDev(projectId: string) {
+    return this.call<ExecutorDev>("GET", projectId, "dev");
+  }
+
+  /** Stops the Dev of a project, and removes its folders, its database and its Valkey user. */
+  deleteDev(projectId: string) {
+    return this.call<void>("DELETE", projectId, "dev");
   }
 
   job(projectId: string, jobId: string) {

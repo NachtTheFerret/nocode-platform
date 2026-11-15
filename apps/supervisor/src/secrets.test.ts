@@ -16,8 +16,10 @@ describe("completeSecrets", () => {
     expect(secrets.valkeyPassword).toMatch(/^[0-9a-f]{48}$/);
     expect(secrets.environmentKeysSecret).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.executorSecret).toMatch(/^[0-9a-f]{64}$/);
+    expect(secrets.executorDatabasePassword).toMatch(/^[0-9a-f]{48}$/);
+    expect(secrets.executorValkeyPassword).toMatch(/^[0-9a-f]{48}$/);
     // Each one its own.
-    expect(new Set(Object.values(secrets)).size).toBe(4);
+    expect(new Set(Object.values(secrets)).size).toBe(6);
   });
 
   it("keeps the secrets it has, and makes only those it lacks", () => {
@@ -29,6 +31,8 @@ describe("completeSecrets", () => {
       valkeyPassword: "a".repeat(48),
       environmentKeysSecret: "2".repeat(64),
       executorSecret: "a".repeat(64),
+      executorDatabasePassword: "a".repeat(48),
+      executorValkeyPassword: "a".repeat(48),
     });
     expect(completeSecrets(secrets, fake)).toEqual({ secrets, made: false });
   });

@@ -100,6 +100,8 @@ export function EnvironmentForm({
   });
   const [slug, setSlug] = useState("");
   const [slugTyped, setSlugTyped] = useState(false);
+  const [branch, setBranch] = useState(environment?.branch ?? "");
+  const [protectedBranch, setProtectedBranch] = useState(environment?.protected ?? false);
   const [drafts, setDrafts] = useState(() => draftsOf(project, environment));
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
@@ -135,6 +137,8 @@ export function EnvironmentForm({
     icon: look.icon,
     color: look.color,
     ...(adding ? { slug: environmentSlug } : {}),
+    branch: branch.trim() === "" ? null : branch.trim(),
+    protected: protectedBranch,
     deployments: project.applications.map((application) => {
       const draft = draftOf(application.id);
       return draft.deployed
@@ -373,6 +377,49 @@ export function EnvironmentForm({
               setSaved(false);
             }}
           />
+          <div className="grid gap-4 @lg/page:grid-cols-2">
+            <Field data-invalid={errors.branch !== undefined}>
+              <FieldLabel htmlFor={`${id}-branch`}>Branche du dépôt</FieldLabel>
+              <Input
+                id={`${id}-branch`}
+                value={branch}
+                placeholder="main"
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono"
+                aria-invalid={errors.branch !== undefined}
+                aria-describedby={`${id}-branch-description`}
+                onChange={(event) => {
+                  setBranch(event.target.value);
+                  setSaved(false);
+                }}
+              />
+              <FieldDescription id={`${id}-branch-description`}>
+                Celle qu'il fait tourner : dev pour Local et Dev, staging, main pour la Production.
+              </FieldDescription>
+              {errors.branch !== undefined && <FieldError errors={[{ message: errors.branch }]} />}
+            </Field>
+            <div className="flex flex-col gap-1.5">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <Switch.Root
+                  checked={protectedBranch}
+                  aria-describedby={`${id}-protected-description`}
+                  onCheckedChange={(checked) => {
+                    setProtectedBranch(checked);
+                    setSaved(false);
+                  }}
+                  className="hit-area inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border bg-muted transition-colors data-[checked]:bg-primary"
+                >
+                  <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-background shadow transition-transform data-[checked]:translate-x-4" />
+                </Switch.Root>
+                Protégé
+              </label>
+              <p id={`${id}-protected-description`} className="text-sm text-muted-foreground">
+                Sa branche s'ouvre en lecture seule dans l'éditeur, et l'outil n'y commite pas. Pour
+                Staging et Production.
+              </p>
+            </div>
+          </div>
         </section>
 
         <section aria-labelledby={`${id}-apps`} className="flex flex-col gap-3">

@@ -320,7 +320,7 @@ export function FilePane({
   if (save.state === "failed") {
     notices.push({ key: "save", tone: "warn", content: `Brouillon non enregistré : ${save.why}` });
   }
-  if (summary?.stale && typed === undefined) {
+  if (summary?.stale && typed === undefined && readOnlyBranch === undefined) {
     notices.push({
       key: "stale",
       tone: "warn",

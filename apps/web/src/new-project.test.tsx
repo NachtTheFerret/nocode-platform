@@ -43,6 +43,8 @@ const created: Project = {
       name: "Local",
       icon: null,
       color: null,
+      branch: null,
+      protected: false,
       createdAt: "2026-11-12T09:00:00.000Z",
       deployments: [],
     },

@@ -149,6 +149,8 @@ export const REPOSITORY_PROBLEMS = [
   "draft_stale",
   /** A draft still holds conflict markers. */
   "draft_conflicts",
+  /** The branch is the one of a protected environment: read only in the tool. */
+  "branch_protected",
 ] as const;
 
 export const repositoryProblemSchema = z.enum(REPOSITORY_PROBLEMS);

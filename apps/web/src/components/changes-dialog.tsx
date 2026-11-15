@@ -1,7 +1,8 @@
+import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
 import { commitDraftsSchema } from "@repo/schemas";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { GitCommitHorizontal, Undo2 } from "lucide-react";
+import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
 import { useId, useState } from "react";
 
 import {
@@ -186,21 +187,24 @@ export function ChangesDialog({
                   draft.path === shown?.path && "border-primary",
                 )}
               >
-                <input
-                  type="checkbox"
+                <Checkbox.Root
                   aria-label={`Commiter ${draft.path}`}
                   checked={isReady && !unchecked.has(draft.path)}
                   disabled={!isReady}
-                  onChange={(event) =>
+                  onCheckedChange={(checked) =>
                     setUnchecked((current) => {
                       const next = new Set(current);
-                      if (event.target.checked) next.delete(draft.path);
+                      if (checked) next.delete(draft.path);
                       else next.add(draft.path);
                       return next;
                     })
                   }
-                  className="mt-1 size-4 accent-primary"
-                />
+                  className="hit-area mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border border-input data-[checked]:border-primary data-[checked]:bg-primary data-[disabled]:opacity-50"
+                >
+                  <Checkbox.Indicator className="text-primary-foreground">
+                    <Check aria-hidden className="size-3" />
+                  </Checkbox.Indicator>
+                </Checkbox.Root>
                 <button
                   type="button"
                   aria-pressed={draft.path === shown?.path}

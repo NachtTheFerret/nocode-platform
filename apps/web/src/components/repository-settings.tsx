@@ -5,6 +5,7 @@ import {
   repositoryTokenSchema,
 } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { GitBranch, RefreshCw, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -26,6 +27,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { environmentSettingsLink } from "#src/lib/links";
 
 /** Why the server refused an action on the repository, in the words of the page. */
 export function repositoryRefusal(error: unknown) {
@@ -55,6 +57,8 @@ export function repositoryRefusal(error: unknown) {
       return "La branche a changé entre-temps : rechargez la page.";
     case "not_found":
       return "Introuvable : la branche n'existe pas, ou plus.";
+    case "branch_protected":
+      return "Lecture seule : branche protégée.";
     default:
       return errorMessage(failed);
   }
@@ -299,7 +303,62 @@ export function RepositorySection({ project }: { project: Project }) {
           )
         }
       </QueryState>
+      <EnvironmentBranches project={project} />
     </section>
+  );
+}
+
+/**
+ * The branch of each environment, and whether it is protected: read here, set in the form of the
+ * environment (ADR 0020).
+ */
+function EnvironmentBranches({ project }: { project: Project }) {
+  const id = useId();
+  if (project.environments.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 id={`${id}-title`} className="text-sm font-semibold">
+        Branches des environnements
+      </h3>
+      <table aria-labelledby={`${id}-title`} className="w-full text-sm">
+        <thead className="text-left text-xs text-muted-foreground">
+          <tr>
+            <th className="py-1 pr-3 font-medium">Environnement</th>
+            <th className="py-1 pr-3 font-medium">Branche</th>
+            <th className="py-1 pr-3 font-medium">Protégé</th>
+            <th className="py-1 font-medium">
+              <span className="sr-only">Réglage</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {project.environments.map((environment) => (
+            <tr key={environment.id}>
+              <td className="py-1.5 pr-3">{environment.name}</td>
+              <td className="py-1.5 pr-3 font-mono">
+                {environment.branch ?? <span className="text-muted-foreground">—</span>}
+              </td>
+              <td className="py-1.5 pr-3">{environment.protected ? "oui" : "non"}</td>
+              <td className="py-1.5 text-right">
+                <Link
+                  {...environmentSettingsLink({
+                    project: project.slug,
+                    environment: environment.slug,
+                  })}
+                  className="hit-area underline-offset-4 hover:underline"
+                >
+                  Modifier<span className="sr-only"> {environment.name}</span>
+                </Link>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs text-muted-foreground">
+        La branche et la protection se règlent dans le formulaire de chaque environnement. Une
+        branche protégée s'ouvre en lecture seule dans l'éditeur.
+      </p>
+    </div>
   );
 }
 

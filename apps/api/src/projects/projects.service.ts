@@ -197,6 +197,8 @@ export class ProjectsService {
           name: row.name,
           icon: row.icon as Environment["icon"],
           color: row.color as Environment["color"],
+          branch: row.branch,
+          protected: row.protected,
           createdAt: row.createdAt.toISOString(),
           deployments: deployed,
         };
@@ -413,6 +415,8 @@ export class ProjectsService {
                 name: body.name,
                 icon: body.icon ?? null,
                 color: body.color ?? null,
+                branch: body.branch ?? null,
+                protected: body.protected ?? false,
               })
               .returning();
             const inputs = covering(applications, body.deployments);
@@ -455,6 +459,8 @@ export class ProjectsService {
             name: body.name,
             ...(body.icon === undefined ? {} : { icon: body.icon }),
             ...(body.color === undefined ? {} : { color: body.color }),
+            ...(body.branch === undefined ? {} : { branch: body.branch }),
+            ...(body.protected === undefined ? {} : { protected: body.protected }),
           })
           .where(
             and(

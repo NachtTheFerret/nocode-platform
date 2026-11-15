@@ -470,6 +470,8 @@ describe("the projects of the platform and their environments", () => {
             name: "Local",
             icon: null,
             color: null,
+            branch: null,
+            protected: false,
             createdAt: expect.any(String),
             deployments: [
               {
@@ -2296,6 +2298,8 @@ describe("the repository of a project", () => {
   });
 
   afterAll(async () => {
+    // No repository left behind: the e2e, which run without an executor, delete what is there.
+    await db.delete(projectsTable);
     await app.close();
   });
 
@@ -2618,6 +2622,8 @@ describe("the drafts of a project", () => {
   });
 
   afterAll(async () => {
+    // No repository left behind: the e2e, which run without an executor, delete what is there.
+    await db.delete(projectsTable);
     await app.close();
   });
 
@@ -2850,5 +2856,124 @@ describe("the drafts of a project", () => {
       .send({ name: "Sans dépôt", applications: [] })
       .expect(201);
     await api().get(`/projects/${body.id}/repository/drafts`).query({ branch: "main" }).expect(404);
+  });
+});
+
+describe("the protected branches of a project", () => {
+  const executor = new FakeExecutor();
+  let app: INestApplication;
+  let db: Db;
+  const api = () => request(app.getHttpServer());
+  const author = { name: "Ada", email: "ada@example.com" };
+
+  async function started() {
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Protégé", applications: [] })
+      .expect(201);
+    const id = body.id as string;
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    return { id, head: executor.workspaces.get(id)!.branches.get("main")! };
+  }
+
+  beforeAll(async () => {
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET },
+      override: (builder) => builder.overrideProvider(ExecutorClient).useValue(executor),
+    });
+    db = app.get<Db>(DB);
+  });
+
+  beforeEach(async () => {
+    executor.reset();
+    await db.delete(projectsTable);
+  });
+
+  afterAll(async () => {
+    // No repository left behind: the e2e, which run without an executor, delete what is there.
+    await db.delete(projectsTable);
+    await app.close();
+  });
+
+  it("keeps the branch and the protection of an environment, unchanged when left out", async () => {
+    const { id } = await started();
+    const { body: created } = await api()
+      .post(`/projects/${id}/environments`)
+      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
+      .expect(201);
+    expect(created).toMatchObject({ branch: "main", protected: true });
+
+    const renamed = await api()
+      .put(`/projects/${id}/environments/${created.id}`)
+      .send({ name: "Prod", deployments: [] })
+      .expect(200);
+    expect(renamed.body).toMatchObject({ name: "Prod", branch: "main", protected: true });
+
+    const opened = await api()
+      .put(`/projects/${id}/environments/${created.id}`)
+      .send({ name: "Prod", branch: null, protected: false, deployments: [] })
+      .expect(200);
+    expect(opened.body).toMatchObject({ branch: null, protected: false });
+
+    const local = await api()
+      .post(`/projects/${id}/environments`)
+      .send({ name: "Local", deployments: [] })
+      .expect(201);
+    expect(local.body).toMatchObject({ branch: null, protected: false });
+    await api()
+      .post(`/projects/${id}/environments`)
+      .send({ name: "Staging", branch: "-x", deployments: [] })
+      .expect(400);
+  });
+
+  it("refuses drafts, merges and commits on the branch of a protected environment", async () => {
+    const { id, head } = await started();
+    const { text } = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(200);
+    const sha = JSON.parse(text).sha as string;
+    // A draft saved before the protection: it stays readable, and can be given up.
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({ branch: "main", path: "README.md", content: "x\n", base: head, baseSha: sha })
+      .expect(200);
+    await api()
+      .post(`/projects/${id}/environments`)
+      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
+      .expect(201);
+
+    const saved = await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({ branch: "main", path: "README.md", content: "y\n", base: head, baseSha: sha })
+      .expect(409);
+    expect(saved.body).toMatchObject({ problem: "branch_protected" });
+    expect(saved.body.message).toContain("Production");
+    await api()
+      .post(`/projects/${id}/repository/drafts/merge`)
+      .send({ branch: "main", path: "README.md" })
+      .expect(409);
+    const committed = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({ branch: "main", message: "m", author, paths: ["README.md"] })
+      .expect(409);
+    expect(committed.body.problem).toBe("branch_protected");
+    expect(executor.commits).toHaveLength(1);
+
+    await api().get(`/projects/${id}/repository/drafts`).query({ branch: "main" }).expect(200);
+    await api()
+      .delete(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(204);
+
+    // Another branch takes drafts as before.
+    await api()
+      .post(`/projects/${id}/repository/branches`)
+      .send({ name: "dev", from: "main" })
+      .expect(201);
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({ branch: "dev", path: "README.md", content: "z\n", base: head, baseSha: sha })
+      .expect(200);
   });
 });

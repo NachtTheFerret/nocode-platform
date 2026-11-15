@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { projectsTable } from "./projects";
 
@@ -22,6 +22,13 @@ export const environmentsTable = snakeCase.table(
     /** Its icon and its colour in the console, by their names there; none by default. */
     icon: text(),
     color: text(),
+    /** The branch of the repository it runs (ADR 0020): `dev` for Local and Dev; none until set. */
+    branch: text(),
+    /**
+     * Its branch opens read only in the editor, and takes no draft nor commit from the tool:
+     * Staging and Production, once GitHub or GitLab rules do not stand in.
+     */
+    protected: boolean().notNull().default(false),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

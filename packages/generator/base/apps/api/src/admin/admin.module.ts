@@ -5,6 +5,7 @@ import { createAdmin } from "@repo/workflow/admin";
 import { ADMIN, AdminController } from "#src/admin/admin.controller";
 import { AdminKeyGuard } from "#src/admin/admin.guard";
 import { branchOf } from "#src/admin/local";
+import { AdminTestController, TestModeGuard } from "#src/admin/test.controller";
 import { type ApiEnv, ENV } from "#src/env";
 import { IDENTITY } from "#src/identity";
 
@@ -19,7 +20,7 @@ export const ADMIN_POOL = { max: 3, statementTimeoutMs: 4000, readOnly: true } a
 
 /** The admin API of the project: `/admin/v1`, behind ADMIN_API_KEY. */
 @Module({
-  controllers: [AdminController],
+  controllers: [AdminController, AdminTestController],
   providers: [
     {
       provide: ADMIN_DB,
@@ -30,14 +31,17 @@ export const ADMIN_POOL = { max: 3, statementTimeoutMs: 4000, readOnly: true } a
     {
       provide: ADMIN,
       inject: [ADMIN_DB, ENV],
-      // In development, the branch the developer checked out: the console says what Local runs.
+      // In development, the branch the developer checked out: the console says what Local runs;
+      // and the test mode is open.
       useFactory: async (db: Db, env: ApiEnv) =>
         createAdmin(db, {
           app: { id: IDENTITY.id },
           branch: env.NODE_ENV === "production" ? null : await branchOf(process.cwd()),
+          test: env.NODE_ENV !== "production",
         }),
     },
     AdminKeyGuard,
+    TestModeGuard,
   ],
 })
 export class AdminModule implements OnApplicationShutdown {

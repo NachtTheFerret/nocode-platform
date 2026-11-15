@@ -25,8 +25,21 @@ export const wfRuns = wf.table(
       .notNull()
       .references(() => wfWorkflows.id),
     version: integer().notNull(),
+    /**
+     * `paused`: stopped before a step, at a breakpoint of the test mode, until it is let go on. A
+     * text column without a check: a status adds no migration.
+     */
     status: text({
-      enum: ["pending", "running", "sleeping", "waiting", "completed", "failed", "cancelled"],
+      enum: [
+        "pending",
+        "running",
+        "sleeping",
+        "waiting",
+        "paused",
+        "completed",
+        "failed",
+        "cancelled",
+      ],
     }).notNull(),
     input: jsonb().notNull(),
     output: jsonb(),

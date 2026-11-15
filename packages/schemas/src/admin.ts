@@ -42,6 +42,8 @@ export const ADMIN_FEATURES = [
   "runs.facets",
   // Revision 4: the git branch of the code that runs, in development.
   "meta.branch",
+  // Revision 5: the test mode, in development (`meta.test`, `/admin/v1/test`).
+  "test",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -60,6 +62,10 @@ export const adminMetaSchema = z.object({
   app: z.object({ id: z.string() }).optional(),
   /** Revision 4: the git branch of the code that runs, in development (Local); none otherwise. */
   branch: z.string().nullable().optional(),
+  /** Revision 5: whether its test mode is open: in development only. */
+  test: z.boolean().optional(),
+  /** Revision 5: when the process started; the breakpoints of the test mode go with it. */
+  startedAt: z.iso.datetime({ offset: true }).optional(),
 });
 
 /** A step of the journal for an operator: a compensation and an emission are not steps of the flow. */
@@ -268,3 +274,46 @@ export type AdminWorkflows = z.infer<typeof adminWorkflowsSchema>;
 export type AdminRuns = z.infer<typeof adminRunsSchema>;
 export type AdminRun = z.infer<typeof adminRunSchema>;
 export type AdminStep = z.infer<typeof adminStepSchema>;
+
+// Revision 5: the test mode of a project in development (Local), which the console calls from the
+// browser.
+
+/** A breakpoint: before the step of this key (`shipping.label`) of the workflow. */
+export const adminBreakpointSchema = z.object({
+  workflow: z.string().min(1).max(200),
+  step: z.string().min(1).max(500),
+});
+export const adminTestBreakpointsSchema = z.object({ breakpoints: z.array(adminBreakpointSchema) });
+
+/** A run started, or an emission recorded, by the test mode. */
+export const adminTestCreatedSchema = z.object({ id: z.uuid() });
+
+/** An emission of the project: from a run (`sourceRunId`), or from outside the engine. */
+export const adminEmissionSchema = z.object({
+  id: z.uuid(),
+  seq: z.int(),
+  event: z.string(),
+  payload: z.unknown(),
+  sourceRunId: z.uuid().nullable(),
+  sourceStepKey: z.string().nullable(),
+  createdAt: instant,
+  dispatchedAt: instant,
+});
+export const adminTestEmissionsSchema = z.object({
+  emissions: z.array(adminEmissionSchema),
+  /** The `seq` to ask after for the next ones. */
+  last: z.int().nullable(),
+});
+
+/** What a route of the app answered to « Envoyer la requête ». */
+export const adminTestAnswerSchema = z.object({
+  status: z.int(),
+  contentType: z.string().nullable(),
+  body: z.string(),
+  truncated: z.boolean(),
+  ms: z.int(),
+});
+
+export type AdminBreakpoint = z.infer<typeof adminBreakpointSchema>;
+export type AdminEmission = z.infer<typeof adminEmissionSchema>;
+export type AdminTestAnswer = z.infer<typeof adminTestAnswerSchema>;

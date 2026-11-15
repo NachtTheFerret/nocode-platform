@@ -18,6 +18,10 @@ import {
   adminRunFacetsSchema,
   adminRunsSchema,
   adminStepSchema,
+  adminTestAnswerSchema,
+  adminTestBreakpointsSchema,
+  adminTestCreatedSchema,
+  adminTestEmissionsSchema,
   adminWorkflowsSchema,
 } from "#src/admin/contract";
 import { DB } from "#src/database";
@@ -170,6 +174,37 @@ describe("the admin API, as the platform reads it", () => {
     expect(facets.workflow["contract-probe"]).toBeGreaterThanOrEqual(1);
   });
 
+  it("answers the test mode in the shape the console reads (revision 5)", async () => {
+    const send = (method: "put" | "post", path: string, body: object) =>
+      request(app.getHttpServer())[method](path).set("authorization", `Bearer ${KEY}`).send(body);
+    const breakpoints = adminTestBreakpointsSchema.parse(
+      (
+        await send("put", "/admin/v1/test/breakpoints", {
+          breakpoints: [{ workflow: "contract-probe", step: "label" }],
+        }).expect(200)
+      ).body,
+    );
+    expect(breakpoints.breakpoints).toHaveLength(1);
+    await send("put", "/admin/v1/test/breakpoints", { breakpoints: [] }).expect(200);
+
+    const emitted = adminTestCreatedSchema.parse(
+      (
+        await send("post", "/admin/v1/test/events", {
+          event: paid.name,
+          payload: { order: 99 },
+        }).expect(201)
+      ).body,
+    );
+    const emissions = adminTestEmissionsSchema.parse((await get("/admin/v1/test/events")).body);
+    expect(emissions.emissions.map((emission) => emission.id)).toContain(emitted.id);
+
+    const answer = adminTestAnswerSchema.parse(
+      (await send("post", "/admin/v1/test/request", { method: "GET", path: "/health" }).expect(200))
+        .body,
+    );
+    expect(answer.status).toBe(200);
+  });
+
   it("serves the revision the platform knows, with every feature it reads", async () => {
     const meta = adminMetaSchema.parse((await get("/admin/v1/meta")).body);
     const active = adminWorkflowsSchema.parse(
@@ -178,11 +213,14 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(4);
+    expect(meta.revision).toBe(5);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.
     expect(meta.branch === null || typeof meta.branch === "string").toBe(true);
+    // The tests do not run in production: the test mode is open.
+    expect(meta.test).toBe(true);
+    expect(meta.startedAt).toEqual(expect.any(String));
     expect(engine.overdue.workflows).toEqual(expect.any(Array));
     const probe = active.workflows.find((workflow) => workflow.slug === "contract-probe");
     // Its failing step is skipped: the run did not fail.

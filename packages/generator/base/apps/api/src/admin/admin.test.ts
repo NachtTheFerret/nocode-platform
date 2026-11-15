@@ -216,7 +216,7 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 4,
+      revision: 5,
       features: [
         "meta",
         "workflows.counts",
@@ -229,11 +229,15 @@ describe("the admin API", () => {
         "runs.filters",
         "runs.facets",
         "meta.branch",
+        "test",
       ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),
       app: { id: IDENTITY.id },
       branch: expect.toSatisfy((value: unknown) => value === null || typeof value === "string"),
+      // Outside production: the test mode is open.
+      test: true,
+      startedAt: expect.any(String),
     });
     expect(Math.abs(Date.parse(body.now) - Date.now())).toBeLessThan(60_000);
   });

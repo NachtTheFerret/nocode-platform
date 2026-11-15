@@ -820,6 +820,27 @@ avec git dans `apps/executor`.
 | B     | Un commit plus gros que le corps par défaut d'Express (100 ko)                                                                                                                     | couvert : `executor/workspaces.test.ts` (corrigé : 413 sur le monorepo de départ)                                                                                                                    |
 | E     | L'API construite crée le dépôt d'un projet avec le vrai exécuteur, et le supprime avec le projet                                                                                   | manuel : API et exécuteur construits, lancés en Node 26 : monorepo de départ commité (132 fichiers, auteur de l'outil, `git fsck` propre), relu par l'API et cloné ; projet supprimé avec son espace |
 
+## Lire et modifier les fichiers d'une branche
+
+La page « Éditeur » d'un projet : l'explorateur des fichiers d'une branche et CodeMirror. Les
+modifications restent dans la page jusqu'aux brouillons ; le serveur de langage vient après
+l'installation des dépendances dans l'exécuteur (décidé par le propriétaire le 15 novembre 2026).
+
+| Cond. | Attendu                                                                                                                                                    | Statut et test                                              |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| N     | L'explorateur lit chaque dossier quand il s'ouvre ; un fichier ouvert met son chemin dans l'adresse, en TypeScript ou en JSON, avec sa ligne et sa colonne | couvert : `web/editor.test.tsx`                             |
+| N     | Ouvert par son adresse, un fichier ouvre ses dossiers, que l'on peut refermer                                                                              | couvert : `web/editor.test.tsx`                             |
+| N     | Le clavier parcourt l'arbre : haut, bas, droite pour ouvrir ou entrer, gauche pour fermer ou remonter, Début, Fin, Entrée                                  | couvert : `web/editor.test.tsx`                             |
+| N     | Une autre branche relit l'arbre de cette branche                                                                                                           | couvert : `web/editor.test.tsx`                             |
+| X     | Une modification reste dans la page d'un fichier à l'autre, marquée M dans l'arbre, et se rétablit                                                         | couvert : `web/editor.test.tsx`                             |
+| X     | Quitter l'éditeur avec des modifications demande d'abord ; « Rester » garde la page                                                                        | couvert : `web/editor.test.tsx`                             |
+| S     | `pnpm-lock.yaml` s'ouvre en lecture seule : la frappe ne le change pas                                                                                     | couvert : `web/editor.test.tsx`                             |
+| B     | Un fichier binaire, ou de plus de 2 Mo, dit qu'il ne s'ouvre pas ; un fichier absent de la branche le dit                                                  | couvert : `web/editor.test.tsx`                             |
+| I     | Une branche qui n'existe plus le dit, avec le chemin vers la branche par défaut                                                                            | couvert : `web/editor.test.tsx`                             |
+| P     | Sans dépôt, l'éditeur mène aux réglages ; l'exécuteur arrêté, il le dit                                                                                    | couvert : `web/editor.test.tsx`                             |
+| E     | Sous 1 024 pixels, l'éditeur demande un écran plus large                                                                                                   | couvert : `web/editor.test.tsx`                             |
+| E     | Avec le vrai exécuteur : un fichier du monorepo de départ s'ouvre, une modification marque l'arbre, le garde-fou retient le départ                         | manuel : exécuteur, API et front en dev, dans le navigateur |
+
 ## Droits et données
 
 | Cond. | Attendu                                                                                                            | Statut et test                                                                                                                             |

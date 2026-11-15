@@ -4,6 +4,7 @@ import {
   AppWindow,
   Check,
   ChevronsUpDown,
+  CodeXml,
   Database,
   FolderOpen,
   Layers,
@@ -34,6 +35,7 @@ import {
   newProjectLink,
   overviewLink,
   placeOf,
+  projectEditorLink,
   projectLink,
   projectSettingsLink,
   runsLink,
@@ -101,6 +103,12 @@ export function SidebarPlace({ rail }: { rail: boolean }) {
         rail={rail}
       />
       <PlaceLink
+        link={projectEditorLink(project.slug)}
+        icon={<CodeXml aria-hidden />}
+        label="Éditeur"
+        rail={rail}
+      />
+      <PlaceLink
         link={projectSettingsLink(project.slug)}
         exact
         icon={<Settings2 aria-hidden />}
@@ -122,6 +130,7 @@ function PlaceLink({
   link:
     | ReturnType<typeof projectLink>
     | ReturnType<typeof projectSettingsLink>
+    | ReturnType<typeof projectEditorLink>
     | ReturnType<typeof overviewLink>
     | ReturnType<typeof runsLink>
     | ReturnType<typeof workflowsLink>

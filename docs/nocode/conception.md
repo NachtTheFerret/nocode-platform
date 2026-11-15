@@ -31,7 +31,7 @@ Machine du développeur
   ├─ Navigateur : la console et l'éditeur ──▶ lit Local directement (localhost)
   └─ Projet local (pnpm dev) : l'environnement Local, et le mode test
 
-Serveur de l'outil (docker compose)
+Serveur de l'outil (une seule image, ADR 0021)
   ├─ Outil : API et site ──▶ base de l'outil (Postgres, Valkey)
   │        │ liste fermée d'actions
   │        ▼
@@ -53,7 +53,7 @@ Staging et Production ──▶ API d'administration ──▶ console de l'outi
   - L'outil lit le code, le réimprime après une modification visuelle, et le commite quand l'utilisateur le demande.
   - Ce que les développeurs poussent, l'outil le relit.
   - Un brouillon parti d'un commit plus ancien se fusionne à trois avec le code du moment (`git merge-file`).
-- **L'exécuteur (ADR 0020).** Un conteneur séparé de l'outil fait tout le travail des projets, avec un dossier et un utilisateur système par projet : récupérer et pousser le dépôt, installer, `tsc`, le lint, drizzle-kit, le serveur de langage de l'éditeur de code. Il fait aussi tourner l'environnement Dev de chaque projet. L'outil ne lui parle que par une liste fermée d'actions, et le code des projets ne voit jamais la base ni les secrets de l'outil.
+- **L'exécuteur (ADR 0020, 0021).** Un processus de l'image de l'outil fait tout le travail des projets, avec un dossier et un utilisateur système par projet : récupérer et pousser le dépôt, installer, `tsc`, le lint, drizzle-kit, le serveur de langage de l'éditeur de code. Il fait aussi tourner l'environnement Dev de chaque projet. L'outil ne lui parle que par une liste fermée d'actions, et le code des projets ne voit jamais la base ni les secrets de l'outil.
 - **Quatre environnements (ADR 0020).** Local (la machine du développeur, lue par le navigateur), Dev (dans l'exécuteur, sur `dev`), Staging et Production (chez l'hébergeur).
 - **Une base à part pour les monorepos générés.** `packages/generator/base`, que la plateforme maîtrise entièrement. Rien ne vient de template-monorepo, qui n'a rien à voir avec ce projet.
 - **Nos propres générateurs.** Un par type d'application (API Nest, web Vite, bot Necord, mobile Expo), plus les packages ; pas de `turbo gen`, pour contrôler exactement ce qui est écrit. Ils créent le monorepo de départ d'un projet, et le squelette d'un nouvel élément ; ensuite, le code vit dans le dépôt.
@@ -620,7 +620,7 @@ Les étapes suivantes ont été revues par l'ADR 0019 (13 novembre 2026), puis p
 La maquette finale (60 écrans) passe avant le développement.
 
 5. Le serveur d'exécution et le dépôt :
-   - l'exécuteur et sa liste d'actions, le docker compose de l'outil ;
+   - l'exécuteur et sa liste d'actions, l'image unique de l'outil (ADR 0021) ;
    - un projet sans dépôt distant (git local), ou l'URL et le jeton d'un dépôt ;
    - les branches par environnement, et les branches protégées ;
    - les brouillons, la fenêtre « Changements » et le commit ;

@@ -1,6 +1,7 @@
 # 0020. Quatre environnements, l'exécuteur et les conventions du code
 
 Date : 15 novembre 2026. Statut : accepté. Complète l'ADR 0019, et en remplace les points cités plus bas.
+Sa section « L'infrastructure » est remplacée par l'ADR 0021 : une seule image.
 
 ## Contexte
 

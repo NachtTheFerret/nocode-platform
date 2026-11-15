@@ -1,0 +1,250 @@
+import { useQueries } from "@tanstack/react-query";
+import {
+  Braces,
+  ChevronRight,
+  File,
+  FileCode,
+  Folder,
+  FolderOpen,
+  Link2,
+  Lock,
+  Package,
+} from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+
+import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
+import type { RepositoryTree } from "#src/api/generated/api.schemas";
+import { languageOf, readOnlyReason } from "#src/lib/files";
+import { cn } from "#src/lib/utils";
+
+export type TreeEntry = RepositoryTree["entries"][number];
+
+/** A line of the tree: an entry, or what stands for the content of a folder not read yet. */
+type Row =
+  | { kind: "entry"; entry: TreeEntry; level: number; setSize: number; position: number }
+  | { kind: "loading" | "failed"; folder: string; level: number };
+
+function iconOf(entry: TreeEntry, expanded: boolean) {
+  if (entry.type === "folder") return expanded ? FolderOpen : Folder;
+  if (entry.type === "symlink") return Link2;
+  if (entry.type === "submodule") return Package;
+  const language = languageOf(entry.path);
+  return language === "json" ? Braces : language === "text" ? File : FileCode;
+}
+
+/**
+ * The files of a branch, as a tree that reads each folder once it is opened. The keyboard moves
+ * in it as in any tree: up and down, right to open or go in, left to close or go up, Enter to open
+ * a file. A file changed in the page carries M; a file written by a tool, a lock.
+ */
+export function FileExplorer({
+  projectId,
+  branch,
+  selected,
+  modified,
+  expanded,
+  onToggle,
+  onOpen,
+}: {
+  projectId: string;
+  branch: string;
+  /** The file open in the editor. */
+  selected: string | undefined;
+  /** The files changed in the page, on this branch. */
+  modified: ReadonlySet<string>;
+  expanded: ReadonlySet<string>;
+  onToggle: (folder: string, open: boolean) => void;
+  onOpen: (entry: TreeEntry) => void;
+}) {
+  const folders = ["", ...expanded];
+  const queries = useQueries({
+    queries: folders.map((path) =>
+      getReadRepositoryTreeQueryOptions(
+        projectId,
+        { branch, path },
+        { query: { staleTime: 30_000 } },
+      ),
+    ),
+  });
+  const byFolder = new Map(folders.map((path, index) => [path, queries[index]!]));
+
+  const rows: Row[] = [];
+  const walk = (folder: string, level: number) => {
+    const query = byFolder.get(folder);
+    if (!query?.data) {
+      rows.push({ kind: query?.isError ? "failed" : "loading", folder, level });
+      return;
+    }
+    const { entries } = query.data;
+    entries.forEach((entry, index) => {
+      rows.push({ kind: "entry", entry, level, setSize: entries.length, position: index + 1 });
+      if (entry.type === "folder" && expanded.has(entry.path)) walk(entry.path, level + 1);
+    });
+  };
+  walk("", 1);
+  const entries = rows.flatMap((row) => (row.kind === "entry" ? [row] : []));
+
+  const [focused, setFocused] = useState<string>();
+  const tree = useRef<HTMLDivElement>(null);
+  // The row that takes the Tab: the one the keyboard was on, the open file, or the first.
+  const current =
+    entries.find((row) => row.entry.path === focused)?.entry.path ??
+    entries.find((row) => row.entry.path === selected)?.entry.path ??
+    entries[0]?.entry.path;
+
+  const focus = (path: string) => {
+    setFocused(path);
+    tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus();
+  };
+
+  // The open file in sight, once its folders are read.
+  useEffect(() => {
+    if (selected === undefined) return;
+    tree.current
+      ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(selected)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selected, rows.length]);
+
+  const activate = (entry: TreeEntry) => {
+    if (entry.type === "folder") onToggle(entry.path, !expanded.has(entry.path));
+    else if (entry.type !== "submodule") onOpen(entry);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = entries.findIndex((row) => row.entry.path === current);
+    const row = entries[index];
+    if (!row) return;
+    const { entry } = row;
+    const isOpen = entry.type === "folder" && expanded.has(entry.path);
+    let next: string | undefined;
+    switch (event.key) {
+      case "ArrowDown":
+        next = entries[index + 1]?.entry.path;
+        break;
+      case "ArrowUp":
+        next = entries[index - 1]?.entry.path;
+        break;
+      case "Home":
+        next = entries[0]?.entry.path;
+        break;
+      case "End":
+        next = entries.at(-1)?.entry.path;
+        break;
+      case "ArrowRight":
+        if (entry.type !== "folder") return;
+        if (!isOpen) onToggle(entry.path, true);
+        else if (entries[index + 1]?.level === row.level + 1) next = entries[index + 1]!.entry.path;
+        break;
+      case "ArrowLeft": {
+        if (isOpen) {
+          onToggle(entry.path, false);
+          break;
+        }
+        const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+        if (parent !== "") next = parent;
+        break;
+      }
+      case "Enter":
+      case " ":
+        activate(entry);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    if (next !== undefined) focus(next);
+  };
+
+  return (
+    // The tree takes the keys of its rows: each row is a treeitem, focused in turn (roving).
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the tree role is on it
+    <div
+      ref={tree}
+      role="tree"
+      aria-label={`Fichiers de la branche ${branch}`}
+      onKeyDown={onKeyDown}
+      className="flex flex-col py-1 text-sm"
+    >
+      {rows.map((row) => {
+        const indent = { paddingLeft: `${(row.level - 1) * 0.875 + 0.5}rem` };
+        if (row.kind !== "entry") {
+          return (
+            <div
+              key={`${row.kind}:${row.folder}`}
+              style={indent}
+              className={cn(
+                "py-1 pr-2 text-xs",
+                row.kind === "failed" ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {row.kind === "failed"
+                ? "Ce dossier n'a pas pu se lire."
+                : row.folder === ""
+                  ? "Lecture des fichiers…"
+                  : "Lecture du dossier…"}
+            </div>
+          );
+        }
+        const { entry } = row;
+        const isFolder = entry.type === "folder";
+        const isOpen = isFolder && expanded.has(entry.path);
+        const Icon = iconOf(entry, isOpen);
+        const isModified = modified.has(entry.path);
+        const locked = !isFolder && readOnlyReason(entry.path) !== undefined;
+        const submodule = entry.type === "submodule";
+        return (
+          <div
+            key={entry.path}
+            role="treeitem"
+            data-path={entry.path}
+            aria-level={row.level}
+            aria-setsize={row.setSize}
+            aria-posinset={row.position}
+            aria-expanded={isFolder ? isOpen : undefined}
+            aria-selected={entry.path === selected}
+            aria-disabled={submodule || undefined}
+            // Its name and its marks, said whole: a row's text alone leaves the marks out.
+            aria-label={[
+              entry.name,
+              locked && "lecture seule",
+              isModified && "modifié dans cette page",
+              submodule && "sous-module",
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            tabIndex={entry.path === current ? 0 : -1}
+            title={submodule ? "Sous-module : son code est dans un autre dépôt" : entry.path}
+            style={indent}
+            onClick={() => {
+              setFocused(entry.path);
+              activate(entry);
+            }}
+            onFocus={() => setFocused(entry.path)}
+            className={cn(
+              "flex cursor-default items-center gap-1.5 py-1 pr-2 outline-none select-none hover:bg-row-hover focus-visible:bg-row-focus focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset pointer-coarse:min-h-11",
+              entry.path === selected && "bg-selected font-medium",
+              submodule && "text-muted-foreground",
+            )}
+          >
+            <ChevronRight
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform duration-base",
+                !isFolder && "invisible",
+                isOpen && "rotate-90",
+              )}
+            />
+            <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+            {locked && <Lock aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
+            {isModified && (
+              <span aria-hidden className="shrink-0 font-mono text-xs text-status-waiting">
+                M
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

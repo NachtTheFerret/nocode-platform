@@ -46,6 +46,12 @@ export const newProjectLink = () => linkOptions({ to: "/projects/new" });
 export const projectLink = (project: string) =>
   linkOptions({ to: "/projects/$project", params: { project } });
 
+/** The editor of a project: the files of a branch, and the one open. */
+export const projectEditorLink = (
+  project: string,
+  search: { branch?: string; path?: string } = {},
+) => linkOptions({ to: "/projects/$project/editor", params: { project }, search });
+
 /** The settings of a project: its name, its applications, its deletion. */
 export const projectSettingsLink = (project: string, hash?: string) =>
   linkOptions({ to: "/projects/$project/settings", params: { project }, hash });

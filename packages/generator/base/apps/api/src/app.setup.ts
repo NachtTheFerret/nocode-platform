@@ -5,6 +5,7 @@ import type { z } from "zod";
 import { createSchema } from "zod-openapi";
 
 import { localCors } from "#src/admin/local";
+import { TEST_WRITES } from "#src/admin/test.controller";
 import { type ApiEnv, ENV } from "#src/env";
 
 /**
@@ -20,10 +21,12 @@ export const APP_OPTIONS = {
 /** Application-level settings, shared by the server and the tests. */
 export function configureApp(app: INestApplication) {
   app.useLogger(app.get(Logger));
+  const development = app.get<ApiEnv>(ENV).NODE_ENV !== "production";
   // Before every other rule: the console of the platform reads Local from a browser.
-  if (app.get<ApiEnv>(ENV).NODE_ENV !== "production") app.use(localCors);
+  if (development) app.use(localCors);
   app.useSecurityHeaders();
-  app.enableCsrfProtection();
+  // In development, the test mode of the console writes from its own site, behind the key.
+  app.enableCsrfProtection(development ? { exclude: TEST_WRITES } : {});
   return app;
 }
 

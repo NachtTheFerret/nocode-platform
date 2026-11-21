@@ -3,7 +3,7 @@ import { Settings } from "lucide-react";
 
 import { DevDeployment } from "#src/components/dev-deployment";
 import { usePlace } from "#src/components/environment-state";
-import { LoadError, Loading, QueryState } from "#src/components/load-state";
+import { LoadError, Loading, MissingEnvironment } from "#src/components/load-state";
 import { LocalLink, useLocalKey } from "#src/components/local-link";
 import {
   ApplicationCards,
@@ -20,7 +20,7 @@ import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { UNVERIFIED } from "#src/lib/environment";
-import { environmentSettingsLink, type EnvironmentPlace, homeLink, runsLink } from "#src/lib/links";
+import { environmentSettingsLink, type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { lastLocalHealth } from "#src/lib/local/relay";
 import { PROBLEM } from "#src/lib/runs";
 
@@ -37,17 +37,17 @@ function EnvironmentPage() {
     params.environment,
   );
   const health = useEnvironmentHealth(place);
-  // Local (ADR 0020): read by this browser, once it has the key.
-  const key = useLocalKey(place?.projectId ?? "", place?.environmentId ?? "");
   // Its ids once the list of the projects names them: the address gives the identifiers.
   const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
+  // Local (ADR 0020): read by this browser, once it has the key.
+  const key = useLocalKey(ids.projectId, ids.environmentId);
   const crumbs = environmentCrumbs(
     ids,
     { project: project?.name, environment: environment?.name, missing },
     { label: "Tableau de bord" },
   );
 
-  if (!environment) {
+  if (!project || !environment || !place) {
     const title = missing ? "Environnement introuvable" : "Environnement";
     return (
       <>
@@ -55,32 +55,19 @@ function EnvironmentPage() {
         <PageHeader crumbs={crumbs} />
         <PageBody>
           <PageHeading>{title}</PageHeading>
-          <QueryState
-            query={projects}
-            loading="Chargement…"
-            error="L'environnement n'a pas pu se charger."
-          >
-            {() => (
-              <p>
-                Cet environnement n'existe pas, ou plus.{" "}
-                <Link {...homeLink()} className="underline underline-offset-4">
-                  Revenir aux projets
-                </Link>
-              </p>
-            )}
-          </QueryState>
+          <MissingEnvironment query={projects} />
         </PageBody>
       </>
     );
   }
 
-  const local = environment.readByBrowser && place !== undefined;
+  const local = environment.readByBrowser;
   // Local not started: nothing answers on this machine. Its last values, greyed.
   const asleep =
     local &&
     health.data?.environment.state !== "up" &&
     health.data?.applications.every((application) => application.state === "unreachable") === true;
-  const last = asleep && place ? lastLocalHealth(place.environmentId) : null;
+  const last = asleep ? lastLocalHealth(place.environmentId) : null;
   // Until this browser has the key, the card that links Local says it all; asleep, the card too,
   // when nothing was ever read.
   const hidden = (local && key === null) || (asleep && last === null);
@@ -103,7 +90,7 @@ function EnvironmentPage() {
   );
   return (
     <>
-      <PageTitle parts={["Tableau de bord", environment.name, project?.name]} />
+      <PageTitle parts={["Tableau de bord", environment.name, project.name]} />
       <PageHeader
         crumbs={crumbs}
         environment={environment}
@@ -127,16 +114,16 @@ function EnvironmentPage() {
 
         {/* Dev: what the executor runs, read apart from its health, which says nothing when
             Dev does not answer, and its deploy says why. */}
-        {environment.deployedByTool && place && (
+        {environment.deployedByTool && (
           <DevDeployment projectId={place.projectId} environmentId={place.environmentId} />
         )}
 
-        {local && place && (
+        {local && (
           <LocalLink
             projectId={place.projectId}
             environmentId={place.environmentId}
             applications={environment.deployments.flatMap((deployment) => {
-              const application = project?.applications.find(
+              const application = project.applications.find(
                 (candidate) => candidate.id === deployment.applicationId,
               );
               return application ? [{ name: application.name, url: deployment.url }] : [];
@@ -151,7 +138,7 @@ function EnvironmentPage() {
           <LoadError onRetry={health.refetch} actions={toSettings}>
             {UNVERIFIED}.
           </LoadError>
-        ) : !data || !project ? (
+        ) : !data ? (
           <Loading>Vérification de l'environnement…</Loading>
         ) : (
           <div
@@ -205,7 +192,7 @@ function EnvironmentPage() {
               environmentName={environment.name}
               health={data}
             />
-            <FluxAndResources ids={ids} />
+            <FluxAndResources ids={ids} project={project} environment={environment} />
           </div>
         )}
       </PageBody>

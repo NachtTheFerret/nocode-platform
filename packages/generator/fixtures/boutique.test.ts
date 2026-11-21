@@ -302,6 +302,15 @@ describe("the project generated from the definition", () => {
     });
 
     it.each([
+      ["every line is within the limit", [{ quantity: 1 }, { quantity: 10 }], 201],
+      ["a line is over it", [{ quantity: 1 }, { quantity: 11 }], 400],
+    ])("checks each line of a request in a loop: %s", async (_name, lines, status) => {
+      const response = await (await client()).post("/generated-lines").send({ lines });
+
+      expect(response.status).toBe(status);
+    });
+
+    it.each([
       "count=0&active=true",
       "count=1001&active=true",
       "count=x&active=true",

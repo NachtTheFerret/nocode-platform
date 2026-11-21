@@ -38,7 +38,13 @@ import {
   TABLES,
   workflowFile,
 } from "./layout";
-import { camelCase, eventVariable, workflowClass, workflowFile as fileName } from "./names";
+import {
+  camelCase,
+  compareText,
+  eventVariable,
+  workflowClass,
+  workflowFile as fileName,
+} from "./names";
 import { forEachStep } from "./steps";
 import { type CodePaths, workflowSource } from "./workflow";
 
@@ -90,7 +96,7 @@ export class DefinitionError extends Error {
   }
 }
 
-const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+const byId = (a: { id: string }, b: { id: string }) => compareText(a.id, b.id);
 
 /** Two ids that give one variable would overwrite each other. */
 function refuseSameVariable(
@@ -350,7 +356,7 @@ export function generate(
     });
   }
   for (const [name, { blocks: withBlocks }] of [...packages].toSorted(([a], [b]) =>
-    a.localeCompare(b),
+    compareText(a, b),
   )) {
     files.push(...packageFiles(name, withBlocks));
   }

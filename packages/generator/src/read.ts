@@ -36,14 +36,20 @@ export function readDefinition(directory: string): ReadDefinition {
       .toSorted()
       .flatMap((file) => {
         const name = file.slice(0, -".json".length);
-        const content = parse(join(path, file), `${folder}/${name}`);
+        const document = `${folder}/${name}`;
+        const content = parse(join(path, file), document);
         if (content === undefined) {
+          return [];
+        }
+        if (content === null) {
+          const message = "The file holds null, not a document";
+          issues.push({ document, path: "", code: "unreadable", message });
           return [];
         }
         const { id } = content as { id?: unknown };
         if (id !== name) {
           issues.push({
-            document: `${folder}/${name}`,
+            document,
             path: "id",
             code: "wrong_file_name",
             message: `The file is named ${name} and its id is ${String(id)}`,

@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join, resolve } from "node:path";
 
 /**
- * The git branch checked out where `folder` is, or one of its parents: what Local runs (ADR
- * 0020). None when it is not in a repository, or not on a branch (a commit checked out).
+ * The git branch checked out where `folder` is, or one of its parents: the branch Local runs.
+ * None when it is not in a repository, or not on a branch (a commit checked out).
  */
 export async function branchOf(folder: string): Promise<string | null> {
   let current = resolve(folder);

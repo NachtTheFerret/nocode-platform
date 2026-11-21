@@ -1,5 +1,6 @@
 // oxlint-disable unicorn/no-thenable -- `then` is a key of the format, holding an array
 
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import type { Event, Issue, Workflow } from "@repo/definition";
 import { afterEach, describe, expect, it } from "vitest";
@@ -33,7 +35,9 @@ import {
   readDefinition,
   mergeGeneration,
 } from "./index";
+import { BASE_OPERATIONS } from "./layout";
 import { baseFiles, testsAfter } from "./monorepo";
+import { compareText } from "./names";
 
 // What the generated code does is tested by running it in a project apart: check-project.ts.
 // Here, what surrounds it: the files, the versions and the documents.
@@ -88,6 +92,32 @@ function issuesOf(run: () => unknown): Issue[] {
   return [];
 }
 
+/**
+ * The methods of a controller that a decorator of a route marks: each is an operation of the API.
+ * Its members are indented once, the lines of a decorator's arguments more.
+ */
+function routeMethods(source: string) {
+  const methods: string[] = [];
+  let routed = false;
+  for (const line of source.split("\n")) {
+    if (/^ {2}@(Get|Post|Put|Patch|Delete|All|Head|Options)\(/.test(line)) {
+      routed = true;
+    }
+    const method = /^ {2}(?:async )?([A-Za-z_$][\w$]*)\(/.exec(line);
+    if (routed && method) {
+      methods.push(method[1]!);
+      routed = false;
+    }
+  }
+  return methods;
+}
+
+/** The workflow of the operations that refuses a line over ten: a loop that uses no context. */
+function checkLines(): Json {
+  const path = join(import.meta.dirname, "../fixtures/operations/workflows/check-lines.json");
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
 const temporary: string[] = [];
 
 /** A folder for one test, removed after it. */
@@ -111,6 +141,29 @@ describe("generate", () => {
     documents.tables.reverse();
 
     expect(generate(documents).files.map((file) => file.path)).toEqual(first);
+  });
+
+  it("orders by code unit, whatever the language of the machine", () => {
+    const documents = boutique();
+    documents.tables.push(
+      { id: "a_b", version: 1, columns: {} },
+      { id: "a1", version: 1, columns: {} },
+    );
+
+    const tables = generate(documents)
+      .files.map((file) => file.path)
+      .filter((path) => path.startsWith("packages/db/src/tables/"));
+
+    expect(tables).toEqual(
+      ["a1", "a_b", "orders", "products"].map((id) => `packages/db/src/tables/${id}.ts`),
+    );
+    expect(["b", "a_b", "a1", "B", "a-b"].toSorted(compareText)).toEqual([
+      "B",
+      "a-b",
+      "a1",
+      "a_b",
+      "b",
+    ]);
   });
 
   it("files the code by module, as a project written by hand", () => {
@@ -618,13 +671,26 @@ describe("generate", () => {
     expect(issuesOf(() => generate(documents))).toEqual([]);
   });
 
-  it("refuses an HTTP workflow whose method would be an operation of the admin API", () => {
-    const documents = boutique();
-    documents.workflows.push(httpWorkflow("admin-list-runs"));
+  it.each(["admin-list-runs", "admin-run-facets", "admin-test-start-run"])(
+    "refuses an HTTP workflow %s, whose method would be an operation of the admin API",
+    (id) => {
+      const documents = boutique();
+      documents.workflows.push(httpWorkflow(id));
 
-    expect(issuesOf(() => generate(documents))).toContainEqual(
-      expect.objectContaining({ document: "workflows/admin-list-runs", code: "same_operation" }),
-    );
+      expect(issuesOf(() => generate(documents))).toContainEqual(
+        expect.objectContaining({ document: `workflows/${id}`, code: "same_operation" }),
+      );
+    },
+  );
+
+  it("knows every operation of the controllers of the base", () => {
+    const api = join(import.meta.dirname, "../base/apps/api/src");
+    const operations = readdirSync(api, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".controller.ts"))
+      .flatMap((file) => routeMethods(readFileSync(join(api, file), "utf8")));
+
+    expect(operations.length).toBeGreaterThan(10);
+    expect(operations.toSorted()).toEqual([...BASE_OPERATIONS.keys()].toSorted());
   });
 
   it("gives every app the admin API", () => {
@@ -719,6 +785,177 @@ describe("generate", () => {
 
     expect(source).toContain("const xThenLoopCtx = xThenCtx.scope(");
     expect(source).not.toContain("const xThenCtx = xThenCtx");
+  });
+
+  it("gives a loop whose steps use no context no scope, and goes over its items as they are", () => {
+    const documents = boutique();
+    documents.workflows.push(checkLines());
+
+    const source = contentOf(generate(documents).files, `${SRC}/workflows/check-lines.ts`);
+
+    expect(source).toContain("for (const line of eachLineItems) {");
+    expect(source).not.toContain("LoopCtx");
+    expect(source).not.toContain("lineIndex");
+    // Nothing uses the context of the run either.
+    expect(source).toContain(
+      "async run(_ctx: WorkflowContext, input: z.output<typeof checkLinesInput>)",
+    );
+  });
+
+  it("gives a branch whose loop uses no context no context of its own", () => {
+    const documents = boutique();
+    const lines = checkLines();
+    documents.workflows.push({
+      ...lines,
+      steps: [{ id: "when", op: "if", cond: true, then: lines.steps }],
+    });
+
+    const source = contentOf(generate(documents).files, `${SRC}/workflows/check-lines.ts`);
+
+    expect(source).toContain("for (const line of eachLineItems) {");
+    expect(source).not.toContain("ThenCtx");
+  });
+
+  /** A workflow with one loop over two rounds. */
+  const rounds = (body: Json[], items: Json = [1, 2], trigger?: Json): Json => ({
+    id: "rounds-job",
+    version: 1,
+    trigger: trigger ?? { type: "event", event: "order.delivered" },
+    steps: [{ id: "rounds", op: "loop", items, as: "round", steps: body }],
+  });
+  const roundsSource = (workflow: Json) => {
+    const documents = boutique();
+    documents.workflows.push(workflow);
+    return contentOf(generate(documents).files, `${SRC}/workflows/rounds-job.ts`);
+  };
+  const refuse = (id = "refuse") => ({ id, op: "fail", status: 400 });
+
+  it.each([
+    [
+      "steps that use a scope per round",
+      [step("nap")],
+      undefined,
+      "[roundIndex] of roundsItems.entries()",
+    ],
+    [
+      "steps that use no context",
+      [refuse()],
+      { type: "http", method: "POST", path: "/rounds" },
+      "_round of roundsItems",
+    ],
+  ])("does not name the item of a loop its %s do not read", (_name, body, trigger, header) => {
+    const source = roundsSource(rounds(body, [1, 2], trigger));
+
+    expect(source).toContain(`for (const ${header}) {`);
+    expect(source).not.toMatch(/[\s,[]round\b/);
+  });
+
+  it("still journals the items of a durable loop that come from an expression", () => {
+    const body = [{ id: "too_big", op: "if", cond: { ref: "round" }, then: [refuse()] }];
+
+    const source = roundsSource(rounds(body, { expr: "[1, 2]" }));
+
+    expect(source).toContain('const roundsItems = await ctx.step("rounds", async () => ([1, 2]));');
+    expect(source).toContain("for (const round of roundsItems) {");
+    expect(source).not.toContain("LoopCtx");
+    expect(source).toContain("async run(ctx: WorkflowContext)");
+  });
+
+  it("keeps a scope per round for a condition journaled in a loop: each round has its key", () => {
+    const body = [{ id: "too_big", op: "if", cond: { expr: "round > 1" }, then: [refuse()] }];
+
+    const source = roundsSource(rounds(body));
+
+    expect(source).toContain("for (const [roundIndex, round] of roundsItems.entries()) {");
+    expect(source).toContain("const roundsLoopCtx = ctx.scope(`rounds.${roundIndex}`);");
+    expect(source).toContain('await roundsLoopCtx.step("too_big"');
+  });
+
+  it("journals a condition of a branch in the context around it: the keys of the runs under way", () => {
+    const inner = { id: "inner", op: "if", cond: { expr: "1 > 0" }, then: [refuse()] };
+
+    const source = roundsSource({
+      ...rounds([]),
+      steps: [{ id: "x", op: "if", cond: true, then: [inner] }],
+    });
+
+    expect(source).toContain('await ctx.step("inner"');
+    expect(source).not.toContain("xThenCtx");
+  });
+
+  it("keeps the context of a branch where a loop is next to a journaled condition: its key stays", () => {
+    const inner = { id: "inner", op: "if", cond: { expr: "1 > 0" }, then: [refuse()] };
+    const loop = rounds([refuse("too_many")]).steps[0];
+
+    const source = roundsSource({
+      ...rounds([]),
+      steps: [{ id: "x", op: "if", cond: true, then: [loop, inner] }],
+    });
+
+    expect(source).toContain('const xThenCtx = ctx.scope("x.then");');
+    expect(source).toContain('await xThenCtx.step("inner"');
+  });
+
+  /** A request with a step `order` that nothing reads, unless the code of the step after it does. */
+  const readByCode = (code: string) => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("probe"),
+      steps: [
+        { id: "order", op: "db.get", table: "products", where: { name: "x" } },
+        { id: "note", op: "code", code },
+      ],
+    });
+    return contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+  };
+
+  it.each([
+    ["a property", "void globalThis.order;"],
+    ["an optional property", "void globalThis?.order;"],
+    ["a string", `void "order"; void 'order';`],
+    ["the text of a template", "void `order ${1}`;"],
+    ["a comment", "// order\nvoid 0;"],
+    ["a block comment", "/* order */ void 0;"],
+    ["a regular expression", "void /order/.test('');"],
+  ])("does not read a step that code names in %s", (_name, code) => {
+    expect(readByCode(code)).not.toContain("const order =");
+  });
+
+  it.each([
+    ["in a template", "void `${order.id}`;"],
+    ["in a template in a template", "void `a${`b${order.id}`}`;"],
+    ["spread", "void { ...order };"],
+    ["as a shorthand", "void { order };"],
+    ["after a regular expression with a quote", "void (/'/g.test('') && order.id);"],
+    ["between two divisions", "void ((1 + 2) / order.id / 3);"],
+    ["after a slash it cannot read", "if (true) {}\n/'/.test('') && void order;"],
+  ])("reads a step that code names %s", (_name, code) => {
+    expect(readByCode(code)).toContain("const order =");
+  });
+
+  it("takes no input that code names in a string or a comment only", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("probe"),
+      input: { q: { type: "string" } },
+      steps: [{ id: "note", op: "code", code: '// input\nvoid "input.q";' }],
+    });
+
+    const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+
+    expect(source).toContain("async run(ctx: WorkflowContext) {");
+  });
+
+  it("names no context that an expression says only in a string", () => {
+    const documents = boutique();
+    documents.workflows.push({
+      ...httpWorkflow("probe"),
+      steps: [{ id: "no", op: "fail", status: 400, message: { expr: "'no ctx here'" } }],
+    });
+
+    const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+
+    expect(source).toContain("async run() {");
   });
 
   it("reads a key that starts with a digit as a string, and an index as a number", () => {
@@ -1051,6 +1288,37 @@ describe("blockFolders", () => {
   });
 });
 
+describe("the command blocks", () => {
+  /** The command line, as `pnpm --filter @repo/generator blocks` runs it. */
+  function blocks(project: string, definition: string) {
+    const loader = pathToFileURL(join(import.meta.dirname, "loader.ts")).href;
+    const cli = join(import.meta.dirname, "cli.ts");
+    return spawnSync(process.execPath, ["--import", loader, cli, "blocks", project, definition], {
+      encoding: "utf8",
+    });
+  }
+
+  it("refuses a block id found in two folders, naming both, before it reads or writes a block", () => {
+    const project = temporaryFolder("project-");
+    const definition = temporaryFolder("definition-");
+    const folders = ["apps/api/src/blocks", "apps/api/src/billing/blocks"];
+    for (const folder of folders) {
+      mkdirSync(join(project, folder), { recursive: true });
+      // A block that is imported stops the command.
+      writeFileSync(join(project, folder, "send.ts"), 'throw new Error("imported");\n');
+    }
+
+    const result = blocks(project, definition);
+
+    expect(result.status).toBe(1);
+    for (const folder of folders) {
+      expect(result.stderr).toContain(`  ${folder}\n`);
+    }
+    expect(result.stderr).not.toContain("imported");
+    expect(existsSync(join(definition, "blocks"))).toBe(false);
+  }, 30_000);
+});
+
 describe("generateMonorepo", () => {
   const files = () => generateMonorepo(boutique()).files;
 
@@ -1098,7 +1366,7 @@ describe("generateMonorepo", () => {
     expect(
       files()
         .filter((file) =>
-          /feature:|pnpm features|ADR \d|docs\/decisions|\bbot\b|Discord|\.tanstack|apps\/(web|e2e)/.test(
+          /feature:|pnpm features|ADR[\s*]+\d|docs\/decisions|\bbot\b|Discord|\.tanstack|apps\/(web|e2e)/.test(
             file.content,
           ),
         )
@@ -1180,6 +1448,15 @@ describe("generateMonorepo", () => {
     ["  --shop__2--", "shop-2"],
   ])("names the project %s as %s", (title, name) => {
     expect(projectName(title)).toBe(name);
+  });
+
+  it("writes the name of the project as it is, whatever $ it holds", () => {
+    const documents = boutique();
+    documents.project.name = "Prix $& $$ $' $`";
+
+    const readme = contentOf(generateMonorepo(documents).files, "README.md");
+
+    expect(readme.split("\n")[0]).toBe("# Prix $& $$ $' $`");
   });
 
   it("refuses a project whose name gives no name for its folders", () => {
@@ -1951,6 +2228,18 @@ describe("readDefinition", () => {
     });
   });
 
+  it("reports a document that is null, and leaves it out", () => {
+    const path = folder();
+    writeFileSync(join(path, "data", "orders.json"), "null");
+
+    const { documents, issues } = readDefinition(path);
+
+    expect(issues).toEqual([
+      expect.objectContaining({ document: "data/orders", path: "", code: "unreadable" }),
+    ]);
+    expect(documents.tables).toEqual([]);
+  });
+
   it("reports a project that is missing", () => {
     expect(readDefinition(temporaryFolder("definition-")).issues[0]).toMatchObject({
       document: "project",
@@ -2001,6 +2290,20 @@ describe("blockDocument", () => {
     });
 
     expect(document.input).toMatchObject({ required: ["email"] });
+  });
+
+  it("describes a date as a date and time in a string, and what JSON Schema cannot say as anything", () => {
+    const document = blockDocument("stamp", {
+      name: "Dater",
+      input: z.object({ at: z.date(), since: z.coerce.date(), count: z.bigint() }),
+      output: z.object({ at: z.date() }),
+    });
+
+    const dateTime = { type: "string", format: "date-time" };
+    const input = document.input as Json;
+    expect(input.properties).toEqual({ at: dateTime, since: dateTime, count: {} });
+    expect(input.required).toEqual(["at", "since", "count"]);
+    expect((document.output as Json).properties).toEqual({ at: dateTime });
   });
 
   it("files the block in the module of its folder, or at the root", () => {

@@ -17,6 +17,7 @@ import { format, type FormatConfig } from "oxfmt";
 
 import type { GeneratedFile, Versions } from "./generate";
 import { type BaseOptions, generateMonorepo } from "./monorepo";
+import { compareText } from "./names";
 
 /** What a generation leaves for the next one: kept by the platform, not in the project. */
 export interface GenerationState {
@@ -121,7 +122,7 @@ export function mergeGeneration(
     }
   }
 
-  for (const [path, after] of [...generated].toSorted(([a], [b]) => a.localeCompare(b))) {
+  for (const [path, after] of [...generated].toSorted(([a], [b]) => compareText(a, b))) {
     const before = base[path];
     // Whatever the project made of it, the generation has nothing new for it.
     if (before === after) {

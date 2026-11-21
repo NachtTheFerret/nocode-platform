@@ -1,0 +1,40 @@
+{
+  "id": "check-lines",
+  "version": 1,
+  "trigger": {
+    "type": "http",
+    "method": "POST",
+    "path": "/generated-lines"
+  },
+  "input": {
+    "lines": {
+      "type": "json"
+    }
+  },
+  "steps": [
+    {
+      "id": "each_line",
+      "op": "loop",
+      "items": {
+        "ref": "input.lines"
+      },
+      "as": "line",
+      "steps": [
+        {
+          "id": "too_many",
+          "op": "if",
+          "cond": {
+            "expr": "line.quantity > 10"
+          },
+          "then": [
+            {
+              "id": "refuse",
+              "op": "fail",
+              "status": 400
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

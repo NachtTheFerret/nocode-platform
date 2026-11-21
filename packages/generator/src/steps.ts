@@ -36,7 +36,5 @@ export function eventsOfSteps(list: Step[]) {
       waits.add(step.event);
     }
   });
-  const sorted = (names: Set<string>) =>
-    [...names].toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  return { emits: sorted(emits), waits: sorted(waits) };
+  return { emits: [...emits].toSorted(), waits: [...waits].toSorted() };
 }

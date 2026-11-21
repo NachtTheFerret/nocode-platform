@@ -1,12 +1,12 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { EnvironmentForm } from "#src/components/environment-form";
 import { usePlace } from "#src/components/environment-state";
-import { QueryState } from "#src/components/load-state";
+import { MissingEnvironment } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader, ProductionMark } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
-import { type EnvironmentPlace, homeLink } from "#src/lib/links";
+import type { EnvironmentPlace } from "#src/lib/links";
 
 export const Route = createFileRoute("/projects/$project/environments/$environment/settings/")({
   component: EnvironmentSettingsPage,
@@ -34,20 +34,7 @@ function EnvironmentSettingsPage() {
         <PageHeader width="form" crumbs={crumbs} />
         <PageBody width="form">
           <PageHeading>{title}</PageHeading>
-          <QueryState
-            query={projects}
-            loading="Chargement…"
-            error="L'environnement n'a pas pu se charger."
-          >
-            {() => (
-              <p>
-                Cet environnement n'existe pas, ou plus.{" "}
-                <Link {...homeLink()} className="underline underline-offset-4">
-                  Revenir aux projets
-                </Link>
-              </p>
-            )}
-          </QueryState>
+          <MissingEnvironment query={projects} />
         </PageBody>
       </>
     );

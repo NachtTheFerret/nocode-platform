@@ -1,14 +1,14 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ListTree } from "lucide-react";
 import { z } from "zod";
 
 import { usePlace } from "#src/components/environment-state";
-import { QueryState } from "#src/components/load-state";
+import { MissingEnvironment } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { WORKFLOW_TABS, WorkflowView } from "#src/components/workflow-view";
-import { type EnvironmentPlace, homeLink, runsLink, workflowsLink } from "#src/lib/links";
+import { type EnvironmentPlace, runsLink, workflowsLink } from "#src/lib/links";
 
 // In `$workflow/index.tsx`: a route file whose name starts with `$` reloads the page of a browser
 // test.
@@ -52,20 +52,7 @@ function WorkflowPage() {
         <PageHeader crumbs={crumbs} />
         <PageBody>
           <PageHeading>{title}</PageHeading>
-          <QueryState
-            query={projects}
-            loading="Chargement…"
-            error="Le workflow n'a pas pu se charger."
-          >
-            {() => (
-              <p>
-                Cet environnement n'existe pas, ou plus.{" "}
-                <Link {...homeLink()} className="underline underline-offset-4">
-                  Revenir aux projets
-                </Link>
-              </p>
-            )}
-          </QueryState>
+          <MissingEnvironment query={projects} error="Le workflow n'a pas pu se charger." />
         </PageBody>
       </>
     );

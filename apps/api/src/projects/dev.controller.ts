@@ -22,6 +22,7 @@ import { devStateSchema, jobSchema, repositoryErrorSchema } from "@repo/schemas"
 import { z } from "zod";
 
 import { DevService } from "#src/projects/dev.service";
+import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
 
 const environmentParams = z.object({ projectId: z.uuid(), environmentId: z.uuid() });
@@ -55,7 +56,10 @@ const OnDev = () =>
 @UseFilters(ExecutorErrorFilter)
 @Controller("projects/:projectId/environments/:environmentId/dev")
 export class DevController {
-  constructor(@Inject(DevService) private readonly dev: DevService) {}
+  constructor(
+    @Inject(DevService) private readonly dev: DevService,
+    @Inject(EnvironmentHealthService) private readonly health: EnvironmentHealthService,
+  ) {}
 
   /** The commit Dev runs, the head of its branch, its latest deploy, and each application. */
   @Get()
@@ -72,7 +76,14 @@ export class DevController {
   @OnDev()
   @SerializeOptions({ schema: jobSchema })
   @ApiAcceptedResponse({ standardSchema: jobSchema })
-  deployDev(@Param({ schema: environmentParams }) params: z.output<typeof environmentParams>) {
-    return this.dev.deployNow(params.projectId, params.environmentId);
+  async deployDev(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+  ) {
+    try {
+      return await this.dev.deployNow(params.projectId, params.environmentId);
+    } finally {
+      // Its addresses and keys written again: the health read with the old ones is not shared.
+      this.health.forgetHealth(params.environmentId);
+    }
   }
 }

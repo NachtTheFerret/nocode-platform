@@ -33,6 +33,14 @@ export class EnvironmentHealthService {
   }
 
   /**
+   * Forgets the health of an environment, and the one being read, once what it deploys changed
+   * (another key, address, Dev): the next caller reads it again, never with the old ones.
+   */
+  forgetHealth(environmentId: string) {
+    this.reader.forgetHealth(environmentId);
+  }
+
+  /**
    * Calls `read` with the API that reads the runs of the environment, the next one when it fails
    * as an environment fails. None deployed is a 404.
    */

@@ -73,9 +73,12 @@ async function main() {
   // The executor makes a folder for each project, its user's alone.
   await folder(PATHS.workspaces, undefined, 0o711);
 
-  const firstStart = !(await exists(PATHS.secrets));
-  const secrets = await loadSecrets(PATHS.secrets);
-  if (firstStart) log(`secrets made in ${PATHS.secrets}: keep a copy of it apart from the server`);
+  // Made the first time, or added to the file of an older image: either way, the copy kept apart
+  // lacks them.
+  const { secrets, made } = await loadSecrets(PATHS.secrets);
+  if (made) {
+    log(`new secrets written in ${PATHS.secrets}: keep a copy of it apart from the server`);
+  }
 
   const supervised = new Map(
     services({ secrets, env: process.env, users }).map((service) => [
@@ -139,11 +142,12 @@ async function main() {
     });
 
     // Valkey: its configuration and its users, then up before the API, which waits for it.
-    const aclPath = `${PATHS.valkey}/users.acl`;
-    const acl = (await exists(aclPath)) ? await readFile(aclPath, "utf8") : undefined;
-    await file(`${PATHS.valkey}/valkey.conf`, valkeyConfig(), users.valkey);
+    const acl = (await exists(PATHS.valkeyAcl))
+      ? await readFile(PATHS.valkeyAcl, "utf8")
+      : undefined;
+    await file(PATHS.valkeyConfig, valkeyConfig(), users.valkey);
     await file(
-      aclPath,
+      PATHS.valkeyAcl,
       valkeyAcl(acl, {
         api: secrets.valkeyPassword,
         executor: secrets.executorValkeyPassword,

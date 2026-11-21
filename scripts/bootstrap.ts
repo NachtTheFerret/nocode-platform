@@ -2,10 +2,17 @@
 //   pnpm bootstrap [name] [--features files,images | all | none] [--template-version <commit>]
 // On a fresh copy, the features not kept are removed (ADR 0012). Every run names the project,
 // completes the .env files, starts the infrastructure and migrates.
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs, parseEnv } from "node:util";
 
@@ -76,18 +83,120 @@ export function parseFeatures(answer = "") {
 
 /**
  * A secret several apps share, as the API and the executor share EXECUTOR_SECRET: the value one
- * of their .env files holds already, or a new one. Two apps given two values would refuse each
- * other.
+ * of their .env files holds already, in the first of `roots` that has one, or a new one. Two
+ * apps given two values would refuse each other.
  */
-export function sharedSecret(root: string, dirs: string[], name: string) {
-  for (const dir of dirs) {
-    const target = join(root, dir, ".env");
-    const value = existsSync(target) ? parseEnv(readFileSync(target, "utf8"))[name] : undefined;
-    if (value) {
-      return value;
+export function sharedSecret(roots: string[], dirs: string[], name: string) {
+  for (const root of roots) {
+    for (const dir of dirs) {
+      const target = join(root, dir, ".env");
+      const value = existsSync(target) ? parseEnv(readFileSync(target, "utf8"))[name] : undefined;
+      if (value) {
+        return value;
+      }
     }
   }
   return randomBytes(32).toString("hex");
+}
+
+function packageName(root: string) {
+  try {
+    return (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name?: string }).name;
+  } catch {
+    // A worktree whose folder is gone, or a bare repository.
+    return undefined;
+  }
+}
+
+/**
+ * The other worktrees of the repository that hold the project `name` (by default, that of
+ * `root`), by the name of their package.json: the Docker project, so the containers and the
+ * volumes they share with this one. None when git cannot tell.
+ */
+export function otherCheckouts(root: string, name = packageName(root)) {
+  if (!name) {
+    return [];
+  }
+  let listed: string;
+  try {
+    listed = execFileSync("git", ["worktree", "list", "--porcelain"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return [];
+  }
+  return listed
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length).trim())
+    .filter((path) => !samePath(root, path) && packageName(path) === name);
+}
+
+/** Through the links of the paths, as git names them. */
+function samePath(a: string, b: string) {
+  try {
+    return relative(realpathSync(a), realpathSync(b)) === "";
+  } catch {
+    return false;
+  }
+}
+
+/** The volume of docker/compose.yaml that Postgres initialized with the passwords of docker/.env. */
+const POSTGRES_VOLUME = "postgres-data";
+
+/** How long Docker may take to answer: one that is starting or stuck does not answer at all. */
+const DOCKER_TIMEOUT = 30_000;
+
+/**
+ * Whether Docker holds the Postgres volume of the project `name`. Undefined when Docker does not
+ * answer, in `timeout` milliseconds.
+ */
+export function hasPostgresVolume(name: string, timeout = DOCKER_TIMEOUT) {
+  const volume = `${name}_${POSTGRES_VOLUME}`;
+  try {
+    return execSync(`docker volume ls -q --filter "name=^${volume}$"`, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout,
+    })
+      .split("\n")
+      .some((line) => line.trim() === volume);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The first of `roots` whose docker/.env holds the passwords the Postgres volume of `name` was
+ * initialized with: this checkout, or another worktree of the project, which shares its
+ * containers and its volumes. None for a project without a volume yet. Without one, a volume
+ * that exists would refuse new passwords: it stops there.
+ */
+export function passwordsSource(roots: string[], name: string, hasVolume = hasPostgresVolume) {
+  const source = roots.find((root) => existsSync(join(root, "docker", ".env")));
+  if (source !== undefined) {
+    return source;
+  }
+  const volume = `${name}_${POSTGRES_VOLUME}`;
+  const exists = hasVolume(name);
+  if (exists === undefined) {
+    throw new Error(
+      "Docker does not answer, and no docker/.env tells the passwords of the database: " +
+        "start Docker, then run pnpm bootstrap again.",
+    );
+  }
+  if (exists) {
+    throw new Error(
+      `The volume ${volume} exists, but no docker/.env, here or in another worktree of ` +
+        `${name}, holds the passwords it was initialized with: new ones would lock the apps ` +
+        "out of the database. Put back the docker/.env of the checkout that made it, or " +
+        `remove the volume and its data (docker compose -p ${name} down, then docker volume ` +
+        `rm ${volume}), then run pnpm bootstrap again.`,
+    );
+  }
+  return undefined;
 }
 
 /**
@@ -168,6 +277,10 @@ async function bootstrap() {
     throw new Error("The project name needs a letter or a digit.");
   }
 
+  // Before anything changes: a refusal leaves the copy as it was.
+  const roots = [root, ...otherCheckouts(root, name)];
+  const envSource = passwordsSource(roots, name);
+
   // A fresh copy keeps the features chosen; the template itself, its clones and the projects
   // set up before keep theirs.
   const templateVersion = values["template-version"];
@@ -221,9 +334,14 @@ async function bootstrap() {
   edit("docker/compose.yaml", (text) => text.replace(/^name: .+$/m, `name: ${name}`));
 
   // .env files. An existing docker/.env keeps its values: the database volume was
-  // initialized with them.
-  const dockerEnv = join(root, "docker", ".env");
-  const known = existsSync(dockerEnv) ? parseEnv(readFileSync(dockerEnv, "utf8")) : {};
+  // initialized with them. A new worktree takes those of another one.
+  if (envSource !== undefined && envSource !== root) {
+    console.log(`Passwords of the database from ${envSource}, another worktree of ${name}`);
+  }
+  const known =
+    envSource === undefined
+      ? {}
+      : parseEnv(readFileSync(join(envSource, "docker", ".env"), "utf8"));
   const secret = () => randomBytes(24).toString("hex");
   const db = known.APP_DB ?? name.replaceAll("-", "_");
   const rw = known.APP_RW_PASSWORD ?? secret();
@@ -234,12 +352,17 @@ async function bootstrap() {
     [/^APP_RW_PASSWORD=.*$/m, `APP_RW_PASSWORD=${rw}`],
     [/^APP_RO_PASSWORD=.*$/m, `APP_RO_PASSWORD=${ro}`],
     [/^APP_DB=.*$/m, `APP_DB=${db}`],
-    // The platform's own: the key that seals the admin keys of the projects' environments.
-    [/^ENVIRONMENT_KEYS_SECRET=.*$/m, `ENVIRONMENT_KEYS_SECRET=${randomBytes(32).toString("hex")}`],
-    // The API sends it with each request to the executor, which refuses any other.
+    // The platform's own: the key that seals the admin keys of the projects' environments, in
+    // the database the worktrees share. Another key opens none of them.
+    [
+      /^ENVIRONMENT_KEYS_SECRET=.*$/m,
+      `ENVIRONMENT_KEYS_SECRET=${sharedSecret(roots, ["apps/api"], "ENVIRONMENT_KEYS_SECRET")}`,
+    ],
+    // The API sends it with each request to the executor, which refuses any other: the two
+    // apps of this checkout only.
     [
       /^EXECUTOR_SECRET=.*$/m,
-      `EXECUTOR_SECRET=${sharedSecret(root, ["apps/api", "apps/executor"], "EXECUTOR_SECRET")}`,
+      `EXECUTOR_SECRET=${sharedSecret([root], ["apps/api", "apps/executor"], "EXECUTOR_SECRET")}`,
     ],
     // The executor makes the database of each project's Dev with the superuser of dev.
     [/\/\/postgres:[^@]*@([^/]+)\/postgres$/gm, `//postgres:${postgres}@$1/postgres`],

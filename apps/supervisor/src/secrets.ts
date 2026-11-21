@@ -60,7 +60,8 @@ export function completeSecrets(saved: unknown, random: (bytes: number) => strin
 
 /**
  * The secrets of the installation, from `path`, made and written there the first time: a file
- * that root alone reads and writes.
+ * that root alone reads and writes. `made` when the file was written: the first time, or with a
+ * secret it lacked.
  */
 export async function loadSecrets(path: string, random?: (bytes: number) => string) {
   let saved: unknown = {};
@@ -80,5 +81,5 @@ export async function loadSecrets(path: string, random?: (bytes: number) => stri
     await rename(next, path);
   }
   await chmod(path, 0o600);
-  return secrets;
+  return { secrets, made };
 }

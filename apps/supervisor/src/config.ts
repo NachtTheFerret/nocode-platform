@@ -24,6 +24,8 @@ export const PATHS = {
   secrets: "/data/secrets.json",
   postgres: "/data/postgres",
   valkey: "/data/valkey",
+  valkeyConfig: "/data/valkey/valkey.conf",
+  valkeyAcl: "/data/valkey/users.acl",
   caddy: "/data/caddy",
   workspaces: "/data/workspaces",
   api: "/app/api",
@@ -107,7 +109,7 @@ export function valkeyConfig() {
     `dir ${PATHS.valkey}`,
     // A restart loses no job.
     "appendonly yes",
-    `aclfile ${PATHS.valkey}/users.acl`,
+    `aclfile ${PATHS.valkeyAcl}`,
     "",
   ].join("\n");
 }
@@ -191,7 +193,7 @@ export function services({ secrets, env, users }: Context): Service[] {
     {
       name: "valkey",
       command: "valkey-server",
-      args: [`${PATHS.valkey}/valkey.conf`],
+      args: [PATHS.valkeyConfig],
       cwd: PATHS.valkey,
       env: { PATH, HOME: PATHS.valkey, ...optional(env, "TZ") },
       user: users.valkey,

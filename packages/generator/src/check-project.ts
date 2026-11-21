@@ -5,13 +5,24 @@
 // Two APIs: the boutique, and shipping, which serves orders/shipping and shares with it events
 // and a block through packages.
 // Nothing of it touches the platform: the project has its own containers, on ports of its own.
-import { execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+// One check at a time on the machine, whatever the checkout of the platform it runs from.
+import { execFileSync, execSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { Documents } from "@repo/definition";
 
-import { blockDocument, type BlockDocument, blockFoldersOf, blockIds, importBlock } from "./blocks";
+import { blockDocument, type BlockDocument, blockFilesOf, importBlock } from "./blocks";
+import { projectName } from "./monorepo";
 import { generateInto } from "./project";
 import { readDefinition } from "./read";
 
@@ -53,6 +64,121 @@ const PORTS: [number, number][] = [
 function run(command: string, cwd = PROJECT) {
   console.log(`\n$ ${command}`);
   execSync(command, { cwd, stdio: "inherit" });
+}
+
+/**
+ * The check stops before it touches anything: what it would use is another check's, or Docker
+ * cannot tell.
+ */
+class Refusal extends Error {}
+
+type Owner = { pid: number; project: string; since: string };
+
+function readOwner(path: string): Owner | undefined {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as Owner;
+  } catch {
+    // Not written yet, or by a check stopped halfway through.
+    return undefined;
+  }
+}
+
+function running(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // The process is there, run by another user.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Every checkout of the platform generates the same project: the same Docker project, the same
+ * volumes and the same ports. A folder in the temporary folder of the machine, as making one
+ * either succeeds or fails, with who holds it. A check that was killed holds it no longer.
+ * Returns what releases it.
+ */
+function lock(name: string) {
+  const path = join(tmpdir(), `nocode-check-project-${name}.lock`);
+  const ownerFile = join(path, "owner.json");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      mkdirSync(path);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        throw error;
+      }
+      const owner = readOwner(ownerFile);
+      if (attempt === 0 && owner && !running(owner.pid)) {
+        rmSync(path, { recursive: true, force: true });
+        continue;
+      }
+      const holder = owner
+        ? `process ${owner.pid}, for ${owner.project}, since ${owner.since}`
+        : "a check that has not said who it is";
+      throw new Refusal(
+        `Another check-project runs on this machine (${holder}): wait for its end. ` +
+          `If none runs, remove ${path}.`,
+      );
+    }
+  }
+  const owner: Owner = { pid: process.pid, project: PROJECT, since: new Date().toISOString() };
+  writeFileSync(ownerFile, `${JSON.stringify(owner)}\n`);
+  return () => rmSync(path, { recursive: true, force: true });
+}
+
+/** `dir` is PROJECT or a folder in it. */
+function inProject(dir: string) {
+  const path = relative(PROJECT, dir);
+  return path === "" || (!isAbsolute(path) && path.split(sep)[0] !== "..");
+}
+
+/**
+ * The containers of the Docker project that another checkout left, kept for a look or with
+ * --keep: the check would take them over, and its `down -v` would remove them with their
+ * volumes. They are left alone.
+ */
+function refuseOthersContainers(name: string) {
+  let listed: string;
+  try {
+    listed = execFileSync(
+      "docker",
+      [
+        "ps",
+        "--all",
+        "--filter",
+        `label=com.docker.compose.project=${name}`,
+        "--format",
+        '{{.Names}}\t{{.Label "com.docker.compose.project.working_dir"}}',
+      ],
+      // A Docker that is starting or stuck does not answer at all: the check would wait forever,
+      // holding the lock.
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 },
+    );
+  } catch (error) {
+    throw new Refusal(
+      `Docker does not answer, which the project needs: ${(error as Error).message.trim()}`,
+    );
+  }
+  const others = listed
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [container = "", dir = ""] = line.split("\t");
+      return { container, dir };
+    })
+    .filter(({ dir }) => dir === "" || !inProject(dir));
+  if (others.length > 0) {
+    const where = [...new Set(others.map(({ dir }) => dir || "an unknown folder"))].join(", ");
+    throw new Refusal(
+      `The Docker project ${name} belongs to another checkout (${where}): ` +
+        `${others.map(({ container }) => container).join(", ")}. Run check-project there, ` +
+        `which removes them, or remove them with docker compose -p ${name} down -v.`,
+    );
+  }
 }
 
 /** Its containers, then the folder: removed without following the links of node_modules. */
@@ -167,17 +293,17 @@ function noConflicts(conflicts: string[]) {
 
 /** What `blocks` reads of the block written by hand: found in its package, with its module. */
 async function checkBlock(documents: Documents) {
-  const [folder, ...others] = blockFoldersOf(PROJECT, documents).filter((candidate) =>
-    blockIds(candidate.path).includes("send-invoice"),
+  const [found, ...others] = blockFilesOf(PROJECT, documents).filter(
+    (file) => file.id === "send-invoice",
   );
-  if (!folder || others.length > 0) {
+  if (!found || others.length > 0) {
     throw new Error("The command blocks does not find send-invoice.ts once");
   }
   const read = blockDocument(
     "send-invoice",
-    await importBlock(join(folder.path, "send-invoice.ts")),
+    await importBlock(join(found.folder, "send-invoice.ts")),
     undefined,
-    folder.module,
+    found.module,
   );
   const expected = JSON.parse(
     readFileSync(join(BOUTIQUE, "blocks/send-invoice.json"), "utf8"),
@@ -196,6 +322,18 @@ async function checkBlock(documents: Documents) {
 
 async function main() {
   const keep = process.argv.includes("--keep");
+  // The name of the Docker project, as the generator writes it in docker/compose.yaml.
+  const name = projectName((readFixtures("after").project as { name: string }).name);
+  const release = lock(name);
+  try {
+    refuseOthersContainers(name);
+    await check(keep);
+  } finally {
+    release();
+  }
+}
+
+async function check(keep: boolean) {
   removeProject();
   mkdirSync(PROJECT, { recursive: true });
 
@@ -254,6 +392,9 @@ try {
   await main();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
-  console.error(`\nKept for a look: ${PROJECT}. The next check-project removes it.`);
+  // A refusal touched nothing: what is there is not this check's.
+  if (!(error instanceof Refusal)) {
+    console.error(`\nKept for a look: ${PROJECT}. The next check-project removes it.`);
+  }
   process.exitCode = 1;
 }

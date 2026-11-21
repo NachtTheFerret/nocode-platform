@@ -9,7 +9,7 @@ import {
   getReadEnvironmentHealthMockHandler,
 } from "#src/api/generated/api.msw";
 import { POLL_MS } from "#src/lib/polling";
-import { engine, healthFrom, project, runs, up, workflows } from "#src/test-fixtures";
+import { engine, healthFrom, project, RUN, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -240,4 +240,42 @@ describe("the overview of an environment", () => {
       )
       .toBeVisible();
   });
+
+  it.each([
+    ["its runs", "/runs"],
+    ["one of its runs", `/runs/${RUN}`],
+  ])(
+    "says an environment the project does not have on the page of %s, with the way home",
+    async (_, path) => {
+      const screen = await renderApp(
+        `/projects/boutique/environments/0198f0b2-0000-7000-8000-0000000000ff${path}`,
+      );
+
+      await expect
+        .element(screen.getByRole("heading", { name: "Environnement introuvable", level: 1 }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("main").getByRole("link", { name: "Revenir aux projets" }))
+        .toBeVisible();
+    },
+  );
+
+  it.each([
+    ["its runs", "/runs"],
+    ["one of its runs", `/runs/${RUN}`],
+  ])(
+    "offers to read the projects again on the page of %s when they could not be read",
+    async (_, path) => {
+      worker.use(
+        http.get("*/projects", () =>
+          HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 }),
+        ),
+      );
+      const screen = await renderApp(`${page}${path}`);
+
+      await expect
+        .element(screen.getByRole("main").getByRole("button", { name: "Réessayer" }))
+        .toBeVisible();
+    },
+  );
 });

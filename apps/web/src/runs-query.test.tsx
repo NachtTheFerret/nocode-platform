@@ -1,8 +1,9 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { userEvent } from "vitest/browser";
 
+import { getReadEnvironmentHealthQueryKey } from "#src/api/generated/api";
 import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
@@ -11,8 +12,9 @@ import {
   getReadEnvironmentRunFacetsMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
-import { health, project, runs, workflows } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { POLL_MS } from "#src/lib/polling";
+import { health, healthFrom, LOCAL, project, PROJECT, runs, workflows } from "#src/test-fixtures";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 /** An environment whose reader serves revision 3: its filters and its facets. */
 const revision3: EnvironmentHealth = {
@@ -75,6 +77,68 @@ describe("the query of the runs, from revision 3", () => {
     await expect.element(screen.getByText(/du plus long au plus court/)).toBeInTheDocument();
   });
 
+  it("waits for the revision of a project whose health answers late, then asks every condition of the address", async () => {
+    const late = Promise.withResolvers<void>();
+    // Never left hanging: the worker stops at the end of the file.
+    onTestFinished(() => late.resolve());
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", async () => {
+        await late.promise;
+        return HttpResponse.json(revision3);
+      }),
+    );
+    const queries = asked();
+    const screen = await renderApp(`${page}?status=failed,running&since=24h&sort=oldest&q=dupont`);
+
+    // The place is known: the list could be asked, but not before the revision is.
+    await expect.poll(() => document.title).toBe("Runs · Local");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(queries).toEqual([]);
+    expect(screen.getByText(/Ce projet sert la révision/).query()).toBeNull();
+
+    late.resolve();
+    await expect.poll(() => queries.length).toBeGreaterThan(0);
+    const first = queries[0]!;
+    expect(first.get("status")).toBe("failed,running");
+    expect(first.get("input")).toBe("dupont");
+    expect(first.get("from")).not.toBeNull();
+    expect(first.get("sort")).toBe("createdAt");
+    expect(first.get("order")).toBe("asc");
+    await expect.element(screen.getByRole("button", { name: /^Période/ })).toBeVisible();
+    expect(screen.getByText(/Ce projet sert la révision/).query()).toBeNull();
+  });
+
+  it("keeps the revision it read when the environment can no longer be read: the list asks as it did", async () => {
+    const clock = pollingClock();
+    let closed = false;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", () =>
+        HttpResponse.json(
+          closed ? healthFrom({ state: "closed", message: "The admin API is closed" }) : revision3,
+        ),
+      ),
+    );
+    const queries = asked();
+    const screen = await renderApp(`${page}?status=failed,running`);
+    await expect.poll(() => queries.at(-1)?.get("status")).toBe("failed,running");
+
+    closed = true;
+    const healthKey = getReadEnvironmentHealthQueryKey(PROJECT, LOCAL);
+    await clock.until(
+      () =>
+        screen.queryClient.getQueryData<EnvironmentHealth>(healthKey)?.environment.state ===
+        "unread",
+      POLL_MS.environment,
+    );
+    const before = queries.length;
+    // The list reads again, live, as it did.
+    await clock.until(() => queries.length > before, 1000);
+
+    expect(queries.slice(before).map((query) => query.get("status"))).not.toContain("failed");
+    expect(queries.at(-1)?.get("status")).toBe("failed,running");
+    expect(screen.getByText(/Ce projet sert la révision/).query()).toBeNull();
+  });
+
   it("completes a key, then its values, from the list the arrows go through", async () => {
     const screen = await renderApp(page);
     const bar = screen.getByRole("combobox", { name: "Requête des runs" });
@@ -125,9 +189,9 @@ describe("the query of the runs, from revision 3", () => {
     const screen = await renderApp(page);
 
     await screen.getByRole("button", { name: /^Période/ }).click();
-    await screen.getByRole("menuitemcheckbox", { name: "7 jours" }).click();
+    await screen.getByRole("menuitemradio", { name: "7 jours" }).click();
     await screen.getByRole("button", { name: /^Tri/ }).click();
-    await screen.getByRole("menuitemcheckbox", { name: "ancien" }).click();
+    await screen.getByRole("menuitemradio", { name: "ancien" }).click();
 
     await expect
       .poll(() => screen.router.state.location.search)
@@ -217,6 +281,29 @@ describe("the views of the runs", () => {
     await expect
       .element(list.getByRole("button", { name: /^Supprimer la vue/ }))
       .not.toBeInTheDocument();
+  });
+
+  it("says beside its field what the new name of a view needs, and sends none that is empty", async () => {
+    const sent = views();
+    const screen = await renderApp(`${page}?status=failed`);
+    await screen.getByRole("button", { name: "Vues" }).click();
+    await screen.getByRole("menuitem", { name: "Enregistrer la requête…" }).click();
+    await screen.getByRole("textbox", { name: "Nom de la vue" }).fill("Échecs");
+    await screen.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect.poll(() => sent.length).toBe(1);
+
+    await screen.getByRole("button", { name: /^Vues/ }).click();
+    await screen.getByRole("menuitem", { name: "Gérer les vues…" }).click();
+    const list = screen.getByRole("dialog", { name: "Les vues du projet" });
+    const field = list.getByRole("textbox", { name: "Nom de la vue" });
+    await field.fill("   ");
+    await list.getByRole("button", { name: "Renommer la vue Échecs" }).click();
+
+    await expect
+      .element(list.getByRole("alert").getByText("Donnez un nom à la vue", { exact: true }))
+      .toBeVisible();
+    await expect.element(field).toHaveAttribute("aria-invalid", "true");
+    expect(sent).toHaveLength(1);
   });
 });
 

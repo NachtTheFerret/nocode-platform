@@ -1,9 +1,8 @@
-import { RUN_STATUSES, runStatusSchema } from "@repo/schemas";
+import { RUN_ORDERS, runStatusSchema } from "@repo/schemas";
 import type { ReactNode } from "react";
 
 import type { AdminRunFacets } from "#src/api/generated/api.schemas";
-import { FacetMenu } from "#src/components/facet-menu";
-import { FilterMenu } from "#src/components/filter-menu";
+import { FacetMenu, type FacetOption } from "#src/components/facet-menu";
 import { PageHeading } from "#src/components/page-heading";
 import { QueryBar } from "#src/components/runs/query-bar";
 import { ViewsMenu } from "#src/components/runs/views-menu";
@@ -11,19 +10,17 @@ import { RunStatusIcon } from "#src/components/status";
 import { Button } from "#src/components/ui/button";
 import { countOf } from "#src/lib/format";
 import {
+  DURATIONS,
+  FILTERED_STATUSES,
   isFiltered,
   needsRevision3,
   ORDER_SAID,
+  ORDER_WORDS,
+  PERIODS,
   type RunOrder,
   type RunQuery,
 } from "#src/lib/run-query";
 import { RUN_STATUS } from "#src/lib/runs";
-
-/**
- * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
- * phase 3, step 3): a project before them answers 400 to `status=paused`.
- */
-const FILTERED_STATUSES = RUN_STATUSES.filter((status) => status !== "paused");
 
 const STATUS_OPTIONS = FILTERED_STATUSES.map((status) => ({
   value: status,
@@ -31,25 +28,11 @@ const STATUS_OPTIONS = FILTERED_STATUSES.map((status) => ({
   icon: <RunStatusIcon status={status} className="size-3.5" />,
 }));
 
-const PERIODS = [
-  { value: "1h", label: "1 h" },
-  { value: "24h", label: "24 h" },
-  { value: "7j", label: "7 jours" },
-  { value: "30j", label: "30 jours" },
-];
-
-const DURATIONS = [
-  { value: "<1s", label: "moins d'1 s" },
-  { value: ">1s", label: "plus d'1 s" },
-  { value: ">10s", label: "plus de 10 s" },
-  { value: ">1m", label: "plus d'1 min" },
-];
-
-const ORDERS: { value: RunOrder; label: string }[] = [
-  { value: "oldest", label: "ancien" },
-  { value: "longest", label: "long" },
-  { value: "shortest", label: "court" },
-];
+/** The orders the facet offers: the default one, the most recent first, is its « Tous ». */
+const ORDERS = RUN_ORDERS.filter((order) => order !== "recent").map((order) => ({
+  value: order,
+  label: ORDER_WORDS[order],
+}));
 
 /** The values of a parameter with commas. */
 const valuesOf = (value: string | undefined) => (value ? value.split(",") : []);
@@ -74,8 +57,11 @@ export function RunsToolbar({
   /** The project its views are kept for. */
   projectId: string;
   query: RunQuery;
-  /** The project reads revision 3. */
-  full: boolean;
+  /**
+   * The project reads revision 3; undefined while its revision is not known: neither the filters
+   * of one before it nor what it does not read are shown yet.
+   */
+  full: boolean | undefined;
   /** The revision its admin API serves, when known. */
   revision: number | undefined;
   /** The slugs of the workflows of the environment, or why there are none yet. */
@@ -88,7 +74,7 @@ export function RunsToolbar({
   aside?: ReactNode;
 }) {
   const set = (change: Partial<RunQuery>) => onQuery({ ...query, ...change });
-  const counted = (options: { value: string; label: string }[], counts?: Record<string, number>) =>
+  const counted = (options: readonly FacetOption[], counts?: Record<string, number>) =>
     options.map((option) => ({
       ...option,
       count: counts?.[option.value] ?? (counts ? 0 : undefined),
@@ -164,21 +150,25 @@ export function RunsToolbar({
             />
           </>
         ) : (
-          <>
-            <FilterMenu
-              label="Workflow"
-              value={valuesOf(query.workflow)[0]}
-              onChange={(workflow) => set({ workflow })}
-              state={workflows.state}
-              options={workflows.slugs.map((slug) => ({ value: slug, label: slug }))}
-            />
-            <FilterMenu
-              label="Statut"
-              value={valuesOf(query.status)[0]}
-              onChange={(status) => set({ status: runStatusSchema.safeParse(status).data })}
-              options={STATUS_OPTIONS}
-            />
-          </>
+          full === false && (
+            <>
+              <FacetMenu
+                single
+                label="Workflow"
+                values={valuesOf(query.workflow).slice(0, 1)}
+                state={workflows.state}
+                options={workflows.slugs.map((slug) => ({ value: slug, label: slug }))}
+                onChange={([workflow]) => set({ workflow })}
+              />
+              <FacetMenu
+                single
+                label="Statut"
+                values={valuesOf(query.status).slice(0, 1)}
+                options={STATUS_OPTIONS}
+                onChange={([status]) => set({ status: runStatusSchema.safeParse(status).data })}
+              />
+            </>
+          )
         )}
         {isFiltered(query) && (
           <Button variant="ghost" size="sm" onClick={() => onQuery({})}>
@@ -203,7 +193,7 @@ export function RunsToolbar({
           )}
         </span>
       </div>
-      {!full && needsRevision3(query) && (
+      {full === false && needsRevision3(query) && (
         <p className="rounded-md bg-status-waiting/12 px-3 py-2 text-sm">
           Ce projet sert la révision {revision ?? "?"} de l'API d'administration : il ne filtre que
           par un workflow et un statut. Régénérez-le pour les autres conditions.

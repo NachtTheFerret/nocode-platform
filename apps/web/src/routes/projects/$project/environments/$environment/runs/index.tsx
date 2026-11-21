@@ -1,7 +1,6 @@
-import { runStatusSchema } from "@repo/schemas";
 import { keepPreviousData } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { z } from "zod";
 
 import {
@@ -9,10 +8,12 @@ import {
   useListEnvironmentWorkflows,
   useReadEnvironmentRunFacets,
 } from "#src/api/generated/api";
+import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { usePlace } from "#src/components/environment-state";
-import { Loading, QueryState, StaleNotice } from "#src/components/load-state";
+import { Loading, MissingEnvironment, QueryState, StaleNotice } from "#src/components/load-state";
 import { PageBody, pageColumn, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
+import { PageHeading } from "#src/components/page-heading";
 import { RunPeek } from "#src/components/run-peek";
 import { LiveToggle } from "#src/components/runs/live-toggle";
 import { NewRunsPill } from "#src/components/runs/new-runs-pill";
@@ -27,35 +28,22 @@ import { useHeldRows } from "#src/components/runs/use-held-rows";
 import { useRunsKeys } from "#src/components/runs/use-runs-keys";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { useChanged, useChanges } from "#src/lib/changes";
+import { lastUpOf } from "#src/lib/environment";
 import { focusPageHeading, focusRun, runElement } from "#src/lib/focus";
 import { type EnvironmentPlace, runLink } from "#src/lib/links";
 import { usePhone } from "#src/lib/media";
 import { usePreference } from "#src/lib/preferences";
-import { apiParams, isFiltered, RUN_ORDERS, type RunQuery } from "#src/lib/run-query";
+import {
+  apiConditions,
+  apiParams,
+  isFiltered,
+  type RunQuery,
+  runQuerySchema,
+} from "#src/lib/run-query";
 import { retryUnlessEnvironment } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
-/** Statuses with commas: one the list does not know drops the parameter. */
-const statuses = z
-  .string()
-  .refine((value) => value.split(",").every((part) => runStatusSchema.safeParse(part).success));
-
-const search = z.object({
-  /** Slugs, with commas. */
-  workflow: z.string().optional().catch(undefined),
-  /** Statuses, with commas. */
-  status: statuses.optional().catch(undefined),
-  version: z.coerce.number().int().min(1).optional().catch(undefined),
-  /** A span back from now (`24h`) or a date: read when the list is. */
-  since: z.string().optional().catch(undefined),
-  before: z.string().optional().catch(undefined),
-  /** `>5s`, `<1m`, `2s..10s`. */
-  duration: z.string().optional().catch(undefined),
-  step: z.string().optional().catch(undefined),
-  error: z.string().optional().catch(undefined),
-  /** Words of the input. */
-  q: z.string().optional().catch(undefined),
-  sort: z.enum(RUN_ORDERS).optional().catch(undefined),
+const search = runQuerySchema.extend({
   /** The last run of the previous page. */
   after: z.uuid().optional().catch(undefined),
   /** The run chosen in the list: beside it, over it on a tablet, only marked on a phone. */
@@ -71,14 +59,75 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
   component: RunsPage,
 });
 
+type Place = ReturnType<typeof usePlace>;
+
+/**
+ * The runs of an environment, once the list of the projects gives its place; until then, that it
+ * loads, that it failed, or that the environment is not there.
+ */
+function RunsPage() {
+  const params = Route.useParams();
+  const { projects, project, environment, missing, place } = usePlace(
+    params.project,
+    params.environment,
+  );
+
+  if (!project || !environment || !place) {
+    const ids: EnvironmentPlace = { ...params, projectId: "", environmentId: "" };
+    const crumbs = environmentCrumbs(
+      ids,
+      { project: project?.name, environment: environment?.name, missing },
+      { label: "Runs" },
+    );
+    const title = missing ? "Environnement introuvable" : "Runs";
+    return (
+      <>
+        <PageTitle parts={[title, project?.name]} />
+        <PageHeader crumbs={crumbs} />
+        <PageBody>
+          <PageHeading>{title}</PageHeading>
+          <MissingEnvironment
+            query={projects}
+            loading="Chargement des runs…"
+            error="Les runs n'ont pas pu se charger."
+          />
+        </PageBody>
+      </>
+    );
+  }
+
+  return <RunsList place={place} projectName={project.name} environment={environment} />;
+}
+
+/**
+ * The revision of the admin API that the last health to find the environment up gave: a later one
+ * that fails, or finds it down, keeps it, and the list keeps its conditions.
+ */
+function useUpRevision(health: EnvironmentHealth | undefined) {
+  const read = lastUpOf(health)?.revision;
+  const [pinned, setPinned] = useState(read);
+  // During the render: the list asks its conditions in the same one.
+  if (read !== undefined && read !== pinned) {
+    setPinned(read);
+  }
+  return read ?? pinned;
+}
+
 /**
  * The runs of an environment, the most recent first, a page at a time, live on the first page. On a
  * phone, cards that open the page of their run; from a tablet, a table, and the chosen run in a
  * pane: over the list up to a laptop (it keeps its width, and goes on scrolling behind), beside it
  * from 1280 px.
  */
-function RunsPage() {
-  const params = Route.useParams();
+function RunsList({
+  place: ids,
+  projectName,
+  environment,
+}: {
+  place: EnvironmentPlace;
+  projectName: string;
+  environment: NonNullable<Place["environment"]>;
+}) {
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const router = useRouter();
@@ -87,27 +136,17 @@ function RunsPage() {
   const pace = usePreference((preferences) => preferences.live);
   const pageSize = usePreference((preferences) => preferences.pageSize);
   const phone = usePhone();
-  const { project, environment, missing, place } = usePlace(params.project, params.environment);
-  // Its ids once the list of the projects names them: the address gives the identifiers.
-  const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
   const { projectId, environmentId } = ids;
 
-  // What the list asks, as the address says it; a project before revision 3 is asked what it reads.
-  const filters: RunQuery = {
-    workflow: query.workflow,
-    status: query.status,
-    version: query.version,
-    since: query.since,
-    before: query.before,
-    duration: query.duration,
-    step: query.step,
-    error: query.error,
-    q: query.q,
-    sort: query.sort,
-  };
-  const health = useEnvironmentHealth(place);
-  const reader = health.data?.environment.state === "up" ? health.data.environment : undefined;
-  const full = (reader?.revision ?? 0) >= 3;
+  // What the list asks, as the address says it: its conditions alone, never the rest of the
+  // address. A project before revision 3 is asked what it reads.
+  const filters: RunQuery = useMemo(() => runQuerySchema.parse(query), [query]);
+  const health = useEnvironmentHealth(ids);
+  const revision = useUpRevision(health.data);
+  // The list waits for the revision: asked before it, a project of revision 3 would be asked what
+  // an older one reads, and the page would say it does not read the rest.
+  const settled = revision !== undefined || health.data !== undefined || health.isError;
+  const full = settled ? (revision ?? 0) >= 3 : undefined;
   const said = JSON.stringify(filters);
   // A span back from now is read once for these filters: the list keeps its window as it reads
   // again, live.
@@ -128,7 +167,7 @@ function RunsPage() {
     },
     {
       query: {
-        enabled: place !== undefined,
+        enabled: settled,
         retry: retryUnlessEnvironment,
         placeholderData: keepPreviousData,
         refetchInterval: live ? pace * 1000 : false,
@@ -136,25 +175,22 @@ function RunsPage() {
     },
   );
   const workflows = useListEnvironmentWorkflows(projectId, environmentId, {
-    query: { enabled: place !== undefined, retry: retryUnlessEnvironment },
+    query: { retry: retryUnlessEnvironment },
   });
   // How many runs each value of a facet gives: revision 3.
-  const {
-    sort: _sort,
-    order: _order,
-    ...counted
-  } = conditions as typeof conditions & {
-    sort?: string;
-    order?: string;
-  };
-  const facets = useReadEnvironmentRunFacets(projectId, environmentId, counted, {
-    query: {
-      enabled: place !== undefined && full,
-      retry: false,
-      placeholderData: keepPreviousData,
-      staleTime: 30_000,
+  const facets = useReadEnvironmentRunFacets(
+    projectId,
+    environmentId,
+    apiConditions(filters, now),
+    {
+      query: {
+        enabled: full === true,
+        retry: false,
+        placeholderData: keepPreviousData,
+        staleTime: 30_000,
+      },
     },
-  });
+  );
 
   const listKey = JSON.stringify([projectId, environmentId, conditions, query.after, pageSize]);
   const { rows, newcomers, showAll } = useHeldRows(runs, listKey);
@@ -234,20 +270,19 @@ function RunsPage() {
 
   // The pane opens with a short slide, never as it goes to another run, nor on a page that opens
   // with it (a link): a phone has none.
-  // Once the place is known: the pane reads the run by the ids of the environment.
-  const peeking = query.run !== undefined && !phone && place !== undefined;
+  const peeking = query.run !== undefined && !phone;
   const opened = useChanged(peeking) && peeking;
 
   const crumbs = environmentCrumbs(
     ids,
-    { project: project?.name, environment: environment?.name, missing },
+    { project: projectName, environment: environment.name, missing: false },
     { label: "Runs" },
   );
   const liveToggle = <LiveToggle reading={live} />;
 
   return (
     <>
-      <PageTitle parts={["Runs", environment?.name]} />
+      <PageTitle parts={["Runs", environment.name]} />
       <PageHeader
         crumbs={crumbs}
         environment={environment}
@@ -271,7 +306,7 @@ function RunsPage() {
             projectId={projectId}
             query={filters}
             full={full}
-            revision={reader?.revision}
+            revision={revision}
             facets={full ? facets.data : undefined}
             workflows={{
               slugs: (workflows.data?.workflows ?? []).map((workflow) => workflow.slug),

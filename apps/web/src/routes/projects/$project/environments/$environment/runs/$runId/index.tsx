@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { CopyButton } from "#src/components/copy-button";
 import { usePlace } from "#src/components/environment-state";
-import { QueryState, StaleNotice } from "#src/components/load-state";
+import { MissingEnvironment, QueryState, StaleNotice } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import {
   environmentCrumbs,
@@ -44,18 +44,71 @@ function missingOf(error: unknown) {
       : undefined;
 }
 
+type Place = ReturnType<typeof usePlace>;
+
+/**
+ * A run of an environment, once the list of the projects gives its place; until then, that it
+ * loads, that it failed, or that the environment is not there.
+ */
 function RunPage() {
   const { runId, ...params } = Route.useParams();
+  const { projects, project, environment, missing, place } = usePlace(
+    params.project,
+    params.environment,
+  );
+
+  if (!project || !environment || !place) {
+    const ids: EnvironmentPlace = { ...params, projectId: "", environmentId: "" };
+    const crumbs = environmentCrumbs(
+      ids,
+      { project: project?.name, environment: environment?.name, missing },
+      runsCrumb(ids),
+      { label: <code className="font-mono text-xs">{shortId(runId)}</code> },
+    );
+    return (
+      <>
+        <PageTitle
+          parts={[missing ? "Environnement introuvable" : `Run ${shortId(runId)}`, project?.name]}
+        />
+        <PageHeader crumbs={crumbs} />
+        <PageBody>
+          {/* In the font of the heading to come while the projects load: nothing jumps. */}
+          <PageHeading className={cn(!missing && "font-mono")}>
+            {missing ? (
+              "Environnement introuvable"
+            ) : (
+              <>
+                Run <span className="text-muted-foreground">{shortId(runId)}</span>
+              </>
+            )}
+          </PageHeading>
+          <MissingEnvironment
+            query={projects}
+            loading="Chargement du run…"
+            error="Le run n'a pas pu se charger."
+          />
+        </PageBody>
+      </>
+    );
+  }
+
+  return <RunView ids={place} runId={runId} projectName={project.name} environment={environment} />;
+}
+
+/** The run, read by the ids of its place: its facts, its timeline, the step chosen in it. */
+function RunView({
+  ids,
+  runId,
+  projectName,
+  environment,
+}: {
+  ids: EnvironmentPlace;
+  runId: string;
+  projectName: string;
+  environment: NonNullable<Place["environment"]>;
+}) {
   const { step } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const {
-    project,
-    environment,
-    missing: environmentMissing,
-    place,
-  } = usePlace(params.project, params.environment);
-  // Its ids once the list of the projects names them: the address gives the identifiers.
-  const ids: EnvironmentPlace = place ?? { ...params, projectId: "", environmentId: "" };
   // The same read as the side pane of the list, and the same pace: they share its cache.
   const run = useRun(ids.projectId, ids.environmentId, runId);
   // The clock of Postgres at the last read (every 2 s while the run moves): the engine's clock.
@@ -64,7 +117,7 @@ function RunPage() {
   const missing = run.data ? undefined : missingOf(run.error);
   const crumbs = environmentCrumbs(
     ids,
-    { project: project?.name, environment: environment?.name, missing: environmentMissing },
+    { project: projectName, environment: environment.name, missing: false },
     runsCrumb(ids),
     { label: <code className="font-mono text-xs">{shortId(runId)}</code> },
   );
@@ -91,7 +144,7 @@ function RunPage() {
     return (
       <>
         <PageTitle
-          parts={[missing ? "Run introuvable" : `Run ${shortId(runId)}`, environment?.name]}
+          parts={[missing ? "Run introuvable" : `Run ${shortId(runId)}`, environment.name]}
         />
         {header}
         <PageBody>

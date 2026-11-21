@@ -1,12 +1,46 @@
-import type { RunStatus } from "@repo/schemas";
+import { needsRevision3 as readerNeedsRevision3 } from "@repo/environment-reader";
+import { RUN_ORDERS, RUN_STATUSES, type RunStatus, runStatusSchema } from "@repo/schemas";
+import { z } from "zod";
+
+import type { ListEnvironmentRunsParams } from "#src/api/generated/api.schemas";
 
 // The query of the list of runs (ADR 0018): what the address keeps, a parameter per condition, and
 // the words the query bar shows and reads, `statut:échoué workflow:ship-order depuis:24h dupont`.
 // The facets and the bar write the same query.
 
 /** How the runs are sorted: the most recent first (by default), the oldest, the longest, the shortest. */
-export const RUN_ORDERS = ["recent", "oldest", "longest", "shortest"] as const;
 export type RunOrder = (typeof RUN_ORDERS)[number];
+
+/** Statuses with commas: one the list does not know drops the parameter. */
+const statusList = z
+  .string()
+  .refine((value) => value.split(",").every((part) => runStatusSchema.safeParse(part).success));
+
+/**
+ * The conditions of the list, as the address keeps them: a value it cannot read drops its
+ * parameter, never the page. Parsed, it keeps these alone: the address holds more.
+ */
+export const runQuerySchema = z.object({
+  /** Slugs, with commas. */
+  workflow: z.string().optional().catch(undefined),
+  /** Statuses, with commas. */
+  status: statusList.optional().catch(undefined),
+  version: z.coerce.number().int().min(1).optional().catch(undefined),
+  /** A span back from now (`30m`, `24h`, `7j`) or a date (`2026-11-01`): read when the list is. */
+  since: z.string().optional().catch(undefined),
+  /** The same: started before it. */
+  before: z.string().optional().catch(undefined),
+  /** `>5s`, `<1m`, `2s..10s`. */
+  duration: z.string().optional().catch(undefined),
+  step: z.string().optional().catch(undefined),
+  error: z.string().optional().catch(undefined),
+  /** Words of the input. */
+  q: z.string().optional().catch(undefined),
+  sort: z.enum(RUN_ORDERS).optional().catch(undefined),
+});
+
+/** The conditions of the list, as the address keeps them. */
+export type RunQuery = z.infer<typeof runQuerySchema>;
 
 /** How the page is sorted, in a few words. */
 export const ORDER_SAID: Record<RunOrder, string> = {
@@ -16,37 +50,35 @@ export const ORDER_SAID: Record<RunOrder, string> = {
   shortest: "du plus court au plus long",
 };
 
-/** The conditions of the list, as the address keeps them. */
-export interface RunQuery {
-  /** Slugs, with commas. */
-  workflow?: string | undefined;
-  /** Statuses, with commas. */
-  status?: string | undefined;
-  version?: number | undefined;
-  /** A span back from now (`30m`, `24h`, `7j`) or a date (`2026-11-01`). */
-  since?: string | undefined;
-  /** The same: started before it. */
-  before?: string | undefined;
-  /** `>5s`, `<1m`, `2s..10s`. */
-  duration?: string | undefined;
-  step?: string | undefined;
-  error?: string | undefined;
-  /** Words of the input. */
-  q?: string | undefined;
-  sort?: RunOrder | undefined;
+/** A word as the bar compares it: without its accents, in lower case. */
+export const plain = (word: string) =>
+  word
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+
+/**
+ * What each word names, as the bar reads it: its own word, its name in the code, and the others it
+ * also reads, each without its accents. A Map: `constructor` names nothing.
+ */
+function indexOf<T extends string>(
+  words: Record<T, string>,
+  more: Partial<Record<T, string[]>> = {},
+) {
+  const index = new Map<string, T>();
+  for (const [value, word] of Object.entries(words) as [T, string][]) {
+    for (const said of [word, value, ...(more[value] ?? [])]) {
+      index.set(plain(said), value);
+    }
+  }
+  return index;
 }
 
-/** The conditions only revision 3 reads, by their name in the address. */
-export const REVISION_3_KEYS = [
-  "version",
-  "since",
-  "before",
-  "duration",
-  "step",
-  "error",
-  "q",
-  "sort",
-] as const;
+/**
+ * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
+ * phase 3, step 3): a project before them answers 400 to `status=paused`.
+ */
+export const FILTERED_STATUSES = RUN_STATUSES.filter((status) => status !== "paused");
 
 /** The statuses as the bar writes them, in French. */
 export const STATUS_WORDS: Record<RunStatus, string> = {
@@ -60,36 +92,29 @@ export const STATUS_WORDS: Record<RunStatus, string> = {
   cancelled: "annulé",
 };
 
-const ORDER_WORDS: Record<RunOrder, string> = {
+/** The orders as the bar writes them, in French. */
+export const ORDER_WORDS: Record<RunOrder, string> = {
   recent: "récent",
   oldest: "ancien",
   longest: "long",
   shortest: "court",
 };
 
-/** The keys of the bar, in French, and the names it also reads. */
-const KEYS: Record<string, keyof RunQuery> = {
-  statut: "status",
-  status: "status",
-  workflow: "workflow",
-  wf: "workflow",
-  version: "version",
-  v: "version",
-  depuis: "since",
-  since: "since",
-  avant: "before",
-  before: "before",
-  durée: "duration",
-  duree: "duration",
-  duration: "duration",
-  étape: "step",
-  etape: "step",
-  step: "step",
-  erreur: "error",
-  error: "error",
-  tri: "sort",
-  sort: "sort",
-};
+/** The periods the facet offers, and the bar after `depuis:`. */
+export const PERIODS: readonly { value: string; label: string }[] = [
+  { value: "1h", label: "1 h" },
+  { value: "24h", label: "24 h" },
+  { value: "7j", label: "7 jours" },
+  { value: "30j", label: "30 jours" },
+];
+
+/** The durations the facet offers, and the bar after `durée:`. */
+export const DURATIONS: readonly { value: string; label: string }[] = [
+  { value: "<1s", label: "moins d'1 s" },
+  { value: ">1s", label: "plus d'1 s" },
+  { value: ">10s", label: "plus de 10 s" },
+  { value: ">1m", label: "plus d'1 min" },
+];
 
 /** The French key of each condition, as the bar writes it. */
 const KEY_WORDS: Record<Exclude<keyof RunQuery, "q">, string> = {
@@ -107,24 +132,10 @@ const KEY_WORDS: Record<Exclude<keyof RunQuery, "q">, string> = {
 /** The words a key of the bar completes to: its French name. */
 export const BAR_KEYS = Object.values(KEY_WORDS);
 
-const plain = (word: string) =>
-  word
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
-
-const STATUS_BY_WORD = new Map<string, RunStatus>(
-  (Object.entries(STATUS_WORDS) as [RunStatus, string][]).flatMap(([status, word]) => [
-    [plain(word), status],
-    [status, status],
-  ]),
-);
-const ORDER_BY_WORD = new Map<string, RunOrder>([
-  ...(Object.entries(ORDER_WORDS) as [RunOrder, string][]).map(
-    ([order, word]) => [plain(word), order] as const,
-  ),
-  ...RUN_ORDERS.map((order) => [order, order] as const),
-]);
+/** The keys of the bar: in French, by their names in the code, and a short name or two. */
+const KEYS = indexOf(KEY_WORDS, { workflow: ["wf"], version: ["v"] });
+const STATUS_BY_WORD = indexOf(STATUS_WORDS);
+const ORDER_BY_WORD = indexOf(ORDER_WORDS);
 
 /** A span back from now: `30m`, `24h`, `7j` (or `7d`). */
 const SPAN = /^(\d{1,5})(m|h|j|d)$/i;
@@ -205,7 +216,7 @@ export function parseQuery(text: string): ParsedQuery {
   const problems: string[] = [];
   const words: string[] = [];
   for (const token of tokensOf(text)) {
-    const key = token.key === undefined ? undefined : KEYS[plain(token.key)];
+    const key = token.key === undefined ? undefined : KEYS.get(plain(token.key));
     if (token.key !== undefined && key === undefined) {
       problems.push(`« ${token.key} » n'est pas un filtre : ${BAR_KEYS.join(", ")}.`);
       continue;
@@ -224,9 +235,9 @@ export function parseQuery(text: string): ParsedQuery {
         const statuses = value.split(",").map((part) => STATUS_BY_WORD.get(plain(part)));
         if (statuses.some((status) => status === undefined)) {
           problems.push(
-            `« ${value} » : des statuts parmi ${Object.values(STATUS_WORDS)
-              .filter((word) => word !== STATUS_WORDS.paused)
-              .join(", ")}.`,
+            `« ${value} » : des statuts parmi ${FILTERED_STATUSES.map(
+              (status) => STATUS_WORDS[status],
+            ).join(", ")}.`,
           );
         } else {
           query.status = [...new Set(statuses)].join(",");
@@ -294,7 +305,10 @@ export function queryText(query: RunQuery) {
   if (query.status) {
     const words = query.status
       .split(",")
-      .map((status) => STATUS_WORDS[status as RunStatus] ?? status);
+      // Its own words alone: a view may keep one that is no status, `constructor` too.
+      .map((status) =>
+        Object.hasOwn(STATUS_WORDS, status) ? STATUS_WORDS[status as RunStatus] : status,
+      );
     parts.push(`${KEY_WORDS.status}:${words.join(",")}`);
   }
   if (query.workflow) {
@@ -322,23 +336,17 @@ export function queryText(query: RunQuery) {
 export const isFiltered = (query: RunQuery) =>
   (Object.keys(query) as (keyof RunQuery)[]).some((key) => query[key] !== undefined);
 
-/** Whether a query asks what only revision 3 reads: several workflows or statuses, or more. */
-export const needsRevision3 = (query: RunQuery) =>
-  REVISION_3_KEYS.some((key) => query[key] !== undefined) ||
-  (query.workflow ?? "").includes(",") ||
-  (query.status ?? "").includes(",");
+/** How the API sorts for each order: the most recent first unless asked. */
+const ORDER_PARAMS: Record<RunOrder, Pick<ListEnvironmentRunsParams, "sort" | "order">> = {
+  recent: {},
+  oldest: { sort: "createdAt", order: "asc" },
+  longest: { sort: "duration", order: "desc" },
+  shortest: { sort: "duration", order: "asc" },
+};
 
-/** The parameters of the API for a query, its spans read now. */
-export function apiParams(query: RunQuery, now = Date.now()) {
+/** The conditions of the API for a query, its spans read now: what the facets count. */
+export function apiConditions(query: RunQuery, now = Date.now()) {
   const bounds = query.duration ? durationBounds(query.duration) : undefined;
-  const order =
-    query.sort === "oldest"
-      ? { sort: "createdAt" as const, order: "asc" as const }
-      : query.sort === "longest"
-        ? { sort: "duration" as const, order: "desc" as const }
-        : query.sort === "shortest"
-          ? { sort: "duration" as const, order: "asc" as const }
-          : {};
   return {
     workflow: query.workflow || undefined,
     status: query.status || undefined,
@@ -350,6 +358,20 @@ export function apiParams(query: RunQuery, now = Date.now()) {
     step: query.step || undefined,
     error: query.error || undefined,
     input: query.q || undefined,
-    ...order,
   };
 }
+
+/** The order of the API for a query: nothing for the most recent first. */
+export const apiOrder = (query: RunQuery) => ORDER_PARAMS[query.sort ?? "recent"];
+
+/** The parameters of the API for a query, its spans read now: its conditions, then its order. */
+export const apiParams = (query: RunQuery, now = Date.now()) => ({
+  ...apiConditions(query, now),
+  ...apiOrder(query),
+});
+
+/**
+ * Whether a query asks what only revision 3 reads: several workflows or statuses, or more. Told as
+ * the API would be asked: the default order, or a span that names no instant, asks nothing.
+ */
+export const needsRevision3 = (query: RunQuery) => readerNeedsRevision3(apiParams(query));

@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
-import { newSavedViewSchema } from "@repo/schemas";
+import { newSavedViewSchema, saveViewSchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Check, ChevronDown, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
@@ -20,6 +20,7 @@ import { Field, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { isFiltered, queryText, type RunQuery } from "#src/lib/run-query";
+import { statusOf } from "#src/lib/runs";
 
 /** A query without its empty conditions: what a view keeps, and what tells two apart. */
 export function keptOf(query: RunQuery) {
@@ -37,6 +38,19 @@ const same = (a: RunQuery, b: RunQuery) => {
     keys.every((key) => left[key as keyof RunQuery] === right[key as keyof RunQuery])
   );
 };
+
+/** Why a view could not be saved: its name is taken, or what the API said. */
+function saveFailure(failed: unknown) {
+  return statusOf(failed) === 409
+    ? "Une vue de ce projet porte déjà ce nom."
+    : `La vue n'a pas pu s'enregistrer : ${errorMessage(failed as Error)}`;
+}
+
+/** Reads the views of the project again, once one changed. */
+function useRefreshViews(projectId: string) {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: getListSavedViewsQueryKey(projectId) });
+}
 
 /**
  * The views of the runs of the project (ADR 0018): a menu that applies one, saves the query of
@@ -140,7 +154,7 @@ function SaveDialog({
   query: RunQuery;
 }) {
   const id = useId();
-  const queryClient = useQueryClient();
+  const refresh = useRefreshViews(projectId);
   const [name, setName] = useState("");
   const [error, setError] = useState<string>();
   const [failure, setFailure] = useState<string>();
@@ -162,16 +176,11 @@ function SaveDialog({
           setSending(true);
           try {
             await createSavedView(projectId, parsed.data);
-            await queryClient.invalidateQueries({ queryKey: getListSavedViewsQueryKey(projectId) });
+            await refresh();
             setName("");
             onOpenChange(false);
           } catch (failed) {
-            const status = (failed as { status?: number }).status;
-            setFailure(
-              status === 409
-                ? "Une vue de ce projet porte déjà ce nom."
-                : `La vue n'a pas pu s'enregistrer : ${errorMessage(failed as Error)}`,
-            );
+            setFailure(saveFailure(failed));
           } finally {
             setSending(false);
           }
@@ -238,12 +247,11 @@ function ManageDialog({
 
 function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
   const id = useId();
-  const queryClient = useQueryClient();
+  const refresh = useRefreshViews(projectId);
   const [name, setName] = useState(view.name);
+  const [error, setError] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const [sending, setSending] = useState(false);
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: getListSavedViewsQueryKey(projectId) });
   return (
     <li>
       <form
@@ -252,27 +260,27 @@ function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
         className="flex flex-col gap-1.5"
         onSubmit={async (event) => {
           event.preventDefault();
+          // As the API reads it: a name, of 50 characters at most, said beside its field.
+          const parsed = saveViewSchema.safeParse({ name });
+          if (!parsed.success) {
+            setError(parsed.error.issues[0]?.message);
+            return;
+          }
+          setError(undefined);
           setFailure(undefined);
           setSending(true);
           try {
-            await saveView(projectId, view.id, { name });
+            await saveView(projectId, view.id, parsed.data);
             await refresh();
           } catch (failed) {
-            const status = (failed as { status?: number }).status;
-            setFailure(
-              status === 409
-                ? "Une vue de ce projet porte déjà ce nom."
-                : status === 400
-                  ? "Donnez un nom à la vue, de 50 caractères au plus."
-                  : `La vue n'a pas pu s'enregistrer : ${errorMessage(failed as Error)}`,
-            );
+            setFailure(saveFailure(failed));
           } finally {
             setSending(false);
           }
         }}
       >
         <div className="flex items-end gap-2">
-          <Field className="min-w-0 flex-1">
+          <Field className="min-w-0 flex-1" data-invalid={error !== undefined}>
             <FieldLabel htmlFor={`${id}-name`} className="sr-only">
               Nom de la vue
             </FieldLabel>
@@ -280,6 +288,8 @@ function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
               id={`${id}-name`}
               value={name}
               autoComplete="off"
+              aria-invalid={error !== undefined}
+              aria-describedby={error === undefined ? undefined : `${id}-error`}
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
@@ -312,6 +322,7 @@ function ViewRow({ projectId, view }: { projectId: string; view: SavedView }) {
             <Trash2 aria-hidden />
           </Button>
         </div>
+        {error !== undefined && <FieldError id={`${id}-error`} errors={[{ message: error }]} />}
         <p className="font-mono text-xs break-words text-muted-foreground">
           {queryText(keptOf(view.query))}
         </p>

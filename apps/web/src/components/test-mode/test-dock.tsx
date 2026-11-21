@@ -1,18 +1,8 @@
 import { useState } from "react";
 
-import { FormError } from "#src/components/form";
-import { useLocalAction } from "#src/components/test-mode/use-local-action";
 import { Time } from "#src/components/time";
-import { Button } from "#src/components/ui/button";
-import { DialogShell } from "#src/components/ui/dialog";
 import { PageTabs } from "#src/components/ui/page-tabs";
-import {
-  type AdminEmission,
-  type LocalApi,
-  type LocalPlace,
-  resetDatabase,
-  sentIds,
-} from "#src/lib/local/test-mode";
+import { type AdminEmission, type LocalPlace, sentIds } from "#src/lib/local/test-mode";
 
 /** Where an emission comes from, as the test mode says it. */
 function directionOf(emission: AdminEmission, sent: Set<string>) {
@@ -87,93 +77,17 @@ function EventsPanel({
   );
 }
 
-/** The database of Local, and « Réinitialiser la base ». */
-function DatabasePanel({
-  place,
-  api,
-  onReset,
-}: {
-  place: LocalPlace;
-  api: LocalApi | undefined;
-  onReset: () => void;
-}) {
-  const [asking, setAsking] = useState(false);
-  const [done, setDone] = useState(false);
-  const resetting = useLocalAction("La réinitialisation a échoué.");
-  const reset = async () => {
-    if (!api) return;
-    await resetting.run(async () => {
-      setDone(false);
-      await resetDatabase(place, api);
-      setDone(true);
-      onReset();
-    });
-    setAsking(false);
-  };
-  return (
-    <div className="flex flex-col gap-3 text-sm">
-      <p className="text-muted-foreground">
-        La base de Local, sur votre machine : celle que <code className="font-mono">pnpm dev</code>{" "}
-        utilise.
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" disabled={!api || resetting.busy} onClick={() => setAsking(true)}>
-          Réinitialiser la base (jeu d'essai)
-        </Button>
-        <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">
-          Générer des données de test · Plus tard
-        </span>
-      </div>
-      {done && (
-        <p role="status" className="text-muted-foreground">
-          La base de Local ne contient plus que le jeu d'essai.
-        </p>
-      )}
-      <FormError message={resetting.failure} />
-      <DialogShell
-        open={asking}
-        onOpenChange={setAsking}
-        alert
-        label="Réinitialiser la base de Local"
-        className="max-w-[27.5rem] p-5"
-      >
-        <div className="flex flex-col gap-4">
-          <h2 className="text-base font-semibold">Réinitialiser la base de Local ?</h2>
-          <p className="text-sm">
-            Les tables du projet, ses runs et ses émissions sont vidés, puis le jeu d'essai de{" "}
-            <code className="font-mono">packages/db/src/seed.ts</code> est écrit. Les workflows et
-            les événements que déclare le code restent. Cela ne se défait pas.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setAsking(false)}>
-              Annuler
-            </Button>
-            <Button variant="destructive" disabled={resetting.busy} onClick={() => void reset()}>
-              Réinitialiser
-            </Button>
-          </div>
-        </div>
-      </DialogShell>
-    </div>
-  );
-}
+type DockTab = "events" | "logs";
 
-type DockTab = "events" | "database" | "logs";
-
-/** The bottom of the test mode: the emissions of Local, its database, its logs (later). */
+/** The bottom of the test mode: the emissions of Local, and its logs (later). */
 export function TestDock({
   place,
-  api,
   emissions,
   emissionsFailure,
-  onReset,
 }: {
   place: LocalPlace;
-  /** The API that answers for the whole project: its apps share the database. */
-  api: LocalApi | undefined;
   emissions: AdminEmission[] | undefined;
   emissionsFailure: string | undefined;
-  onReset: () => void;
 }) {
   const [tab, setTab] = useState<DockTab>("events");
   return (
@@ -188,11 +102,6 @@ export function TestDock({
             label: "Événements",
             count: emissions?.length,
             content: <EventsPanel place={place} emissions={emissions} failure={emissionsFailure} />,
-          },
-          {
-            value: "database",
-            label: "Base de Local",
-            content: <DatabasePanel place={place} api={api} onReset={onReset} />,
           },
           {
             value: "logs",

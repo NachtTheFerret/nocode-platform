@@ -153,11 +153,6 @@ export function advanceRun(place: LocalPlace, api: LocalApi, runId: string) {
   return call(place, api, "POST", `runs/${encodeURIComponent(runId)}/advance`, undefined);
 }
 
-/** « Réinitialiser la base »: the data of the project emptied, then its test data written. */
-export function resetDatabase(place: LocalPlace, api: LocalApi) {
-  return call(place, api, "POST", "reset", undefined);
-}
-
 /** A request to a route of the app, as a client would send it. */
 export interface RouteRequest {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

@@ -422,21 +422,23 @@ describe("the test mode of the editor", () => {
     await expect.element(screen.getByText("HTTP 201")).toBeVisible();
   });
 
-  it("moves a sleeping run on in time, and resets the database after asking", async () => {
+  it("moves a sleeping run on in time", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
     const screen = await renderApp(page);
     await screen.getByRole("button", { name: "Avancer le temps" }).click();
     await expect
       .poll(() => asked.some((call) => call.path === `runs/${sleeping.id}/advance`))
       .toBe(true);
+  });
 
-    await screen.getByRole("tab", { name: "Base de Local" }).click();
-    await screen.getByRole("button", { name: "Réinitialiser la base (jeu d'essai)" }).click();
-    expect(asked.some((call) => call.path === "reset")).toBe(false);
-    await screen.getByRole("alertdialog").getByRole("button", { name: "Réinitialiser" }).click();
-    await expect.poll(() => asked.some((call) => call.path === "reset")).toBe(true);
+  it("has no tool to reset the database of Local for now", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
     await expect
-      .element(screen.getByText("La base de Local ne contient plus que le jeu d'essai."))
+      .element(screen.getByRole("tablist", { name: "Outils du mode test" }))
       .toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: "Événements" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Base de Local" }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: /Réinitialiser la base/ }).query()).toBeNull();
   });
 });

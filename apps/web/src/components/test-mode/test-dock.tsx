@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { FormError } from "#src/components/form";
+import { useLocalAction } from "#src/components/test-mode/use-local-action";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
@@ -10,7 +12,6 @@ import {
   type LocalPlace,
   resetDatabase,
   sentIds,
-  TestModeError,
 } from "#src/lib/local/test-mode";
 
 /** Where an emission comes from, as the test mode says it. */
@@ -97,24 +98,17 @@ function DatabasePanel({
   onReset: () => void;
 }) {
   const [asking, setAsking] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [outcome, setOutcome] = useState<{ ok: boolean; text: string }>();
+  const [done, setDone] = useState(false);
+  const resetting = useLocalAction("La réinitialisation a échoué.");
   const reset = async () => {
     if (!api) return;
-    setResetting(true);
-    try {
+    await resetting.run(async () => {
+      setDone(false);
       await resetDatabase(place, api);
-      setOutcome({ ok: true, text: "La base de Local ne contient plus que le jeu d'essai." });
+      setDone(true);
       onReset();
-    } catch (error) {
-      setOutcome({
-        ok: false,
-        text: error instanceof TestModeError ? error.message : "La réinitialisation a échoué.",
-      });
-    } finally {
-      setResetting(false);
-      setAsking(false);
-    }
+    });
+    setAsking(false);
   };
   return (
     <div className="flex flex-col gap-3 text-sm">
@@ -123,18 +117,19 @@ function DatabasePanel({
         utilise.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" disabled={!api || resetting} onClick={() => setAsking(true)}>
+        <Button variant="outline" disabled={!api || resetting.busy} onClick={() => setAsking(true)}>
           Réinitialiser la base (jeu d'essai)
         </Button>
         <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">
           Générer des données de test · Plus tard
         </span>
       </div>
-      {outcome && (
-        <p role="status" className={outcome.ok ? "text-muted-foreground" : "text-destructive"}>
-          {outcome.text}
+      {done && (
+        <p role="status" className="text-muted-foreground">
+          La base de Local ne contient plus que le jeu d'essai.
         </p>
       )}
+      <FormError message={resetting.failure} />
       <DialogShell
         open={asking}
         onOpenChange={setAsking}
@@ -153,7 +148,7 @@ function DatabasePanel({
             <Button variant="ghost" onClick={() => setAsking(false)}>
               Annuler
             </Button>
-            <Button variant="destructive" disabled={resetting} onClick={() => void reset()}>
+            <Button variant="destructive" disabled={resetting.busy} onClick={() => void reset()}>
               Réinitialiser
             </Button>
           </div>

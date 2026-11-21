@@ -1,6 +1,7 @@
 // The test mode of Local (ADR 0020): the routes `/admin/v1/test` of the project on this machine,
 // called by this browser with the key it keeps, as the relay reads the rest. Never through the
 // server of the tool.
+import { requestOf } from "@repo/environment-reader";
 import {
   type AdminEmission,
   type AdminTestAnswer,
@@ -27,7 +28,7 @@ export interface LocalPlace {
 }
 
 /** A refusal of the test mode: its status, and what the project said of it. */
-export class TestModeError extends Error {
+class TestModeError extends Error {
   constructor(
     readonly status: number | undefined,
     message: string,
@@ -37,9 +38,18 @@ export class TestModeError extends Error {
   }
 }
 
+/** What a failure of the test mode says: what the project said, or `fallback` for another one. */
+export function testModeFailure(error: unknown, fallback: string) {
+  return error instanceof TestModeError ? error.message : fallback;
+}
+
 /** At most this long for a call; a route of the app has its own 30 s inside. */
 const TIMEOUT_MS = 35_000;
 
+/**
+ * Calls a route of the test mode with the key of this browser, as the relay reads the rest: no
+ * redirect followed, which could carry the key to another host.
+ */
 async function call<Schema extends z.ZodType>(
   place: LocalPlace,
   api: LocalApi,
@@ -52,25 +62,34 @@ async function call<Schema extends z.ZodType>(
   if (key === null) {
     throw new TestModeError(undefined, "Ce navigateur n'a pas la clé de votre projet local.");
   }
+  const { headers, signal, redirect } = requestOf({ url: api.url, key }, TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(`${api.url.replace(/\/+$/, "")}/admin/v1/test/${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${key}`,
-        accept: "application/json",
+        // The key and what is accepted: a key is there, never the page of a web app.
+        ...(headers as Record<string, string>),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       mode: "cors",
       credentials: "omit",
       cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal,
+      redirect,
     });
   } catch {
     throw new TestModeError(
       undefined,
       `${api.name} ne répond pas sur ${api.url} : lancez votre projet avec pnpm dev.`,
+    );
+  }
+  // A redirect not followed: the browser tells neither its status (0) nor where it leads.
+  if (response.type === "opaqueredirect") {
+    throw new TestModeError(
+      undefined,
+      `${api.name} répond sur ${api.url} par une redirection, que le mode test ne suit pas : elle pourrait emporter la clé de ce navigateur. Donnez à Local l'adresse de l'API elle-même.`,
     );
   }
   const text = response.status === 204 ? "" : await response.text();

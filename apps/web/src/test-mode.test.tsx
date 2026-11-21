@@ -1,11 +1,14 @@
 import "./styles.css";
 import type { AdminApp } from "@repo/schemas";
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
+import { getListProjectsQueryKey, getReadEnvironmentPlanQueryKey } from "#src/api/generated/api";
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { AdminMeta, AdminRun, Project, Repository } from "#src/api/generated/api.schemas";
 import { forgetLocal } from "#src/lib/local/relay";
+import { POLL_MS } from "#src/lib/polling";
+import { PROBLEM } from "#src/lib/runs";
 import {
   engine,
   LOCAL,
@@ -17,7 +20,7 @@ import {
   run,
   workflows,
 } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const KEY = "a-local-admin-key-of-forty-characters-xx";
 const ADMIN = "http://localhost:3000/admin/v1";
@@ -82,6 +85,9 @@ const localMeta: AdminMeta = {
 };
 
 const sleeping: AdminRun = { ...run, workflow: "ship-order", status: "sleeping" };
+
+/** The app Local describes now: `app`, unless a test changes it. */
+let served: AdminApp = app;
 
 /** What Local was asked by the test mode, and what the tool was asked of Local: never anything. */
 let asked: { method: string; path: string; body: unknown }[] = [];
@@ -153,7 +159,7 @@ const worker = mockApi(
       return HttpResponse.json({ statusCode: 401 }, { status: 401 });
     }
     if (path === "meta") return HttpResponse.json(localMeta);
-    if (path === "app") return HttpResponse.json(app);
+    if (path === "app") return HttpResponse.json(served);
     if (path === "workflows") return HttpResponse.json(workflows);
     if (path === "engine") return HttpResponse.json(engine);
     if (path === "runs") return HttpResponse.json({ runs: [sleeping], next: null });
@@ -189,6 +195,7 @@ const worker = mockApi(
 const page = "/projects/boutique/editor?test=true";
 
 beforeEach(() => {
+  served = app;
   asked = [];
   toTool = [];
   emissions = [
@@ -232,6 +239,161 @@ describe("the test mode of the editor", () => {
       .toEqual({ event: "order.created", payload: { order_id: "o-2", quantity: 1 } });
     await expect.element(screen.getByRole("cell", { name: "envoyé par vous" })).toBeVisible();
     expect(toTool).toEqual([]);
+  });
+
+  it("shows the payload of the first emission once it comes, and says so only then", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    emissions = [];
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const field = screen.getByLabelText("Contenu de order.created");
+    await expect.element(field).toHaveValue("{}");
+    await expect
+      .element(field)
+      .toHaveAccessibleDescription("Le schéma de l'événement le vérifie à l'envoi.");
+
+    emissions = [
+      emission("0198f0b2-0000-7000-8000-0000000000e1", 1, { order_id: "o-1", quantity: 3 }),
+    ];
+    await clock.until(
+      () => (field.element() as HTMLTextAreaElement).value.includes("o-1"),
+      POLL_MS.run,
+    );
+    await expect
+      .element(field)
+      .toHaveValue(JSON.stringify({ order_id: "o-1", quantity: 3 }, null, 2));
+    await expect
+      .element(field)
+      .toHaveAccessibleDescription("Repris de la dernière émission de order.created.");
+
+    // Typed, the field keeps what is typed, and says no more that it comes from an emission.
+    await field.fill('{ "order_id": "o-2" }');
+    await expect
+      .element(field)
+      .toHaveAccessibleDescription("Le schéma de l'événement le vérifie à l'envoi.");
+  });
+
+  it("emits the payload of the last emission as the field shows it, null included", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    emissions = [emission("0198f0b2-0000-7000-8000-0000000000e1", 1, null)];
+    const screen = await renderApp(page);
+    const field = screen.getByLabelText("Contenu de order.created");
+    await expect.element(field).toHaveValue("null");
+    await expect
+      .element(field)
+      .toHaveAccessibleDescription("Repris de la dernière émission de order.created.");
+    await screen.getByRole("button", { name: "Émettre order.created" }).click();
+
+    await expect
+      .poll(() => asked.find((call) => call.path === "events" && call.method === "POST")?.body)
+      .toEqual({ event: "order.created", payload: null });
+  });
+
+  it("keeps nothing typed for the event of a workflow once Local starts it otherwise", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await screen.getByLabelText("Contenu de order.created").fill('{ "order_id": "o-2" }');
+
+    served = {
+      ...app,
+      workflows: app.workflows.map((workflow) =>
+        workflow.slug === "ship-order"
+          ? {
+              ...workflow,
+              versions: [{ version: 1, trigger: { type: "manual" }, emits: [], waits: [] }],
+            }
+          : workflow,
+      ),
+    };
+    // This browser keeps what Local described a minute: forgotten, it is read again, once the
+    // environments it reads are known again.
+    forgetLocal();
+    await screen.queryClient.refetchQueries({ queryKey: getListProjectsQueryKey() });
+    await screen.queryClient.invalidateQueries({
+      queryKey: getReadEnvironmentPlanQueryKey(PROJECT, LOCAL),
+    });
+    await expect.element(screen.getByLabelText("Entrée (JSON)")).toHaveValue("{}");
+    expect(toTool).toEqual([]);
+  });
+
+  it("says the emissions of Local could not be read, when it answers something else", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(http.get(`${ADMIN}/test/events`, () => HttpResponse.json({ nothing: true })));
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByText("Les émissions de Local n'ont pas pu se lire."))
+      .toBeVisible();
+  });
+
+  it("follows no redirect of Local, which could take the key elsewhere, and says so", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const elsewhere: string[] = [];
+    worker.use(
+      http.post(
+        `${ADMIN}/test/events`,
+        () =>
+          new HttpResponse(null, {
+            status: 302,
+            headers: { location: "http://elsewhere.localhost:4000/collect" },
+          }),
+      ),
+      http.all("http://elsewhere.localhost:4000/*", ({ request }) => {
+        elsewhere.push(`${request.method} ${request.url}`);
+        return HttpResponse.json({ id: "0198f0b2-0000-7000-8000-0000000000e9" }, { status: 201 });
+      }),
+    );
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Émettre order.created" }).click();
+
+    await expect
+      .element(screen.getByText(/par une redirection, que le mode test ne suit pas/))
+      .toBeVisible();
+    expect(elsewhere).toEqual([]);
+  });
+
+  it("says the runs of Local could not be read, never that it has none", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(http.get(`${ADMIN}/runs`, () => HttpResponse.error()));
+    const screen = await renderApp(page);
+    const recent = screen.getByRole("navigation", { name: "Derniers runs" });
+    await expect.element(recent.getByText(PROBLEM.unreachable)).toBeVisible();
+    await expect.element(recent.getByText(/Aucun run dans Local/)).not.toBeInTheDocument();
+  });
+
+  it("says the runs of Local load while they do, never that it has none", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    // Held until the test ends: a read left pending would keep the worker from stopping.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(() => release());
+    worker.use(
+      http.get(`${ADMIN}/runs`, async () => {
+        await held;
+        return HttpResponse.json({ runs: [], next: null });
+      }),
+    );
+    const screen = await renderApp(page);
+    const recent = screen.getByRole("navigation", { name: "Derniers runs" });
+    // Loading fades in: it is there before it is visible.
+    await expect.element(recent.getByText("Chargement des runs…")).toBeInTheDocument();
+    await expect.element(recent.getByText(/Aucun run dans Local/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the runs of Local when a later read fails, and says they are shown as they were", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const recent = screen.getByRole("navigation", { name: "Derniers runs" });
+    await expect.element(recent.getByRole("button", { name: /ship-order/ })).toBeVisible();
+
+    worker.use(http.get(`${ADMIN}/runs`, () => HttpResponse.error()));
+    // The notice goes on with why: its first sentence is matched alone.
+    const stale = /Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient\./;
+    await clock.until(() => recent.getByText(stale).query() !== null, POLL_MS.run);
+    await expect.element(recent.getByText(stale)).toBeVisible();
+    await expect.element(recent.getByRole("button", { name: /ship-order/ })).toBeVisible();
   });
 
   it("refuses JSON that is none before it sends anything", async () => {

@@ -11,7 +11,8 @@ import { LoggerModule } from "nestjs-pino";
 import { type AppEnv, ENV, EnvModule } from "#src/env";
 import { HealthController } from "#src/health.controller";
 import { LanguageServerGateway } from "#src/language-server.gateway";
-import { SecretGuard, WorkspacesController } from "#src/workspaces.controller";
+import { SecretGuard } from "#src/secret";
+import { WorkspacesController } from "#src/workspaces.controller";
 import { WorkspacesService } from "#src/workspaces.service";
 
 @Module({

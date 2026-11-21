@@ -15,7 +15,8 @@ export function projectId(id: string) {
 
 /**
  * A branch name git accepts and no command can take for an option: letters, digits, `.`, `_`,
- * `-` and `/` separating parts, none starting with `.` or `-`, no `..`, no `.lock` ending.
+ * `-` and `/` separating parts, none starting with `.` or `-` nor ending with `.lock`, no `..`,
+ * no `.` at the end. The same rule as `branchNameSchema` of @repo/schemas.
  */
 export function branchName(name: string) {
   const parts = name.split("/");
@@ -24,9 +25,15 @@ export function branchName(name: string) {
     name.length <= 200 &&
     /^[A-Za-z0-9._/-]+$/.test(name) &&
     !name.includes("..") &&
-    !name.endsWith(".lock") &&
+    !name.endsWith(".") &&
     !name.endsWith("/") &&
-    parts.every((part) => part.length > 0 && !part.startsWith(".") && !part.startsWith("-"));
+    parts.every(
+      (part) =>
+        part.length > 0 &&
+        !part.startsWith(".") &&
+        !part.startsWith("-") &&
+        !part.endsWith(".lock"),
+    );
   if (!valid) {
     throw new InvalidRequest(`Invalid branch name: ${name}`);
   }

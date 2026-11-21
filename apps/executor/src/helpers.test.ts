@@ -1,13 +1,23 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CommandError, type CommandOptions, runCommand } from "#src/command";
 import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
 import { Locks } from "#src/locks";
 import { branchName, InvalidRequest, objectId, projectId, repoPath } from "#src/names";
+import { alive } from "#src/test-processes";
+
+// The processes the code starts, counted: on Windows, a stop starts taskkill.
+vi.mock(import("node:child_process"), async (importOriginal) => {
+  const actual = await importOriginal();
+  // A mock of spawn's overloads is not one of them: typed as spawn, read back with vi.mocked.
+  return { ...actual, spawn: vi.fn(actual.spawn) as unknown as typeof actual.spawn };
+});
 
 let cwd: string;
 
@@ -36,11 +46,74 @@ describe("runCommand", () => {
     expect(error.message).toContain("boom");
   });
 
-  it("stops a command that runs too long", async () => {
-    const error = await node("setTimeout(() => {}, 60_000)", { timeoutMs: 300 }).catch(
-      (caught) => caught,
-    );
-    expect(error).toMatchObject({ reason: "timeout" });
+  it("stops a command that runs too long, names its limit, and keeps what it wrote", async () => {
+    const error = await node("console.log('début'); setTimeout(() => {}, 60_000)", {
+      timeoutMs: 1_000,
+    }).catch((caught) => caught);
+    expect(error).toMatchObject({ reason: "timeout", limitMs: 1_000 });
+    expect(error.message).toBe("The command took longer than 1000 ms");
+    expect(error.stdout).toContain("début");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "stops what the command started along with it",
+    async () => {
+      const pidFile = join(cwd, "grandchild.pid");
+      // A process the command starts, which holds its output: it would keep it from ending.
+      const script =
+        'const { spawn } = require("node:child_process");\n' +
+        'const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { stdio: ["ignore", "inherit", "inherit"] });\n' +
+        `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));\n` +
+        "setTimeout(() => {}, 60_000);\n";
+      const started = Date.now();
+      const error = await node(script, { timeoutMs: 1_000 }).catch((caught) => caught);
+      expect(error).toMatchObject({ reason: "timeout" });
+      expect(Date.now() - started).toBeLessThan(4_000);
+      const pid = Number(await readFile(pidFile, "utf8"));
+      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2_000 });
+    },
+  );
+
+  it("ends once the command exits, though a process it started holds its output", async () => {
+    // Detached on Windows, so that it outlives the command there too; out of the folder of the
+    // tests, which Windows would not remove while it runs there.
+    const script =
+      'const { spawn } = require("node:child_process");\n' +
+      'spawn(process.execPath, ["-e", "setTimeout(() => {}, 8_000)"], { cwd: require("node:os").tmpdir(), stdio: ["ignore", "inherit", "inherit"], detached: process.platform === "win32" }).unref();\n' +
+      'console.log("fini");\n';
+    const started = Date.now();
+    const { stdout } = await node(script, { timeoutMs: 6_000 });
+    expect(stdout.toString()).toContain("fini");
+    expect(Date.now() - started).toBeLessThan(6_000);
+  }, 10_000);
+
+  it("ends with its exit code a command that exited in time, though its limit passes after", async () => {
+    // It exits at once; what it started holds its output past the limit, which comes before
+    // the grace given to that output ends.
+    const script =
+      'const { spawn } = require("node:child_process");\n' +
+      'spawn(process.execPath, ["-e", "setTimeout(() => {}, 8_000)"], { cwd: require("node:os").tmpdir(), stdio: ["ignore", "inherit", "inherit"], detached: process.platform === "win32" }).unref();\n' +
+      'console.log("fini");\n';
+    const { stdout, exitCode } = await node(script, { timeoutMs: 1_500 });
+    expect(exitCode).toBe(0);
+    expect(stdout.toString()).toContain("fini");
+  }, 10_000);
+
+  it("stops a command when asked to", async () => {
+    const controller = new AbortController();
+    const running = node("console.log('en cours'); setTimeout(() => {}, 60_000)", {
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 500);
+    const error = await running.catch((caught) => caught);
+    expect(error).toMatchObject({ reason: "aborted" });
+    expect(error.stdout).toContain("en cours");
+    // Asked before it starts: it stops at once.
+    const before = new AbortController();
+    before.abort();
+    await expect(
+      node("setTimeout(() => {}, 60_000)", { signal: before.signal }),
+    ).rejects.toMatchObject({ reason: "aborted" });
   });
 
   it("stops a command that writes too much", async () => {
@@ -48,6 +121,26 @@ describe("runCommand", () => {
       maxOutput: 1000,
     }).catch((caught) => caught);
     expect(error).toMatchObject({ reason: "output" });
+  });
+
+  it("stops a command that writes too much once, however much it writes after", async () => {
+    vi.mocked(spawn).mockClear();
+    const kill = vi.spyOn(process, "kill");
+    try {
+      const error = await node(
+        "const chunk = 'x'.repeat(65_536); (function write() { process.stdout.write(chunk, write); })();",
+        { maxOutput: 1000 },
+      ).catch((caught) => caught);
+      expect(error).toMatchObject({ reason: "output" });
+      // On Windows, taskkill ends it and what it started; elsewhere, a signal to its group.
+      const stops =
+        process.platform === "win32"
+          ? vi.mocked(spawn).mock.calls.filter(([bin]) => bin === "taskkill")
+          : kill.mock.calls.filter(([pid]) => pid < 0);
+      expect(stops).toHaveLength(1);
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("hands the command none of the executor's variables", async () => {
@@ -73,7 +166,7 @@ describe("names", () => {
   });
 
   it("accepts the branch names of a project", () => {
-    for (const name of ["main", "dev", "feature/orders-v2", "release_1.2", "a/b/c"]) {
+    for (const name of ["main", "dev", "feature/orders-v2", "release_1.2", "a/b/c", "a./b"]) {
       expect(branchName(name)).toBe(name);
     }
     for (const name of [
@@ -81,6 +174,9 @@ describe("names", () => {
       "-f",
       "a..b",
       "a.lock",
+      // git refuses a part that ends with `.lock`, and a name that ends with `.`.
+      "a.lock/b",
+      "release.",
       ".a",
       "a/.b",
       "a/-b",
@@ -284,12 +380,160 @@ describe("Isolation", () => {
     }
   });
 
+  it("leaves a folder root still owns, a creation that never ended, without a user", async () => {
+    const root = await mkdtemp(join(tmpdir(), "executor-restore-"));
+    const unfinished = "2f8b3c1e-2a4d-4b6f-8c9e-1a2b3c4d5e6f";
+    try {
+      await mkdir(join(root, id));
+      await mkdir(join(root, unfinished));
+      const calls: string[] = [];
+      const isolation = new Isolation(
+        true,
+        async (bin, args) => {
+          calls.push([bin, ...args].join(" "));
+          if (
+            bin === "id" &&
+            args[0] === "-u" &&
+            !calls.some((call) => call.startsWith("useradd"))
+          ) {
+            throw new CommandError("exit", 1, "no such user");
+          }
+          return { stdout: Buffer.from("998\n"), stderr: "", exitCode: 0 };
+        },
+        async (path) => (path.endsWith(unfinished) ? { uid: 0, gid: 0 } : { uid: 998, gid: 998 }),
+      );
+      await isolation.restore(root, () => {});
+      expect(calls.filter((call) => call.startsWith("useradd"))).toEqual([
+        `useradd --system --no-create-home --home-dir ${join(root, id)} --shell /usr/sbin/nologin --uid 998 --gid 998 ${projectUser(id)}`,
+      ]);
+      expect(calls.some((call) => call.includes(projectUser(unfinished)))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("makes the folders of a checkout as the project's user, without chown or chmod", async () => {
+    const calls: { line: string; options: CommandOptions }[] = [];
+    const isolation = new Isolation(true, async (bin, args, options) => {
+      calls.push({ line: [bin, ...args].join(" "), options });
+      return { stdout: Buffer.from(""), stderr: "", exitCode: 0 };
+    });
+    const account = { uid: 1001, gid: 1002 };
+    await isolation.folder("/workspaces/x/work/main", "/workspaces/x", account);
+    expect(calls.map((call) => call.line)).toEqual(["mkdir -p /workspaces/x/work/main"]);
+    expect(calls[0]?.options).toMatchObject({ cwd: "/workspaces/x", account });
+
+    // Off: the executor makes them itself.
+    const off = new Isolation(false, async () => {
+      throw new Error("no command expected");
+    });
+    const folder = join(cwd, "folder", "work", "main");
+    await off.folder(folder, cwd, undefined);
+    expect(existsSync(folder)).toBe(true);
+  });
+
+  it("moves an old file as the project's user, never a folder or what a link leads to", async () => {
+    const calls: { bin: string; args: string[]; options: CommandOptions }[] = [];
+    // The command its user would run, run here by the user of the tests.
+    const on = new Isolation(true, async (bin, args, options) => {
+      calls.push({ bin, args, options });
+      return runCommand(bin, args, { ...options, account: undefined });
+    });
+    const off = new Isolation(false, async () => {
+      throw new Error("no command expected");
+    });
+    const account = { uid: 1001, gid: 1002 };
+    for (const [isolation, user] of [
+      [on, account],
+      [off, undefined],
+    ] as const) {
+      const folder = await mkdtemp(join(cwd, "move-"));
+      const at = (name: string) => join(folder, name);
+      const move = (name: string) =>
+        isolation.moveFile(at(`${name}.index`), at(`${name}~.index`), folder, user);
+      // Moved to its new name.
+      await writeFile(at("a.index"), "old");
+      await move("a");
+      expect(await readFile(at("a~.index"), "utf8")).toBe("old");
+      expect(existsSync(at("a.index"))).toBe(false);
+      // Removed when its new name is taken.
+      await writeFile(at("b.index"), "old");
+      await writeFile(at("b~.index"), "new");
+      await move("b");
+      expect(await readFile(at("b~.index"), "utf8")).toBe("new");
+      expect(existsSync(at("b.index"))).toBe(false);
+      // A folder of that name, a branch's, stays; nothing there is nothing to do.
+      await mkdir(at("c.index"));
+      await move("c");
+      expect(existsSync(at("c.index"))).toBe(true);
+      expect(existsSync(at("c~.index"))).toBe(false);
+      await move("d");
+      expect(existsSync(at("d~.index"))).toBe(false);
+      if (process.platform !== "win32") {
+        // A link stays, and so does what it leads to.
+        await writeFile(at("elsewhere"), "kept");
+        await symlink(at("elsewhere"), at("e.index"));
+        await move("e");
+        expect((await lstat(at("e.index"))).isSymbolicLink()).toBe(true);
+        expect(existsSync(at("e~.index"))).toBe(false);
+        expect(await readFile(at("elsewhere"), "utf8")).toBe("kept");
+      }
+    }
+    expect(calls.length).toBeGreaterThan(0);
+    for (const { bin, args, options } of calls) {
+      expect([bin, args[0]]).toEqual([process.execPath, "-e"]);
+      expect(options).toMatchObject({ account, cwd: expect.stringContaining("move-") });
+    }
+  });
+
+  it("kills the processes of a project's user until none is left, and makes no user", async () => {
+    const calls: string[] = [];
+    const rounds = [3, 1, 0];
+    const killed: number[] = [];
+    const isolation = new Isolation(
+      true,
+      async (bin, args) => {
+        calls.push([bin, ...args].join(" "));
+        return { stdout: Buffer.from("1001\n"), stderr: "", exitCode: 0 };
+      },
+      async () => undefined,
+      async (uid) => {
+        killed.push(uid);
+        return rounds.shift() ?? 0;
+      },
+      async () => {},
+    );
+    await isolation.kill(id);
+    expect(killed).toEqual([1001, 1001, 1001]);
+    expect(calls).toEqual([`id -u ${projectUser(id)}`]);
+
+    // A project without a user: nothing to kill, and no user made for it.
+    calls.length = 0;
+    killed.length = 0;
+    const none = new Isolation(
+      true,
+      async (bin, args) => {
+        calls.push([bin, ...args].join(" "));
+        throw new CommandError("exit", 1, "no such user");
+      },
+      async () => undefined,
+      async (uid) => {
+        killed.push(uid);
+        return 0;
+      },
+    );
+    await none.kill(id);
+    expect(killed).toEqual([]);
+    expect(calls.some((call) => call.startsWith("useradd"))).toBe(false);
+  });
+
   it("does nothing when it is off", async () => {
     const isolation = new Isolation(false, async () => {
       throw new Error("no command expected");
     });
     expect(await isolation.account(id, "/x")).toBeUndefined();
     await isolation.own("/x", undefined);
+    await isolation.kill(id);
     await isolation.forget(id);
   });
 
@@ -298,5 +542,38 @@ describe("Isolation", () => {
       throw new CommandError("exit", 6, "does not exist");
     });
     await expect(isolation.forget(id)).resolves.toBeUndefined();
+  });
+
+  it("kills what the user of a deleted project still runs, then removes it", async () => {
+    const calls: string[] = [];
+    let busy = true;
+    const killed: number[] = [];
+    const isolation = new Isolation(
+      true,
+      async (bin, args) => {
+        calls.push([bin, ...args].join(" "));
+        if (bin === "userdel" && busy) {
+          busy = false;
+          throw new CommandError("exit", 8, "user is currently used by process 1234");
+        }
+        return { stdout: Buffer.from("1001\n"), stderr: "", exitCode: 0 };
+      },
+      async () => undefined,
+      async (uid) => {
+        killed.push(uid);
+        return 0;
+      },
+      async () => {},
+    );
+    await isolation.forget(id);
+    expect(calls.filter((call) => call.startsWith("userdel"))).toHaveLength(2);
+    expect(killed).toEqual([1001]);
+  });
+
+  it("says when the user of a deleted project cannot be removed", async () => {
+    const isolation = new Isolation(true, async () => {
+      throw new CommandError("exit", 10, "cannot lock /etc/group");
+    });
+    await expect(isolation.forget(id)).rejects.toThrow(/cannot lock/);
   });
 });

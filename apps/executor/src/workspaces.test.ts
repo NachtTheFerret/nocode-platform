@@ -1,20 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { INestApplication } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
-import { runCommand } from "#src/command";
+import { CommandError, runCommand } from "#src/command";
 import { appEnv, ENV } from "#src/env";
+import { Isolation } from "#src/isolation";
+import { CLOSE } from "#src/language-server";
 import { InvalidRequest } from "#src/names";
+import { RemoteFailure } from "#src/repository";
+import { alive } from "#src/test-processes";
 import { WorkspacesService } from "#src/workspaces.service";
 
 const SECRET = "ab".repeat(32);
@@ -145,6 +149,54 @@ describe("a workspace without a remote", () => {
     await api("get", `/v1/projects/${id}/workspace`).expect(404);
     const missing = await api("get", `/v1/projects/${randomUUID()}/workspace`).expect(404);
     expect(missing.body.code).toBe("no_workspace");
+  });
+
+  it("makes no user for a project without a workspace", async () => {
+    const service = new WorkspacesService(appEnv({ WORKSPACES_DIR: join(root, "no-user") }));
+    const calls: string[] = [];
+    Object.assign(service, {
+      isolation: new Isolation(true, async (bin, args) => {
+        calls.push([bin, ...args].join(" "));
+        throw new CommandError("exit", 1, "no such user");
+      }),
+    });
+    await expect(service.describe(randomUUID())).rejects.toMatchObject({ code: "no_workspace" });
+    expect(calls).toEqual([]);
+  });
+
+  it("starts no language server for a project being deleted", async () => {
+    const workspaces = join(root, "closing");
+    const service = new WorkspacesService(appEnv({ WORKSPACES_DIR: workspaces, ISOLATE: "off" }));
+    const id = randomUUID();
+    await service.create(id, { defaultBranch: "main" });
+    // A branch its checks installed: the language server would start there.
+    const lib = join(
+      workspaces,
+      id,
+      "work",
+      "main",
+      "node_modules",
+      "@typescript",
+      "native",
+      "lib",
+    );
+    await mkdir(lib, { recursive: true });
+    await writeFile(join(lib, "getExePath.js"), "");
+    // A job of the project runs: its deletion waits for it, the project closing meanwhile.
+    const gate = Promise.withResolvers<void>();
+    const job = service["locks"].run(`${id}#work`, () => gate.promise);
+    const deleting = service.delete(id);
+    try {
+      await expect(service.startLanguageServer(id, "main")).rejects.toMatchObject({
+        code: CLOSE.notFound,
+        reason: "no_workspace",
+      });
+    } finally {
+      gate.resolve();
+      await job;
+      await deleting;
+    }
+    expect(existsSync(join(workspaces, id))).toBe(false);
   });
 
   it("refuses a project id that is not a uuid", async () => {
@@ -414,6 +466,28 @@ describe("a workspace with a remote", () => {
     await api("get", `/v1/projects/${id}/workspace`).expect(404);
   });
 
+  it("answers with what stopped a creation, though its user cannot be removed", async () => {
+    const workspaces = join(root, "cleanup");
+    const service = new WorkspacesService(
+      appEnv({ WORKSPACES_DIR: workspaces, ISOLATE: "off", ALLOW_FILE_REMOTES: "true" }),
+    );
+    // Another project's useradd holds the lock of the users meanwhile.
+    const isolation = new Isolation(false, runCommand);
+    isolation.forget = async () => {
+      throw new CommandError("exit", 1, "userdel: cannot lock /etc/passwd; try again later.");
+    };
+    Object.assign(service, { isolation });
+    const warn = vi.spyOn(service["logger"], "warn").mockImplementation(() => {});
+    const id = randomUUID();
+    const error = await service
+      .create(id, { defaultBranch: "main", remote: { url: join(root, "nowhere.git") } })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RemoteFailure);
+    expect(error).toMatchObject({ reason: "unreachable" });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("cannot lock /etc/passwd"));
+    expect(existsSync(join(workspaces, id))).toBe(false);
+  });
+
   it("refuses an address that is not https, or that holds credentials", async () => {
     for (const url of [
       "http://example.com/a.git",
@@ -424,6 +498,33 @@ describe("a workspace with a remote", () => {
       await api("put", `/v1/projects/${randomUUID()}/workspace`)
         .send({ defaultBranch: "main", remote: { url } })
         .expect(400);
+    }
+  });
+
+  it("keeps its askpass script in a folder of its own, gone with the executor", async () => {
+    // Where an older executor wrote it, a name anyone could take first: a folder there.
+    const old = join(tmpdir(), `nocode-askpass-${process.pid}.sh`);
+    await rm(old, { recursive: true, force: true });
+    await mkdir(old);
+    try {
+      const started = await startApp({
+        EXECUTOR_SECRET: SECRET,
+        WORKSPACES_DIR: join(root, "askpass"),
+      });
+      const askpass = started.get(WorkspacesService)["askpass"];
+      try {
+        expect(dirname(askpass)).not.toBe(tmpdir());
+        if (process.platform !== "win32") {
+          // Its users run it; none of them may change it.
+          expect((await stat(dirname(askpass))).mode & 0o022).toBe(0);
+          expect((await stat(askpass)).mode & 0o777).toBe(0o755);
+        }
+      } finally {
+        await started.close();
+      }
+      expect(existsSync(dirname(askpass))).toBe(false);
+    } finally {
+      await rm(old, { recursive: true, force: true });
     }
   });
 
@@ -685,6 +786,79 @@ describe("the checks of a branch", () => {
     ]);
   }, 120_000);
 
+  it("keeps apart the folders of `release` and `release.index`, whichever comes first", async () => {
+    for (const order of [
+      ["release", "release.index"],
+      ["release.index", "release"],
+    ]) {
+      const { id } = await project();
+      for (const name of order) {
+        await call("post", `/v1/projects/${id}/branches`).send({ name, from: "main" }).expect(201);
+      }
+      for (const branch of order) {
+        const { body } = await call("post", `/v1/projects/${id}/jobs`)
+          .send({ kind: "checks", branch })
+          .expect(202);
+        expect((await ended(id, body.id)).status, `${order.join(" then ")}: ${branch}`).toBe(
+          "passed",
+        );
+      }
+    }
+  }, 240_000);
+
+  it("takes over the index an older executor kept next to the folder", async () => {
+    const { id, head } = await project();
+    const first = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    await ended(id, first.body.id);
+    // Where an older executor kept it.
+    const work = join(root, "checks", id, "work", "main");
+    await rename(`${work}~.index`, `${work}.index`);
+    await call("post", `/v1/projects/${id}/commits`)
+      .send({
+        branch: "main",
+        parent: head,
+        message: "Next",
+        author,
+        changes: [
+          { path: "state.txt", content: null },
+          { path: "check.mjs", content: 'console.log("Plus de fichier d\'état");\n' },
+        ],
+      })
+      .expect(201);
+    const second = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    expect((await ended(id, second.body.id)).status).toBe("passed");
+    // The file the old index knew is gone, as with the new one.
+    expect(existsSync(join(work, "state.txt"))).toBe(false);
+    expect(existsSync(`${work}.index`)).toBe(false);
+    expect(existsSync(`${work}~.index`)).toBe(true);
+  }, 120_000);
+
+  it("takes over the index an older executor kept where the folder of `<name>.index` goes", async () => {
+    const { id } = await project();
+    for (const name of ["release", "release.index"]) {
+      await call("post", `/v1/projects/${id}/branches`).send({ name, from: "main" }).expect(201);
+    }
+    const first = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "release" })
+      .expect(202);
+    expect((await ended(id, first.body.id)).status).toBe("passed");
+    // Where an older executor kept the index of `release`: the folder of `release.index`.
+    const work = join(root, "checks", id, "work", "release");
+    const index = await readFile(`${work}~.index`);
+    await rename(`${work}~.index`, `${work}.index`);
+    // `release.index` first: its folder takes the place of the index, which goes to its own.
+    const second = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "release.index" })
+      .expect(202);
+    expect((await ended(id, second.body.id)).status).toBe("passed");
+    expect((await stat(`${work}.index`)).isDirectory()).toBe(true);
+    expect(await readFile(`${work}~.index`)).toEqual(index);
+  }, 120_000);
+
   it("runs one job of a project at a time", async () => {
     const { id } = await project();
     const [a, b] = await Promise.all([
@@ -715,4 +889,128 @@ describe("the checks of a branch", () => {
       .send({ kind: "checks", branch: "main" })
       .expect(404);
   });
+});
+
+describe("a step that runs too long", () => {
+  let slow: INestApplication;
+  const call = (method: "get" | "post" | "put", path: string) =>
+    request(slow.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
+
+  beforeAll(async () => {
+    slow = await startApp({
+      EXECUTOR_SECRET: SECRET,
+      WORKSPACES_DIR: join(root, "slow"),
+      PNPM: process.env.npm_execpath ?? "pnpm",
+      CHECK_ARGS: "run check",
+      JOB_STEP_TIMEOUT_MS: "12000",
+    });
+  });
+
+  afterAll(async () => {
+    await slow?.close();
+  });
+
+  it("is stopped, names its limit, and keeps the end of what it wrote", async () => {
+    const id = randomUUID();
+    await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "main" }).expect(201);
+    await call("post", `/v1/projects/${id}/commits`)
+      .send({
+        branch: "main",
+        parent: null,
+        message: "Start",
+        author,
+        changes: [
+          {
+            path: "package.json",
+            content: JSON.stringify({
+              name: "essai",
+              private: true,
+              scripts: { check: "node check.mjs" },
+            }),
+          },
+          {
+            path: "check.mjs",
+            content: 'console.log("La vérification commence");\nsetTimeout(() => {}, 120_000);\n',
+          },
+        ],
+      })
+      .expect(201);
+    const { body } = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    let job: { status: string; steps: { status: string; output: string }[] } | undefined;
+    for (let attempt = 0; attempt < 600 && !job; attempt += 1) {
+      const { body: now } = await call("get", `/v1/projects/${id}/jobs/${body.id}`).expect(200);
+      if (now.status === "passed" || now.status === "failed") job = now;
+      else await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(job?.steps.map((step) => step.status)).toEqual(["passed", "passed", "failed"]);
+    expect(job?.steps[2]?.output).toContain("La vérification commence");
+    expect(job?.steps[2]?.output).toContain("Stopped: The command took longer than 12000 ms");
+  }, 120_000);
+});
+
+describe("the end of the executor", () => {
+  it("stops the commands of the jobs that run", async () => {
+    const stopping = await startApp({
+      EXECUTOR_SECRET: SECRET,
+      WORKSPACES_DIR: join(root, "shutdown"),
+      PNPM: process.env.npm_execpath ?? "pnpm",
+      CHECK_ARGS: "run check",
+    });
+    const service = stopping.get(WorkspacesService);
+    const call = (method: "post" | "put", path: string) =>
+      request(stopping.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
+    const pidFile = join(root, "shutdown.pid");
+    const id = randomUUID();
+    let jobId: string;
+    try {
+      await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "main" }).expect(201);
+      await call("post", `/v1/projects/${id}/commits`)
+        .send({
+          branch: "main",
+          parent: null,
+          message: "Start",
+          author,
+          changes: [
+            {
+              path: "package.json",
+              content: JSON.stringify({
+                name: "essai",
+                private: true,
+                scripts: { check: "node check.mjs" },
+              }),
+            },
+            {
+              path: "check.mjs",
+              content:
+                'import { writeFileSync } from "node:fs";\n' +
+                `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\n` +
+                "setTimeout(() => {}, 120_000);\n",
+            },
+          ],
+        })
+        .expect(201);
+      const { body } = await call("post", `/v1/projects/${id}/jobs`)
+        .send({ kind: "checks", branch: "main" })
+        .expect(202);
+      jobId = body.id;
+      await vi.waitFor(
+        async () => expect(Number(await readFile(pidFile, "utf8"))).toBeGreaterThan(0),
+        {
+          timeout: 90_000,
+          interval: 100,
+        },
+      );
+    } finally {
+      await stopping.close();
+    }
+    // Its checks would run for two minutes: they are stopped with the executor.
+    const pid = Number(await readFile(pidFile, "utf8"));
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 5_000 });
+    await vi.waitFor(() => expect(service.job(id, jobId).status).toBe("failed"));
+    expect(service.job(id, jobId).steps[2]?.output).toContain(
+      "Stopped: The command was asked to stop",
+    );
+  }, 120_000);
 });

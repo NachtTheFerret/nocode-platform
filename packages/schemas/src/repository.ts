@@ -7,7 +7,8 @@ const datetime = z.iso.datetime({ offset: true });
 
 /**
  * A branch name the executor takes: letters, digits, `.`, `_`, `-`, and `/` between parts, none
- * starting with `.` or `-`, no `..`, no `.lock` at the end. The same rule as apps/executor's.
+ * starting with `.` or `-` nor ending with `.lock`, no `..`, no `.` at the end. The same rule as
+ * apps/executor's.
  */
 export const branchNameSchema = z
   .string()
@@ -18,11 +19,17 @@ export const branchNameSchema = z
   .refine(
     (name) =>
       !name.includes("..") &&
-      !name.endsWith(".lock") &&
+      !name.endsWith(".") &&
       name
         .split("/")
-        .every((part) => part.length > 0 && !part.startsWith(".") && !part.startsWith("-")),
-    "Pas de « .. », de partie vide ou qui commence par « . » ou « - », ni de « .lock » à la fin",
+        .every(
+          (part) =>
+            part.length > 0 &&
+            !part.startsWith(".") &&
+            !part.startsWith("-") &&
+            !part.endsWith(".lock"),
+        ),
+    "Pas de « .. », de partie vide ou qui commence par « . » ou « - », ni de partie qui finit par « .lock », ni de « . » à la fin",
   );
 
 /** The address of a remote: https, without credentials, which the token carries instead. */

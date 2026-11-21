@@ -34,6 +34,9 @@ branches ne se marchent pas dessus.
 - Les dépôts distants sont en `https`, sans identifiants dans l'adresse : le jeton passe à
   chaque requête, et seule la commande git qui en a besoin le voit (`GIT_ASKPASS`).
 - Un projet fait une action à la fois ; deux projets ne s'attendent pas.
+- `DELETE workspace` arrête d'abord tout ce que le projet fait tourner (la commande de son
+  travail, ses serveurs de langage, son Dev, puis tout processus de son utilisateur) : il
+  n'attend pas la fin d'une étape longue, et les étapes suivantes sont sautées.
 - Un refus 409 porte un `code` (`branch_moved`, `remote_moved`, `remote_not_empty`…), un 404
   d'espace absent `no_workspace`, un 502 la `reason` du dépôt distant : l'API en tire le message
   de la page. Un dépôt relié garde sa branche par défaut. Une requête porte 64 Mo au plus.
@@ -49,9 +52,19 @@ branches ne se marchent pas dessus.
 3. **Les vérifications** : `pnpm` suivi de `CHECK_ARGS` (`turbo run typecheck lint` par défaut).
 
 Chaque étape tourne sous l'utilisateur du projet, en priorité basse (`nice`), avec
-`JOB_STEP_TIMEOUT_MS` au plus (15 min) ; elle garde la fin de ce qu'elle a écrit. Une étape en
-échec saute les suivantes. Un travail à la fois par projet, à part des actions sur son dépôt, qui
-ne l'attendent pas. Les travaux vivent en mémoire : un redémarrage les oublie.
+`JOB_STEP_TIMEOUT_MS` au plus (15 min) ; elle garde la fin de ce qu'elle a écrit. Une étape
+arrêtée (trop longue, trop de sortie) la garde aussi, suivie de la raison et de la limite
+dépassée ; l'arrêt emporte ce que la commande a lancé (son groupe de processus, sous Linux), et
+un processus laissé derrière elle qui tiendrait sa sortie ne la retient pas plus de 2 s, sans
+changer son code de sortie. Une étape en échec saute les suivantes. L'arrêt de l'exécuteur
+arrête la commande en cours, et les serveurs de langage : les étapes suivantes sont sautées, et
+Dev ne démarre plus. Un travail à la fois par projet, à part des actions sur son dépôt, qui ne
+l'attendent pas. Les travaux vivent en mémoire : un redémarrage les oublie.
+
+Le dossier d'une branche, et ceux au-dessus qui manquent, sont faits par l'utilisateur du projet
+(`mkdir -p`) ; l'index git du dossier est à côté, `work/<branche>~.index`, un nom qu'aucune
+branche ne prend (l'ancien `work/<branche>.index` est repris, que la branche vienne avant
+`<branche>.index`, dont il occupe le dossier, ou après).
 
 ## Les migrations
 
@@ -63,7 +76,9 @@ développeur, puis commite ce qu'il a écrit sur la branche :
 2. **La génération** : `pnpm --filter @repo/db db:generate`, avec `--name` s'il est donné ;
 3. **Le commit** des fichiers de `packages/db/migrations` que la tête de la branche n'a pas, ou
    a autrement, sur le commit d'où ils viennent : une branche qui a bougé entre-temps le refuse.
-   Rien de nouveau : pas de commit.
+   Rien de nouveau : pas de commit. Git les liste et les lit, sous l'utilisateur du projet,
+   jamais l'exécuteur : un lien symbolique, plus de 1000 fichiers ou un fichier de plus de 2 Mo
+   font échouer l'étape.
 
 L'API le lance à la création d'un dépôt depuis le monorepo de départ (`init`) : sans sa première
 migration, Dev ne peut pas le construire.
@@ -91,14 +106,18 @@ de connexions, 4408 l'inactivité, 4500 un serveur qui s'arrête.
 l'API donne sa branche et la clé d'administration de chaque API ; l'exécuteur répond aussitôt
 202, avec le port de chaque application et le travail à suivre (`kind: "dev"`). Chaque
 déploiement redonne tout. `GET dev` dit sa branche, le commit qui tourne et l'état de chaque
-application (en marche, relancée, arrêtée, la fin de ce qu'elle a écrit) ; `DELETE dev` l'arrête
-et supprime ses dossiers, sa base et son utilisateur Valkey.
+application (en marche, relancée, arrêtée, la fin de ce qu'elle a écrit) ; `DELETE dev` retire
+aussitôt sa configuration et arrête ses applications, puis supprime ses dossiers, sa base et son
+utilisateur Valkey après le travail en cours (404 `no_dev` sans Dev). Un déploiement demandé
+ensuite passe après.
 
 1. **Le code** : la tête de la branche dans `dev/a` ou `dev/b`, le dossier qui ne tourne pas.
    Une branche que le dépôt n'a pas est faite depuis sa branche par défaut (et poussée avec le
    jeton) : dans le travail, donc après ceux d'avant, la première migration comprise.
 2. **L'installation** : `pnpm install`, avec le magasin du projet.
-3. **La construction** : `pnpm turbo run build`, filtré sur ses applications.
+3. **La construction** : `pnpm turbo run build`, filtré sur ses applications. Sans application,
+   ni installation ni construction ; le code, la base et le démarrage ont lieu (le commit est
+   noté, les anciennes applications s'arrêtent).
 4. **La base** : un rôle et une base Postgres au nom de l'utilisateur du projet, qui n'atteint
    que la sienne et ne crée ni rôle ni base ; un utilisateur Valkey limité aux clés et canaux de
    son préfixe, sans les commandes `dangerous` (`KEYS`, `FLUSHALL`, `CONFIG`…).
@@ -108,12 +127,17 @@ et supprime ses dossiers, sa base et son utilisateur Valkey.
    `DEV_START_TIMEOUT_MS` (2 min) : elle migre sa base d'abord.
 
 - Une construction en échec laisse tourner le dernier Dev construit.
+- Les configurations changent une à la fois (les ports d'un projet dépendent de ceux des
+  autres) ; le démarrage relit la sienne et n'y change que le dossier, le commit et l'heure :
+  de deux déploiements de suite, le dernier demandé garde ses clés. Un fichier illisible est
+  écarté et signalé, les autres Dev continuent.
 - Chaque application reçoit `PORT`, `DATABASE_URL`, `VALKEY_URL`, `VALKEY_PREFIX`,
   `ADMIN_API_KEY`, `NODE_ENV=production`, et rien de l'environnement de l'exécuteur. Son port
   (`DEV_PORTS`, 4100 à 4999) reste le même d'un déploiement à l'autre.
 - Une application qui s'arrête repart après 1 s, puis une attente qui double, jusqu'à 30 s.
 - Au démarrage de l'exécuteur, chaque Dev repart de sa dernière construction, après l'arrêt des
-  processus qu'un arrêt brutal de l'exécuteur aurait laissés à l'utilisateur du projet.
+  processus qu'un arrêt brutal de l'exécuteur aurait laissés à l'utilisateur du projet : dans le
+  travail du projet, avant toute requête, si bien qu'un déploiement demandé passe après.
 - La configuration de chaque Dev (ses clés, ses mots de passe, ses ports) est dans
   `WORKSPACES_DIR/.dev/<id du projet>.json`, que root seul lit : pas dans le dossier du projet,
   que son utilisateur pourrait changer.
@@ -125,7 +149,10 @@ et supprime ses dossiers, sa base et son utilisateur Valkey.
 ## Sécurité
 
 - Les chemins et les noms de branches sont vérifiés avant git : pas de `..`, de chemin absolu,
-  de `.git`, de caractère de contrôle, rien que git lirait comme une option.
+  de `.git`, de caractère de contrôle, rien que git lirait comme une option ; pas de partie de
+  branche qui finit par `.lock`, ni de `.` à la fin.
+- Le script `GIT_ASKPASS` est dans un dossier fait pour lui à chaque démarrage (`mkdtemp`),
+  que seul l'exécuteur peut changer, retiré à son arrêt.
 - Les commandes partent sans shell, avec un environnement minimal (rien de celui de l'exécuteur,
   son secret surtout), sans hook, sans la configuration git de la machine, avec une limite de
   durée (`COMMAND_TIMEOUT_MS`) et de sortie.
@@ -136,7 +163,13 @@ et supprime ses dossiers, sa base et son utilisateur Valkey.
 - Les utilisateurs vivent dans le conteneur, les dossiers dans le volume : dans un nouveau
   conteneur (une mise à jour), l'exécuteur refait à son démarrage l'utilisateur de chaque projet,
   avec les numéros du propriétaire de son dossier. Sans cela, un projet pourrait prendre ceux d'un
-  autre, et lire ses fichiers.
+  autre, et lire ses fichiers. Un dossier que root possède encore (une création jamais finie)
+  n'en prend pas avant eux. Un espace absent n'a pas d'utilisateur : il n'en reçoit pas.
+- L'exécuteur ne lit ni ne crée rien, en root, dans ce que le code d'un projet a pu écrire : les
+  dossiers des branches sont faits par l'utilisateur du projet, l'index qu'un ancien exécuteur
+  gardait à côté d'eux est déplacé par lui, les migrations sont lues par git sous cet
+  utilisateur. Un lien qu'il y aurait posé ne mène nulle part où cet utilisateur n'écrit ou ne
+  lit pas déjà.
 - Il n'écoute que sur `127.0.0.1` ; le code des projets, qui tourne dans le même conteneur, n'a
   pas son secret.
 

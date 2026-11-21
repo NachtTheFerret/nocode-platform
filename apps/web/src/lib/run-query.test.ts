@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import type { savedViewQuerySchema } from "@repo/schemas";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import type { z } from "zod";
 
 import {
   apiParams,
@@ -7,7 +9,12 @@ import {
   needsRevision3,
   parseQuery,
   queryText,
+  type RunQuery,
 } from "#src/lib/run-query";
+
+// A view keeps the query of the page as it is: a condition the page reads that a view cannot keep
+// fails the type check.
+expectTypeOf<RunQuery>().toExtend<z.output<typeof savedViewQuerySchema>>();
 
 const NOW = Date.parse("2026-11-12T12:00:00.000Z");
 
@@ -56,6 +63,16 @@ describe("the query of the runs, in words", () => {
     expect(problems[1]).toMatch(/^« couleur » n'est pas un filtre/);
   });
 
+  it("reads no key, status or order from the names every object has", () => {
+    expect(parseQuery("constructor:x")).toEqual({
+      query: {},
+      problems: [expect.stringMatching(/^« constructor » n'est pas un filtre/)],
+    });
+    expect(parseQuery("statut:constructor tri:constructor").problems).toHaveLength(2);
+    // A view keeps the statuses it was given: one that is none is written as it is.
+    expect(queryText({ status: "failed,constructor" })).toBe("statut:échoué,constructor");
+  });
+
   it("writes a query back in the words it reads, the default order left out", () => {
     const text =
       'statut:échoué,en-cours workflow:ship-order version:2 depuis:24h durée:2s..10s erreur:"time out" tri:court dupont';
@@ -101,5 +118,8 @@ describe("the query of the runs, in words", () => {
     expect(needsRevision3({ status: "failed", workflow: "a" })).toBe(false);
     expect(needsRevision3({ status: "failed,running" })).toBe(true);
     expect(needsRevision3({ since: "24h" })).toBe(true);
+    // As the API is asked: the default order, and a span it cannot read, ask nothing.
+    expect(needsRevision3({ sort: "recent" })).toBe(false);
+    expect(needsRevision3({ since: "hier" })).toBe(false);
   });
 });

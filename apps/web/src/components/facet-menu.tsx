@@ -16,9 +16,10 @@ export interface FacetOption {
 
 /**
  * A facet as a chip: its name, the values it keeps, a menu to tick several (or, `single`, to
- * choose one), each with how many runs it would give, and a cross to remove it. Empty, it reads
- * « tous ». A value its options do not hold (a link, a workflow that is gone) shows as it is.
- * Kept, it wears the tint of what is chosen.
+ * choose one, as radio items), each with how many runs it would give, and a cross to remove it.
+ * Empty, it reads « tous ». A value its options do not hold (a link, a workflow that is gone) shows
+ * as it is, never as « tous ». On one line whatever its room: a long value is cut, whole in its
+ * tooltip. Kept, it wears the tint of what is chosen, which reads as on, not as off.
  */
 export function FacetMenu({
   label,
@@ -31,7 +32,7 @@ export function FacetMenu({
 }: {
   label: string;
   values: string[];
-  options: FacetOption[];
+  options: readonly FacetOption[];
   onChange: (values: string[]) => void;
   /** One value at a time: a project before revision 3 filters by one. */
   single?: boolean;
@@ -43,6 +44,7 @@ export function FacetMenu({
   const chosen = values.map(
     (value) => options.find((option) => option.value === value) ?? { value, label: value },
   );
+  // Options with icons each have a slot for one, « Tous » an empty one: their names in one column.
   const icons = options.some((option) => option.icon !== undefined);
   const said =
     chosen.length === 0
@@ -51,18 +53,26 @@ export function FacetMenu({
         ? chosen.map((option) => option.label).join(", ")
         : `${chosen.length} choisis`;
   const toggle = (value: string, on: boolean) =>
-    onChange(
-      single
-        ? on
-          ? [value]
-          : []
-        : on
-          ? [...values, value]
-          : values.filter((candidate) => candidate !== value),
-    );
+    onChange(on ? [...values, value] : values.filter((candidate) => candidate !== value));
+  /** What an item shows after its mark: its icon, its name, how many runs it gives. */
+  const body = (option: FacetOption) => (
+    <>
+      {icons && <span className="grid size-4 shrink-0 place-items-center">{option.icon}</span>}
+      <span className={cn("min-w-0 truncate", option.value === "" && "text-muted-foreground")}>
+        {option.label}
+      </span>
+      {option.count !== undefined && (
+        <span className="ml-auto pl-4 font-mono text-xs text-muted-foreground tabular-nums">
+          {formatCount(option.count)}
+        </span>
+      )}
+    </>
+  );
+  const all: FacetOption = { value: "", label: "Tous" };
   return (
     <span
       className={cn(
+        // Chosen or not, by its colours, in a moment; the « × » that comes and its width, at once.
         "inline-flex h-7 max-w-full min-w-0 shrink-0 items-center rounded-md border text-sm whitespace-nowrap transition-colors pointer-coarse:h-auto",
         chosen.length > 0
           ? "border-selected-border/60 bg-selected"
@@ -85,37 +95,55 @@ export function FacetMenu({
           </span>
           <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         </Menu.Trigger>
+        {/* As tall as its options, within the room the screen leaves under or over the chip (what
+            Base UI measures for its positioner): it only scrolls on a screen too short for them. */}
         <MenuPopup className="max-h-(--available-height) min-w-52 overflow-y-auto overscroll-contain">
-          <Menu.Item closeOnClick className={menuItem} onClick={() => onChange([])}>
-            <span className="grid size-4 place-items-center">
-              {values.length === 0 && <Check aria-hidden className="size-3.5" />}
-            </span>
-            <span className="text-muted-foreground">Tous</span>
-          </Menu.Item>
-          {options.map((option) => (
-            <Menu.CheckboxItem
-              key={option.value}
-              checked={values.includes(option.value)}
-              onCheckedChange={(on) => toggle(option.value, on)}
-              closeOnClick={single}
-              className={menuItem}
+          {single ? (
+            <Menu.RadioGroup
+              value={values[0] ?? ""}
+              onValueChange={(next: string) => onChange(next ? [next] : [])}
             >
-              <span className="grid size-4 place-items-center">
-                <Menu.CheckboxItemIndicator>
-                  <Check aria-hidden className="size-3.5" />
-                </Menu.CheckboxItemIndicator>
-              </span>
-              {icons && (
-                <span className="grid size-4 shrink-0 place-items-center">{option.icon}</span>
-              )}
-              <span className="min-w-0 truncate">{option.label}</span>
-              {option.count !== undefined && (
-                <span className="ml-auto pl-4 font-mono text-xs text-muted-foreground tabular-nums">
-                  {formatCount(option.count)}
+              {[all, ...options].map((option) => (
+                <Menu.RadioItem
+                  key={option.value}
+                  value={option.value}
+                  closeOnClick
+                  className={menuItem}
+                >
+                  <span className="grid size-4 place-items-center">
+                    <Menu.RadioItemIndicator>
+                      <Check aria-hidden className="size-3.5" />
+                    </Menu.RadioItemIndicator>
+                  </span>
+                  {body(option)}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
+          ) : (
+            <>
+              <Menu.Item closeOnClick className={menuItem} onClick={() => onChange([])}>
+                <span className="grid size-4 place-items-center">
+                  {values.length === 0 && <Check aria-hidden className="size-3.5" />}
                 </span>
-              )}
-            </Menu.CheckboxItem>
-          ))}
+                {body(all)}
+              </Menu.Item>
+              {options.map((option) => (
+                <Menu.CheckboxItem
+                  key={option.value}
+                  checked={values.includes(option.value)}
+                  onCheckedChange={(on) => toggle(option.value, on)}
+                  className={menuItem}
+                >
+                  <span className="grid size-4 place-items-center">
+                    <Menu.CheckboxItemIndicator>
+                      <Check aria-hidden className="size-3.5" />
+                    </Menu.CheckboxItemIndicator>
+                  </span>
+                  {body(option)}
+                </Menu.CheckboxItem>
+              ))}
+            </>
+          )}
           {state !== "ready" && (
             <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">
               {state === "loading" ? "Chargement…" : "La liste n'a pas pu se charger."}

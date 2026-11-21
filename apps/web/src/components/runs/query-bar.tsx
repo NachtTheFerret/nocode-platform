@@ -1,34 +1,37 @@
 import { Search } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import { BAR_KEYS, parseQuery, queryText, type RunQuery, STATUS_WORDS } from "#src/lib/run-query";
+import {
+  BAR_KEYS,
+  DURATIONS,
+  FILTERED_STATUSES,
+  ORDER_WORDS,
+  parseQuery,
+  PERIODS,
+  plain,
+  queryText,
+  type RunQuery,
+  STATUS_WORDS,
+} from "#src/lib/run-query";
 import { cn } from "#src/lib/utils";
 
 /** What the bar proposes after a key: its values, or examples of them. */
 function valuesOf(key: string, workflows: string[]) {
   switch (key) {
     case "statut":
-      return Object.entries(STATUS_WORDS)
-        .filter(([status]) => status !== "paused")
-        .map(([, word]) => word);
+      return FILTERED_STATUSES.map((status) => STATUS_WORDS[status]);
     case "workflow":
       return workflows;
     case "tri":
-      return ["récent", "ancien", "long", "court"];
+      return Object.values(ORDER_WORDS);
     case "depuis":
-      return ["1h", "24h", "7j", "30j"];
+      return PERIODS.map((period) => period.value);
     case "durée":
-      return [">1s", ">10s", ">1m", "<1s"];
+      return DURATIONS.map((duration) => duration.value);
     default:
       return [];
   }
 }
-
-const plain = (word: string) =>
-  word
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
 
 /** The word being typed, before the caret, and where it starts. */
 function wordAt(text: string, caret: number) {

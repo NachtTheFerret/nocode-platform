@@ -12,6 +12,7 @@ import {
 import { type RowMenuHandle, RowMenuTrigger } from "#src/components/runs/run-row-menu";
 import { ColumnsPanel } from "#src/components/table/columns-panel";
 import { ResizeHandle } from "#src/components/table/resize-handle";
+import { ariaSort } from "#src/components/ui/sort-header";
 import type { Change } from "#src/lib/changes";
 import { fromControl, keepFocus } from "#src/lib/row-focus";
 import { ORDER_SAID, type RunOrder } from "#src/lib/run-query";
@@ -65,9 +66,8 @@ const pinnedStyle = (column: {
 /**
  * The runs of a page, from a tablet up, in a table whose columns each viewer arranges: shown or
  * hidden, in their order, at their width, pinned or not. It sorts nothing: the order is the
- * server's, the most recent first, the only one the admin API gives; a sort of 50 runs would pass
- * for that of all. One stop of Tab for the rows (the arrows move between them), one for the menu of
- * the row that has it.
+ * server's, which `order` says; a sort of 50 runs would pass for that of all. One stop of Tab for
+ * the rows (the arrows move between them), one for the menu of the row that has it.
  */
 export function RunsTable({
   runs,
@@ -77,7 +77,7 @@ export function RunsTable({
   menu,
   onSelect,
   onOpen,
-  order = "recent",
+  order,
 }: {
   runs: AdminRunsRunsItem[];
   selected: string | undefined;
@@ -89,7 +89,7 @@ export function RunsTable({
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
   /** How the runs are sorted: the column it is by, and its way, said in its header. */
-  order?: RunOrder;
+  order: RunOrder;
 }) {
   const sortedBy = order === "longest" || order === "shortest" ? "duration" : "createdAt";
   const descending = order === "recent" || order === "longest";
@@ -164,13 +164,7 @@ export function RunsTable({
                     key={header.id}
                     scope="col"
                     aria-label={label}
-                    aria-sort={
-                      header.column.id === sortedBy
-                        ? descending
-                          ? "descending"
-                          : "ascending"
-                        : undefined
-                    }
+                    aria-sort={ariaSort(header.column.id === sortedBy, descending)}
                     style={{ width: header.getSize(), ...pinnedStyle(header.column) }}
                     className={cn(
                       "group/th relative h-8 border-b bg-background px-3 text-left text-xs font-medium whitespace-nowrap text-muted-foreground select-none",

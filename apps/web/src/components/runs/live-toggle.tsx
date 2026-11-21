@@ -2,7 +2,6 @@ import { Pause, Radio } from "lucide-react";
 
 import { Button } from "#src/components/ui/button";
 import { type Preferences, setPreferences, usePreference } from "#src/lib/preferences";
-import { cn } from "#src/lib/utils";
 
 type Pace = Exclude<Preferences["live"], 0>;
 
@@ -16,7 +15,7 @@ let resume: Pace = 5;
  * Starts or stops the live mode of the list, at its pace. In the header from a tablet, beside the
  * heading on a phone. `reading`: whether this page is read live now (only the first page is).
  */
-export function LiveToggle({ reading, className }: { reading: boolean; className?: string }) {
+export function LiveToggle({ reading }: { reading: boolean }) {
   const pace = usePreference((preferences) => preferences.live);
   return (
     <Button
@@ -34,7 +33,7 @@ export function LiveToggle({ reading, className }: { reading: boolean; className
         }
         setPreferences({ live: pace > 0 ? 0 : resume });
       }}
-      className={cn(reading && "text-status-completed", className)}
+      className={reading ? "text-status-completed" : undefined}
     >
       {pace > 0 ? <Radio aria-hidden /> : <Pause aria-hidden />}
       {pace > 0 ? `Direct · ${pace} s` : "Direct arrêté"}

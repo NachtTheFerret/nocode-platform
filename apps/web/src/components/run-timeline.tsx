@@ -1,7 +1,7 @@
 import type { StepRole } from "@repo/schemas";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Search } from "lucide-react";
-import { type CSSProperties, useCallback, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 
 import type { AdminRun, AdminRunStepsItem } from "#src/api/generated/api.schemas";
 import { statusClass, StepRoleIcon, StepStatusIcon } from "#src/components/status";
@@ -133,7 +133,73 @@ const COLUMNS =
 /** The cell of the bars, and its header: the second line of a narrow row, else the fourth column. */
 const AXIS_CELL = "col-span-3 @2xl:col-span-1";
 
-type Sort = "start" | "duration" | "key";
+/** How the steps are sorted: by their start (by default), their duration or their key, either way. */
+export interface StepSort {
+  by: "start" | "duration" | "key";
+  desc: boolean;
+}
+
+/** What keeps a step: words of its key, and roles and statuses (none chosen keeps them all). */
+export interface StepFilters {
+  text: string;
+  roles: ReadonlySet<string>;
+  statuses: ReadonlySet<string>;
+}
+
+/**
+ * How many steps have each role and each status: exact, the run holds every one of its steps
+ * (2,000 at most, which a banner says). In the order of the steps, whatever is chosen, so that no
+ * chip moves under the pointer. A value chosen that no step has any more is counted 0: its chip
+ * stays, to be turned off.
+ */
+export function stepFacets(
+  steps: readonly AdminRunStepsItem[],
+  chosen: Pick<StepFilters, "roles" | "statuses">,
+) {
+  const role = new Map<string, number>();
+  const status = new Map<string, number>();
+  for (const step of steps) {
+    role.set(roleOf(step), (role.get(roleOf(step)) ?? 0) + 1);
+    status.set(step.status, (status.get(step.status) ?? 0) + 1);
+  }
+  for (const [values, counts] of [
+    [chosen.roles, role],
+    [chosen.statuses, status],
+  ] as const) {
+    for (const value of values) {
+      if (!counts.has(value)) {
+        counts.set(value, 0);
+      }
+    }
+  }
+  return { role, status };
+}
+
+/** The steps the filters keep, in the order asked: one not started is the shortest. */
+export function stepRows(
+  steps: readonly AdminRunStepsItem[],
+  { text, roles, statuses }: StepFilters,
+  sort: StepSort,
+  now: number,
+) {
+  const needle = text.trim().toLowerCase();
+  const kept = steps.filter(
+    (step) =>
+      (needle === "" || step.key.toLowerCase().includes(needle)) &&
+      (roles.size === 0 || roles.has(roleOf(step))) &&
+      (statuses.size === 0 || statuses.has(step.status)),
+  );
+  if (sort.by === "start") {
+    return sort.desc ? kept.toReversed() : kept;
+  }
+  const value = (step: AdminRunStepsItem) =>
+    sort.by === "key" ? step.key : (milliseconds(step.startedAt, step.finishedAt, now) ?? -1);
+  return kept.toSorted((a, b) => {
+    const [left, right] = [value(a), value(b)];
+    const order = left < right ? -1 : left > right ? 1 : 0;
+    return sort.desc ? -order : order;
+  });
+}
 
 /** A guess of the height of a row before it is measured: one line, or two on a phone. */
 function rowEstimate(phone: boolean, density: "compact" | "comfort") {
@@ -155,7 +221,7 @@ export function RunTimeline({
   const [text, setText] = useState("");
   const [roles, setRoles] = useState<Set<string>>(new Set());
   const [statuses, setStatuses] = useState<Set<string>>(new Set());
-  const [sort, setSort] = useState<{ by: Sort; desc: boolean }>({ by: "start", desc: false });
+  const [sort, setSort] = useState<StepSort>({ by: "start", desc: false });
   const axis = useMemo(() => axisOf(run, now, compress), [run, now, compress]);
   // The steps that came or moved at the last read of a run that runs: they flash, and a new bar
   // grows from its start. Nothing at the first read: a page that opens is not news.
@@ -168,48 +234,14 @@ export function RunTimeline({
   const phone = usePhone();
   const density = usePreference((preferences) => preferences.density);
 
-  // Exact counts: the run holds every one of its steps (2,000 at most, which a banner says). The
-  // chips come in the order of the steps, whatever is chosen, so that none moves under the
-  // pointer. A value chosen that no step has any more keeps its chip, at 0, to be turned off.
-  const facets = useMemo(() => {
-    const role = new Map<string, number>();
-    const status = new Map<string, number>();
-    for (const step of run.steps) {
-      role.set(roleOf(step), (role.get(roleOf(step)) ?? 0) + 1);
-      status.set(step.status, (status.get(step.status) ?? 0) + 1);
-    }
-    for (const [chosen, counts] of [
-      [roles, role],
-      [statuses, status],
-    ] as const) {
-      for (const value of chosen) {
-        if (!counts.has(value)) {
-          counts.set(value, 0);
-        }
-      }
-    }
-    return { role, status };
-  }, [run.steps, roles, statuses]);
-
-  const rows = useMemo(() => {
-    const needle = text.trim().toLowerCase();
-    const kept = run.steps.filter(
-      (step) =>
-        (needle === "" || step.key.toLowerCase().includes(needle)) &&
-        (roles.size === 0 || roles.has(roleOf(step))) &&
-        (statuses.size === 0 || statuses.has(step.status)),
-    );
-    if (sort.by === "start") {
-      return sort.desc ? [...kept].reverse() : kept;
-    }
-    const value = (step: AdminRunStepsItem) =>
-      sort.by === "key" ? step.key : (milliseconds(step.startedAt, step.finishedAt, now) ?? -1);
-    return [...kept].sort((a, b) => {
-      const [left, right] = [value(a), value(b)];
-      const order = left < right ? -1 : left > right ? 1 : 0;
-      return sort.desc ? -order : order;
-    });
-  }, [run.steps, text, roles, statuses, sort, now]);
+  const facets = useMemo(
+    () => stepFacets(run.steps, { roles, statuses }),
+    [run.steps, roles, statuses],
+  );
+  const rows = useMemo(
+    () => stepRows(run.steps, { text, roles, statuses }, sort, now),
+    [run.steps, text, roles, statuses, sort, now],
+  );
 
   // The header row scrolls with the rows, sticky at the top of their box: one width for both, a
   // scroll bar or not. The virtual rows are placed under it.
@@ -247,16 +279,32 @@ export function RunTimeline({
     }
     update(next);
   };
-  const header = (by: Sort, label: string) => (
-    <SortButton
-      label={label}
-      direction={ariaSort(sort.by === by, sort.desc)}
-      onClick={() =>
-        setSort((current) => ({ by, desc: current.by === by ? !current.desc : by === "duration" }))
-      }
-    />
-  );
-  const sortOf = (by: Sort) => ariaSort(sort.by === by, sort.desc);
+  /**
+   * The header of a column the steps sort by: its `aria-sort`, and its button, which sorts by it,
+   * then the other way (the longest first, for a duration).
+   */
+  const sortHeader = (
+    by: StepSort["by"],
+    label: string,
+    { className, children }: { className?: string; children?: ReactNode } = {},
+  ) => {
+    const direction = ariaSort(sort.by === by, sort.desc);
+    return (
+      <span role="columnheader" aria-sort={direction} className={className}>
+        <SortButton
+          label={label}
+          direction={direction}
+          onClick={() =>
+            setSort((current) => ({
+              by,
+              desc: current.by === by ? !current.desc : by === "duration",
+            }))
+          }
+        />
+        {children}
+      </span>
+    );
+  };
 
   const list = virtual
     ? virtualizer
@@ -386,21 +434,13 @@ export function RunTimeline({
                 "sticky top-0 z-20 items-center border-b bg-card py-1.5 text-muted-foreground pointer-coarse:py-[max(0.625rem,10px)]",
               )}
             >
-              <span role="columnheader" aria-sort={sortOf("key")}>
-                {header("key", "Étape")}
-              </span>
+              {sortHeader("key", "Étape")}
               <span role="columnheader">Essais</span>
-              <span role="columnheader" aria-sort={sortOf("duration")}>
-                {header("duration", "Durée")}
-              </span>
-              <span
-                role="columnheader"
-                aria-sort={sortOf("start")}
-                className={cn(AXIS_CELL, "flex items-center justify-between")}
-              >
-                {header("start", "Début")}
-                <span className="font-mono">{formatMs(axis.end - axis.start)}</span>
-              </span>
+              {sortHeader("duration", "Durée")}
+              {sortHeader("start", "Début", {
+                className: cn(AXIS_CELL, "flex items-center justify-between"),
+                children: <span className="font-mono">{formatMs(axis.end - axis.start)}</span>,
+              })}
             </div>
             {/* `isolate`: the layer of the gaps rises above the rows, not above the header. */}
             <div
@@ -469,29 +509,36 @@ export function RunTimeline({
           Seules les 2 000 premières étapes sont montrées.
         </p>
       )}
-      <div className="flex flex-wrap gap-x-3 gap-y-1 border-t px-3 py-2 text-[0.7rem] text-muted-foreground">
-        <span className="inline-flex items-center gap-1">
-          <i className="inline-block h-2 w-4 rounded-sm bg-status-completed" /> Étape
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <i className="inline-block h-2 w-4 rounded-sm bg-[repeating-linear-gradient(135deg,var(--status-sleeping)_0_2px,transparent_2px_4px)] ring-1 ring-status-sleeping" />{" "}
-          Sommeil, jusqu'au réveil
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <i className="inline-block h-2 w-4 rounded-sm border border-dashed border-status-waiting" />{" "}
-          Attente, jusqu'au délai
-        </span>
-        {compress && axis.gaps.length > 0 && (
-          <span className="inline-flex items-center gap-1">
-            <i className="inline-block h-3 w-0 border-l border-dashed border-muted-foreground/70 @max-2xl:hidden" />{" "}
-            Temps compressé entre les étapes
-          </span>
-        )}
-        <span>
-          Les heures de chaque essai ne sont pas gardées : une barre va du premier essai à la fin.
-        </span>
-      </div>
+      <TimelineLegend folded={compress && axis.gaps.length > 0} />
     </section>
+  );
+}
+
+/** What the bars of the timeline draw, and the mark of a folded gap while the axis folds one. */
+function TimelineLegend({ folded }: { folded: boolean }) {
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 border-t px-3 py-2 text-[0.7rem] text-muted-foreground">
+      <span className="inline-flex items-center gap-1">
+        <i className="inline-block h-2 w-4 rounded-sm bg-status-completed" /> Étape
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <i className="inline-block h-2 w-4 rounded-sm bg-[repeating-linear-gradient(135deg,var(--status-sleeping)_0_2px,transparent_2px_4px)] ring-1 ring-status-sleeping" />{" "}
+        Sommeil, jusqu'au réveil
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <i className="inline-block h-2 w-4 rounded-sm border border-dashed border-status-waiting" />{" "}
+        Attente, jusqu'au délai
+      </span>
+      {folded && (
+        <span className="inline-flex items-center gap-1">
+          <i className="inline-block h-3 w-0 border-l border-dashed border-muted-foreground/70 @max-2xl:hidden" />{" "}
+          Temps compressé entre les étapes
+        </span>
+      )}
+      <span>
+        Les heures de chaque essai ne sont pas gardées : une barre va du premier essai à la fin.
+      </span>
+    </div>
   );
 }
 

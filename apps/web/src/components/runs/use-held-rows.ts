@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 
 import type { AdminRuns } from "#src/api/generated/api.schemas";
 
+type Runs = AdminRuns["runs"];
+
 /**
  * The rows a list shows, live, without new runs pushing them away: the runs of its first read stay,
  * and those that came since above them wait (`newcomers`) until the viewer shows them all. A run
@@ -18,6 +20,8 @@ export function useHeldRows(
 ) {
   const [shown, setShown] = useState<{ key: string; ids: Set<string> } | null>(null);
   const data = runs.isPlaceholderData ? undefined : runs.data;
+  /** The runs of a read, held from now on. */
+  const hold = (read: AdminRuns) => setShown({ key, ids: new Set(read.runs.map((run) => run.id)) });
   // During the render, as React keeps what an earlier render saw: in an effect, the list would be
   // drawn twice, its newcomers flashing in it.
   if (
@@ -25,25 +29,29 @@ export function useHeldRows(
     (shown?.key !== key ||
       (data.runs.length > 0 && !data.runs.some((run) => shown.ids.has(run.id))))
   ) {
-    setShown({ key, ids: new Set(data.runs.map((run) => run.id)) });
+    hold(data);
   }
   const ids = shown?.key === key || runs.isPlaceholderData ? shown?.ids : undefined;
-  const last = data && ids ? data.runs.findLastIndex((run) => ids.has(run.id)) : -1;
-  const newcomers =
-    data && ids ? data.runs.filter((run, index) => index < last && !ids.has(run.id)) : [];
-  const rows = useMemo(() => {
+  const { rows, newcomers } = useMemo((): { rows: Runs; newcomers: Runs } => {
     if (!runs.data) {
-      return [];
+      return { rows: [], newcomers: [] };
     }
     if (!ids) {
-      return runs.data.runs;
+      return { rows: runs.data.runs, newcomers: [] };
     }
-    const held = runs.data.runs.findLastIndex((run) => ids.has(run.id));
-    return runs.data.runs.filter((run, index) => index > held || ids.has(run.id));
-  }, [runs.data, ids]);
+    // The last row held, found once for both.
+    const last = runs.data.runs.findLastIndex((run) => ids.has(run.id));
+    return {
+      rows: runs.data.runs.filter((run, index) => index > last || ids.has(run.id)),
+      // None while the rows of other filters are shown: they are not news of these.
+      newcomers: runs.isPlaceholderData
+        ? []
+        : runs.data.runs.filter((run, index) => index < last && !ids.has(run.id)),
+    };
+  }, [runs.data, runs.isPlaceholderData, ids]);
   const showAll = () => {
     if (data) {
-      setShown({ key, ids: new Set(data.runs.map((run) => run.id)) });
+      hold(data);
     }
   };
   return { rows, newcomers, showAll };

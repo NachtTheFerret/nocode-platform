@@ -29,7 +29,7 @@ import {
 } from "@repo/schemas";
 import { z } from "zod";
 
-import { localKey } from "#src/lib/local/key";
+import { localKey, onLocalKeys } from "#src/lib/local/key";
 
 /** The most runs a page asks for, as the API of the tool allows. */
 const MAX_RUNS_PER_PAGE = 100;
@@ -66,7 +66,7 @@ interface ListedProject {
 interface LocalEnvironment {
   projectId: string;
   environmentId: string;
-  deployed: Omit<Deployed, "target" | "plan" | "planReadAt">[];
+  deployed: Omit<Deployed, "target" | "kept">[];
 }
 
 /** The environments this browser reads, by id, from the last list of the projects. */
@@ -100,28 +100,43 @@ function keepHealth(environmentId: string, health: EnvironmentHealth) {
   }
 }
 
+/** A description an app of Local gave, at the address it answered at, and when. */
+interface KeptPlan {
+  url: string;
+  app: AdminApp;
+  at: string;
+}
+
+/** The descriptions this browser keeps, by deployment: read from its storage once, then here. */
+const plans = new Map<string, KeptPlan | null>();
+
+function storedPlan(deploymentId: string) {
+  if (!plans.has(deploymentId)) {
+    let kept: KeptPlan | null = null;
+    try {
+      kept = JSON.parse(
+        window.localStorage.getItem(`${PLAN_PREFIX}.${deploymentId}`) ?? "null",
+      ) as KeptPlan | null;
+    } catch {
+      // This browser keeps nothing, or something that is no description: none kept.
+    }
+    plans.set(deploymentId, kept);
+  }
+  return plans.get(deploymentId) ?? null;
+}
+
 /** The last description an app of Local gave, kept in this browser while it is at that address. */
 function keptPlan(deploymentId: string, url: string) {
-  try {
-    const kept = JSON.parse(
-      window.localStorage.getItem(`${PLAN_PREFIX}.${deploymentId}`) ?? "null",
-    ) as {
-      url: string;
-      app: AdminApp;
-      at: string;
-    } | null;
-    return kept?.url === url ? kept : null;
-  } catch {
-    return null;
-  }
+  const kept = storedPlan(deploymentId);
+  return Promise.resolve(kept?.url === url ? { plan: kept.app, readAt: new Date(kept.at) } : null);
 }
 
 function keepPlan(deploymentId: string, url: string, app: AdminApp) {
+  // Called once per read of the description: the reader keeps it only when it was read anew.
+  const kept = { url, app, at: new Date().toISOString() };
+  plans.set(deploymentId, kept);
   try {
-    window.localStorage.setItem(
-      `${PLAN_PREFIX}.${deploymentId}`,
-      JSON.stringify({ url, app, at: new Date().toISOString() }),
-    );
+    window.localStorage.setItem(`${PLAN_PREFIX}.${deploymentId}`, JSON.stringify(kept));
   } catch {
     // This browser keeps nothing: the plan is read again.
   }
@@ -141,15 +156,20 @@ async function transport(target: AdminTarget, url: URL): Promise<Answer> {
     response = await fetch(url, {
       headers: page ? {} : (headers as Record<string, string>),
       signal,
-      redirect,
+      // A request without CORS must follow redirects, or it fails; the page carries no key, which
+      // a redirect could take elsewhere.
+      redirect: page ? "follow" : redirect,
       mode: page ? "no-cors" : "cors",
       credentials: "omit",
       cache: "no-store",
     });
   } catch (error) {
     // What Local said lately no longer holds: started again, it may be another project, and its
-    // applications are told to answer no more than they do.
-    admin.forget();
+    // applications are told to answer no more than they do. Not after the page of a web app,
+    // which says nothing of its APIs.
+    if (!page) {
+      admin.forget();
+    }
     throw new EnvironmentError(
       "unreachable",
       isTimeout(error)
@@ -177,29 +197,33 @@ const reader = new EnvironmentReader({
       return Promise.reject(new RelayRefusal(404, "No such environment in this project"));
     }
     return Promise.resolve(
-      local.deployed.map((item) => {
-        const plan = keptPlan(item.deploymentId, item.url);
-        return {
-          ...item,
-          plan: plan?.app ?? null,
-          planReadAt: plan ? new Date(plan.at) : null,
-          target: () => {
-            const key = localKey(local.projectId, local.environmentId);
-            if (key === null) {
-              return Promise.reject(
-                new EnvironmentError(
-                  "refused",
-                  "This browser has not the key of Local: link your local project",
-                ),
-              );
-            }
-            return Promise.resolve({ url: item.url, key });
-          },
-        };
-      }),
+      local.deployed.map((item) => ({
+        ...item,
+        kept: () => keptPlan(item.deploymentId, item.url),
+        target: () => {
+          const key = localKey(local.projectId, local.environmentId);
+          if (key === null) {
+            return Promise.reject(
+              new EnvironmentError(
+                "refused",
+                "This browser has not the key of Local: link your local project",
+              ),
+            );
+          }
+          return Promise.resolve({ url: item.url, key });
+        },
+      })),
     );
   },
   keepPlan,
+});
+
+// A key given or forgotten, in this tab or another: the health read with the one before no longer
+// holds, and is read again.
+onLocalKeys(() => {
+  for (const environmentId of registry.keys()) {
+    forgetLocalHealth(environmentId);
+  }
 });
 
 /** Keeps the environments the browser reads, from a list of the projects the API gave. */
@@ -243,11 +267,6 @@ export function rememberProjects(url: string, options: RequestInit, data: unknow
       });
     }
   }
-}
-
-/** Whether this browser reads the environment: Local, once the list of the projects said so. */
-export function readsLocally(environmentId: string) {
-  return registry.has(environmentId);
 }
 
 const json = (status: number, body: unknown) =>
@@ -382,9 +401,15 @@ export async function localAnswer(
   }
 }
 
+/** Forgets the health of Local, and the one being read: asked again, after its key changed. */
+export function forgetLocalHealth(environmentId: string) {
+  reader.forgetHealth(environmentId);
+}
+
 /** Forgets what was read of Local: for the tests. */
 export function forgetLocal() {
   registry.clear();
+  plans.clear();
   admin.forget();
   reader.forget();
 }

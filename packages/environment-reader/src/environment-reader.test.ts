@@ -1,0 +1,217 @@
+import type { AdminApp, AdminMeta, AdminWorkflows } from "@repo/schemas";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { AdminReader, type AdminTarget } from "./admin-reader";
+import { type Deployed, EnvironmentReader } from "./environment-reader";
+import { EnvironmentError } from "./errors";
+
+const API = "http://localhost:3000";
+const params = {
+  projectId: "0198f0b2-0000-7000-8000-000000000001",
+  environmentId: "0198f0b2-0000-7000-8000-000000000002",
+};
+const APPLICATION = "0198f0b2-0000-7000-8000-000000000006";
+
+const meta: AdminMeta = {
+  api: "admin",
+  version: 1,
+  revision: 2,
+  features: ["meta", "workflows.counts", "meta.app", "app"],
+  limits: { runs: 100, steps: 2000 },
+  now: null,
+  app: { id: "api" },
+};
+const app: AdminApp = {
+  id: "api",
+  port: 3000,
+  serves: { root: true, modules: [] },
+  workflows: [],
+  events: [],
+};
+const workflows: AdminWorkflows = { workflows: [] };
+const answers: Record<string, unknown> = { meta, app, workflows };
+
+/**
+ * An environment of one API, read through a transport of the test: what it was asked, the
+ * descriptions it kept, the one it gives as kept.
+ */
+function environment({
+  transport,
+  target = async () => ({ url: API, key: "key" }),
+  stored = null,
+}: {
+  transport?: (target: AdminTarget, url: URL) => Promise<Response>;
+  target?: () => Promise<AdminTarget>;
+  stored?: { plan: AdminApp; readAt: Date } | null;
+} = {}) {
+  const asked: string[] = [];
+  const admin = new AdminReader({
+    transport: async (to, url) => {
+      const path = url.pathname.replace(/^\/admin\/v1\//, "");
+      asked.push(path);
+      if (transport) {
+        return transport(to, url);
+      }
+      const body = answers[path];
+      return body === undefined
+        ? Response.json({ statusCode: 404 }, { status: 404 })
+        : Response.json(body);
+    },
+  });
+  const kept = vi.fn(async () => stored);
+  const keepPlan = vi.fn(async () => {});
+  const deployed: Deployed = {
+    deploymentId: "deployment",
+    applicationId: APPLICATION,
+    slug: "api",
+    name: "API",
+    type: "api",
+    url: API,
+    target,
+    kept,
+  };
+  /** What the environment deploys: a test may deploy it again under another id. */
+  const deployments = [deployed];
+  const reader = new EnvironmentReader({ admin, deployed: async () => deployments, keepPlan });
+  return { admin, asked, deployments, kept, keepPlan, reader };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the descriptions an environment reader keeps", () => {
+  it("keeps a description once for each time it reads it, not at each health", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { asked, keepPlan, reader } = environment();
+
+    const first = await reader.health(params);
+    // Past the 5 s of a health, within the minute the description of an app is held.
+    vi.setSystemTime(Date.now() + 6000);
+    const second = await reader.health(params);
+
+    expect(second.checkedAt).not.toBe(first.checkedAt);
+    expect(asked.filter((path) => path === "app")).toHaveLength(1);
+    expect(keepPlan).toHaveBeenCalledTimes(1);
+    expect(keepPlan).toHaveBeenCalledWith("deployment", API, app);
+  });
+
+  it("keeps it again once the reader read it again, and once forgotten", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { keepPlan, reader } = environment();
+
+    await reader.plan(params);
+    // Past the minute: the description is asked again, and kept with when it was read.
+    vi.setSystemTime(Date.now() + 61_000);
+    await reader.plan(params);
+    reader.forget();
+    await reader.plan(params);
+
+    expect(keepPlan).toHaveBeenCalledTimes(3);
+  });
+
+  it("forgets the reads it kept once it no longer holds them: a deployment made again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { deployments, keepPlan, reader } = environment();
+    const remembered = () => [...reader["keptAt"].keys()];
+
+    await reader.plan(params);
+    // Deployed again under another id, as Dev does: the first id is listed no more.
+    deployments[0] = { ...deployments[0]!, deploymentId: "again" };
+    await reader.plan(params);
+    const within = remembered();
+    vi.setSystemTime(Date.now() + 61_000);
+    await reader.plan(params);
+
+    expect(keepPlan).toHaveBeenCalledTimes(3);
+    // Within the minute the reader still holds the first read; past it, only the one of now.
+    expect(within).toEqual(["deployment", "again"]);
+    expect(remembered()).toEqual(["again"]);
+  });
+
+  it("reads what it kept only when the app gives nothing now", async () => {
+    const { admin, kept, reader } = environment();
+
+    await reader.read(params, (target) => admin.meta(target));
+    const health = await reader.health(params);
+    const plan = await reader.plan(params);
+
+    expect(health.applications[0]).toMatchObject({ state: "up" });
+    expect(plan.applications[0]).toMatchObject({ source: "live", plan: app });
+    expect(kept).not.toHaveBeenCalled();
+  });
+
+  it("gives what it kept, with when, when the app does not answer", async () => {
+    const readAt = new Date("2026-11-20T10:00:00.000Z");
+    const { kept, reader } = environment({
+      transport: async () => {
+        throw new EnvironmentError("unreachable", `${API} cannot be reached: ECONNREFUSED`);
+      },
+      stored: {
+        plan: { ...app, workflows: [{ ...workflow("ship-order"), inRequest: false }] },
+        readAt,
+      },
+    });
+
+    const health = await reader.health(params);
+    const plan = await reader.plan(params);
+
+    expect(health.applications[0]).toMatchObject({ state: "unreachable" });
+    expect(plan.applications[0]).toMatchObject({
+      source: "kept",
+      readAt: readAt.toISOString(),
+      problem: "unreachable",
+    });
+    expect(kept).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the health an environment reader shares", () => {
+  it("reads it again once forgotten, and shares nothing a read started before gives", async () => {
+    let key = "old";
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { asked, reader } = environment({
+      target: async () => ({ url: API, key }),
+      // The old key is refused, and late: after the read with the new one.
+      transport: async (target, url) => {
+        if (target.key === "old") {
+          await gate;
+          return Response.json({ statusCode: 401 }, { status: 401 });
+        }
+        const body = answers[url.pathname.replace(/^\/admin\/v1\//, "")];
+        return body === undefined
+          ? Response.json({ statusCode: 404 }, { status: 404 })
+          : Response.json(body);
+      },
+    });
+
+    const stale = reader.health(params);
+    // Its meta asked with the old key: the key changes now.
+    await vi.waitFor(() => expect(asked).toContain("meta"));
+    reader.forgetHealth(params.environmentId);
+    key = "new";
+    const fresh = await reader.health(params);
+    release();
+
+    expect((await stale).applications[0]).toMatchObject({ state: "refused" });
+    expect(fresh.applications[0]).toMatchObject({ state: "up" });
+    // Within its 5 s, the health shared is the one read with the new key.
+    expect((await reader.health(params)).applications[0]).toMatchObject({ state: "up" });
+  });
+});
+
+/** A workflow as a description gives it. */
+function workflow(slug: string): AdminApp["workflows"][number] {
+  return {
+    slug,
+    name: slug,
+    version: 1,
+    inRequest: false,
+    versions: [
+      { version: 1, trigger: { type: "event", event: "order.created" }, emits: [], waits: [] },
+    ],
+  };
+}

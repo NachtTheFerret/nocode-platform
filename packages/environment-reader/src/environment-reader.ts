@@ -7,7 +7,7 @@ import {
   type EnvironmentProblem,
 } from "@repo/schemas";
 
-import type { AdminReader, AdminTarget } from "./admin-reader";
+import { type AdminReader, type AdminTarget, META_TTL_MS } from "./admin-reader";
 import { EnvironmentError, RelayRefusal } from "./errors";
 import { type ApplicationReading, healthOf, type RunsReading } from "./health";
 
@@ -39,10 +39,15 @@ export interface Deployed {
   name: string;
   type: ApplicationType;
   url: string;
+  /** An application of Dev, which the tool deploys on the machine of its executor. */
+  dev?: boolean;
   /** For an API: where to call its admin API, its key opened; a key that does not open is an error. */
   target: () => Promise<AdminTarget>;
-  plan: AdminApp | null;
-  planReadAt: Date | null;
+  /**
+   * The last description the app gave, with when it was read; none before a first one. Read only
+   * when the app does not give its own now.
+   */
+  kept: () => Promise<{ plan: AdminApp; readAt: Date } | null>;
 }
 
 export interface EnvironmentReaderOptions {
@@ -74,6 +79,12 @@ export class EnvironmentReader {
   private readonly failedAt = new Map<string, number>();
   private readonly healths = new Map<string, { health: EnvironmentHealth; until: number }>();
   private readonly inflight = new Map<string, Promise<EnvironmentHealth>>();
+  /**
+   * The read of each description last kept, by deployment: its address and when the reader read
+   * it. A description the reader still holds from that read is not kept again; past META_TTL_MS
+   * the reader holds it no more, and it is forgotten (deployments removed or made again).
+   */
+  private readonly keptAt = new Map<string, { url: string; at: number }>();
 
   private readonly admin: AdminReader;
   private readonly deployed: EnvironmentReaderOptions["deployed"];
@@ -85,12 +96,22 @@ export class EnvironmentReader {
     this.keepPlan = keepPlan;
   }
 
-  /** Forgets the readers, the failures and the healths: for the tests. */
+  /** Forgets the readers, the failures, the healths and the descriptions kept: for the tests. */
   forget() {
     this.readers.clear();
     this.failedAt.clear();
     this.healths.clear();
     this.inflight.clear();
+    this.keptAt.clear();
+  }
+
+  /**
+   * Forgets the health of an environment, and the one being read: the next caller reads it
+   * again, after its key changed. A read that started before writes nothing it would share.
+   */
+  forgetHealth(environmentId: string) {
+    this.healths.delete(environmentId);
+    this.inflight.delete(environmentId);
   }
 
   /** The APIs of the environment, the last one that read its runs first, those that failed lately last. */
@@ -151,9 +172,12 @@ export class EnvironmentReader {
     if (pending) {
       return pending;
     }
-    const started = this.compute(params)
+    const started: Promise<EnvironmentHealth> = this.compute(params)
       .then((health) => {
-        this.healths.set(params.environmentId, { health, until: Date.now() + HEALTH_TTL_MS });
+        // Unless forgotten meanwhile: what it read may no longer hold (another key).
+        if (this.inflight.get(params.environmentId) === started) {
+          this.healths.set(params.environmentId, { health, until: Date.now() + HEALTH_TTL_MS });
+        }
         return health;
       })
       .finally(() => {
@@ -201,7 +225,6 @@ export class EnvironmentReader {
         return { item, reading: { ...base, ...failure(error), claims: null } };
       }
     }
-    const kept = item.plan ? claimsOf(item.plan) : null;
     try {
       const target = await item.target();
       const meta = await this.admin.meta(target);
@@ -214,12 +237,12 @@ export class EnvironmentReader {
           reading: { ...answered, state: "mismatch", message: error.message, claims: null },
         };
       }
-      let claims = kept;
+      let claims: ApplicationReading["claims"] | undefined;
       if (meta.features.includes("app")) {
         try {
-          const { app } = await this.admin.app(target);
+          const { app, at } = await this.admin.app(target);
           claims = claimsOf(app);
-          await this.keepPlan?.(item.deploymentId, item.url, app);
+          await this.keep(item, app, at);
         } catch (error) {
           if (!(error instanceof EnvironmentError)) {
             throw error;
@@ -230,11 +253,35 @@ export class EnvironmentReader {
         item,
         target,
         revision: meta.revision,
-        reading: { ...answered, state: "up", claims },
+        reading: { ...answered, state: "up", claims: claims ?? (await keptClaims(item)) },
       };
     } catch (error) {
-      return { item, reading: { ...base, ...failure(error), claims: kept } };
+      const failed = failure(error);
+      return { item, reading: { ...base, ...failed, claims: await keptClaims(item) } };
     }
+  }
+
+  /**
+   * Keeps the description an app gave, once for each time the reader read it: what it still
+   * holds from that read (a minute) is not written again. Remembered once it is kept; a read the
+   * reader no longer holds never comes back, and is forgotten then, as its cache forgets it.
+   */
+  private async keep(item: Deployed, app: AdminApp, at: Date) {
+    if (!this.keepPlan) {
+      return;
+    }
+    const known = this.keptAt.get(item.deploymentId);
+    if (known?.url === item.url && known.at === at.getTime()) {
+      return;
+    }
+    await this.keepPlan(item.deploymentId, item.url, app);
+    const now = Date.now();
+    for (const [deploymentId, read] of this.keptAt) {
+      if (read.at + META_TTL_MS <= now) {
+        this.keptAt.delete(deploymentId);
+      }
+    }
+    this.keptAt.set(item.deploymentId, { url: item.url, at: at.getTime() });
   }
 
   /**
@@ -297,23 +344,28 @@ export class EnvironmentReader {
     const deployed = (await this.deployed(params)).filter((item) => item.type === "api");
     const applications = await Promise.all(
       deployed.map(async (item): Promise<EnvironmentPlan["applications"][number]> => {
-        const kept = {
-          applicationId: item.applicationId,
-          source: item.plan ? ("kept" as const) : ("none" as const),
-          readAt: item.planReadAt?.toISOString() ?? null,
-          plan: item.plan,
+        /** What was kept of the app, read now that it does not give its own. */
+        const kept = async (problem: EnvironmentProblem) => {
+          const stored = await item.kept();
+          return {
+            applicationId: item.applicationId,
+            source: stored ? ("kept" as const) : ("none" as const),
+            readAt: stored?.readAt.toISOString() ?? null,
+            plan: stored?.plan ?? null,
+            problem,
+          };
         };
         try {
           const target = await item.target();
           const meta = await this.admin.meta(target);
           if (meta.app && meta.app.id !== item.slug) {
-            return { ...kept, problem: "mismatch" };
+            return await kept("mismatch");
           }
           if (!meta.features.includes("app")) {
-            return { ...kept, problem: "outdated" };
+            return await kept("outdated");
           }
           const { app, at } = await this.admin.app(target);
-          await this.keepPlan?.(item.deploymentId, item.url, app);
+          await this.keep(item, app, at);
           return {
             applicationId: item.applicationId,
             source: "live",
@@ -324,12 +376,18 @@ export class EnvironmentReader {
           if (!(error instanceof EnvironmentError)) {
             throw error;
           }
-          return { ...kept, problem: error.problem };
+          return kept(error.problem);
         }
       }),
     );
     return { applications };
   }
+}
+
+/** The workflows the description kept of an app says it runs; none before a first one. */
+async function keptClaims(item: Deployed) {
+  const kept = await item.kept();
+  return kept ? claimsOf(kept.plan) : null;
 }
 
 /** The workflows a description says the app runs: durably, and in a request. */

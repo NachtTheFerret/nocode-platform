@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { applicationsTable, type Db, projectsTable, repositoriesTable } from "@repo/db";
 import { DefinitionError, projectName, starterFiles } from "@repo/generator";
 import type {
@@ -14,6 +14,8 @@ import { and, asc, eq } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
+import { isForeignKeyViolation, isUniqueViolation } from "#src/postgres-errors";
+import { inBackground } from "#src/projects/background";
 import {
   ExecutorClient,
   type ExecutorCommit,
@@ -31,7 +33,7 @@ const BUNDLED_BASE = join(import.meta.dirname, "generator-base");
 /** Who commits what the platform writes itself, such as the monorepo a project starts from. */
 export const PLATFORM_AUTHOR = { name: "Outil no-code", email: "nocode@localhost" };
 export const STARTER_MESSAGE = "chore: monorepo de départ";
-export const MIGRATION_MESSAGE = "chore: première migration de la base";
+const MIGRATION_MESSAGE = "chore: première migration de la base";
 
 type Row = typeof repositoriesTable.$inferSelect;
 
@@ -42,7 +44,10 @@ type Row = typeof repositoriesTable.$inferSelect;
  */
 @Injectable()
 export class RepositoryService {
+  private readonly logger = new Logger(RepositoryService.name);
   private readonly base = existsSync(BUNDLED_BASE) ? BUNDLED_BASE : undefined;
+  /** The creation under way of each project, which the next one waits for. */
+  private readonly creating = new Map<string, Promise<unknown>>();
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -174,10 +179,34 @@ export class RepositoryService {
   }
 
   /**
-   * Gives a project its repository: a new monorepo, committed on `defaultBranch` and pushed to an
-   * empty remote if one is given, or a remote as it is. A failure leaves no workspace behind.
+   * One creation at a time per project, from its check of the row to its insert: each waits for
+   * the one before it to settle, whatever its outcome, as the locks of the executor do. Two
+   * projects never wait for each other.
    */
-  async create(projectId: string, body: z.output<typeof createRepositorySchema>) {
+  private oneAtATime<T>(projectId: string, action: () => Promise<T>): Promise<T> {
+    const before = this.creating.get(projectId) ?? Promise.resolve();
+    const result = before.then(action, action);
+    const tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.creating.set(projectId, tail);
+    void tail.then(() => {
+      if (this.creating.get(projectId) === tail) this.creating.delete(projectId);
+    });
+    return result;
+  }
+
+  /**
+   * Gives a project its repository: a new monorepo, committed on `defaultBranch` and pushed to an
+   * empty remote if one is given, or a remote as it is. A failure leaves no workspace behind; a
+   * second request meanwhile waits, then finds the repository made (409).
+   */
+  create(projectId: string, body: z.output<typeof createRepositorySchema>) {
+    return this.oneAtATime(projectId, () => this.make(projectId, body));
+  }
+
+  private async make(projectId: string, body: z.output<typeof createRepositorySchema>) {
     const project = await this.project(projectId);
     if (await this.row(projectId)) {
       throw new ExecutorError(409, "workspace_exists", "The project has a repository already");
@@ -231,20 +260,26 @@ export class RepositoryService {
         // The first migration of its tables, as pnpm bootstrap writes it on a developer's
         // machine: the executor writes it with the project's own drizzle-kit, and commits it
         // after the starter, in the background. Dev needs it to build.
-        this.executor
-          .startMigrations(projectId, {
+        inBackground(this.logger, `First migration of ${projectId} not started`, () =>
+          this.executor.startMigrations(projectId, {
             branch: body.defaultBranch,
             name: "init",
             message: MIGRATION_MESSAGE,
             author: PLATFORM_AUTHOR,
             token: body.remote?.token,
-          })
-          .catch(() => undefined);
+          }),
+        );
       }
       return this.view(row, workspace);
     } catch (error) {
-      // The project went meanwhile, or another request made its repository first.
+      // Another process of the API made its repository first: the workspace is the one its row
+      // names now, and stays.
+      if (isUniqueViolation(error)) {
+        throw new ExecutorError(409, "workspace_exists", "The project has a repository already");
+      }
       await this.executor.deleteWorkspace(projectId).catch(() => undefined);
+      // The project went meanwhile, and its workspace with it.
+      if (isForeignKeyViolation(error)) throw new NotFoundException("No such project");
       throw error;
     }
   }

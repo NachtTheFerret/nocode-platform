@@ -1,3 +1,4 @@
+import { adminKeySchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, useSyncExternalStore } from "react";
 
@@ -12,9 +13,6 @@ export interface LocalApplication {
   name: string;
   url: string;
 }
-
-/** ADMIN_API_KEY as `pnpm bootstrap` writes it: visible ASCII, no space. */
-const KEY = /^[\x21-\x7E]{32,512}$/;
 
 const portOf = (url: string) => {
   try {
@@ -55,22 +53,24 @@ export function LocalLink({
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string>();
   const addresses = applications.map((application) => application.url).join(" et ");
+  // Read again with the key it has now: what was read with the one before, or with none, is not
+  // shown meanwhile. The relay, told of the key as it changes, already forgot the health it shares.
   const refresh = () =>
-    queryClient.invalidateQueries({
+    queryClient.resetQueries({
       predicate: (query) =>
         JSON.stringify(query.queryKey).includes(`/environments/${environmentId}`),
     });
 
   if (key === null) {
     const link = () => {
-      const value = typed.trim();
-      if (!KEY.test(value)) {
+      const parsed = adminKeySchema.safeParse(typed);
+      if (!parsed.success) {
         setError(
           "La clé ADMIN_API_KEY du .env d'une application : 32 caractères au moins, sans espace",
         );
         return;
       }
-      if (!keepLocalKey(projectId, environmentId, value)) {
+      if (!keepLocalKey(projectId, environmentId, parsed.data)) {
         setError(
           "Ce navigateur ne garde rien : autorisez le stockage de ce site, puis recommencez.",
         );

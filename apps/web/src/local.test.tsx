@@ -1,13 +1,13 @@
 import "./styles.css";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
 import {
   getListProjectsMockHandler,
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
 import type { AdminMeta, Project } from "#src/api/generated/api.schemas";
-import { forgetLocal, localAnswer } from "#src/lib/local/relay";
+import { forgetLocal, forgetLocalHealth, localAnswer } from "#src/lib/local/relay";
 import {
   engine,
   health,
@@ -32,6 +32,29 @@ const boutique: Project = {
           ...environment,
           readByBrowser: true,
           deployments: [{ applicationId: MAIN_API, url: "http://localhost:3000", keySetAt: null }],
+        }
+      : environment,
+  ),
+};
+
+const SITE = "0198f0b2-0000-7000-8000-0000000000aa";
+const PAGE = "http://localhost:5173";
+
+/** Boutique with a web app too, which its Local deploys at http://localhost:5173. */
+const withSite: Project = {
+  ...boutique,
+  applications: [
+    ...boutique.applications,
+    { id: SITE, slug: "site", name: "Site", type: "web", group: null },
+  ],
+  environments: boutique.environments.map((environment) =>
+    environment.id === LOCAL
+      ? {
+          ...environment,
+          deployments: [
+            ...environment.deployments,
+            { applicationId: SITE, url: PAGE, keySetAt: null },
+          ],
         }
       : environment,
   ),
@@ -106,6 +129,81 @@ describe("Local, read by this browser", () => {
     expect(toLocal.map((call) => call.path)).toContain("/admin/v1/meta");
     expect(toLocal.every((call) => call.authorization === `Bearer ${KEY}`)).toBe(true);
     // Neither its data nor its key went through the tool.
+    expect(toTool).toEqual([]);
+  });
+
+  it("reads Local as up as soon as its key is linked, never with what it read without it", async () => {
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Relier votre projet local" });
+    await expect.element(card).toBeVisible();
+    // Read without its key: refused, as the health of the page was, and shared a few seconds.
+    const before = await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/health`, {});
+    expect((await before!.json()).applications).toEqual([
+      expect.objectContaining({ state: "refused" }),
+    ]);
+    const main = document.querySelector("#main")!;
+    let refused = false;
+    const observer = new MutationObserver(() => {
+      refused ||= main.textContent?.includes("Clé refusée") ?? false;
+    });
+    observer.observe(main, { childList: true, subtree: true, characterData: true });
+    onTestFinished(() => observer.disconnect());
+
+    await card.getByLabelText("3. Collez la clé d'administration locale").fill(KEY);
+    await card.getByRole("button", { name: "Relier" }).click();
+
+    const applications = screen.getByRole("region", { name: "Applications" });
+    await expect.element(applications.getByText("Répond")).toBeVisible();
+    expect(refused).toBe(false);
+  });
+
+  it("reads Local again once its key is linked in another tab", async () => {
+    await renderApp(page);
+    const health = `/projects/${PROJECT}/environments/${LOCAL}/health`;
+    await expect.poll(() => localAnswer(health, {})).toBeDefined();
+    const before = await (await localAnswer(health, {}))!.json();
+    expect(before.applications).toEqual([expect.objectContaining({ state: "refused" })]);
+
+    // Another tab keeps the key: this one hears of it by the storage event, within the 5 s the
+    // health read without it is shared.
+    const name = `nocode.local-key.${PROJECT}.${LOCAL}`;
+    localStorage.setItem(name, KEY);
+    window.dispatchEvent(new StorageEvent("storage", { key: name, newValue: KEY }));
+    const after = await (await localAnswer(health, {}))!.json();
+
+    expect(after.applications).toEqual([expect.objectContaining({ state: "up" })]);
+    expect(toTool).toEqual([]);
+  });
+
+  it("reads a web app of Local by its page, and a page that does not answer leaves its API as read", async () => {
+    worker.use(
+      getListProjectsMockHandler({ projects: [withSite] }),
+      http.get(
+        `${PAGE}/`,
+        () => new HttpResponse("<!doctype html>", { headers: { "content-type": "text/html" } }),
+      ),
+    );
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    await renderApp(page);
+    const health = `/projects/${PROJECT}/environments/${LOCAL}/health`;
+    await expect.poll(() => localAnswer(health, {})).toBeDefined();
+
+    forgetLocalHealth(LOCAL);
+    const up = await (await localAnswer(health, {}))!.json();
+    worker.use(http.get(`${PAGE}/`, () => HttpResponse.error()));
+    forgetLocalHealth(LOCAL);
+    const down = await (await localAnswer(health, {}))!.json();
+
+    expect(up.applications).toEqual([
+      expect.objectContaining({ applicationId: MAIN_API, state: "up" }),
+      expect.objectContaining({ applicationId: SITE, state: "up" }),
+    ]);
+    expect(down.applications).toEqual([
+      expect.objectContaining({ applicationId: MAIN_API, state: "up" }),
+      expect.objectContaining({ applicationId: SITE, state: "unreachable" }),
+    ]);
+    // What its API said lately still holds: a page that does not answer says nothing of it.
+    expect(toLocal.filter((call) => call.path === "/admin/v1/meta")).toHaveLength(1);
     expect(toTool).toEqual([]);
   });
 

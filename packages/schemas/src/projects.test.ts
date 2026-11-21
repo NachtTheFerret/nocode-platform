@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  adminKeySchema,
   createProjectSchema,
   environmentDeploymentsSchema,
   freeSlug,
+  saveViewSchema,
   SLUG_MAX,
   SLUG_PATTERN,
   slugOf,
@@ -169,10 +171,46 @@ describe("the body of a new project", () => {
     expect(createProjectSchema.safeParse({ name: "B" }).success).toBe(true);
   });
 
+  it("refuses a first environment that names an application twice", () => {
+    const deployed = { application: "api", deployed: true, url: "http://localhost:3000", key: KEY };
+
+    const twice = createProjectSchema.safeParse({
+      name: "B",
+      applications: [{ slug: "api", name: "API", type: "api" }],
+      environment: { name: "Local", deployments: [deployed, { ...deployed, deployed: false }] },
+    });
+
+    expect(twice.error?.issues).toEqual([
+      expect.objectContaining({
+        path: ["environment", "deployments"],
+        message: "Une application à la fois",
+      }),
+    ]);
+  });
+
   it("refuses an identifier a page takes, or one that is not one", () => {
     for (const slug of ["new", "Shop", "-shop", "shop-", "2026", "a".repeat(51)]) {
       expect(createProjectSchema.safeParse({ name: "B", slug }).success, slug).toBe(false);
     }
     expect(createProjectSchema.parse({ name: "B", slug: " shop " }).slug).toBe("shop");
+  });
+});
+
+describe("the body that changes a view", () => {
+  it("takes a name, conditions or both, and refuses one with neither", () => {
+    expect(saveViewSchema.safeParse({ name: "Échecs" }).success).toBe(true);
+    expect(saveViewSchema.safeParse({ query: { status: "failed" } }).success).toBe(true);
+    expect(saveViewSchema.safeParse({}).error?.issues).toEqual([
+      expect.objectContaining({ message: "Donnez un nom ou des conditions à la vue" }),
+    ]);
+  });
+});
+
+describe("the key of an admin API", () => {
+  it("takes the key of a .env, trimmed, and refuses a short one or one with a space", () => {
+    expect(adminKeySchema.parse(`  ${KEY}\n`)).toBe(KEY);
+    expect(adminKeySchema.safeParse("trop courte").success).toBe(false);
+    expect(adminKeySchema.safeParse(`${KEY} ${KEY}`).success).toBe(false);
+    expect(adminKeySchema.safeParse("é".repeat(40)).success).toBe(false);
   });
 });

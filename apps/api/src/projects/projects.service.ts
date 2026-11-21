@@ -38,7 +38,9 @@ import { and, asc, type Column, count, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
-import { DevService } from "#src/projects/dev.service";
+import { isCheckViolation, isForeignKeyViolation, isUniqueViolation } from "#src/postgres-errors";
+import { bestEffort } from "#src/projects/background";
+import { DEV_BRANCH, DevService } from "#src/projects/dev.service";
 import { KeyVault } from "#src/projects/key-vault";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -48,23 +50,6 @@ type DeploymentRow = typeof deploymentsTable.$inferSelect;
 type DeploymentInput =
   | { deployed: true; url: string; key?: string | undefined }
   | { deployed: false };
-
-/** The code of the error Postgres refused a statement with, under the error of Drizzle. */
-export function pgCode(error: unknown) {
-  return (error as { cause?: { code?: string } }).cause?.code;
-}
-
-/** The unique index or the constraint Postgres refused a statement on. */
-export function pgConstraint(error: unknown) {
-  return (error as { cause?: { constraint?: string } }).cause?.constraint;
-}
-
-/** Postgres refuses a row that a unique index already has. */
-const UNIQUE_VIOLATION = "23505";
-/** Postgres refuses a row whose parent is not there. */
-const FOREIGN_KEY_VIOLATION = "23503";
-/** Postgres refuses a row a check constraint refuses. */
-const CHECK_VIOLATION = "23514";
 
 /** The unique indexes, which drizzle-kit names: a 409 says which one refused. */
 const PROJECT_SLUG = "projects_slug_index";
@@ -82,8 +67,9 @@ const SLUG_TRIES = 5;
 /** A kept description is written again after this long even unchanged: « lue il y a » stays true. */
 const PLAN_REFRESH = "5 minutes";
 
-const isUnique = (error: unknown, index: string) =>
-  pgCode(error) === UNIQUE_VIOLATION && pgConstraint(error) === index;
+/** Why an environment is not both Dev and Local, said by the form's check and the database's. */
+const DEV_AND_LOCAL_APART =
+  "An environment the tool deploys is not read by the browser: Dev and Local are apart";
 
 /**
  * Tries `write` with the identifier given, or with a free one the name gives, again with another
@@ -101,7 +87,7 @@ async function withSlug<T>(
     try {
       return await write(slug);
     } catch (error) {
-      if (!isUnique(error, index)) {
+      if (!isUniqueViolation(error, index)) {
         throw error;
       }
       if (given !== undefined) {
@@ -116,25 +102,23 @@ async function withSlug<T>(
 
 /** The 409 of a name or an identifier a unique index of the project already has. */
 function conflictOf(error: unknown, what: string) {
-  if (isUnique(error, ENVIRONMENT_NAME)) {
+  if (isUniqueViolation(error, ENVIRONMENT_NAME)) {
     return new ConflictException(`The project has an environment named ${what}`);
   }
-  if (isUnique(error, APPLICATION_SLUG)) {
+  if (isUniqueViolation(error, APPLICATION_SLUG)) {
     return new ConflictException(`The project has an application whose identifier is ${what}`);
   }
-  if (isUnique(error, APPLICATION_NAME)) {
+  if (isUniqueViolation(error, APPLICATION_NAME)) {
     return new ConflictException(`The project has an application named ${what}`);
   }
-  if (isUnique(error, ONE_DEV)) {
+  if (isUniqueViolation(error, ONE_DEV)) {
     return new ConflictException("The project has an environment that the tool deploys already");
   }
-  if (isUnique(error, ONE_LOCAL)) {
+  if (isUniqueViolation(error, ONE_LOCAL)) {
     return new ConflictException("The project has an environment that the browser reads already");
   }
-  if (pgCode(error) === CHECK_VIOLATION && pgConstraint(error) === DEV_OR_LOCAL) {
-    return new BadRequestException(
-      "An environment the tool deploys is not read by the browser: Dev and Local are apart",
-    );
+  if (isCheckViolation(error, DEV_OR_LOCAL)) {
+    return new BadRequestException(DEV_AND_LOCAL_APART);
   }
   return undefined;
 }
@@ -149,9 +133,7 @@ function noManualDeployment(body: {
   deployments: DeploymentInput[];
 }) {
   if (body.deployedByTool && body.readByBrowser) {
-    throw new BadRequestException(
-      "An environment the tool deploys is not read by the browser: Dev and Local are apart",
-    );
+    throw new BadRequestException(DEV_AND_LOCAL_APART);
   }
   if (body.deployedByTool && body.deployments.some((input) => input.deployed)) {
     throw new BadRequestException(
@@ -287,9 +269,13 @@ export class ProjectsService {
                   .returning()
               : [];
           if (body.environment) {
-            const bySlug = new Map(applications.map((row) => [row.slug, row]));
-            const named = new Set(body.environment.deployments.map((item) => item.application));
-            if (named.size !== bySlug.size || [...named].some((slug) => !bySlug.has(slug))) {
+            const inputs = new Map(
+              body.environment.deployments.map((item) => [item.application, item]),
+            );
+            if (
+              inputs.size !== applications.length ||
+              applications.some((row) => !inputs.has(row.slug))
+            ) {
               throw new BadRequestException(
                 "The environment says what it deploys of each application of the project, once",
               );
@@ -307,8 +293,14 @@ export class ProjectsService {
                 color: body.environment.color ?? null,
               })
               .returning();
-            for (const item of body.environment.deployments) {
-              await this.deploy(tx, environment!, bySlug.get(item.application)!, item, undefined);
+            for (const application of applications) {
+              await this.deploy(
+                tx,
+                environment!,
+                application,
+                inputs.get(application.slug)!,
+                undefined,
+              );
             }
           }
           return project!.id;
@@ -379,11 +371,16 @@ export class ProjectsService {
           .returning();
         return applicationOf(row!);
       });
-      // Dev runs each API of the project: a new one too.
-      this.dev.inBackground(projectId, this.dev.redeploy(projectId));
+      // Dev runs each API of the project: a new one too. A web app it does not deploy yet.
+      if (application.type === "api") {
+        this.dev.inBackground(projectId, () => this.dev.redeploy(projectId));
+      }
       return application;
     } catch (error) {
-      throw conflictOf(error, isUnique(error, APPLICATION_SLUG) ? body.slug : body.name) ?? error;
+      throw (
+        conflictOf(error, isUniqueViolation(error, APPLICATION_SLUG) ? body.slug : body.name) ??
+        error
+      );
     }
   }
 
@@ -410,18 +407,28 @@ export class ProjectsService {
     }
   }
 
-  /** Removes an application: every environment forgets its address and its key. */
+  /**
+   * Removes an application: every environment forgets its address and its key. Under the lock of
+   * its project, which the writes that read its applications take too: an environment saved
+   * meanwhile never names one that is gone.
+   */
   async removeApplication(projectId: string, applicationId: string) {
-    const deleted = await this.db
-      .delete(applicationsTable)
-      .where(
-        and(eq(applicationsTable.id, applicationId), eq(applicationsTable.projectId, projectId)),
-      )
-      .returning({ id: applicationsTable.id });
-    if (deleted.length === 0) {
+    const [deleted] = await this.db.transaction(async (tx) => {
+      await this.lockProject(tx, projectId);
+      return tx
+        .delete(applicationsTable)
+        .where(
+          and(eq(applicationsTable.id, applicationId), eq(applicationsTable.projectId, projectId)),
+        )
+        .returning({ type: applicationsTable.type });
+    });
+    if (!deleted) {
       throw new NotFoundException("No such application in this project");
     }
-    this.dev.inBackground(projectId, this.dev.redeploy(projectId));
+    // Dev runs each API of the project: one less now. A web app it does not deploy yet.
+    if (deleted.type === "api") {
+      this.dev.inBackground(projectId, () => this.dev.redeploy(projectId));
+    }
   }
 
   /** An environment, and what it deploys of each application of the project. */
@@ -479,9 +486,6 @@ export class ProjectsService {
           }),
       );
     } catch (error) {
-      if (pgCode(error) === FOREIGN_KEY_VIOLATION) {
-        throw new NotFoundException("No such project");
-      }
       throw conflictOf(error, body.name) ?? error;
     }
     return this.environment(projectId, id);
@@ -497,11 +501,15 @@ export class ProjectsService {
     body: z.output<typeof saveEnvironmentSchema>,
   ): Promise<Environment> {
     noManualDeployment(body);
+    let stoppedDev: boolean;
     try {
-      await this.db.transaction(async (tx) => {
+      stoppedDev = await this.db.transaction(async (tx) => {
         await this.lockProject(tx, projectId);
         const [before] = await tx
-          .select({ deployedByTool: environmentsTable.deployedByTool })
+          .select({
+            deployedByTool: environmentsTable.deployedByTool,
+            branch: environmentsTable.branch,
+          })
           .from(environmentsTable)
           .where(
             and(
@@ -530,13 +538,26 @@ export class ProjectsService {
         if (!environment || !before) {
           throw new NotFoundException("No such environment in this project");
         }
-        // Dev deploys again with what changed (its branch); an environment that stops being Dev
-        // takes the addresses of the form, and the executor drops its Dev.
         if (environment.deployedByTool) {
-          await this.dev.deploy(tx, environment);
-          return;
+          if (!before.deployedByTool) {
+            // Its addresses and keys given by hand go: the executor gives its own, and a key
+            // typed for another address never reaches it.
+            await tx
+              .delete(deploymentsTable)
+              .where(eq(deploymentsTable.environmentId, environment.id));
+          }
+          // Dev deploys when it becomes Dev, or when it runs another branch now: a new name, icon
+          // or protection changes nothing of what it runs.
+          if (
+            !before.deployedByTool ||
+            (before.branch ?? DEV_BRANCH) !== (environment.branch ?? DEV_BRANCH)
+          ) {
+            await this.dev.deploy(tx, environment);
+          }
+          return false;
         }
-        if (before.deployedByTool) await this.dev.remove(projectId);
+        // An environment that stops being Dev takes the addresses of the form, all checked before
+        // the executor drops its Dev, once this is committed.
         const applications = await this.applicationsOf(tx, projectId);
         const inputs = covering(applications, body.deployments);
         const existing = new Map(
@@ -556,10 +577,12 @@ export class ProjectsService {
             existing.get(application.id),
           );
         }
+        return before.deployedByTool && !environment.deployedByTool;
       });
     } catch (error) {
       throw conflictOf(error, body.name) ?? error;
     }
+    if (stoppedDev) await this.dropDev(projectId);
     return this.environment(projectId, environmentId);
   }
 
@@ -634,15 +657,18 @@ export class ProjectsService {
     if (deleted.length === 0) {
       throw new NotFoundException("No such environment in this project");
     }
-    // Its applications stop and its database goes. An executor that does not answer keeps them
-    // until the project goes, or has a Dev again, which takes them back.
-    if (deleted[0]!.deployedByTool) {
-      await this.dev.remove(projectId).catch((error: unknown) => {
-        this.logger.warn(
-          `Dev of ${projectId} not removed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      });
-    }
+    if (deleted[0]!.deployedByTool) await this.dropDev(projectId);
+  }
+
+  /**
+   * Stops the Dev of a project once the change that ends it is committed: its applications stop
+   * and its database goes. An executor that does not answer keeps them until the project goes,
+   * or has a Dev again, which takes them back.
+   */
+  private dropDev(projectId: string) {
+    return bestEffort(this.logger, `Dev of ${projectId} not removed`, () =>
+      this.dev.remove(projectId),
+    );
   }
 
   /**
@@ -674,9 +700,13 @@ export class ProjectsService {
         "This environment is read by the browser, on the machine of its developer: the platform never calls it",
       );
     }
+    // Its kept description is read only when an application fails to give its own.
     const rows = await this.db
       .select({
-        deployment: deploymentsTable,
+        id: deploymentsTable.id,
+        applicationId: deploymentsTable.applicationId,
+        url: deploymentsTable.url,
+        adminKey: deploymentsTable.adminKey,
         slug: applicationsTable.slug,
         name: applicationsTable.name,
         type: applicationsTable.type,
@@ -685,17 +715,29 @@ export class ProjectsService {
       .innerJoin(applicationsTable, eq(applicationsTable.id, deploymentsTable.applicationId))
       .where(eq(deploymentsTable.environmentId, environment.id))
       .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id));
-    return rows.map(({ deployment, slug, name, type }) => ({
-      deploymentId: deployment.id,
-      applicationId: deployment.applicationId,
-      slug,
-      name,
-      type,
-      url: deployment.url,
-      target: () => this.open(deployment, environment.deployedByTool),
-      plan: (deployment.plan as AdminApp | null) ?? null,
-      planReadAt: deployment.planReadAt,
+    return rows.map((row) => ({
+      deploymentId: row.id,
+      applicationId: row.applicationId,
+      slug: row.slug,
+      name: row.name,
+      type: row.type,
+      url: row.url,
+      ...(environment.deployedByTool ? { dev: true } : {}),
+      target: () => this.open(row, environment.deployedByTool),
+      kept: () => this.keptPlan(row.id),
     }));
+  }
+
+  /**
+   * The last description a deployment gave, with when it was read: none before a first one.
+   * keepPlan writes the two together.
+   */
+  private async keptPlan(deploymentId: string) {
+    const [row] = await this.db
+      .select({ plan: deploymentsTable.plan, readAt: deploymentsTable.planReadAt })
+      .from(deploymentsTable)
+      .where(eq(deploymentsTable.id, deploymentId));
+    return row?.plan && row.readAt ? { plan: row.plan as AdminApp, readAt: row.readAt } : null;
   }
 
   /**
@@ -759,7 +801,7 @@ export class ProjectsService {
           set: { boxes: kept, updatedAt: sql`now()` },
         });
     } catch (error) {
-      if (pgCode(error) === FOREIGN_KEY_VIOLATION) {
+      if (isForeignKeyViolation(error)) {
         throw new NotFoundException("No such project");
       }
       throw error;

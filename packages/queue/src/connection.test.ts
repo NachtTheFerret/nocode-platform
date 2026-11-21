@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { closeConnection, createConnection, pingConnection } from "./connection";
 import { queueEnv } from "./env";
 
-// The bot cannot start without Discord in tests: its health check and shutdown rely on these.
+// The health checks and the shutdowns rely on these: neither may wait for Valkey.
 describe("a connection to a Valkey that does not answer", () => {
   it("fails a health ping at once and closes without waiting", async () => {
     const connection = createConnection("redis://127.0.0.1:1");

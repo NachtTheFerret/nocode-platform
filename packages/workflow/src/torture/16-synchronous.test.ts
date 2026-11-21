@@ -369,6 +369,34 @@ describe("the undo of a step, in the request", () => {
 
     expect(keys[0]).toContain("undo:charge.refund");
   });
+
+  // A refund undone in turn would leave the customer charged.
+  it("never undoes the steps of an undo", async () => {
+    const engine = await engineFor();
+    const log: string[] = [];
+    const workflow = testWorkflow("order", async (ctx) => {
+      await ctx.step("charge", async () => "charged", {
+        undo: (undo) =>
+          undo.step(
+            "refund",
+            async () => {
+              log.push("refund");
+              return "refunded";
+            },
+            {
+              undo: async () => {
+                log.push("charge again");
+              },
+            },
+          ),
+      });
+      await ctx.step("fails", boom());
+    });
+
+    await expect(engine.runSync(workflow, {})).rejects.toThrow("boom");
+
+    expect(log).toEqual(["refund"]);
+  });
 });
 
 describe("ctx.try, in the request", () => {

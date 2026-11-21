@@ -22,12 +22,12 @@ export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
   return {
     level,
     // No headers: they hold cookies, tokens, the address of the client (X-Forwarded-For) and its
-    // browser, a kilobyte a line.
+    // browser, a kilobyte a line. No query nor fragment either: a token, an email may be in them.
     serializers: {
-      req: (request: { id: unknown; method: string; url: string }) => ({
+      req: (request: { id: unknown; method: string; url?: string }) => ({
         id: request.id,
         method: request.method,
-        url: request.url,
+        url: request.url?.replace(/[?#].*$/s, ""),
       }),
       res: (response: { statusCode: number }) => ({ statusCode: response.statusCode }),
     },

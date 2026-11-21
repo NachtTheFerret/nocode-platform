@@ -1,70 +1,15 @@
 import { type Locator, type Page } from "@playwright/test";
 
-import { RUN, STEP, SYNC } from "#fixtures/data";
+import { RUN, STEP } from "#fixtures/data";
 import { measureContrast } from "#tests/contrast";
 import { expect, type Paths, settled, still, test } from "#tests/fixtures";
 import { expectLayout } from "#tests/layout-checks";
+import { PAGE_NAMES, type PageName, PAGES } from "#tests/pages";
 
 // Every page of the console, over the fixed data, at the width of each project (phone, tablets,
 // the iPad of WebKit, desktop, and the desktop of Firefox), and at the widths around them: no page wider than its screen, no word broken between
 // two letters, no scroller where none is declared, targets of 24 px (44 px on touch); in the large
 // text too; text that reads at 4.5:1 in both themes; dialogs and popups within the screen.
-
-const PAGES: { name: string; path: (paths: Paths) => string }[] = [
-  { name: "home", path: (paths) => paths.home },
-  { name: "new project", path: (paths) => paths.newProject },
-  { name: "settings", path: (paths) => paths.settings },
-  { name: "project", path: (paths) => paths.shop },
-  { name: "project with long names", path: (paths) => paths.long },
-  { name: "project settings", path: (paths) => paths.projectSettings },
-  { name: "new environment", path: (paths) => paths.newEnvironment },
-  { name: "environment settings", path: (paths) => paths.environmentSettings() },
-  { name: "overview", path: (paths) => paths.environment("local") },
-  { name: "overview with long names", path: (paths) => paths.longEnvironment },
-  { name: "overview of revision 0", path: (paths) => paths.environment("old") },
-  { name: "overview of a refused key", path: (paths) => paths.environment("production") },
-  { name: "overview of a closed admin API", path: (paths) => paths.environment("closed") },
-  { name: "overview of an unreadable answer", path: (paths) => paths.environment("garbage") },
-  {
-    name: "overview of an unreachable environment",
-    path: (paths) => paths.environment("unreachable"),
-  },
-  { name: "workflows", path: (paths) => paths.workflows() },
-  { name: "database", path: (paths) => paths.database() },
-  { name: "flux", path: (paths) => paths.flux() },
-  {
-    name: "flux with a workflow chosen",
-    path: (paths) => paths.flux("?sel=wf%3Ashipping%2Fship-order"),
-  },
-  { name: "flux as a list", path: (paths) => paths.flux("?view=list") },
-  { name: "workflow", path: (paths) => paths.workflow() },
-  { name: "api with its routes", path: (paths) => `${paths.fluxApplication()}?tab=routes` },
-  {
-    name: "runs of revision 3, filtered",
-    path: (paths) => paths.fluxRuns("?status=failed,completed&since=30j&sort=longest"),
-  },
-  {
-    name: "documentation of a workflow",
-    path: (paths) => `${paths.workflow("create-order")}?tab=documentation`,
-  },
-  { name: "workflow in the request", path: (paths) => paths.workflow("pay-order") },
-  { name: "application", path: (paths) => paths.application() },
-  { name: "application of a refused key", path: (paths) => paths.application("api", "production") },
-  { name: "runs", path: (paths) => paths.runs() },
-  { name: "runs with one chosen", path: (paths) => paths.runs({ run: RUN.failed }) },
-  { name: "failed runs", path: (paths) => paths.runs({ status: "failed" }) },
-  { name: "runs of a long slug", path: (paths) => paths.runs({ workflow: SYNC }) },
-  { name: "failed run", path: (paths) => paths.run(RUN.failed) },
-  { name: "failed step", path: (paths) => paths.run(RUN.failed, STEP.failed) },
-  { name: "emission step", path: (paths) => paths.run(RUN.emitted, STEP.emission) },
-  { name: "error with an address", path: (paths) => paths.run(RUN.syncFailed, STEP.syncFailed) },
-  { name: "waiting run", path: (paths) => paths.run(RUN.waiting) },
-  { name: "running run", path: (paths) => paths.run(RUN.running) },
-  { name: "run of 250 steps", path: (paths) => paths.run(RUN.long) },
-  { name: "truncated run", path: (paths) => paths.run(RUN.truncated) },
-  { name: "run of revision 0", path: (paths) => paths.run(RUN.failed, undefined, "old") },
-  { name: "page not found", path: () => "/nowhere" },
-];
 
 /** The projects that take the checks of a desktop: Chromium, and Firefox at the same width. */
 const DESKTOPS = ["desktop", "desktop-firefox"];
@@ -79,7 +24,8 @@ const is = (owner: string, project: string) =>
 const only = (reason: string, ...owners: string[]) =>
   test.skip(({ projectName }) => !owners.some((owner) => is(owner, projectName)), reason);
 
-for (const { name, path } of PAGES) {
+for (const name of PAGE_NAMES) {
+  const path = PAGES[name];
   test(`${name} fits the screen`, async ({ page, paths, openConsole }) => {
     await openConsole(path(paths));
     await expectLayout(page);
@@ -116,9 +62,9 @@ for (const { project: owner, width, height } of WIDTHS) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height } });
     only(`with the ${owner}`, owner);
-    for (const { name, path } of PAGES) {
+    for (const name of PAGE_NAMES) {
       test(`${name} fits the screen`, async ({ page, paths, openConsole }) => {
-        await openConsole(path(paths));
+        await openConsole(PAGES[name](paths));
         await expectLayout(page);
       });
     }
@@ -129,7 +75,7 @@ for (const { project: owner, width, height } of WIDTHS) {
 // than it: from page to page, nothing moves sideways, and the crumbs start over the heading. The
 // pages to read (the settings, a page not found) and the guided pages (a new project, its
 // settings, a new environment, its settings) are a narrower column, centred too.
-const NARROW = [
+const NARROW: PageName[] = [
   "settings",
   "page not found",
   "new project",
@@ -155,20 +101,34 @@ const frameOf = (page: Page) =>
     };
   });
 
+type Frame = Awaited<ReturnType<typeof frameOf>>;
+
+/** The frame of the home page by project and width, the same for every test of a worker. */
+const homeFrames = new Map<string, Frame>();
+
+/** The frame of the home page under `key`: measured by `openHome` the first time it is asked. */
+async function homeFrame(page: Page, key: string, openHome: () => Promise<void>) {
+  let frame = homeFrames.get(key);
+  if (frame === undefined) {
+    await openHome();
+    frame = await frameOf(page);
+    homeFrames.set(key, frame);
+  }
+  return frame;
+}
+
 for (const width of [1920, 1440]) {
   test.describe(`at ${width} px, the frame of a page`, () => {
     test.use({ viewport: { width, height: 1080 } });
     only("with the desktop", "desktop");
-    for (const { name, path } of PAGES) {
+    for (const name of PAGE_NAMES) {
       const narrow = NARROW.includes(name);
       test(
         narrow
           ? `centres ${name} in a narrow column beside the sidebar, the crumbs over its heading`
           : `starts ${name} where the home page starts, the crumbs over its heading`,
-        async ({ page, paths, openConsole }) => {
-          await openConsole(paths.home);
-          const home = await frameOf(page);
-          await openConsole(path(paths));
+        async ({ page, paths, openConsole, projectName }) => {
+          await openConsole(PAGES[name](paths));
           const frame = await frameOf(page);
           expect(frame.main.left).toBeGreaterThanOrEqual(frame.sidebar.right - 0.5);
           expect(
@@ -181,6 +141,11 @@ for (const width of [1920, 1440]) {
             expect(left, "a column narrower than the page").toBeGreaterThan(100);
             expect(Math.abs(left - right), "as much room on each side").toBeLessThanOrEqual(1);
           } else {
+            // Once the page is measured: the home page is opened only when no test of the worker
+            // has measured it yet, and never for a narrow page.
+            const home = await homeFrame(page, `${projectName} at ${width} px`, () =>
+              openConsole(paths.home),
+            );
             expect(
               Math.abs(frame.heading.left - home.heading.left),
               "the left edge of the home page",
@@ -241,18 +206,19 @@ test.describe(() => {
   });
 });
 
+/** The pages whose palette is read at 320 px. */
+const PALETTE_PAGES: PageName[] = ["home", "overview", "runs", "failed run"];
+
 test.describe("at 320 px, the field of the palette", () => {
   test.use({ viewport: { width: 320, height: 640 } });
   only("with the phone", "phone");
-  for (const { name, path } of PAGES.filter((candidate) =>
-    ["home", "overview", "runs", "failed run"].includes(candidate.name),
-  )) {
+  for (const name of PALETTE_PAGES) {
     test(`shows its whole placeholder on the ${name} page`, async ({
       page,
       paths,
       openConsole,
     }) => {
-      await openConsole(path(paths));
+      await openConsole(PAGES[name](paths));
       await page.keyboard.press("Control+k");
       const field = page.getByRole("combobox");
       await expect(field).toBeFocused();
@@ -283,6 +249,63 @@ test.describe("at 320 px, the field of the palette", () => {
     });
   }
 });
+
+/** A menu or a popover of the console: where it is, how it opens, and what a click acts on next. */
+interface Popup {
+  name: string;
+  path: (paths: Paths) => string;
+  /** The widths it shows at; every width when absent. */
+  applies?: (width: number) => boolean;
+  trigger: (page: Page) => Locator;
+  popup: (page: Page) => Locator;
+  /** A click on a row of the page, and what shows it acted. */
+  act: (page: Page) => Promise<void>;
+}
+
+const clickRun = async (page: Page) => {
+  await page.getByRole("table", { name: "Runs" }).getByRole("row").nth(5).click();
+  await expect(page).toHaveURL(/[?&]run=/);
+};
+
+const POPUPS: Popup[] = [
+  {
+    name: "the menu of a filter",
+    path: (paths) => paths.runs(),
+    trigger: (page) => page.getByRole("button", { name: /^Statut/ }),
+    popup: (page) => page.getByRole("menu"),
+    act: clickRun,
+  },
+  {
+    name: "the menu of a row",
+    path: (paths) => paths.runs(),
+    trigger: (page) => page.getByRole("button", { name: /^Actions sur le run/ }).first(),
+    popup: (page) => page.getByRole("menu"),
+    act: clickRun,
+  },
+  {
+    name: "the panel of the columns",
+    path: (paths) => paths.runs(),
+    applies: (width) => width >= 768,
+    trigger: (page) => page.getByRole("button", { name: /^Colonnes/ }),
+    popup: (page) => page.getByRole("dialog"),
+    act: clickRun,
+  },
+  {
+    name: "the menu of a value",
+    path: (paths) => paths.run(RUN.failed, STEP.failed),
+    trigger: (page) => page.getByRole("button", { name: "Plus d'actions sur la valeur" }).first(),
+    popup: (page) => page.getByRole("menu"),
+    act: async (page) => {
+      await page
+        .getByRole("table", { name: "Étapes du run" })
+        .getByRole("row")
+        .filter({ hasText: STEP.undo })
+        .first()
+        .click();
+      await expect(page.getByRole("heading", { level: 2, name: STEP.undo })).toBeVisible();
+    },
+  },
+];
 
 /** The box of each dialog, menu and popup of the page within the screen, its close control too. */
 async function expectWithin(page: Page, what: string) {
@@ -369,26 +392,16 @@ for (const turned of [false, true]) {
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
 
-      await page.getByRole("button", { name: /^Statut/ }).click();
-      await expect(page.getByRole("menu")).toBeVisible();
-      await expectWithin(page, "the menu of a filter");
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("menu")).toHaveCount(0);
-
-      await page
-        .getByRole("button", { name: /^Actions sur le run/ })
-        .first()
-        .click();
-      await expect(page.getByRole("menu")).toBeVisible();
-      await expectWithin(page, "the menu of a row");
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("menu")).toHaveCount(0);
-
-      if (width >= 768) {
-        await page.getByRole("button", { name: /^Colonnes/ }).click();
-        await expect(page.getByRole("dialog")).toBeVisible();
-        await expectWithin(page, "the panel of the columns");
+      // The menus and the popovers of the list.
+      for (const { name, path, applies, trigger, popup } of POPUPS) {
+        if (path(paths) !== paths.runs() || (applies !== undefined && !applies(width))) {
+          continue;
+        }
+        await trigger(page).click();
+        await expect(popup(page), name).toBeVisible();
+        await expectWithin(page, name);
         await page.keyboard.press("Escape");
+        await expect(popup(page), name).toHaveCount(0);
       }
       await settled(page);
     });
@@ -421,60 +434,6 @@ for (const turned of [false, true]) {
     });
   });
 }
-
-/** A menu or a popover of the console: where it is, how it opens, and what a click acts on next. */
-interface Popup {
-  name: string;
-  path: (paths: Paths) => string;
-  trigger: (page: Page) => Locator;
-  popup: (page: Page) => Locator;
-  /** A click on a row of the page, and what shows it acted. */
-  act: (page: Page) => Promise<void>;
-}
-
-const clickRun = async (page: Page) => {
-  await page.getByRole("table", { name: "Runs" }).getByRole("row").nth(5).click();
-  await expect(page).toHaveURL(/[?&]run=/);
-};
-
-const POPUPS: Popup[] = [
-  {
-    name: "the menu of a filter",
-    path: (paths) => paths.runs(),
-    trigger: (page) => page.getByRole("button", { name: /^Statut/ }),
-    popup: (page) => page.getByRole("menu"),
-    act: clickRun,
-  },
-  {
-    name: "the menu of a row",
-    path: (paths) => paths.runs(),
-    trigger: (page) => page.getByRole("button", { name: /^Actions sur le run/ }).first(),
-    popup: (page) => page.getByRole("menu"),
-    act: clickRun,
-  },
-  {
-    name: "the panel of the columns",
-    path: (paths) => paths.runs(),
-    trigger: (page) => page.getByRole("button", { name: /^Colonnes/ }),
-    popup: (page) => page.getByRole("dialog"),
-    act: clickRun,
-  },
-  {
-    name: "the menu of a value",
-    path: (paths) => paths.run(RUN.failed, STEP.failed),
-    trigger: (page) => page.getByRole("button", { name: "Plus d'actions sur la valeur" }).first(),
-    popup: (page) => page.getByRole("menu"),
-    act: async (page) => {
-      await page
-        .getByRole("table", { name: "Étapes du run" })
-        .getByRole("row")
-        .filter({ hasText: STEP.undo })
-        .first()
-        .click();
-      await expect(page.getByRole("heading", { level: 2, name: STEP.undo })).toBeVisible();
-    },
-  },
-];
 
 const scrollOf = (page: Page) => page.evaluate(() => window.scrollY);
 

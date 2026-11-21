@@ -1,17 +1,20 @@
 import { type Page } from "@playwright/test";
 
-import { RUN } from "#fixtures/data";
 import { expectAccessible } from "#tests/accessibility";
 import { expect, type Paths, still, test } from "#tests/fixtures";
+import { type PageName, PAGES } from "#tests/pages";
 
 // The automatic accessibility checks of axe-core (WCAG 2.0 to 2.2, A and AA) over the pages the
 // layout checks visit and the popups the viewer opens on them, in both themes, at the width of
 // each project: no violation at all, but the false positives accessibility.ts lists, each one
 // with its reason.
 
-const widthOf = (page: Page) => page.viewportSize()!.width;
-
-/** A tap on a touch screen, a click with a mouse. */
+/**
+ * A tap on a touch screen, a click with a mouse. Not `pressWhereItIs` of fixtures.ts: Playwright
+ * scrolls the control into view first, as these checks are about what opens, not about where its
+ * control is drawn; a control further down a page (the deletion of an environment, at the end of
+ * its settings) may be below the fold of a phone.
+ */
 async function press(page: Page, name: string | RegExp) {
   const control = page.getByRole("button", { name }).first();
   if (test.info().project.use.hasTouch) {
@@ -21,46 +24,35 @@ async function press(page: Page, name: string | RegExp) {
   }
 }
 
-const PAGES: { name: string; path: (paths: Paths) => string }[] = [
-  { name: "home", path: (paths) => paths.home },
-  { name: "new project", path: (paths) => paths.newProject },
-  { name: "project", path: (paths) => paths.shop },
-  { name: "project with long names", path: (paths) => paths.long },
-  { name: "project settings", path: (paths) => paths.projectSettings },
-  { name: "new environment", path: (paths) => paths.newEnvironment },
-  { name: "environment settings", path: (paths) => paths.environmentSettings() },
-  { name: "overview", path: (paths) => paths.environment("local") },
-  { name: "overview of a refused key", path: (paths) => paths.environment("production") },
-  {
-    name: "overview of an unreachable environment",
-    path: (paths) => paths.environment("unreachable"),
-  },
-  { name: "workflows", path: (paths) => paths.workflows() },
-  { name: "database", path: (paths) => paths.database() },
-  { name: "flux", path: (paths) => paths.flux() },
-  {
-    name: "flux with a workflow chosen",
-    path: (paths) => paths.flux("?sel=wf%3Ashipping%2Fship-order"),
-  },
-  { name: "flux as a list", path: (paths) => paths.flux("?view=list") },
-  { name: "workflow", path: (paths) => paths.workflow() },
-  { name: "api with its routes", path: (paths) => `${paths.fluxApplication()}?tab=routes` },
-  {
-    name: "runs of revision 3, filtered",
-    path: (paths) => paths.fluxRuns("?status=failed,completed&since=30j&sort=longest"),
-  },
-  {
-    name: "documentation of a workflow",
-    path: (paths) => `${paths.workflow("create-order")}?tab=documentation`,
-  },
-  { name: "workflow in the request", path: (paths) => paths.workflow("pay-order") },
-  { name: "application", path: (paths) => paths.application() },
-  { name: "application of a refused key", path: (paths) => paths.application("api", "production") },
-  { name: "runs", path: (paths) => paths.runs() },
-  { name: "runs with one chosen", path: (paths) => paths.runs({ run: RUN.failed }) },
-  { name: "failed run", path: (paths) => paths.run(RUN.failed) },
-  { name: "settings", path: (paths) => paths.settings },
-  { name: "page not found", path: () => "/nowhere" },
+/** The pages axe reads, of those the layout checks visit. */
+const CHECKED: PageName[] = [
+  "home",
+  "new project",
+  "project",
+  "project with long names",
+  "project settings",
+  "new environment",
+  "environment settings",
+  "overview",
+  "overview of a refused key",
+  "overview of an unreachable environment",
+  "workflows",
+  "database",
+  "flux",
+  "flux with a workflow chosen",
+  "flux as a list",
+  "workflow",
+  "api with its routes",
+  "runs of revision 3, filtered",
+  "documentation of a workflow",
+  "workflow in the request",
+  "application",
+  "application of a refused key",
+  "runs",
+  "runs with one chosen",
+  "failed run",
+  "settings",
+  "page not found",
 ];
 
 interface Opened {
@@ -163,21 +155,27 @@ const OPENED: Opened[] = [
 
 for (const theme of ["dark", "light"] as const) {
   test.describe(`in the ${theme} theme`, () => {
-    for (const { name, path } of PAGES) {
+    for (const name of CHECKED) {
       test(`${name} passes the checks of axe`, async ({ page, paths, openConsole }) => {
-        await openConsole(path(paths), { preferences: { theme } });
+        await openConsole(PAGES[name](paths), { preferences: { theme } });
         await expectAccessible(page, `${name}, ${theme}`);
       });
     }
 
     for (const { name, path, applies, open } of OPENED) {
-      test(`${name}, open, passes the checks of axe`, async ({ page, paths, openConsole }) => {
-        test.skip(applies !== undefined && !applies(widthOf(page)), "not at this width");
-        await openConsole(path(paths), { preferences: { theme } });
-        await open(page);
-        // Its entrance over: axe reads the colours as they end.
-        await still(page);
-        await expectAccessible(page, `${name}, ${theme}`);
+      test.describe(() => {
+        test.skip(
+          ({ viewport }) => applies !== undefined && !applies(viewport!.width),
+          "not at this width",
+        );
+
+        test(`${name}, open, passes the checks of axe`, async ({ page, paths, openConsole }) => {
+          await openConsole(path(paths), { preferences: { theme } });
+          await open(page);
+          // Its entrance over: axe reads the colours as they end.
+          await still(page);
+          await expectAccessible(page, `${name}, ${theme}`);
+        });
       });
     }
   });

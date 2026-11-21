@@ -1,4 +1,4 @@
-import { type Page, type Request, test as base } from "@playwright/test";
+import { type Locator, type Page, type Request, test as base } from "@playwright/test";
 
 import { NOW } from "#fixtures/data";
 import { type E2eFixture, readFixture, type ShopEnvironment } from "#fixtures/environments";
@@ -7,7 +7,7 @@ import { type E2eFixture, readFixture, type ShopEnvironment } from "#fixtures/en
 // to open a page that is drawn the same at every run.
 
 /** The preferences of the console a test may set, as it keeps them under PREFERENCES_KEY. */
-export interface Preferences {
+interface Preferences {
   theme?: "dark" | "light" | "system";
   density?: "compact" | "comfort";
   textSize?: "small" | "medium" | "large";
@@ -24,7 +24,7 @@ export interface Preferences {
 export const PREFERENCES_KEY = "nocode.preferences";
 
 /** The pages of the console over what the global setup created. */
-export function pathsOf(fixture: E2eFixture) {
+function pathsOf(fixture: E2eFixture) {
   const environment = (name: ShopEnvironment = "local") =>
     `/projects/${fixture.shop.id}/environments/${fixture.shop.environments[name]}`;
   return {
@@ -220,5 +220,26 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     });
   },
 });
+
+/** The width of the viewport the test set. */
+export const widthOf = (page: Page) => page.viewportSize()!.width;
+
+/**
+ * A tap on a touch screen (a project with `hasTouch`), a click with a mouse, at the middle of the
+ * element where it is drawn, as a finger or a pointer does it: no scroll first. Playwright brings
+ * what it taps or clicks into view, and the static place of a sticky header is the top of the page.
+ */
+export async function pressWhereItIs(page: Page, locator: Locator) {
+  const { left, top, width, height } = await locator.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return { left, top, width, height };
+  });
+  const [x, y] = [left + width / 2, top + height / 2];
+  if (test.info().project.use.hasTouch) {
+    await page.touchscreen.tap(x, y);
+  } else {
+    await page.mouse.click(x, y);
+  }
+}
 
 export { expect } from "@playwright/test";

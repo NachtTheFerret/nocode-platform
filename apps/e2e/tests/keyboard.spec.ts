@@ -3,6 +3,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { RUN, STEP } from "#fixtures/data";
 import { SHOP } from "#fixtures/environments";
 import { expect, settled, still, test } from "#tests/fixtures";
+import { type PageName, PAGES } from "#tests/pages";
 
 // The console with the keyboard only, on a desktop: a whole task from the home page to the error
 // of a step, the focus always shown (in forced colours too) and never under the sticky header.
@@ -161,33 +162,31 @@ async function focusShows(page: Page) {
   return { shows: !withFocus.equals(without), rect };
 }
 
-const PAGES = [
-  ["home", (paths: { home: string }) => paths.home],
-  ["settings", (paths: { settings: string }) => paths.settings],
-  ["project settings", (paths: { projectSettings: string }) => paths.projectSettings],
-  [
-    "environment settings",
-    (paths: { environmentSettings: () => string }) => paths.environmentSettings(),
-  ],
-  ["overview", (paths: { environment: (name?: "local") => string }) => paths.environment("local")],
-  ["workflows", (paths: { workflows: () => string }) => paths.workflows()],
-  ["application", (paths: { application: () => string }) => paths.application()],
-  ["flux", (paths: { flux: () => string }) => paths.flux()],
-  ["workflow", (paths: { workflow: () => string }) => paths.workflow()],
-  ["runs", (paths: { runs: () => string }) => paths.runs()],
-  [
-    "run",
-    (paths: { run: (id: string, step?: string) => string }) => paths.run(RUN.failed, STEP.failed),
-  ],
-] as const;
+/** The pages whose Tab stops are checked. */
+const TABBED: PageName[] = [
+  "home",
+  "settings",
+  "project settings",
+  "environment settings",
+  "overview",
+  "workflows",
+  "application",
+  "flux",
+  "workflow",
+  "runs",
+  "failed step",
+];
 
-for (const [name, path] of PAGES) {
-  test(`shows where the focus is at each Tab of the ${name} page, never under the sticky header`, async ({
+/** What a test calls a page, where it is not its name in PAGES. */
+const TITLES: Partial<Record<PageName, string>> = { "failed step": "run" };
+
+for (const name of TABBED) {
+  test(`shows where the focus is at each Tab of the ${TITLES[name] ?? name} page, never under the sticky header`, async ({
     page,
     paths,
     openConsole,
   }) => {
-    await openConsole(path(paths as never));
+    await openConsole(PAGES[name](paths));
     await page.locator("main h1").focus();
     const hidden: string[] = [];
     const unseen: string[] = [];

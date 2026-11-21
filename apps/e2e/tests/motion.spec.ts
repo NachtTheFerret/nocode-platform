@@ -1,13 +1,12 @@
-import { type Locator, type Page } from "@playwright/test";
+import { type Page } from "@playwright/test";
 
 import { NOW, RUN } from "#fixtures/data";
-import { expect, type Paths, still, test } from "#tests/fixtures";
+import { cleaning, request } from "#fixtures/platform";
+import { expect, type Paths, pressWhereItIs, still, test, widthOf } from "#tests/fixtures";
 
 // What moves in the console, measured in the built app: a popup, a pane or a drawer comes in by
 // a short fade with a hint of movement, never longer than its budget (motion.md, E); with the
 // motion reduced, nothing moves at all; nothing loops at rest; nothing shifts as the pages load.
-
-const widthOf = (page: Page) => page.viewportSize()!.width;
 
 interface Frame {
   at: number;
@@ -84,49 +83,36 @@ function motionOf(frames: Frame[]) {
 /** What each opener shows, and where it applies. */
 interface Opener {
   name: string;
-  /** The widths it applies at. */
-  applies: (width: number) => boolean;
-  path: (paths: { runs: () => string; environment: () => string }) => string;
+  /** The widths it applies at; every width when absent. */
+  applies?: (width: number) => boolean;
+  path: (paths: Paths) => string;
   selector: string;
   /** Its budget, in ms (motion.md: enter 150, panel 220), with a frame of slack. */
   budget: number;
   /** Where it fills the screen: a fade in place, with no scale (a zoom of the whole screen). */
   inPlace?: (width: number) => boolean;
-  /** What comes before, unmeasured. */
-  prepare?: (page: Page) => Promise<void>;
   open: (page: Page) => Promise<void>;
 }
 
 const paletteButton = (page: Page) =>
   page.getByRole("button", { name: "Aller à un projet, un environnement ou un run" });
 
-/** A tap or a click where the control is, without a scroll first. */
-async function press(page: Page, locator: Locator) {
-  const box = (await locator.boundingBox())!;
-  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-  if (widthOf(page) < 1280) {
-    await page.touchscreen.tap(x, y);
-  } else {
-    await page.mouse.click(x, y);
-  }
-}
-
 const OPENERS: Opener[] = [
   {
     // Its first opening, which mounts it already open.
     name: "the palette",
-    applies: () => true,
     path: (paths) => paths.environment(),
     selector: '[role="dialog"]:has([role="combobox"])',
     budget: 150 + 50,
     inPlace: (width) => width < 768,
     // Its button is in the sidebar; below, in the drawer.
     open: (page) =>
-      widthOf(page) >= 1024 ? press(page, paletteButton(page)) : page.keyboard.press("Control+k"),
+      widthOf(page) >= 1024
+        ? pressWhereItIs(page, paletteButton(page))
+        : page.keyboard.press("Control+k"),
   },
   {
     name: "the sheet of shortcuts",
-    applies: () => true,
     path: (paths) => paths.environment(),
     selector: '[role="dialog"]:has(dl)',
     budget: 150 + 50,
@@ -134,11 +120,10 @@ const OPENERS: Opener[] = [
   },
   {
     name: "a menu of a filter",
-    applies: () => true,
     path: (paths) => paths.runs(),
     selector: '[role="menu"]',
     budget: 150 + 50,
-    open: (page) => press(page, page.getByRole("button", { name: /^Statut/ })),
+    open: (page) => pressWhereItIs(page, page.getByRole("button", { name: /^Statut/ })),
   },
   {
     name: "the pane of a run",
@@ -146,7 +131,7 @@ const OPENERS: Opener[] = [
     path: (paths) => paths.runs(),
     selector: 'aside[aria-label="Le run choisi"]',
     budget: 220 + 50,
-    open: (page) => press(page, page.locator("[data-run]").first()),
+    open: (page) => pressWhereItIs(page, page.locator("[data-run]").first()),
   },
   {
     name: "the navigation drawer",
@@ -154,33 +139,46 @@ const OPENERS: Opener[] = [
     path: (paths) => paths.environment(),
     selector: '[role="dialog"][aria-modal="true"]',
     budget: 220 + 50,
-    open: (page) => press(page, page.getByRole("button", { name: "Ouvrir la navigation" })),
+    open: (page) =>
+      pressWhereItIs(page, page.getByRole("button", { name: "Ouvrir la navigation" })),
   },
 ];
 
+/** Skips the tests of the describe it is called in where `opener` does not apply. */
+const onlyWhereItApplies = ({ applies }: Opener) =>
+  test.skip(
+    ({ viewport }) => applies !== undefined && !applies(viewport!.width),
+    "not at this width",
+  );
+
+/** Opens `opener` on the page drawn, and how its box and its opacity went as it came in. */
+async function entrance(page: Page, opener: Opener) {
+  const frames = await recordFrames(page, opener.selector);
+  await opener.open(page);
+  return motionOf(await frames());
+}
+
 for (const opener of OPENERS) {
-  test(`brings ${opener.name} in with a short fade and a hint of movement, within its budget`, async ({
-    page,
-    paths,
-    openConsole,
-  }) => {
-    test.skip(!opener.applies(widthOf(page)), "not at this width");
-    await openConsole(
-      opener.path({ runs: () => paths.runs(), environment: () => paths.environment() }),
-    );
-    await opener.prepare?.(page);
-    const frames = await recordFrames(page, opener.selector);
-    await opener.open(page);
-    const { moved, lasted, faded } = motionOf(await frames());
-    if (opener.inPlace?.(widthOf(page))) {
-      expect(faded, "it fades in").toBe(true);
-      expect(moved, "it does not move").toBeLessThanOrEqual(0.5);
-    } else {
-      expect(faded || moved > 0, "it comes in, rather than appear").toBe(true);
-    }
-    // A hint of direction, never a trip across the screen (the drawer slides its own width).
-    expect(moved).toBeLessThanOrEqual(opener.name === "the navigation drawer" ? 400 : 24);
-    expect(lasted).toBeLessThanOrEqual(opener.budget);
+  test.describe(() => {
+    onlyWhereItApplies(opener);
+
+    test(`brings ${opener.name} in with a short fade and a hint of movement, within its budget`, async ({
+      page,
+      paths,
+      openConsole,
+    }) => {
+      await openConsole(opener.path(paths));
+      const { moved, lasted, faded } = await entrance(page, opener);
+      if (opener.inPlace?.(widthOf(page))) {
+        expect(faded, "it fades in").toBe(true);
+        expect(moved, "it does not move").toBeLessThanOrEqual(0.5);
+      } else {
+        expect(faded || moved > 0, "it comes in, rather than appear").toBe(true);
+      }
+      // A hint of direction, never a trip across the screen (the drawer slides its own width).
+      expect(moved).toBeLessThanOrEqual(opener.name === "the navigation drawer" ? 400 : 24);
+      expect(lasted).toBeLessThanOrEqual(opener.budget);
+    });
   });
 }
 
@@ -286,124 +284,127 @@ interface Flick {
   gone: number;
 }
 
-test("lets the drawer follow the finger, its backdrop too, and carries it on after a flick, its backdrop fading", async ({
-  page,
-  paths,
-  openConsole,
-}) => {
-  test.skip(widthOf(page) >= 1024, "the sidebar at this width");
-  await openConsole(paths.environment());
-  await press(page, page.getByRole("button", { name: "Ouvrir la navigation" }));
-  const drawer = page.getByRole("dialog", { name: "Navigation" });
-  await expect(drawer).toBeVisible();
-  await still(page);
-  // A finger, as the screen gets it: Playwright only taps.
-  const input = await page.context().newCDPSession(page);
-  const touch = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
-    input.send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints: x === undefined ? [] : [{ x, y: page.viewportSize()!.height / 2 }],
-    });
-  const box = (await drawer.boundingBox())!;
-  const start = box.x + box.width - 40;
+test.describe(() => {
+  test.skip(({ viewport }) => viewport!.width >= 1024, "the sidebar at this width");
 
-  // Dragged slowly: the drawer goes no further than the finger (Base UI starts it a few pixels
-  // late), and the backdrop lightens with it, with no lag of its own.
-  await touch("touchStart", start);
-  for (let x = start - 5; x >= start - 60; x -= 5) {
-    await touch("touchMove", x);
-  }
-  const during = await page.evaluate(() => {
-    const popup = document.querySelector('[role="dialog"]')!;
-    const backdrop = popup.parentElement!.previousElementSibling!;
-    return {
-      left: popup.getBoundingClientRect().left,
-      lagging: backdrop
-        .getAnimations()
-        .map((animation) => (animation as CSSTransition).transitionProperty),
-      opacity: Number(getComputedStyle(backdrop).opacity),
-      // What Base UI sets as the finger goes: 0 open, 1 gone.
-      progress: Number((backdrop as HTMLElement).style.getPropertyValue("--drawer-swipe-progress")),
-    };
-  });
-  expect(-during.left).toBeGreaterThan(0);
-  expect(-during.left).toBeLessThanOrEqual(60 + 1);
-  expect(during.lagging).toEqual([]);
-  expect(during.progress).toBeGreaterThan(0);
-  expect(during.opacity).toBeCloseTo(1 - during.progress, 2);
-  // Let go there, slowly: it stays.
-  await page.waitForTimeout(150);
-  await touch("touchEnd");
-  await still(page);
-  await expect(drawer).toBeVisible();
+  test("lets the drawer follow the finger, its backdrop too, and carries it on after a flick, its backdrop fading", async ({
+    page,
+    paths,
+    openConsole,
+  }) => {
+    await openConsole(paths.environment());
+    await pressWhereItIs(page, page.getByRole("button", { name: "Ouvrir la navigation" }));
+    const drawer = page.getByRole("dialog", { name: "Navigation" });
+    await expect(drawer).toBeVisible();
+    await still(page);
+    // A finger, as the screen gets it: Playwright only taps.
+    const input = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
+      input.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: x === undefined ? [] : [{ x, y: page.viewportSize()!.height / 2 }],
+      });
+    const box = (await drawer.boundingBox())!;
+    const start = box.x + box.width - 40;
 
-  // Flicked away: the drawer goes on the way it went, in its own time, and its backdrop fades out
-  // rather than vanish.
-  await page.evaluate(() => {
-    const popup = document.querySelector('[role="dialog"]')!;
-    const backdrop = popup.parentElement!.previousElementSibling!;
-    const frames: { at: number; ending: boolean; left: number; opacity: number }[] = [];
-    const begin = performance.now();
-    (window as unknown as { e2eFlick: Promise<Flick> }).e2eFlick = new Promise((resolve) => {
-      const step = () => {
-        // Base UI removes it once the transitions of the drawer have ended.
-        if (!backdrop.isConnected) {
-          resolve({ frames, gone: performance.now() - begin });
-          return;
-        }
-        frames.push({
-          at: performance.now() - begin,
-          ending: popup.hasAttribute("data-ending-style"),
-          left: popup.getBoundingClientRect().left,
-          opacity: Number(getComputedStyle(backdrop).opacity),
-        });
-        requestAnimationFrame(step);
+    // Dragged slowly: the drawer goes no further than the finger (Base UI starts it a few pixels
+    // late), and the backdrop lightens with it, with no lag of its own.
+    await touch("touchStart", start);
+    for (let x = start - 5; x >= start - 60; x -= 5) {
+      await touch("touchMove", x);
+    }
+    const during = await page.evaluate(() => {
+      const popup = document.querySelector('[role="dialog"]')!;
+      const backdrop = popup.parentElement!.previousElementSibling!;
+      return {
+        left: popup.getBoundingClientRect().left,
+        lagging: backdrop
+          .getAnimations()
+          .map((animation) => (animation as CSSTransition).transitionProperty),
+        opacity: Number(getComputedStyle(backdrop).opacity),
+        // What Base UI sets as the finger goes: 0 open, 1 gone.
+        progress: Number(
+          (backdrop as HTMLElement).style.getPropertyValue("--drawer-swipe-progress"),
+        ),
       };
-      requestAnimationFrame(step);
     });
-  });
-  await touch("touchStart", start);
-  for (let x = start - 60; x >= 10; x -= 60) {
-    await touch("touchMove", x);
-  }
-  await touch("touchEnd");
-  const { frames, gone } = await page.evaluate(
-    () => (window as unknown as { e2eFlick: Promise<Flick> }).e2eFlick,
-  );
-  const ending = frames.filter((frame) => frame.ending);
-  expect(ending.length, "it played an exit").toBeGreaterThan(0);
-  // As long as the exit of its backdrop (100 ms), with a frame of slack.
-  expect(gone - ending[0]!.at).toBeGreaterThanOrEqual(100 - 20);
-  expect(ending.at(-1)!.opacity).toBeLessThan(ending[0]!.opacity);
-  // Never back towards the finger, and out of the screen at the end.
-  for (const [index, frame] of ending.entries()) {
-    expect(frame.left, `frame ${index}`).toBeLessThanOrEqual(
-      (ending[index - 1] ?? frame).left + 0.5,
+    expect(-during.left).toBeGreaterThan(0);
+    expect(-during.left).toBeLessThanOrEqual(60 + 1);
+    expect(during.lagging).toEqual([]);
+    expect(during.progress).toBeGreaterThan(0);
+    expect(during.opacity).toBeCloseTo(1 - during.progress, 2);
+    // Let go there, slowly: it stays.
+    await page.waitForTimeout(150);
+    await touch("touchEnd");
+    await still(page);
+    await expect(drawer).toBeVisible();
+
+    // Flicked away: the drawer goes on the way it went, in its own time, and its backdrop fades out
+    // rather than vanish.
+    await page.evaluate(() => {
+      const popup = document.querySelector('[role="dialog"]')!;
+      const backdrop = popup.parentElement!.previousElementSibling!;
+      const frames: { at: number; ending: boolean; left: number; opacity: number }[] = [];
+      const begin = performance.now();
+      (window as unknown as { e2eFlick: Promise<Flick> }).e2eFlick = new Promise((resolve) => {
+        const step = () => {
+          // Base UI removes it once the transitions of the drawer have ended.
+          if (!backdrop.isConnected) {
+            resolve({ frames, gone: performance.now() - begin });
+            return;
+          }
+          frames.push({
+            at: performance.now() - begin,
+            ending: popup.hasAttribute("data-ending-style"),
+            left: popup.getBoundingClientRect().left,
+            opacity: Number(getComputedStyle(backdrop).opacity),
+          });
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    });
+    await touch("touchStart", start);
+    for (let x = start - 60; x >= 10; x -= 60) {
+      await touch("touchMove", x);
+    }
+    await touch("touchEnd");
+    const { frames, gone } = await page.evaluate(
+      () => (window as unknown as { e2eFlick: Promise<Flick> }).e2eFlick,
     );
-  }
-  expect(ending.at(-1)!.left).toBeLessThan(-box.width + 20);
-  await expect(drawer).toHaveCount(0);
+    const ending = frames.filter((frame) => frame.ending);
+    expect(ending.length, "it played an exit").toBeGreaterThan(0);
+    // As long as the exit of its backdrop (100 ms), with a frame of slack.
+    expect(gone - ending[0]!.at).toBeGreaterThanOrEqual(100 - 20);
+    expect(ending.at(-1)!.opacity).toBeLessThan(ending[0]!.opacity);
+    // Never back towards the finger, and out of the screen at the end.
+    for (const [index, frame] of ending.entries()) {
+      expect(frame.left, `frame ${index}`).toBeLessThanOrEqual(
+        (ending[index - 1] ?? frame).left + 0.5,
+      );
+    }
+    expect(ending.at(-1)!.left).toBeLessThan(-box.width + 20);
+    await expect(drawer).toHaveCount(0);
+  });
 });
 
 test.describe("with the motion reduced", () => {
   test.use({ reducedMotion: "reduce" });
 
   for (const opener of OPENERS) {
-    test(`moves nothing as ${opener.name} comes in: a fade at most`, async ({
-      page,
-      paths,
-      openConsole,
-    }) => {
-      test.skip(!opener.applies(widthOf(page)), "not at this width");
-      await openConsole(
-        opener.path({ runs: () => paths.runs(), environment: () => paths.environment() }),
-      );
-      await opener.prepare?.(page);
-      const frames = await recordFrames(page, opener.selector);
-      await opener.open(page);
-      const { moved, lasted } = motionOf(await frames());
-      expect(moved, "it does not move").toBeLessThanOrEqual(0.5);
-      expect(lasted).toBeLessThanOrEqual(150 + 50);
+    test.describe(() => {
+      onlyWhereItApplies(opener);
+
+      test(`moves nothing as ${opener.name} comes in: a fade at most`, async ({
+        page,
+        paths,
+        openConsole,
+      }) => {
+        await openConsole(opener.path(paths));
+        const { moved, lasted } = await entrance(page, opener);
+        expect(moved, "it does not move").toBeLessThanOrEqual(0.5);
+        expect(lasted).toBeLessThanOrEqual(150 + 50);
+      });
     });
   }
 
@@ -508,28 +509,31 @@ for (const [name, path] of LOADS) {
   });
 }
 
-test("shifts a failed run less than a twentieth on a cold load, its values drawn as text until their editor comes", async ({
-  page,
-  paths,
-  openConsole,
-}) => {
-  test.skip(![1440, 768].includes(widthOf(page)), "at 1440 and 768 px");
-  // A context of its own: nothing cached, the fonts included. The code of the editor comes after
-  // the run and its step, as on a slow network: their text stands in for it until then.
-  await page.route(/\/code-view-editor-[\w-]+\.js$/, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await route.continue();
+test.describe(() => {
+  test.skip(({ viewport }) => ![1440, 768].includes(viewport!.width), "at 1440 and 768 px");
+
+  test("shifts a failed run less than a twentieth on a cold load, its values drawn as text until their editor comes", async ({
+    page,
+    paths,
+    openConsole,
+  }) => {
+    // A context of its own: nothing cached, the fonts included. The code of the editor comes after
+    // the run and its step, as on a slow network: their text stands in for it until then.
+    await page.route(/\/code-view-editor-[\w-]+\.js$/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.continue();
+    });
+    await openConsole(paths.run(RUN.failed), { until: "networkidle" });
+    const values = page.getByRole("button", { name: "Copier la valeur" });
+    await expect(values.first()).toBeVisible();
+    // Every value in its editor.
+    await expect
+      .poll(async () => (await page.locator(".cm-editor").count()) - (await values.count()))
+      .toBe(0);
+    await still(page);
+    const { value, moved } = await shifted(page);
+    expect(value, moved.join("\n")).toBeLessThan(0.05);
   });
-  await openConsole(paths.run(RUN.failed), { until: "networkidle" });
-  const values = page.getByRole("button", { name: "Copier la valeur" });
-  await expect(values.first()).toBeVisible();
-  // Every value in its editor.
-  await expect
-    .poll(async () => (await page.locator(".cm-editor").count()) - (await values.count()))
-    .toBe(0);
-  await still(page);
-  const { value, moved } = await shifted(page);
-  expect(value, moved.join("\n")).toBeLessThan(0.05);
 });
 
 test("pushes no row when new runs come in live, and marks them once shown", async ({
@@ -538,32 +542,37 @@ test("pushes no row when new runs come in live, and marks them once shown", asyn
   openConsole,
 }, testInfo) => {
   const live = fixture.live[testInfo.project.name]!;
-  await fetch(`${live.control}/reset`, { method: "POST" });
-  await openConsole(`/projects/${live.projectId}/environments/${live.environmentId}/runs`, {
-    preferences: { live: 2 },
-  });
-  const first = page.locator("[data-run]").first();
-  const before = (await first.boundingBox())!.y;
-  const id = await first.getAttribute("data-run");
-  // What shifts from now on, the loading of the page left out.
-  await page.evaluate(() => {
-    const state = window as unknown as { e2eShift: number };
-    state.e2eShift = 0;
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
-        state.e2eShift += (entry as unknown as { value: number }).value;
-      }
-    }).observe({ type: "layout-shift" });
-  });
-  await fetch(`${live.control}/runs`, { method: "POST" });
+  // The runs it adds would stay on this scope for the next test that reads it: reset around.
+  await cleaning(
+    () => request("POST", `${live.control}/reset`),
+    async () => {
+      await openConsole(`/projects/${live.projectId}/environments/${live.environmentId}/runs`, {
+        preferences: { live: 2 },
+      });
+      const first = page.locator("[data-run]").first();
+      const before = (await first.boundingBox())!.y;
+      const id = await first.getAttribute("data-run");
+      // What shifts from now on, the loading of the page left out.
+      await page.evaluate(() => {
+        const state = window as unknown as { e2eShift: number };
+        state.e2eShift = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            state.e2eShift += (entry as unknown as { value: number }).value;
+          }
+        }).observe({ type: "layout-shift" });
+      });
+      await request("POST", `${live.control}/runs`);
 
-  const pill = page.getByRole("button", { name: /nouveaux? runs? : l/ });
-  await expect(pill).toBeVisible({ timeout: 6000 });
-  expect((await first.boundingBox())!.y).toBeCloseTo(before, 0);
-  await expect(page.locator("[data-run]").first()).toHaveAttribute("data-run", id!);
-  expect(await page.evaluate(() => (window as unknown as { e2eShift: number }).e2eShift)).toBe(0);
+      const pill = page.getByRole("button", { name: /nouveaux? runs? : l/ });
+      await expect(pill).toBeVisible({ timeout: 6000 });
+      expect((await first.boundingBox())!.y).toBeCloseTo(before, 0);
+      await expect(page.locator("[data-run]").first()).toHaveAttribute("data-run", id!);
+      const shift = await page.evaluate(() => (window as unknown as { e2eShift: number }).e2eShift);
+      expect(shift).toBe(0);
 
-  await press(page, pill);
-  await expect(page.locator("[data-run]").first()).not.toHaveAttribute("data-run", id!);
-  await fetch(`${live.control}/reset`, { method: "POST" });
+      await pressWhereItIs(page, pill);
+      await expect(page.locator("[data-run]").first()).not.toHaveAttribute("data-run", id!);
+    },
+  );
 });

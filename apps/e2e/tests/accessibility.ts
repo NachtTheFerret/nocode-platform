@@ -5,10 +5,10 @@ import { expect, type Page, test } from "@playwright/test";
 // 2.2, levels A and AA. What axe cannot decide (`incomplete`) is attached, not failed: the
 // layout checks and the contrast of contrast.ts measure what it leaves.
 
-export const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 /** A rule axe gets wrong on some elements of the console. */
-export interface Exclusion {
+interface Exclusion {
   /** The id of the rule, as axe names it. */
   rule: string;
   /** The elements it is wrong about: only those, and only for this rule. */
@@ -18,7 +18,7 @@ export interface Exclusion {
 }
 
 /** The proven false positives: none today. Each one says why next to it. */
-export const EXCLUSIONS: Exclusion[] = [];
+const EXCLUSIONS: Exclusion[] = [];
 
 type Results = Awaited<ReturnType<AxeBuilder["analyze"]>>;
 type Violation = Results["violations"][number];

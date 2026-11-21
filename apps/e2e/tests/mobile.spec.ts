@@ -1,14 +1,12 @@
 import { type Locator, type Page } from "@playwright/test";
 
 import { RUN, STEP } from "#fixtures/data";
-import { expect, settled, still, test } from "#tests/fixtures";
+import { expect, pressWhereItIs, settled, still, test, widthOf } from "#tests/fixtures";
 import { expectLayout } from "#tests/layout-checks";
 
 // The console as a phone and a tablet use it, through the built app: the navigation in a drawer
 // below 1024 px, the runs as cards below 768, the pane of a run over the list from 768 to 1279 and
 // beside it from 1280, the page of a run on a phone. Each test runs where its layout applies.
-
-const widthOf = (page: Page) => page.viewportSize()!.width;
 
 /** The box of an element in the viewport. */
 const box = (locator: Locator) =>
@@ -16,24 +14,6 @@ const box = (locator: Locator) =>
     const { top, right, bottom, left, width, height } = element.getBoundingClientRect();
     return { top, right, bottom, left, width, height };
   });
-
-/**
- * A tap where the element is, as a finger does it: no scroll first. Playwright brings what it
- * taps into view, and the static place of a sticky header is the top of the page.
- */
-async function tapWhereItIs(page: Page, locator: Locator) {
-  const { left, top, width, height } = await box(locator);
-  await page.touchscreen.tap(left + width / 2, top + height / 2);
-}
-
-/** A tap where the element is on a touch screen, a click with a mouse. */
-async function tapOrClick(page: Page, locator: Locator) {
-  if (test.info().project.use.hasTouch) {
-    await tapWhereItIs(page, locator);
-  } else {
-    await locator.click();
-  }
-}
 
 const holdsFocus = (locator: Locator) =>
   locator.evaluate((element) => element.contains(document.activeElement));
@@ -110,7 +90,7 @@ test.describe("the navigation, below 1024 px", () => {
     expect(scrolled).toBeGreaterThan(0);
     const top = (await box(heading)).top;
 
-    await tapWhereItIs(page, button);
+    await pressWhereItIs(page, button);
     await expect(drawer).toBeVisible();
     await still(page);
     const { right } = await box(drawer);
@@ -131,7 +111,7 @@ test.describe("the navigation, below 1024 px", () => {
 
     expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
 
-    await tapWhereItIs(page, button);
+    await pressWhereItIs(page, button);
     await expect(drawer).toBeVisible();
     await still(page);
     await page.touchscreen.tap((right + width) / 2, height / 2);
@@ -156,23 +136,29 @@ test.describe("the navigation, below 1024 px", () => {
     );
   });
 
-  test("gives way to the sidebar when the screen turns wide enough, and comes back as a button", async ({
-    page,
-    paths,
-    openConsole,
-  }) => {
-    test.skip(widthOf(page) < 768, "a phone turned sideways stays under 1024 px");
-    await openConsole(paths.runs());
-    await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
-    await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+  test.describe(() => {
+    test.skip(
+      ({ viewport }) => viewport!.width < 768,
+      "a phone turned sideways stays under 1024 px",
+    );
 
-    await page.setViewportSize({ width: 1024, height: 768 });
-    await expect(page.getByRole("dialog", { name: "Navigation" })).toHaveCount(0);
-    await expect(page.getByRole("navigation", { name: "Navigation" })).toBeVisible();
-    await page.setViewportSize({ width: 768, height: 1024 });
-    await expect(page.getByRole("navigation", { name: "Navigation" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Ouvrir la navigation" })).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Navigation" })).toHaveCount(0);
+    test("gives way to the sidebar when the screen turns wide enough, and comes back as a button", async ({
+      page,
+      paths,
+      openConsole,
+    }) => {
+      await openConsole(paths.runs());
+      await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
+      await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await expect(page.getByRole("dialog", { name: "Navigation" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Navigation" })).toBeVisible();
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await expect(page.getByRole("navigation", { name: "Navigation" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Ouvrir la navigation" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Navigation" })).toHaveCount(0);
+    });
   });
 });
 
@@ -419,89 +405,93 @@ test.describe("the pane of a run, from 1280 px", () => {
 });
 
 test.describe("the crumbs on a touch screen", () => {
-  test("sit at the width of their names, the same gap on each side of every chevron, each link a tap area of 44 × 44 around its name", async ({
-    page,
-    paths,
-    openConsole,
-  }) => {
-    test.skip(widthOf(page) >= 1280, "a touch screen");
-    // « Local » and « Runs » are narrower than the 44 px of a target on a touch screen.
-    await openConsole(paths.run(RUN.failed));
-    const { gaps, taps } = await page
-      .getByRole("navigation", { name: "Fil d'Ariane" })
-      .evaluate((nav) => {
-        const textOf = (element: Element) => {
-          const range = document.createRange();
-          range.selectNodeContents(element);
-          return range.getBoundingClientRect();
-        };
-        const shown = (element: Element) => element.checkVisibility();
-        // In the order of the line: each name, and each chevron between two of them. A crumb is
-        // a name, or the switch of the environment (its segments, or its button on a phone).
-        const parts = [...nav.querySelectorAll(":scope > ol > li")]
-          .filter(shown)
-          .flatMap((item) => [
-            ...[...item.querySelectorAll(":scope > svg")]
-              .filter(shown)
-              .map((chevron) => ({ kind: "chevron", box: chevron.getBoundingClientRect() })),
-            {
-              kind: "name",
-              box: (() => {
-                const name = [
-                  ...item.querySelectorAll(
-                    ":scope > a, :scope > span, :scope > ul, :scope > button",
-                  ),
-                ].find(shown)!;
-                return name.matches("a, span") ? textOf(name) : name.getBoundingClientRect();
-              })(),
-            },
-          ]);
-        const gaps: { at: number; gap: number }[] = [];
-        for (const [index, part] of parts.entries()) {
-          if (part.kind !== "chevron") {
-            continue;
+  test.describe(() => {
+    test.skip(({ viewport }) => viewport!.width >= 1280, "a touch screen");
+
+    test("sit at the width of their names, the same gap on each side of every chevron, each link a tap area of 44 × 44 around its name", async ({
+      page,
+      paths,
+      openConsole,
+    }) => {
+      // « Local » and « Runs » are narrower than the 44 px of a target on a touch screen.
+      await openConsole(paths.run(RUN.failed));
+      const { gaps, taps } = await page
+        .getByRole("navigation", { name: "Fil d'Ariane" })
+        .evaluate((nav) => {
+          const textOf = (element: Element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return range.getBoundingClientRect();
+          };
+          const shown = (element: Element) => element.checkVisibility();
+          // In the order of the line: each name, and each chevron between two of them. A crumb is
+          // a name, or the switch of the environment (its segments, or its button on a phone).
+          const parts = [...nav.querySelectorAll(":scope > ol > li")]
+            .filter(shown)
+            .flatMap((item) => [
+              ...[...item.querySelectorAll(":scope > svg")]
+                .filter(shown)
+                .map((chevron) => ({ kind: "chevron", box: chevron.getBoundingClientRect() })),
+              {
+                kind: "name",
+                box: (() => {
+                  const name = [
+                    ...item.querySelectorAll(
+                      ":scope > a, :scope > span, :scope > ul, :scope > button",
+                    ),
+                  ].find(shown)!;
+                  return name.matches("a, span") ? textOf(name) : name.getBoundingClientRect();
+                })(),
+              },
+            ]);
+          const gaps: { at: number; gap: number }[] = [];
+          for (const [index, part] of parts.entries()) {
+            if (part.kind !== "chevron") {
+              continue;
+            }
+            gaps.push(
+              { at: index, gap: part.box.left - parts[index - 1]!.box.right },
+              { at: index, gap: parts[index + 1]!.box.left - part.box.right },
+            );
           }
-          gaps.push(
-            { at: index, gap: part.box.left - parts[index - 1]!.box.right },
-            { at: index, gap: parts[index + 1]!.box.left - part.box.right },
-          );
-        }
-        // What a finger reaches 21 px from the middle of a link, each way: the link itself.
-        const taps = [...nav.querySelectorAll("a")].filter(shown).map((link) => {
-          const { left, top, width, height } = link.getBoundingClientRect();
-          const [x, y] = [left + width / 2, top + height / 2];
-          const reached = [
-            [x - 21, y],
-            [x + 21, y],
-            [x, y - 21],
-            [x, y + 21],
-          ].every(([pointX, pointY]) => link.contains(document.elementFromPoint(pointX!, pointY!)));
-          return { name: link.textContent, width, reached };
+          // What a finger reaches 21 px from the middle of a link, each way: the link itself.
+          const taps = [...nav.querySelectorAll("a")].filter(shown).map((link) => {
+            const { left, top, width, height } = link.getBoundingClientRect();
+            const [x, y] = [left + width / 2, top + height / 2];
+            const reached = [
+              [x - 21, y],
+              [x + 21, y],
+              [x, y - 21],
+              [x, y + 21],
+            ].every(([pointX, pointY]) =>
+              link.contains(document.elementFromPoint(pointX!, pointY!)),
+            );
+            return { name: link.textContent, width, reached };
+          });
+          return { gaps, taps };
         });
-        return { gaps, taps };
-      });
-    expect(gaps.length, "a chevron between two crumbs").toBeGreaterThan(0);
-    const smallest = Math.min(...gaps.map(({ gap }) => gap));
-    for (const { at, gap } of gaps) {
-      expect(gap - smallest, `around the chevron ${at}`).toBeLessThanOrEqual(1);
-    }
-    // Short names, narrower than a finger.
-    expect(taps.filter((tap) => tap.width < 44).length).toBeGreaterThan(0);
-    for (const { name, reached } of taps) {
-      expect(reached, `« ${name} »`).toBe(true);
-    }
+      expect(gaps.length, "a chevron between two crumbs").toBeGreaterThan(0);
+      const smallest = Math.min(...gaps.map(({ gap }) => gap));
+      for (const { at, gap } of gaps) {
+        expect(gap - smallest, `around the chevron ${at}`).toBeLessThanOrEqual(1);
+      }
+      // Short names, narrower than a finger.
+      expect(taps.filter((tap) => tap.width < 44).length).toBeGreaterThan(0);
+      for (const { name, reached } of taps) {
+        expect(reached, `« ${name} »`).toBe(true);
+      }
+    });
   });
 
   test.describe("at 320 px", () => {
     test.use({ viewport: { width: 320, height: 640 } });
+    test.skip(({ hasTouch }) => !hasTouch, "a touch screen");
 
     test("leave the whole button of the navigation to a finger, beside a long name cut short", async ({
       page,
       paths,
       openConsole,
-      hasTouch,
     }) => {
-      test.skip(!hasTouch, "a touch screen");
       // The name of the project, cut to its narrowest beside the button: 44 px, or the 24 px of a
       // mouse where `calc-size()` is not known (WebKit), whose target sticks out 10 px each side.
       await openConsole(paths.longEnvironment);
@@ -530,7 +520,7 @@ test.describe("the menu of a filter", () => {
     openConsole,
   }) => {
     await openConsole(paths.runs());
-    await tapOrClick(page, page.getByRole("button", { name: /^Statut/ }));
+    await pressWhereItIs(page, page.getByRole("button", { name: /^Statut/ }));
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
     await still(page);
@@ -552,13 +542,16 @@ test.describe("the menu of a filter", () => {
 });
 
 test.describe("the sidebar on a touch screen", () => {
+  test.skip(
+    ({ viewport, hasTouch }) => !hasTouch || viewport!.width >= 1280,
+    "the sidebar of a touch screen",
+  );
+
   test("says why the application of an environment does not answer in a few words under its name, whole, beside the page or in the drawer", async ({
     page,
     paths,
     openConsole,
-    hasTouch,
   }) => {
-    test.skip(!hasTouch || widthOf(page) >= 1280, "the sidebar of a touch screen");
     // Refused, closed, unreadable and unreachable: four environments of the shop, one API each. A
     // finger has no tooltip to read the rest with: the dashboard says it whole.
     const reasons: { reason: string | null; lines: number; cut: boolean; height: number }[] = [];
@@ -611,13 +604,13 @@ test.describe("the sidebar on a touch screen", () => {
 });
 
 test.describe("the header on a touch screen", () => {
+  test.skip(({ hasTouch }) => !hasTouch, "a touch screen");
+
   test("keeps its link buttons clear of its edges, a finger's 44 px around each", async ({
     page,
     paths,
     openConsole,
-    hasTouch,
   }) => {
-    test.skip(!hasTouch, "a touch screen");
     for (const [path, name] of [
       [paths.environment("local"), "Réglages"],
       [paths.run(RUN.failed), "Dans la liste"],
@@ -647,13 +640,8 @@ test.describe("the header on a touch screen", () => {
     }
   });
 
-  test("sets the heading of every page at one height", async ({
-    page,
-    paths,
-    openConsole,
-    hasTouch,
-  }) => {
-    test.skip(!hasTouch, "a touch screen, whose controls beside a heading are 44 px tall");
+  // On a touch screen, whose controls beside a heading are 44 px tall.
+  test("sets the heading of every page at one height", async ({ page, paths, openConsole }) => {
     const tops: Record<string, number> = {};
     for (const [name, path] of [
       ["home", paths.home],

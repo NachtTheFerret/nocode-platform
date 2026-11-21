@@ -9,7 +9,7 @@ import { expect, type Page, test } from "@playwright/test";
  * What may scroll on its own. `[data-scroll]` is how the console declares a scroller; the others
  * are what it draws today.
  */
-export const SCROLLERS = [
+const SCROLLERS = [
   "[data-scroll]",
   // The wrapper of a table, which scrolls sideways.
   ":has(> table)",
@@ -29,16 +29,9 @@ export const SCROLLERS = [
  * or an address (`data-wrap="anywhere"` here, or `overflow-wrap: anywhere` or `break-all` in
  * its style).
  */
-export const BREAK_ANYWHERE = [
-  "code",
-  "pre",
-  "kbd",
-  "samp",
-  ".cm-editor",
-  '[data-wrap="anywhere"]',
-];
+const BREAK_ANYWHERE = ["code", "pre", "kbd", "samp", ".cm-editor", '[data-wrap="anywhere"]'];
 
-export const CHECKS = [
+const CHECKS = [
   "overflow",
   "brokenWords",
   "scrollers",
@@ -46,9 +39,9 @@ export const CHECKS = [
   "cutText",
   "outsideCards",
 ] as const;
-export type Check = (typeof CHECKS)[number];
+type Check = (typeof CHECKS)[number];
 
-export interface LayoutReport {
+interface LayoutReport {
   /** The width the test set. */
   width: number;
   /** `(pointer: coarse)` matches: targets must be 44 px rather than 24. */
@@ -457,7 +450,7 @@ function audit({ width, scrollers, breakAnywhere, limit }: AuditInput): LayoutRe
 }
 
 /** Measures the page as it is drawn now, at the width of the viewport the test set. */
-export async function measureLayout(page: Page) {
+async function measureLayout(page: Page) {
   const viewport = page.viewportSize();
   if (!viewport) {
     throw new Error("The layout checks need a viewport of a set size");
@@ -500,5 +493,4 @@ export async function expectLayout(page: Page) {
       )
       .toEqual([]);
   }
-  return report;
 }

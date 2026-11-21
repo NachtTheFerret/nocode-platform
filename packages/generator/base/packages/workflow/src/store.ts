@@ -32,6 +32,9 @@ const CLOCK = sql`clock_timestamp()`;
 /** Once per statement: an index can compare with a sub-select, not with a volatile function. */
 const STATEMENT_CLOCK = sql`(select clock_timestamp())`;
 
+/** Orders text by code unit, the same in every process whatever its locale. */
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * One definition for what the catch-up task wakes and what a claim accepts. A claim that blocks
  * on a row lock keeps the time it started with: at worst it refuses, and the next catch-up wakes
@@ -48,8 +51,8 @@ function clockPlus(milliseconds: number): SQL {
  * A `wake_at` as a wake-up carries it (`WakeUp.dueAt`): in UTC whatever the session, and to the
  * microsecond, as the claim compares it for equality. A `Date` would lose the microseconds.
  */
-function dueAtOf(wakeAt: SQLWrapper): SQL {
-  return sql`to_char(${wakeAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+function dueAtOf(wakeAt: SQLWrapper): SQL<string> {
+  return sql<string>`to_char(${wakeAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 }
 
 /**
@@ -159,7 +162,7 @@ export class Store {
    * wakes it. A run of a version no app has the code for any more is left alone: woken, it would
    * not be claimed, stay due, and fill every batch of the catch-up before the runs it can take.
    */
-  private readonly own: SQL;
+  private readonly own: SQL<boolean>;
 
   constructor(
     db: WorkflowDb,
@@ -172,7 +175,7 @@ export class Store {
     this.leaseMs = leaseMs;
     const slugs = workflows.map((workflow) => workflow.slug);
     const versions = workflows.map((workflow) => workflow.version);
-    this.own = sql`(workflow_id, version) in (
+    this.own = sql<boolean>`(workflow_id, version) in (
       select w.id, k.version
       from unnest(${sql.param(slugs)}::text[], ${sql.param(versions)}::int[]) k(slug, version)
       join wf.workflows w using (slug)
@@ -185,10 +188,13 @@ export class Store {
 
   // The catalog.
 
-  /** Mirrors the code. In a fixed order, as several processes may do it at once. */
+  /**
+   * Mirrors the code. In a fixed order, as several processes may do it at once: by code unit,
+   * as `localeCompare` would follow the locale of each process.
+   */
   async sync(workflows: readonly WorkflowDefinition[], events: readonly EventDefinition[]) {
     await this.transaction(async (tx) => {
-      for (const event of events.toSorted((a, b) => a.name.localeCompare(b.name))) {
+      for (const event of events.toSorted((a, b) => byText(a.name, b.name))) {
         const values = {
           source: event.source,
           payloadSchema: z.toJSONSchema(event.schema, { unrepresentable: "any" }) as Json,
@@ -199,9 +205,7 @@ export class Store {
           .values({ name: event.name, ...values })
           .onConflictDoUpdate({ target: wfEvents.name, set: values });
       }
-      const ordered = workflows.toSorted(
-        (a, b) => a.slug.localeCompare(b.slug) || a.version - b.version,
-      );
+      const ordered = workflows.toSorted((a, b) => byText(a.slug, b.slug) || a.version - b.version);
       for (const workflow of ordered) {
         await this.syncWorkflow(tx, workflow);
       }
@@ -405,7 +409,7 @@ export class Store {
       .set({ status: "pending", wakeAt: CLOCK })
       .where(and(eq(wfRuns.id, runId), eq(wfRuns.status, "paused")))
       .returning({ dueAt: dueAtOf(wfRuns.wakeAt) });
-    return row && { runId, dueAt: String(row.dueAt) };
+    return row && { runId, dueAt: row.dueAt };
   }
 
   /**
@@ -440,7 +444,7 @@ export class Store {
             sql`${wfSteps.wakeAt} > ${CLOCK}`,
           ),
         );
-      return { runId, dueAt: String(row.dueAt) };
+      return { runId, dueAt: row.dueAt };
     });
   }
 
@@ -712,11 +716,7 @@ export class Store {
           eq(wfRuns.status, "waiting"),
         ),
       )
-      .returning({
-        id: wfRuns.id,
-        own: sql<boolean>`${this.own}`,
-        dueAt: sql<string>`${dueAtOf(wfRuns.wakeAt)}`,
-      });
+      .returning({ id: wfRuns.id, own: this.own, dueAt: dueAtOf(wfRuns.wakeAt) });
     return woken.filter((run) => run.own).map((run) => ({ runId: run.id, dueAt: run.dueAt }));
   }
 

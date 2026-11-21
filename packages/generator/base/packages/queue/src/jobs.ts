@@ -5,16 +5,16 @@ import type { z } from "zod";
 import { assertConnected } from "./connection";
 import { valkeyPrefix } from "./env";
 
-/**
- * A passing failure (the database restarting) does not lose a job: five attempts over about
- * fifteen seconds. A done job is forgotten; a failed one stays a week, for inspection.
- */
 /** The prefix of VALKEY_PREFIX for the queues and workers, BullMQ's own (`bull`) without it. */
 function prefixed() {
   const prefix = valkeyPrefix();
   return prefix ? { prefix } : {};
 }
 
+/**
+ * A passing failure (the database restarting) does not lose a job: five attempts over about
+ * fifteen seconds. A done job is forgotten; a failed one stays a week, for inspection.
+ */
 const JOB_OPTIONS = {
   attempts: 5,
   backoff: { type: "exponential", delay: 1000 },

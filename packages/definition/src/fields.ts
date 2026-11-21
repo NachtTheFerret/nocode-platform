@@ -30,6 +30,10 @@ export const modulePath = z
 /** How many times a document has been published. */
 export const version = z.int().min(1);
 
+/** The methods of an HTTP trigger, and of a request a step sends. */
+export const httpMethod = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+export type HttpMethod = z.infer<typeof httpMethod>;
+
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
 const optional = { optional: z.boolean().optional() };
@@ -93,7 +97,6 @@ function fieldVariants<Extra extends z.ZodRawShape>(extra: Extra) {
 function defaultInValues(field: { values?: string[]; default?: unknown }) {
   return !field.values || typeof field.default !== "string" || field.values.includes(field.default);
 }
-const notInValues = { path: ["default"], error: "Expected one of the values" };
 
 /**
  * Zod gives a default as it is, without checking it: the default must fit the bounds itself. A
@@ -103,26 +106,40 @@ function defaultInBounds(field: { min?: number; max?: number; default?: unknown 
   const size = typeof field.default === "string" ? field.default.length : field.default;
   return typeof size !== "number" || ((field.min ?? size) <= size && size <= (field.max ?? size));
 }
-const outOfBounds = { path: ["default"], error: "Expected a default between min and max" };
 
 /** No value would fit bounds the wrong way round: the generated route would refuse them all. */
 function boundsInOrder(field: { type: string; min?: number; max?: number }) {
   return field.min === undefined || field.max === undefined || field.min <= field.max;
 }
-const crossedBounds = { path: ["max"], error: "Expected a max at least min" };
 
-export const fieldSchema = fieldVariants({})
-  .refine(boundsInOrder, crossedBounds)
-  .refine(defaultInValues, notInValues)
-  .refine(defaultInBounds, outOfBounds);
-export const columnSchema = fieldVariants(columnOnly)
-  .refine(boundsInOrder, crossedBounds)
-  .refine(defaultInValues, notInValues)
-  .refine(defaultInBounds, outOfBounds)
-  .refine((column) => column.default !== null || column.optional === true, {
+/** What the checks above read of a field. */
+interface Checkable {
+  type: string;
+  values?: string[];
+  min?: number;
+  max?: number;
+  default?: unknown;
+}
+
+/** The checks every field and column passes, in this order. */
+function checked<Schema extends z.ZodType<Checkable>>(schema: Schema) {
+  return schema
+    .refine(boundsInOrder, { path: ["max"], error: "Expected a max at least min" })
+    .refine(defaultInValues, { path: ["default"], error: "Expected one of the values" })
+    .refine(defaultInBounds, {
+      path: ["default"],
+      error: "Expected a default between min and max",
+    });
+}
+
+export const fieldSchema = checked(fieldVariants({}));
+export const columnSchema = checked(fieldVariants(columnOnly)).refine(
+  (column) => column.default !== null || column.optional === true,
+  {
     path: ["default"],
     error: "Only an optional column defaults to null",
-  });
+  },
+);
 
 /** Inputs and payloads. */
 export const fieldsSchema = z.record(identifier, fieldSchema);

@@ -1,6 +1,14 @@
 import { z } from "zod";
 
-import { eventName, type Fields, fieldsSchema, identifier, slug } from "./fields";
+import {
+  eventName,
+  type Fields,
+  fieldsSchema,
+  type HttpMethod,
+  httpMethod,
+  identifier,
+  slug,
+} from "./fields";
 import { type Value, valueSchema } from "./values";
 
 const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/;
@@ -55,7 +63,7 @@ export type Step =
   | (Effect & { op: "db.update"; table: string; where: Where; set: Record<string, Assignment> })
   | (Effect & {
       op: "http.request";
-      method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+      method: HttpMethod;
       url: Value;
       headers?: Record<string, Value>;
       body?: Value;
@@ -105,7 +113,7 @@ export const stepSchema: z.ZodType<Step> = z.lazy(() =>
     z.strictObject({
       ...effect,
       op: z.literal("http.request"),
-      method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+      method: httpMethod,
       url: valueSchema,
       headers: settings.optional(),
       body: valueSchema.optional(),

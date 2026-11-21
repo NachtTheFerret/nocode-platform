@@ -1,5 +1,7 @@
 import "./styles.css";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import {
   getListEnvironmentWorkflowsMockHandler,
@@ -8,8 +10,9 @@ import {
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
 import type { AdminWorkflows, EnvironmentPlan } from "#src/api/generated/api.schemas";
+import { POLL_MS } from "#src/lib/polling";
 import { health, MAIN_API, project, workflows } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 /** What the API of Boutique says of its workflows: one called over HTTP, which wakes the other. */
 const plan: EnvironmentPlan = {
@@ -210,5 +213,120 @@ describe("the workflows of an environment", () => {
     const table = screen.getByRole("table", { name: "Workflows" });
     await expect.element(table.getByText("fulfill-order")).toBeVisible();
     expect(table.getByText("Hors des applications déclarées").elements()).toEqual([]);
+  });
+
+  it("keeps the caret where the words are typed", async () => {
+    const screen = await renderApp(`${page}?q=sync`);
+    const field = screen.getByRole("searchbox", { name: "Chercher un workflow" });
+    await expect.element(field).toHaveValue("sync");
+
+    const input = field.element() as HTMLInputElement;
+    input.focus();
+    input.setSelectionRange(0, 0);
+    await userEvent.keyboard("old-");
+
+    await expect.element(field).toHaveValue("old-sync");
+    expect(input.selectionStart).toBe(4);
+    await expect.poll(() => screen.router.state.location.search).toEqual({ q: "old-sync" });
+    const table = screen.getByRole("table", { name: "Workflows" });
+    await expect.element(table.getByText("old-sync")).toBeVisible();
+  });
+
+  it("says the words of the address when they change outside the field", async () => {
+    const screen = await renderApp(`${page}?q=sync`);
+    const field = screen.getByRole("searchbox", { name: "Chercher un workflow" });
+    await expect.element(field).toHaveValue("sync");
+
+    await screen.router.navigate({
+      to: "/projects/$project/environments/$environment/workflows",
+      params: { project: "boutique", environment: "local" },
+      search: { q: "fulfill" },
+    });
+
+    await expect.element(field).toHaveValue("fulfill");
+    const table = screen.getByRole("table", { name: "Workflows" });
+    await expect.element(table.getByText("fulfill-order")).toBeVisible();
+  });
+
+  it("shows an application of the address that none holds, and lets it go", async () => {
+    const screen = await renderApp(`${page}?app=nowhere`);
+    const select = screen.getByRole("combobox", { name: "Application" });
+
+    await expect.element(select).toHaveValue("nowhere");
+    await expect.element(select.getByRole("option", { name: /^nowhere/ })).toBeInTheDocument();
+    await expect.element(screen.getByText("Aucun workflow ne répond à ces filtres.")).toBeVisible();
+    await select.selectOptions("Toutes les applications");
+
+    await expect.poll(() => screen.router.state.location.search).toEqual({});
+    const table = screen.getByRole("table", { name: "Workflows" });
+    await expect.element(table.getByText("fulfill-order")).toBeVisible();
+  });
+
+  it("lets an application of the address go where no API describes its workflows", async () => {
+    worker.use(getReadEnvironmentPlanMockHandler({ applications: [] }));
+    const screen = await renderApp(`${page}?app=api`);
+    const select = screen.getByRole("combobox", { name: "Application" });
+
+    await expect.element(select).toHaveValue("api");
+    await select.selectOptions("Toutes les applications");
+
+    await expect.poll(() => screen.router.state.location.search).toEqual({});
+    await expect
+      .element(screen.getByRole("table", { name: "Workflows" }).getByText("fulfill-order"))
+      .toBeVisible();
+  });
+
+  it("says the descriptions of the APIs could not be read, and lists the workflows of the database", async () => {
+    let failing = true;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
+        failing
+          ? HttpResponse.json({ statusCode: 500, message: "Internal" }, { status: 500 })
+          : HttpResponse.json(plan),
+      ),
+    );
+    const screen = await renderApp(page);
+    const alert = screen.getByRole("main").getByRole("alert");
+
+    await expect.element(alert).toMatchTextContent(/descriptions des API n'ont pas pu se lire/);
+    expect(screen.getByText(/régénérez le projet/).elements()).toEqual([]);
+    const table = screen.getByRole("table", { name: "Workflows" });
+    await expect.element(table.getByText("old-sync")).toBeVisible();
+    // What the database says of their trigger is shown, without the detail a description gives.
+    await expect.element(alert).toMatchTextContent(/et leur déclencheur sans son détail/);
+    await expect
+      .element(
+        table.getByRole("row", { name: /fulfill-order/ }).getByText("Événement", { exact: true }),
+      )
+      .toBeVisible();
+
+    failing = false;
+    await alert.getByRole("button", { name: "Réessayer" }).click();
+    await expect.element(table.getByText("Appel HTTP POST /orders")).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+  });
+
+  it("keeps its workflows when a later check of the environment fails, and says so", async () => {
+    let checks = 0;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", () => {
+        checks += 1;
+        return checks === 1
+          ? HttpResponse.json(health)
+          : HttpResponse.json({ statusCode: 500, message: "Internal" }, { status: 500 });
+      }),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Workflows" });
+    await expect.element(table.getByText("fulfill-order")).toBeVisible();
+
+    clock.advance(POLL_MS.environment);
+
+    await expect
+      .element(screen.getByText(/^L'état de l'environnement n'a pas pu être relu/))
+      .toBeVisible();
+    await expect.element(table.getByText("fulfill-order")).toBeVisible();
+    expect(screen.getByRole("main").getByRole("alert").elements()).toEqual([]);
   });
 });

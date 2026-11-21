@@ -8,14 +8,9 @@ import {
   useReadApplicationRoutes,
   useReadEnvironmentPlan,
 } from "#src/api/generated/api";
-import type {
-  AdminWorkflows,
-  Environment,
-  EnvironmentPlan,
-  Project,
-} from "#src/api/generated/api.schemas";
+import type { Environment, EnvironmentPlan, Project } from "#src/api/generated/api.schemas";
 import { type FluxRow, fluxGraph } from "#src/components/flux/graph";
-import { LoadError, Loading } from "#src/components/load-state";
+import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
 import { PageHeading } from "#src/components/page-heading";
 import { RouteDoc, routeOf } from "#src/components/routes";
@@ -23,6 +18,7 @@ import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { RunStatusLabel, STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
+import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, shortId } from "#src/lib/format";
 import {
   applicationLink,
@@ -33,8 +29,16 @@ import {
   workflowLink,
 } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
+import { problemOf } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
-import { triggerText } from "#src/lib/workflow-rows";
+import {
+  currentReadTriggerOf,
+  currentVersionOf,
+  type DescribedWorkflow,
+  httpTriggerOf,
+  type ReadWorkflow,
+  triggerText,
+} from "#src/lib/workflow-rows";
 
 /** The runs a workflow keeps that are not finished. */
 const ACTIVE = ["pending", "running", "sleeping", "waiting", "paused"] as const;
@@ -45,6 +49,18 @@ export type WorkflowTab = (typeof WORKFLOW_TABS)[number];
 
 /** How many of its last runs the page lists. */
 export const LAST_RUNS = 10;
+
+/** The check of the environment, as the page reads it. */
+type HealthCheck = ReturnType<typeof useEnvironmentHealth>;
+
+/** The read of the descriptions of the APIs of the environment, as the page holds it. */
+interface PlanRead {
+  data: EnvironmentPlan | undefined;
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  refetch: () => unknown;
+}
 
 /** A workflow and its application, linked: « ship-order (Expéditions) ». */
 function RowLink({ row, place }: { row: FluxRow; place: EnvironmentPlace }) {
@@ -81,9 +97,30 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 }
 
 /**
+ * Why the runs of the workflow do not read: the check of the environment failed, or found that no
+ * API answers there. Its activity and its last runs say it the same way.
+ */
+function Unreachable({ health, environment }: { health: HealthCheck; environment: Environment }) {
+  if (!health.data) {
+    return health.isError ? (
+      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+    ) : (
+      <Loading>Vérification de l'environnement…</Loading>
+    );
+  }
+  return (
+    <p className="text-sm text-muted-foreground">
+      Aucune API ne répond dans {environment.name} : ses runs ne se lisent pas.
+    </p>
+  );
+}
+
+/**
  * A workflow of an environment: what it does, as its description and the others' say it (what
  * starts it, what it emits and who hears it, what it waits for), what it did lately, its versions,
- * its last runs. Its written documentation comes with the definition of the project.
+ * its last runs. Its written documentation comes with the definition of the project. Not found
+ * only once the check, the descriptions and the workflows of the database were read; the data
+ * first: a read that fails after them keeps the page, said stale.
  */
 export function WorkflowView({
   project,
@@ -102,13 +139,14 @@ export function WorkflowView({
   onTab: (tab: WorkflowTab) => void;
 }) {
   const health = useEnvironmentHealth(place);
-  const up = !health.isError && health.data?.environment.state === "up";
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
   const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
-    query: { ...environmentQuery, enabled: up },
+    query: { ...environmentQuery, enabled: upOf(health) !== undefined },
   });
+  // What the page draws: the last check that answered, kept when the next one fails.
+  const up = lastUpOf(health.data);
   const graph = fluxGraph({
     applications: project.applications,
     environment,
@@ -120,41 +158,18 @@ export function WorkflowView({
   const read = workflows.data?.workflows.find((candidate) => candidate.slug === slug);
   const described = describedOf(plan.data, slug);
   const durable = row ? !row.inRequest : read !== undefined;
-  // Called over HTTP: how to call its route, as the OpenAPI of its API says.
-  const current = described?.versions.find((version) => version.version === described.version);
-  const http =
-    current?.trigger.type === "http" && current.trigger.method && current.trigger.path
-      ? { method: current.trigger.method, path: current.trigger.path }
-      : undefined;
-  const deployment = row
-    ? environment.deployments.find((item) => item.applicationId === row.application.id)
-    : undefined;
-  const routes = useReadApplicationRoutes(
-    place.projectId,
-    place.environmentId,
-    row?.application.id ?? "",
-    {
-      query: { enabled: http !== undefined && row !== undefined, retry: false, staleTime: 60_000 },
-    },
-  );
-  const route = http ? routeOf(routes.data?.routes, http.method, http.path) : undefined;
-  const runs = useListEnvironmentRuns(
-    place.projectId,
-    place.environmentId,
-    { workflow: slug, limit: LAST_RUNS },
-    { query: { ...environmentQuery, enabled: up && durable } },
+  const stale = (
+    <StaleNotice query={health} why={UNVERIFIED}>
+      {STALE_HEALTH}
+    </StaleNotice>
   );
 
   if (!row && !read) {
-    if (plan.isPending || (up && workflows.isPending) || !health.data) {
-      return <Loading>Lecture du workflow…</Loading>;
-    }
     return (
       <>
         <PageHeading className="font-mono">{slug}</PageHeading>
-        <p className="text-sm">
-          Aucune API de {environment.name} ne décrit ce workflow, et la base ne le connaît pas.
-        </p>
+        {stale}
+        <NotFound health={health} plan={plan} workflows={workflows} environment={environment} />
       </>
     );
   }
@@ -163,13 +178,11 @@ export function WorkflowView({
   const listened = row?.listens
     ? graph.events.find((event) => event.name === row.listens)
     : undefined;
-  const late =
-    health.data?.environment.state === "up"
-      ? health.data.environment.overdue?.workflows?.find((item) => item.slug === slug)
-      : undefined;
+  const late = up?.overdue?.workflows?.find((item) => item.slug === slug);
   const active = read
     ? ACTIVE.reduce((sum, status) => sum + (read.runs[status] ?? 0), 0)
     : undefined;
+  const numbers = versionsOf(described, read);
 
   const tabs: PageTab<WorkflowTab>[] = [
     {
@@ -181,9 +194,15 @@ export function WorkflowView({
             <h2 id="what-it-does" className="text-base font-semibold">
               Ce qu'il fait
             </h2>
+            {plan.isError && !plan.data && (
+              <LoadError onRetry={plan.refetch}>
+                Les descriptions des API n'ont pas pu se lire : ce qu'il émet et ce qu'il attend ne
+                se disent pas.
+              </LoadError>
+            )}
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
               <Fact term="Lancé par">
-                {row?.trigger ?? triggerText(currentTrigger(read))}
+                {row?.trigger ?? triggerText(currentReadTriggerOf(read))}
                 {listened && listened.emitters.length > 0 && (
                   <>, émis par {rowsOf(listened.emitters, place)}</>
                 )}
@@ -253,54 +272,66 @@ export function WorkflowView({
                 Activité
               </h2>
               {!up ? (
-                <p className="text-sm text-muted-foreground">
-                  Aucune API ne répond dans {environment.name} : ses runs ne se lisent pas.
-                </p>
-              ) : workflows.isError && !workflows.data ? (
-                <LoadError onRetry={workflows.refetch}>
-                  Ses chiffres n'ont pas pu se lire.
-                </LoadError>
+                <Unreachable health={health} environment={environment} />
+              ) : !workflows.data ? (
+                workflows.isError ? (
+                  <LoadError onRetry={workflows.refetch}>
+                    Ses chiffres n'ont pas pu se lire.
+                  </LoadError>
+                ) : health.isError ? (
+                  // Not read while the check fails: the check is what to try again.
+                  <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+                ) : (
+                  <Loading>Lecture de ses runs…</Loading>
+                )
               ) : !read ? (
-                <Loading>Lecture de ses runs…</Loading>
+                <p className="text-sm text-muted-foreground">
+                  La base de {environment.name} ne le connaît pas : aucun run ne s'y lit.
+                </p>
               ) : (
-                <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-                  {read.recent && (
-                    <>
-                      <Fact term={`Lancés en ${read.recent.hours} h`}>
-                        <span className="font-mono">{formatCount(read.recent.runs)}</span>
-                      </Fact>
-                      <Fact term={`Échoués en ${read.recent.hours} h`}>
-                        {read.recent.failed > 0 ? (
-                          <Link
-                            {...runsLink(place, { workflow: slug, status: "failed" })}
-                            className={cn("hit-area font-mono underline", STATUS_TEXT.failed)}
-                          >
-                            {formatCount(read.recent.failed)}
-                          </Link>
-                        ) : (
-                          <span className="font-mono">0</span>
-                        )}
-                      </Fact>
-                    </>
-                  )}
-                  <Fact term="Pas finis">
-                    <span className="font-mono">{formatCount(active ?? 0)}</span>
-                  </Fact>
-                  {late && (
-                    <Fact term="En retard">
-                      <span className="text-status-waiting">
-                        {countOf(late.runs, "run")}, le plus ancien devait reprendre{" "}
-                        <Time value={late.oldest} />
-                      </span>
+                <>
+                  <StaleNotice query={workflows}>
+                    Ses chiffres n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+                  </StaleNotice>
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+                    {read.recent && (
+                      <>
+                        <Fact term={`Lancés en ${read.recent.hours} h`}>
+                          <span className="font-mono">{formatCount(read.recent.runs)}</span>
+                        </Fact>
+                        <Fact term={`Échoués en ${read.recent.hours} h`}>
+                          {read.recent.failed > 0 ? (
+                            <Link
+                              {...runsLink(place, { workflow: slug, status: "failed" })}
+                              className={cn("hit-area font-mono underline", STATUS_TEXT.failed)}
+                            >
+                              {formatCount(read.recent.failed)}
+                            </Link>
+                          ) : (
+                            <span className="font-mono">0</span>
+                          )}
+                        </Fact>
+                      </>
+                    )}
+                    <Fact term="Pas finis">
+                      <span className="font-mono">{formatCount(active ?? 0)}</span>
                     </Fact>
-                  )}
-                  <Fact term="Dernier run">
-                    <Time value={read.lastRunAt ?? null} />
-                  </Fact>
-                  <Fact term="Dernier échec">
-                    <Time value={read.lastFailedAt ?? null} />
-                  </Fact>
-                </dl>
+                    {late && (
+                      <Fact term="En retard">
+                        <span className="text-status-waiting">
+                          {countOf(late.runs, "run")}, le plus ancien devait reprendre{" "}
+                          <Time value={late.oldest} />
+                        </span>
+                      </Fact>
+                    )}
+                    <Fact term="Dernier run">
+                      <Time value={read.lastRunAt ?? null} />
+                    </Fact>
+                    <Fact term="Dernier échec">
+                      <Time value={read.lastFailedAt ?? null} />
+                    </Fact>
+                  </dl>
+                </>
               )}
             </section>
           )}
@@ -311,35 +342,13 @@ export function WorkflowView({
       value: "documentation",
       label: "Documentation",
       content: (
-        <section aria-labelledby="documentation" className="flex flex-col gap-3">
-          <h2 id="documentation" className="sr-only">
-            Documentation
-          </h2>
-          {described?.description ? (
-            <Markdown source={described.description} />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Pas de documentation écrite : ajoutez une « description » à ce workflow dans la
-              définition du projet.
-            </p>
-          )}
-          {http &&
-            (route && deployment ? (
-              <RouteDoc
-                route={route}
-                base={deployment.url}
-                place={place}
-                described={!described?.description}
-              />
-            ) : routes.isPending && routes.fetchStatus !== "idle" ? (
-              <Loading>Lecture de sa route…</Loading>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                L'API ne documente pas la route {http.method} {http.path} : le mode d'emploi se lit
-                dans son OpenAPI (/docs-json), que les projets générés servent.
-              </p>
-            ))}
-        </section>
+        <WorkflowDocumentation
+          plan={plan}
+          described={described}
+          row={row}
+          environment={environment}
+          place={place}
+        />
       ),
     },
   ];
@@ -347,61 +356,19 @@ export function WorkflowView({
     tabs.push({
       value: "runs",
       label: "Derniers runs",
-      content: up ? (
-        <section aria-labelledby="last-runs" className="flex flex-col gap-2">
-          <div className="flex items-baseline justify-end gap-3">
-            <h2 id="last-runs" className="sr-only">
-              Derniers runs
-            </h2>
-            <Link
-              {...runsLink(place, { workflow: slug })}
-              className="hit-area text-sm underline underline-offset-4"
-            >
-              Tous ses runs
-            </Link>
-          </div>
-          {runs.isError && !runs.data ? (
-            <LoadError onRetry={runs.refetch}>Ses runs n'ont pas pu se lire.</LoadError>
-          ) : !runs.data ? (
-            <Loading>Lecture de ses runs…</Loading>
-          ) : runs.data.runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Aucun run pour l'instant.</p>
-          ) : (
-            <ul className="flex flex-col divide-y rounded-xl border">
-              {runs.data.runs.map((run) => (
-                <li key={run.id}>
-                  <Link
-                    {...runLink({ ...place, runId: run.id })}
-                    className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm hover:bg-row-hover pointer-coarse:min-h-11"
-                  >
-                    <RunStatusLabel status={run.status} className="min-w-36" />
-                    <Time value={run.createdAt} />
-                    <span className="font-mono text-xs text-muted-foreground">
-                      v{run.version} · {shortId(run.id)}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          Aucune API ne répond dans {environment.name} : ses runs ne se lisent pas.
-        </p>
-      ),
+      content: <LastRuns slug={slug} place={place} health={health} environment={environment} />,
     });
   }
   tabs.push({
     value: "versions",
     label: "Versions",
-    count: versionsOf(described, read).length,
+    count: numbers.length,
     content: (
       <section aria-labelledby="versions" className="flex flex-col gap-2">
         <h2 id="versions" className="sr-only">
           Versions
         </h2>
-        <Versions described={described} read={read} />
+        <Versions numbers={numbers} described={described} read={read} />
       </section>
     ),
   });
@@ -442,8 +409,237 @@ export function WorkflowView({
           )}
         </p>
       </div>
+      {stale}
+      <StaleNotice query={plan}>
+        Les descriptions des API n'ont pas pu être relues : elles sont montrées telles qu'elles
+        étaient.
+      </StaleNotice>
       <PageTabs label={`Parties de ${slug}`} value={shown} onChange={onTab} tabs={tabs} />
     </>
+  );
+}
+
+/**
+ * A slug that neither a description nor the database gives: said so only once the check, the
+ * descriptions and the workflows of the database were read; else what could not be read.
+ */
+function NotFound({
+  health,
+  plan,
+  workflows,
+  environment,
+}: {
+  health: HealthCheck;
+  plan: PlanRead;
+  workflows: { data: unknown; isError: boolean; refetch: () => unknown };
+  environment: Environment;
+}) {
+  if (plan.isPending || (!health.data && !health.isError)) {
+    return <Loading>Lecture du workflow…</Loading>;
+  }
+  if (!health.data) {
+    return <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>;
+  }
+  if (plan.isError && !plan.data) {
+    return (
+      <LoadError onRetry={plan.refetch}>
+        Les descriptions des API n'ont pas pu se lire : ce workflow ne s'y cherche pas.
+      </LoadError>
+    );
+  }
+  const state = health.data.environment.state;
+  if (state === "none") {
+    return <p className="text-sm">Aucune API n'est déployée dans {environment.name}.</p>;
+  }
+  if (state !== "up") {
+    return (
+      <LoadError onRetry={health.refetch}>
+        Aucune API ne répond dans {environment.name} : sa base ne se lit pas, et aucune description
+        gardée ne décrit ce workflow.
+      </LoadError>
+    );
+  }
+  if (!workflows.data) {
+    return workflows.isError ? (
+      <LoadError onRetry={workflows.refetch}>
+        Les workflows de la base n'ont pas pu se lire.
+      </LoadError>
+    ) : health.isError ? (
+      // Not read while the check fails: the check is what to try again.
+      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+    ) : (
+      <Loading>Lecture du workflow…</Loading>
+    );
+  }
+  return (
+    <p className="text-sm">
+      Aucune API de {environment.name} ne décrit ce workflow, et la base ne le connaît pas.
+    </p>
+  );
+}
+
+/**
+ * Its written documentation, then how to call the route that starts it, read from the OpenAPI of
+ * its API once this part is shown. Nothing is said missing before its description was read.
+ */
+function WorkflowDocumentation({
+  plan,
+  described,
+  row,
+  environment,
+  place,
+}: {
+  plan: PlanRead;
+  described: DescribedWorkflow | undefined;
+  row: FluxRow | undefined;
+  environment: Environment;
+  place: EnvironmentPlace;
+}) {
+  // Called over HTTP: how to call its route, as the OpenAPI of its API says.
+  const http = httpTriggerOf(described && currentVersionOf(described));
+  const deployment = row
+    ? environment.deployments.find((item) => item.applicationId === row.application.id)
+    : undefined;
+  const reads = http !== undefined && row !== undefined;
+  const routes = useReadApplicationRoutes(
+    place.projectId,
+    place.environmentId,
+    row?.application.id ?? "",
+    { query: { enabled: reads, retry: false, staleTime: 60_000 } },
+  );
+  const route = http ? routeOf(routes.data?.routes, http.method, http.path) : undefined;
+  const undocumented = http && (
+    <p className="text-sm text-muted-foreground">
+      L'API ne documente pas la route {http.method} {http.path} : le mode d'emploi se lit dans son
+      OpenAPI (/docs-json), que les projets générés servent.
+    </p>
+  );
+  return (
+    <section aria-labelledby="documentation" className="flex flex-col gap-3">
+      <h2 id="documentation" className="sr-only">
+        Documentation
+      </h2>
+      {!plan.data ? (
+        plan.isError ? (
+          <LoadError onRetry={plan.refetch}>Sa documentation n'a pas pu se lire.</LoadError>
+        ) : (
+          <Loading>Lecture de sa documentation…</Loading>
+        )
+      ) : (
+        <>
+          {described?.description ? (
+            <Markdown source={described.description} />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Pas de documentation écrite : ajoutez une « description » à ce workflow dans la
+              définition du projet.
+            </p>
+          )}
+          {http &&
+            (!reads ? (
+              undocumented
+            ) : routes.data ? (
+              <>
+                <StaleNotice query={routes}>
+                  Sa route n'a pas pu être relue : elle est montrée telle qu'elle était.
+                </StaleNotice>
+                {route && deployment ? (
+                  <RouteDoc
+                    route={route}
+                    base={deployment.url}
+                    place={place}
+                    described={!described?.description}
+                  />
+                ) : (
+                  undocumented
+                )}
+              </>
+            ) : routes.isError ? (
+              problemOf(routes.error) === "outdated" ? (
+                undocumented
+              ) : (
+                <LoadError onRetry={routes.refetch}>Sa route n'a pas pu se lire.</LoadError>
+              )
+            ) : (
+              <Loading>Lecture de sa route…</Loading>
+            ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Its last runs, read once this part is shown, and while the environment answers. */
+function LastRuns({
+  slug,
+  place,
+  health,
+  environment,
+}: {
+  slug: string;
+  place: EnvironmentPlace;
+  health: HealthCheck;
+  environment: Environment;
+}) {
+  const runs = useListEnvironmentRuns(
+    place.projectId,
+    place.environmentId,
+    { workflow: slug, limit: LAST_RUNS },
+    { query: { ...environmentQuery, enabled: upOf(health) !== undefined } },
+  );
+  if (!lastUpOf(health.data)) {
+    return <Unreachable health={health} environment={environment} />;
+  }
+  return (
+    <section aria-labelledby="last-runs" className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-end gap-3">
+        <h2 id="last-runs" className="sr-only">
+          Derniers runs
+        </h2>
+        <Link
+          {...runsLink(place, { workflow: slug })}
+          className="hit-area text-sm underline underline-offset-4"
+        >
+          Tous ses runs
+        </Link>
+      </div>
+      {!runs.data ? (
+        runs.isError ? (
+          <LoadError onRetry={runs.refetch}>Ses runs n'ont pas pu se lire.</LoadError>
+        ) : health.isError ? (
+          // Not read while the check fails: the check is what to try again.
+          <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+        ) : (
+          <Loading>Lecture de ses runs…</Loading>
+        )
+      ) : (
+        <>
+          <StaleNotice query={runs}>
+            Ses runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+          </StaleNotice>
+          {runs.data.runs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Aucun run pour l'instant.</p>
+          ) : (
+            <ul className="flex flex-col divide-y rounded-xl border">
+              {runs.data.runs.map((run) => (
+                <li key={run.id}>
+                  <Link
+                    {...runLink({ ...place, runId: run.id })}
+                    className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm hover:bg-row-hover pointer-coarse:min-h-11"
+                  >
+                    <RunStatusLabel status={run.status} className="min-w-36" />
+                    <Time value={run.createdAt} />
+                    <span className="font-mono text-xs text-muted-foreground">
+                      v{run.version} · {shortId(run.id)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -459,10 +655,7 @@ function describedOf(plan: EnvironmentPlan | undefined, slug: string) {
 }
 
 /** The numbers of its versions, as its description and the database give them, newest first. */
-function versionsOf(
-  described: ReturnType<typeof describedOf>,
-  read: AdminWorkflows["workflows"][number] | undefined,
-) {
+function versionsOf(described: DescribedWorkflow | undefined, read: ReadWorkflow | undefined) {
   return [
     ...new Set([
       ...(described?.versions.map((version) => version.version) ?? []),
@@ -471,20 +664,18 @@ function versionsOf(
   ].toSorted((a, b) => b - a);
 }
 
-function currentTrigger(read: AdminWorkflows["workflows"][number] | undefined) {
-  return read?.versions.find((version) => version.version === read.currentVersion)?.trigger;
-}
-
 /** Its versions, the current one first: what started each, what each emitted and waited for. */
 function Versions({
+  numbers,
   described,
   read,
 }: {
-  described: ReturnType<typeof describedOf>;
-  read: AdminWorkflows["workflows"][number] | undefined;
+  /** Their numbers, newest first. */
+  numbers: number[];
+  described: DescribedWorkflow | undefined;
+  read: ReadWorkflow | undefined;
 }) {
   const current = described?.version ?? read?.currentVersion;
-  const numbers = versionsOf(described, read);
   return (
     // Wider than a phone: it scrolls, and the keyboard reaches it to scroll it.
     <div

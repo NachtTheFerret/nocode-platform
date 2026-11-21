@@ -1,11 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 
-import { useReadApplicationRoutes } from "#src/api/generated/api";
-import type { ApplicationRoutesRoutesItem } from "#src/api/generated/api.schemas";
+import type {
+  ApplicationRoutes,
+  ApplicationRoutesRoutesItem,
+} from "#src/api/generated/api.schemas";
 import { CopyButton } from "#src/components/copy-button";
-import { LoadError, Loading } from "#src/components/load-state";
+import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
+import { filedBy } from "#src/lib/application-groups";
 import {
   exampleOf,
   fieldsOf,
@@ -54,16 +57,8 @@ const SAID: Record<string, string> = {
   "Not Found": "Introuvable",
 };
 
-/** Routes by the module their workflow is filed in: the root first, then by path. */
-export function modulesOf(routes: Route[]) {
-  const groups = Map.groupBy(routes, (route) => route.module ?? null);
-  return [...groups.entries()]
-    .toSorted(([a], [b]) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b)))
-    .map(([module, filed]) => ({ module, routes: filed }));
-}
-
 /** A path as the definition writes it (`/orders/:id`), as OpenAPI does (`/orders/{id}`). */
-export const openApiPath = (path: string) => path.replace(/:([A-Za-z_]\w*)/g, "{$1}");
+const openApiPath = (path: string) => path.replace(/:([A-Za-z_]\w*)/g, "{$1}");
 
 /** The route that starts a workflow: its method and its path. */
 export function routeOf(routes: Route[] | undefined, method: string, path: string) {
@@ -167,7 +162,6 @@ export function RouteDoc({
   base,
   workflow,
   place,
-  level = 3,
   described = true,
 }: {
   route: Route;
@@ -176,12 +170,9 @@ export function RouteDoc({
   /** The slug of the workflow it starts. */
   workflow?: string | undefined;
   place: EnvironmentPlace;
-  /** The level of its headings. */
-  level?: 3 | 4;
   /** Its documentation shown: not where the one of its workflow, the same, is already. */
   described?: boolean;
 }) {
-  const Heading = `h${level}` as "h3";
   const id = `${route.method}-${route.path}`.replace(/[^\w-]/g, "-");
   const curl = curlOf(route, base);
   return (
@@ -201,9 +192,9 @@ export function RouteDoc({
       )}
       {route.parameters.length > 0 && (
         <section aria-labelledby={`${id}-parameters`} className="flex flex-col gap-2">
-          <Heading id={`${id}-parameters`} className="text-sm font-semibold">
+          <h3 id={`${id}-parameters`} className="text-sm font-semibold">
             Paramètres
-          </Heading>
+          </h3>
           <Fields
             label={`Paramètres de ${route.method} ${route.path}`}
             fields={route.parameters.map((parameter) => ({
@@ -223,9 +214,9 @@ export function RouteDoc({
       )}
       {route.body?.schema && (
         <section aria-labelledby={`${id}-body`} className="flex flex-col gap-2">
-          <Heading id={`${id}-body`} className="text-sm font-semibold">
+          <h3 id={`${id}-body`} className="text-sm font-semibold">
             Corps (JSON){route.body.required ? "" : ", facultatif"}
-          </Heading>
+          </h3>
           <Shape
             schema={route.body.schema as JsonSchema}
             label={`Corps de ${route.method} ${route.path}`}
@@ -234,9 +225,9 @@ export function RouteDoc({
       )}
       {route.responses.length > 0 && (
         <section aria-labelledby={`${id}-responses`} className="flex flex-col gap-2">
-          <Heading id={`${id}-responses`} className="text-sm font-semibold">
+          <h3 id={`${id}-responses`} className="text-sm font-semibold">
             Réponses
-          </Heading>
+          </h3>
           <ul className="flex flex-col gap-3">
             {route.responses.map((response) => (
               <li key={response.status} className="flex flex-col gap-1.5">
@@ -268,9 +259,9 @@ export function RouteDoc({
       )}
       <section aria-labelledby={`${id}-example`} className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <Heading id={`${id}-example`} className="text-sm font-semibold">
+          <h3 id={`${id}-example`} className="text-sm font-semibold">
             Exemple d'appel
-          </Heading>
+          </h3>
           <CopyButton value={curl} label={`Copier l'appel de ${route.method} ${route.path}`} />
         </div>
         <pre
@@ -286,33 +277,53 @@ export function RouteDoc({
   );
 }
 
-/** The routes of an API, read from its OpenAPI: each opens on how to call it. */
+/** The read of the routes of an API, as the page of the API holds it. */
+export interface RoutesRead {
+  data: ApplicationRoutes | undefined;
+  isError: boolean;
+  error: unknown;
+  refetch: () => unknown;
+}
+
+/**
+ * The routes of an API, read from its OpenAPI by its page: each opens on how to call it. The data
+ * first: a read again that fails keeps them, said stale.
+ */
 export function RoutesSection({
-  projectId,
-  environmentId,
-  applicationId,
+  routes,
   base,
   workflowOf,
   place,
 }: {
-  projectId: string;
-  environmentId: string;
-  applicationId: string;
+  routes: RoutesRead;
   base: string;
   /** The workflow a route starts, by its method and path. */
   workflowOf: (route: Route) => string | undefined;
   place: EnvironmentPlace;
 }) {
-  const routes = useReadApplicationRoutes(projectId, environmentId, applicationId, {
-    query: { retry: false, staleTime: 60_000 },
-  });
   return (
     <section aria-labelledby="its-routes" className="flex flex-col gap-2">
       {/* The tab says it: the heading is for a screen reader, which lists them. */}
       <h2 id="its-routes" className="sr-only">
         Routes
       </h2>
-      {routes.isError ? (
+      {routes.data ? (
+        <>
+          <StaleNotice query={routes}>
+            Les routes n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
+          </StaleNotice>
+          {routes.data.routes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Elle ne sert aucune route.</p>
+          ) : (
+            <RouteList
+              routes={routes.data.routes}
+              base={base}
+              workflowOf={workflowOf}
+              place={place}
+            />
+          )}
+        </>
+      ) : routes.isError ? (
         problemOf(routes.error) === "outdated" ? (
           <p className="text-sm text-muted-foreground">
             Cette API ne sert pas la documentation de ses routes (/docs-json) : régénérez le projet.
@@ -320,55 +331,68 @@ export function RoutesSection({
         ) : (
           <LoadError onRetry={routes.refetch}>Ses routes n'ont pas pu se lire.</LoadError>
         )
-      ) : !routes.data ? (
-        <Loading>Lecture de ses routes…</Loading>
-      ) : routes.data.routes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Elle ne sert aucune route.</p>
       ) : (
-        <div className="flex flex-col gap-4">
-          {modulesOf(routes.data.routes).map(({ module, routes: filed }, _, all) => (
-            <div key={module ?? ""} className="flex flex-col gap-1.5">
-              {(all.length > 1 || module !== null) && (
-                <h3 className="font-mono text-xs text-muted-foreground">{module ?? "racine"}</h3>
-              )}
-              <ul className="flex flex-col divide-y rounded-xl border">
-                {filed.map((route) => (
-                  <li key={`${route.method} ${route.path}`}>
-                    <details className="group">
-                      <summary className="flex list-none items-center gap-2 px-3 py-2 text-sm outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
-                        <ChevronRight
-                          aria-hidden
-                          className="size-4 shrink-0 text-muted-foreground transition-transform duration-base group-open:rotate-90"
-                        />
-                        <MethodBadge method={route.method} />
-                        <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
-                          {route.path}
-                        </span>
-                        {route.summary && (
-                          <span
-                            className="ml-auto truncate text-xs text-muted-foreground"
-                            title={route.summary}
-                          >
-                            {route.summary}
-                          </span>
-                        )}
-                      </summary>
-                      <div className="border-t px-3 py-3">
-                        <RouteDoc
-                          route={route}
-                          base={base}
-                          workflow={workflowOf(route)}
-                          place={place}
-                        />
-                      </div>
-                    </details>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
+        <Loading>Lecture de ses routes…</Loading>
       )}
     </section>
+  );
+}
+
+/** Routes by the module their workflow is filed in, the root first: each opens on its doc. */
+function RouteList({
+  routes,
+  base,
+  workflowOf,
+  place,
+}: {
+  routes: Route[];
+  base: string;
+  workflowOf: (route: Route) => string | undefined;
+  place: EnvironmentPlace;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      {filedBy(routes, (route) => route.module).map(({ key: module, items: filed }, _, all) => (
+        <div key={module ?? ""} className="flex flex-col gap-1.5">
+          {(all.length > 1 || module !== null) && (
+            <h3 className="font-mono text-xs text-muted-foreground">{module ?? "racine"}</h3>
+          )}
+          <ul className="flex flex-col divide-y rounded-xl border">
+            {filed.map((route) => (
+              <li key={`${route.method} ${route.path}`}>
+                <details className="group">
+                  <summary className="flex list-none items-center gap-2 px-3 py-2 text-sm outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+                    <ChevronRight
+                      aria-hidden
+                      className="size-4 shrink-0 text-muted-foreground transition-transform duration-base group-open:rotate-90"
+                    />
+                    <MethodBadge method={route.method} />
+                    <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
+                      {route.path}
+                    </span>
+                    {route.summary && (
+                      <span
+                        className="ml-auto truncate text-xs text-muted-foreground"
+                        title={route.summary}
+                      >
+                        {route.summary}
+                      </span>
+                    )}
+                  </summary>
+                  <div className="border-t px-3 py-3">
+                    <RouteDoc
+                      route={route}
+                      base={base}
+                      workflow={workflowOf(route)}
+                      place={place}
+                    />
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
   );
 }

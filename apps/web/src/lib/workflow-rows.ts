@@ -4,6 +4,7 @@ import type {
   EnvironmentHealth,
   EnvironmentPlan,
 } from "#src/api/generated/api.schemas";
+import { lastUpOf } from "#src/lib/environment";
 
 /** What starts a version of a workflow, as its description gives it. */
 export interface Trigger {
@@ -11,6 +12,35 @@ export interface Trigger {
   method?: string | undefined;
   path?: string | undefined;
   event?: string | undefined;
+}
+
+/** A workflow as the description of an API gives it. */
+export type DescribedWorkflow = NonNullable<
+  EnvironmentPlan["applications"][number]["plan"]
+>["workflows"][number];
+
+/** A workflow as the database of the environment gives it. */
+export type ReadWorkflow = AdminWorkflows["workflows"][number];
+
+/** Its current version, as its description gives it: the one it names, else its last one. */
+export function currentVersionOf(workflow: DescribedWorkflow) {
+  return (
+    workflow.versions.find((version) => version.version === workflow.version) ??
+    workflow.versions.at(-1)
+  );
+}
+
+/** The route that starts a version called over HTTP: its method and its path. */
+export function httpTriggerOf(version: { trigger: Trigger } | undefined) {
+  const trigger = version?.trigger;
+  return trigger?.type === "http" && trigger.method && trigger.path
+    ? { method: trigger.method, path: trigger.path }
+    : undefined;
+}
+
+/** What starts its current version, as the database gives it: a kind, « http », « event »… */
+export function currentReadTriggerOf(workflow: ReadWorkflow | undefined) {
+  return workflow?.versions.find((version) => version.version === workflow.currentVersion)?.trigger;
 }
 
 /** A trigger in words: « Appel HTTP POST /orders », « Événement order.created ». */
@@ -61,6 +91,7 @@ export interface WorkflowRow {
 export interface WorkflowGroup {
   /** The application whose description claims them; null for the rest. */
   application: Application | null;
+  /** In the order of the chain; drawn by module (`filedBy`), the root first. */
   rows: WorkflowRow[];
 }
 
@@ -100,16 +131,6 @@ export function chainOrder<Row extends { slug: string }>(
   return out;
 }
 
-/** Rows by their module, the root first then by path; the order they came in within each. */
-export function byModule<Row extends { module: string | null }>(rows: Row[]): Row[] {
-  const rank = (row: Row) => (row.module === null ? "" : `/${row.module}`);
-  return rows.toSorted((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
-}
-
-/** Whether rows are filed in more than the root: then each module says its name over its rows. */
-export const hasModules = (rows: { module: string | null }[]) =>
-  rows.some((row) => row.module !== null);
-
 /**
  * The rows of the page: the workflows the descriptions of the APIs claim, each under the first
  * application declared that claims it, in the order of the chain; then those of the database no
@@ -128,7 +149,7 @@ export function workflowGroups({
   health: EnvironmentHealth | undefined;
 }): WorkflowGroup[] {
   const read = new Map((workflows?.workflows ?? []).map((item) => [item.slug, item]));
-  const environment = health?.environment.state === "up" ? health.environment : undefined;
+  const environment = lastUpOf(health);
   const late = new Map(
     (environment?.overdue?.workflows ?? []).map((item) => [item.slug, item] as const),
   );
@@ -157,9 +178,7 @@ export function workflowGroups({
       .filter((workflow) => !claimed.has(workflow.slug))
       .map((workflow) => {
         claimed.add(workflow.slug);
-        const current =
-          workflow.versions.find((version) => version.version === workflow.version) ??
-          workflow.versions.at(-1);
+        const current = currentVersionOf(workflow);
         return {
           slug: workflow.slug,
           row: {
@@ -189,8 +208,7 @@ export function workflowGroups({
       (item) => item.emits.flatMap((event) => byEvent.get(event) ?? []),
     );
     if (ordered.length > 0) {
-      // By module, the root first: the order of the chain within each.
-      groups.push({ application, rows: byModule(ordered.map((item) => item.row)) });
+      groups.push({ application, rows: ordered.map((item) => item.row) });
     }
   }
   const rest = (workflows?.workflows ?? [])
@@ -200,9 +218,7 @@ export function workflowGroups({
       slug: item.slug,
       name: item.name,
       module: null,
-      trigger: triggerText(
-        item.versions.find((version) => version.version === item.currentVersion)?.trigger,
-      ),
+      trigger: triggerText(currentReadTriggerOf(item)),
       version: item.currentVersion,
       older: Math.max(0, item.versions.length - 1),
       inRequest: false,

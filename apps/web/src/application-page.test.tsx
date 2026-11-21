@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
+import { getReadApplicationRoutesQueryKey } from "#src/api/generated/api";
 import {
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -11,8 +12,17 @@ import {
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
-import { apiRoutes, health, LOCAL, MAIN_API, project, workflows } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { POLL_MS } from "#src/lib/polling";
+import {
+  apiRoutes,
+  health,
+  LOCAL,
+  MAIN_API,
+  PROJECT,
+  project,
+  workflows,
+} from "#src/test-fixtures";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const SITE = "0198f0b2-0000-7000-8000-0000000000a9";
 
@@ -137,6 +147,59 @@ describe("the page of an application", () => {
       .toBeVisible();
   });
 
+  it("lists its failures as its tables file them: the root first, then each module", async () => {
+    const event = (slug: string, name: string, module?: string) => ({
+      slug,
+      name,
+      ...(module ? { module } : {}),
+      version: 1,
+      inRequest: false,
+      versions: [
+        {
+          version: 1,
+          trigger: { type: "event" as const, event: "order.created" },
+          emits: [],
+          waits: [],
+        },
+      ],
+    });
+    worker.use(
+      getReadEnvironmentPlanMockHandler({
+        applications: [
+          {
+            applicationId: MAIN_API,
+            source: "live",
+            readAt: "2026-11-12T09:00:00.000Z",
+            plan: {
+              id: "api",
+              port: 3000,
+              serves: { root: true, modules: ["orders"] },
+              // By slug, the chain puts fulfill-order first; it lives in a module.
+              workflows: [
+                event("fulfill-order", "Préparer la commande", "orders"),
+                event("ship-order", "Expédier la commande"),
+              ],
+              events: [],
+            },
+          },
+        ],
+      }),
+      getListEnvironmentWorkflowsMockHandler({
+        workflows: workflows.workflows.map((item) =>
+          item.slug === "ship-order" ? { ...item, recent: { ...item.recent!, failed: 1 } } : item,
+        ),
+      }),
+    );
+    const screen = await renderApp(api);
+    const failures = screen.getByRole("region", { name: "Échecs" }).getByRole("link");
+
+    await expect.element(failures.nth(1)).toBeVisible();
+    expect(failures.elements().map((link) => link.textContent)).toEqual([
+      expect.stringMatching(/^ship-order/),
+      expect.stringMatching(/^fulfill-order/),
+    ]);
+  });
+
   it("puts each part of an API in a tab, the chosen one in its address, the arrows and Enter going from one to the next", async () => {
     const screen = await renderApp(api);
     const overview = screen.getByRole("tab", { name: "Aperçu" });
@@ -248,6 +311,73 @@ describe("the page of an application", () => {
         ),
       )
       .toBeVisible();
+  });
+
+  it("says the descriptions could not be read in its workflows, and counts none in their tab", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
+        HttpResponse.json({ statusCode: 500, message: "Internal" }, { status: 500 }),
+      ),
+    );
+    const screen = await renderApp(`${api}?tab=workflows`);
+    const section = screen.getByRole("region", { name: "Workflows" });
+
+    await expect
+      .element(section.getByRole("alert"))
+      .toMatchTextContent(/Les descriptions des API n'ont pas pu se lire/);
+    expect(section.getByText(/régénérez le projet/).elements()).toEqual([]);
+    await expect.element(screen.getByRole("tab", { name: "Workflows", exact: true })).toBeVisible();
+  });
+
+  it("keeps its figures when a later check of the environment fails, and says so", async () => {
+    let checks = 0;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", () => {
+        checks += 1;
+        return checks === 1
+          ? HttpResponse.json(local)
+          : HttpResponse.json({ statusCode: 500, message: "Internal" }, { status: 500 });
+      }),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(api);
+    await expect.element(screen.getByRole("link", { name: "12" })).toBeVisible();
+
+    clock.advance(POLL_MS.environment);
+
+    await expect
+      .element(screen.getByText(/^L'état de l'environnement n'a pas pu être relu/))
+      .toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "12" })).toBeVisible();
+    expect(screen.getByRole("main").getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("keeps its routes when they cannot be read again, and says so", async () => {
+    let failing = false;
+    worker.use(
+      http.get(
+        "*/projects/:projectId/environments/:environmentId/applications/:applicationId/routes",
+        () =>
+          failing
+            ? HttpResponse.json(
+                { statusCode: 502, problem: "unreachable", message: "did not answer" },
+                { status: 502 },
+              )
+            : HttpResponse.json(apiRoutes),
+      ),
+    );
+    const screen = await renderApp(`${api}?tab=routes`);
+    const section = screen.getByRole("region", { name: "Routes" });
+    await expect.element(section.getByText("/orders/{id}/pay")).toBeVisible();
+
+    failing = true;
+    await screen.queryClient.refetchQueries({
+      queryKey: getReadApplicationRoutesQueryKey(PROJECT, LOCAL, MAIN_API),
+    });
+
+    await expect.element(section.getByText(/^Les routes n'ont pas pu être relues/)).toBeVisible();
+    await expect.element(section.getByText("/orders/{id}/pay")).toBeVisible();
+    expect(section.getByRole("alert").elements()).toEqual([]);
   });
 
   it("says a site's answer, and nothing of runs", async () => {

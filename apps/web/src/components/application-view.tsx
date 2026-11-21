@@ -8,7 +8,7 @@ import {
 } from "#src/api/generated/api";
 import type { Application, Environment, Project } from "#src/api/generated/api.schemas";
 import { CopyButton } from "#src/components/copy-button";
-import { LoadError, Loading } from "#src/components/load-state";
+import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
 import { type Route, routeOf, RoutesSection } from "#src/components/routes";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
@@ -16,13 +16,15 @@ import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
-import { WorkflowCards, WorkflowsTable } from "#src/components/workflows-list";
+import { WorkflowRows } from "#src/components/workflows-list";
+import { filedBy } from "#src/lib/application-groups";
+import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { PROBLEM } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
-import { workflowGroups } from "#src/lib/workflow-rows";
+import { currentVersionOf, httpTriggerOf, workflowGroups } from "#src/lib/workflow-rows";
 
 /** « la racine et orders »: what an API serves, as its description says. */
 function servesText(serves: { root: boolean; modules: string[] }) {
@@ -93,9 +95,11 @@ export function ApplicationView({
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
-  const up = !health.isError && health.data?.environment.state === "up";
   const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
-    query: { ...environmentQuery, enabled: up && application.type === "api" },
+    query: {
+      ...environmentQuery,
+      enabled: upOf(health) !== undefined && application.type === "api",
+    },
   });
   const deployment = environment.deployments.find(
     (candidate) => candidate.applicationId === application.id,
@@ -107,7 +111,7 @@ export function ApplicationView({
     (item) => item.applicationId === application.id,
   )?.plan;
   const settings = { ...environmentSettingsLink(place), hash: application.slug };
-  // Read once for the count of its tab; its tab reads the same.
+  // Read once, for the count of its tab and for its tab.
   const routes = useReadApplicationRoutes(place.projectId, place.environmentId, application.id, {
     query: {
       enabled: deployment !== undefined && application.type === "api",
@@ -186,28 +190,29 @@ export function ApplicationView({
       </>
     );
   }
-  if (health.isError) {
-    return (
-      <>
-        {head}
-        <LoadError onRetry={health.refetch}>
-          L'outil n'a pas pu vérifier cet environnement.
-        </LoadError>
-      </>
-    );
-  }
   if (!health.data) {
     return (
       <>
         {head}
-        <Loading>Vérification de l'application…</Loading>
+        {health.isError ? (
+          <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+        ) : (
+          <Loading>Vérification de l'application…</Loading>
+        )}
       </>
     );
   }
+  // The data first: a check that fails after it keeps what it found, said stale.
+  const stale = (
+    <StaleNotice query={health} why={UNVERIFIED}>
+      {STALE_HEALTH}
+    </StaleNotice>
+  );
   if (mine && mine.state !== "up") {
     return (
       <>
         {head}
+        {stale}
         <LoadError
           onRetry={health.refetch}
           detail={mine.message}
@@ -230,6 +235,7 @@ export function ApplicationView({
     return (
       <>
         {head}
+        {stale}
         <dl className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-3">
           <Figure label="Réponse" value={mine?.http ? `HTTP ${mine.http.status}` : "—"} />
           <Figure label="Vérifiée" value="" hint={<Time value={health.data.checkedAt} />} />
@@ -246,21 +252,18 @@ export function ApplicationView({
     workflows: workflows.data,
     health: health.data,
   }).filter((group) => group.application?.id === application.id);
-  const rows = groups.flatMap((group) => group.rows);
+  // In the order the tables draw them: the root first, then each module.
+  const rows = groups.flatMap((group) =>
+    filedBy(group.rows, (row) => row.module).flatMap(({ items }) => items),
+  );
   // A tile leads to the runs of a workflow only when the application has just one that runs apart.
   const durable = rows.filter((row) => !row.inRequest);
   const only = durable.length === 1 ? durable[0]!.slug : undefined;
   const failing = rows.filter((row) => (row.recent?.failed ?? 0) > 0);
   const workflowOf = (route: Route) =>
     described?.workflows.find((workflow) => {
-      const current = workflow.versions.find((item) => item.version === workflow.version);
-      const trigger = current?.trigger;
-      return (
-        trigger?.type === "http" &&
-        trigger.method !== undefined &&
-        trigger.path !== undefined &&
-        routeOf([route], trigger.method, trigger.path) !== undefined
-      );
+      const http = httpTriggerOf(currentVersionOf(workflow));
+      return http !== undefined && routeOf([route], http.method, http.path) !== undefined;
     })?.slug;
   const overview = (
     <>
@@ -335,24 +338,29 @@ export function ApplicationView({
       </h2>
       {workflows.isError && !workflows.data ? (
         <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
-      ) : !workflows.data || plan.isPending ? (
+      ) : plan.isError && !plan.data ? (
+        <LoadError onRetry={plan.refetch}>
+          Les descriptions des API n'ont pas pu se lire : ses workflows ne se disent pas.
+        </LoadError>
+      ) : !workflows.data && health.isError ? (
+        // Not read while the check fails: the check is what to try again.
+        <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+      ) : !workflows.data || !plan.data ? (
         <Loading>Chargement des workflows…</Loading>
-      ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {described
-            ? "Elle ne décrit aucun workflow."
-            : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
-        </p>
       ) : (
         <>
-          <WorkflowsTable
-            groups={groups}
-            described={false}
-            project={project}
-            place={place}
-            health={health.data}
-          />
-          <WorkflowCards groups={groups} described={false} place={place} />
+          <StaleNotice query={workflows}>
+            Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+          </StaleNotice>
+          {rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {described
+                ? "Elle ne décrit aucun workflow."
+                : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
+            </p>
+          ) : (
+            <WorkflowRows groups={groups} place={place} />
+          )}
         </>
       )}
     </section>
@@ -360,6 +368,7 @@ export function ApplicationView({
   return (
     <>
       {head}
+      {stale}
       <PageTabs
         label={`Parties ${ofName(application.name)}`}
         value={tab}
@@ -369,7 +378,7 @@ export function ApplicationView({
           {
             value: "workflows",
             label: "Workflows",
-            count: workflows.data && !plan.isPending ? rows.length : undefined,
+            count: workflows.data && plan.data ? rows.length : undefined,
             content: its,
           },
           {
@@ -378,9 +387,7 @@ export function ApplicationView({
             count: routes.data?.routes.length,
             content: (
               <RoutesSection
-                projectId={place.projectId}
-                environmentId={place.environmentId}
-                applicationId={application.id}
+                routes={routes}
                 base={deployment.url}
                 place={place}
                 workflowOf={workflowOf}

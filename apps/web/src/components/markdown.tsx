@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import { cn } from "#src/lib/utils";
 
@@ -81,13 +81,21 @@ function safeHref(href: string) {
   return /^(https?:|mailto:)/i.test(href) ? href : undefined;
 }
 
-/** The marks of a line: `code` first (nothing inside it is a mark), then links, bold, italic. */
+/**
+ * The marks of a line: `code` first (nothing inside it is a mark), then links, bold, italic. No
+ * class holds the mark that opens it, so a try ends at the next mark of its kind and a line of
+ * opening marks reads in a time of its length: `[[x](…)` links `x`, as CommonMark does. The
+ * address of a link may hold parentheses in pairs, one deep (`…/wiki/A_(b)`).
+ */
+const MARKS =
+  /`([^`]+)`|\[([^[\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|_([^_]+)_/g;
+
+/** The marks of a line, as React nodes. */
 export function inline(text: string, key = "i"): ReactNode[] {
   const out: ReactNode[] = [];
-  const pattern = /`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|_([^_]+)_/g;
   let last = 0;
   let count = 0;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(MARKS)) {
     if (match.index > last) {
       out.push(text.slice(last, match.index));
     }
@@ -130,20 +138,19 @@ export function inline(text: string, key = "i"): ReactNode[] {
 
 /**
  * The documentation written for a workflow or a route. Its headings sit under the one of its
- * section: # is a heading of level `level`, ## the next, ### the one after.
+ * section: # is a heading of level `level`, ## the next, ### the one after. Drawn again only when
+ * its text changes, not at each read of the page that holds it.
  */
-export function Markdown({
+export const Markdown = memo(function Markdown({
   source,
   level = 3,
-  className,
 }: {
   source: string;
   /** The level of a # in the page. */
   level?: 2 | 3 | 4;
-  className?: string;
 }) {
   return (
-    <div className={cn("flex max-w-prose flex-col gap-3 text-sm leading-relaxed", className)}>
+    <div className="flex max-w-prose flex-col gap-3 text-sm leading-relaxed">
       {blocksOf(source).map((block, index) => {
         const key = `b${index}`;
         switch (block.kind) {
@@ -187,4 +194,4 @@ export function Markdown({
       })}
     </div>
   );
-}
+});

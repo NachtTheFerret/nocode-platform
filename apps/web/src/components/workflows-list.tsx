@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { AppWindow, Search, Server } from "lucide-react";
-import { Fragment, useId } from "react";
+import { Fragment, useId, useState } from "react";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
-import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
 import { STATUS_TEXT } from "#src/components/status";
@@ -11,13 +11,13 @@ import { Time } from "#src/components/time";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
-import { byGroup } from "#src/lib/application-groups";
+import { byGroup, filedBy } from "#src/lib/application-groups";
+import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount } from "#src/lib/format";
 import { type EnvironmentPlace, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 import {
-  hasModules,
   keepsRow,
   type WorkflowFilter,
   type WorkflowGroup,
@@ -39,33 +39,66 @@ const FILTERS: { value: WorkflowFilter; label: string }[] = [
   { value: "disabled", label: "Désactivés" },
 ];
 
+/** The group of the workflows of the database that no description claims. */
+const OUTSIDE = "Hors des applications déclarées";
+
+/**
+ * The words of the search field, typed at once and given to the address after them. The address
+ * says them a moment later: those the field gave do not come back to it, which would put its
+ * caret at the end; other words (a link, Back) do.
+ */
+function useSearchWords(q: string | undefined, onWords: (q: string | undefined) => void) {
+  const [field, setField] = useState({
+    text: q ?? "",
+    /** The words of the address when the field last looked at it. */
+    seen: q,
+    /** The words given to the address that it has not said yet, oldest first. */
+    given: [] as (string | undefined)[],
+  });
+  if (field.seen !== q) {
+    const at = field.given.indexOf(q);
+    setField(
+      at >= 0
+        ? { ...field, seen: q, given: field.given.slice(at + 1) }
+        : { text: q ?? "", seen: q, given: [] },
+    );
+  }
+  const type = (text: string) => {
+    const words = text === "" ? undefined : text;
+    setField((current) => ({ ...current, text, given: [...current.given, words] }));
+    onWords(words);
+  };
+  return [field.text, type] as const;
+}
+
 /**
  * The workflows of an environment: those the description of each API claims, under it, in the
  * order of the chain; then those of the database no description claims. Filtered by what they did
- * (counted on the whole list), by application and by words.
+ * (counted on the whole list), by application and by words. The data first: a check or a read
+ * that fails after it keeps them, said stale.
  */
 export function WorkflowsList({
   project,
-  environmentName,
+  environment,
   place,
   search,
   onSearch,
 }: {
   project: Project;
-  environmentName: string;
+  environment: Environment;
   place: EnvironmentPlace;
   search: WorkflowsSearch;
   onSearch: (change: Partial<WorkflowsSearch>) => void;
 }) {
   const id = useId();
   const health = useEnvironmentHealth(place);
-  const up = !health.isError && health.data?.environment.state === "up";
   const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
-    query: { ...environmentQuery, enabled: up },
+    query: { ...environmentQuery, enabled: upOf(health) !== undefined },
   });
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
+  const [text, setText] = useSearchWords(search.q, (q) => onSearch({ q }));
   const groups = workflowGroups({
     applications: project.applications,
     plan: plan.data,
@@ -74,7 +107,7 @@ export function WorkflowsList({
   });
   const all = groups.flatMap((group) => group.rows);
   const filter: WorkflowFilter = search.show ?? "all";
-  const words = (search.q ?? "").trim().toLowerCase();
+  const words = text.trim().toLowerCase();
   const shown = groups
     .filter((group) => !search.app || group.application?.slug === search.app)
     .map((group) => ({
@@ -90,36 +123,59 @@ export function WorkflowsList({
     .filter((group) => group.rows.length > 0);
   const count = shown.reduce((sum, group) => sum + group.rows.length, 0);
   const described = groups.some((group) => group.application !== null);
-  const applications = new Set(
-    groups.flatMap((group) => (group.application ? [group.application.id] : [])),
+  const applications = project.applications.filter((application) =>
+    groups.some((group) => group.application?.id === application.id),
   );
+  // An application of the address that no option holds: an option of its own, to let it go.
+  const unlisted =
+    search.app !== undefined && !applications.some((item) => item.slug === search.app)
+      ? search.app
+      : undefined;
+  const unlistedName = project.applications.find((item) => item.slug === unlisted)?.name;
 
-  if (health.isError) {
-    return (
-      <LoadError onRetry={health.refetch}>L'outil n'a pas pu vérifier cet environnement.</LoadError>
+  if (!health.data) {
+    return health.isError ? (
+      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+    ) : (
+      <Loading>Vérification de l'environnement…</Loading>
     );
   }
-  if (!health.data) {
-    return <Loading>Vérification de l'environnement…</Loading>;
-  }
+  const stale = (
+    <StaleNotice query={health} why={UNVERIFIED}>
+      {STALE_HEALTH}
+    </StaleNotice>
+  );
   if (health.data.environment.state === "none") {
     return (
-      <p className="text-sm text-muted-foreground">
-        Aucune API n'est déployée dans {environmentName}.
-      </p>
+      <>
+        {stale}
+        <p className="text-sm text-muted-foreground">
+          Aucune API n'est déployée dans {environment.name}.
+        </p>
+      </>
     );
   }
-  if (!up) {
+  if (!lastUpOf(health.data)) {
     return (
-      <LoadError onRetry={health.refetch}>
-        Aucune API ne répond dans {environmentName} : ses workflows ne se lisent pas.
-      </LoadError>
+      <>
+        {stale}
+        <LoadError onRetry={health.refetch}>
+          Aucune API ne répond dans {environment.name} : ses workflows ne se lisent pas.
+        </LoadError>
+      </>
     );
   }
-  if (workflows.isError && !workflows.data) {
-    return <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>;
+  if (!workflows.data) {
+    // Not read while the check fails: the check is what to try again.
+    return workflows.isError ? (
+      <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
+    ) : health.isError ? (
+      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+    ) : (
+      <Loading>Chargement des workflows…</Loading>
+    );
   }
-  if (!workflows.data || plan.isPending) {
+  if (plan.isPending) {
     return <Loading>Chargement des workflows…</Loading>;
   }
 
@@ -127,19 +183,27 @@ export function WorkflowsList({
     <div className="flex flex-col gap-4">
       <p className="-mt-2 text-sm text-muted-foreground">
         {countOf(all.length, "workflow")}
-        {described && ` dans ${countOf(applications.size, "application")}`}
+        {described && ` dans ${countOf(applications.length, "application")}`}
         {" · lu "}
         <Time value={health.data.checkedAt} />
       </p>
+      {stale}
       <StaleNotice query={workflows}>
         Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
       </StaleNotice>
-      {!described && (
-        <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-          Les API de {environmentName} ne décrivent pas leurs workflows : régénérez le projet pour
-          la révision 2 de l'API d'administration, et voir à quelle application chacun appartient et
-          ce qui le déclenche.
-        </p>
+      {plan.isError && !plan.data ? (
+        <LoadError onRetry={plan.refetch}>
+          Les descriptions des API n'ont pas pu se lire : les workflows de la base sont montrés sans
+          leur application, et leur déclencheur sans son détail.
+        </LoadError>
+      ) : (
+        !described && (
+          <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+            Les API de {environment.name} ne décrivent pas leurs workflows : régénérez le projet
+            pour la révision 2 de l'API d'administration, et voir à quelle application chacun
+            appartient et ce qui le déclenche.
+          </p>
+        )
       )}
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative flex min-w-0 flex-1 basis-52 items-center">
@@ -150,13 +214,13 @@ export function WorkflowsList({
           />
           <Input
             type="search"
-            value={search.q ?? ""}
+            value={text}
             placeholder="Chercher un workflow"
             className="pl-8"
-            onChange={(event) => onSearch({ q: event.target.value || undefined })}
+            onChange={(event) => setText(event.target.value)}
           />
         </label>
-        {described && (
+        {(described || search.app !== undefined) && (
           <label className="flex items-center gap-2 text-sm">
             <span className="sr-only">Application</span>
             <Select
@@ -164,9 +228,14 @@ export function WorkflowsList({
               onChange={(event) => onSearch({ app: event.target.value || undefined })}
             >
               <option value="">Toutes les applications</option>
-              {byGroup(
-                project.applications.filter((application) => applications.has(application.id)),
-              ).map(({ group, applications: grouped }) => {
+              {unlisted !== undefined && (
+                <option value={unlisted}>
+                  {unlistedName
+                    ? `${unlistedName} (aucun workflow décrit)`
+                    : `${unlisted} (aucune application de ce nom)`}
+                </option>
+              )}
+              {byGroup(applications).map(({ group, applications: grouped }) => {
                 const options = grouped.map((application) => (
                   <option key={application.id} value={application.slug}>
                     {application.name}
@@ -200,47 +269,67 @@ export function WorkflowsList({
       {count === 0 ? (
         <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
       ) : (
-        <>
-          <WorkflowsTable
-            groups={shown}
-            described={described}
-            project={project}
-            place={place}
-            health={health.data}
-          />
-          <WorkflowCards groups={shown} described={described} place={place} />
-        </>
+        <WorkflowRows
+          groups={shown}
+          place={place}
+          heads={
+            described ? { environment, health: health.data, failed: health.isError } : undefined
+          }
+        />
       )}
     </div>
+  );
+}
+
+/** What the head of each group says of its application, as the last check found it. */
+export interface GroupHeads {
+  environment: Environment;
+  health: EnvironmentHealth;
+  /** The last check failed: what it found before no longer holds. */
+  failed: boolean;
+}
+
+/**
+ * Workflows by group: a table from 48rem of the page, a card each on a phone. Each group under the
+ * head of its application when `heads` are given (the rows come by application), its rows by
+ * module, the root first, in the order they came in within each.
+ */
+export function WorkflowRows({
+  groups,
+  place,
+  heads,
+}: {
+  groups: WorkflowGroup[];
+  place: EnvironmentPlace;
+  heads?: GroupHeads | undefined;
+}) {
+  return (
+    <>
+      <WorkflowsTable groups={groups} place={place} heads={heads} />
+      <WorkflowCards groups={groups} place={place} headed={heads !== undefined} />
+    </>
   );
 }
 
 /** The head of a group: its application, how it answers, how many workflows it has. */
 function GroupHead({
   group,
-  project,
-  place,
-  health,
+  heads: { environment, health, failed },
 }: {
   group: WorkflowGroup;
-  project: Project;
-  place: EnvironmentPlace;
-  health: EnvironmentHealth;
+  heads: GroupHeads;
 }) {
   if (!group.application) {
-    return <span className="font-medium">Hors des applications déclarées</span>;
+    return <span className="font-medium">{OUTSIDE}</span>;
   }
   const application = group.application;
-  const environment = project.environments.find(
-    (candidate) => candidate.id === place.environmentId,
+  const deployed = environment.deployments.some(
+    (deployment) => deployment.applicationId === application.id,
   );
-  const deployed =
-    environment?.deployments.some((deployment) => deployment.applicationId === application.id) ??
-    false;
   const look = lookOf(
     deployed,
     health.applications.find((item) => item.applicationId === application.id),
-    false,
+    failed,
   );
   const Icon = application.type === "web" ? AppWindow : Server;
   return (
@@ -329,23 +418,24 @@ function State({ row }: { row: WorkflowRow }) {
   return <span className="text-status-completed">Actif</span>;
 }
 
+/** The rows of a group by module, each named over its rows when there is more than the root. */
+function modulesOf(rows: WorkflowRow[]) {
+  const modules = filedBy(rows, (row) => row.module);
+  return { modules, named: modules.some((filed) => filed.key !== null) };
+}
+
 /**
  * A table from 48rem of the page, a group of rows per application; its version and its last run
  * from 64rem, where the page has the room.
  */
-export function WorkflowsTable({
+function WorkflowsTable({
   groups,
-  described,
-  project,
   place,
-  health,
+  heads,
 }: {
   groups: WorkflowGroup[];
-  /** Some API describes its workflows: they come by application. */
-  described: boolean;
-  project: Project;
   place: EnvironmentPlace;
-  health: EnvironmentHealth;
+  heads: GroupHeads | undefined;
 }) {
   const wide = "hidden @5xl/page:table-cell";
   return (
@@ -376,150 +466,159 @@ export function WorkflowsTable({
             </th>
           </tr>
         </thead>
-        {groups.map((group) => (
-          <tbody key={group.application?.id ?? "rest"}>
-            {described && (
-              <tr className="border-b bg-muted/30">
-                <th scope="colgroup" colSpan={7} className="px-4 py-2 text-left font-normal">
-                  <GroupHead group={group} project={project} place={place} health={health} />
-                </th>
-              </tr>
-            )}
-            {group.rows.map((row, index) => (
-              <Fragment key={row.slug}>
-                {hasModules(group.rows) &&
-                  (index === 0 || group.rows[index - 1]!.module !== row.module) && (
+        {groups.map((group) => {
+          const { modules, named } = modulesOf(group.rows);
+          return (
+            <tbody key={group.application?.id ?? "rest"}>
+              {heads && (
+                <tr className="border-b bg-muted/30">
+                  <th scope="colgroup" colSpan={7} className="px-4 py-2 text-left font-normal">
+                    <GroupHead group={group} heads={heads} />
+                  </th>
+                </tr>
+              )}
+              {modules.map(({ key: module, items }) => (
+                <Fragment key={module ?? ""}>
+                  {named && (
                     <tr className="border-b">
                       <th
                         scope="colgroup"
                         colSpan={7}
                         className="px-4 pt-3 pb-1 text-left font-mono text-xs font-normal text-muted-foreground"
                       >
-                        {row.module ?? "racine"}
+                        {module ?? "racine"}
                       </th>
                     </tr>
                   )}
-                <tr className="border-b last:border-0 hover:bg-row-hover">
-                  <th scope="row" className="min-w-44 px-4 py-2 text-left font-normal">
-                    <Link
-                      {...workflowLink(place, row.slug)}
-                      className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
-                    >
-                      {row.slug}
-                    </Link>
-                    {row.name !== row.slug && (
-                      <div className="text-xs text-muted-foreground">{row.name}</div>
-                    )}
-                  </th>
-                  <td className="px-3 py-2 text-muted-foreground">{row.trigger}</td>
-                  <td className={cn("px-3 py-2 font-mono whitespace-nowrap", wide)}>
-                    v{row.version}
-                    {row.older > 0 && (
-                      <span className="ml-1 text-xs text-muted-foreground">+{row.older}</span>
-                    )}
-                  </td>
-                  <RunsCells row={row} place={place} />
-                  <td className={cn("px-3 py-2 whitespace-nowrap text-muted-foreground", wide)}>
-                    {row.inRequest ? (
-                      "—"
-                    ) : row.lastRunAt === undefined ? (
-                      "—"
-                    ) : (
-                      <Time value={row.lastRunAt} />
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    <State row={row} />
-                  </td>
-                </tr>
-              </Fragment>
-            ))}
-          </tbody>
-        ))}
+                  {items.map((row) => (
+                    <tr key={row.slug} className="border-b last:border-0 hover:bg-row-hover">
+                      <th scope="row" className="min-w-44 px-4 py-2 text-left font-normal">
+                        <Link
+                          {...workflowLink(place, row.slug)}
+                          className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
+                        >
+                          {row.slug}
+                        </Link>
+                        {row.name !== row.slug && (
+                          <div className="text-xs text-muted-foreground">{row.name}</div>
+                        )}
+                      </th>
+                      <td className="px-3 py-2 text-muted-foreground">{row.trigger}</td>
+                      <td className={cn("px-3 py-2 font-mono whitespace-nowrap", wide)}>
+                        v{row.version}
+                        {row.older > 0 && (
+                          <span className="ml-1 text-xs text-muted-foreground">+{row.older}</span>
+                        )}
+                      </td>
+                      <RunsCells row={row} place={place} />
+                      <td className={cn("px-3 py-2 whitespace-nowrap text-muted-foreground", wide)}>
+                        {row.inRequest ? (
+                          "—"
+                        ) : row.lastRunAt === undefined ? (
+                          "—"
+                        ) : (
+                          <Time value={row.lastRunAt} />
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <State row={row} />
+                      </td>
+                    </tr>
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+          );
+        })}
       </table>
     </div>
   );
 }
 
-/** On a phone: a card a workflow, under the name of its application. */
-export function WorkflowCards({
+/** On a phone: a card a workflow, under the name of its application when `headed`. */
+function WorkflowCards({
   groups,
-  described,
   place,
+  headed,
 }: {
   groups: WorkflowGroup[];
-  described: boolean;
   place: EnvironmentPlace;
+  headed: boolean;
 }) {
   return (
     <div className="flex flex-col gap-4 @3xl/page:hidden">
-      {groups.map((group) => (
-        <section
-          key={group.application?.id ?? "rest"}
-          aria-label={group.application?.name ?? "Hors des applications déclarées"}
-          className="flex flex-col gap-2"
-        >
-          {described && (
-            <h2 className="text-sm font-medium">
-              {group.application?.name ?? "Hors des applications déclarées"}
-            </h2>
-          )}
-          <ul className="flex flex-col gap-2">
-            {group.rows.map((row, index) => (
-              <Fragment key={row.slug}>
-                {hasModules(group.rows) &&
-                  (index === 0 || group.rows[index - 1]!.module !== row.module) && (
+      {groups.map((group) => {
+        const { modules, named } = modulesOf(group.rows);
+        return (
+          <section
+            key={group.application?.id ?? "rest"}
+            aria-label={group.application?.name ?? OUTSIDE}
+            className="flex flex-col gap-2"
+          >
+            {headed && (
+              <h2 className="text-sm font-medium">{group.application?.name ?? OUTSIDE}</h2>
+            )}
+            <ul className="flex flex-col gap-2">
+              {modules.map(({ key: module, items }) => (
+                <Fragment key={module ?? ""}>
+                  {named && (
                     <li aria-hidden className="px-1 pt-1 font-mono text-xs text-muted-foreground">
-                      {row.module ?? "racine"}
+                      {module ?? "racine"}
                     </li>
                   )}
-                <li className="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-xs text-muted-foreground">
-                  <span className="flex flex-wrap items-baseline gap-x-2">
-                    <Link
-                      {...workflowLink(place, row.slug)}
-                      className="hit-area font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground underline underline-offset-4"
+                  {items.map((row) => (
+                    <li
+                      key={row.slug}
+                      className="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-xs text-muted-foreground"
                     >
-                      {row.slug}
-                    </Link>
-                    <span className="font-mono">v{row.version}</span>
-                    <span className="ml-auto">
-                      <State row={row} />
-                    </span>
-                  </span>
-                  {row.name !== row.slug && <span>{row.name}</span>}
-                  <span>{row.trigger}</span>
-                  {row.inRequest ? (
-                    <span>dans la requête</span>
-                  ) : row.recent ? (
-                    <span>
-                      <Link
-                        {...runsLink(place, { workflow: row.slug })}
-                        className="hit-area underline underline-offset-4"
-                      >
-                        {countOf(row.recent.runs, "run")} en {row.recent.hours} h
-                      </Link>
-                      {row.recent.failed > 0 && (
-                        <>
-                          {", "}
+                      <span className="flex flex-wrap items-baseline gap-x-2">
+                        <Link
+                          {...workflowLink(place, row.slug)}
+                          className="hit-area font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground underline underline-offset-4"
+                        >
+                          {row.slug}
+                        </Link>
+                        <span className="font-mono">v{row.version}</span>
+                        <span className="ml-auto">
+                          <State row={row} />
+                        </span>
+                      </span>
+                      {row.name !== row.slug && <span>{row.name}</span>}
+                      <span>{row.trigger}</span>
+                      {row.inRequest ? (
+                        <span>dans la requête</span>
+                      ) : row.recent ? (
+                        <span>
                           <Link
-                            {...runsLink(place, { workflow: row.slug, status: "failed" })}
-                            className={cn(
-                              "hit-area underline underline-offset-4",
-                              STATUS_TEXT.failed,
-                            )}
+                            {...runsLink(place, { workflow: row.slug })}
+                            className="hit-area underline underline-offset-4"
                           >
-                            {countOf(row.recent.failed, "échec")}
+                            {countOf(row.recent.runs, "run")} en {row.recent.hours} h
                           </Link>
-                        </>
-                      )}
-                    </span>
-                  ) : null}
-                </li>
-              </Fragment>
-            ))}
-          </ul>
-        </section>
-      ))}
+                          {row.recent.failed > 0 && (
+                            <>
+                              {", "}
+                              <Link
+                                {...runsLink(place, { workflow: row.slug, status: "failed" })}
+                                className={cn(
+                                  "hit-area underline underline-offset-4",
+                                  STATUS_TEXT.failed,
+                                )}
+                              >
+                                {countOf(row.recent.failed, "échec")}
+                              </Link>
+                            </>
+                          )}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </Fragment>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </div>
   );
 }

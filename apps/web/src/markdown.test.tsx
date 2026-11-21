@@ -55,6 +55,31 @@ describe("the documentation of a project, in Markdown", () => {
       .toHaveAttribute("href", "https://exemple.fr");
   });
 
+  it("links the brackets that hold no other opening bracket, as CommonMark does", async () => {
+    const screen = await render(
+      <Markdown source="Voir [[la doc](https://exemple.fr) et [A](https://fr.wikipedia.org/wiki/A_(b))." />,
+    );
+
+    await expect
+      .element(screen.getByRole("link", { name: "la doc", exact: true }))
+      .toHaveAttribute("href", "https://exemple.fr");
+    await expect
+      .element(screen.getByRole("link", { name: "A", exact: true }))
+      .toHaveAttribute("href", "https://fr.wikipedia.org/wiki/A_(b)");
+    expect(screen.container.textContent).toBe("Voir [la doc et A.");
+  });
+
+  it("reads a long line of opening marks at once", async () => {
+    for (const source of ["[".repeat(200_000), "[a](".repeat(50_000)]) {
+      const start = performance.now();
+      const screen = await render(<Markdown source={source} />);
+
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(screen.container.textContent).toBe(source);
+      await screen.unmount();
+    }
+  });
+
   it("keeps a tag as text, and links nowhere but to the web or a mail", async () => {
     const screen = await render(
       <Markdown

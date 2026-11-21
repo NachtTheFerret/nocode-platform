@@ -1,4 +1,3 @@
-import { Switch } from "@base-ui/react/switch";
 import { connectionTestSchema } from "@repo/schemas";
 import { AppWindow, Server } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -10,6 +9,7 @@ import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
+import { Switch } from "#src/components/ui/switch";
 import { ofName } from "#src/lib/format";
 import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
@@ -44,7 +44,7 @@ export interface DeploymentApplication {
 }
 
 /** An address as the tool saves it (trailing slash and /admin/v1 gone); as typed when it is none. */
-export function savedUrl(url: string) {
+function savedUrl(url: string) {
   const parsed = connectionTestSchema.shape.url.safeParse(url);
   return parsed.success ? parsed.data : url;
 }
@@ -53,7 +53,7 @@ export function savedUrl(url: string) {
  * The key a deployment of an API goes with: the one typed, the one the tool keeps (at its own
  * address only, unless the viewer replaces it), or none yet; a web app takes none.
  */
-export function keyOf(
+function keyOf(
   application: DeploymentApplication,
   draft: DeploymentDraft,
   kept: KeptDeployment | undefined,
@@ -72,8 +72,65 @@ function keepsKey(draft: DeploymentDraft, kept: KeptDeployment | undefined) {
   return kept?.keySetAt != null && savedUrl(draft.url) === kept.url;
 }
 
-/** What a connection test said, in words: what answered, or why it did not. */
-export function resultText(result: ConnectionResult, slug: string) {
+/** A key is kept, but for another address than the one typed: a new address needs it again. */
+function movedKey(draft: DeploymentDraft, kept: KeptDeployment | undefined) {
+  return kept?.keySetAt != null && draft.url.trim() !== "" && !keepsKey(draft, kept);
+}
+
+/**
+ * Why a deployment of an API needs a key typed, said by its field before the server says it; none
+ * when it is not deployed, has one, or is a web app.
+ */
+export function missingKey(
+  application: DeploymentApplication,
+  draft: DeploymentDraft,
+  kept: KeptDeployment | undefined,
+) {
+  if (!draft.deployed || keyOf(application, draft, kept) !== "missing") {
+    return undefined;
+  }
+  return movedKey(draft, kept)
+    ? "Une nouvelle adresse demande la clé à nouveau"
+    : "La clé ADMIN_API_KEY du .env de l'API";
+}
+
+/**
+ * What a form sends of a deployment, the application named by `reference` (its id, or its
+ * identifier in a new project): its address, and the key typed only, never an empty one. Read by
+ * the browser (Local), it sends none: the browser keeps it.
+ */
+export function deploymentInput(
+  reference: string,
+  application: DeploymentApplication,
+  draft: DeploymentDraft,
+  { kept, browser = false }: { kept?: KeptDeployment | undefined; browser?: boolean } = {},
+) {
+  if (!draft.deployed) {
+    return { application: reference, deployed: false as const };
+  }
+  return {
+    application: reference,
+    deployed: true as const,
+    url: draft.url,
+    ...(!browser && keyOf(application, draft, kept) === "typed" ? { key: draft.key } : {}),
+  };
+}
+
+/** Whether a change of a deployment makes its test stale: what it tested changed. */
+export function retests(before: DeploymentDraft, after: DeploymentDraft) {
+  return (
+    after.url !== before.url || after.key !== before.key || after.replacing !== before.replacing
+  );
+}
+
+/**
+ * What a connection test said, in words: what answered, or why it did not; a test that could not
+ * be made says why, as it is.
+ */
+export function resultText(result: ConnectionResult | string, slug: string) {
+  if (typeof result === "string") {
+    return result;
+  }
   if (result.state === "up") {
     if (result.http) {
       return `Répond · HTTP ${result.http.status} en ${result.ms} ms`;
@@ -110,7 +167,7 @@ export function resultShort(result: ConnectionResult | string, slug: string) {
 }
 
 /** A test of an address: under way, or what it found and when. */
-export type TestState =
+type TestState =
   | { status: "testing" }
   | { status: "done"; result: ConnectionResult | string; at: string };
 
@@ -169,6 +226,7 @@ export function DeploymentFields({
   onTest,
   errors,
   browser = false,
+  disabled = false,
 }: {
   application: DeploymentApplication;
   environmentName: string;
@@ -185,14 +243,15 @@ export function DeploymentFields({
    * the browser; the server of the tool cannot reach it to test it.
    */
   browser?: boolean;
+  /** The form is being sent: its switch is off too, which its `<fieldset>` does not reach. */
+  disabled?: boolean;
 }) {
   const id = useId();
   const Icon = application.type === "web" ? AppWindow : Server;
   const where = environmentName.trim() || "cet environnement";
   const key = keyOf(application, value, kept);
   const sealed = keepsKey(value, kept);
-  // A key is kept, but for another address: a new address needs the key again.
-  const moved = kept?.keySetAt != null && !sealed && value.url.trim() !== "";
+  const moved = movedKey(value, kept);
   const testing = test?.status === "testing";
   const done = test?.status === "done" ? test : undefined;
   return (
@@ -208,13 +267,11 @@ export function DeploymentFields({
           {application.slug} · {application.type === "web" ? "Web" : "API"}
         </span>
         <label className="ml-auto flex items-center gap-2 text-sm">
-          <Switch.Root
+          <Switch
             checked={value.deployed}
+            disabled={disabled}
             onCheckedChange={(deployed) => onChange({ ...value, deployed })}
-            className="hit-area inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border bg-muted transition-colors data-[checked]:bg-primary"
-          >
-            <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-background shadow transition-transform data-[checked]:translate-x-4" />
-          </Switch.Root>
+          />
           <span>
             <span className="sr-only">{application.name} : </span>
             Déployée dans {where}
@@ -348,9 +405,7 @@ export function DeploymentFields({
                   ? "Test en cours…"
                   : done === undefined
                     ? ""
-                    : typeof done.result === "string"
-                      ? done.result
-                      : resultText(done.result, application.slug)}
+                    : resultText(done.result, application.slug)}
               </p>
               {done !== undefined && (
                 <span className="text-xs text-muted-foreground">

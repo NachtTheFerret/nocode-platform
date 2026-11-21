@@ -11,22 +11,60 @@ import {
   getReadDraftQueryOptions,
   getReadRepositoryFileQueryOptions,
 } from "#src/api/generated/api";
-import type { Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
+import type { Draft, Drafts, DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
+import { LoadError } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { announce } from "#src/lib/announce";
-import { countChanges, diffLines } from "#src/lib/diff";
+import { countChanges, type DiffLine, diffLines } from "#src/lib/diff";
+import { draftQueue } from "#src/lib/draft-queue";
+import { fieldErrors } from "#src/lib/field-errors";
 import { fileName, folderOf } from "#src/lib/files";
-import { countOf } from "#src/lib/format";
+import { countOf, sizeOf } from "#src/lib/format";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
 const WORDS = { added: "Ajouté", modified: "Modifié", deleted: "Supprimé" } as const;
+
+/** A draft's text against the one it was compared with: its lines, null when too many differ. */
+interface Compared {
+  before: string;
+  lines: DiffLine[] | null;
+  counts: { added: number; removed: number } | undefined;
+}
+
+/**
+ * The comparisons made, by the draft as the query gives it: the same object until it is read again
+ * with another text. Each is made once, not at each render of the dialog (a letter of the message).
+ */
+const compared = new WeakMap<Draft, Compared>();
+
+/** The comparison of a draft with `before`: the one made already, or a new one if `make`. */
+function compare(draft: Draft, before: string, make: boolean) {
+  const kept = compared.get(draft);
+  if (kept?.before === before) return kept;
+  if (!make) return undefined;
+  const lines = diffLines(before, draft.content ?? "");
+  const made: Compared = { before, lines, counts: lines ? countChanges(lines) : undefined };
+  compared.set(draft, made);
+  return made;
+}
+
+/** What the dialog shows of a draft: never « reading » for what will not come. */
+type Changes =
+  | { state: "loading" }
+  | { state: "failed"; error: unknown; retry: () => void }
+  /** The draft is no longer there, or the file it changes is no longer on the branch. */
+  | { state: "gone"; what: "draft" | "file" }
+  | { state: "binary"; size: number }
+  | ({ state: "diff" } & Compared);
+
+const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
 
 /** Why the server refused the commit, in the words of the dialog. */
 function commitRefusal(error: unknown) {
@@ -55,6 +93,7 @@ export function ChangesDialog({
   open,
   onOpenChange,
   onOpenFile,
+  onDiscarded,
 }: {
   project: Project;
   branch: string;
@@ -62,6 +101,8 @@ export function ChangesDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOpenFile: (path: string) => void;
+  /** A draft given up here: the editor shows its file as read again. */
+  onDiscarded: (path: string) => void;
 }) {
   const queryClient = useQueryClient();
   const id = useId();
@@ -79,27 +120,51 @@ export function ChangesDialog({
   const shown = drafts.drafts.find((draft) => draft.path === selected) ?? drafts.drafts[0];
 
   // What each draft changes: its text against the file at the head of the branch.
-  const texts = useQueries({
-    queries: drafts.drafts.flatMap((draft) => [
+  const draftTexts = useQueries({
+    queries: drafts.drafts.map((draft) =>
       getReadDraftQueryOptions(
         project.id,
         { branch, path: draft.path },
         { query: { enabled: open } },
       ),
+    ),
+  });
+  const fileTexts = useQueries({
+    queries: drafts.drafts.map((draft) =>
       getReadRepositoryFileQueryOptions(
         project.id,
         { branch, path: draft.path },
         { query: { enabled: open && draft.kind !== "added", retry: false } },
       ),
-    ]),
+    ),
   });
-  const diffOf = (index: number) => {
-    const draft = drafts.drafts[index]!;
-    const drafted = texts[index * 2]?.data;
-    const before = draft.kind === "added" ? "" : texts[index * 2 + 1]?.data?.content;
-    if (!drafted || before === undefined || before === null) return undefined;
-    return diffLines(before, drafted.content ?? "");
-  };
+  // Once per render, for the list and for the diff shown; while closed (as it fades out), only
+  // those made already.
+  const changes = drafts.drafts.map((draft, index): Changes => {
+    const drafted = draftTexts[index]!;
+    const file = fileTexts[index]!;
+    if (drafted.data === undefined) {
+      if (!drafted.isError) return { state: "loading" };
+      return statusOf(drafted.error) === 404
+        ? { state: "gone", what: "draft" }
+        : { state: "failed", error: drafted.error, retry: () => void drafted.refetch() };
+    }
+    let before = "";
+    if (draft.kind !== "added") {
+      if (file.data === undefined) {
+        if (!file.isError) return { state: "loading" };
+        return statusOf(file.error) === 404
+          ? { state: "gone", what: "file" }
+          : { state: "failed", error: file.error, retry: () => void file.refetch() };
+      }
+      if (file.data.encoding === "binary" || file.data.content === null) {
+        return { state: "binary", size: file.data.size };
+      }
+      before = file.data.content;
+    }
+    const made = compare(drafted.data, before, open);
+    return made ? { state: "diff", ...made } : { state: "loading" };
+  });
 
   // Everything read of the repository may have changed: its branches, its files, its drafts.
   const refresh = () =>
@@ -112,8 +177,12 @@ export function ChangesDialog({
   const giveUp = async (path: string) => {
     setFailure(undefined);
     try {
-      await discardDraft(project.id, { branch, path });
+      // After a save of the editor on its way, and in place of one that waits.
+      const ran = await draftQueue(project.id, branch, path).giveUp(() =>
+        discardDraft(project.id, { branch, path }),
+      );
       refresh();
+      if (ran) onDiscarded(path);
     } catch (error) {
       setFailure(repositoryRefusal(error));
     }
@@ -128,9 +197,7 @@ export function ChangesDialog({
       paths: checked.map((draft) => draft.path),
     });
     if (!parsed.success) {
-      const found: Record<string, string> = {};
-      for (const issue of parsed.error.issues) found[issue.path.join(".")] ??= issue.message;
-      setErrors(found);
+      setErrors(fieldErrors(parsed.error.issues));
       return;
     }
     setErrors({});
@@ -153,7 +220,7 @@ export function ChangesDialog({
   };
 
   const index = shown ? drafts.drafts.indexOf(shown) : -1;
-  const diff = index === -1 ? undefined : diffOf(index);
+  const diff = index === -1 ? undefined : changes[index];
   return (
     <DialogShell
       open={open}
@@ -176,8 +243,8 @@ export function ChangesDialog({
       <div className="grid min-h-0 flex-1 gap-4 md:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
         <ul aria-label="Fichiers" className="flex min-h-0 flex-col gap-1 overflow-auto">
           {drafts.drafts.map((draft, position) => {
-            const changes = diffOf(position);
-            const counts = changes ? countChanges(changes) : undefined;
+            const found = changes[position];
+            const counts = found?.state === "diff" ? found.counts : undefined;
             const isReady = ready(draft);
             return (
               <li
@@ -251,17 +318,34 @@ export function ChangesDialog({
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5">
-            {shown === undefined ? null : diff === undefined ? (
+            {shown === undefined || diff === undefined ? null : diff.state === "loading" ? (
               <p className="p-3 font-sans text-sm text-muted-foreground">
                 Lecture des changements…
               </p>
-            ) : diff === null ? (
+            ) : diff.state === "failed" ? (
+              <div className="p-3 font-sans text-sm">
+                <LoadError onRetry={diff.retry}>
+                  Les changements de ce fichier n'ont pas pu se lire.{" "}
+                  {repositoryRefusal(diff.error)}
+                </LoadError>
+              </div>
+            ) : diff.state === "gone" ? (
+              <p className="p-3 font-sans text-sm">
+                {diff.what === "draft"
+                  ? "Ce brouillon n'existe plus : il a été commité ou abandonné entre-temps."
+                  : `Ce fichier n'est plus sur la branche ${branch} : fusionnez votre brouillon dans l'éditeur.`}
+              </p>
+            ) : diff.state === "binary" ? (
+              <p className="p-3 font-sans text-sm">
+                Fichier binaire ({sizeOf(diff.size)}) : ses changements ne se montrent pas ici.
+              </p>
+            ) : diff.lines === null ? (
               <p className="p-3 font-sans text-sm">Trop de changements pour les montrer ici.</p>
             ) : (
               <table className="w-full border-collapse">
                 <caption className="sr-only">Différences de {shown.path}</caption>
                 <tbody>
-                  {diff.map((line, at) => (
+                  {diff.lines.map((line, at) => (
                     <tr
                       key={at}
                       className={cn(

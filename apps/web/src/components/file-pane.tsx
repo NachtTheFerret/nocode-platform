@@ -1,6 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import {
   discardDraft,
@@ -22,7 +32,9 @@ import {
   STATUS_TEXT,
   type useLanguageServer,
 } from "#src/components/use-language-server";
+import { draftQueue } from "#src/lib/draft-queue";
 import {
+  type FileLanguage,
   fileName,
   folderOf,
   LANGUAGE_NAMES,
@@ -36,22 +48,24 @@ import { countOf, plural, sizeOf } from "#src/lib/format";
 const FileEditor = lazy(() => import("#src/components/file-editor"));
 
 /** How long typing pauses before the draft is saved. */
-export const SAVE_DELAY_MS = 600;
+const SAVE_DELAY_MS = 600;
 
-type SaveState = { state: "idle" | "saving" | "saved" } | { state: "failed"; why: string };
+type LanguageServer = ReturnType<typeof useLanguageServer>;
 
 const notOn404 = (count: number, error: Error & { status?: number }) =>
   error.status !== undefined && error.status < 500 ? false : count < 3;
 
 /**
  * A file of the branch in the editor, and its draft: what is typed is saved as a draft a moment
- * later, and on leaving the file; a draft the branch went past is merged on demand.
+ * later, and on leaving the file, one save after the other (`draftQueue`); a draft the branch went
+ * past is merged on demand.
  */
 export function FilePane({
   project,
   branch,
   path,
   summary,
+  discarded = 0,
   readOnlyBranch,
   languageServer,
 }: {
@@ -60,13 +74,24 @@ export function FilePane({
   path: string;
   /** Its draft, as the list of the drafts of the branch gives it; undefined without one. */
   summary: DraftsDraftsItem | undefined;
+  /** How many times the Changements dialog gave its draft up: each time, it shows the file as read. */
+  discarded?: number;
   /** Why the branch opens read only: protected. */
   readOnlyBranch?: string | undefined;
   /** The language server of the branch, for a file of code. */
-  languageServer?: ReturnType<typeof useLanguageServer> | undefined;
+  languageServer?: LanguageServer | undefined;
 }) {
   const queryClient = useQueryClient();
   const titleId = useId();
+  const draftKey = useMemo(
+    () => getReadDraftQueryKey(project.id, { branch, path }),
+    [project.id, branch, path],
+  );
+  // A draft given up, here or in Changements: gone, though the list may still have it a moment.
+  // Its read is not waited for again, so the editor stays, with its caret and its history.
+  const [givenUp, setGivenUp] = useState(false);
+  if (givenUp && summary === undefined) setGivenUp(false);
+  const wantsDraft = summary !== undefined && !givenUp;
   const file = useReadRepositoryFile(
     project.id,
     { branch, path },
@@ -77,27 +102,31 @@ export function FilePane({
     { branch, path },
     {
       query: {
-        enabled: summary !== undefined,
+        enabled: wantsDraft,
         staleTime: Number.POSITIVE_INFINITY,
         retry: notOn404,
       },
     },
   );
   const [typed, setTyped] = useState<string>();
-  const [save, setSave] = useState<SaveState>({ state: "idle" });
+  // Why a merge or a give up failed; a save that failed says it through the queue.
+  const [failure, setFailure] = useState<string>();
   const [merging, setMerging] = useState(false);
   const [merged, setMerged] = useState<string>();
   /** What is typed waits to be saved. */
   const [queued, setQueued] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
+  const [queue] = useState(() => draftQueue(project.id, branch, path));
+  const save = useSyncExternalStore(queue.subscribe, queue.read);
   const handle = useRef<FileEditorHandle | null>(null);
   const language = languageOf(path);
   const languageId = LANGUAGE_IDS[language];
   const readOnly = readOnlyBranch ?? readOnlyReason(path);
 
   const fileError = file.error as (Error & { status?: number }) | null;
+  const draftError = draft.error as (Error & { status?: number }) | null;
   const added = summary?.kind === "added";
-  const draftData = summary === undefined ? undefined : draft.data;
+  const draftData = wantsDraft ? draft.data : undefined;
   // Where the draft starts from: the draft's own base, or the file as read.
   const base =
     draftData !== undefined
@@ -112,61 +141,55 @@ export function FilePane({
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
 
-  /** Saves the text as a draft, or gives the draft up when the text is the file as read. */
-  const persist = async (text: string) => {
-    const now = latest.current;
-    if (!now.base) return;
-    setSave({ state: "saving" });
-    try {
-      const unchanged =
-        now.original !== undefined && text === now.original && now.base.baseSha === now.fileSha;
-      if (unchanged) {
-        if (now.hasDraft) await discardDraft(project.id, { branch, path });
-        queryClient.removeQueries({ queryKey: getReadDraftQueryKey(project.id, { branch, path }) });
-      } else {
-        const saved = await saveDraft(project.id, {
-          branch,
-          path,
-          content: text,
-          base: now.base.base,
-          baseSha: now.base.baseSha,
-        });
-        queryClient.setQueryData(getReadDraftQueryKey(project.id, { branch, path }), saved);
-      }
-      setSave({ state: "saved" });
-      refreshList();
-    } catch (error) {
-      setSave({ state: "failed", why: repositoryRefusal(error) });
-    }
+  /** The draft is gone from the server: the file shows as read, in the same editor. */
+  const dropDraft = () => {
+    setGivenUp(true);
+    queryClient.removeQueries({ queryKey: draftKey });
   };
 
-  // What a save reads when it runs: the latest of each, not the one of the render that set it.
-  const latest = useRef({
-    base,
-    original,
-    fileSha: file.data?.sha ?? null,
-    hasDraft: summary !== undefined,
-    persist,
-  });
+  /**
+   * The write of a text, run by the queue: a save as a draft, or the draft given up when the text
+   * is the file as read. It reads what is known when it runs, not when it was typed.
+   */
+  const persist = (text: string) => async () => {
+    const now = latest.current;
+    if (!now.base) return;
+    const unchanged =
+      now.original !== undefined && text === now.original && now.base.baseSha === now.fileSha;
+    if (unchanged) {
+      // Whether the list has the draft yet or not: a discard of no draft does no harm.
+      await discardDraft(project.id, { branch, path });
+      dropDraft();
+    } else {
+      const saved = await saveDraft(project.id, {
+        branch,
+        path,
+        content: text,
+        base: now.base.base,
+        baseSha: now.base.baseSha,
+      });
+      queryClient.setQueryData(draftKey, saved);
+      setGivenUp(false);
+    }
+    refreshList();
+  };
+
+  // What a write reads when it runs: the latest of each, not the one of the render that set it.
+  const latest = useRef({ base, original, fileSha: file.data?.sha ?? null, persist });
   useEffect(() => {
-    latest.current = {
-      base,
-      original,
-      fileSha: file.data?.sha ?? null,
-      hasDraft: summary !== undefined,
-      persist,
-    };
+    latest.current = { base, original, fileSha: file.data?.sha ?? null, persist };
   });
 
-  // Typing waits a moment before it is saved; leaving the file saves what waits.
+  // Typing waits a moment before it is saved; leaving the file saves what waits, through the
+  // queue: after the save on its way.
   const pending = useRef<string | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(
     () => () => {
       clearTimeout(timer.current);
-      if (pending.current !== undefined) void latest.current.persist(pending.current);
+      if (pending.current !== undefined) queue.save(latest.current.persist(pending.current));
     },
-    [],
+    [queue],
   );
   // Closing the tab while a save waits asks first.
   const unsaved = queued || save.state === "saving";
@@ -177,17 +200,32 @@ export function FilePane({
     return () => window.removeEventListener("beforeunload", hold);
   }, [unsaved]);
 
+  // The draft given up in Changements: what is typed, and waits, goes with it.
+  const seenDiscards = useRef(discarded);
+  useEffect(() => {
+    if (seenDiscards.current === discarded) return;
+    seenDiscards.current = discarded;
+    clearTimeout(timer.current);
+    pending.current = undefined;
+    setQueued(false);
+    setTyped(undefined);
+    setMerged(undefined);
+    setGivenUp(true);
+    queryClient.removeQueries({ queryKey: draftKey });
+  }, [discarded, queryClient, draftKey]);
+
   const onChange = (text: string) => {
     if (typed === undefined && text === shown) return;
     setTyped(text);
     setMerged(undefined);
+    setFailure(undefined);
     pending.current = text;
     setQueued(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       pending.current = undefined;
       setQueued(false);
-      void persist(text);
+      queue.save(persist(text));
     }, SAVE_DELAY_MS);
   };
 
@@ -195,23 +233,29 @@ export function FilePane({
     clearTimeout(timer.current);
     pending.current = undefined;
     setQueued(false);
-    setSave({ state: "saving" });
+    setFailure(undefined);
     try {
-      await discardDraft(project.id, { branch, path });
-      queryClient.removeQueries({ queryKey: getReadDraftQueryKey(project.id, { branch, path }) });
-      setTyped(undefined);
-      setSave({ state: "idle" });
-      refreshList();
+      const ran = await queue.giveUp(async () => {
+        await discardDraft(project.id, { branch, path });
+        dropDraft();
+        refreshList();
+      });
+      if (ran) {
+        setTyped(undefined);
+        setMerged(undefined);
+      }
     } catch (error) {
-      setSave({ state: "failed", why: repositoryRefusal(error) });
+      setFailure(repositoryRefusal(error));
     }
   };
 
   const merge = async () => {
     setMerging(true);
+    setFailure(undefined);
     try {
       const result = await mergeDraft(project.id, { branch, path });
-      queryClient.setQueryData(getReadDraftQueryKey(project.id, { branch, path }), result.draft);
+      queryClient.setQueryData(draftKey, result.draft);
+      setGivenUp(false);
       setTyped(undefined);
       setMerged(
         result.deleted
@@ -222,14 +266,14 @@ export function FilePane({
       );
       refreshList();
     } catch (error) {
-      setSave({ state: "failed", why: repositoryRefusal(error) });
+      setFailure(repositoryRefusal(error));
     } finally {
       setMerging(false);
     }
   };
 
   // A draft the server has, or one on its way to it: not what a commit already took.
-  const hasDraft = summary !== undefined || queued || save.state === "saving";
+  const hasDraft = wantsDraft || queued || save.state === "saving";
   const header = (
     <div className="flex items-center gap-2 border-b py-1.5 pr-2 pl-4">
       <FileCode aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -267,7 +311,7 @@ export function FilePane({
     </div>
   );
 
-  const waiting = file.isPending || (summary !== undefined && draft.isPending);
+  const waiting = file.isPending || (wantsDraft && draft.isPending);
   if (waiting) {
     return (
       <>
@@ -278,7 +322,23 @@ export function FilePane({
       </>
     );
   }
-  if (!file.data && !(added && draftData)) {
+  // A draft the list has but that could not be read: never the file in its place, which a save
+  // would write over the draft. A 404 is a draft gone meanwhile: the file as read is right.
+  if (wantsDraft && draft.data === undefined && draftError?.status !== 404) {
+    return (
+      <>
+        {header}
+        <div className="p-6">
+          <LoadError onRetry={() => draft.refetch()}>
+            Le brouillon n'a pas pu se lire. {repositoryRefusal(draftError)}
+          </LoadError>
+        </div>
+      </>
+    );
+  }
+  // A draft opens without its file when the branch does not have it: added, or deleted since.
+  const draftOnly = draftData !== undefined && (added || fileError?.status === 404);
+  if (!file.data && !draftOnly) {
     return (
       <>
         {header}
@@ -321,15 +381,16 @@ export function FilePane({
   }
 
   const text = shown ?? "";
-  const lines = text.split("\n").length;
   const notices: { key: string; tone: "info" | "warn"; content: ReactNode }[] = [];
   if (readOnly !== undefined) {
     notices.push({ key: "readonly", tone: "info", content: `Lecture seule : ${readOnly}.` });
   }
-  if (save.state === "failed") {
-    notices.push({ key: "save", tone: "warn", content: `Brouillon non enregistré : ${save.why}` });
+  const why = save.state === "failed" ? repositoryRefusal(save.error) : failure;
+  if (why !== undefined) {
+    notices.push({ key: "save", tone: "warn", content: `Brouillon non enregistré : ${why}` });
   }
-  if (summary?.stale && typed === undefined && readOnlyBranch === undefined) {
+  // What the list says of a draft given up no longer holds: nothing to merge, no conflicts.
+  if (wantsDraft && summary.stale && typed === undefined && readOnlyBranch === undefined) {
     notices.push({
       key: "stale",
       tone: "warn",
@@ -343,7 +404,7 @@ export function FilePane({
         </span>
       ),
     });
-  } else if (summary?.conflicted && typed === undefined && merged === undefined) {
+  } else if (wantsDraft && summary.conflicted && typed === undefined && merged === undefined) {
     notices.push({
       key: "conflicts",
       tone: "warn",
@@ -371,7 +432,6 @@ export function FilePane({
       <div className="min-h-0 flex-1 [--code-leading:1.5] [--code-size:0.8125rem]">
         <Suspense fallback={<Loading>Chargement de l'éditeur…</Loading>}>
           <FileEditor
-            fileKey={`${branch}\u0000${path}`}
             text={text}
             language={language}
             readOnly={readOnly !== undefined}
@@ -389,44 +449,74 @@ export function FilePane({
           />
         </Suspense>
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-1 font-mono text-xs text-muted-foreground">
-        <span>{LANGUAGE_NAMES[language]}</span>
-        {languageId && languageServer && (
-          <span role="status" className="flex items-center gap-1 font-sans">
-            <span>{STATUS_TEXT[languageServer.status].text}</span>
-            {STATUS_TEXT[languageServer.status].reconnect && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 px-1.5 text-xs"
-                onClick={languageServer.reconnect}
-              >
-                Reconnecter
-              </Button>
-            )}
-          </span>
-        )}
-        <span>UTF-8 · {lineEndings(text)}</span>
-        <span>
-          Ln {cursor.line}, Col {cursor.column}
-        </span>
-        <span>
-          {lines} {plural(lines, "ligne")}
-        </span>
-        {file.data && (
-          <span className="ml-auto" title={file.data.commit}>
-            lu à {file.data.commit.slice(0, 7)}
-          </span>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 px-1.5 text-xs"
-          onClick={() => void file.refetch()}
-        >
-          <RefreshCw aria-hidden /> Relire
-        </Button>
-      </div>
+      <FileStatusBar
+        text={text}
+        language={language}
+        languageServer={languageId ? languageServer : undefined}
+        cursor={cursor}
+        readAt={file.data?.commit}
+        onReread={() => void file.refetch()}
+      />
     </>
+  );
+}
+
+/** The bar under the editor: the language and its server, the line endings, the caret, the lines. */
+function FileStatusBar({
+  text,
+  language,
+  languageServer,
+  cursor,
+  readAt,
+  onReread,
+}: {
+  text: string;
+  language: FileLanguage;
+  /** The language server, for a file of code only. */
+  languageServer: LanguageServer | undefined;
+  cursor: Cursor;
+  /** The commit the file was read at: none for a file only its draft has. */
+  readAt: string | undefined;
+  onReread: () => void;
+}) {
+  // Counted once per text, not at each move of the caret.
+  const { lines, endings } = useMemo(
+    () => ({ lines: text.split("\n").length, endings: lineEndings(text) }),
+    [text],
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-1 font-mono text-xs text-muted-foreground">
+      <span>{LANGUAGE_NAMES[language]}</span>
+      {languageServer && (
+        <span role="status" className="flex items-center gap-1 font-sans">
+          <span>{STATUS_TEXT[languageServer.status].text}</span>
+          {STATUS_TEXT[languageServer.status].reconnect && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-xs"
+              onClick={languageServer.reconnect}
+            >
+              Reconnecter
+            </Button>
+          )}
+        </span>
+      )}
+      <span>UTF-8 · {endings}</span>
+      <span>
+        Ln {cursor.line}, Col {cursor.column}
+      </span>
+      <span>
+        {lines} {plural(lines, "ligne")}
+      </span>
+      {readAt !== undefined && (
+        <span className="ml-auto" title={readAt}>
+          lu à {readAt.slice(0, 7)}
+        </span>
+      )}
+      <Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs" onClick={onReread}>
+        <RefreshCw aria-hidden /> Relire
+      </Button>
+    </div>
   );
 }

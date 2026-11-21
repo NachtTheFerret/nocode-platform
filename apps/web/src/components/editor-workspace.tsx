@@ -8,6 +8,7 @@ import { ChangesDialog } from "#src/components/changes-dialog";
 import { ChecksStatus } from "#src/components/checks-status";
 import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
+import { QueryState } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { TestMode } from "#src/components/test-mode/test-mode";
@@ -46,6 +47,8 @@ export function EditorWorkspace({
     () => new Set(path ? foldersAbove(path) : []),
   );
   const [changes, setChanges] = useState(false);
+  // Each draft of the open file given up in Changements: the pane shows the file as read again.
+  const [discards, setDiscards] = useState(0);
   const branchId = useId();
   // From the first file of code opened: one TypeScript for the files of the branch.
   const languageServer = useLanguageServer(
@@ -81,6 +84,12 @@ export function EditorWorkspace({
       .filter((environment) => environment.protected && environment.branch !== null)
       .map((environment) => environment.branch),
   );
+  // A file opens once the drafts are read, as what is typed before would be saved over its draft:
+  // until then, the pane says why it waits, and the explorer need not.
+  const draftsFailed = drafts.isError
+    ? `Les brouillons de la branche n'ont pas pu se lire. ${repositoryRefusal(drafts.error)}`
+    : undefined;
+  const paneSaysIt = Boolean(path) && !test && drafts.data === undefined;
   return (
     <div className="grid h-[calc(100dvh-var(--header-h))] grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)] border-t">
       <nav aria-label="Explorateur" className="flex min-h-0 flex-col border-r">
@@ -120,10 +129,8 @@ export function EditorWorkspace({
             <GitCommitHorizontal aria-hidden /> Changements · {list.length}
           </Button>
           <ChecksStatus projectId={project.id} branch={branch} />
-          {drafts.isError && (
-            <p className="text-xs text-destructive">
-              Les brouillons n'ont pas pu se lire : {repositoryRefusal(drafts.error)}
-            </p>
+          {drafts.isError && !paneSaysIt && (
+            <p className="text-xs text-destructive">{draftsFailed}</p>
           )}
           {repository.remote === null && (
             <p className="text-xs text-status-waiting">
@@ -146,7 +153,7 @@ export function EditorWorkspace({
                 return next;
               })
             }
-            onOpen={(entry) => onOpen(entry.path)}
+            onOpen={onOpen}
           />
         </div>
       </nav>
@@ -156,16 +163,23 @@ export function EditorWorkspace({
       >
         {test ? (
           <TestMode project={project} />
-        ) : path ? (
+        ) : path && drafts.data ? (
           <FilePane
             key={`${branch}\u0000${path}`}
             project={project}
             branch={branch}
             path={path}
-            summary={list.find((draft) => draft.path === path)}
+            summary={drafts.data.drafts.find((draft) => draft.path === path)}
+            discarded={discards}
             readOnlyBranch={protectedBy ? "branche protégée" : undefined}
             languageServer={languageServer}
           />
+        ) : path ? (
+          <div className="p-6">
+            <QueryState query={drafts} loading="Lecture des brouillons…" error={draftsFailed}>
+              {() => null}
+            </QueryState>
+          </div>
         ) : (
           <div className="flex flex-col gap-4 p-6">
             <PageHeading>Éditeur</PageHeading>
@@ -210,6 +224,9 @@ export function EditorWorkspace({
           onOpenFile={(file) => {
             setChanges(false);
             onOpen(file);
+          }}
+          onDiscarded={(file) => {
+            if (file === path) setDiscards((count) => count + 1);
           }}
         />
       )}

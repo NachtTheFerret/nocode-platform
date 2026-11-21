@@ -70,6 +70,11 @@ const saves: unknown[] = [];
 const discards: string[] = [];
 const merges: string[] = [];
 const commits: unknown[] = [];
+/** The saves and discards, in the order the fake API answered them. */
+const writes: string[] = [];
+/** While true, each save waits until the test lets it go: `heldSaves.shift()!()`. */
+let holdSaves = false;
+const heldSaves: (() => void)[] = [];
 let mergeAnswer = { conflicts: 0, deleted: false, content: "" };
 let commitAnswer: { status: number; problem?: string } = { status: 201 };
 
@@ -79,6 +84,9 @@ function resetDrafts() {
   discards.length = 0;
   merges.length = 0;
   commits.length = 0;
+  writes.length = 0;
+  holdSaves = false;
+  for (const release of heldSaves.splice(0)) release();
   commitAnswer = { status: 201 };
 }
 
@@ -91,24 +99,26 @@ const draftBody = (path: string, draft: FakeDraft) => ({
   updatedAt: "2026-11-15T10:00:00.000Z",
 });
 
+/** The list of the drafts, as the fake API keeps them. */
+const draftsList = () =>
+  HttpResponse.json({
+    branch: "main",
+    head: HEAD,
+    drafts: [...serverDrafts]
+      .toSorted(([a], [b]) => (a < b ? -1 : 1))
+      .map(([path, draft]) => ({
+        path,
+        kind: draft.content === null ? "deleted" : "modified",
+        base: HEAD,
+        baseSha: SHA,
+        updatedAt: "2026-11-15T10:00:00.000Z",
+        stale: draft.stale ?? false,
+        conflicted: draft.content?.includes("<<<<<<< Votre brouillon") ?? false,
+      })),
+  });
+
 const draftHandlers = [
-  http.get("*/projects/:projectId/repository/drafts", () =>
-    HttpResponse.json({
-      branch: "main",
-      head: HEAD,
-      drafts: [...serverDrafts]
-        .toSorted(([a], [b]) => (a < b ? -1 : 1))
-        .map(([path, draft]) => ({
-          path,
-          kind: draft.content === null ? "deleted" : "modified",
-          base: HEAD,
-          baseSha: SHA,
-          updatedAt: "2026-11-15T10:00:00.000Z",
-          stale: draft.stale ?? false,
-          conflicted: draft.content?.includes("<<<<<<< Votre brouillon") ?? false,
-        })),
-    }),
-  ),
+  http.get("*/projects/:projectId/repository/drafts", draftsList),
   http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
     const draft = serverDrafts.get(path);
@@ -121,13 +131,16 @@ const draftHandlers = [
   }),
   http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
     const body = (await request.json()) as { path: string; content: string | null };
+    if (holdSaves) await new Promise<void>((resolve) => heldSaves.push(resolve));
     saves.push(body);
+    writes.push(`PUT ${body.path}`);
     serverDrafts.set(body.path, { content: body.content });
     return HttpResponse.json(draftBody(body.path, { content: body.content }));
   }),
   http.delete("*/projects/:projectId/repository/drafts", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
     discards.push(path);
+    writes.push(`DELETE ${path}`);
     serverDrafts.delete(path);
     return new HttpResponse(null, { status: 204 });
   }),
@@ -284,6 +297,39 @@ describe("the editor of a project", () => {
     await expect.element(apps).toHaveFocus();
   });
 
+  it("leaves the tree where it was scrolled when a folder opens", async () => {
+    const notes = Array.from({ length: 60 }, (_, index) =>
+      file(`notes-${String(index).padStart(2, "0")}.md`),
+    );
+    const long: Record<string, RepositoryTree["entries"]> = {
+      ...trees,
+      "": [folder("folder", "apps"), ...notes, folder("folder", "zz")],
+      zz: [file("zz/end.ts")],
+    };
+    worker.use(
+      http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path") ?? "";
+        return HttpResponse.json({ branch: "main", path, entries: long[path] ?? [] });
+      }),
+    );
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    const tree = screen.getByRole("tree");
+    await expect
+      .element(tree.getByRole("treeitem", { name: "app.module.ts" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(tree.getByRole("treeitem", { name: "zz" })).toBeInTheDocument();
+
+    const scroller = tree.element().parentElement!;
+    scroller.scrollTop = scroller.scrollHeight;
+    const top = scroller.scrollTop;
+    expect(top).toBeGreaterThan(0);
+    await tree.getByRole("treeitem", { name: "zz" }).click();
+    await expect.element(tree.getByRole("treeitem", { name: "end.ts" })).toBeInTheDocument();
+    // The effects of that render have run.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(scroller.scrollTop).toBe(top);
+  });
+
   it("opens a file a tool writes read only", async () => {
     const screen = await renderApp(`${editor}?path=pnpm-lock.yaml`);
     await expect.poll(editorText).toContain("lockfileVersion");
@@ -404,6 +450,249 @@ describe("the drafts of the editor", () => {
     await expect.poll(() => discards).toEqual(["apps/api/app.module.ts"]);
     await expect.poll(editorText).not.toContain("// essai");
     await expect.element(screen.getByRole("treeitem", { name: "app.module.ts" })).toBeVisible();
+  });
+
+  it("gives the draft up after the save on its way, when the text is back to the file", async () => {
+    resetDrafts();
+    holdSaves = true;
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("x");
+    await expect.poll(() => heldSaves.length).toBe(1);
+
+    await userEvent.keyboard("{Backspace}");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(discards).toEqual([]);
+    heldSaves.shift()!();
+
+    // The discard waits for the save, then goes, though the list never had the draft.
+    await expect
+      .poll(() => writes)
+      .toEqual(["PUT apps/api/app.module.ts", "DELETE apps/api/app.module.ts"]);
+    expect(serverDrafts.size).toBe(0);
+    await expect.element(screen.getByRole("treeitem", { name: "app.module.ts" })).toBeVisible();
+  });
+
+  it("says it saves until the last text is saved", async () => {
+    resetDrafts();
+    holdSaves = true;
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("a");
+    await expect.poll(() => heldSaves.length).toBe(1);
+    await expect.element(screen.getByText("Enregistrement…")).toBeVisible();
+    await userEvent.keyboard("b");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+
+    // The first save is done, the second on its way: it still saves.
+    heldSaves.shift()!();
+    await expect
+      .element(screen.getByRole("treeitem", { name: "app.module.ts, modifié" }))
+      .toBeVisible();
+    await expect.element(screen.getByText("Enregistrement…")).toBeVisible();
+    await expect.element(screen.getByText("Brouillon enregistré")).not.toBeInTheDocument();
+
+    await expect.poll(() => heldSaves.length).toBe(1);
+    heldSaves.shift()!();
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+    expect(saves).toHaveLength(2);
+    expect((saves.at(-1) as { content: string }).content).toMatch(/^ab/);
+  });
+
+  it("keeps the editor and its history when the text goes back to the file", async () => {
+    resetDrafts();
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    content.focus();
+    await userEvent.keyboard("// essai");
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+    await expect
+      .element(screen.getByRole("treeitem", { name: "app.module.ts, modifié" }))
+      .toBeVisible();
+
+    // What the page shows meanwhile: never the file read again.
+    let reread = false;
+    const watch = new MutationObserver(() => {
+      if (document.body.textContent?.includes("Lecture du fichier…")) reread = true;
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    onTestFinished(() => watch.disconnect());
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await expect.poll(editorText).not.toContain("// essai");
+    await expect.poll(() => discards).toEqual(["apps/api/app.module.ts"]);
+    await expect.element(screen.getByRole("treeitem", { name: "app.module.ts" })).toBeVisible();
+    expect(reread).toBe(false);
+    expect(content.isConnected).toBe(true);
+
+    await userEvent.keyboard("{Control>}y{/Control}");
+    await expect.poll(editorText).toContain("// essai");
+  });
+
+  it("opens no file while the drafts of the branch cannot be read", async () => {
+    resetDrafts();
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts", () =>
+        HttpResponse.json(
+          { statusCode: 503, problem: "executor_unavailable", message: "Unavailable" },
+          { status: 503 },
+        ),
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=package.json`);
+    const pane = screen.getByRole("region", { name: "Éditeur" });
+    await expect.element(pane.getByRole("button", { name: "Réessayer" })).toBeVisible();
+    await expect
+      .element(pane.getByText(/^Les brouillons de la branche n'ont pas pu se lire/))
+      .toBeVisible();
+    expect(document.querySelector(".cm-content")).toBeNull();
+  });
+
+  it("tells in the explorer that the drafts cannot be read under an empty path", async () => {
+    resetDrafts();
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts", () =>
+        HttpResponse.json(
+          { statusCode: 503, problem: "executor_unavailable", message: "Unavailable" },
+          { status: 503 },
+        ),
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=`);
+    const explorer = screen.getByRole("navigation", { name: "Explorateur" });
+    await expect
+      .element(explorer.getByText(/^Les brouillons de la branche n'ont pas pu se lire/))
+      .toBeVisible();
+  });
+
+  it("opens a file once its drafts are read, not over a draft it does not know yet", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });
+    let release = () => {};
+    const listed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts", async () => {
+        await listed;
+        return draftsList();
+      }),
+    );
+    const screen = await renderApp(`${editor}?path=package.json`);
+    await expect.element(screen.getByText("Lecture des brouillons…")).toBeVisible();
+    // Time for the file to be read: the editor does not open on it.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(document.querySelector(".cm-content")).toBeNull();
+
+    release();
+    await expect.poll(editorText).toContain('"name": "brouillon"');
+    expect(saves).toEqual([]);
+  });
+
+  it("opens the draft of a file the branch deleted, to merge it", async () => {
+    resetDrafts();
+    serverDrafts.set("apps/api/missing.ts", { content: "export const kept = 1;\n", stale: true });
+    mergeAnswer = { conflicts: 0, deleted: true, content: "export const kept = 1;\n" };
+    const screen = await renderApp(`${editor}?path=apps/api/missing.ts`);
+    await expect.poll(editorText).toContain("export const kept = 1;");
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+
+    await expect
+      .element(
+        screen.getByText(
+          "Le fichier avait été supprimé sur la branche : votre brouillon le recrée.",
+        ),
+      )
+      .toBeVisible();
+    expect(merges).toEqual(["apps/api/missing.ts"]);
+  });
+
+  it("says the draft could not be read rather than open the file over it", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts/file", () =>
+        HttpResponse.json(
+          { statusCode: 503, problem: "executor_unavailable", message: "Unavailable" },
+          { status: 503 },
+        ),
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=package.json`);
+    const pane = screen.getByRole("region", { name: "Éditeur" });
+    await expect.element(pane.getByRole("button", { name: "Réessayer" })).toBeVisible();
+    await expect.element(pane.getByText(/^Le brouillon n'a pas pu se lire/)).toBeVisible();
+    expect(document.querySelector(".cm-content")).toBeNull();
+  });
+
+  it("shows the file as read once its draft is given up in Changements", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });
+    const screen = await renderApp(`${editor}?path=package.json`);
+    await expect.poll(editorText).toContain('"name": "brouillon"');
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("x");
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await dialog.getByRole("button", { name: "Abandonner ce changement" }).click();
+    await expect.poll(() => discards).toEqual(["package.json"]);
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+
+    await expect.poll(editorText).toContain('"name": "boutique"');
+    expect(editorText()).not.toContain("brouillon");
+    await expect.element(screen.getByRole("treeitem", { name: "package.json" })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(serverDrafts.size).toBe(0);
+  });
+
+  it("says in Changements a file the branch deleted, and a binary file", async () => {
+    resetDrafts();
+    serverDrafts.set("apps/api/missing.ts", { content: "export const kept = 1;\n", stale: true });
+    serverDrafts.set("logo.png", { content: null });
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 2" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await expect
+      .element(dialog.getByText(/^Ce fichier n'est plus sur la branche main/))
+      .toBeVisible();
+    await dialog.getByRole("button", { name: /logo\.png/ }).click();
+    await expect
+      .element(dialog.getByText("Fichier binaire (2 ko) : ses changements ne se montrent pas ici."))
+      .toBeVisible();
+  });
+
+  it("says in Changements a draft that could not be read, and reads it again", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });
+    let failing = true;
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts/file", () =>
+        failing
+          ? HttpResponse.json(
+              { statusCode: 503, problem: "executor_unavailable", message: "Unavailable" },
+              { status: 503 },
+            )
+          : undefined,
+      ),
+    );
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await expect
+      .element(dialog.getByText(/^Les changements de ce fichier n'ont pas pu se lire/))
+      .toBeVisible();
+    expect(dialog.element().textContent).not.toContain("Lecture des changements…");
+
+    failing = false;
+    await dialog.getByRole("button", { name: "Réessayer" }).click();
+    await expect
+      .element(dialog.getByRole("table", { name: "Différences de package.json" }))
+      .toBeVisible();
+    await expect.element(dialog.getByText('"name": "brouillon"')).toBeVisible();
   });
 
   it("opens a file with its draft", async () => {
@@ -619,6 +908,43 @@ describe("the checks of the branch", () => {
     const dialog = screen.getByRole("dialog", { name: "Vérifications de main" });
     await expect.element(dialog.getByText("ERR_PNPM_FETCH_404 nope@1.0.0")).toBeVisible();
     await expect.element(dialog.getByText("sautée")).toBeVisible();
+  });
+
+  it("says they are read, then that they could not be, rather than that there are none", async () => {
+    resetDrafts();
+    let release = () => {};
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", async () => {
+        await answered;
+        return HttpResponse.json(
+          { statusCode: 503, problem: "executor_unavailable", message: "Unavailable" },
+          { status: 503 },
+        );
+      }),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByText("Lecture des vérifications…")).toBeVisible();
+    expect(document.body.textContent).not.toContain("Aucune vérification");
+
+    release();
+    await expect
+      .element(
+        screen.getByText(
+          "Les vérifications n'ont pas pu se lire. Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+        ),
+      )
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("Aucune vérification");
+    await expect
+      .element(
+        screen.getByRole("navigation", { name: "Explorateur" }).getByRole("button", {
+          name: "Réessayer",
+        }),
+      )
+      .toBeVisible();
   });
 
   it("says they passed", async () => {

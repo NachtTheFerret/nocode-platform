@@ -164,8 +164,7 @@ function Linked({
   const [drawer, setDrawer] = useState<"launch" | "step">("launch");
   const [chosenWorkflow, setChosenWorkflow] = useState<string>();
   const listed = runs.data?.runs ?? [];
-  // Nothing chosen: the newest run, the one just started once it is there, or what a reset of the
-  // database left.
+  // Nothing chosen: the newest run, the one just started once it is there.
   const showNewest = () => {
     setChosenRun(undefined);
     setChosenStep(undefined);
@@ -311,14 +310,12 @@ function Linked({
 
       <TestDock
         place={ids}
-        api={apis[0]}
         emissions={emissions.data?.emissions}
         emissionsFailure={
           emissions.isError
             ? testModeFailure(emissions.error, "Les émissions de Local n'ont pas pu se lire.")
             : undefined
         }
-        onReset={showNewest}
       />
     </div>
   );

@@ -5,9 +5,10 @@ import {
   Inject,
   Injectable,
 } from "@nestjs/common";
-import type { Job, RepositoryProblem } from "@repo/schemas";
+import type { Job, RepositoryFile, RepositoryProblem, RepositoryTree } from "@repo/schemas";
 
 import { type ApiEnv, ENV } from "#src/env";
+import { messageOf } from "#src/projects/background";
 
 /**
  * The longest an action of the executor may take: a fetch or a push over the network, made of
@@ -49,7 +50,8 @@ interface ExecutorProblem {
   reason?: "auth" | "unreachable" | "other";
 }
 
-const CODES = new Set<string>([
+/** The codes of a conflict the executor gives, which the API passes on as they are. */
+const CODES = new Set<RepositoryProblem>([
   "remote_moved",
   "remote_not_empty",
   "has_remote",
@@ -62,7 +64,7 @@ const CODES = new Set<string>([
 /** The problem the API reports for an answer of the executor other than 2xx. */
 function problemOf(status: number, body: ExecutorProblem): [number, RepositoryProblem] {
   if (status === 409) {
-    return [409, CODES.has(body.code ?? "") ? (body.code as RepositoryProblem) : "branch_moved"];
+    return [409, [...CODES].find((code) => code === body.code) ?? "branch_moved"];
   }
   if (status === 502) {
     return [
@@ -83,7 +85,7 @@ function problemOf(status: number, body: ExecutorProblem): [number, RepositoryPr
   return [503, "executor_unavailable"];
 }
 
-export interface ExecutorBranch {
+interface ExecutorBranch {
   name: string;
   head: string;
 }
@@ -95,7 +97,7 @@ export interface ExecutorWorkspace {
 }
 
 /** An application of Dev as the executor runs it: never its key. */
-export interface ExecutorDevApp {
+interface ExecutorDevApp {
   id: string;
   port: number;
   status: "running" | "restarting" | "stopped";
@@ -164,7 +166,7 @@ export class ExecutorClient {
       throw new ExecutorError(
         503,
         "executor_unavailable",
-        `The executor does not answer at ${this.url}: ${error instanceof Error ? error.message : String(error)}`,
+        `The executor does not answer at ${this.url}: ${messageOf(error)}`,
       );
     }
     if (response.status === 204) return undefined as T;
@@ -212,28 +214,11 @@ export class ExecutorClient {
   }
 
   tree(projectId: string, branch: string, path: string) {
-    return this.call<{
-      branch: string;
-      path: string;
-      entries: {
-        name: string;
-        path: string;
-        type: "folder" | "file" | "symlink" | "submodule";
-        size: number | null;
-      }[];
-    }>("GET", projectId, "tree", { query: { branch, path } });
+    return this.call<RepositoryTree>("GET", projectId, "tree", { query: { branch, path } });
   }
 
   file(projectId: string, branch: string, path: string) {
-    return this.call<{
-      branch: string;
-      path: string;
-      sha: string;
-      size: number;
-      commit: string;
-      encoding: "utf-8" | "binary";
-      content: string | null;
-    }>("GET", projectId, "file", { query: { branch, path } });
+    return this.call<RepositoryFile>("GET", projectId, "file", { query: { branch, path } });
   }
 
   commit(projectId: string, input: ExecutorCommit & { token?: string | undefined }) {

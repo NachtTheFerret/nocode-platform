@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import type { Job } from "@repo/schemas";
+import { CONFLICT_MARKER, type Job } from "@repo/schemas";
 
 import {
   type ExecutorClient,
@@ -11,7 +11,7 @@ import {
 } from "#src/projects/executor-client";
 
 /** A remote repository as the fake executor sees it: its branches, and the token it asks for. */
-export interface FakeRemote {
+interface FakeRemote {
   defaultBranch: string;
   branches: Map<string, string>;
   /** Undefined: anyone reads and pushes it. */
@@ -29,6 +29,13 @@ interface FakeWorkspace {
 type Public<T> = { [K in keyof T]: T[K] };
 
 const sha = () => randomBytes(20).toString("hex");
+
+/** The steps of each kind of job, as the real one runs them (apps/executor/src/jobs.ts). */
+const STEPS = {
+  checks: ["checkout", "install", "checks"],
+  dev: ["checkout", "install", "build", "database", "start"],
+  migrations: ["checkout", "install", "generate", "commit"],
+} satisfies Record<Job["kind"], Job["steps"][number]["name"][]>;
 
 /**
  * The executor of the tests, in memory: what the platform asks of it, and the refusals of the
@@ -238,22 +245,20 @@ export class FakeExecutor implements Public<ExecutorClient> {
   /** The jobs started, by project, the latest first: queued, as the real one returns them. */
   readonly jobsOf = new Map<string, Job[]>();
 
-  async startChecks(projectId: string, branch: string) {
-    this.record("startChecks", projectId);
-    const head = this.workspace(projectId).branches.get(branch);
-    if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+  /** A job of a kind on a branch, queued with its steps pending, as the real one starts it. */
+  private queue(projectId: string, kind: Job["kind"], branch: string) {
     const job: Job = {
       id: randomUUID(),
-      kind: "checks",
+      kind,
       branch,
       commit: null,
       status: "queued",
       createdAt: new Date().toISOString(),
       startedAt: null,
       endedAt: null,
-      steps: (["checkout", "install", "checks"] as const).map((name) => ({
+      steps: STEPS[kind].map((name) => ({
         name,
-        status: "pending" as const,
+        status: "pending",
         startedAt: null,
         endedAt: null,
         exitCode: null,
@@ -262,6 +267,14 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
     this.jobsOf.set(projectId, [job, ...(this.jobsOf.get(projectId) ?? [])]);
     return job;
+  }
+
+  async startChecks(projectId: string, branch: string) {
+    this.record("startChecks", projectId);
+    if (this.workspace(projectId).branches.get(branch) === undefined) {
+      throw new ExecutorError(404, "not_found", `No branch ${branch}`);
+    }
+    return this.queue(projectId, "checks", branch);
   }
 
   async jobs(projectId: string, branch: string | undefined, kind: Job["kind"] = "checks") {
@@ -305,25 +318,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       return { ...app, port };
     });
     this.devs.set(projectId, { branch: input.branch, commit: head ?? null, apps });
-    const job: Job = {
-      id: randomUUID(),
-      kind: "dev",
-      branch: input.branch,
-      commit: null,
-      status: "queued",
-      createdAt: new Date().toISOString(),
-      startedAt: null,
-      endedAt: null,
-      steps: (["checkout", "install", "build", "database", "start"] as const).map((name) => ({
-        name,
-        status: "pending" as const,
-        startedAt: null,
-        endedAt: null,
-        exitCode: null,
-        output: "",
-      })),
-    };
-    this.jobsOf.set(projectId, [job, ...(this.jobsOf.get(projectId) ?? [])]);
+    const job = this.queue(projectId, "dev", input.branch);
     return { apps: apps.map(({ id, port }) => ({ id, port })), job };
   }
 
@@ -347,26 +342,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
       ...(input.name ? { name: input.name } : {}),
       ...(input.token ? { token: input.token } : {}),
     });
-    const job: Job = {
-      id: randomUUID(),
-      kind: "migrations",
-      branch: input.branch,
-      commit: null,
-      status: "queued",
-      createdAt: new Date().toISOString(),
-      startedAt: null,
-      endedAt: null,
-      steps: (["checkout", "install", "generate", "commit"] as const).map((name) => ({
-        name,
-        status: "pending" as const,
-        startedAt: null,
-        endedAt: null,
-        exitCode: null,
-        output: "",
-      })),
-    };
-    this.jobsOf.set(projectId, [job, ...(this.jobsOf.get(projectId) ?? [])]);
-    return job;
+    return this.queue(projectId, "migrations", input.branch);
   }
 
   async describeDev(projectId: string): Promise<ExecutorDev> {
@@ -446,7 +422,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return {
       head,
       sha,
-      content: `<<<<<<< Votre brouillon\n${input.content}=======\n${theirs}>>>>>>> Le dépôt\n`,
+      content: `${CONFLICT_MARKER}\n${input.content}=======\n${theirs}>>>>>>> Le dépôt\n`,
       conflicts: 1,
       deleted: false,
     };

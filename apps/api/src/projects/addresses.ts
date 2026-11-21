@@ -9,7 +9,7 @@ import type { ApiEnv } from "#src/env";
 // the connection is made, on the address connected to, so that a name that resolves elsewhere
 // later (DNS rebinding) changes nothing.
 
-export type AddressPolicy = ApiEnv["ENVIRONMENT_ADDRESSES"];
+type AddressPolicy = ApiEnv["ENVIRONMENT_ADDRESSES"];
 
 /** How the platform resolves the name of an environment: the system's; the tests give theirs. */
 export const LOOKUP = Symbol("LOOKUP");

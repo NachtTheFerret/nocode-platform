@@ -386,35 +386,36 @@ export function createAdmin(
 
     /**
      * The runs a filter keeps, the most recent first (or the longest, or the other way round), a
-     * page at a time.
+     * page at a time. By duration, a run not finished counts up to now: it lasts longer at each
+     * read, and can move from one page to another while a client reads them.
      */
     async runs({ sort = "createdAt", order = "desc", after, limit, ...filter }: RunFilter) {
       const conditions = conditionsOf(filter);
-      const by = sort === "duration" ? durationOf(wfRuns) : sql`${wfRuns.createdAt}`;
+      // What the runs are sorted by: `by` on the rows of the page, `of` on the run `after` alone.
+      const { by, of } =
+        sort === "duration"
+          ? {
+              by: durationOf(wfRuns),
+              of: durationOf({ createdAt: sql`created_at`, finishedAt: sql`finished_at` }),
+            }
+          : { by: sql`${wfRuns.createdAt}`, of: sql`created_at` };
+      const { direction, comparison } =
+        order === "desc"
+          ? { direction: desc, comparison: sql`<` }
+          : { direction: asc, comparison: sql`>` };
       if (after !== undefined) {
         // Ids are not ordered by time across workers: the page goes on from where the last run
         // was, by what it is sorted by, then by id.
-        const of =
-          sort === "duration"
-            ? durationOf({ createdAt: sql`created_at`, finishedAt: sql`finished_at` })
-            : sql`created_at`;
-        const comparison = order === "desc" ? sql`<` : sql`>`;
         conditions.push(
           sql`(${by}, ${wfRuns.id}) ${comparison} (select ${of}, id from wf.runs where id = ${after})`,
         );
       }
-      const direction = order === "desc" ? desc : asc;
       const rows = await db
         .select({ run: wfRuns, workflow: wfWorkflows.slug })
         .from(wfRuns)
         .innerJoin(wfWorkflows, eq(wfWorkflows.id, wfRuns.workflowId))
         .where(and(...conditions))
-        .orderBy(
-          sort === "duration"
-            ? sql`${by} ${order === "desc" ? sql`desc` : sql`asc`}`
-            : direction(wfRuns.createdAt),
-          direction(wfRuns.id),
-        )
+        .orderBy(direction(by), direction(wfRuns.id))
         .limit(limit + 1);
       const page = rows.slice(0, limit).map((row) => runOf({ ...row.run, workflow: row.workflow }));
       return { runs: page, next: rows.length > limit ? (page.at(-1)?.id ?? null) : null };
@@ -572,7 +573,7 @@ export function createAdmin(
         open_waits: number;
       }>(sql`
         select now() as now, o.pending, o.oldest as outbox_oldest, d.runs as overdue,
-          d.oldest as overdue_oldest, dw.workflows as overdue_workflows, l.running, l.expired,
+          d.oldest as overdue_oldest, d.workflows as overdue_workflows, l.running, l.expired,
           w.workers,
           (select count(*)::int from wf.steps where kind = 'wait' and status = 'pending') as open_waits
         from
@@ -581,16 +582,12 @@ export function createAdmin(
             from wf.event_occurrences where dispatched_at is null
           ) o,
           (
-            select count(*)::int as runs, min(wake_at) as oldest
-            from wf.runs
-            where status in ('pending', 'sleeping', 'waiting')
-              and wake_at < now() - make_interval(secs => ${OVERDUE_SECONDS}::double precision)
-          ) d,
-          (
-            -- The same runs by workflow, every one of them: a client splits the count between
-            -- the apps, and the parts must add up. As many rows as workflows at most.
+            -- The overdue runs by workflow, every one of them: a client splits the count between
+            -- the apps, and the parts must add up. The total and the oldest are those of the
+            -- parts, read in the same scan. As many rows as workflows at most.
             select json_agg(json_build_object('slug', ow.slug, 'runs', g.runs, 'oldest', g.oldest)
-              order by g.oldest, ow.slug) as workflows
+                order by g.oldest, ow.slug) as workflows,
+              coalesce(sum(g.runs), 0)::int as runs, min(g.oldest) as oldest
             from (
               select workflow_id, count(*)::int as runs, min(wake_at) as oldest
               from wf.runs
@@ -599,7 +596,7 @@ export function createAdmin(
               group by workflow_id
             ) g
             join wf.workflows ow on ow.id = g.workflow_id
-          ) dw,
+          ) d,
           (
             select count(*)::int as running,
               count(*) filter (where lease_until <= now())::int as expired

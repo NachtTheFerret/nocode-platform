@@ -195,12 +195,19 @@ describe("the reads of the admin API", () => {
 
     const longest = await page("duration", "desc");
     const rest = await page("duration", "desc", longest.next ?? undefined);
+    const shortest = await page("duration", "asc");
+    const longer = await page("duration", "asc", shortest.next ?? undefined);
     const oldest = await page("createdAt", "asc");
     const later = await page("createdAt", "asc", oldest.next ?? undefined);
 
     expect(longest.runs.map((run) => run.id)).toEqual([running, done]);
     expect(rest.runs.map((run) => run.id)).toEqual([failed]);
     expect(rest.next).toBeNull();
+    // 200 milliseconds, 5 seconds, then the running one, two hours so far.
+    expect(shortest.runs.map((run) => run.id)).toEqual([failed, done]);
+    expect(shortest.next).toBe(done);
+    expect(longer.runs.map((run) => run.id)).toEqual([running]);
+    expect(longer.next).toBeNull();
     expect(oldest.runs.map((run) => run.id)).toEqual([running, done]);
     expect(later.runs.map((run) => run.id)).toEqual([failed]);
   });
@@ -400,13 +407,13 @@ describe("the reads of the admin API", () => {
       testWorkflow(`late-${String(index).padStart(2, "0")}`, async () => 1),
     );
     const wf = await t.engine({ workflows: many, roles: false });
+    const ids: string[] = [];
     for (const [index, workflow] of many.entries()) {
       for (let run = 0; run <= index % 3; run += 1) {
+        const id = await wf.trigger(workflow.slug, {});
+        ids.push(id);
         // The later the workflow, the longer overdue: the list comes out in reverse.
-        await setRun(
-          await wf.trigger(workflow.slug, {}),
-          sql`wake_at = now() - make_interval(mins => ${index + 1}::int)`,
-        );
+        await setRun(id, sql`wake_at = now() - make_interval(mins => ${index + 1}::int)`);
       }
     }
 
@@ -415,9 +422,38 @@ describe("the reads of the admin API", () => {
     expect(overdue.workflows.map((workflow) => workflow.slug)).toEqual(
       many.map((workflow) => workflow.slug).toReversed(),
     );
+    // One run, two or three by the rank of the workflow: 19 + 2 × 18 + 3 × 18.
+    expect(overdue.runs).toBe(109);
     expect(overdue.workflows.reduce((sum, workflow) => sum + workflow.runs, 0)).toBe(overdue.runs);
     expect(overdue.workflows.at(-1)).toMatchObject({ slug: "late-00", runs: 1 });
+    // The run created last, the one of the workflow overdue the longest.
+    expect(overdue.oldest).toEqual((await t.runOf(ids.at(-1) ?? "")).wakeAt);
     expect(overdue.workflows[0]?.oldest).toEqual(overdue.oldest);
+  });
+
+  it("tells an emission from a step, whether the workflow or one of its steps emitted it", async () => {
+    const emitting = testWorkflow("emitting", async (ctx) => {
+      await ctx.emit(paid.name, { orderId: 1 });
+      await ctx.step("notify", async () => {
+        await ctx.emit(paid.name, { orderId: 2 });
+        return "sent";
+      });
+      return "done";
+    });
+    const wf = await t.engine({ workflows: [emitting], events: [paid], roles: false });
+    const id = await wf.trigger(emitting.slug, {});
+    await wf.execute(id);
+    const admin = createAdmin(t.db);
+
+    const steps = (await admin.run(id))?.steps ?? [];
+
+    expect(Object.fromEntries(steps.map((step) => [step.key, [step.kind, step.role]]))).toEqual({
+      "emit:order.paid#0": ["step", "emit"],
+      notify: ["step", "step"],
+      "notify.emit:order.paid#0": ["step", "emit"],
+    });
+    expect((await admin.step(id, "emit:order.paid#0"))?.role).toBe("emit");
+    expect((await admin.step(id, "notify.emit:order.paid#0"))?.role).toBe("emit");
   });
 
   it("gives the worker that holds a running run, and a compensation as one", async () => {

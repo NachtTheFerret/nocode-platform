@@ -8,26 +8,28 @@ const VALKEY_TIMEOUT_MS = 3000;
 
 /**
  * A wake-up carries a run id and, when the run was due, its `wake_at` as Postgres wrote it: the
- * rest is in Postgres. Each app of a database has its queue, which its workers alone take from: a
- * run wakes where its code is.
+ * rest is in Postgres.
  */
-export function wakeJobOf(app?: string) {
-  return defineJob(
-    app === undefined ? "wf-wake" : `wf-wake-${app}`,
-    z.object({ runId: z.uuid(), dueAt: z.iso.datetime({ precision: 6 }).optional() }),
-  );
-}
-
-export type WakeJob = ReturnType<typeof wakeJobOf>;
+const wakeUpSchema = z.object({
+  runId: z.uuid(),
+  dueAt: z.iso.datetime({ precision: 6 }).optional(),
+});
 
 /**
  * `dueAt` is a `wake_at` the clock of Postgres had reached: the claim takes the run if it is still
  * there, even if that clock has gone back since. Without it, the clock alone decides.
  */
-export interface WakeUp {
-  runId: string;
-  dueAt?: string;
+export type WakeUp = z.input<typeof wakeUpSchema>;
+
+/**
+ * The job of the wake-ups. Each app of a database has its queue, which its workers alone take
+ * from: a run wakes where its code is.
+ */
+export function wakeJobOf(app?: string) {
+  return defineJob(app === undefined ? "wf-wake" : `wf-wake-${app}`, wakeUpSchema);
 }
+
+export type WakeJob = ReturnType<typeof wakeJobOf>;
 
 /**
  * A command sent as Valkey goes away would wait for its return, and hold up the loop that sent

@@ -6,7 +6,7 @@ import { ADMIN_ORIGIN } from "#fixtures/servers";
 // shows every state an environment can be in.
 
 /** The state the platform must read of each environment; the global setup checks it. */
-export type ExpectedState = "up" | "refused" | "closed" | "incompatible" | "unreachable";
+type ExpectedState = "up" | "refused" | "closed" | "incompatible" | "unreachable";
 
 export interface PlannedEnvironment {
   name: string;
@@ -78,11 +78,11 @@ export interface E2eFixture {
   long: { id: string; environment: string };
   /** By Playwright project: the environment and the scope of the fake it reads. */
   live: Record<string, { projectId: string; environmentId: string; control: string }>;
-  /** A project of revision 2: two APIs that describe themselves and a site, in one environment. */
+  /** A project of revision 3: two APIs that describe themselves and a site, in one environment. */
   flux: { id: string; environment: string };
 }
 
-/** The project of the Flux: its applications, and where its environment deploys them. */
+/** The project of the Flux: its applications, which `fluxProject` deploys. */
 export const FLUX = {
   name: "Flux",
   applications: [
@@ -91,6 +91,25 @@ export const FLUX = {
     { slug: "site", name: "Site", type: "web", group: null },
   ],
 } as const;
+
+/**
+ * The body that creates a project of the Flux named `name`, with its environment Local: each API
+ * at `/r2/<slug>` of the fake (revision 3, its own description), the site at a page that answers.
+ */
+export function fluxProject(name: string) {
+  return {
+    name,
+    applications: FLUX.applications,
+    environment: {
+      name: "Local",
+      deployments: FLUX.applications.map(({ slug, type }) =>
+        type === "api"
+          ? { application: slug, deployed: true, url: `${ADMIN_ORIGIN}/r2/${slug}`, key: ADMIN_KEY }
+          : { application: slug, deployed: true, url: `${ADMIN_ORIGIN}/health` },
+      ),
+    },
+  };
+}
 
 export const FIXTURE_VARIABLE = "E2E_FIXTURE";
 

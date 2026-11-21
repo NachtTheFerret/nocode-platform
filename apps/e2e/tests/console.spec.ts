@@ -1,8 +1,9 @@
 import { type Page } from "@playwright/test";
 
 import { ADMIN_KEY, EMISSION, RUN, RUNS } from "#fixtures/data";
-import { FLUX, SHOP } from "#fixtures/environments";
-import { ADMIN_ORIGIN, API_ORIGIN } from "#fixtures/servers";
+import { fluxProject, SHOP } from "#fixtures/environments";
+import { call, cleaning, control } from "#fixtures/platform";
+import { ADMIN_ORIGIN, type Journal } from "#fixtures/servers";
 import { expect, test } from "#tests/fixtures";
 
 // The console, the platform API and an admin API together: what the console shows is what the
@@ -13,17 +14,9 @@ test.skip(
   "once, on a desktop: the layouts are the other specs'",
 );
 
-interface Journal {
-  method: string;
-  path: string;
-  query: Record<string, string>;
-  authorized: boolean;
-}
-
 /** What the fake admin API was asked under `prefix` (every test of the run shares it). */
-async function journal(prefix: string): Promise<Journal[]> {
-  const response = await fetch(`${ADMIN_ORIGIN}/${prefix}/control/requests`);
-  return ((await response.json()) as { requests: Journal[] }).requests;
+async function journal(prefix: string) {
+  return (await control<{ requests: Journal[] }>("GET", prefix, "requests")).requests;
 }
 
 /** The number in each tile of the overview, by its label. */
@@ -197,20 +190,17 @@ test("makes an environment on its page, tests it, changes it and deletes it", as
   const name = `Essai ${testInfo.project.name}`;
   // Left by a run that stopped halfway: gone first, as at the end.
   const forget = async () => {
-    const { projects } = (await (await fetch(`${API_ORIGIN}/projects`)).json()) as {
+    const { projects } = await call<{
       projects: { id: string; environments: { id: string; name: string }[] }[];
-    };
+    }>("GET", "/projects");
     const environment = projects
       .find((project) => project.id === projectId)
       ?.environments.find((candidate) => candidate.name.startsWith(name));
     if (environment) {
-      await fetch(`${API_ORIGIN}/projects/${projectId}/environments/${environment.id}`, {
-        method: "DELETE",
-      });
+      await call("DELETE", `/projects/${projectId}/environments/${environment.id}`);
     }
   };
-  await forget();
-  try {
+  await cleaning(forget, async () => {
     await openConsole(`/projects/${projectId}/environments/new`);
     await page.getByRole("textbox", { name: "Nom" }).fill(name);
     await page.getByRole("textbox", { name: "Adresse" }).fill(`${ADMIN_ORIGIN}/ok`);
@@ -234,9 +224,7 @@ test("makes an environment on its page, tests it, changes it and deletes it", as
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { level: 1, name: "Direct" })).toBeFocused();
     await expect(page.getByRole("heading", { level: 2, name: `${name} 2` })).toHaveCount(0);
-  } finally {
-    await forget();
-  }
+  });
 });
 
 test("keeps a box of the Flux where it was moved, after a reload, until it is put back", async ({
@@ -246,43 +234,26 @@ test("keeps a box of the Flux where it was moved, after a reload, until it is pu
   // A project of its own: the Flux of the others keeps its layout while their specs run.
   const name = `Flux déplacé ${testInfo.project.name}`;
   const forget = async () => {
-    const { projects } = (await (await fetch(`${API_ORIGIN}/projects`)).json()) as {
-      projects: { id: string; name: string }[];
-    };
+    const { projects } = await call<{ projects: { id: string; name: string }[] }>(
+      "GET",
+      "/projects",
+    );
     for (const project of projects.filter((candidate) => candidate.name === name)) {
-      await fetch(`${API_ORIGIN}/projects/${project.id}`, { method: "DELETE" });
+      await call("DELETE", `/projects/${project.id}`);
     }
   };
-  await forget();
-  try {
-    const response = await fetch(`${API_ORIGIN}/projects`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name,
-        applications: FLUX.applications,
-        environment: {
-          name: "Local",
-          deployments: FLUX.applications.map(({ slug, type }) =>
-            type === "api"
-              ? {
-                  application: slug,
-                  deployed: true,
-                  url: `${ADMIN_ORIGIN}/r2/${slug}`,
-                  key: ADMIN_KEY,
-                }
-              : { application: slug, deployed: true, url: `${ADMIN_ORIGIN}/health` },
-          ),
-        },
-      }),
-    });
-    expect(response.ok, await response.clone().text()).toBe(true);
-    const created = (await response.json()) as { id: string; environments: { id: string }[] };
+  await cleaning(forget, async () => {
+    const created = await call<{ id: string; environments: { id: string }[] }>(
+      "POST",
+      "/projects",
+      fluxProject(name),
+    );
     const saved = async () =>
       (
-        (await (await fetch(`${API_ORIGIN}/projects/${created.id}/layout`)).json()) as {
-          boxes: Record<string, { x: number; y: number }>;
-        }
+        await call<{ boxes: Record<string, { x: number; y: number }> }>(
+          "GET",
+          `/projects/${created.id}/layout`,
+        )
       ).boxes;
     const top = () =>
       page
@@ -308,9 +279,7 @@ test("keeps a box of the Flux where it was moved, after a reload, until it is pu
       .click();
     await expect.poll(top).toBe(before);
     await expect.poll(saved).toEqual({});
-  } finally {
-    await forget();
-  }
+  });
 });
 
 test("filters the runs of a project of revision 3 in words, and saves the query as a view", async ({
@@ -320,18 +289,15 @@ test("filters the runs of a project of revision 3 in words, and saves the query 
   openConsole,
 }, testInfo) => {
   const name = `Échecs ${testInfo.project.name}`;
-  const views = `${API_ORIGIN}/projects/${fixture.flux.id}/views`;
+  const views = `/projects/${fixture.flux.id}/views`;
   // Left by a run that stopped halfway: gone first, as at the end.
   const forget = async () => {
-    const { views: kept } = (await (await fetch(views)).json()) as {
-      views: { id: string; name: string }[];
-    };
+    const { views: kept } = await call<{ views: { id: string; name: string }[] }>("GET", views);
     for (const view of kept.filter((candidate) => candidate.name === name)) {
-      await fetch(`${views}/${view.id}`, { method: "DELETE" });
+      await call("DELETE", `${views}/${view.id}`);
     }
   };
-  await forget();
-  try {
+  await cleaning(forget, async () => {
     await openConsole(paths.fluxRuns());
     const bar = page.getByRole("combobox", { name: "Requête des runs" });
     await bar.fill("statut:échoué");
@@ -356,7 +322,5 @@ test("filters the runs of a project of revision 3 in words, and saves the query 
     await page.getByRole("menuitem", { name }).click();
     await expect(page).toHaveURL(/[?&]status=failed(&|$)/);
     await expect(bar).toHaveValue("statut:échoué");
-  } finally {
-    await forget();
-  }
+  });
 });

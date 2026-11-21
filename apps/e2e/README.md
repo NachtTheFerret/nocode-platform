@@ -40,21 +40,53 @@ existe (`pnpm bootstrap`). Les autres ports peuvent rester pris : 3000, 3002, 51
   - `/closed` : pas d'`ADMIN_API_KEY`, 404 partout ;
   - `/garbage` : une page web à la place de l'API ;
   - `/live/<scope>` : la révision 1, plus les runs qu'un test ajoute
-    (`POST /live/<scope>/control/runs`, 29 au plus).
-    Chaque préfixe tient le journal de ce qu'on lui a demandé (`GET <préfixe>/control/requests`),
-    que `POST <préfixe>/control/reset` vide avec les runs ajoutés. La clé attendue est `ADMIN_KEY`.
-    `pnpm --filter @repo/e2e fake-admin-api` la lance seule.
-- `global-setup.ts` : vide la base des tests de ses projets, puis crée, par l'API de la plateforme
-  (qui scelle les clés), les projets décrits dans `fixtures/environments.ts` :
+    (`POST /live/<scope>/control/runs`, 29 au plus) ;
+  - `/r2/<app>` : la révision 3 (le préfixe garde le nom de la révision 2, qui a ajouté la
+    description), pour l'application `<app>` (`api` ou `shipping`) : elle dit qui elle est
+    (`meta.app`), ce qu'elle sert, ses workflows et leurs événements (`GET …/app`), son OpenAPI
+    (`/r2/<app>/docs-json`, public), et filtre les runs (plusieurs valeurs par virgules, version,
+    dates, durées, erreur, étape, entrée, tri) avec leurs facettes (`runs/facets`). Ailleurs, et
+    sous `runs/facets/…`, `facets` est l'id d'un run, refusé en 400 comme le ferait un projet.
+
+  Chaque préfixe tient le journal de ce qu'on lui a demandé (`GET <préfixe>/control/requests`),
+  que `POST <préfixe>/control/reset` vide avec les runs ajoutés. La clé attendue est `ADMIN_KEY`.
+  `pnpm --filter @repo/e2e fake-admin-api` la lance seule. Elle tourne sous Node tel quel : aucun
+  import de `@repo/schemas` dans `fixtures/`.
+
+- `global-setup.ts` : vide la base des tests de ses projets (celle que `playwright.config.ts` a
+  donnée à l'API, après avoir refusé toute autre qu'une base `_test`), puis crée, par l'API de la
+  plateforme (qui scelle les clés), les projets décrits dans `fixtures/environments.ts` :
   - « Boutique » : Local (`/ok`), Production (`/ok` avec une clé refusée), Ancienne (`/old`),
     Fermée (`/closed`), Illisible (`/garbage`), Injoignable (`127.0.0.1:9`, un port que fetch
     refuse sans s'y connecter) ;
   - un projet aux noms longs, avec un environnement `/ok` ;
-  - « Direct » : un environnement `/live/<projet>` par projet Playwright.
-    Il vérifie ensuite que la plateforme lit chaque environnement dans l'état prévu, et chaque run et
-    chaque étape courte de la fausse API : une donnée qui s'écarte du contrat échoue là, avec la
-    réponse en cause. Les identifiants passent aux tests par `E2E_FIXTURE` ; la fin des tests
-    supprime ces projets.
+  - « Direct » : un environnement `/live/<projet>` par projet Playwright ;
+  - « Flux » : trois applications, deux API d'un groupe « Commandes » et un site, et un
+    environnement Local qui déploie chaque API sur `/r2/<slug>` et le site sur `/health`.
+    `fluxProject(name)` donne le corps qui le crée ; `console.spec.ts` en crée un à lui par le
+    même corps.
+
+  Il vérifie ensuite ce que la plateforme en lit : une donnée qui s'écarte du contrat échoue là,
+  avec la réponse en cause, plutôt qu'en page qui paraît étrange.
+  - Chaque environnement dans l'état prévu, à la révision prévue s'il répond ; chaque run, et
+    chaque étape des runs courts, de Local et d'Ancienne.
+  - Le Flux : sa santé (en ligne à la révision 3, chaque application en ligne, chaque API à la
+    révision 3 et qui se dit elle-même, `self` égal à son identifiant), son plan (chaque
+    description lue à l'instant, sans problème), les routes de chaque API (une au moins), `meta`,
+    `workflows` et `engine`, une requête de runs de la révision 3 (`status=failed,paused`) et ses
+    facettes. Ses avis ne sont pas vérifiés : `shipping` décrit `label-order`, absent des
+    workflows de la fausse API, et le Flux le dit (`notInDatabase`) exprès.
+
+  Les identifiants passent aux tests par `E2E_FIXTURE` ; la fin des tests supprime ces projets, et
+  ne fait qu'avertir si l'un reste.
+
+- `fixtures/platform.ts` : les appels du global setup et des tests hors de la page. `request`
+  (une adresse), `call` (l'API de la plateforme, par son chemin) et `control` (les routes
+  `<préfixe>/control/…` de la fausse API) échouent sur toute réponse autre que 2xx, avec ce
+  qu'elle a dit : jamais un appel manqué lu comme une liste vide. `cleaning(forget, body)` lance
+  `forget` avant `body`, pour ce qu'un test arrêté en route a laissé, et échoue alors comme le
+  test ; puis après, en `finally`, où son échec n'est qu'un avertissement : il ne cache jamais
+  l'échec du test, ni ne fait échouer un test passé.
 
 Ajouter un état : un run dans `fixtures/data.ts` (et dans `RUN` si un test l'ouvre), ou un mode de
 la fausse API et l'environnement qui y pointe dans `fixtures/environments.ts`.
@@ -117,7 +149,10 @@ Les specs :
 - `console.spec.ts` (bureau) : la console, la plateforme et la fausse API ensemble : les tuiles
   disent les comptes que la plateforme relaie, la puce de statut part en `status=failed` et la
   page suivante avec son curseur, une émission dont la clé porte `#` et `:` part encodée, chaque
-  environnement en panne dit son problème.
+  environnement en panne dit son problème, un environnement de révision 0 dit ce qu'il ne donne
+  pas ; un environnement créé, testé, changé puis supprimé sur sa page, une boîte du Flux gardée
+  où on l'a déplacée, les runs du Flux filtrés en mots et la requête gardée en vue. Ce qu'un test
+  crée passe par `cleaning` (`fixtures/platform.ts`).
 - `a11y.spec.ts` : les règles d'axe-core (`@axe-core/playwright`) du WCAG 2.0, 2.1 et 2.2, niveaux
   A et AA (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`), sur les pages des mesures de
   mise en page (accueil, projet, projet aux noms longs, vue d'ensemble joignable, à la clé refusée
@@ -125,16 +160,23 @@ Les specs :
   fenêtres ouvertes (palette, raccourcis, menu d'un filtre, panneau des colonnes dès 768 px, menu
   d'une ligne, tiroir sous 1 024 px, confirmation d'un retrait), dans les deux thèmes, sur chaque
   projet : aucune violation.
+- `pages.ts` : les pages de la console sur les données fixes, chacune sous le nom que lui donnent
+  ses tests (`PAGES`, et `PAGE_NAMES` dans leur ordre) : `layout.spec.ts` les visite toutes,
+  `a11y.spec.ts` et `keyboard.spec.ts` celles qu'ils listent, en `PageName[]` (un nom qui n'y est
+  pas ne passe pas le typecheck). Une page s'y ajoute une fois, pour tous.
 - `fixtures.ts` : `test` avec `paths` (les pages sur les données créées) et `openConsole(path,
   { preferences })`, qui fixe l'horloge de la page à `NOW`, coupe le direct sauf demande, attend
   que la page soit chargée puis que le réseau se taise 250 ms (le `networkidle` de Playwright en
   attend 500, que les tests du CLS gardent : `until: "networkidle"`) ; une requête encore en cours
   après 15 s fait échouer le test, avec son adresse. Il attend enfin que la page soit dessinée
   (polices, titre, aucun environnement en vérification, rien en chargement ni en transition) ;
-  `still(page)` attend la fin des transitions. Un test qui ne vaut pas pour un projet se saute
-  dans son `describe`, par `test.skip(({ projectName }) => …)` ou `test.skip(({ viewport }) =>
-  …)`, avant que son contexte et sa page ne soient créés : sauté dans son corps, il les paie (près
-  d'une seconde sur l'iPad).
+  `still(page)` attend la fin des transitions ; `widthOf(page)` donne la largeur de la fenêtre du
+  test ; `pressWhereItIs(page, locator)` appuie au milieu de l'élément, là où il est dessiné, du
+  doigt sur un projet tactile (`hasTouch`), à la souris sinon. Un test qui ne vaut pas pour un
+  projet se saute dans son `describe`, par `test.skip(({ projectName }) => …)` ou
+  `test.skip(({ viewport, hasTouch }) => …, raison)`, avant que son contexte et sa page ne soient
+  créés : sauté dans son corps, il les paie (près d'une seconde sur l'iPad). Un `test.describe`
+  sans titre regroupe les tests d'un même saut, sous une seule raison.
 - `layout-checks.ts` : les mesures, faites dans la page (`measureLayout`), et `expectLayout`, qui
   en attend le vide et joint le rapport `layout.json` au test. Une zone qui défile se déclare par
   `data-scroll` dans la console ; un identifiant, une clé ou une adresse qui peut se couper
@@ -152,9 +194,11 @@ Les specs :
   referme aussitôt pour rassembler ses résultats est celle que Firefox échoue le plus à fermer
   (ci-dessous), et le test attend alors jusqu'à son délai.
 
-Un test qui touche l'écran tape où l'élément est (`page.touchscreen.tap`) : `tap()` et `click()` de
-Playwright le font d'abord défiler jusqu'à lui, et la place statique d'un en-tête collant est le
-haut de la page.
+Un test qui touche l'écran tape où l'élément est (`page.touchscreen.tap`, par `pressWhereItIs`) :
+`tap()` et `click()` de Playwright le font d'abord défiler jusqu'à lui, et la place statique d'un
+en-tête collant est le haut de la page. `a11y.spec.ts` garde ce défilement : il vérifie ce qui
+s'ouvre, et un bouton au bas d'une page (la suppression d'un environnement) peut être sous le bord
+d'un téléphone.
 
 `test.only` est refusé (`forbidOnly`) : aucune CI ne le verrait. Pour un seul test :
 `pnpm --filter @repo/e2e e2e -g "<titre>" --project phone`. Un échec garde sa trace et une capture

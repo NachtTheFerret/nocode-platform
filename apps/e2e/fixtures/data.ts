@@ -31,10 +31,10 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 /** Counted by `workflows?counts=active`: the runs the engine still has to finish. */
 export const ACTIVE_STATUSES: readonly RunStatus[] = ["pending", "running", "sleeping", "waiting"];
 
-export type StepKind = "step" | "sleep" | "wait";
-export type StepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
+type StepKind = "step" | "sleep" | "wait";
+type StepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
 
-export interface FakeError {
+interface FakeError {
   name: string;
   message: string;
   stack?: string;
@@ -77,7 +77,7 @@ export interface FakeRun {
   truncated: boolean;
 }
 
-export interface FakeWorkflow {
+interface FakeWorkflow {
   slug: string;
   name: string;
   enabled: boolean;
@@ -86,7 +86,7 @@ export interface FakeWorkflow {
 }
 
 /** A uuid v7 of `at`, told apart from the others of the same instant by `sequence`. */
-export function uuid7(at: number, sequence: number) {
+function uuid7(at: number, sequence: number) {
   const time = Math.floor(at).toString(16).padStart(12, "0");
   const rest = sequence.toString(16).padStart(18, "0");
   return `${time.slice(0, 8)}-${time.slice(8)}-7${rest.slice(0, 3)}-8${rest.slice(3, 6)}-${rest.slice(6)}`;

@@ -7,7 +7,8 @@
 //   /garbage/…                a web page where the admin API should be: 200, not JSON;
 //   /live/<scope>/admin/v1/…  revision 1, plus the runs a test adds (POST …/control/runs);
 //   /r2/<app>/admin/v1/…      revision 3, the app `<app>` of DESCRIPTIONS: who it is, what it
-//                             serves, its workflows and their events (GET …/app).
+//                             serves, its workflows and their events (GET …/app), the filters
+//                             of the runs and their facets; its OpenAPI at /r2/<app>/docs-json.
 // Each prefix keeps a journal of what it was asked (GET <prefix>/control/requests), which
 // POST <prefix>/control/reset clears with the added runs. GET /health says it is up.
 // Run with `node fixtures/fake-admin-api.ts` (Node 26 strips the types); E2E_ADMIN_PORT sets the
@@ -27,7 +28,7 @@ import {
   SYNC,
   WORKFLOWS,
 } from "#fixtures/data";
-import { ADMIN_PORT } from "#fixtures/servers";
+import { ADMIN_PORT, type Journal } from "#fixtures/servers";
 
 const MAX_RUNS = 100;
 const MAX_STEPS = 2000;
@@ -47,14 +48,6 @@ class Refusal extends Error {
   }
 }
 const notFound = (method: string, path: string) => new Refusal(404, `Cannot ${method} ${path}`);
-
-interface Journal {
-  method: string;
-  /** The path under /admin/v1, still encoded as it came. */
-  path: string;
-  query: Record<string, string>;
-  authorized: boolean;
-}
 
 /** What each prefix was asked, and the runs added to each live scope. */
 const journals = new Map<string, Journal[]>();
@@ -169,7 +162,7 @@ function workflows(runs: readonly FakeRun[], revision: number, query: URLSearchP
   };
 }
 
-function engine(runs: readonly FakeRun[], revision = 1) {
+function engine(runs: readonly FakeRun[], revision: number) {
   const running = runs.filter((item) => item.status === "running");
   const overdue = runs.filter(
     (item) =>
@@ -419,10 +412,10 @@ const described = (
 });
 
 /**
- * What each app of the shop says of itself at revision 2 (GET /admin/v1/app): the chain of an
+ * What each app of the shop says of itself (GET /admin/v1/app, from revision 2): the chain of an
  * order, from its creation over HTTP to its label, across two APIs.
  */
-export const DESCRIPTIONS: Record<string, unknown> = {
+const DESCRIPTIONS: Record<string, unknown> = {
   api: {
     id: "api",
     port: 3000,
@@ -510,10 +503,10 @@ export const DESCRIPTIONS: Record<string, unknown> = {
 };
 
 /**
- * The OpenAPI an app of revision 2 serves at /docs-json, as a generated API does: its routes run
+ * The OpenAPI an app serves at /docs-json from revision 2, as a generated API does: its routes run
  * in a request, what they take and give, the health check, and the admin API, tagged apart.
  */
-export function openApiOf(app: string) {
+function openApiOf(app: string) {
   const routes: Record<string, unknown> = {
     "/health": {
       get: { operationId: "checkHealth", responses: { "200": { description: "" } } },
@@ -634,7 +627,6 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
     ((parts.length === 1 && ["workflows", "runs"].includes(parts[0]!)) ||
       (revision >= 1 && parts.length === 1 && ["meta", "engine"].includes(parts[0]!)) ||
       (revision >= 2 && parts.length === 1 && parts[0] === "app") ||
-      (revision >= 3 && parts.length === 2 && parts[0] === "runs" && parts[1] === "facets") ||
       (parts[0] === "runs" &&
         (parts.length === 2 || (parts.length === 4 && parts[2] === "steps"))));
   if (!known) {
@@ -680,7 +672,9 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
   if (id === undefined) {
     return listRuns(runs, query, revision);
   }
-  if (id === "facets") {
+  // Revision 3 serves runs/facets before runs/:id. Before it, or under it (runs/facets/steps/…),
+  // `facets` is the id of a run, which is not a UUID.
+  if (revision >= 3 && parts.length === 2 && id === "facets") {
     return facets(runs, query);
   }
   if (!UUID.test(id)) {
@@ -760,7 +754,7 @@ const server = createServer((request, response) => {
     if (path[0] === "control") {
       return send(response, 200, control(request, path[1], prefix));
     }
-    // Its OpenAPI, public: an API of revision 2 serves it.
+    // Its OpenAPI, public: an API serves it from revision 2.
     if (path.length === 1 && path[0] === "docs-json" && prefix.startsWith("r2/")) {
       return send(response, 200, openApiOf(prefix.slice("r2/".length)));
     }

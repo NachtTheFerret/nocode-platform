@@ -30,6 +30,7 @@ export interface StepOptions<T = unknown> {
   /**
    * Undoes the step once it has succeeded, if something fails later. It may run more than once,
    * so its effects must be idempotent; its steps have their keys under `undo:<key of this step>`.
+   * Its steps are never undone: an `undo` given to one of them does not run.
    */
   undo?: (ctx: WorkflowContext, output: T) => Promise<unknown>;
   /**
@@ -53,7 +54,7 @@ export interface RollbackOptions {
 }
 
 export interface WaitOptions {
-  /** What the payload must contain: `payload @> match`. */
+  /** What the payload must contain: `payload @> match`. Every value of it must be defined. */
   match?: Record<string, unknown>;
   timeout: Duration;
 }

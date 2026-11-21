@@ -53,11 +53,15 @@ afterEach(() => {
 });
 
 /**
- * The next call answers 500 with `chunks`, each given only once it is asked for: what it says is
- * how far the answer was read, and whether it was let go. An error breaks the answer off there, as
- * a connection that drops or the delay that runs out.
+ * The next call answers `status` with `chunks`, each given only once it is asked for: what it says
+ * is how far the answer was read, and whether it was let go. An error breaks the answer off there,
+ * as a connection that drops or the delay that runs out.
  */
-function refusedAnswer(chunks: (Uint8Array | Error)[]) {
+function streamedAnswer(
+  status: number,
+  chunks: (Uint8Array | Error)[],
+  headers: Record<string, string> = { "content-type": "text/plain" },
+) {
   const read = { bytes: 0, cancelled: false };
   let next = 0;
   const body = new ReadableStream<Uint8Array>(
@@ -81,11 +85,16 @@ function refusedAnswer(chunks: (Uint8Array | Error)[]) {
     },
     { highWaterMark: 0 },
   );
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(body, { status: 500, headers: { "content-type": "text/plain" } }),
-  );
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, { status, headers }));
   return read;
 }
+
+const refusedAnswer = (chunks: (Uint8Array | Error)[]) => streamedAnswer(500, chunks);
+
+const encoded = (text: string) => new TextEncoder().encode(text);
+
+/** What a success may answer at most. */
+const SUCCESS_READ = 8 * 1024 * 1024;
 
 describe("httpRequest", () => {
   it("sends no header for a value the run does not have", async () => {
@@ -231,7 +240,6 @@ describe("httpRequest", () => {
   // Only the bytes left unread may go on with the last character read: a failure shows the whole
   // of what came otherwise.
   describe("shows the whole of a refused answer", () => {
-    const encoded = (text: string) => new TextEncoder().encode(text);
     const failureOf = (...chunks: (Uint8Array | Error)[]) => {
       refusedAnswer(chunks);
       return httpRequest(
@@ -261,6 +269,70 @@ describe("httpRequest", () => {
       expect.soft(await failureOf(encoded(`${five}\n`))).toBe(answered(five));
       expect.soft(await failureOf(encoded("😀".repeat(500)))).toBe(answered("😀".repeat(500)));
       expect.soft(await failureOf(encoded("👍🏽".repeat(250)))).toBe(answered("👍🏽".repeat(250)));
+    });
+  });
+
+  // A service may answer gigabytes: the worker would hold all of it in memory.
+  describe("reads a success no further than 8 MiB", () => {
+    const chunk = new Uint8Array(64 * 1024).fill("y".charCodeAt(0));
+    const call = () =>
+      httpRequest({ method: "GET", url: `${url}big` }, { idempotencyKey: "k", attempt: 1 });
+
+    it("fails past it, and lets the rest go", async () => {
+      const read = streamedAnswer(
+        200,
+        Array.from({ length: 160 }, () => chunk),
+      );
+
+      await expect(call()).rejects.toThrow(
+        `GET ${url}big answered 200 with more than 8388608 bytes`,
+      );
+      expect(read.bytes).toBe(SUCCESS_READ + chunk.length);
+      expect(read.cancelled).toBe(true);
+    });
+
+    it("fails without reading it on a length announced over it", async () => {
+      const read = streamedAnswer(200, [chunk], { "content-length": String(SUCCESS_READ + 1) });
+
+      await expect(call()).rejects.toThrow("answered 200 with more than 8388608 bytes");
+      expect(read.bytes).toBe(0);
+      expect(read.cancelled).toBe(true);
+    });
+
+    // The length is then that of the encoded bytes, not of what is read.
+    it("reads an encoded success whatever its length", async () => {
+      streamedAnswer(200, [encoded('{"ok":true}')], {
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+        "content-length": String(SUCCESS_READ + 1),
+      });
+
+      expect((await call()).body).toEqual({ ok: true });
+    });
+
+    it("still parses JSON of 8 MiB exactly, in chunks", async () => {
+      // `{"data":"` and `"}` are 11 bytes.
+      const bytes = encoded(`{"data":"${"x".repeat(SUCCESS_READ - 11)}"}`);
+      const chunks = Array.from({ length: bytes.length / chunk.length }, (_, index) =>
+        bytes.subarray(index * chunk.length, (index + 1) * chunk.length),
+      );
+      streamedAnswer(200, chunks, {
+        "content-type": "application/json",
+        "content-length": String(bytes.length),
+      });
+
+      const response = await call();
+
+      expect(bytes.length).toBe(SUCCESS_READ);
+      expect(response.body.data).toHaveLength(SUCCESS_READ - 11);
+    });
+
+    it("fails on a success that breaks off", async () => {
+      streamedAnswer(200, [encoded('{"items":['), new TypeError("terminated")], {
+        "content-type": "application/json",
+      });
+
+      await expect(call()).rejects.toThrow("terminated");
     });
   });
 

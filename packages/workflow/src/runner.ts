@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { decode, encode, encodedSize, type Json } from "./codec";
+import { decode, encode, encodedSize, type Json, storableText } from "./codec";
 import type {
   Duration,
   RollbackOptions,
@@ -11,7 +11,7 @@ import type {
   WorkflowContext,
   WorkflowDb,
 } from "./context";
-import { toMilliseconds } from "./duration";
+import { MAX_DURATION_MS, toMilliseconds } from "./duration";
 import type { ExecutionOutcome, EngineLogger } from "./engine";
 import { swallowedStatement, WorkflowError } from "./errors";
 import { type FaultPoint, type Faults, SimulatedCrash } from "./faults";
@@ -46,15 +46,34 @@ function isHalt(error: unknown) {
   );
 }
 
-/** A failure must always be writable: the codec refuses these characters, this replaces them. */
-function storableText(text: string) {
-  return text.replaceAll("\0", "�").toWellFormed();
-}
-
 /** What the workflow gets for a step that failed for good: a refusal stays one, as in a request. */
 function stepFailure(stored: unknown): Error {
   const { status, message } = stored as { status?: number; message?: string };
   return status === undefined ? new StepFailedError(stored) : new WorkflowError(status, message);
+}
+
+/**
+ * Refuses a match without a value somewhere. The codec leaves such a key out, as JSON does: the
+ * match `{ orderId: undefined }` would become `{}`, which every payload contains, and the wait of
+ * one order would be released by the emission of any other.
+ */
+function assertMatchDefined(value: unknown, path: string) {
+  if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+    throw new Error(
+      `The match of a wait has no value at ${path}: every value of a match must be defined`,
+    );
+  }
+  // A date, as anything with a `toJSON`, is encoded as what that gives.
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    typeof (value as { toJSON?: unknown }).toJSON === "function"
+  ) {
+    return;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    assertMatchDefined(item, Array.isArray(value) ? `${path}[${key}]` : `${path}.${key}`);
+  }
 }
 
 function serializeError(error: unknown): Json {
@@ -114,11 +133,6 @@ interface RunningStep {
 }
 
 type Failure = { failed: true; error: unknown };
-
-type CallResult = { failed: false; encoded: Json } | Failure;
-
-/** `output` is what Postgres stored: a first execution sees what its replays will. */
-type AttemptResult = { failed: false; output: unknown } | Failure;
 
 type Settled<T> = { failed: false; value: T } | Failure;
 
@@ -259,11 +273,11 @@ class DurableContext implements WorkflowContext {
     step: RunningStep,
     info: StepInfo,
     fn: (info: StepInfo) => Promise<unknown>,
-  ): Promise<CallResult> {
+  ): Promise<Settled<Json>> {
     try {
       const value = await runningStep.run(step, () => fn(info));
       this.assertRunning();
-      return { failed: false, encoded: this.checkedOutput(value) };
+      return { failed: false, value: this.checkedOutput(value) };
     } catch (error) {
       if (isHalt(error)) {
         throw error;
@@ -321,7 +335,11 @@ class DurableContext implements WorkflowContext {
     if (result.failed) {
       return this.handleFailure(key, info.attempt, options, result.error, input);
     }
-    return this.completed(key, result.output, options);
+    const row = result.value;
+    this.execution.steps.set(key, row);
+    await this.fault("after-checkpoint", key);
+    // `row.output` is what Postgres stored: a first execution sees what its replays will.
+    return this.completed(key, row.output, options);
   }
 
   /** What a completed step gives. On a replay too, it puts its undo back on the list. */
@@ -339,7 +357,7 @@ class DurableContext implements WorkflowContext {
     info: StepInfo,
     fn: (info: StepInfo) => Promise<unknown>,
     input: Json | undefined,
-  ): Promise<AttemptResult> {
+  ): Promise<Settled<StepRow>> {
     // For the journal, and to check the lease before the effect: the transactional variant has
     // nothing to show before its commit.
     await this.guarded((tx) =>
@@ -353,11 +371,9 @@ class DurableContext implements WorkflowContext {
 
     await this.fault("before-checkpoint", key);
     const row = await this.guarded((tx) =>
-      this.writeCheckpoint(tx, key, info.attempt, result.encoded),
+      this.writeCheckpoint(tx, key, info.attempt, result.value),
     );
-    this.execution.steps.set(key, row);
-    await this.fault("after-checkpoint", key);
-    return { failed: false, output: row.output };
+    return { failed: false, value: row };
   }
 
   /** Exactly once: the function, its writes, its emissions and the checkpoint commit together. */
@@ -366,12 +382,11 @@ class DurableContext implements WorkflowContext {
     info: StepInfo,
     fn: (info: StepInfo) => Promise<unknown>,
     input: Json | undefined,
-  ): Promise<AttemptResult> {
+  ): Promise<Settled<StepRow>> {
     // What the function threw, told apart from a failure of the checkpoint or of the commit.
     let failure: Failure | undefined;
-    let row: StepRow;
     try {
-      row = await this.store.transaction(async (tx) => {
+      const row = await this.store.transaction(async (tx) => {
         const result = await this.callFunction({ key, tx }, info, fn);
         if (result.failed) {
           failure = result;
@@ -380,11 +395,12 @@ class DurableContext implements WorkflowContext {
         await this.fault("before-checkpoint", key);
         // Only now: held during the function, its lock would stop the heartbeat (see Store.guard).
         await this.store.guard(tx, this.runId, this.leaseOwner);
-        return this.writeCheckpoint(tx, key, info.attempt, result.encoded, {
+        return this.writeCheckpoint(tx, key, info.attempt, result.value, {
           startedWithTransaction: true,
           input,
         });
       });
+      return { failed: false, value: row };
     } catch (error) {
       if (failure) {
         return failure;
@@ -395,9 +411,6 @@ class DurableContext implements WorkflowContext {
       }
       throw haltOn(this.execution, error);
     }
-    this.execution.steps.set(key, row);
-    await this.fault("after-checkpoint", key);
-    return { failed: false, output: row.output };
   }
 
   private async handleFailure<T>(
@@ -413,8 +426,11 @@ class DurableContext implements WorkflowContext {
 
     if (attempts < (options.attempts ?? 1)) {
       // A retry is a sleep: the run is only claimed again when this is due, which is what spaces
-      // the attempts.
-      const wakeInMs = toMilliseconds(options.backoff ?? "1s") * 2 ** (attempts - 1);
+      // the attempts. Doubled each time, but no further than Postgres can add to a date.
+      const wakeInMs = Math.min(
+        toMilliseconds(options.backoff ?? "1s") * 2 ** (attempts - 1),
+        MAX_DURATION_MS,
+      );
       await this.guarded(async (tx) => {
         await this.store.writeStep(tx, this.runId, key, {
           status: "pending",
@@ -504,9 +520,13 @@ class DurableContext implements WorkflowContext {
   /** The latest first. An undo that fails stops nothing: only a halt comes out of here. */
   async undoFrom(index: number) {
     const { undos } = this.execution;
-    while (undos.length > index) {
-      await this.undo(undos.pop() as PendingUndo);
+    // Taken off first, as the steps of an undo put their own undos on the list: never run, these
+    // are dropped after.
+    const pending = undos.splice(index);
+    for (const undo of pending.toReversed()) {
+      await this.undo(undo);
     }
+    undos.splice(index);
   }
 
   /** Its row says that it is over: a rollback, or a replay of one, does not come back to it. */
@@ -570,9 +590,12 @@ class DurableContext implements WorkflowContext {
 
     if (!known) {
       // Before any guarded write: what throws inside one halts the run. An undeclared event or a
-      // match the codec refuses must fail the workflow instead.
+      // match the codec refuses, or that has no value somewhere, must fail the workflow instead.
       this.execution.deps.registry.requireEvent(event);
       const timeoutMs = toMilliseconds(options.timeout);
+      if (options.match) {
+        assertMatchDefined(options.match, "match");
+      }
       // Encoded as the payloads are, since `@>` compares what is stored.
       const match = options.match && encode(options.match);
       // Committed before looking for an emission: one that comes after the look finds the wait.

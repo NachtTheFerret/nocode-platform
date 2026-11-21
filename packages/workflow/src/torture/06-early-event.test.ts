@@ -126,6 +126,32 @@ describe("an emission before the workflow reaches its waitFor", () => {
     expect((await t.stepOf(runId, "paid")).matchedOccurrenceId).toBe(occurrence);
   });
 
+  // Left out by the codec, as by JSON, the key would leave a match that every payload contains.
+  it.each<[string, Record<string, unknown>]>([
+    ["match.orderId", { orderId: undefined }],
+    ["match.customer.id", { customer: { id: undefined } }],
+  ])(
+    "fails the run on a match without a value at %s, and registers no wait",
+    async (path, match) => {
+      const workflow = testWorkflow("wait", (ctx) =>
+        ctx.waitFor("paid", "order.paid", { match, timeout: "30s" }),
+      );
+      const engine = await t.engine({ workflows: [workflow], events: [paid], roles: false });
+      const runId = await engine.trigger(workflow.slug, {});
+
+      expect(await engine.execute(runId)).toBe("failed");
+      expect((await t.runOf(runId)).error).toMatchObject({
+        message: expect.stringContaining(` ${path}:`),
+      });
+      expect(await t.stepsOf(runId)).toEqual([]);
+
+      await engine.emit("order.paid", { orderId: 2 });
+      expect(await engine.dispatchOnce()).toBe(1);
+      expect((await t.runOf(runId)).status).toBe("failed");
+      expect(await t.stepsOf(runId)).toEqual([]);
+    },
+  );
+
   it("is consumed when emitted after the run began, from a transaction opened before", async () => {
     const gate = t.gate();
     const emitter = testWorkflow("emitter", (ctx) =>

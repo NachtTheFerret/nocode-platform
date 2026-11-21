@@ -141,12 +141,14 @@ Options de `ctx.step` :
 - `input` : une fonction qui donne ce sur quoi l'étape travaille, pour le journal (`steps.input`).
   Elle n'est appelée que quand l'étape s'exécute, jamais au rejeu ni dans une requête. Le moteur ne
   fait que l'afficher : si elle échoue ou si le résultat est trop gros, l'étape continue. Ce qu'elle
-  rend reste en base : n'y mets pas de secret.
+  rend reste en base : n'y mettez pas de secret.
 
 Options de `ctx.waitFor` :
 
 - `timeout` : délai maximum, obligatoire.
-- `match` : ce que le contenu de l'événement doit contenir, par exemple `{ orderId: 1 }`.
+- `match` : ce que le contenu de l'événement doit contenir, par exemple `{ orderId: 1 }`. Chaque
+  valeur de `match` doit être définie, à toute profondeur : sinon le run échoue, car une clé à
+  `undefined` laisserait passer n'importe quel contenu.
 
 ## Exemples
 
@@ -283,6 +285,7 @@ flowchart LR
 - Un `undo` qui échoue n'arrête pas les suivants. Il reste visible dans le journal, sous la clé
   `undo:<clé de l'étape>`.
 - Un `undo` peut s'exécuter plusieurs fois : son effet doit être idempotent.
+- Les étapes d'un `undo` ne sont jamais défaites : un `undo` donné à l'une d'elles ne s'exécute pas.
 - Avec `rollbackOnFailure: false` dans `defineWorkflow`, un run en échec ne défait rien.
 
 ### Choisir quoi faire avec `try`, `catch` et `finally`
@@ -360,6 +363,8 @@ faire tourner en même temps.
 - **Le dispatcher** distribue les événements émis : il crée les runs abonnés et débloque les attentes.
 - **La tâche de rattrapage** vérifie chaque seconde dans Postgres ce qui doit repartir parmi les
   runs de son application : pauses terminées, délais dépassés, workers morts, réveils perdus.
+  Quand un réveil n'a pas pu partir, le dispatcher n'en envoie plus d'autres jusqu'à sa prochaine
+  passe : leurs runs restent dus dans Postgres, et le rattrapage les réveille.
 
 Les délais et les baux suivent la seule horloge de Postgres, jamais celle du worker. Un réveil porte
 l'heure à laquelle Postgres a rendu le run dû : si cette horloge recule ensuite, comme celle d'une
@@ -430,7 +435,10 @@ abandonnée, ce qui libère sa connexion ; une réponse de plusieurs mégaoctets
 pas en mémoire, et l'appel échoue dès ces caractères reçus. Une réponse coupée en route montre tout
 ce qui en est arrivé. La lecture s'arrête aussi à 2 004 octets, de quoi lire 501 caractères d'un
 point de code chacun : une écriture dont les caractères en prennent plusieurs (le devanagari, les
-émojis composés) en montre moins.
+émojis composés) en montre moins. Un appel réussi est lu jusqu'à 8 Mio : au-delà, la lecture
+s'arrête, la connexion est libérée et l'appel échoue (`answered 200 with more than 8388608 bytes`) ;
+une longueur annoncée (`content-length`) plus grande le fait échouer sans rien lire, sauf si la
+réponse est compressée. Une réponse réussie coupée en route fait échouer l'appel.
 
 Une app bundlée par Rspack doit aussi déclarer les dépendances externes de ce package.
 

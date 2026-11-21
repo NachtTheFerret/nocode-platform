@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import type { WorkflowContext } from "../context";
 import { WorkflowError } from "../errors";
-import { FaultPlan } from "../faults";
+import { FaultPlan, type FaultRule } from "../faults";
 import { defineWorkflow } from "../registry";
 import { recordEffect, testWorkflow } from "../testing/fixtures";
 import { useHarness } from "../testing/harness";
@@ -162,6 +162,46 @@ describe("the undo of a step", () => {
 
     expect(plan.fired).toHaveLength(1);
     expect(refunds).toEqual({ first: 1, second: 1 });
+  });
+
+  // A refund undone in turn would leave the customer charged.
+  it.each<[string, FaultRule[]]>([
+    ["without a crash", []],
+    [
+      "after a crash in the middle of the rollback",
+      [{ point: "after-checkpoint", stepKey: "undo:charge.refund" }],
+    ],
+  ])("never undoes the steps of an undo: %s", async (_when, rules) => {
+    const log: string[] = [];
+    const workflow = testWorkflow("order", async (ctx) => {
+      await ctx.step("charge", async () => "charged", {
+        undo: (undo) =>
+          undo.step(
+            "refund",
+            async () => {
+              log.push("refund");
+              return "refunded";
+            },
+            {
+              undo: async () => {
+                log.push("charge again");
+              },
+            },
+          ),
+      });
+      await ctx.step("fails", boom());
+    });
+    const plan = new FaultPlan(...rules);
+    const engine = await t.engine({ workflows: [workflow], faults: plan });
+
+    const run = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
+
+    expect(plan.fired).toHaveLength(rules.length);
+    expect(log).toEqual(["refund"]);
+    expect((await t.stepOf(run.id, "undo:charge")).status).toBe("completed");
+    expect((await t.stepsOf(run.id)).map((step) => step.stepKey)).not.toContain(
+      "undo:undo:charge.refund",
+    );
   });
 
   it("does not run when the workflow says so", async () => {

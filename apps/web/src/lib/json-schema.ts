@@ -1,3 +1,5 @@
+import { plural } from "#src/lib/format";
+
 // What the console reads of a JSON Schema from the OpenAPI of an API: the fields of a body or of
 // a response, in words, and a value that fits it for an example of a call.
 
@@ -89,10 +91,10 @@ export function rulesOf(schema: JsonSchema): string[] {
   bound("maximum", (value) => `${value} au plus`);
   bound("exclusiveMinimum", (value) => `plus de ${value}`);
   bound("exclusiveMaximum", (value) => `moins de ${value}`);
-  bound("minLength", (value) => `${value} caractère${value > 1 ? "s" : ""} au moins`);
-  bound("maxLength", (value) => `${value} caractère${value > 1 ? "s" : ""} au plus`);
-  bound("minItems", (value) => `${value} élément${value > 1 ? "s" : ""} au moins`);
-  bound("maxItems", (value) => `${value} élément${value > 1 ? "s" : ""} au plus`);
+  bound("minLength", (value) => `${value} ${plural(value, "caractère")} au moins`);
+  bound("maxLength", (value) => `${value} ${plural(value, "caractère")} au plus`);
+  bound("minItems", (value) => `${value} ${plural(value, "élément")} au moins`);
+  bound("maxItems", (value) => `${value} ${plural(value, "élément")} au plus`);
   if (typeof schema.pattern === "string") {
     rules.push(`de la forme ${schema.pattern}`);
   }

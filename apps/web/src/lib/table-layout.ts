@@ -17,8 +17,7 @@ import { useMemo } from "react";
 
 import {
   type ColumnPreferences,
-  getPreferences,
-  setPreferences,
+  resetTablePreferences,
   setTablePreferences,
   usePreference,
 } from "#src/lib/preferences";
@@ -86,12 +85,7 @@ export function useColumnLayout(
     state,
     save,
     /** Back to the layout of the table: its entry in the preferences goes. */
-    reset: () =>
-      setPreferences({
-        tables: Object.fromEntries(
-          Object.entries(getPreferences().tables).filter(([id]) => id !== tableId),
-        ),
-      }),
+    reset: () => resetTablePreferences(tableId),
     onColumnVisibilityChange: (updater: Updater<ColumnVisibilityState>) => {
       const next = functionalUpdate(updater, state.columnVisibility);
       save({ hidden: columnIds.filter((id) => next[id] === false) });

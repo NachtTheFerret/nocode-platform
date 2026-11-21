@@ -96,6 +96,34 @@ describe("the icon and the colour of a project and of an environment", () => {
     expect(sent[0]).toMatchObject({ icon: null, color: "green" });
   });
 
+  it("marks a project with no icon by the first character of its name, a whole emoji", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          { ...project, name: "🚀 Fusée" },
+          { ...project, id: "00000000-0000-4000-8000-0000000000e1", slug: "ete", name: "été" },
+          {
+            ...project,
+            id: "00000000-0000-4000-8000-0000000000e2",
+            slug: "equipe",
+            name: "👩‍💻 Équipe",
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp("/");
+    /** The mark beside the name of a project, in its card: hidden from a screen reader. */
+    const markOf = async (name: string) => {
+      const heading = screen.getByRole("heading", { name, level: 2 });
+      await expect.element(heading).toBeVisible();
+      return heading.element().querySelector("[aria-hidden]")?.textContent;
+    };
+
+    expect(await markOf("🚀 Fusée")).toBe("🚀");
+    expect(await markOf("été")).toBe("é");
+    expect(await markOf("👩‍💻 Équipe")).toBe("👩‍💻");
+  });
+
   it("chooses them in the settings of a project, and sends them with its name", async () => {
     const sent: unknown[] = [];
     worker.use(

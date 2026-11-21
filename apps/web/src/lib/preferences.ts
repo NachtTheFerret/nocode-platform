@@ -27,6 +27,9 @@ const columnsSchema = z.object({
 });
 export type ColumnPreferences = z.infer<typeof columnsSchema>;
 
+/** The layout of a table the viewer has not arranged: its columns as the table gives them. */
+const NO_LAYOUT: ColumnPreferences = columnsSchema.parse({});
+
 export const preferencesSchema = z.object({
   theme: z.enum(["dark", "light", "system"]).catch("dark"),
   density: z.enum(["compact", "comfort"]).catch("compact"),
@@ -145,8 +148,15 @@ export function resetPreferences(keys?: (keyof Preferences)[]) {
 }
 
 export function setTablePreferences(table: string, change: Partial<ColumnPreferences>) {
-  const before = current.tables[table] ?? { order: [], hidden: [], sizes: {}, pinned: [] };
+  const before = current.tables[table] ?? NO_LAYOUT;
   setPreferences({ tables: { ...current.tables, [table]: { ...before, ...change } } });
+}
+
+/** Back to the layout a table gives its columns: its entry in the preferences goes. */
+export function resetTablePreferences(table: string) {
+  setPreferences({
+    tables: Object.fromEntries(Object.entries(current.tables).filter(([id]) => id !== table)),
+  });
 }
 
 /** The background of each theme in sRGB (`--background` of styles.css), for the browser around it. */

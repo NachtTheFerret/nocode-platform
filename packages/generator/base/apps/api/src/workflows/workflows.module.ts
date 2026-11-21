@@ -53,15 +53,16 @@ function catalogOf(discovery: DiscoveryService): WorkflowCatalog {
   for (const wrapper of discovery.getProviders({ metadataKey: WorkflowMetadata.KEY })) {
     const options = discovery.getMetadataByDecorator(WorkflowMetadata, wrapper);
     if (options && wrapper.metatype) {
-      // The engine gets the workflow alone: its trigger and its code.
-      const { route, emits, waits, ...workflow } = options;
+      // The engine gets the workflow alone: its trigger and its code. What it does seen from
+      // outside, its documentation and its module included, is for the admin API.
+      const { route, emits, waits, description, module: filedIn, ...workflow } = options;
       const definition = defineWorkflow({
         ...workflow,
         // The instance Nest made, with what it injected: there when a run starts.
         run: (ctx, input) => (wrapper.instance as WorkflowRun).run(ctx, input),
       });
       definitions.set(wrapper.metatype, definition);
-      descriptions.set(definition, { route, emits, waits });
+      descriptions.set(definition, { route, emits, waits, description, module: filedIn });
     }
   }
   const events = new Map<string, EventDefinition>();

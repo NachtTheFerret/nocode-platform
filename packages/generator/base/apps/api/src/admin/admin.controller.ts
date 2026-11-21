@@ -1,5 +1,4 @@
 import {
-  applyDecorators,
   Controller,
   Get,
   Inject,
@@ -13,8 +12,6 @@ import {
   ApiBearerAuth,
   ApiNotFoundResponse,
   ApiOkResponse,
-  ApiParam,
-  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
@@ -72,6 +69,10 @@ const appResponse = z
         slug: z.string(),
         name: z.string(),
         version: z.int(),
+        /** Its documentation, in Markdown, as its current version gives it. */
+        description: z.string().nullable(),
+        /** The module of the definition it is filed in (`orders/shipping`); none at the root. */
+        module: z.string().nullable(),
         inRequest: z.boolean(),
         versions: z.array(
           z.object({
@@ -138,18 +139,27 @@ const at = z.iso.datetime({ offset: true }).transform((value) => new Date(value)
 const milliseconds = z.coerce.number().int().min(0);
 const words = z.string().trim().min(1).max(200);
 
-/** Which runs (revision 3: several workflows and statuses, and every other condition). */
+/**
+ * Which runs (revision 3: several workflows and statuses, and every other condition). OpenAPI
+ * says its parameters from it, with the description of each.
+ */
 const conditionsQuery = z.object({
-  workflow: listOf(z.string().min(1)).optional(),
-  status: listOf(runStatus).optional(),
+  workflow: listOf(z.string().min(1))
+    .optional()
+    .meta({ description: "One slug, or several with commas" }),
+  status: listOf(runStatus)
+    .optional()
+    .meta({ description: `One status, or several with commas: ${RUN_STATUSES.join(", ")}` }),
   version: z.coerce.number().int().min(1).optional(),
-  from: at.optional(),
-  to: at.optional(),
-  minDuration: milliseconds.optional(),
+  from: at.optional().meta({ description: "Started at this instant or after" }),
+  to: at.optional().meta({ description: "Started before this instant" }),
+  minDuration: milliseconds
+    .optional()
+    .meta({ description: "In milliseconds, to its end or to now" }),
   maxDuration: milliseconds.optional(),
-  error: words.optional(),
-  step: z.string().min(1).max(500).optional(),
-  input: words.optional(),
+  error: words.optional().meta({ description: "Words of its error, whatever their case" }),
+  step: z.string().min(1).max(500).optional().meta({ description: "It has a step of this key" }),
+  input: words.optional().meta({ description: "Words of its input, whatever their case" }),
 });
 const runsQuery = conditionsQuery.extend({
   sort: z.enum(RUN_SORTS).default("createdAt"),
@@ -165,59 +175,6 @@ const facetsResponse = z
   })
   .meta({ id: "AdminRunFacets" });
 
-/** The parameters of a filter of runs, as OpenAPI says them. */
-const CONDITIONS = [
-  ApiQuery({
-    name: "workflow",
-    required: false,
-    description: "One slug, or several with commas",
-    schema: { type: "string" },
-  }),
-  ApiQuery({
-    name: "status",
-    required: false,
-    description: `One status, or several with commas: ${RUN_STATUSES.join(", ")}`,
-    schema: { type: "string" },
-  }),
-  ApiQuery({ name: "version", required: false, schema: { type: "integer", minimum: 1 } }),
-  ApiQuery({
-    name: "from",
-    required: false,
-    description: "Started at this instant or after",
-    schema: { type: "string", format: "date-time" },
-  }),
-  ApiQuery({
-    name: "to",
-    required: false,
-    description: "Started before this instant",
-    schema: { type: "string", format: "date-time" },
-  }),
-  ApiQuery({
-    name: "minDuration",
-    required: false,
-    description: "In milliseconds, to its end or to now",
-    schema: { type: "integer", minimum: 0 },
-  }),
-  ApiQuery({ name: "maxDuration", required: false, schema: { type: "integer", minimum: 0 } }),
-  ApiQuery({
-    name: "error",
-    required: false,
-    description: "Words of its error, whatever their case",
-    schema: { type: "string" },
-  }),
-  ApiQuery({
-    name: "step",
-    required: false,
-    description: "It has a step of this key",
-    schema: { type: "string" },
-  }),
-  ApiQuery({
-    name: "input",
-    required: false,
-    description: "Words of its input, whatever their case",
-    schema: { type: "string" },
-  }),
-];
 const runsResponse = z
   .object({ runs: z.array(runSummary), next: z.uuid().nullable() })
   .meta({ id: "AdminRuns" });
@@ -322,11 +279,6 @@ export class AdminController {
 
   /** `counts=active` counts the runs that are not finished only: cheap on a big table. */
   @Get("workflows")
-  @ApiQuery({
-    name: "counts",
-    required: false,
-    schema: { type: "string", enum: [...WORKFLOW_COUNTS], default: "all" },
-  })
   @SerializeOptions({ schema: workflowsResponse })
   @ApiOkResponse({ standardSchema: workflowsResponse })
   async adminListWorkflows(
@@ -344,15 +296,6 @@ export class AdminController {
   }
 
   @Get("runs")
-  @applyDecorators(...CONDITIONS)
-  @ApiQuery({ name: "sort", required: false, schema: { type: "string", enum: [...RUN_SORTS] } })
-  @ApiQuery({ name: "order", required: false, schema: { type: "string", enum: ["asc", "desc"] } })
-  @ApiQuery({ name: "after", required: false, schema: { type: "string", format: "uuid" } })
-  @ApiQuery({
-    name: "limit",
-    required: false,
-    schema: { type: "integer", minimum: 1, maximum: MAX_RUNS },
-  })
   @SerializeOptions({ schema: runsResponse })
   @ApiOkResponse({ standardSchema: runsResponse })
   async adminListRuns(@Query({ schema: runsQuery }) query: z.output<typeof runsQuery>) {
@@ -361,7 +304,6 @@ export class AdminController {
 
   /** Revision 3: how many runs a filter keeps by status, workflow and version. */
   @Get("runs/facets")
-  @applyDecorators(...CONDITIONS)
   @SerializeOptions({ schema: facetsResponse })
   @ApiOkResponse({ standardSchema: facetsResponse })
   async adminRunFacets(
@@ -371,7 +313,6 @@ export class AdminController {
   }
 
   @Get("runs/:id")
-  @ApiParam({ name: "id", required: true, schema: { type: "string", format: "uuid" } })
   @SerializeOptions({ schema: runResponse })
   @ApiOkResponse({ standardSchema: runResponse })
   async adminReadRun(@Param({ schema: runParams }) { id }: z.output<typeof runParams>) {
@@ -384,8 +325,6 @@ export class AdminController {
 
   /** The key of a step is its path (`notify.3.send_mail`): encoded as a URL segment. */
   @Get("runs/:id/steps/:key")
-  @ApiParam({ name: "id", required: true, schema: { type: "string", format: "uuid" } })
-  @ApiParam({ name: "key", required: true, schema: { type: "string" } })
   @SerializeOptions({ schema: stepResponse })
   @ApiOkResponse({ standardSchema: stepResponse })
   async adminReadStep(@Param({ schema: stepParams }) { id, key }: z.output<typeof stepParams>) {

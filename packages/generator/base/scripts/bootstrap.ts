@@ -25,13 +25,61 @@ function envFolders() {
   );
 }
 
-// The passwords of an existing docker/.env are kept: the volume of the database was made with them.
-const dockerEnv = join(root, "docker", ".env");
-const known = existsSync(dockerEnv) ? parseEnv(readFileSync(dockerEnv, "utf8")) : {};
+const folders = envFolders();
+/** The .env of each folder, read once; none for a folder that has none yet. */
+const existing = new Map(
+  folders.map((folder) => {
+    const path = join(root, folder, ".env");
+    return [folder, existsSync(path) ? readFileSync(path, "utf8") : undefined] as const;
+  }),
+);
+
 const secret = () => randomBytes(24).toString("hex");
+
+/** The hosts of the Postgres of docker/compose.yaml, which publishes its port on 127.0.0.1. */
+const DOCKER_HOSTS = new Set(["localhost", "127.0.0.1"]);
+
+/** Whether a URL leads to the Postgres of docker/compose.yaml: another has passwords of its own. */
+const toDockerPostgres = (url: URL) =>
+  url.protocol.startsWith("postgres") && DOCKER_HOSTS.has(url.hostname.toLowerCase());
+
+/** The password a URL of an existing .env gives the role: what the apps connect with. */
+function passwordOf(role: string) {
+  for (const content of existing.values()) {
+    for (const value of Object.values(parseEnv(content ?? ""))) {
+      const url = value === undefined ? null : URL.parse(value);
+      if (url && toDockerPostgres(url) && url.username === role && url.password !== "") {
+        return decodeURIComponent(url.password);
+      }
+    }
+  }
+  return undefined;
+}
+
+// The passwords of docker/.env, else those the apps connect with (docker/.env alone was deleted),
+// else new ones. After infra:up, 03-role-passwords.sh gives them to the roles: a volume made with
+// others follows.
+const known = parseEnv(existing.get("docker") ?? "");
 const postgres = known.POSTGRES_PASSWORD ?? secret();
-const readWrite = known.APP_RW_PASSWORD ?? secret();
-const readOnly = known.APP_RO_PASSWORD ?? secret();
+const readWrite = known.APP_RW_PASSWORD ?? passwordOf("app_rw") ?? secret();
+const readOnly = known.APP_RO_PASSWORD ?? passwordOf("app_ro") ?? secret();
+
+/** A URL of a .env with a role of the project and its password, up to a space or a quote. */
+const ROLE_URL = /(postgres(?:ql)?:\/\/(app_rw|app_ro)):[^@\s]*(@[^\s"'`]*)/g;
+
+/**
+ * The URLs of a .env that lead to the Postgres of docker/compose.yaml, with the passwords of its
+ * roles; one to another Postgres keeps its own. A `$` in a password is no replacement pattern.
+ */
+const withPasswords = (env: string) =>
+  env.replaceAll(ROLE_URL, (whole: string, user: string, role: string, rest: string) => {
+    const url = URL.parse(whole);
+    if (url === null || !toDockerPostgres(url)) {
+      return whole;
+    }
+    const password = role === "app_rw" ? readWrite : readOnly;
+    return `${user}:${encodeURIComponent(password)}${rest}`;
+  });
 
 /**
  * The key of the admin API, in development: the same for every app, as the console of the
@@ -40,48 +88,58 @@ const readOnly = known.APP_RO_PASSWORD ?? secret();
  */
 const ADMIN_KEY = /^ADMIN_API_KEY=(.*)$/m;
 const localKey =
-  envFolders()
-    .map((folder) => join(root, folder, ".env"))
-    .filter((path) => existsSync(path))
-    .map((path) => ADMIN_KEY.exec(readFileSync(path, "utf8"))?.[1]?.trim() ?? "")
+  [...existing.values()]
+    .map((content) => ADMIN_KEY.exec(content ?? "")?.[1]?.trim() ?? "")
     .find((key) => key !== "") ?? secret();
 
-for (const folder of envFolders()) {
+for (const folder of folders) {
   const target = join(root, folder, ".env");
   const example = readFileSync(join(root, folder, ".env.example"), "utf8");
-  if (existsSync(target)) {
+  const kept = existing.get(folder);
+  if (kept !== undefined) {
+    // Its URLs to the Postgres of docker/compose.yaml take the passwords the roles are given: those
+    // of docker/.env, which differ when an earlier bootstrap wrote docker/.env again on its own.
+    // A URL to another Postgres stays as it is.
+    let env = withPasswords(kept);
+    if (env !== kept) {
+      console.log(`Gave ${folder}/.env the passwords of docker/.env`);
+    }
     // An app made before the admin API gets its key, and keeps the rest; one made when each app
     // had a key of its own takes that of the others. A key left empty on purpose closes the admin
     // API: it stays so.
-    const kept = readFileSync(target, "utf8");
-    const key = ADMIN_KEY.exec(kept)?.[1]?.trim();
+    const key = ADMIN_KEY.exec(env)?.[1]?.trim();
     if (ADMIN_KEY.test(example) && key === undefined) {
-      writeFileSync(target, `${kept.trimEnd()}\nADMIN_API_KEY=${localKey}\n`);
+      env = `${env.trimEnd()}\nADMIN_API_KEY=${localKey}\n`;
       console.log(`Added the key of the admin API to ${folder}/.env`);
     } else if (key !== undefined && key !== "" && key !== localKey) {
-      writeFileSync(target, kept.replace(ADMIN_KEY, `ADMIN_API_KEY=${localKey}`));
+      env = env.replace(ADMIN_KEY, () => `ADMIN_API_KEY=${localKey}`);
       console.log(`Gave ${folder}/.env the key of the admin API of the other apps`);
-    } else {
+    }
+    if (env === kept) {
       console.log(`Kept ${folder}/.env`);
+    } else {
+      writeFileSync(target, env);
     }
     continue;
   }
-  const env = example
-    .replace(ADMIN_KEY, `ADMIN_API_KEY=${localKey}`)
-    .replace(/^POSTGRES_PASSWORD=.*$/m, `POSTGRES_PASSWORD=${postgres}`)
-    .replace(/^APP_RW_PASSWORD=.*$/m, `APP_RW_PASSWORD=${readWrite}`)
-    .replace(/^APP_RO_PASSWORD=.*$/m, `APP_RO_PASSWORD=${readOnly}`)
-    .replaceAll(/\/\/app_rw:[^@]*@/g, `//app_rw:${readWrite}@`)
-    .replaceAll(/\/\/app_ro:[^@]*@/g, `//app_ro:${readOnly}@`);
+  const env = withPasswords(
+    example
+      .replace(ADMIN_KEY, () => `ADMIN_API_KEY=${localKey}`)
+      .replace(/^POSTGRES_PASSWORD=.*$/m, () => `POSTGRES_PASSWORD=${postgres}`)
+      .replace(/^APP_RW_PASSWORD=.*$/m, () => `APP_RW_PASSWORD=${readWrite}`)
+      .replace(/^APP_RO_PASSWORD=.*$/m, () => `APP_RO_PASSWORD=${readOnly}`),
+  );
   writeFileSync(target, env);
   console.log(`Created ${folder}/.env`);
 }
 
+const compose =
+  "docker compose -f docker/compose.yaml exec -T postgres /docker-entrypoint-initdb.d";
 run("pnpm infra:up");
 // Again: it brings back the database of the tests if it was dropped, and leaves what exists.
-run(
-  "docker compose -f docker/compose.yaml exec -T postgres /docker-entrypoint-initdb.d/02-test-database.sh",
-);
+run(`${compose}/02-test-database.sh`);
+// The roles take the passwords of docker/.env, before anything connects with them.
+run(`${compose}/03-role-passwords.sh`);
 const migrations = join(root, "packages", "db", "migrations");
 const hasMigrations =
   existsSync(migrations) &&

@@ -23,6 +23,7 @@ import { HttpAdapterHost } from "@nestjs/core";
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiNoContentResponse,
@@ -93,10 +94,13 @@ const breakpointsResponse = z
 const runParams = z.object({ id: z.uuid() });
 const startBody = z.object({ workflow: z.string().min(1), input: z.unknown() });
 const startedResponse = z.object({ id: z.uuid() }).meta({ id: "AdminTestStarted" });
-const resumeBody = z.object({
-  /** Until the next step only. */
-  step: z.boolean().optional(),
-});
+/** No body at all: to its end. */
+const resumeBody = z
+  .object({
+    /** Until the next step only. */
+    step: z.boolean().optional(),
+  })
+  .default({});
 
 const emitBody = z.object({ event: z.string().min(1), payload: z.unknown() });
 const emittedResponse = z.object({ id: z.uuid() }).meta({ id: "AdminTestEmitted" });
@@ -124,6 +128,16 @@ const emissionsResponse = z
   .meta({ id: "AdminTestEmissions" });
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+
+/**
+ * Whether a path leads to the admin API once the URL is read as fetch reads it: whatever its
+ * case, and with its dot segments (`/x/../admin`, `/%2e/admin`) and its backslashes resolved.
+ */
+function isAdminPath(path: string) {
+  const pathname = URL.parse(`http://127.0.0.1${path}`)?.pathname;
+  return pathname === undefined || /^\/admin(\/|$)/i.test(pathname);
+}
+
 const requestBody = z.object({
   method: z.enum(METHODS),
   /** A path of the app and its query: `/orders?status=paid`. Never one of the admin API. */
@@ -131,8 +145,17 @@ const requestBody = z.object({
     .string()
     .max(2048)
     .regex(/^\/(?!\/)/, "A path of the app, from its root")
-    .refine((path) => !/^\/admin(\/|$|\?)/.test(path), "Not a route of the admin API"),
-  headers: z.record(z.string().regex(/^[A-Za-z0-9-]+$/), z.string().max(8192)).optional(),
+    .refine((path) => !isAdminPath(path), "Not a route of the admin API"),
+  /** Values fetch sends as they are: Latin-1, on one line. */
+  headers: z
+    .record(
+      z.string().regex(/^[A-Za-z0-9-]+$/),
+      z
+        .string()
+        .max(8192)
+        .regex(/^[\t\x20-\x7e\x80-\xff]*$/, "Latin-1 on one line"),
+    )
+    .optional(),
   /** Sent as JSON. */
   body: z.unknown().optional(),
 });
@@ -147,8 +170,19 @@ const answerResponse = z
   })
   .meta({ id: "AdminTestAnswer" });
 
-/** Headers the request does not take from the caller: the app's own, or the transport's. */
-const OWN_HEADERS = new Set(["host", "content-length", "connection", "transfer-encoding"]);
+/**
+ * Headers the request does not take from the caller: the app's own, or the transport's, some of
+ * which fetch refuses outright.
+ */
+const OWN_HEADERS = new Set([
+  "host",
+  "content-length",
+  "connection",
+  "transfer-encoding",
+  "keep-alive",
+  "upgrade",
+  "expect",
+]);
 
 /**
  * The test mode of the console of the platform, in development only (`meta.test`): breakpoints,
@@ -215,6 +249,8 @@ export class AdminTestController {
   @HttpCode(204)
   @ApiNoContentResponse({ description: "It goes on" })
   @ApiConflictResponse({ description: "It is not stopped at a breakpoint" })
+  // Its schema stays that of resumeBody: OpenAPI only learns that it may be left out.
+  @ApiBody({ required: false })
   async adminTestResumeRun(
     @Param({ schema: runParams }) { id }: z.output<typeof runParams>,
     @Body({ schema: resumeBody }) { step }: z.output<typeof resumeBody>,
@@ -285,6 +321,8 @@ export class AdminTestController {
   @HttpCode(200)
   @SerializeOptions({ schema: answerResponse })
   @ApiOkResponse({ standardSchema: answerResponse })
+  @ApiBadRequestResponse({ description: "A path of the admin API, or a header fetch cannot send" })
+  @ApiConflictResponse({ description: "The app does not listen yet, or the route did not answer" })
   async adminTestSendRequest(@Body({ schema: requestBody }) request: z.output<typeof requestBody>) {
     const address = this.adapter.httpAdapter.getHttpServer().address() as AddressInfo | null;
     if (!address) {
@@ -306,8 +344,14 @@ export class AdminTestController {
         redirect: "manual",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-    } catch {
-      throw new ConflictException(`The route did not answer within ${REQUEST_TIMEOUT_MS / 1000} s`);
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new ConflictException(
+          `The route did not answer within ${REQUEST_TIMEOUT_MS / 1000} s`,
+        );
+      }
+      // Another failure, as a connection closed before the answer: what the transport says of it.
+      throw new ConflictException(`The route did not answer: ${reasonOf(error)}`);
     }
     const { text, truncated } = await startOf(response, MAX_ANSWER_BYTES);
     return {
@@ -319,11 +363,15 @@ export class AdminTestController {
     };
   }
 
-  /** Whether the engine of this app runs the workflow: not one run in a request only. */
+  /**
+   * Whether the engine of this app starts runs of the workflow: its current version, the highest,
+   * is not run in a request. One moved to HTTP keeps its old version for the runs under way only.
+   */
   private runsHere(workflow: string) {
-    return [...this.catalog.definitions.values()].some(
-      (definition) => definition.slug === workflow && definition.trigger.type !== "http",
-    );
+    const current = [...this.catalog.definitions.values()]
+      .filter((definition) => definition.slug === workflow)
+      .toSorted((a, b) => b.version - a.version)[0];
+    return current !== undefined && current.trigger.type !== "http";
   }
 
   /** A run this app has the code for: its own runs are let go on here, not in another app. */
@@ -342,7 +390,19 @@ function refusalOf(error: unknown) {
   return error;
 }
 
-/** At most `maxBytes` of a body, as text; the rest is not read. */
+/** What an error of fetch says: its cause, as `fetch failed` says nothing. */
+function reasonOf(error: unknown) {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (cause instanceof Error) {
+    return cause.message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * At most `maxBytes` of a body, as text; the rest is not read. A body that breaks off (the route
+ * closed its connection, or took longer than the time given) is given as far as it came.
+ */
 async function startOf(response: Response, maxBytes: number) {
   const reader = response.body?.getReader();
   if (!reader) {
@@ -351,19 +411,23 @@ async function startOf(response: Response, maxBytes: number) {
   const chunks: Uint8Array[] = [];
   let size = 0;
   let truncated = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (size + value.byteLength > maxBytes) {
+        chunks.push(value.subarray(0, maxBytes - size));
+        truncated = true;
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+      size += value.byteLength;
     }
-    if (size + value.byteLength > maxBytes) {
-      chunks.push(value.subarray(0, maxBytes - size));
-      truncated = true;
-      await reader.cancel();
-      break;
-    }
-    chunks.push(value);
-    size += value.byteLength;
+  } catch {
+    truncated = true;
   }
   return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }

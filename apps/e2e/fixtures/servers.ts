@@ -23,3 +23,12 @@ export const ADMIN_ORIGIN = `http://127.0.0.1:${ADMIN_PORT}`;
 export const API_ORIGIN = `http://127.0.0.1:${API_PORT}`;
 /** The built console, served by `vite preview`, whose proxy sends /api to the API. */
 export const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
+
+/** A request the fake admin API was asked, as its journal keeps it (GET <prefix>/control/requests). */
+export interface Journal {
+  method: string;
+  /** The path under /admin/v1, still encoded as it came. */
+  path: string;
+  query: Record<string, string>;
+  authorized: boolean;
+}

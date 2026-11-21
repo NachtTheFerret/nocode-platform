@@ -5,7 +5,6 @@ import { type INestApplication, Module } from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
 import { sql } from "drizzle-orm";
-import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -26,16 +25,16 @@ import {
 } from "#src/admin/contract";
 import { DB } from "#src/database";
 import { IDENTITY } from "#src/identity";
-import { startApp } from "#src/testing";
+import { ADMIN_TEST_KEY, asAdmin, startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
 
-const KEY = "a-key-of-the-admin-api-for-the-contract";
 const paid = defineEvent("contract-probe.paid", z.object({ order: z.int() }));
 
 /** A step that gives a date and a bigint, a failure skipped, then a wait: every kind of row. */
 @Workflow({
   slug: "contract-probe",
+  description: "# Sonde\n\nUne étape, un *échec* passé, une attente.",
   trigger: { type: "event", event: paid.name },
   input: paid.schema,
 })
@@ -74,6 +73,7 @@ const EXPECTED: Record<
       {
         slug: "create-order",
         name: "Créer une commande",
+        module: "orders",
         inRequest: true,
         versions: [
           {
@@ -86,6 +86,7 @@ const EXPECTED: Record<
       },
       {
         slug: "fulfill-order",
+        module: "orders",
         inRequest: false,
         versions: [expect.objectContaining({ trigger: { type: "event", event: "order.created" } })],
       },
@@ -98,6 +99,7 @@ const EXPECTED: Record<
     workflows: [
       {
         slug: "ship-order",
+        module: "orders/shipping",
         inRequest: false,
         versions: [
           expect.objectContaining({
@@ -115,11 +117,10 @@ const EXPECTED: Record<
 describe("the admin API, as the platform reads it", () => {
   let app: INestApplication;
   let runId: string;
-  const get = (path: string) =>
-    request(app.getHttpServer()).get(path).set("authorization", `Bearer ${KEY}`).expect(200);
+  const get = (path: string) => asAdmin(app, "get", path).expect(200);
 
   beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: KEY }, imports: [ProbeModule] });
+    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY }, imports: [ProbeModule] });
     // What an earlier pass on this database left of the probe: the counts start from nothing.
     await app
       .get<Db>(DB)
@@ -176,7 +177,7 @@ describe("the admin API, as the platform reads it", () => {
 
   it("answers the test mode in the shape the console reads (revision 5)", async () => {
     const send = (method: "put" | "post", path: string, body: object) =>
-      request(app.getHttpServer())[method](path).set("authorization", `Bearer ${KEY}`).send(body);
+      asAdmin(app, method, path).send(body);
     const breakpoints = adminTestBreakpointsSchema.parse(
       (
         await send("put", "/admin/v1/test/breakpoints", {
@@ -253,6 +254,13 @@ describe("the admin API, as the platform reads it", () => {
     for (const slug of expected?.elsewhere ?? []) {
       expect(slugs).not.toContain(slug);
     }
-    expect(slugs).toContain("contract-probe");
+    // Its documentation as the decorator gives it; at the root, no module.
+    expect(described.workflows).toContainEqual(
+      expect.objectContaining({
+        slug: "contract-probe",
+        description: "# Sonde\n\nUne étape, un *échec* passé, une attente.",
+        module: null,
+      }),
+    );
   });
 });

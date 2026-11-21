@@ -12,11 +12,9 @@ import { ADMIN_DB, ADMIN_POOL } from "#src/admin/admin.module";
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
 import { IDENTITY } from "#src/identity";
-import { startApp } from "#src/testing";
+import { ADMIN_TEST_KEY, asAdmin, startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
-
-const KEY = "a-key-of-the-admin-api-for-the-tests-only";
 
 const pinged = defineEvent("admin-probe.pinged", z.object({ order: z.int() }));
 const charge = defineEvent("admin-probe.charge", z.object({ order: z.int() }));
@@ -57,6 +55,8 @@ class ChargeWorkflow implements WorkflowRun<{ order: number }> {
 @Workflow({
   slug: "admin-probe-quote",
   name: "Chiffrer",
+  description: "# Chiffrer\n\nLe *prix* d'une commande.",
+  module: "orders/quotes",
   trigger: { type: "http" },
   route: { method: "POST", path: "/admin-probe/quote" },
   input: z.object({}),
@@ -78,14 +78,13 @@ describe("the admin API", () => {
   let runId: string;
   let failedId: string;
 
-  /** With the key of the tests, another one, or none (null). */
-  const get = (path: string, key: string | null = KEY) => {
-    const call = request(app.getHttpServer()).get(path);
-    return key === null ? call : call.set("authorization", `Bearer ${key}`);
-  };
+  /** With the key of the tests, or another one. */
+  const get = (path: string, key?: string) => asAdmin(app, "get", path, key);
+  /** With no key at all. */
+  const anonymous = (path: string) => request(app.getHttpServer()).get(path);
 
   beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: KEY }, imports: [ProbeModule] });
+    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY }, imports: [ProbeModule] });
     // What an earlier pass on this database left of the probes: the counts start from nothing.
     const db = app.get<Db>(DB);
     await db.execute(
@@ -111,10 +110,10 @@ describe("the admin API", () => {
   });
 
   it("refuses a request without the key, or with another one", async () => {
-    await get("/admin/v1/runs", null).expect(401);
+    await anonymous("/admin/v1/runs").expect(401);
     await get("/admin/v1/runs", "another-key-of-the-admin-api-entirely").expect(401);
     await get(`/admin/v1/runs/${runId}`, "").expect(401);
-    await get("/admin/v1/app", null).expect(401);
+    await anonymous("/admin/v1/app").expect(401);
     await get("/admin/v1/app", "another-key-of-the-admin-api-entirely").expect(401);
   });
 
@@ -130,6 +129,9 @@ describe("the admin API", () => {
       slug: "admin-probe-charge",
       name: "admin-probe-charge",
       version: 1,
+      // Neither documentation nor module: at the root.
+      description: null,
+      module: null,
       inRequest: false,
       versions: [
         {
@@ -145,6 +147,9 @@ describe("the admin API", () => {
       slug: "admin-probe-quote",
       name: "Chiffrer",
       version: 1,
+      // As the decorator gives them.
+      description: "# Chiffrer\n\nLe *prix* d'une commande.",
+      module: "orders/quotes",
       inRequest: true,
       versions: [
         {
@@ -432,14 +437,8 @@ describe("the admin API without ADMIN_API_KEY", () => {
   it("is closed: it answers as a route that does not exist, key or not", async () => {
     const unknown = await request(app.getHttpServer()).get("/admin/v1/nothing-here").expect(404);
     const closed = await request(app.getHttpServer()).get("/admin/v1/runs").expect(404);
-    await request(app.getHttpServer())
-      .get("/admin/v1/app")
-      .set("authorization", `Bearer ${KEY}`)
-      .expect(404);
-    await request(app.getHttpServer())
-      .get("/admin/v1/workflows")
-      .set("authorization", `Bearer ${KEY}`)
-      .expect(404);
+    await asAdmin(app, "get", "/admin/v1/app").expect(404);
+    await asAdmin(app, "get", "/admin/v1/workflows").expect(404);
 
     expect(closed.body).toEqual({ ...unknown.body, message: "Cannot GET /admin/v1/runs" });
   });

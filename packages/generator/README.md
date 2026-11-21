@@ -102,11 +102,12 @@ workflow par `this.workflows.run(CreateOrderWorkflow, body)`. Les événements r
 (`defineEvent`), un fichier chacun.
 
 Le décorateur dit aussi ce que le workflow fait vu du dehors, pour l'API d'administration
-(`GET /admin/v1/app`) : la route de son déclencheur HTTP (`route`), les événements que ses étapes
-émettent (`emits`) et ceux qu'elles attendent (`waits`), à toute profondeur, chacun une fois. Le
-moteur ne les reçoit pas : son déclencheur et son code restent ce qu'ils sont. `identity.ts`, écrit
-pour chaque application, dit son `id`, le port de son document et les modules qu'elle sert
-(`root` pour l'application principale).
+(`GET /admin/v1/app`) : sa documentation (`description`, le Markdown de la définition), le module
+où elle le range (`module`, rien à la racine), la route de son déclencheur HTTP (`route`), les
+événements que ses étapes émettent (`emits`) et ceux qu'elles attendent (`waits`), à toute
+profondeur, chacun une fois. Le moteur ne les reçoit pas : son déclencheur et son code restent ce
+qu'ils sont. `identity.ts`, écrit pour chaque application, dit son `id`, le port de son document
+et les modules qu'elle sert (`root` pour l'application principale).
 
 Quelques noms sont pris : un module ne s'appelle pas `admin`, `app`, `database`, `env`, `health`,
 `logger` ou `valkey` à la racine (`app.module.ts` importe déjà ces modules), ni `workflows`, `events` ou
@@ -117,9 +118,10 @@ une route de la base : `GET /health`, `/docs`, `/docs-json` ou `/docs-yaml`, que
 casse et une barre finale (une autre méthode sur ces chemins est acceptée), ni à aucune route sous
 `/admin`, quelle que soit sa méthode : c'est l'API d'administration de chaque API, décrite dans le
 README de son modèle. Un workflow HTTP ne porte pas non plus le nom d'une méthode de la base
-(`check-health` donnerait `checkHealth`, déjà l'opération de `/health` ; `admin-list-runs`
-donnerait celle de l'API d'administration). Ces refus arrivent ensemble, chacun avec son document ; ceux des
-packages partagés viennent une fois les autres levés.
+(`check-health` donnerait `checkHealth`, déjà l'opération de `/health` ; `admin-list-runs` ou
+`admin-test-start-run` donneraient celles de l'API d'administration et de son mode test). Ces
+refus arrivent ensemble, chacun avec son document ; ceux des packages partagés viennent une fois
+les autres levés.
 
 ## Régénérer : la fusion à trois
 
@@ -144,12 +146,14 @@ nouvelle génération. C'est la fusion de `pnpm features update` du template, pa
 Ce que la génération n'a jamais écrit (les blocs, les tests écrits à la main) n'est pas touché. La
 commande donne la liste de ce qui est à regarder et sort en erreur ; `generation.json` avance
 quand même : le projet a le résultat, marqueurs compris, et la génération suivante part de
-celle-ci. Un fichier qu'elle n'a pas pu écrire, parce que le projet a un dossier à sa place ou un
-fichier à la place de son dossier, garde sa base précédente, ou aucune : un nouveau fichier est
-écrit par la génération suivante une fois la place libre, et un fichier que le projet a remplacé
-reste retiré (signalé si la génération le change). Un dossier de projet absent ou vide reçoit tout,
-comme à la première génération ; les versions des workflows restent, pour les runs en cours. Les
-correctifs de la base, comme une évolution du moteur, arrivent par la même voie.
+celle-ci. Il est écrit d'un coup (un `.next` renommé) : une génération interrompue laisse le
+précédent, entier. Un fichier que la génération n'a pas pu écrire, parce que le projet a un
+dossier à sa place ou un fichier à la place de son dossier, garde sa base précédente, ou aucune :
+un nouveau fichier est écrit par la génération suivante une fois la place libre, et un fichier
+que le projet a remplacé reste retiré (signalé si la génération le change). Un dossier de projet
+absent ou vide reçoit tout, comme à la première génération ; les versions des workflows restent,
+pour les runs en cours. Les correctifs de la base, comme une évolution du moteur, arrivent par la
+même voie.
 
 ## Comment une définition devient du code
 
@@ -162,8 +166,9 @@ flowchart LR
 ```
 
 - **Une `transaction` est un seul `ctx.step`.** Ce qu'elle écrit est rendu pour les étapes suivantes.
-- **Une branche, un tour de boucle ou un `try` ont leur propre `ctx`,** avec `ctx.scope` et `ctx.try` :
-  les clés d'étape restent des chemins.
+- **Un `try`, et une branche ou un tour de boucle dont les étapes utilisent un contexte, ont leur
+  propre `ctx`,** avec `ctx.scope` et `ctx.try` : les clés d'étape restent des chemins. Une boucle
+  dont les étapes ne lisent pas l'élément ne le nomme pas : `_<as>`, ou seulement son index.
 - **Dans un workflow durable, une expression qui décide d'un `if` ou d'une boucle est journalisée.**
   Au rejeu, elle garde sa valeur.
 - **Ce qui peut être `null` est lu avec `?.`** : un `db.get` sans `or_fail`, un `wait_for` expiré, une
@@ -244,7 +249,13 @@ avec son module et décrire comme la définition, et les tests.
 Le projet a ses propres conteneurs, sur les ports 55432 et 56379 : l'infrastructure de la
 plateforme continue de tourner. Comptez quelques minutes ; à lancer avant de fusionner un
 changement du générateur. Le dossier est supprimé à la fin, sauf avec `--keep` ou en cas d'échec ;
-la commande suivante le supprime de toute façon.
+la commande suivante, lancée du même checkout, le supprime de toute façon.
+
+Une seule vérification tourne à la fois sur la machine, quel que soit le checkout : un verrou dans
+le dossier temporaire (`nocode-check-project-boutique.lock`), repris si son processus est mort.
+Elle refuse, sans rien toucher, si Docker ne répond pas ou si les conteneurs du projet Docker
+`boutique` appartiennent à un autre checkout : la lancer là-bas, ou
+`docker compose -p boutique down -v`.
 
 ## Blocs custom
 
@@ -256,9 +267,11 @@ Importe chaque fichier `.ts` des dossiers `blocks/` des applications et des pack
 partagés, sauf leurs tests (`*.test.ts`), et écrit `blocks/<id>.json`, avec le module de son
 dossier (ou de son package) : l'éditeur construit son formulaire sans exécuter le code du projet.
 L'entrée y est décrite comme une étape la donne : un champ qui a une valeur par défaut n'est pas
-requis. La version d'un document monte quand le nom, l'entrée ou la sortie du bloc change. Le
-projet doit être installé (`pnpm install`) : un bloc importe `zod` et `@repo/workflow/runtime` du
-projet.
+requis. Une date est décrite comme une chaîne `date-time` ; ce que JSON Schema ne sait pas dire
+(un `bigint`) comme une valeur quelconque. Un même `id` dans deux dossiers est refusé avant tout
+import : la commande nomme les dossiers et sort en erreur sans rien écrire. La version d'un
+document monte quand le nom, l'entrée ou la sortie du bloc change. Le projet doit être installé
+(`pnpm install`) : un bloc importe `zod` et `@repo/workflow/runtime` du projet.
 
 ## Limites
 

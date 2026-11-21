@@ -7,9 +7,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { branchOf } from "#src/admin/local";
-import { startApp } from "#src/testing";
-
-const KEY = "k".repeat(40);
+import { ADMIN_TEST_KEY, asAdmin, startApp } from "#src/testing";
 
 describe("the branch Local runs", () => {
   let root: string;
@@ -48,7 +46,7 @@ describe("the admin API read from a browser, in development", () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: KEY } });
+    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY } });
   });
 
   afterAll(async () => {
@@ -56,10 +54,8 @@ describe("the admin API read from a browser, in development", () => {
   });
 
   it("answers a page of any site, which still needs the key", async () => {
-    const { headers } = await request(app.getHttpServer())
-      .get("/admin/v1/meta")
+    const { headers } = await asAdmin(app, "get", "/admin/v1/meta")
       .set("Origin", "https://outil.example.fr")
-      .set("Authorization", `Bearer ${KEY}`)
       .expect(200);
     expect(headers["access-control-allow-origin"]).toBe("*");
     expect(headers["access-control-allow-credentials"]).toBeUndefined();
@@ -96,7 +92,7 @@ describe("the admin API in production", () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: KEY, NODE_ENV: "production" } });
+    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY, NODE_ENV: "production" } });
   });
 
   afterAll(async () => {
@@ -104,10 +100,8 @@ describe("the admin API in production", () => {
   });
 
   it("answers no page of another site, and says no branch", async () => {
-    const { headers, body } = await request(app.getHttpServer())
-      .get("/admin/v1/meta")
+    const { headers, body } = await asAdmin(app, "get", "/admin/v1/meta")
       .set("Origin", "https://outil.example.fr")
-      .set("Authorization", `Bearer ${KEY}`)
       .expect(200);
     expect(headers["access-control-allow-origin"]).toBeUndefined();
     expect(body.branch).toBeNull();

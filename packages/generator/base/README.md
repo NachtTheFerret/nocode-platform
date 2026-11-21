@@ -14,7 +14,11 @@ pnpm turbo run dev
 
 `pnpm bootstrap` écrit les fichiers `.env`, avec des mots de passe à eux, démarre Postgres et
 Valkey dans Docker, écrit la première migration s'il n'y en a pas, puis applique les migrations.
-Relancé, il garde ce qui existe.
+Relancé, il garde ce qui existe. Les mots de passe sont ceux de `docker/.env`, ou, s'il a été
+supprimé seul, ceux avec lesquels les applications se connectent au Postgres de Docker : les rôles
+`app_rw` et `app_ro` de la base les reprennent (`docker/postgres/init/03-role-passwords.sh`), et
+les adresses des `.env` qui y mènent (`localhost` ou `127.0.0.1`) aussi. Une adresse vers un autre
+Postgres garde son mot de passe.
 
 Chaque API écoute sur le `PORT` de son `.env` et sert sa documentation OpenAPI sur `/docs`. Les
 jours suivants, `pnpm infra:up` redémarre Postgres et Valkey avant `pnpm turbo run dev`. Ils

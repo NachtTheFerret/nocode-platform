@@ -1,4 +1,7 @@
-import { type INestApplication, Module } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
+
+import { Controller, Get, type INestApplication, Module, Res } from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
 import { sql } from "drizzle-orm";
@@ -6,14 +9,15 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { TEST_WRITES } from "#src/admin/test.controller";
+import { createOpenApiDocument } from "#src/app.setup";
 import { DB } from "#src/database";
-import { startApp } from "#src/testing";
+import { ADMIN_TEST_KEY, asAdmin, startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
 
-const KEY = "a-key-of-the-admin-api-for-the-tests-only";
-
 const paid = defineEvent("test-mode-probe.paid", z.object({ order: z.int() }));
+const moved = defineEvent("test-mode-probe.moved", z.object({}));
 
 /** A label, then a long sleep: what the test mode stops and moves on in time. */
 @Workflow({
@@ -31,9 +35,47 @@ class ShipWorkflow implements WorkflowRun<{ order: number }> {
   }
 }
 
+/** Durable in its first version, run in a request since: kept for the runs under way only. */
+@Workflow({
+  slug: "test-mode-probe-moved",
+  version: 1,
+  trigger: { type: "event", event: moved.name },
+  input: moved.schema,
+})
+class MovedWorkflowV1 implements WorkflowRun {
+  async run() {}
+}
+
+@Workflow({
+  slug: "test-mode-probe-moved",
+  version: 2,
+  trigger: { type: "http" },
+  input: z.object({}),
+})
+class MovedWorkflow implements WorkflowRun {
+  async run() {}
+}
+
+/** Routes that close their connection: once the start of the answer is read, or before any. */
+@Controller("test-mode-probe")
+class BrokenRouteController {
+  @Get("broken")
+  probeBroken(@Res() response: ServerResponse) {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.write("the start of an answer");
+    setTimeout(() => response.socket?.destroy(), 200);
+  }
+
+  @Get("closed")
+  probeClosed(@Res() response: ServerResponse) {
+    response.socket?.destroy();
+  }
+}
+
 @Module({
-  imports: [WorkflowsModule.forFeature({ events: [paid] })],
-  providers: [ShipWorkflow],
+  imports: [WorkflowsModule.forFeature({ events: [paid, moved] })],
+  controllers: [BrokenRouteController],
+  providers: [ShipWorkflow, MovedWorkflowV1, MovedWorkflow],
 })
 class ProbeModule {}
 
@@ -41,15 +83,14 @@ describe("the test mode of the admin API, in development", () => {
   let app: INestApplication;
   let engine: Engine;
   let db: Db;
-  const call = (method: "get" | "put" | "post", path: string) =>
-    request(app.getHttpServer())[method](path).set("authorization", `Bearer ${KEY}`);
+  const call = (method: "get" | "put" | "post", path: string) => asAdmin(app, method, path);
   const runOf = async (id: string) => {
     const { body } = await call("get", `/admin/v1/runs/${id}`).expect(200);
     return body as { status: string; steps: { key: string; status: string }[] };
   };
 
   beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: KEY }, imports: [ProbeModule] });
+    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY }, imports: [ProbeModule] });
     db = app.get<Db>(DB);
     await db.execute(
       sql`delete from wf.runs where workflow_id in (select id from wf.workflows where slug like 'test-mode-probe-%')`,
@@ -90,7 +131,8 @@ describe("the test mode of the admin API, in development", () => {
     );
     expect(step.input).toEqual({ carrier: "https://carrier.example/labels", order: 7 });
 
-    await call("post", `/admin/v1/test/runs/${started.id}/resume`).send({}).expect(204);
+    // No body at all: to its end.
+    await call("post", `/admin/v1/test/runs/${started.id}/resume`).expect(204);
     expect(await engine.execute(started.id)).toBe("suspended");
     expect((await runOf(started.id)).status).toBe("sleeping");
     // Not paused any more.
@@ -106,6 +148,10 @@ describe("the test mode of the admin API, in development", () => {
   it("refuses a workflow it does not run, an input its workflow refuses, and a run of no workflow of its", async () => {
     await call("post", "/admin/v1/test/runs")
       .send({ workflow: "no-such-workflow", input: {} })
+      .expect(404);
+    // Its current version runs in a request: the one kept for the runs under way starts none.
+    await call("post", "/admin/v1/test/runs")
+      .send({ workflow: "test-mode-probe-moved", input: {} })
       .expect(404);
     await call("post", "/admin/v1/test/runs")
       .send({ workflow: "test-mode-probe-ship", input: { order: "seven" } })
@@ -157,12 +203,48 @@ describe("the test mode of the admin API, in development", () => {
     });
     expect(JSON.parse(body.body)).toMatchObject({ status: "ok" });
 
-    await call("post", "/admin/v1/test/request")
-      .send({ method: "GET", path: "/admin/v1/meta" })
-      .expect(400);
+    // However the path writes it: its case, its dot segments, encoded or not, its backslashes.
+    for (const path of [
+      "/admin/v1/meta",
+      "/Admin/v1/meta",
+      "/x/../admin/v1/meta",
+      "/%2e/admin/v1/meta",
+      "/x\\..\\admin/v1/meta",
+    ]) {
+      await call("post", "/admin/v1/test/request").send({ method: "GET", path }).expect(400);
+    }
     await call("post", "/admin/v1/test/request")
       .send({ method: "GET", path: "//elsewhere.example/" })
       .expect(400);
+  });
+
+  it("refuses a header fetch cannot send, and leaves out those of the transport", async () => {
+    await call("post", "/admin/v1/test/request")
+      .send({ method: "GET", path: "/health", headers: { "x-note": "€" } })
+      .expect(400);
+    const { body } = await call("post", "/admin/v1/test/request")
+      .send({ method: "GET", path: "/health", headers: { expect: "100-continue" } })
+      .expect(200);
+    expect(body.status).toBe(200);
+  });
+
+  it("gives the start of an answer that breaks off, as far as it came", async () => {
+    const { body } = await call("post", "/admin/v1/test/request")
+      .send({ method: "GET", path: "/test-mode-probe/broken" })
+      .expect(200);
+    expect(body).toMatchObject({
+      status: 200,
+      body: "the start of an answer",
+      truncated: true,
+    });
+  });
+
+  it("says why a route closed its connection before it answered, not that it took too long", async () => {
+    const { body } = await call("post", "/admin/v1/test/request")
+      .send({ method: "GET", path: "/test-mode-probe/closed" })
+      .expect(409);
+    expect(body.message).toMatch(/^The route did not answer: /);
+    expect(body.message).not.toContain("30 s");
   });
 
   it("takes the writes of the console from another site, but not the other writes", async () => {
@@ -172,15 +254,31 @@ describe("the test mode of the admin API, in development", () => {
       .send({ breakpoints: [] })
       .expect(200);
     await request(app.getHttpServer())
-      .post("/admin/v1/test/reset")
-      .set("Origin", "https://outil.example.fr")
-      .set("Sec-Fetch-Site", "cross-site")
-      .expect(401);
-    await request(app.getHttpServer())
       .post("/health")
       .set("Origin", "https://outil.example.fr")
       .set("Sec-Fetch-Site", "cross-site")
       .expect(403);
+  });
+
+  it("lets every write of the test mode through from another site, to the key: 401, never 403", async () => {
+    // From the OpenAPI document: a write added to the controller and not to TEST_WRITES fails.
+    const { paths } = createOpenApiDocument(app);
+    const writes = Object.entries(paths)
+      .filter(([path]) => path.startsWith("/admin/v1/test/"))
+      .flatMap(([path, operations]) =>
+        (["post", "put", "patch", "delete"] as const)
+          .filter((method) => operations[method] !== undefined)
+          .map((method) => ({ method, path: path.replaceAll(/\{[^}]+\}/g, randomUUID()) })),
+      );
+
+    expect(writes).toHaveLength(TEST_WRITES.length);
+    for (const { method, path } of writes) {
+      await request(app.getHttpServer())
+        [method](path)
+        .set("Origin", "https://outil.example.fr")
+        .set("Sec-Fetch-Site", "cross-site")
+        .expect(401);
+    }
   });
 
   it("needs the key, as the rest of the admin API", async () => {
@@ -192,7 +290,7 @@ describe("the test mode of the admin API, in production", () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: KEY, NODE_ENV: "production" } });
+    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY, NODE_ENV: "production" } });
   });
 
   afterAll(async () => {
@@ -200,18 +298,14 @@ describe("the test mode of the admin API, in production", () => {
   });
 
   it("is not there", async () => {
-    const server = app.getHttpServer();
-    const meta = await request(server)
-      .get("/admin/v1/meta")
-      .set("authorization", `Bearer ${KEY}`)
-      .expect(200);
+    const meta = await asAdmin(app, "get", "/admin/v1/meta").expect(200);
     expect(meta.body.test).toBe(false);
     for (const [method, path] of [
       ["get", "/admin/v1/test/breakpoints"],
       ["post", "/admin/v1/test/reset"],
       ["post", "/admin/v1/test/events"],
     ] as const) {
-      await request(server)[method](path).set("authorization", `Bearer ${KEY}`).expect(404);
+      await asAdmin(app, method, path).expect(404);
     }
   });
 });

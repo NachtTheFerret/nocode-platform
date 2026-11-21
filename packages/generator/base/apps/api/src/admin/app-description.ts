@@ -89,5 +89,3 @@ export function describeApp(
       .toSorted((a, b) => byText(a.name, b.name)),
   };
 }
-
-export type AppDescription = ReturnType<typeof describeApp>;

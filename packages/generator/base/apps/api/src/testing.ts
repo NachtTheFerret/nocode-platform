@@ -45,6 +45,19 @@ export async function expectHealthDown(app: INestApplication, dependency: string
   expect(body.error[dependency].status).toBe("down");
 }
 
+/** The key of the admin API the tests give the app: `startApp({ env: { ADMIN_API_KEY } })`. */
+export const ADMIN_TEST_KEY = "a-key-of-the-admin-api-for-the-tests-only";
+
+/** A request to the admin API with the key of the tests, or `key`: another one, or "". */
+export function asAdmin(
+  app: INestApplication,
+  method: "get" | "post" | "put" | "patch" | "delete",
+  path: string,
+  key = ADMIN_TEST_KEY,
+) {
+  return request(app.getHttpServer())[method](path).set("authorization", `Bearer ${key}`);
+}
+
 /**
  * A client of the API, which keeps its cookies from one request to the next. Async: the tests
  * await it.

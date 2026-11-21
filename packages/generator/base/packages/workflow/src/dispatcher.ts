@@ -12,8 +12,11 @@ export interface DispatcherDeps {
   faults: Faults | undefined;
   logger: EngineLogger;
   sweepIntervalMs: number;
-  /** Never rejects: a wake-up that cannot be sent is left to the catch-up task. */
-  wake: (wakeUps: WakeUp[]) => Promise<unknown>;
+  /**
+   * Never rejects: a wake-up that cannot be sent is left to the catch-up task. Gives how many were
+   * sent.
+   */
+  wake: (wakeUps: WakeUp[]) => Promise<number>;
 }
 
 /** Empties the outbox: woken by NOTIFY, and by a sweep, as a notification can be lost. */
@@ -45,15 +48,29 @@ export class Dispatcher {
 
   private async drain(keepGoing: () => boolean): Promise<number> {
     let count = 0;
-    while (keepGoing() && (await this.dispatchNext())) {
+    // Once a wake-up is not sent, Valkey is likely away: each wake after it would wait out its
+    // delay again, emission after emission. Their runs are due in Postgres all the same: the
+    // catch-up task wakes them.
+    let waking = true;
+    while (keepGoing()) {
+      const toWake = await this.dispatchNext();
+      if (!toWake) {
+        break;
+      }
       count += 1;
+      if (waking && toWake.length > 0) {
+        waking = (await this.deps.wake(toWake)) >= toWake.length;
+      }
     }
     return count;
   }
 
-  /** One emission, in one transaction: its runs, its waits and `dispatched_at` go together. */
-  private async dispatchNext(): Promise<boolean> {
-    const { store, faults, wake } = this.deps;
+  /**
+   * One emission, in one transaction: its runs, its waits and `dispatched_at` go together. Gives
+   * the runs to wake, or nothing once the outbox is empty.
+   */
+  private async dispatchNext(): Promise<WakeUp[] | undefined> {
+    const { store, faults } = this.deps;
     const result = await store.transaction(async (tx) => {
       const occurrenceId = await store.lockNextOccurrence(tx);
       if (!occurrenceId) {
@@ -67,12 +84,10 @@ export class Dispatcher {
       await faults?.at({ point: "dispatcher-before-commit" });
       return toWake;
     });
-    if (!result) {
-      return false;
+    if (result) {
+      await faults?.at({ point: "dispatcher-after-commit" });
     }
-    await faults?.at({ point: "dispatcher-after-commit" });
-    await wake(result);
-    return true;
+    return result;
   }
 
   async start() {

@@ -99,6 +99,45 @@ async function answerStart(response: Response): Promise<string> {
   return characters.slice(0, ANSWER_SHOWN).join("").trimEnd();
 }
 
+/** What a success may answer at most, in bytes: the worker holds all of it in memory. */
+const SUCCESS_READ = 8 * 1024 * 1024;
+
+/**
+ * The body of a success, read no further than SUCCESS_READ: past it, the rest is let go, which
+ * frees the connection, and the call fails. A length announced over it fails before any read,
+ * unless the body is encoded, as the length is then that of the encoded bytes. An answer that
+ * breaks off fails the call: what came of it is not all of it.
+ */
+async function successText(response: Response, tooLarge: () => Error): Promise<string> {
+  if (
+    !response.headers.has("content-encoding") &&
+    Number(response.headers.get("content-length")) > SUCCESS_READ
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    throw tooLarge();
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return "";
+  }
+  const decoder = new TextDecoder();
+  let text = "";
+  let read = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return text + decoder.decode();
+    }
+    read += value.length;
+    if (read > SUCCESS_READ) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    // A sequence cut by the chunk waits in the decoder for the rest of its bytes.
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
 /**
  * An address as the journal shows it: without its query, its fragment or its credentials, which
  * may hold a token. Never throws: it only describes.
@@ -142,14 +181,16 @@ export async function httpRequest(request: HttpRequest, info: StepInfo): Promise
     body: request.body === undefined ? undefined : JSON.stringify(request.body),
     signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
+  const answered = `${request.method} ${shownUrl(request.url)} answered ${response.status}`;
   if (!response.ok) {
     // What the service says is the reason of the failure.
     const answer = await answerStart(response);
-    throw new Error(
-      `${request.method} ${shownUrl(request.url)} answered ${response.status}${answer ? `: ${answer}` : ""}`,
-    );
+    throw new Error(`${answered}${answer ? `: ${answer}` : ""}`);
   }
-  const text = await response.text();
+  const text = await successText(
+    response,
+    () => new Error(`${answered} with more than ${SUCCESS_READ} bytes`),
+  );
   // A 204, or a webhook that answers nothing: the service did the work.
   const isJson = response.headers.get("content-type")?.includes("json");
   return {

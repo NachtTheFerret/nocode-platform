@@ -2,13 +2,15 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { createConnection, defineJob } from "@repo/queue";
 import { eq, sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { Dispatcher } from "../dispatcher";
 import { FaultPlan } from "../faults";
 import { defineEvent, defineWorkflow } from "../registry";
+import { Store } from "../store";
 import { wfEvents, wfWorkflows } from "../tables";
-import { testEvent, testWorkflow } from "../testing/fixtures";
+import { testEvent, testWorkflow, TIMINGS } from "../testing/fixtures";
 import { useHarness, waitUntil } from "../testing/harness";
 
 const t = useHarness();
@@ -422,6 +424,49 @@ describe("a stop with emissions left to dispatch", () => {
     const occurrences = await t.occurrencesOf("signal");
     expect(occurrences.filter((o) => o.dispatchedAt === null)).toHaveLength(backlog - 1);
     expect(await engine.dispatchOnce()).toBe(backlog - 1);
+  });
+});
+
+describe("a dispatch whose wake-ups cannot be sent", () => {
+  // With Valkey away, each wake waits out its delay: a backlog would hold up the pass that long
+  // for each of its emissions.
+  it("stops waking for the rest of its pass, and leaves the runs due for catch-up", async () => {
+    const subscriber = testWorkflow("subscriber", async () => "done", {
+      type: "event",
+      event: "signal",
+    });
+    // Up before catch-up asks the queue its backlog.
+    const connection = t.redis.duplicate();
+    await waitUntil("Valkey", async () => connection.status === "ready");
+    const engine = await t.engine({
+      connection,
+      workflows: [subscriber],
+      events: [signal],
+      roles: false,
+    });
+    for (let n = 0; n < 3; n += 1) {
+      await engine.emit("signal", { n });
+    }
+    const wake = vi.fn(async () => 0);
+    const dispatcher = new Dispatcher({
+      store: new Store(t.db, "worker-without-valkey", TIMINGS.leaseMs, [subscriber]),
+      pool: t.db.$client,
+      faults: undefined,
+      logger: { warn: () => undefined },
+      sweepIntervalMs: TIMINGS.sweepIntervalMs,
+      wake,
+    });
+
+    expect(await dispatcher.dispatchOnce()).toBe(3);
+
+    expect(wake).toHaveBeenCalledTimes(1);
+    const runs = await t.allRuns();
+    expect(runs).toHaveLength(3);
+    for (const run of runs) {
+      expect(run.status).toBe("pending");
+      expect(await t.holds(run.id, sql`wake_at <= clock_timestamp()`)).toBe(true);
+    }
+    expect(await engine.catchUpOnce()).toBe(3);
   });
 });
 

@@ -12,6 +12,7 @@ import { Kbd } from "#src/components/ui/kbd";
 import { menuItem } from "#src/components/ui/menu";
 import {
   homeLink,
+  isId,
   overviewLink,
   placeOf,
   projectLink,
@@ -36,7 +37,39 @@ interface Group {
   items: Item[];
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** What can be done from anywhere: the look of the console. */
+const ACTIONS: Item[] = [
+  {
+    value: "theme-dark",
+    label: "Thème sombre",
+    hint: "Action",
+    run: () => setPreferences({ theme: "dark" }),
+  },
+  {
+    value: "theme-light",
+    label: "Thème clair",
+    hint: "Action",
+    run: () => setPreferences({ theme: "light" }),
+  },
+  {
+    value: "theme-system",
+    label: "Thème du système",
+    hint: "Action",
+    run: () => setPreferences({ theme: "system" }),
+  },
+  {
+    value: "density-compact",
+    label: "Densité compacte",
+    hint: "Action",
+    run: () => setPreferences({ density: "compact" }),
+  },
+  {
+    value: "density-comfort",
+    label: "Densité confortable",
+    hint: "Action",
+    run: () => setPreferences({ density: "comfort" }),
+  },
+];
 
 /**
  * Ctrl K: go anywhere by typing. Projects, environments and their pages, the settings, a few
@@ -69,7 +102,8 @@ export function CommandPalette({
     }
   }
 
-  const groups = useMemo<Group[]>(() => {
+  // The places change with the projects, not with what is typed.
+  const places = useMemo<Item[]>(() => {
     const list = projects.data?.projects ?? [];
     const places: Item[] = [
       { value: "home", label: "Projets", hint: "Page", run: () => navigate(homeLink()) },
@@ -105,64 +139,35 @@ export function CommandPalette({
         );
       }
     }
-    const actions: Item[] = [
-      {
-        value: "theme-dark",
-        label: "Thème sombre",
-        hint: "Action",
-        run: () => setPreferences({ theme: "dark" }),
-      },
-      {
-        value: "theme-light",
-        label: "Thème clair",
-        hint: "Action",
-        run: () => setPreferences({ theme: "light" }),
-      },
-      {
-        value: "theme-system",
-        label: "Thème du système",
-        hint: "Action",
-        run: () => setPreferences({ theme: "system" }),
-      },
-      {
-        value: "density-compact",
-        label: "Densité compacte",
-        hint: "Action",
-        run: () => setPreferences({ density: "compact" }),
-      },
-      {
-        value: "density-comfort",
-        label: "Densité confortable",
-        hint: "Action",
-        run: () => setPreferences({ density: "comfort" }),
-      },
-    ];
-    const found: Item[] = [];
-    const id = query.trim();
-    if (UUID.test(id) && !here) {
-      found.push({
-        value: `run-elsewhere:${id}`,
-        label: id,
-        hint: "Ouvrez d'abord un environnement",
-        run: () => undefined,
-      });
-    }
-    if (UUID.test(id) && here) {
-      const ids = { ...here, runId: id.toLowerCase() };
-      found.push({
-        // Its label is what was typed, so that the filter keeps it.
-        value: `run:${id}`,
-        label: id,
-        hint: "Ouvrir ce run ici",
-        run: () => navigate(runLink(ids)),
-      });
-    }
+    return places;
+  }, [projects.data, navigate]);
+
+  // A run id typed, or pasted: its label is what was typed, so that the filter keeps it.
+  const typed = query.trim();
+  const runId = isId(typed) ? typed : undefined;
+  const groups = useMemo<Group[]>(() => {
+    const found: Item | undefined =
+      runId === undefined
+        ? undefined
+        : here
+          ? {
+              value: `run:${runId}`,
+              label: runId,
+              hint: "Ouvrir ce run ici",
+              run: () => navigate(runLink({ ...here, runId: runId.toLowerCase() })),
+            }
+          : {
+              value: `run-elsewhere:${runId}`,
+              label: runId,
+              hint: "Ouvrez d'abord un environnement",
+              run: () => undefined,
+            };
     return [
-      ...(found.length > 0 ? [{ value: "Run", items: found }] : []),
+      ...(found ? [{ value: "Run", items: [found] }] : []),
       { value: "Aller à", items: places },
-      { value: "Actions", items: actions },
+      { value: "Actions", items: ACTIONS },
     ];
-  }, [projects.data, here, query, navigate]);
+  }, [places, runId, here, navigate]);
 
   return (
     <DialogShell

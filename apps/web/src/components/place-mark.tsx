@@ -3,9 +3,17 @@ import type { PlaceColor, PlaceIcon } from "@repo/schemas";
 import { PLACE_COLOR, PLACE_ICON } from "#src/lib/appearance";
 import { cn } from "#src/lib/utils";
 
+const graphemes = new Intl.Segmenter("fr", { granularity: "grapheme" });
+
+/** The first character of a name as a reader sees it: a whole emoji, a letter with its accent. */
+function initialOf(name: string) {
+  const [first] = graphemes.segment(name);
+  return first?.segment ?? "";
+}
+
 /**
- * The mark of a project: its icon, or the first letter of its name, on a tile of its colour. Drawn
- * beside its name, never instead of it.
+ * The mark of a project: its icon, or the first character of its name, on a tile of its colour.
+ * Drawn beside its name, never instead of it.
  */
 export function ProjectMark({
   project,
@@ -25,7 +33,7 @@ export function ProjectMark({
         className,
       )}
     >
-      {Icon ? <Icon /> : project.name.slice(0, 1)}
+      {Icon ? <Icon /> : initialOf(project.name)}
     </span>
   );
 }

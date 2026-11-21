@@ -68,10 +68,7 @@ function catchUp() {
  * the clock lags: a row that comes between two ticks reads the time it comes at, not one 15 s old.
  */
 export function useNow() {
-  const value = useSyncExternalStore(subscribe, snapshot);
-  // Before the paint: the dates the move renders again are drawn once, at the right time.
-  useLayoutEffect(catchUp);
-  return value;
+  return useEngineNow(null);
 }
 
 const still = () => () => {};
@@ -88,6 +85,7 @@ export function useEngineNow(serverNow: string | null | undefined) {
     engine === null ? subscribe : still,
     engine === null ? snapshot : none,
   );
+  // Before the paint: the dates the move renders again are drawn once, at the right time.
   useLayoutEffect(() => {
     if (engine === null) {
       catchUp();

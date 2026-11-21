@@ -61,6 +61,13 @@ export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] =
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
+/** The keys of the keymap that have a name: how it reads (`label`), and `aria-keyshortcuts`. */
+const KEY_NAMES = new Map<string, { label: string; aria: string }>([
+  ["mod", isMac ? { label: "⌘", aria: "Meta" } : { label: "Ctrl", aria: "Control" }],
+  ["enter", { label: "Entrée", aria: "Enter" }],
+  ["escape", { label: "Échap", aria: "Escape" }],
+]);
+
 /** How a key reads on this machine: « Ctrl K » or « ⌘ K ». */
 export function keyLabel(keys: string) {
   return keys
@@ -68,19 +75,7 @@ export function keyLabel(keys: string) {
     .map((chord) =>
       chord
         .split("+")
-        .map((key) =>
-          key === "mod"
-            ? isMac
-              ? "⌘"
-              : "Ctrl"
-            : key === "enter"
-              ? "Entrée"
-              : key === "escape"
-                ? "Échap"
-                : key.length === 1
-                  ? key.toUpperCase()
-                  : key,
-        )
+        .map((key) => KEY_NAMES.get(key)?.label ?? (key.length === 1 ? key.toUpperCase() : key))
         .join(" "),
     )
     .join(" puis ");
@@ -96,17 +91,7 @@ export function ariaKeyShortcuts(keys: string) {
   }
   return keys
     .split("+")
-    .map((key) =>
-      key === "mod"
-        ? isMac
-          ? "Meta"
-          : "Control"
-        : key === "enter"
-          ? "Enter"
-          : key === "escape"
-            ? "Escape"
-            : key.toUpperCase(),
-    )
+    .map((key) => KEY_NAMES.get(key)?.aria ?? key.toUpperCase())
     .join("+");
 }
 
@@ -176,6 +161,8 @@ function cancelledByDisabled(event: KeyboardEvent) {
 
 function onKeyDown(event: KeyboardEvent) {
   if (
+    // Chrome sends a keydown with no key when it fills a field in: an Event, not a KeyboardEvent.
+    typeof event.key !== "string" ||
     (event.defaultPrevented && !cancelledByDisabled(event)) ||
     (event.altKey && !altGraph(event))
   ) {

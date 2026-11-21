@@ -3,24 +3,25 @@
 
 export type FileLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "json" | "text";
 
-const LANGUAGES: Record<string, FileLanguage> = {
-  ts: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  tsx: "tsx",
-  js: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  jsx: "jsx",
-  json: "json",
-  jsonc: "json",
-};
+/** By extension: a Map, where `constructor` is an extension like any other, not a property. */
+const LANGUAGES = new Map<string, FileLanguage>([
+  ["ts", "typescript"],
+  ["mts", "typescript"],
+  ["cts", "typescript"],
+  ["tsx", "tsx"],
+  ["js", "javascript"],
+  ["mjs", "javascript"],
+  ["cjs", "javascript"],
+  ["jsx", "jsx"],
+  ["json", "json"],
+  ["jsonc", "json"],
+]);
 
 /** The language of a file, by its extension: plain text for the others. */
 export function languageOf(path: string): FileLanguage {
   const name = fileName(path);
   const dot = name.lastIndexOf(".");
-  return dot <= 0 ? "text" : (LANGUAGES[name.slice(dot + 1).toLowerCase()] ?? "text");
+  return dot <= 0 ? "text" : (LANGUAGES.get(name.slice(dot + 1).toLowerCase()) ?? "text");
 }
 
 /** How the status bar names a language. */
@@ -33,15 +34,13 @@ export const LANGUAGE_NAMES: Record<FileLanguage, string> = {
   text: "Texte",
 };
 
-/** Files a tool writes, which the editor opens read only, and why. */
-const WRITTEN_BY: Record<string, string> = {
-  "pnpm-lock.yaml": "ce fichier est écrit par pnpm",
-};
+/** Files a tool writes, by name, which the editor opens read only, and why. */
+const WRITTEN_BY = new Map([["pnpm-lock.yaml", "ce fichier est écrit par pnpm"]]);
 
 /** Why a file opens read only, or undefined when it can be changed. */
 export function readOnlyReason(path: string, type: "file" | "symlink" = "file") {
   if (type === "symlink") return "c'est un lien symbolique";
-  return WRITTEN_BY[fileName(path)];
+  return WRITTEN_BY.get(fileName(path));
 }
 
 export function fileName(path: string) {

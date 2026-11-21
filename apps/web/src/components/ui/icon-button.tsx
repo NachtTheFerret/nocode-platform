@@ -19,7 +19,7 @@ export function IconButton({
 }: Omit<ComponentProps<typeof Button>, "aria-label" | "size"> & {
   label: string;
   shortcut?: keyof typeof KEYMAP;
-  size?: "icon-xs" | "icon-sm" | "icon" | "icon-lg";
+  size?: "icon-xs" | "icon-sm" | "icon";
 }) {
   return (
     <Button

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-import { KEYMAP, useShortcut } from "#src/lib/keymap";
+import { ariaKeyShortcuts, KEYMAP, keyLabel, useShortcut } from "#src/lib/keymap";
 
 function Older({ onOlder }: { onOlder: () => void }) {
   useShortcut(KEYMAP.older, onOlder);
@@ -73,5 +73,47 @@ describe("the keymap", () => {
     press({ key: "r" });
     expect(refresh).toHaveBeenCalledOnce();
     expect(runs).toHaveBeenCalledOnce();
+  });
+
+  it("lets a keydown with no key go by, as Chrome sends one when it fills a field in", async () => {
+    const older = vi.fn();
+    await render(<Older onOlder={older} />);
+    const errors: unknown[] = [];
+    const record = (event: ErrorEvent) => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", record);
+    try {
+      // Not a KeyboardEvent: an Event of its own, with no `key`.
+      document.body.dispatchEvent(new Event("keydown", { bubbles: true }));
+    } finally {
+      window.removeEventListener("error", record);
+    }
+
+    expect(errors).toEqual([]);
+    expect(older).not.toHaveBeenCalled();
+  });
+});
+
+describe("the name of a key", () => {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+  it("reads as this machine writes it, a sequence with « puis »", () => {
+    expect(keyLabel(KEYMAP.palette.keys)).toBe(mac ? "⌘ K" : "Ctrl K");
+    expect(keyLabel(KEYMAP.runs.keys)).toBe("G puis R");
+    expect(keyLabel(KEYMAP.open.keys)).toBe("Entrée");
+    expect(keyLabel(KEYMAP.close.keys)).toBe("Échap");
+    expect(keyLabel(KEYMAP.shortcuts.keys)).toBe("?");
+    expect(keyLabel("space")).toBe("space");
+  });
+
+  it("is written for `aria-keyshortcuts`, and not at all for a sequence", () => {
+    expect(ariaKeyShortcuts(KEYMAP.palette.keys)).toBe(mac ? "Meta+K" : "Control+K");
+    expect(ariaKeyShortcuts(KEYMAP.refresh.keys)).toBe("R");
+    expect(ariaKeyShortcuts(KEYMAP.open.keys)).toBe("Enter");
+    expect(ariaKeyShortcuts(KEYMAP.close.keys)).toBe("Escape");
+    expect(ariaKeyShortcuts(KEYMAP.older.keys)).toBe("]");
+    expect(ariaKeyShortcuts(KEYMAP.runs.keys)).toBeUndefined();
   });
 });

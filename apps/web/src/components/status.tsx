@@ -90,6 +90,36 @@ export const TONE_SURFACE: Record<Tone, string> = {
  */
 const spin = (live: boolean) => live && "motion-safe:animate-spin-slow";
 
+/**
+ * The icon of a status, in its colour: `icon`, looked up by its caller, or a dashed circle for a
+ * status it does not know. Hidden from a screen reader beside the word of its status, or named by
+ * `aria-label` alone.
+ */
+function StatusIcon({
+  icon: Icon = CircleDashed,
+  status,
+  live,
+  className,
+  ...name
+}: {
+  icon: LucideIcon | undefined;
+  status: string;
+  live: boolean;
+  className: string | undefined;
+} & ({ "aria-hidden": true } | { role: "img"; "aria-label": string })) {
+  return (
+    <Icon
+      {...name}
+      className={cn(
+        "size-4 shrink-0",
+        statusClass(status).text,
+        status === "running" && spin(live),
+        className,
+      )}
+    />
+  );
+}
+
 export function RunStatusIcon({
   status,
   live = false,
@@ -99,16 +129,13 @@ export function RunStatusIcon({
   live?: boolean;
   className?: string;
 }) {
-  const Icon = Object.hasOwn(RUN_ICON, status) ? RUN_ICON[status as RunStatus] : CircleDashed;
   return (
-    <Icon
+    <StatusIcon
+      icon={own(RUN_ICON, status)}
+      status={status}
+      live={live}
+      className={className}
       aria-hidden
-      className={cn(
-        "size-4 shrink-0",
-        statusClass(status).text,
-        status === "running" && spin(live),
-        className,
-      )}
     />
   );
 }
@@ -173,17 +200,14 @@ export function StepStatusIcon({
   live?: boolean;
   className?: string;
 }) {
-  const Icon = Object.hasOwn(STEP_ICON, status) ? STEP_ICON[status]! : CircleDashed;
   return (
-    <Icon
+    <StatusIcon
+      icon={own(STEP_ICON, status)}
+      status={status}
+      live={live}
+      className={className}
       role="img"
       aria-label={stepStatus(status).label}
-      className={cn(
-        "size-4 shrink-0",
-        statusClass(status).text,
-        status === "running" && spin(live),
-        className,
-      )}
     />
   );
 }

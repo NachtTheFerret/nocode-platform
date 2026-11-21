@@ -7,6 +7,7 @@ import {
   PREFERENCES_KEY,
   preferencesSchema,
   resetPreferences,
+  resetTablePreferences,
   setPreferences,
   setTablePreferences,
 } from "#src/lib/preferences";
@@ -62,6 +63,25 @@ describe("the preferences", () => {
       runs: { order: [], hidden: ["id"], sizes: {}, pinned: [] },
       steps: { order: [], hidden: [], sizes: {}, pinned: ["key"] },
     });
+  });
+
+  it("reset the layout of one table, and keep the others and the rest", () => {
+    setPreferences({ theme: "light" });
+    setTablePreferences("runs", { hidden: ["id"], sizes: { id: 140 } });
+    setTablePreferences("steps", { pinned: ["key"] });
+
+    resetTablePreferences("runs");
+    expect(getPreferences().tables).toEqual({
+      steps: { order: [], hidden: [], sizes: {}, pinned: ["key"] },
+    });
+    expect(getPreferences().theme).toBe("light");
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!).tables).toEqual({
+      steps: { order: [], hidden: [], sizes: {}, pinned: ["key"] },
+    });
+
+    // A table with no layout of its own stays without one.
+    resetTablePreferences("events");
+    expect(Object.keys(getPreferences().tables)).toEqual(["steps"]);
   });
 
   it("load, at their defaults, in a browser that refuses the site its storage", async () => {

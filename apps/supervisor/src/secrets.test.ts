@@ -63,8 +63,24 @@ describe("loadSecrets", () => {
   it("writes the secrets the first time, then reads the same ones", async () => {
     const path = join(dir, "secrets.json");
     const first = await loadSecrets(path);
-    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(first);
-    expect(await loadSecrets(path)).toEqual(first);
+    expect(first.made).toBe(true);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(first.secrets);
+    expect(await loadSecrets(path)).toEqual({ secrets: first.secrets, made: false });
+  });
+
+  // The file of an older image: the copy its owner keeps apart lacks the secret made now.
+  it("says so when it adds a secret to an existing file, which keeps the others", async () => {
+    const path = join(dir, "secrets.json");
+    const { secrets } = await loadSecrets(path, fake);
+    const { executorValkeyPassword: _lacking, ...older } = secrets;
+    await writeFile(path, JSON.stringify({ ...older, appRwPassword: "1".repeat(48) }));
+    const completed = await loadSecrets(path, fake);
+    expect(completed).toEqual({
+      secrets: { ...secrets, appRwPassword: "1".repeat(48) },
+      made: true,
+    });
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(completed.secrets);
+    expect((await loadSecrets(path, fake)).made).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")("leaves the file to its owner alone", async () => {

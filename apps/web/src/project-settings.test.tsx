@@ -93,6 +93,35 @@ describe("the settings of a project", () => {
     await expect.element(site.getByText("déployée dans Local")).toBeVisible();
   });
 
+  it("leaves the anchor #depot to the repository, whatever an application is called", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            applications: [
+              ...boutique.applications,
+              {
+                id: "0198f0b2-0000-7000-8000-0000000000c3",
+                slug: "depot",
+                name: "Dépôt",
+                type: "api",
+                group: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(settings);
+    await expect.element(screen.getByRole("form", { name: "Dépôt" })).toBeVisible();
+
+    expect(document.querySelectorAll("#depot")).toHaveLength(1);
+    expect(document.getElementById("depot")).toBe(
+      screen.getByRole("region", { name: "Dépôt" }).element(),
+    );
+  });
+
   it("files an application in a group, proposing those of the project, and takes it out of it", async () => {
     const sent: unknown[] = [];
     let projects = [
@@ -310,6 +339,44 @@ describe("the settings of a project", () => {
     expect(deleted).toBe(1);
   });
 
+  it("deletes an application without saving the name typed in its row", async () => {
+    let patches = 0;
+    let reads = 0;
+    let projects = [boutique];
+    worker.use(
+      getListProjectsMockHandler(() => {
+        reads += 1;
+        return { projects };
+      }),
+      http.patch("*/projects/:projectId/applications/:applicationId", () => {
+        patches += 1;
+        return HttpResponse.json(boutique.applications[0]);
+      }),
+      getDeleteApplicationMockHandler(() => {
+        projects = [
+          { ...boutique, applications: boutique.applications.filter(({ id }) => id !== MAIN_API) },
+        ];
+      }),
+    );
+    const screen = await renderApp(settings);
+    const api = screen.getByRole("form", { name: "API principale" });
+    await api.getByRole("textbox", { name: "Nom" }).fill("API des commandes");
+
+    await screen.getByRole("button", { name: "Supprimer l'application API principale…" }).click();
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Supprimer l'application API principale ?",
+    });
+    await dialog.getByRole("button", { name: "Je veux supprimer API principale" }).click();
+    await dialog.getByRole("textbox", { name: "Nom de l'application" }).fill("API principale");
+    const before = reads;
+    await dialog.getByRole("button", { name: "Supprimer API principale" }).click();
+
+    await expect.element(screen.getByRole("heading", { name: "Applications" })).toHaveFocus();
+    // The list read again after the deletion: a request the dialog's submit sent is in by then.
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    expect(patches).toBe(0);
+  });
+
   it("deletes the project in two steps, and goes back to the projects", async () => {
     let deleted = 0;
     let projects = [boutique];
@@ -366,6 +433,40 @@ describe("the repository of a project", () => {
     await expect.element(section.getByText("1a2b3c4")).toBeVisible();
     await expect.element(section.getByText("Sans dépôt distant")).toBeVisible();
     expect(sent).toEqual([{ start: "empty", defaultBranch: "dev" }]);
+  });
+
+  it("starts from a remote that exists, whatever the hidden branch field holds", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      http.put("*/projects/:projectId/repository", async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(linkedRepository, { status: 201 });
+      }),
+    );
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    await section.getByRole("textbox", { name: "Branche principale" }).fill("");
+    await section
+      .getByRole("group", { name: "Point de départ" })
+      .getByRole("button", { name: "Relier un dépôt existant" })
+      .click();
+    await expect
+      .element(section.getByRole("textbox", { name: "Branche principale" }))
+      .not.toBeInTheDocument();
+    await section
+      .getByRole("textbox", { name: "Adresse du dépôt" })
+      .fill("https://github.com/equipe/boutique.git");
+    await section.getByRole("button", { name: "Créer le dépôt" }).click();
+
+    await expect.element(section.getByText("https://github.com/equipe/boutique.git")).toBeVisible();
+    // The branch of a repository that exists is its own: the schema's default, never the field.
+    expect(sent).toEqual([
+      {
+        start: "remote",
+        defaultBranch: "main",
+        remote: { url: "https://github.com/equipe/boutique.git" },
+      },
+    ]);
   });
 
   it("links an empty remote, and never shows the token again", async () => {

@@ -14,7 +14,7 @@ import {
 } from "#src/api/generated/api.msw";
 import type { DevState, Job, Project } from "#src/api/generated/api.schemas";
 import { engine, health, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const DEV = "0198f0b2-0000-7000-8000-0000000000d1";
 
@@ -163,6 +163,40 @@ describe("the code Dev runs", () => {
     expect(asked).toBe(1);
     // Not twice at once.
     await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeDisabled();
+  });
+
+  it("keeps the logs where the reader scrolled while a deploy runs and Dev is read again", async () => {
+    const clock = pollingClock();
+    const lines = `${'{"level":30,"msg":"Mapped a route"}\n'.repeat(200)}`;
+    let state: DevState = {
+      ...failed,
+      job: deploy("running", [
+        step("checkout", "passed"),
+        step("install", "running"),
+        step("build", "pending"),
+        step("database", "pending"),
+        step("start", "pending"),
+      ]),
+      applications: [{ ...failed.applications[0]!, output: `${lines}First start\n` }],
+    };
+    worker.use(getReadDevMockHandler(() => state));
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+    await card.getByRole("button", { name: "Journaux de API principale" }).click();
+    const logs = screen.getByRole("dialog", { name: "Journaux de API principale" });
+    await expect.element(logs.getByText("First start", { exact: false })).toBeVisible();
+    const pre = logs.getByText("First start", { exact: false }).element();
+    // Opened on its last lines; then the reader goes up to its first ones.
+    expect(pre.scrollTop).toBeGreaterThan(0);
+    pre.scrollTop = 0;
+
+    state = {
+      ...state,
+      applications: [{ ...state.applications[0]!, output: `${lines}First start\nSecond start\n` }],
+    };
+    await clock.until(() => pre.textContent?.includes("Second start"), 2000);
+
+    expect(pre.scrollTop).toBe(0);
   });
 
   it("says why Dev cannot be read", async () => {

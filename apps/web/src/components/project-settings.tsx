@@ -27,6 +27,7 @@ import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
+import { fieldErrors } from "#src/lib/field-errors";
 import { countOf } from "#src/lib/format";
 import { homeLink } from "#src/lib/links";
 
@@ -288,7 +289,7 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
 }
 
 /** The groups the applications of the project are filed in, by name. */
-export function groupsOf(project: Project) {
+function groupsOf(project: Project) {
   return [
     ...new Set(project.applications.flatMap((application) => application.group ?? [])),
   ].toSorted((a, b) => a.localeCompare(b));
@@ -337,9 +338,8 @@ function ApplicationRow({
   return (
     <form
       noValidate
-      id={application.slug}
       aria-label={application.name}
-      className="flex scroll-mt-[calc(var(--header-h)+1rem)] flex-col gap-3 rounded-lg border bg-card p-4"
+      className="flex flex-col gap-3 rounded-lg border bg-card p-4"
       onSubmit={async (event) => {
         event.preventDefault();
         setFailure(undefined);
@@ -511,11 +511,7 @@ function NewApplication({ project, write }: { project: Project; write: Write }) 
           group: groupOf(group),
         });
         if (!parsed.success) {
-          const found: Record<string, string> = {};
-          for (const issue of parsed.error.issues) {
-            found[String(issue.path[0])] ??= issue.message;
-          }
-          setErrors(found);
+          setErrors(fieldErrors(parsed.error.issues, ([first]) => String(first)));
           return;
         }
         setErrors({});

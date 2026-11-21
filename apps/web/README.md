@@ -28,11 +28,17 @@ sont ceux du projet. CodeMirror n'est chargé qu'à l'ouverture d'un run.
   erreur (avec « Réessayer », `LoadError` de `src/components/load-state.tsx`) et absence de
   données. Une API injoignable ne doit jamais passer pour une liste vide. Une page qui échoue
   sans le gérer affiche `RouteError`.
-- Formulaires : `useAppForm` de `src/components/form.tsx` (TanStack Form et les champs de
-  shadcn/ui). Le formulaire affiche ce que lève son `onSubmit` : le refus du serveur (une
-  erreur avec un `status`, comme en lève le client généré, dont il montre le message), ou qu'il
-  est injoignable. Un champ dit ce qu'il attend (`description`) avant le premier refus. `FormDone` remplace un formulaire envoyé et
-  prend le focus qu'il avait.
+- Formulaires : un `<form noValidate>` dont React tient les champs. À l'envoi, le schéma zod de
+  `@repo/schemas` (`safeParse`) les vérifie avant toute requête, et chaque champ refusé dit
+  pourquoi (`FieldError` de `src/components/ui/field.tsx`, avec `aria-invalid`). Un champ dit ce
+  qu'il attend (`FieldDescription`) avant le premier refus. Le refus du serveur s'affiche avec
+  `FormError`, dans les mots d'`errorMessage` (`src/components/form.tsx`) : le message de l'API
+  (une erreur avec un `status`, comme en lève le client généré), ou qu'il est injoignable ; une
+  page traduit les refus qu'elle connaît (`repositoryRefusal` pour le dépôt). Un envoi réussi
+  s'annonce dans un `role="status"` (« Enregistré. »). Aucune page ne se sert aujourd'hui de
+  `useAppForm` (TanStack Form et les champs de shadcn/ui, `src/components/app-form.tsx`) : il
+  reste pour un formulaire qui en aurait besoin, à part pour que la bibliothèque ne se charge
+  qu'avec lui.
 - Pages : chacune nomme son onglet (`head` de sa route) et rend son `<h1 tabIndex={-1}>` avant
   ses états de chargement : après une navigation, le titre prend le focus, qu'un lecteur d'écran
   lit. Une adresse inconnue donne « Page introuvable ». Un bouton désactivé pendant son appel

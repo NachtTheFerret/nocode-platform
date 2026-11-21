@@ -1,23 +1,62 @@
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect as connectSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 
 import type { INestApplication } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
 import { appEnv, ENV } from "#src/env";
-import { CLOSE, Framing, rewriter, VIRTUAL_ROOT } from "#src/language-server";
+import {
+  type Channel,
+  CLOSE,
+  Framing,
+  link,
+  MAX_HEADER,
+  MAX_MESSAGE,
+  rewriter,
+  VIRTUAL_ROOT,
+} from "#src/language-server";
 import { textOf } from "#src/language-server.gateway";
+import { hasSecret } from "#src/secret";
 
 const SECRET = "ef".repeat(32);
+
+describe("the closes and the root of the editor", () => {
+  it("keep their values: the console has them as numbers and text of its own", () => {
+    expect(CLOSE).toEqual({
+      invalid: 4400,
+      unauthorized: 4401,
+      notFound: 4404,
+      idle: 4408,
+      notInstalled: 4409,
+      busy: 4429,
+      failed: 4500,
+    });
+    expect(VIRTUAL_ROOT).toBe("file:///projet/");
+  });
+});
+
+describe("hasSecret", () => {
+  it("takes the secret alone or as a bearer token, and nothing without a secret", () => {
+    expect(hasSecret(`Bearer ${SECRET}`, SECRET)).toBe(true);
+    expect(hasSecret(SECRET, SECRET)).toBe(true);
+    expect(hasSecret(`Bearer ${"x".repeat(64)}`, SECRET)).toBe(false);
+    expect(hasSecret(undefined, SECRET)).toBe(false);
+    expect(hasSecret("Bearer ", undefined)).toBe(false);
+    expect(hasSecret("", "")).toBe(false);
+  });
+});
 
 describe("Framing", () => {
   it("reads whole messages, however the chunks fall, their length in bytes", () => {
@@ -28,6 +67,101 @@ describe("Framing", () => {
     expect(framing.push(both.subarray(0, 10))).toEqual([]);
     expect(framing.push(both.subarray(10, one.length + 3))).toEqual(['{"id":1,"text":"é"}']);
     expect(framing.push(both.subarray(one.length + 3))).toEqual(['{"id":2}']);
+  });
+
+  it("frames a message after its length in bytes and an empty line", () => {
+    expect(Framing.frame('{"text":"é"}').toString("utf8")).toBe(
+      'Content-Length: 13\r\n\r\n{"text":"é"}',
+    );
+  });
+
+  it("gives a message of 5 MB pushed in chunks of 64 KiB whole", () => {
+    // Its two-byte characters fall across the chunks.
+    const big = JSON.stringify({ id: 3, result: "aé".repeat(1_750_000) });
+    expect(Buffer.byteLength(big)).toBeGreaterThan(5_000_000);
+    const stream = Buffer.concat([Framing.frame(big), Framing.frame('{"id":4}')]);
+    const framing = new Framing();
+    const messages: string[] = [];
+    for (let start = 0; start < stream.length; start += 64 * 1024) {
+      messages.push(...framing.push(stream.subarray(start, start + 64 * 1024)));
+    }
+    expect(messages).toHaveLength(2);
+    expect(messages[0] === big).toBe(true);
+    expect(messages[1]).toBe('{"id":4}');
+  });
+
+  it("refuses a Content-Length above MAX_MESSAGE before its body comes", () => {
+    expect(new Framing().push(Buffer.from(`Content-Length: ${MAX_MESSAGE}\r\n\r\n`))).toEqual([]);
+    expect(() =>
+      new Framing().push(Buffer.from(`Content-Length: ${MAX_MESSAGE + 1}\r\n\r\n`)),
+    ).toThrow();
+  });
+
+  it("refuses a header that does not end within MAX_HEADER bytes", () => {
+    const start = "Content-Length: 2\r\nX-Pad: ";
+    const header = `${start}${"a".repeat(MAX_HEADER - start.length - 4)}\r\n\r\n`;
+    expect(Buffer.byteLength(header)).toBe(MAX_HEADER);
+    expect(new Framing().push(Buffer.from(`${header}{}`))).toEqual(["{}"]);
+
+    const framing = new Framing();
+    expect(framing.push(Buffer.from(start))).toEqual([]);
+    expect(() => framing.push(Buffer.alloc(MAX_HEADER - start.length, "a"))).toThrow();
+  });
+
+  it("refuses a header without Content-Length", () => {
+    expect(() => new Framing().push(Buffer.from('Content-Type: x\r\n\r\n{"id":1}'))).toThrow();
+  });
+});
+
+describe("link", () => {
+  /** A language server as link() sees it: its three streams, its events, and kill(). */
+  function fakeServer() {
+    const server = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      killed: false,
+      kill() {
+        server.killed = true;
+        return true;
+      },
+    });
+    return server;
+  }
+
+  it("closes the channel as failed, and stops the server, on an output it cannot read", async () => {
+    const server = fakeServer();
+    const sent: string[] = [];
+    const closes: { code: number; reason: string }[] = [];
+    const channel: Channel = {
+      send: (text) => sent.push(text),
+      close: (code, reason) => closes.push({ code, reason }),
+      onMessage: () => {},
+      onClose: () => {},
+    };
+    // The idle timer is counted; setImmediate stays real, for flushed().
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      link(server as unknown as ChildProcess, channel, resolve("/data/workspaces/p/work/main"));
+      const flushed = () => new Promise((done) => setImmediate(done));
+
+      server.stdout.write(Framing.frame('{"id":1}'));
+      await flushed();
+      expect(sent).toEqual(['{"id":1}']);
+      expect(closes).toEqual([]);
+
+      server.stdout.write(Buffer.from('Content-Type: x\r\n\r\n{"id":2}'));
+      await flushed();
+      expect(closes).toEqual([{ code: CLOSE.failed, reason: "unreadable" }]);
+      expect(server.killed).toBe(true);
+      // What comes after is not read, and arms no idle timer that would keep the process alive.
+      server.stdout.write(Framing.frame('{"id":3}'));
+      await flushed();
+      expect(sent).toEqual(['{"id":1}']);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -214,5 +348,45 @@ describe("the language server of a branch", { timeout: 60_000 }, () => {
       session.socket.close();
       await session.closed;
     }
+  });
+
+  /**
+   * A raw client: the upgrade without the secret and, in the same write, a frame. The upgrade
+   * completes before the secret is checked, so the frame is read. Resolves once it is closed.
+   */
+  async function rawFrame(frame: Buffer) {
+    const raw = connectSocket(port, "127.0.0.1");
+    raw.on("error", () => {});
+    raw.on("data", () => {});
+    const closed = new Promise<void>((done) => raw.once("close", () => done()));
+    await new Promise<void>((done) => raw.once("connect", () => done()));
+    raw.write(
+      Buffer.concat([
+        Buffer.from(
+          [
+            `GET /v1/projects/${randomUUID()}/lsp?branch=main HTTP/1.1`,
+            `Host: 127.0.0.1:${port}`,
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version: 13",
+            "",
+            "",
+          ].join("\r\n"),
+        ),
+        frame,
+      ]),
+    );
+    await closed;
+  }
+
+  it("closes a socket that sends bad UTF-8 or too large a frame before its secret is checked, and keeps answering", async () => {
+    // FIN and text, masked, two bytes, a mask of zeros, then 0xff 0xfe: no UTF-8.
+    await rawFrame(Buffer.from([0x81, 0x82, 0, 0, 0, 0, 0xff, 0xfe]));
+    // FIN and binary, masked, a length of 64 bits above MAX_MESSAGE, a mask, and no body.
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(MAX_MESSAGE + 1));
+    await rawFrame(Buffer.concat([Buffer.from([0x82, 0xff]), length, Buffer.alloc(4)]));
+    await request(app.getHttpServer()).get("/health").expect(200);
   });
 });

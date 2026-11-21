@@ -2,7 +2,8 @@ import { env } from "#src/env";
 
 /**
  * The root the editor names the files of a branch by: the executor turns it into the folder of
- * the branch, and back. `file:///projet/apps/api/src/main.ts` is apps/api/src/main.ts.
+ * the branch, and back. `file:///projet/apps/api/src/main.ts` is apps/api/src/main.ts. The
+ * executor's VIRTUAL_ROOT, in apps/executor/src/language-server.ts, whose test pins it.
  */
 export const ROOT = "file:///projet/";
 
@@ -27,14 +28,20 @@ export type LanguageServerStatus =
   | "unavailable"
   | "closed";
 
+/**
+ * The closes of the executor the console tells apart: those of its CLOSE, in
+ * apps/executor/src/language-server.ts, whose test pins the numbers.
+ */
+const EXECUTOR_CLOSE = { idle: 4408, notInstalled: 4409, busy: 4429 } as const;
+
 export function statusOfClose(code: number): LanguageServerStatus {
   switch (code) {
-    case 4409:
+    case EXECUTOR_CLOSE.notInstalled:
       return "not-installed";
-    case 4429:
+    case EXECUTOR_CLOSE.busy:
       return "busy";
     case 1000:
-    case 4408:
+    case EXECUTOR_CLOSE.idle:
       return "closed";
     default:
       return "unavailable";

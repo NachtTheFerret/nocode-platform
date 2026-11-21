@@ -12,15 +12,18 @@ import { HttpAdapterHost } from "@nestjs/core";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 
 import { type AppEnv, ENV } from "#src/env";
-import { type Channel, CLOSE, LanguageServerRefusal, link } from "#src/language-server";
-import { hasSecret } from "#src/workspaces.controller";
+import {
+  type Channel,
+  CLOSE,
+  LanguageServerRefusal,
+  link,
+  MAX_MESSAGE,
+} from "#src/language-server";
+import { hasSecret } from "#src/secret";
 import { WorkspacesService } from "#src/workspaces.service";
 
 /** The path of the language server of a branch: `/v1/projects/<id>/lsp?branch=<name>`. */
 const PATH = /^\/v1\/projects\/([^/]+)\/lsp$/;
-
-/** The largest message of the editor: a file of the editor is 2 MB at most. */
-const MAX_MESSAGE = 16 * 1024 * 1024;
 
 /** A message of a WebSocket as text: one buffer, a list of them, or an ArrayBuffer. */
 export function textOf(data: RawData) {
@@ -90,6 +93,10 @@ export class LanguageServerGateway implements OnApplicationBootstrap, OnApplicat
         return;
       }
       this.sockets.handleUpgrade(request, socket, head, (ws) => {
+        // A frame ws refuses (bad UTF-8, too large) is an error event: ws closes the socket
+        // itself, and without a listener the error would stop the executor. The upgrade
+        // completes before the secret is checked, so anyone who reaches the port may send one.
+        ws.on("error", () => {});
         const channel = channelOf(ws);
         void this.serve(ws, channel, request, match[1]!, url.searchParams.get("branch") ?? "");
       });
@@ -103,8 +110,7 @@ export class LanguageServerGateway implements OnApplicationBootstrap, OnApplicat
     projectId: string,
     branch: string,
   ) {
-    const secret = this.env.EXECUTOR_SECRET;
-    if (!secret || !hasSecret(request.headers.authorization, secret)) {
+    if (!hasSecret(request.headers.authorization, this.env.EXECUTOR_SECRET)) {
       ws.close(CLOSE.unauthorized, "unauthorized");
       return;
     }

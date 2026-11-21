@@ -1,6 +1,6 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import {
@@ -97,7 +97,46 @@ async function fillStaging(screen: Screen) {
     .fill("https://staging.boutique.example");
 }
 
+/**
+ * Every connection test held until `release()`, then answered as the application it is meant
+ * for; `answered` counts those that did.
+ */
+function holdTests() {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  onTestFinished(() => release());
+  const tests = { answered: 0, release: () => release() };
+  worker.use(
+    getTestConnectionMockHandler(async ({ request }) => {
+      const body = (await request.json()) as { type: string };
+      await held;
+      tests.answered += 1;
+      return body.type === "web"
+        ? { state: "up", http: { status: 200 }, ms: 12 }
+        : { state: "up", self: "api", revision: 2, ms: 84 };
+    }),
+  );
+  return tests;
+}
+
+/** Leaves the form by its « Annuler » while its tests are held, then lets them answer. */
+async function leaveWhileTesting(screen: Screen, submit: string, away: string) {
+  const tests = holdTests();
+  await screen.getByRole("button", { name: submit }).click();
+  await expect.element(screen.getByText("Test des connexions…")).toBeVisible();
+
+  await screen.getByRole("link", { name: "Annuler" }).click();
+  await expect.poll(() => screen.router.state.location.pathname).toBe(away);
+  tests.release();
+  await expect.poll(() => tests.answered).toBe(2);
+  // What would come after the answers: a request, a move.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
 describe("a new environment", () => {
+  // In StrictMode, as in dev: React mounts the form twice, and it still opens what it made.
   it("tests each application, then makes it in one request and opens it", async () => {
     const tested: unknown[] = [];
     const sent: unknown[] = [];
@@ -117,7 +156,7 @@ describe("a new environment", () => {
         return staging;
       }),
     );
-    const screen = await renderApp("/projects/boutique/environments/new");
+    const screen = await renderApp("/projects/boutique/environments/new", { strict: true });
     await expect
       .element(screen.getByRole("heading", { name: "Nouvel environnement", level: 1 }))
       .toBeVisible();
@@ -357,6 +396,138 @@ describe("a new environment", () => {
       ],
     });
   });
+
+  it("freezes what is typed while it tests the connections, its switches included", async () => {
+    const tests = holdTests();
+    worker.use(getAddEnvironmentMockHandler(() => staging));
+    const screen = await renderApp("/projects/boutique/environments/new");
+    await fillStaging(screen);
+
+    await screen.getByRole("button", { name: "Créer l'environnement" }).click();
+
+    await expect.element(screen.getByText("Test des connexions…")).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "Nom" })).toBeDisabled();
+    await expect.element(screen.getByRole("textbox", { name: "Adresse" }).first()).toBeDisabled();
+    await expect.element(screen.getByLabelText("Clé d'administration")).toBeDisabled();
+    await expect
+      .element(screen.getByRole("button", { name: "Créer l'environnement" }))
+      .toBeDisabled();
+    // Base UI draws a switch as a span, which the fieldset does not reach: each is off itself.
+    for (const name of [
+      "Protégé",
+      "Déployé par l'outil",
+      "Sur votre machine",
+      "API principale : Déployée dans Staging",
+    ]) {
+      await expect
+        .element(screen.getByRole("switch", { name }))
+        .toHaveAttribute("aria-disabled", "true");
+    }
+    tests.release();
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/boutique/environments/staging");
+  });
+
+  it("sends nothing once the viewer leaves while it tests, and leaves them where they went", async () => {
+    let posts = 0;
+    worker.use(
+      getAddEnvironmentMockHandler(() => {
+        posts += 1;
+        return staging;
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/new");
+    await fillStaging(screen);
+
+    await leaveWhileTesting(screen, "Créer l'environnement", "/projects/boutique");
+
+    expect(posts).toBe(0);
+    expect(screen.router.state.location.pathname).toBe("/projects/boutique");
+  });
+
+  it("still makes it from a link of before identifiers, which the page writes again", async () => {
+    let posts = 0;
+    worker.use(
+      getAddEnvironmentMockHandler(() => {
+        posts += 1;
+        return staging;
+      }),
+    );
+    const screen = await renderApp(`/projects/${boutique.id}/environments/new`);
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/boutique/environments/new");
+    await fillStaging(screen);
+
+    await screen.getByRole("button", { name: "Créer l'environnement" }).click();
+
+    await expect
+      .poll(() => screen.router.state.location.pathname)
+      .toBe("/projects/boutique/environments/staging");
+    expect(posts).toBe(1);
+  });
+
+  it.each([
+    {
+      made: "Dev",
+      answer: {
+        statusCode: 409,
+        message: "The project has an environment that the tool deploys already",
+      },
+      said: "Ce projet a déjà un environnement déployé par l'outil : un seul par projet.",
+    },
+    {
+      made: "Dev",
+      answer: {
+        statusCode: 409,
+        message: "Dev needs the repository of the project: give it its code first",
+      },
+      said: "L'outil ne déploie cet environnement qu'avec le dépôt du projet : créez d'abord le dépôt dans les réglages du projet.",
+    },
+    {
+      made: "Dev",
+      answer: {
+        statusCode: 503,
+        problem: "dev_unavailable",
+        message: "DEV_DATABASE_URL is not set",
+      },
+      said: "Le serveur d'exécution n'a pas de base pour Dev : réglez DEV_DATABASE_URL et DEV_VALKEY_URL.",
+    },
+    {
+      made: "Dev",
+      answer: { statusCode: 503, problem: "executor_unavailable", message: "down" },
+      said: "Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+    },
+    {
+      made: "Local",
+      answer: {
+        statusCode: 409,
+        message: "The project has an environment that the browser reads already",
+      },
+      said: "Ce projet a déjà un environnement sur votre machine : un seul par projet.",
+    },
+  ])("says in its words what only the server knows: $said", async ({ made, answer, said }) => {
+    worker.use(
+      http.post("*/projects/:projectId/environments", () =>
+        HttpResponse.json(answer, { status: answer.statusCode }),
+      ),
+    );
+    const screen = await renderApp("/projects/boutique/environments/new");
+    await screen.getByRole("textbox", { name: "Nom" }).fill(made);
+    if (made === "Dev") {
+      await screen.getByRole("switch", { name: "Déployé par l'outil" }).click();
+    } else {
+      await screen.getByRole("switch", { name: "Sur votre machine" }).click();
+      await screen.getByRole("textbox", { name: "Adresse" }).first().fill("http://localhost:3000");
+      await screen.getByRole("textbox", { name: "Adresse" }).nth(1).fill("http://localhost:5173");
+    }
+
+    await screen.getByRole("button", { name: "Créer l'environnement" }).click();
+
+    await expect.element(screen.getByRole("alert")).toHaveTextContent(said);
+    await expect.element(screen.getByRole("textbox", { name: "Nom" })).toHaveValue(made);
+  });
 });
 
 describe("the settings of an environment", () => {
@@ -453,6 +624,41 @@ describe("the settings of an environment", () => {
 
     await expect.element(screen.getByText("Enregistré.")).toBeVisible();
     expect(sent).toEqual([expect.objectContaining({ branch: "main", protected: true })]);
+  });
+
+  it("saves nothing once the viewer leaves while it tests, and leaves them where they went", async () => {
+    let puts = 0;
+    worker.use(
+      getSaveEnvironmentMockHandler(() => {
+        puts += 1;
+        return local;
+      }),
+    );
+    const screen = await renderApp(settings);
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Local 2");
+
+    await leaveWhileTesting(screen, "Enregistrer", "/projects/boutique/environments/local");
+
+    expect(puts).toBe(0);
+    expect(screen.router.state.location.pathname).toBe("/projects/boutique/environments/local");
+  });
+
+  it("still saves from a link of before identifiers, which the page writes again", async () => {
+    let puts = 0;
+    worker.use(
+      getSaveEnvironmentMockHandler(() => {
+        puts += 1;
+        return { ...local, name: "Local 2" };
+      }),
+    );
+    const screen = await renderApp(`/projects/${boutique.id}/environments/${local.id}/settings`);
+    await expect.poll(() => screen.router.state.location.pathname).toBe(settings);
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Local 2");
+
+    await screen.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(screen.getByText("Enregistré.")).toBeVisible();
+    expect(puts).toBe(1);
   });
 
   it("refuses a branch name git would read otherwise", async () => {

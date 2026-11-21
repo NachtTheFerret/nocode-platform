@@ -162,6 +162,15 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
     return event;
   }
 
+  /** The block of a `custom` step, if it exists. */
+  function blockOf(name: string, path: string) {
+    const block = catalog.blocks.get(name);
+    if (!block) {
+      report(path, "unknown_block", `Unknown block: ${name}`);
+    }
+    return block;
+  }
+
   function steps(list: Step[], place: Place, key: string) {
     list.forEach((item, index) => step(item, { ...place, path: `${place.path}${key}.${index}` }));
   }
@@ -295,13 +304,11 @@ export function checkWorkflow(workflow: Workflow, catalog: Catalog, report: Repo
       }
       case "custom": {
         settings(item.input, scope, `${path}.input`);
-        const block = catalog.blocks.get(item.block);
+        const block = blockOf(item.block, `${path}.block`);
         if (block) {
           const allowed = new Set(Object.keys(block.input.properties));
           known(Object.keys(item.input), allowed, block.id, `${path}.input`);
           required(block.input.required ?? [], item.input, block.id, `${path}.input`);
-        } else {
-          report(`${path}.block`, "unknown_block", `Unknown block: ${item.block}`);
         }
         break;
       }

@@ -4,6 +4,7 @@ import {
   columnSchema,
   eventName,
   fieldsSchema,
+  httpMethod,
   identifier,
   modulePath,
   slug,
@@ -61,7 +62,7 @@ export const eventSchema = z.strictObject({
 const triggerSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("http"),
-    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+    method: httpMethod,
     // Whole segments, each a literal or a :parameter. Express throws on much else (`?`, `+`, `(`,
     // a lone `:`), and the generated API would then not start.
     path: z

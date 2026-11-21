@@ -3,11 +3,13 @@ import { AppWindow, Server } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
-import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { overallOf } from "#src/components/environment-switch";
+import { fluxGraph } from "#src/components/flux/graph";
 import type { UpState } from "#src/components/overview/tiles";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
+import { isOutboxLate } from "#src/lib/engine";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import {
   applicationLink,
@@ -22,9 +24,6 @@ import { environmentQuery } from "#src/lib/polling";
 import { PROBLEM } from "#src/lib/runs";
 import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
-
-/** An outbox whose oldest emission waited longer than this is worth a look. */
-const OUTBOX_LATE_MS = 30_000;
 
 /** « a et b », « a, b et 3 autres »: the names of a few, the count of the rest. */
 export function namesOf(names: string[], shown = 2) {
@@ -161,11 +160,6 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
   }
   const overdue = up.overdue;
   const outbox = up.outbox;
-  const outboxLate =
-    outbox !== null &&
-    outbox.pending > 0 &&
-    outbox.oldest !== null &&
-    now - Date.parse(outbox.oldest) > OUTBOX_LATE_MS;
   if (overdue && overdue.runs > 0) {
     const first = overdue.workflows?.[0];
     return (
@@ -197,7 +191,8 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
       </HealthCell>
     );
   }
-  if (outboxLate) {
+  // Late from the same wait as on the page of the database.
+  if (isOutboxLate(outbox, now)) {
     return (
       <HealthCell
         label="À surveiller"
@@ -436,16 +431,31 @@ export function ApplicationCards({
   );
 }
 
-/** What the Flux will draw, counted from the descriptions of the APIs; what comes later. */
-export function FluxAndResources({ ids }: { ids: EnvironmentPlace }) {
+/**
+ * What the Flux will draw, counted from its own graph: the APIs deployed here that describe
+ * themselves, their workflows, the events between them (a declared event nothing uses is not
+ * drawn, nor counted); what comes later.
+ */
+export function FluxAndResources({
+  ids,
+  project,
+  environment,
+}: {
+  ids: EnvironmentPlace;
+  project: Project;
+  environment: Environment;
+}) {
   const plan = useReadEnvironmentPlan(ids.projectId, ids.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
-  const described = (plan.data?.applications ?? []).flatMap((item) =>
-    item.plan ? [item.plan] : [],
-  );
-  const events = new Set(described.flatMap((item) => item.events.map((event) => event.name)));
-  const workflows = described.reduce((sum, item) => sum + item.workflows.length, 0);
+  const graph = fluxGraph({
+    applications: project.applications,
+    environment,
+    plan: plan.data,
+    workflows: undefined,
+    health: undefined,
+  });
+  const described = graph.boxes.filter((box) => box.kind === "api" && box.described).length;
   return (
     <div className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-2">
       <section aria-labelledby="flux" className="flex flex-col gap-1 rounded-xl border bg-card p-4">
@@ -462,9 +472,9 @@ export function FluxAndResources({ ids }: { ids: EnvironmentPlace }) {
             ? plan.isError
               ? "Les descriptions des API n'ont pas pu se lire."
               : "Lecture des descriptions…"
-            : described.length === 0
+            : described === 0
               ? "Aucune API ne se décrit encore : régénérez le projet pour sa révision 2."
-              : `${countOf(described.length, "application décrite", "applications décrites")} · ${countOf(workflows, "workflow")} · ${countOf(events.size, "événement")}`}
+              : `${countOf(described, "application décrite", "applications décrites")} · ${countOf(graph.rows.size, "workflow")} · ${countOf(graph.events.length, "événement")}`}
         </p>
       </section>
       <section

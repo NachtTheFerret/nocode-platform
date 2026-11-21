@@ -336,6 +336,29 @@ describe("the header", () => {
       );
     }
   });
+
+  it("reads on a phone the health of the page's environment only: the others are in a menu", async () => {
+    await screenOf(360, 740);
+    const asked: string[] = [];
+    worker.use(
+      getReadEnvironmentHealthMockHandler(({ params }) => {
+        asked.push(params.environmentId as string);
+        return health;
+      }),
+    );
+    const screen = await renderApp(overview);
+
+    await expect
+      .element(screen.getByRole("region", { name: "Santé" }).getByText("Répond"))
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Environnement Local : changer d'environnement" }),
+      )
+      .toBeVisible();
+    expect(screen.getByRole("list", { name: "Environnement" }).elements()).toEqual([]);
+    expect(new Set(asked)).toEqual(new Set([LOCAL]));
+  });
 });
 
 describe("the sidebar on a touch screen", () => {

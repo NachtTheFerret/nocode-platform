@@ -172,6 +172,46 @@ describe("the view of a project", () => {
     expect(new Set(asked)).toEqual(new Set([`${LOCAL} failed 5`]));
   });
 
+  it("keeps the last failures of an environment when they cannot be read again, and says so", async () => {
+    let down = false;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
+        down
+          ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
+          : HttpResponse.json(runs),
+      ),
+    );
+    const screen = await renderApp(page);
+    const failures = screen.getByRole("region", { name: "Derniers échecs" });
+    await expect.element(failures.getByRole("link", { name: /fulfill-order/ })).toBeVisible();
+
+    down = true;
+    // Back to the tab: the failures are read again.
+    focusManager.setFocused(true);
+
+    await expect
+      .element(failures.getByText(/^Les échecs n'ont pas pu être relus : ils sont montrés/))
+      .toBeVisible();
+    await expect.element(failures.getByRole("link", { name: /fulfill-order/ })).toBeVisible();
+  });
+
+  it("says an environment it could not check, not that none of its applications answers", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", ({ params }) =>
+        params.environmentId === LOCAL
+          ? HttpResponse.json(healthOf(LOCAL))
+          : HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const failures = screen.getByRole("region", { name: "Derniers échecs" });
+
+    await expect
+      .element(failures.getByText("L'outil n'a pas pu vérifier cet environnement."))
+      .toBeVisible();
+    expect(failures.getByText(/aucune application ne répond/).elements()).toEqual([]);
+  });
+
   it("lists the applications as declared, with what each API serves and its port", async () => {
     worker.use(
       getReadEnvironmentPlanMockHandler(({ params }) => ({

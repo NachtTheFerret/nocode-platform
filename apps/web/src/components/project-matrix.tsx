@@ -3,9 +3,9 @@ import { Link } from "@tanstack/react-router";
 import { AppWindow, CircleX, Layers, Server, Settings } from "lucide-react";
 
 import {
-  getListEnvironmentRunsQueryOptions,
   getReadEnvironmentHealthQueryOptions,
   getReadEnvironmentPlanQueryOptions,
+  useListEnvironmentRuns,
 } from "#src/api/generated/api";
 import type {
   Application,
@@ -14,13 +14,15 @@ import type {
   EnvironmentPlan,
   Project,
 } from "#src/api/generated/api.schemas";
-import { overallOf } from "#src/components/environment-switch";
+import { FailureCount, overallOf } from "#src/components/environment-switch";
+import { StaleNotice } from "#src/components/load-state";
 import { ProductionMark } from "#src/components/page-header";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { RunStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
+import { UNVERIFIED } from "#src/lib/environment";
 import { countOf, ofName } from "#src/lib/format";
 import {
   applicationLink,
@@ -87,6 +89,8 @@ const deploymentOf = (environment: Environment, applicationId: string) =>
 export function ProjectMatrix({ project }: { project: Project }) {
   const healths = useHealths(project);
   const plans = usePlans(project);
+  // Those on their own, then each group under its name: in the table and in the cards.
+  const groups = byGroup(project.applications);
   return (
     <div className="flex flex-col gap-6">
       <section aria-labelledby="matrix" className="flex flex-col gap-3">
@@ -122,8 +126,8 @@ export function ProjectMatrix({ project }: { project: Project }) {
                     ))}
                   </tr>
                 </thead>
-                {/* Those on their own, then each group under a row of its name. */}
-                {byGroup(project.applications).map(({ group, applications }) => (
+                {/* Each group under a row of its name. */}
+                {groups.map(({ group, applications }) => (
                   <tbody key={group ?? ""}>
                     {group !== null && (
                       <tr>
@@ -165,7 +169,7 @@ export function ProjectMatrix({ project }: { project: Project }) {
             </div>
             {/* A phone: one card per application, one line per environment. */}
             <ul className="flex flex-col gap-3 @2xl/page:hidden">
-              {byGroup(project.applications).flatMap(({ group, applications }) => [
+              {groups.flatMap(({ group, applications }) => [
                 ...(group === null
                   ? []
                   : [
@@ -335,13 +339,7 @@ function EnvironmentHead({
         <span className="font-medium">{environment.name}</span>
         <ProductionMark name={environment.name} />
         {recent && recent.failed > 0 && (
-          <span className="font-mono text-xs text-status-failed">
-            {recent.failed}
-            <span className="sr-only">
-              {" "}
-              {recent.failed > 1 ? "échecs" : "échec"} en {recent.hours} h
-            </span>
-          </span>
+          <FailureCount failed={recent.failed} hours={recent.hours} />
         )}
         <Link
           {...environmentSettingsLink(place)}
@@ -475,16 +473,12 @@ function EnvironmentFailures({
 }) {
   const place = placeOf(project, environment);
   const up = !health.failed && health.data?.environment.state === "up";
-  const runs = useQueries({
-    queries: [
-      getListEnvironmentRunsQueryOptions(
-        project.id,
-        environment.id,
-        { status: "failed", limit: 5 },
-        { query: { enabled: up, retry: false, refetchInterval: POLL_MS.environment } },
-      ),
-    ],
-  })[0]!;
+  const runs = useListEnvironmentRuns(
+    project.id,
+    environment.id,
+    { status: "failed", limit: 5 },
+    { query: { enabled: up, retry: false, refetchInterval: POLL_MS.environment } },
+  );
   return (
     <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
       <h3 className="flex items-center gap-2 text-sm font-medium">
@@ -494,39 +488,50 @@ function EnvironmentFailures({
       {/* The room of five failures from the start, whatever comes: the page does not move as each
           environment answers. */}
       <div className="min-h-40 pointer-coarse:min-h-[13.75rem]">
-        {!up ? (
+        {health.failed ? (
+          // The check itself failed: what it found before no longer holds.
+          <p className="text-sm text-muted-foreground">{UNVERIFIED}.</p>
+        ) : !up ? (
           <p className="text-sm text-muted-foreground">
-            {health.data?.environment.state === "none"
-              ? "Aucune API déployée : pas de runs."
-              : health.data === undefined && !health.failed
-                ? "Vérification…"
+            {health.data === undefined
+              ? "Vérification…"
+              : health.data.environment.state === "none"
+                ? "Aucune API déployée : pas de runs."
                 : `${environment.name} n'a pas pu être lu : aucune application ne répond.`}
           </p>
+        ) : runs.data ? (
+          // The data first: a later read that fails keeps the list, and says so.
+          <div className="flex flex-col gap-2">
+            <StaleNotice query={runs}>
+              Les échecs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+            </StaleNotice>
+            {runs.data.runs.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Aucun run échoué.</p>
+            ) : (
+              <ul className="flex flex-col">
+                {runs.data.runs.map((run) => (
+                  <li key={run.id}>
+                    <Link
+                      {...runLink({ ...place, runId: run.id })}
+                      className="flex flex-wrap items-center gap-x-2 rounded px-1 py-1.5 text-sm hover:bg-row-hover pointer-coarse:min-h-11"
+                    >
+                      <RunStatusIcon status={run.status} />
+                      <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
+                        {run.workflow}
+                      </span>
+                      <span className="ml-auto text-xs text-muted-foreground">
+                        <Time value={run.finishedAt ?? run.createdAt} />
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ) : runs.isError ? (
           <p className="text-sm text-muted-foreground">Les échecs n'ont pas pu se lire.</p>
-        ) : !runs.data ? (
-          <p className="text-sm text-muted-foreground">Chargement des échecs…</p>
-        ) : runs.data.runs.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun run échoué.</p>
         ) : (
-          <ul className="flex flex-col">
-            {runs.data.runs.map((run) => (
-              <li key={run.id}>
-                <Link
-                  {...runLink({ ...place, runId: run.id })}
-                  className="flex flex-wrap items-center gap-x-2 rounded px-1 py-1.5 text-sm hover:bg-row-hover pointer-coarse:min-h-11"
-                >
-                  <RunStatusIcon status={run.status} />
-                  <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
-                    {run.workflow}
-                  </span>
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    <Time value={run.finishedAt ?? run.createdAt} />
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <p className="text-sm text-muted-foreground">Chargement des échecs…</p>
         )}
       </div>
     </div>

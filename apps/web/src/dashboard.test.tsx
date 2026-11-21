@@ -10,6 +10,7 @@ import {
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import { databaseLink } from "#src/lib/links";
 import { engine, health, LOCAL, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
@@ -137,7 +138,7 @@ describe("the dashboard of an environment", () => {
     await expect.element(row).toHaveTextContent("API principale3122");
   });
 
-  it("counts what the Flux will draw, from the descriptions of the APIs", async () => {
+  it("counts what the Flux will draw, from the descriptions of the APIs: not an event nothing uses", async () => {
     worker.use(
       getReadEnvironmentPlanMockHandler({
         applications: [
@@ -155,9 +156,17 @@ describe("the dashboard of an environment", () => {
                   name: "Préparer la commande",
                   version: 1,
                   inRequest: false,
-                  versions: [],
+                  versions: [
+                    {
+                      version: 1,
+                      trigger: { type: "event", event: "order.paid" },
+                      emits: [],
+                      waits: [],
+                    },
+                  ],
                 },
               ],
+              // Declared, and used by no workflow: the Flux draws no box for it.
               events: [
                 { name: "order.created", label: null },
                 { name: "order.paid", label: null },
@@ -173,9 +182,40 @@ describe("the dashboard of an environment", () => {
       .element(
         screen
           .getByRole("region", { name: "Flux" })
-          .getByText("1 application décrite · 1 workflow · 2 événements"),
+          .getByText("1 application décrite · 1 workflow · 1 événement"),
       )
       .toBeVisible();
+  });
+
+  it("tells the outbox late from the same wait as the page of the database: not at 20 s", async () => {
+    const up = health.environment as Extract<EnvironmentHealth["environment"], { state: "up" }>;
+    worker.use(
+      getReadEnvironmentHealthMockHandler({
+        ...health,
+        environment: {
+          ...up,
+          outbox: { pending: 2, oldest: new Date(Date.now() - 20_000).toISOString() },
+        },
+      }),
+      // The engine's own clock, which its panel reads its delays by.
+      getReadEnvironmentEngineMockHandler({
+        ...engine,
+        now: "2026-11-10T12:00:00.000Z",
+        outbox: { pending: 2, oldest: "2026-11-10T11:59:40.000Z" },
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await expect
+      .element(screen.getByRole("region", { name: "Santé" }).getByText("rien en retard"))
+      .toBeVisible();
+
+    await screen.router.navigate(databaseLink({ project: "boutique", environment: "local" }));
+    const engineRegion = screen.getByRole("region", { name: "Moteur" });
+    await expect
+      .element(engineRegion.getByText("la plus vieille il y a 20 secondes"))
+      .toBeVisible();
+    expect(engineRegion.getByText("en retard", { exact: true }).elements()).toEqual([]);
   });
 
   it("says nothing of runs where no API is deployed", async () => {

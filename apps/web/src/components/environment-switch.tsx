@@ -7,8 +7,9 @@ import type { Environment, EnvironmentHealth, Project } from "#src/api/generated
 import { type ApplicationLook, StateDisc } from "#src/components/sidebar-place";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
-import { countOf } from "#src/lib/format";
+import { countOf, plural } from "#src/lib/format";
 import { type EnvironmentSlugs, overviewLink, placeOf, runsLink } from "#src/lib/links";
+import { usePhone } from "#src/lib/media";
 import { POLL_MS } from "#src/lib/polling";
 import { PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
@@ -70,21 +71,19 @@ export function overallOf(health: EnvironmentHealth | undefined, failed: boolean
  */
 export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
   const projects = useListProjects();
+  const phone = usePhone();
   const project = projects.data?.projects.find((candidate) => candidate.slug === place.project);
   if (!project || project.environments.length === 0) {
     return null;
   }
   const current = project.environments.find((item) => item.slug === place.environment);
-  // More than four do not hold beside the crumbs: the menu then, at every width.
-  const segments = project.environments.length <= 4;
-  return (
-    <>
+  // More than four do not hold beside the crumbs, nor any on a phone: the menu then. Rendered only
+  // where they show, the segments read the health of their environments only there.
+  if (!phone && project.environments.length <= 4) {
+    return (
       <ul
         aria-label="Environnement"
-        className={cn(
-          "flex min-w-0 items-center gap-0.5 rounded-md border p-0.5 max-md:hidden",
-          !segments && "hidden",
-        )}
+        className="flex min-w-0 items-center gap-0.5 rounded-md border p-0.5"
       >
         {project.environments.map((environment) => (
           <Segment
@@ -95,42 +94,59 @@ export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
           />
         ))}
       </ul>
-      {/* On a phone, the environment of the page alone, which opens the others. */}
-      {current && (
-        <MenuRoot>
-          <Menu.Trigger
-            aria-label={`Environnement ${current.name} : changer d'environnement`}
-            className={cn(
-              // Its height from its line, never fixed: a box of a fixed height in the sticky header
-              // makes Chromium scroll the page as it takes the focus.
-              "hit-area flex items-center gap-1 rounded-md border px-2 py-0.5 text-sm leading-6 font-medium [&_svg]:size-3.5",
-              segments && "md:hidden",
-            )}
+    );
+  }
+  if (!current) {
+    return null;
+  }
+  // The environment of the page alone, which opens the others.
+  return (
+    <MenuRoot>
+      <Menu.Trigger
+        aria-label={`Environnement ${current.name} : changer d'environnement`}
+        // Its height from its line, never fixed: a box of a fixed height in the sticky header makes
+        // Chromium scroll the page as it takes the focus.
+        className="hit-area flex items-center gap-1 rounded-md border px-2 py-0.5 text-sm leading-6 font-medium [&_svg]:size-3.5"
+      >
+        <span title={current.name} className="max-w-[8rem] truncate">
+          {current.name}
+        </span>
+        <ChevronsUpDown aria-hidden className="text-muted-foreground" />
+      </Menu.Trigger>
+      <MenuPopup className="w-56">
+        {project.environments.map((environment) => (
+          <Menu.Item
+            key={environment.id}
+            className={menuItem}
+            render={<Link {...overviewLink(placeOf(project, environment))} />}
           >
-            <span title={current.name} className="max-w-[8rem] truncate">
-              {current.name}
+            <span title={environment.name} className="min-w-0 flex-1 truncate">
+              {environment.name}
             </span>
-            <ChevronsUpDown aria-hidden className="text-muted-foreground" />
-          </Menu.Trigger>
-          <MenuPopup className="w-56">
-            {project.environments.map((environment) => (
-              <Menu.Item
-                key={environment.id}
-                className={menuItem}
-                render={<Link {...overviewLink(placeOf(project, environment))} />}
-              >
-                <span title={environment.name} className="min-w-0 flex-1 truncate">
-                  {environment.name}
-                </span>
-                {environment === current && (
-                  <Check aria-label="Environnement courant" className="size-4" />
-                )}
-              </Menu.Item>
-            ))}
-          </MenuPopup>
-        </MenuRoot>
-      )}
-    </>
+            {environment === current && (
+              <Check aria-label="Environnement courant" className="size-4" />
+            )}
+          </Menu.Item>
+        ))}
+      </MenuPopup>
+    </MenuRoot>
+  );
+}
+
+/**
+ * The failures of an environment in its last hours, beside its name: the count, then what it
+ * counts for a screen reader, apart from the name: « Production 2 échecs en 24 h ».
+ */
+export function FailureCount({ failed, hours }: { failed: number; hours: number }) {
+  return (
+    <span className="font-mono text-xs text-status-failed">
+      {" "}
+      {failed}
+      <span className="sr-only">
+        {" "}
+        {plural(failed, "échec")} en {hours} h
+      </span>
+    </span>
   );
 }
 
@@ -153,12 +169,12 @@ function Segment({
     !health.isError && health.data?.environment.state === "up"
       ? health.data.environment.recent
       : null;
-  const failures = recent?.failed ?? 0;
+  const failing = recent && recent.failed > 0 ? recent : null;
   const params = useParams({ strict: false }) as { runId?: string };
   const accent = accentOf(environment);
   const Icon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
   const said = `${environment.name} : ${look.words}${
-    failures > 0 ? `, ${countOf(failures, "échec")} en ${recent?.hours ?? 24} h` : ""
+    failing ? `, ${countOf(failing.failed, "échec")} en ${failing.hours} h` : ""
   }`;
   const className = cn(
     "hit-area flex min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-3.5",
@@ -179,16 +195,7 @@ function Segment({
       <span title={environment.name} className="truncate">
         {environment.name}
       </span>
-      {!current && failures > 0 && (
-        <span className="font-mono text-xs text-status-failed">
-          {/* Apart from the name in what a screen reader says: « Production 2 échecs ». */}{" "}
-          {failures}
-          <span className="sr-only">
-            {" "}
-            {failures > 1 ? "échecs" : "échec"} en {recent?.hours ?? 24} h
-          </span>
-        </span>
-      )}
+      {!current && failing && <FailureCount failed={failing.failed} hours={failing.hours} />}
       <span className="sr-only">: {look.words}</span>
     </>
   );

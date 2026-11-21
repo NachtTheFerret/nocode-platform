@@ -738,6 +738,21 @@ describe("the home page", () => {
     await expect.element(screen.getByText("Rien en cours, rien en échec").first()).toBeVisible();
   });
 
+  it("says when an environment deploys no API: no runs to tell", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler({
+        ...health,
+        applications: [],
+        environment: { state: "none" },
+      }),
+    );
+    const screen = await renderApp("/");
+    const main = screen.getByRole("main");
+
+    await expect.poll(() => main.getByText("Aucune API déployée").elements().length).toBe(2);
+    expect(main.getByText("Rien en cours, rien en échec").elements()).toEqual([]);
+  });
+
   it("counts the failures since the start for a project of revision 0", async () => {
     worker.use(
       getReadEnvironmentHealthMockHandler(

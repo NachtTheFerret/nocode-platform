@@ -6,15 +6,13 @@ import type { AdminEngine } from "#src/api/generated/api.schemas";
 import { StaleNotice } from "#src/components/load-state";
 import { Panel, PanelQuery } from "#src/components/panel";
 import { STATUS_TEXT } from "#src/components/status";
+import { isOutboxLate } from "#src/lib/engine";
 import { countOf, formatCount } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { problemOf } from "#src/lib/runs";
 import { ago, useEngineNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
-
-/** An outbox whose oldest emission waited this long is late: the dispatcher is not keeping up. */
-const LATE_MS = 10_000;
 
 /** An engine as it usually reads, every hint there: the height of the panel while it loads. */
 const GHOST: AdminEngine = {
@@ -63,8 +61,8 @@ function EngineStats({ data }: { data: AdminEngine }) {
   const { outbox, overdue, leases, workers, openWaits, now } = data;
   // The clock of the project, when it gives it: its dates are written by it. The page's otherwise.
   const at = useEngineNow(now);
-  const late =
-    outbox.pending > 0 && outbox.oldest !== null && at - Date.parse(outbox.oldest) > LATE_MS;
+  // Late from the same wait as on the dashboard of the environment.
+  const late = isOutboxLate(outbox, at);
   return (
     <dl className="grid grid-cols-2 gap-4 p-4 text-sm @2xl:grid-cols-3 @4xl:grid-cols-6">
       <Stat

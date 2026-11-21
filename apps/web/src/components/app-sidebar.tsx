@@ -1,12 +1,13 @@
 import { Drawer } from "@base-ui/react/drawer";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Keyboard, PanelLeftClose, PanelLeftOpen, Search, Settings, X } from "lucide-react";
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 
-import { SidebarPlace } from "#src/components/sidebar-place";
+import { PlaceLink, RAIL_ITEM, ROW, SidebarPlace } from "#src/components/sidebar-place";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Kbd } from "#src/components/ui/kbd";
 import { ariaKeyShortcuts, keyLabel, KEYMAP } from "#src/lib/keymap";
+import { settingsLink } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
 import {
   closeNavigation,
@@ -20,7 +21,8 @@ import {
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
-interface Opens {
+/** What opens the dialogs of the shell, from the sidebar or the drawer. */
+export interface Opens {
   /** What gets the focus back when the dialog closes: what had it by default. */
   onOpenPalette: (returnTo?: HTMLElement | null) => void;
   onOpenShortcuts: (returnTo?: HTMLElement | null) => void;
@@ -153,8 +155,6 @@ function SidebarContent({
   onOpenPalette,
   onOpenShortcuts,
 }: Opens & { rail: boolean; inDrawer?: boolean }) {
-  const item = rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1.5";
-
   return (
     <>
       <div className={cn("flex shrink-0 flex-col gap-1 p-2 pb-0", rail && "items-center")}>
@@ -205,7 +205,7 @@ function SidebarContent({
             aria-keyshortcuts={ariaKeyShortcuts(KEYMAP.palette.keys)}
             className={cn(
               "flex items-center gap-2 rounded-md border bg-background/60 text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-11",
-              rail ? "size-8 justify-center pointer-coarse:size-11" : "w-full px-2 py-1.5",
+              rail ? RAIL_ITEM : "w-full px-2 py-1.5",
             )}
           >
             <Search aria-hidden className="size-4 shrink-0" />
@@ -228,16 +228,18 @@ function SidebarContent({
       </div>
 
       <div className={cn("flex shrink-0 flex-col gap-0.5 border-t p-2", rail && "items-center")}>
-        <NavLink to="/settings" icon={<Settings aria-hidden />} rail={rail} label="Réglages" />
+        <PlaceLink
+          link={settingsLink()}
+          icon={<Settings aria-hidden />}
+          label="Réglages"
+          rail={rail}
+        />
         {/* A touch screen has no keyboard to learn. */}
         <button
           type="button"
           onClick={() => onOpenShortcuts()}
           title={`Raccourcis (${keyLabel(KEYMAP.shortcuts.keys)})`}
-          className={cn(
-            "flex items-center gap-2 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent pointer-coarse:hidden [&_svg]:size-4",
-            item,
-          )}
+          className={cn(ROW, "pointer-coarse:hidden", rail ? RAIL_ITEM : "px-2 py-1.5")}
         >
           <Keyboard aria-hidden />
           {rail ? (
@@ -251,39 +253,5 @@ function SidebarContent({
         </button>
       </div>
     </>
-  );
-}
-
-/** The page the viewer is on: a stronger shade, and a heavier weight, in both themes. */
-const CURRENT =
-  "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground";
-
-function NavLink({
-  to,
-  icon,
-  rail,
-  exact = false,
-  label,
-}: {
-  to: "/" | "/settings";
-  icon: ReactNode;
-  rail: boolean;
-  exact?: boolean;
-  label: string;
-}) {
-  return (
-    <Link
-      to={to}
-      activeOptions={{ exact }}
-      title={rail ? label : undefined}
-      className={cn(
-        "flex items-center gap-2 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0",
-        CURRENT,
-        rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1.5",
-      )}
-    >
-      {icon}
-      <span className={cn(rail && "sr-only")}>{label}</span>
-    </Link>
   );
 }

@@ -1,18 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, Play, X } from "lucide-react";
+import { Play, X } from "lucide-react";
 import { z } from "zod";
 
 import { useGetRepository } from "#src/api/generated/api";
 import type { Project } from "#src/api/generated/api.schemas";
 import { EditorWorkspace } from "#src/components/editor-workspace";
 import { useProjectOf } from "#src/components/environment-state";
-import { LoadError, QueryState } from "#src/components/load-state";
+import { LoadError, MissingProject, QueryState } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
-import { HeaderAction, PageHeader } from "#src/components/page-header";
+import { HeaderAction, PageHeader, projectCrumb } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { buttonVariants } from "#src/components/ui/button";
 import { fileName } from "#src/lib/files";
-import { homeLink, projectEditorLink, projectLink, projectSettingsLink } from "#src/lib/links";
+import { projectEditorLink, projectSettingsLink } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
 
 export const Route = createFileRoute("/projects/$project/editor/")({
@@ -33,18 +33,14 @@ export const Route = createFileRoute("/projects/$project/editor/")({
 function EditorPage() {
   const params = Route.useParams();
   const search = Route.useSearch();
-  const { projects, project } = useProjectOf(params.project);
+  const { projects, project, missing } = useProjectOf(params.project);
   const wide = useWide();
-  const missing = projects.data !== undefined && !project;
   return (
     <>
       <PageTitle parts={[search.path ? fileName(search.path) : "Éditeur", project?.name]} />
       <PageHeader
         crumbs={[
-          {
-            label: project?.name ?? (missing ? "Projet introuvable" : "Projet"),
-            link: projectLink(params.project),
-          },
+          projectCrumb(params.project, { project, missing }),
           { label: "Éditeur" },
           ...(search.test ? [{ label: "Mode test" }] : []),
         ]}
@@ -54,10 +50,10 @@ function EditorPage() {
             <HeaderAction
               icon={search.test ? <X aria-hidden /> : <Play aria-hidden />}
               label={search.test ? "Quitter le mode test" : "Tester"}
+              // The branch and the file stay; a search value left undefined is not written.
               link={projectEditorLink(project.slug, {
-                ...(search.branch === undefined ? {} : { branch: search.branch }),
-                ...(search.path === undefined ? {} : { path: search.path }),
-                ...(search.test ? {} : { test: true }),
+                ...search,
+                test: search.test ? undefined : true,
               })}
             />
           )
@@ -82,24 +78,8 @@ function EditorPage() {
         />
       ) : (
         <PageBody width="form">
-          <QueryState
-            query={projects}
-            loading="Chargement du projet…"
-            error="Le projet n'a pas pu se charger."
-          >
-            {() => (
-              <div className="flex flex-col items-start gap-3">
-                <PageHeading>Projet introuvable</PageHeading>
-                <p>Ce projet n'existe pas, ou plus.</p>
-                <Link
-                  {...homeLink()}
-                  className={buttonVariants({ variant: "outline", size: "sm" })}
-                >
-                  <ArrowLeft aria-hidden /> Revenir aux projets
-                </Link>
-              </div>
-            )}
-          </QueryState>
+          {/* A heading once the projects are read without it: the editor's own comes with it. */}
+          <MissingProject query={projects} heading="Projet introuvable" />
         </PageBody>
       )}
     </>
@@ -167,19 +147,57 @@ function RepositoryGate({
     );
   }
   const shown = branch ?? workspace.defaultBranch;
-  if (!workspace.branches.some((known) => known.name === shown)) {
+  const has = (name: string) => workspace.branches.some((known) => known.name === name);
+  if (!has(shown)) {
+    // The way out stays in the test mode, as the page was.
+    const keep = test ? { test: true } : {};
     return (
       <PageBody width="form" className="items-start">
         <PageHeading>Branche introuvable</PageHeading>
-        <p>
-          La branche <code className="font-mono">{shown}</code> n'existe pas, ou plus.
-        </p>
-        <Link
-          {...projectEditorLink(project.slug)}
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-        >
-          Ouvrir {workspace.defaultBranch}
-        </Link>
+        {shown === workspace.defaultBranch ? (
+          <p>
+            La branche par défaut du dépôt, <code className="font-mono">{shown}</code>, n'existe
+            pas, ou plus.
+          </p>
+        ) : (
+          <>
+            <p>
+              La branche <code className="font-mono">{shown}</code> n'existe pas, ou plus.
+            </p>
+            {!has(workspace.defaultBranch) && (
+              <p>
+                La branche par défaut du dépôt,{" "}
+                <code className="font-mono">{workspace.defaultBranch}</code>, n'existe pas non plus.
+              </p>
+            )}
+          </>
+        )}
+        {has(workspace.defaultBranch) ? (
+          <Link
+            {...projectEditorLink(project.slug, keep)}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Ouvrir {workspace.defaultBranch}
+          </Link>
+        ) : (
+          // Without its default branch, the editor would open the page it is on: the branches
+          // there are, each a way in.
+          <>
+            <p>Ouvrez l'une des branches du dépôt :</p>
+            <ul aria-label="Branches du dépôt" className="flex flex-wrap gap-2">
+              {workspace.branches.map((known) => (
+                <li key={known.name}>
+                  <Link
+                    {...projectEditorLink(project.slug, { branch: known.name, ...keep })}
+                    className={buttonVariants({ variant: "outline", size: "sm" })}
+                  >
+                    <span className="font-mono">{known.name}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </PageBody>
     );
   }

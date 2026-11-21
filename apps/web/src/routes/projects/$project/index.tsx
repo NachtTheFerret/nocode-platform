@@ -1,14 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, Plus, Settings2 } from "lucide-react";
+import { Plus, Settings2 } from "lucide-react";
 
 import { useProjectOf } from "#src/components/environment-state";
-import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
+import { MissingProject, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
-import { HeaderAction, PageHeader } from "#src/components/page-header";
+import { HeaderAction, PageHeader, projectCrumb } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { ProjectMark } from "#src/components/place-mark";
 import { ProjectMatrix } from "#src/components/project-matrix";
-import { buttonVariants } from "#src/components/ui/button";
 import { countOf } from "#src/lib/format";
 import { homeLink, newEnvironmentLink, projectSettingsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
@@ -19,38 +18,26 @@ export const Route = createFileRoute("/projects/$project/")({
 
 function ProjectPage() {
   const params = Route.useParams();
-  const { projects, project } = useProjectOf(params.project);
+  const { projects, project, missing } = useProjectOf(params.project);
+  const crumbs = [
+    { label: "Projets", link: homeLink() },
+    projectCrumb(params.project, { project, missing }),
+  ];
 
   // The heading comes before what loads: it takes the focus after a navigation. The data is tested
   // first: a later read that fails keeps the page, and what is typed in it.
   if (!project) {
-    const title = projects.data ? "Projet introuvable" : "Projet";
+    const title = missing ? "Projet introuvable" : "Projet";
     return (
       <>
         <PageTitle parts={[title]} />
-        <PageHeader crumbs={[{ label: "Projets", link: homeLink() }, { label: title }]} />
+        <PageHeader crumbs={crumbs} />
         {/* The column of the loaded page: its heading, which has the focus, stays where it is. */}
         <PageBody>
           <PageHeading>{title}</PageHeading>
           {/* The height of a card while it loads: what comes does not push the page. */}
           <div className={cn(projects.isPending && "min-h-40")}>
-            <QueryState
-              query={projects}
-              loading="Chargement du projet…"
-              error="Le projet n'a pas pu se charger."
-            >
-              {() => (
-                <div className="flex flex-col items-start gap-3">
-                  <p>Ce projet n'existe pas, ou plus.</p>
-                  <Link
-                    {...homeLink()}
-                    className={buttonVariants({ variant: "outline", size: "sm" })}
-                  >
-                    <ArrowLeft aria-hidden /> Revenir aux projets
-                  </Link>
-                </div>
-              )}
-            </QueryState>
+            <MissingProject query={projects} />
           </div>
         </PageBody>
       </>
@@ -61,7 +48,7 @@ function ProjectPage() {
     <>
       <PageTitle parts={[project.name]} />
       <PageHeader
-        crumbs={[{ label: "Projets", link: homeLink() }, { label: project.name }]}
+        crumbs={crumbs}
         actions={
           <>
             <HeaderAction

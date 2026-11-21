@@ -29,6 +29,21 @@ export interface Crumb {
 }
 
 /**
+ * The crumb of the project of a page, by the identifier of its address: its name; before the
+ * projects are read, what it stands for; once they are read without it (`missing`), that it is not
+ * there, as the heading of its page and the title of its tab say.
+ */
+export function projectCrumb(
+  ref: string,
+  { project, missing }: { project: { name: string } | undefined; missing: boolean },
+): Crumb {
+  return {
+    label: project?.name ?? (missing ? "Projet introuvable" : "Projet"),
+    link: projectLink(ref),
+  };
+}
+
+/**
  * The crumbs of a page of an environment: its project › the switch of its environment, then
  * `tail`, the page. A name not read yet says what it stands for; an environment the projects, once
  * read, do not have says it is not there, as the heading of its page and the title of its tab do.

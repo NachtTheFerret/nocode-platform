@@ -7,12 +7,13 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
-import { AppSidebar, NavigationDrawer } from "#src/components/app-sidebar";
+import { AppSidebar, NavigationDrawer, type Opens } from "#src/components/app-sidebar";
 import { announce, prepareAnnouncements } from "#src/lib/announce";
 import { deferred, whenIdle } from "#src/lib/deferred";
 import { pageHeading } from "#src/lib/focus";
-import { KEYMAP, useShortcut } from "#src/lib/keymap";
+import { KEYMAP, type Shortcut, useShortcut } from "#src/lib/keymap";
 import {
+  type EnvironmentSlugs,
   fluxLink,
   homeLink,
   overviewLink,
@@ -89,6 +90,15 @@ function useDialogState(failure: string) {
   return [state, setOpen, finalFocus, fail] as const;
 }
 
+/** A key to a page of the environment of the page (`go`): bound only on a page of one. */
+function useEnvironmentShortcut(
+  shortcut: Shortcut,
+  environment: EnvironmentSlugs | undefined,
+  go: (environment: EnvironmentSlugs) => unknown,
+) {
+  useShortcut(shortcut, () => environment && go(environment), environment !== undefined);
+}
+
 function Layout() {
   const main = useRef<HTMLElement>(null);
   const page = useRouterState({ select: (state) => state.resolvedLocation?.pathname });
@@ -109,9 +119,7 @@ function Layout() {
     if (document.activeElement?.closest('[role="dialog"]')) {
       return;
     }
-    (main.current?.querySelector<HTMLElement>("h1") ?? main.current)?.focus({
-      preventScroll: true,
-    });
+    (pageHeading() ?? main.current)?.focus({ preventScroll: true });
   }, [page]);
 
   // Only what the page is drawn with: a column resized or the live mode changed applies nothing.
@@ -165,26 +173,16 @@ function Layout() {
   );
   useShortcut(KEYMAP.home, () => navigate(homeLink()));
   useShortcut(KEYMAP.settings, () => navigate(settingsLink()));
-  useShortcut(
-    KEYMAP.overview,
-    () => environment && navigate(overviewLink(environment)),
-    environment !== undefined,
-  );
-  useShortcut(
-    KEYMAP.flux,
-    () => environment && navigate(fluxLink(environment)),
-    environment !== undefined,
-  );
-  useShortcut(
-    KEYMAP.workflows,
-    () => environment && navigate(workflowsLink(environment)),
-    environment !== undefined,
-  );
-  useShortcut(
-    KEYMAP.runs,
-    () => environment && navigate(runsLink(environment)),
-    environment !== undefined,
-  );
+  useEnvironmentShortcut(KEYMAP.overview, environment, (place) => navigate(overviewLink(place)));
+  useEnvironmentShortcut(KEYMAP.flux, environment, (place) => navigate(fluxLink(place)));
+  useEnvironmentShortcut(KEYMAP.workflows, environment, (place) => navigate(workflowsLink(place)));
+  useEnvironmentShortcut(KEYMAP.runs, environment, (place) => navigate(runsLink(place)));
+
+  // The sidebar beside the page and the drawer open the same dialogs.
+  const opens: Opens = {
+    onOpenPalette: (returnTo) => setPalette(true, returnTo),
+    onOpenShortcuts: (returnTo) => setShortcuts(true, returnTo),
+  };
 
   return (
     <div className="flex min-h-dvh">
@@ -200,17 +198,9 @@ function Layout() {
       >
         Aller au contenu
       </a>
-      {wide && (
-        <AppSidebar
-          onOpenPalette={(returnTo) => setPalette(true, returnTo)}
-          onOpenShortcuts={(returnTo) => setShortcuts(true, returnTo)}
-        />
-      )}
+      {wide && <AppSidebar {...opens} />}
       {/* Its portal mounts only while it is open: it reads nothing until then. */}
-      <NavigationDrawer
-        onOpenPalette={(returnTo) => setPalette(true, returnTo)}
-        onOpenShortcuts={(returnTo) => setShortcuts(true, returnTo)}
-      />
+      <NavigationDrawer {...opens} />
       {/* Clear of the notch and the home indicator of a phone held either way. Its width is
           queried (`@container/main`) by what must know whether the column of a page fills it. */}
       <main

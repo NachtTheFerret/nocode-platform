@@ -7,6 +7,7 @@ import { PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { handOffFocus } from "#src/lib/focus";
+import { homeLink } from "#src/lib/links";
 import { failureOf } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
@@ -137,6 +138,66 @@ export function QueryState<T, E = unknown>({
     return <Missing>{gone}</Missing>;
   }
   return <LoadError onRetry={query.refetch}>{error ?? failureOf(query.error)}</LoadError>;
+}
+
+/**
+ * In place of what a page shows of its project, while the projects load, when they failed, or
+ * once they are read without it: then that it is not there, and the way back to the projects.
+ * `heading` for a page that has no heading of its own until the project is known.
+ */
+export function MissingProject({
+  query,
+  heading,
+}: {
+  query: QueryLike<unknown>;
+  heading?: string;
+}) {
+  return (
+    <QueryState
+      query={query}
+      loading="Chargement du projet…"
+      error="Le projet n'a pas pu se charger."
+    >
+      {() => (
+        <div className="flex flex-col items-start gap-3">
+          {heading !== undefined && <PageHeading>{heading}</PageHeading>}
+          <p>Ce projet n'existe pas, ou plus.</p>
+          <Link {...homeLink()} className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <ArrowLeft aria-hidden /> Revenir aux projets
+          </Link>
+        </div>
+      )}
+    </QueryState>
+  );
+}
+
+/**
+ * In place of what a page shows of its environment, while the projects load, when they failed, or
+ * once they are read without it: then that it is not there, and the way back to the projects.
+ */
+export function MissingEnvironment({
+  query,
+  loading = "Chargement…",
+  error = "L'environnement n'a pas pu se charger.",
+}: {
+  query: QueryLike<unknown>;
+  /** « Chargement des runs… ». */
+  loading?: ReactNode;
+  /** What a failure says, of the page: « Les runs n'ont pas pu se charger. ». */
+  error?: ReactNode;
+}) {
+  return (
+    <QueryState query={query} loading={loading} error={error}>
+      {() => (
+        <p>
+          Cet environnement n'existe pas, ou plus.{" "}
+          <Link {...homeLink()} className="underline underline-offset-4">
+            Revenir aux projets
+          </Link>
+        </p>
+      )}
+    </QueryState>
+  );
 }
 
 /**

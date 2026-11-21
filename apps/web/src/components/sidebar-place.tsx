@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, type LinkProps, useParams } from "@tanstack/react-router";
 import {
   AppWindow,
   Check,
@@ -51,8 +51,12 @@ import { cn } from "#src/lib/utils";
 const CURRENT =
   "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground";
 
-const ROW =
+/** A row of the sidebar: a link or a button, its icon then its name; 44 px on a touch screen. */
+export const ROW =
   "flex items-center gap-2 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0";
+
+/** An item of the folded sidebar, an icon alone: a 44 px target on a touch screen. */
+export const RAIL_ITEM = "size-8 justify-center pointer-coarse:size-11";
 
 /** How each application of an environment is doing, read every 10 s once its place is known. */
 export function useEnvironmentHealth(place: EnvironmentPlace | undefined) {
@@ -120,22 +124,19 @@ export function SidebarPlace({ rail }: { rail: boolean }) {
   );
 }
 
-function PlaceLink({
+/**
+ * A place of the sidebar: its icon and its name, the icon alone in the rail (its name in its
+ * tooltip, and for a screen reader). Current on its pages, whatever their search.
+ */
+export function PlaceLink({
   link,
   exact = false,
   icon,
   label,
   rail,
 }: {
-  link:
-    | ReturnType<typeof projectLink>
-    | ReturnType<typeof projectSettingsLink>
-    | ReturnType<typeof projectEditorLink>
-    | ReturnType<typeof overviewLink>
-    | ReturnType<typeof runsLink>
-    | ReturnType<typeof workflowsLink>
-    | ReturnType<typeof databaseLink>
-    | ReturnType<typeof fluxLink>;
+  link: LinkProps;
+  /** Current on its own page only, not under it. */
   exact?: boolean;
   icon: ReactNode;
   label: string;
@@ -146,11 +147,7 @@ function PlaceLink({
       {...link}
       activeOptions={{ exact, includeSearch: false }}
       title={rail ? label : undefined}
-      className={cn(
-        ROW,
-        CURRENT,
-        rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1.5",
-      )}
+      className={cn(ROW, CURRENT, rail ? RAIL_ITEM : "px-2 py-1.5")}
     >
       {icon}
       <span className={cn(rail && "sr-only")}>{label}</span>
@@ -174,7 +171,7 @@ function ProjectPicker({
         title="Changer de projet"
         className={cn(
           "flex items-center gap-2 rounded-md font-medium hover:bg-sidebar-accent active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0",
-          rail ? "size-8 justify-center pointer-coarse:size-11" : "w-full px-2 py-1.5 text-left",
+          rail ? RAIL_ITEM : "w-full px-2 py-1.5 text-left",
         )}
       >
         <ProjectMark project={project} />
@@ -450,7 +447,7 @@ function ApplicationRow({
           ROW,
           CURRENT,
           "group/app text-sm text-foreground",
-          rail ? "size-8 justify-center pointer-coarse:size-11" : "px-2 py-1",
+          rail ? RAIL_ITEM : "px-2 py-1",
           !deployed && "opacity-70",
         )}
       >

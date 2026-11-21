@@ -19,10 +19,6 @@ export interface EnvironmentPlace {
 /** What an address names: the identifiers alone. */
 export type EnvironmentSlugs = Pick<EnvironmentPlace, "project" | "environment">;
 
-export interface RunPlace extends EnvironmentPlace {
-  runId: string;
-}
-
 /** The place of an environment of a project, as the list of the projects gives them. */
 export function placeOf(
   project: { id: string; slug: string },

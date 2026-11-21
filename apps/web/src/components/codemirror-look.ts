@@ -96,6 +96,10 @@ export const theme = EditorView.theme({
   ".cm-diagnostic-error": { borderLeft: "3px solid var(--destructive)" },
   ".cm-diagnostic-warning": { borderLeft: "3px solid var(--status-waiting)" },
   ".cm-diagnosticSource": { color: "var(--muted-foreground)" },
+  // What a name is, on hover (`hoverDom` of the language server): its code wraps.
+  ".cm-lsp-hover": { maxWidth: "36rem", padding: "0.25rem 0.5rem" },
+  ".cm-lsp-hover pre": { margin: "0.25rem 0", whiteSpace: "pre-wrap" },
+  ".cm-lsp-hover p": { margin: "0.25rem 0" },
   ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
   ".cm-panel.cm-search": { padding: "4px 32px 6px 8px" },
   ".cm-panel.cm-search label": {

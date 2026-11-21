@@ -1,12 +1,13 @@
 import "./styles.css";
-import { Text } from "@codemirror/state";
+import { EditorState, Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { HttpResponse, http, ws } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
-import { hoverDom, offsetOf, positionOf } from "#src/components/language-server";
+import { hoverDom, languageServer, offsetOf, positionOf } from "#src/components/language-server";
 import { LanguageServerClient, ROOT, statusOfClose } from "#src/lib/language-server";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
@@ -20,15 +21,63 @@ const repository: Repository = {
   workspace: { defaultBranch: "main", branches: [{ name: "main", head: HEAD }] },
 };
 
+type Position = { line: number; character: number };
 type Message = { id?: number; method?: string; params?: Record<string, unknown> };
+
+/**
+ * The trigger characters TypeScript 7 declares: it refuses (-32603) a completion asked with any
+ * other one.
+ */
+const TRIGGER_CHARACTERS = [".", '"', "'", "`", "/", "@", "<", "#", " ", "*"];
 
 /** What the fake server received, and whether it closes as the executor does when not installed. */
 const received: Message[] = [];
 let closeWith: number | undefined;
+/** Set by a test, `initialize` is answered only when the test calls what this is given. */
+let holdInitialize: ((answer: () => void) => void) | undefined;
+/** The text of the file as the server has it: what the editor last sent. */
+let text = "";
+
+beforeEach(() => {
+  received.length = 0;
+  closeWith = undefined;
+  holdInitialize = undefined;
+  text = "";
+});
 
 /**
- * A language server as the project's TypeScript answers: a type error on the first line, the
- * members of an array, what a name is.
+ * What TypeScript completes before a position: the files of a folder over the whole fragment of
+ * path (`./file-pa`), the members of an array after a dot, or the names of the file.
+ */
+function completionsAt({ line, character }: Position) {
+  const before = (text.split("\n")[line] ?? "").slice(0, character);
+  const fragment = /\.\/([\w-]*)$/.exec(before)?.[1];
+  if (fragment !== undefined) {
+    const range = {
+      start: { line, character: character - fragment.length },
+      end: { line, character },
+    };
+    return { items: [{ label: "file-pane", kind: 17, textEdit: { range, newText: "file-pane" } }] };
+  }
+  if (before.endsWith(".")) {
+    return {
+      items: [
+        { label: "map", kind: 2, sortText: "11", detail: "(method) Array<number>.map" },
+        { label: "length", kind: 10, sortText: "11", detail: "(property) length: number" },
+      ],
+    };
+  }
+  return {
+    items: [
+      { label: "list", kind: 6, detail: "const list: number[]" },
+      { label: "count", kind: 6, detail: "const count: number" },
+    ],
+  };
+}
+
+/**
+ * A language server as the project's TypeScript 7 answers: a type error on the first line, the
+ * completions of `completionsAt`, what a name is.
  */
 const lsp = ws.link("ws://*/api/projects/:projectId/repository/lsp");
 const server = lsp.addEventListener("connection", ({ client }) => {
@@ -42,8 +91,25 @@ const server = lsp.addEventListener("connection", ({ client }) => {
     const answer = (result: unknown) =>
       client.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
     switch (message.method) {
-      case "initialize":
-        answer({ capabilities: { completionProvider: {}, hoverProvider: true } });
+      case "initialize": {
+        const ready = () =>
+          answer({
+            capabilities: {
+              completionProvider: { triggerCharacters: TRIGGER_CHARACTERS },
+              hoverProvider: true,
+            },
+          });
+        if (holdInitialize) holdInitialize(ready);
+        else ready();
+        break;
+      }
+      case "textDocument/didOpen":
+        text = (message.params as { textDocument: { text: string } }).textDocument.text;
+        break;
+      case "textDocument/didChange":
+        text = (message.params as { contentChanges: { text: string }[] }).contentChanges.at(
+          -1,
+        )!.text;
         break;
       case "textDocument/diagnostic":
         answer({
@@ -57,14 +123,25 @@ const server = lsp.addEventListener("connection", ({ client }) => {
           ],
         });
         break;
-      case "textDocument/completion":
-        answer({
-          items: [
-            { label: "map", kind: 2, sortText: "11", detail: "(method) Array<number>.map" },
-            { label: "length", kind: 10, sortText: "11", detail: "(property) length: number" },
-          ],
-        });
+      case "textDocument/completion": {
+        const { position, context } = message.params as {
+          position: Position;
+          context?: { triggerKind: number; triggerCharacter?: string };
+        };
+        const trigger = context?.triggerCharacter;
+        if (trigger !== undefined && !TRIGGER_CHARACTERS.includes(trigger)) {
+          client.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32603, message: `invalid trigger character ${trigger}` },
+            }),
+          );
+        } else {
+          answer(completionsAt(position));
+        }
         break;
+      }
       case "textDocument/hover":
         answer({
           contents: { kind: "markdown", value: "```typescript\nconst list: number[]\n```" },
@@ -109,10 +186,23 @@ const worker = mockApi(
 
 const page = `/projects/boutique/editor?path=${encodeURIComponent(PATH)}`;
 
+/** The labels of the completion list shown, in its order. */
+const shown = () =>
+  [...document.querySelectorAll(".cm-tooltip-autocomplete .cm-completionLabel")].map(
+    (label) => label.textContent,
+  );
+
+const lastCompletion = () =>
+  received.findLast((message) => message.method === "textDocument/completion");
+
+/** Types in the editor, from the end of the file. */
+async function typeAtEnd(keys: string) {
+  document.querySelector<HTMLElement>(".cm-content")!.focus();
+  await userEvent.keyboard(`{Control>}{End}{/Control}${keys}`);
+}
+
 describe("the language server in the editor", () => {
   it("opens the file under the name of the editor, and marks the errors TypeScript finds", async () => {
-    received.length = 0;
-    closeWith = undefined;
     const screen = await renderApp(page);
 
     await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
@@ -128,22 +218,99 @@ describe("the language server in the editor", () => {
       .toBe("count");
   });
 
-  it("completes with what TypeScript proposes, in its order", async () => {
-    received.length = 0;
-    closeWith = undefined;
+  it("opens the file once, with what was typed while TypeScript started", async () => {
+    let release: (() => void) | undefined;
+    holdInitialize = (answer) => {
+      release = answer;
+    };
+    const screen = await renderApp(page);
+    await expect.poll(() => document.querySelector(".cm-content")?.textContent).toContain("list");
+    await typeAtEnd("// fin");
+    await expect.poll(() => release).toBeDefined();
+    release!();
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+
+    // A question after it (Ctrl+Space): whatever the editor opened before has reached the server.
+    await userEvent.keyboard("{Control>} {/Control}");
+    await expect.poll(lastCompletion).toBeDefined();
+    const opened = received.filter((message) => message.method === "textDocument/didOpen");
+    expect(opened.map((message) => message.params)).toEqual([
+      {
+        textDocument: {
+          uri: `${ROOT}${PATH}`,
+          languageId: "typescript",
+          version: 1,
+          text: `${TEXT}// fin`,
+        },
+      },
+    ]);
+  });
+
+  it("asks the errors once TypeScript is ready, however long it took to start", async () => {
+    let release: (() => void) | undefined;
+    holdInitialize = (answer) => {
+      release = answer;
+    };
+    const screen = await renderApp(page);
+    await expect.poll(() => document.querySelector(".cm-content")?.textContent).toContain("list");
+    await expect.poll(() => release).toBeDefined();
+    // Longer than the editor waits before it first asks the errors (400 ms): asked while TypeScript
+    // started, they had no answer, and nothing was sent.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(received.map((message) => message.method)).toEqual(["initialize"]);
+
+    release!();
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+
+    // Nothing typed: asked once the file is open, and marked.
+    await expect
+      .poll(() => document.querySelector(".cm-lintRange-error")?.textContent)
+      .toBe("count");
+    const methods = received.map((message) => message.method);
+    expect(methods.filter((method) => method === "textDocument/diagnostic")).toHaveLength(1);
+    expect(methods.indexOf("textDocument/didOpen")).toBeLessThan(
+      methods.indexOf("textDocument/diagnostic"),
+    );
+  });
+
+  it("sends the text once for all that was typed before the next question", async () => {
     const screen = await renderApp(page);
     await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
-    const content = document.querySelector<HTMLElement>(".cm-content")!;
-    content.focus();
-    await userEvent.keyboard("{Control>}{End}{/Control}list.");
-
     await expect
-      .poll(() =>
-        [...document.querySelectorAll(".cm-tooltip-autocomplete li")].map((item) =>
-          item.textContent?.replace(/\(.*$/, ""),
-        ),
-      )
-      .toEqual(["map", "length"]);
+      .poll(() => document.querySelector(".cm-lintRange-error")?.textContent)
+      .toBe("count");
+    received.length = 0;
+    await typeAtEnd("{Enter}{Enter}{Enter}");
+
+    // The errors are asked again once the typing stops: the text goes with that question.
+    await expect
+      .poll(() => received.some((message) => message.method === "textDocument/diagnostic"))
+      .toBe(true);
+    const changes = received.filter((message) => message.method === "textDocument/didChange");
+    expect(changes.map((message) => message.params)).toEqual([
+      {
+        textDocument: { uri: `${ROOT}${PATH}`, version: 2 },
+        contentChanges: [{ text: `${TEXT}\n\n\n` }],
+      },
+    ]);
+  });
+
+  it("completes a name as it is typed: invoked, with no trigger character", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+    await typeAtEnd("lis");
+
+    await expect.poll(shown).toEqual(["list"]);
+    expect(lastCompletion()?.params?.context).toEqual({ triggerKind: 1 });
+  });
+
+  it("completes with what TypeScript proposes, in its order", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+    await typeAtEnd("list.");
+
+    await expect.poll(shown).toEqual(["map", "length"]);
+    expect(lastCompletion()?.params?.context).toEqual({ triggerKind: 2, triggerCharacter: "." });
     // In the colours of a menu of the console, dark or light: never CodeMirror's light default.
     const probe = document.createElement("div");
     probe.style.backgroundColor = "var(--popover)";
@@ -156,6 +323,21 @@ describe("the language server in the editor", () => {
     // What was typed reached the server before the question.
     const change = received.findLast((message) => message.method === "textDocument/didChange");
     expect(JSON.stringify(change?.params)).toContain("list.");
+  });
+
+  it("writes a completion over the whole range TypeScript gives, moved by what was typed since", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+    // CodeMirror completes the word `pa`; TypeScript's range is the whole `file-pa`.
+    await typeAtEnd('import "./file-pa');
+    await expect.poll(shown).toEqual(["file-pane"]);
+    // Typed while the list is shown: the range of the answer grows with it, to `file-pan`.
+    await userEvent.keyboard("n");
+    await expect.poll(shown).toEqual(["file-pane"]);
+    await userEvent.click(document.querySelector(".cm-tooltip-autocomplete li")!);
+
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+    await expect.poll(() => view.state.doc.toString()).toBe(`${TEXT}import "./file-pane`);
   });
 
   it("says when the branch is not installed yet, and offers to connect again", async () => {
@@ -190,6 +372,35 @@ describe("the pieces of the language server", () => {
     expect(dom.querySelector("pre")?.textContent).toBe("const x: number");
     expect(dom.querySelector("img")).toBeNull();
     expect(dom.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+
+  it("opens nothing for an editor left before TypeScript was ready", async () => {
+    let ready!: () => void;
+    const notified: string[] = [];
+    const client = {
+      status: "connecting",
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+      notify: (method: string) => {
+        notified.push(method);
+      },
+      request: () => new Promise(() => {}),
+    } as unknown as LanguageServerClient;
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: TEXT,
+        extensions: languageServer(client, PATH, "typescript"),
+      }),
+    });
+
+    // Another file, or another server, before `initialize` is answered: it would never close it.
+    view.destroy();
+    ready();
+    await client.ready;
+    await Promise.resolve();
+    expect(notified).toEqual([]);
   });
 
   it("tells the closes of the executor apart", () => {

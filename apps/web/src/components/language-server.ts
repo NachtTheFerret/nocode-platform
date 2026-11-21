@@ -3,14 +3,16 @@ import {
   type Completion,
   type CompletionContext,
   type CompletionResult,
+  insertCompletionText,
+  pickedCompletion,
 } from "@codemirror/autocomplete";
-import { type Diagnostic, linter } from "@codemirror/lint";
-import type { EditorState, Extension, Text } from "@codemirror/state";
-import { EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { type Diagnostic, forceLinting, linter } from "@codemirror/lint";
+import { type Extension, StateEffect, type Text } from "@codemirror/state";
+import { type EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 import { type LanguageServerClient, ROOT } from "#src/lib/language-server";
 
-// The language server in CodeMirror (ADR 0019): the file sent as it is typed, completion, the
+// The language server in CodeMirror (ADR 0019): the file sent before each question, completion, the
 // errors of TypeScript as the project's own `tsc` finds them, and what a name is on hover.
 
 type Position = { line: number; character: number };
@@ -59,7 +61,53 @@ type CompletionItem = {
 
 type Hover = { contents: string | { value: string } | (string | { value: string })[] };
 
+type DiagnosticReport = {
+  kind: string;
+  items?: { range: Range; severity?: number; message: string }[];
+};
+
 const SEVERITIES = ["error", "error", "warning", "info", "hint"] as const;
+
+/**
+ * The file opened in the language server. Its errors, asked 400 ms after the editor was made, got
+ * no answer while the server started (a `tsc --lsp` takes seconds): they are asked again then.
+ */
+const fileOpened = StateEffect.define<null>();
+
+/**
+ * The characters a completion is asked after as soon as they are typed, and said with: some of
+ * those TypeScript declares as its trigger characters (. " ' ` / @ < # space *). It refuses any
+ * other character, so a completion asked as a name is typed, or by Ctrl+Space, is invoked, with
+ * none.
+ */
+const TRIGGER = /^[.'"/@<]$/;
+
+/**
+ * What picking an item writes: the text of its edit over the whole range the server gave, which
+ * may start before the word CodeMirror completes (`file-pa` in `./file-pa`, where CodeMirror
+ * completes `pa`), as moved by what was typed since the question; or its text over the word.
+ */
+function applyOf(
+  item: CompletionItem,
+  asked: Text,
+  word: number,
+  pos: number,
+): Completion["apply"] {
+  const edit = item.textEdit;
+  const range = edit?.range ?? edit?.insert;
+  if (!edit || !range) return edit?.newText ?? item.insertText ?? item.label;
+  const start = offsetOf(asked, range.start);
+  const end = offsetOf(asked, range.end);
+  return (view, completion, from, to) => {
+    // CodeMirror maps the word and the cursor through what was typed: the range moves with them.
+    const at = Math.max(0, start + (from - word));
+    const until = Math.min(view.state.doc.length, Math.max(at, end + (to - pos)));
+    view.dispatch({
+      ...insertCompletionText(view.state, edit.newText, at, until),
+      annotations: pickedCompletion.of(completion),
+    });
+  };
+}
 
 /** What a hover says, its code in blocks of its own, as text: never HTML of the server. */
 export function hoverDom(markdown: string) {
@@ -84,7 +132,7 @@ function markdownOf(contents: Hover["contents"]): string {
 
 /**
  * The language server for one file of the editor: opened when the editor shows it, its text
- * sent again on each change before any question, closed when the editor leaves it.
+ * sent again before a question when it changed, closed when the editor leaves it.
  */
 export function languageServer(
   client: LanguageServerClient,
@@ -97,64 +145,89 @@ export function languageServer(
   const sync = ViewPlugin.fromClass(
     class {
       private version = 1;
-      private sent: string;
       private opened = false;
+      /** Left by the editor (another file, another server): it opens nothing any more. */
+      private destroyed = false;
+      /** Typed since the text was last sent: it is sent again before the next question only. */
+      private dirty = false;
 
       constructor(private readonly view: EditorView) {
-        this.sent = view.state.doc.toString();
         void client.ready.then(
           () => {
+            if (this.destroyed) return;
             this.opened = true;
+            this.dirty = false;
+            // The text as it is now: what was typed while the server started is in it.
             client.notify("textDocument/didOpen", {
-              textDocument: { uri, languageId, version: this.version, text: this.sent },
+              textDocument: {
+                uri,
+                languageId,
+                version: this.version,
+                text: this.view.state.doc.toString(),
+              },
             });
+            // A lint once it is opened, run at once rather than after the delay: CodeMirror forces
+            // only one that is due, and the first one may have run already.
+            this.view.dispatch({ effects: fileOpened.of(null) });
+            forceLinting(this.view);
           },
           () => {},
         );
       }
 
-      /** Sends what changed since: before each question, so that it is about this text. */
-      flush(state: EditorState = this.view.state) {
-        const text = state.doc.toString();
-        if (!this.opened || text === this.sent) return;
+      /** Sends the text if it changed since: before each question, so that it is about it. */
+      flush() {
+        if (!this.opened || !this.dirty) return;
+        this.dirty = false;
         this.version += 1;
-        this.sent = text;
         client.notify("textDocument/didChange", {
           textDocument: { uri, version: this.version },
-          contentChanges: [{ text }],
+          contentChanges: [{ text: this.view.state.doc.toString() }],
         });
       }
 
       update(update: ViewUpdate) {
-        if (update.docChanged) this.flush(update.state);
+        if (update.docChanged) this.dirty = true;
       }
 
       destroy() {
+        this.destroyed = true;
         if (this.opened) client.notify("textDocument/didClose", document);
       }
     },
   );
 
-  const ask = <T>(view: EditorView, method: string, params: object) => {
-    view.plugin(sync)?.flush();
-    return client.request<T>(method, { ...document, ...params });
+  /**
+   * A question about the file, its text sent first if it changed: no answer (`undefined`) while
+   * the server is not ready, nor when it fails or does not answer in time.
+   */
+  const ask = async <T>(view: EditorView, method: string, params: object) => {
+    if (client.status !== "ready") return undefined;
+    try {
+      view.plugin(sync)?.flush();
+      return await client.request<T>(method, { ...document, ...params });
+    } catch {
+      return undefined;
+    }
   };
 
   const complete = async (context: CompletionContext): Promise<CompletionResult | null> => {
-    const word = context.matchBefore(/[\w$]*/);
+    const word = context.matchBefore(/[\w$]*/)?.from ?? context.pos;
     const before = context.state.sliceDoc(context.pos - 1, context.pos);
-    if (!context.explicit && word?.from === word?.to && !/[.'"/@<]/.test(before)) return null;
+    const triggered = !context.explicit && TRIGGER.test(before);
+    if (!context.explicit && word === context.pos && !triggered) return null;
     const view = context.view;
-    if (!view || client.status !== "ready") return null;
-    let answer: CompletionItem[] | { items: CompletionItem[] } | null;
-    try {
-      answer = await ask(view, "textDocument/completion", {
-        position: positionOf(context.state.doc, context.pos),
-        context: { triggerKind: context.explicit ? 1 : 2, triggerCharacter: before },
-      });
-    } catch {
-      return null;
-    }
+    if (!view) return null;
+    const asked = context.state.doc;
+    const answer = await ask<CompletionItem[] | { items: CompletionItem[] } | null>(
+      view,
+      "textDocument/completion",
+      {
+        position: positionOf(asked, context.pos),
+        context: triggered ? { triggerKind: 2, triggerCharacter: before } : { triggerKind: 1 },
+      },
+    );
+    if (answer === undefined) return null;
     const items = (Array.isArray(answer) ? answer : (answer?.items ?? [])).toSorted((a, b) =>
       (a.sortText ?? a.label).localeCompare(b.sortText ?? b.label),
     );
@@ -162,23 +235,17 @@ export function languageServer(
       label: item.label,
       ...(item.detail ? { detail: item.detail } : {}),
       ...(item.kind && KINDS[item.kind] ? { type: KINDS[item.kind] } : {}),
-      apply: item.textEdit?.newText ?? item.insertText ?? item.label,
+      apply: applyOf(item, asked, word, context.pos),
       // The order of TypeScript, which knows what fits here.
       boost: -Math.min(99, index),
     }));
-    return { from: word?.from ?? context.pos, options, validFor: /^[\w$]*$/ };
+    return { from: word, options, validFor: /^[\w$]*$/ };
   };
 
   const diagnose = async (view: EditorView): Promise<Diagnostic[]> => {
-    if (client.status !== "ready") return [];
-    let report: { kind: string; items?: { range: Range; severity?: number; message: string }[] };
-    try {
-      report = await ask(view, "textDocument/diagnostic", {});
-    } catch {
-      return [];
-    }
+    const report = await ask<DiagnosticReport | null>(view, "textDocument/diagnostic", {});
     const doc = view.state.doc;
-    return (report.items ?? []).map((item) => {
+    return (report?.items ?? []).map((item) => {
       const from = offsetOf(doc, item.range.start);
       return {
         from,
@@ -191,27 +258,25 @@ export function languageServer(
   };
 
   const hover = hoverTooltip(async (view, pos) => {
-    if (client.status !== "ready") return null;
-    let answer: Hover | null;
-    try {
-      answer = await ask(view, "textDocument/hover", { position: positionOf(view.state.doc, pos) });
-    } catch {
-      return null;
-    }
+    const answer = await ask<Hover | null>(view, "textDocument/hover", {
+      position: positionOf(view.state.doc, pos),
+    });
     const markdown = answer ? markdownOf(answer.contents).trim() : "";
     if (markdown === "") return null;
     return { pos, above: true, create: () => ({ dom: hoverDom(markdown) }) };
   });
 
+  // Its look (`.cm-lsp-hover`) is in the theme of the editor: one style for every file.
   return [
     sync,
     autocompletion({ override: [complete], icons: false }),
-    linter(diagnose, { delay: 400 }),
-    hover,
-    EditorView.theme({
-      ".cm-lsp-hover": { maxWidth: "36rem", padding: "0.25rem 0.5rem" },
-      ".cm-lsp-hover pre": { margin: "0.25rem 0", whiteSpace: "pre-wrap" },
-      ".cm-lsp-hover p": { margin: "0.25rem 0" },
+    linter(diagnose, {
+      delay: 400,
+      needsRefresh: (update) =>
+        update.transactions.some((transaction) =>
+          transaction.effects.some((effect) => effect.is(fileOpened)),
+        ),
     }),
+    hover,
   ];
 }

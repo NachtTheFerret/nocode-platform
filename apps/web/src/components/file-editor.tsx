@@ -31,7 +31,7 @@ import type { FileLanguage } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
 
 /** The language server of a file: its client, the path it names it by, its language. */
-export interface FileLanguageServer {
+interface FileLanguageServer {
   client: LanguageServerClient;
   path: string;
   languageId: "typescript" | "typescriptreact" | "javascript" | "javascriptreact";
@@ -76,8 +76,8 @@ export interface Cursor {
   column: number;
 }
 
+/** The editor of one file: the pane that holds it mounts another for another file. */
 export default function FileEditor({
-  fileKey,
   text,
   language,
   readOnly,
@@ -87,8 +87,6 @@ export default function FileEditor({
   onCursor,
   onReady,
 }: {
-  /** Which file it shows: another key, another document, with its own history. */
-  fileKey: string;
   text: string;
   language: FileLanguage;
   readOnly: boolean;
@@ -102,12 +100,14 @@ export default function FileEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  /** The state each file was left in: its history and its caret, when the viewer comes back. */
-  const states = useRef(new Map<string, EditorState>());
-  const shown = useRef(fileKey);
   // The language server goes in a compartment: another client (a reconnection) takes its place
   // without losing the history of the file.
   const server = useRef(new Compartment());
+  /** The client and path the compartment holds: the state is made with those of the mount. */
+  const configured = useRef<{
+    client: LanguageServerClient | undefined;
+    path: string | undefined;
+  }>({ client: undefined, path: undefined });
   const latest = useRef({
     text,
     language,
@@ -179,10 +179,14 @@ export default function FileEditor({
     });
   };
 
-  // One editor for the life of the pane: another file swaps its state, never the editor.
+  // One editor for the life of the pane, which is that of its file.
   useLayoutEffect(() => {
     const editor = new EditorView({ parent: host.current!, state: stateFor(latest.current.text) });
     view.current = editor;
+    configured.current = {
+      client: latest.current.languageServer?.client,
+      path: latest.current.languageServer?.path,
+    };
     latest.current.onReady({
       search: () => openSearchPanel(editor),
       focus: () => editor.focus(),
@@ -191,37 +195,25 @@ export default function FileEditor({
     return () => editor.destroy();
   }, []);
 
-  // Another file: the state it was left in, if its text is still that one, or a new one.
+  // Its text set from outside (put back as it was read): the editor follows.
   useEffect(() => {
     const editor = view.current;
-    if (!editor || shown.current === fileKey) return;
-    states.current.set(shown.current, editor.state);
-    shown.current = fileKey;
-    // Read through `latest`, set before this effect: the text goes with the key.
-    const { text: doc } = latest.current;
-    const kept = states.current.get(fileKey);
-    editor.setState(kept && kept.doc.toString() === doc ? kept : stateFor(doc));
-    const head = editor.state.selection.main.head;
-    const line = editor.state.doc.lineAt(head);
-    latest.current.onCursor({ line: line.number, column: head - line.from + 1 });
-  }, [fileKey]);
-
-  // The same file, its text set from outside (put back as it was read): the editor follows.
-  useEffect(() => {
-    const editor = view.current;
-    if (!editor || shown.current !== fileKey) return;
+    if (!editor) return;
     const current = editor.state.doc.toString();
     if (current !== text) {
       editor.dispatch({ changes: { from: 0, to: current.length, insert: text } });
     }
-  }, [text, fileKey]);
+  }, [text]);
 
-  // Another client of the language server, or none: the file takes it as it is.
+  // Another client of the language server, or none: the file takes it as it is. Not the one the
+  // state was made with: a second one would open the file twice in the server.
   const client = languageServer?.client;
   const path = languageServer?.path;
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
+    if (configured.current.client === client && configured.current.path === path) return;
+    configured.current = { client, path };
     editor.dispatch({
       effects: server.current.reconfigure(serverOf(latest.current.languageServer)),
     });

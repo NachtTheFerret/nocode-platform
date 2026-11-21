@@ -17,7 +17,7 @@ import type { RepositoryTree } from "#src/api/generated/api.schemas";
 import { languageOf, readOnlyReason } from "#src/lib/files";
 import { cn } from "#src/lib/utils";
 
-export type TreeEntry = RepositoryTree["entries"][number];
+type TreeEntry = RepositoryTree["entries"][number];
 
 /** What a draft does to a file, and whether it needs a merge or holds conflicts. */
 export interface DraftMark {
@@ -63,7 +63,8 @@ export function FileExplorer({
   marks: ReadonlyMap<string, DraftMark>;
   expanded: ReadonlySet<string>;
   onToggle: (folder: string, open: boolean) => void;
-  onOpen: (entry: TreeEntry) => void;
+  /** Opens a file, by its path. */
+  onOpen: (path: string) => void;
 }) {
   const folders = ["", ...expanded];
   const queries = useQueries({
@@ -106,17 +107,22 @@ export function FileExplorer({
     tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus();
   };
 
-  // The open file in sight, once its folders are read.
+  // The open file in sight once its folders are read: once per file of a branch, not each time
+  // a folder opens, which would undo the scrolling of the viewer.
+  const scrolledTo = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (selected === undefined) return;
-    tree.current
-      ?.querySelector<HTMLElement>(`[data-path="${CSS.escape(selected)}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [selected, rows.length]);
+    const key = `${branch}\u0000${selected}`;
+    if (scrolledTo.current === key) return;
+    const row = tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(selected)}"]`);
+    if (!row) return;
+    scrolledTo.current = key;
+    row.scrollIntoView({ block: "nearest" });
+  }, [branch, selected, rows.length]);
 
   const activate = (entry: TreeEntry) => {
     if (entry.type === "folder") onToggle(entry.path, !expanded.has(entry.path));
-    else if (entry.type !== "submodule") onOpen(entry);
+    else if (entry.type !== "submodule") onOpen(entry.path);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

@@ -1,10 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, CircleX, LoaderCircle, Play } from "lucide-react";
+import { CircleCheck, CircleX, LoaderCircle, Play, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { getListJobsQueryKey, startChecks, useListJobs } from "#src/api/generated/api";
 import type { Job } from "#src/api/generated/api.schemas";
+import { Loading } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
@@ -129,6 +130,33 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
   };
 
   const failedStep = latest?.steps.find((step) => step.status === "failed");
+  // The jobs first: a later read that fails keeps them. Without them, reading or failed is not
+  // « none ».
+  if (jobs.data === undefined) {
+    return (
+      <div className="flex flex-col gap-1 text-xs">
+        {jobs.isPending ? (
+          <Loading>Lecture des vérifications…</Loading>
+        ) : (
+          <>
+            <p className="text-destructive">
+              Les vérifications n'ont pas pu se lire. {repositoryRefusal(jobs.error)}
+            </p>
+            <div className="flex gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 text-xs"
+                onClick={() => void jobs.refetch()}
+              >
+                <RefreshCw aria-hidden /> Réessayer
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-1 text-xs">
       <div className="flex items-center gap-1.5">

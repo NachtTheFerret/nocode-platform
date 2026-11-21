@@ -5,7 +5,8 @@ import type {
   EnvironmentHealth,
   EnvironmentPlan,
 } from "#src/api/generated/api.schemas";
-import { triggerText } from "#src/lib/workflow-rows";
+import { lastUpOf } from "#src/lib/environment";
+import { currentVersionOf, triggerText } from "#src/lib/workflow-rows";
 
 /** A workflow, a row of the box of its application. Its key is what `?sel` names it by. */
 export interface FluxRow {
@@ -36,8 +37,6 @@ export interface FluxBox {
   rows: FluxRow[];
   /** Its description was read (now or earlier): its rows are known. */
   described: boolean;
-  /** When the description it is drawn from was read, when it is a kept one. */
-  keptAt: string | null | undefined;
 }
 
 /** An event: what emits it, what it starts, what waits for it. */
@@ -62,6 +61,13 @@ export const eventKey = (name: string) => `event:${name}`;
 export const DATABASE = "db";
 
 /**
+ * The key a box is kept by in the layout of the project: its application's id, which a new slug
+ * does not change, or the database.
+ */
+export const keptKey = (box: FluxBox) =>
+  box.application ? `app:${box.application.id}` : "database";
+
+/**
  * The graph of an environment, from what each API describes of itself: a box per application
  * deployed there (in the order declared) with a row per workflow it claims (the current version
  * only), the database its APIs share, and the events between the rows. An event is drawn when
@@ -81,7 +87,7 @@ export function fluxGraph({
   health: EnvironmentHealth | undefined;
 }): FluxGraph {
   const read = new Map((workflows?.workflows ?? []).map((item) => [item.slug, item]));
-  const up = health?.environment.state === "up" ? health.environment : undefined;
+  const up = lastUpOf(health);
   const late = new Set((up?.overdue?.workflows ?? []).map((item) => item.slug));
   const claimed = new Set<string>();
   const rows = new Map<string, FluxRow>();
@@ -102,7 +108,6 @@ export function fluxGraph({
         url,
         rows: [],
         described: false,
-        keptAt: undefined,
       });
       continue;
     }
@@ -117,9 +122,7 @@ export function fluxGraph({
         continue;
       }
       claimed.add(workflow.slug);
-      const current =
-        workflow.versions.find((version) => version.version === workflow.version) ??
-        workflow.versions.at(-1);
+      const current = currentVersionOf(workflow);
       const facts = read.get(workflow.slug);
       const row: FluxRow = {
         key: rowKey(application, workflow.slug),
@@ -147,7 +150,6 @@ export function fluxGraph({
       url,
       rows: own,
       described: described !== null,
-      keptAt: item?.source === "kept" ? item.readAt : undefined,
     });
   }
   if (deployed.some((application) => application.type === "api")) {
@@ -158,7 +160,6 @@ export function fluxGraph({
       url: undefined,
       rows: [],
       described: true,
-      keptAt: undefined,
     });
   }
 
@@ -189,7 +190,39 @@ export function fluxGraph({
   };
 }
 
-/** What a selection lights: its rows, its boxes, its events. */
+/** What `?sel` names, as it is in the graph. */
+export type FluxChoice =
+  | { kind: "workflow"; key: string; row: FluxRow }
+  | { kind: "application"; key: string; box: FluxBox; application: Application }
+  | { kind: "database"; key: string; box: FluxBox }
+  | { kind: "event"; key: string; event: FluxEvent };
+
+/**
+ * What a key of `?sel` names in the graph: a workflow, an application, the database, an event; or
+ * nothing, for no key or one no longer there (a workflow removed, an old link).
+ */
+export function choiceOf(graph: FluxGraph, key: string | undefined): FluxChoice | undefined {
+  if (!key) {
+    return undefined;
+  }
+  if (key.startsWith("wf:")) {
+    const row = graph.rows.get(key);
+    return row ? { kind: "workflow", key, row } : undefined;
+  }
+  if (key.startsWith("event:")) {
+    const event = graph.events.find((candidate) => eventKey(candidate.name) === key);
+    return event ? { kind: "event", key, event } : undefined;
+  }
+  const box = graph.boxes.find((candidate) => candidate.key === key);
+  if (box?.kind === "database") {
+    return { kind: "database", key, box };
+  }
+  return box?.application
+    ? { kind: "application", key, box, application: box.application }
+    : undefined;
+}
+
+/** What a choice lights: its rows, its boxes, its events. */
 export interface Related {
   rows: Set<string>;
   boxes: Set<string>;
@@ -197,12 +230,12 @@ export interface Related {
 }
 
 /**
- * What is linked to the selection: a workflow, the events it listens to, emits and waits for, and
+ * What is linked to the choice: a workflow, the events it listens to, emits and waits for, and
  * the workflows at their other ends; an application, its workflows and theirs; an event, its ends;
- * the database, the APIs that use it.
+ * the database, the APIs that use it. Nothing, with no choice: nothing is dimmed then.
  */
-export function relatedTo(graph: FluxGraph, selection: string | undefined): Related | undefined {
-  if (!selection) {
+export function relatedTo(graph: FluxGraph, choice: FluxChoice | undefined): Related | undefined {
+  if (!choice) {
     return undefined;
   }
   const related: Related = { rows: new Set(), boxes: new Set(), events: new Set() };
@@ -222,39 +255,34 @@ export function relatedTo(graph: FluxGraph, selection: string | undefined): Rela
       }
     }
   };
-  if (selection === DATABASE) {
-    related.boxes.add(DATABASE);
-    for (const box of graph.boxes) {
-      if (box.kind === "api") {
-        related.boxes.add(box.key);
+  switch (choice.kind) {
+    case "database":
+      related.boxes.add(choice.key);
+      for (const box of graph.boxes) {
+        if (box.kind === "api") {
+          related.boxes.add(box.key);
+        }
       }
-    }
-    return related;
-  }
-  if (selection.startsWith("wf:")) {
-    const row = graph.rows.get(selection);
-    if (row) {
-      around(row);
-    }
-    return related;
-  }
-  if (selection.startsWith("app:")) {
-    const box = graph.boxes.find((candidate) => candidate.key === selection);
-    related.boxes.add(selection);
-    for (const row of box?.rows ?? []) {
-      around(row);
-    }
-    return related;
-  }
-  if (selection.startsWith("event:")) {
-    const event = graph.events.find((candidate) => eventKey(candidate.name) === selection);
-    if (event) {
-      related.events.add(event.name);
-      for (const row of [...event.emitters, ...event.listeners, ...event.waiters]) {
+      break;
+    case "workflow":
+      around(choice.row);
+      break;
+    case "application":
+      related.boxes.add(choice.key);
+      for (const row of choice.box.rows) {
+        around(row);
+      }
+      break;
+    case "event":
+      related.events.add(choice.event.name);
+      for (const row of [
+        ...choice.event.emitters,
+        ...choice.event.listeners,
+        ...choice.event.waiters,
+      ]) {
         take(row);
       }
-    }
-    return related;
+      break;
   }
   return related;
 }

@@ -16,7 +16,9 @@ import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { PLACE_ICON } from "#src/lib/appearance";
+import { handOffFocus } from "#src/lib/focus";
 import { countOf } from "#src/lib/format";
+import { COARSE } from "#src/lib/media";
 import { cn } from "#src/lib/utils";
 
 import { eventKey, type FluxBox, type FluxGraph, type Related } from "./graph";
@@ -27,7 +29,7 @@ const MAX = 2;
 /** Under this, the boxes say their slugs and states only: their triggers would not read. */
 const COMPACT = 0.85;
 /** A step of Shift and an arrow, or of a « Déplacer » button. */
-export const NUDGE = 16;
+const NUDGE = 16;
 /** The size of the minimap. */
 const MAP = { w: 216, h: 96 };
 /** The width of canvas the minimap needs beside the bar of the zoom (and « Réorganiser »). */
@@ -40,6 +42,24 @@ interface View {
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+/** Where a box at `rect` goes by `dx` and `dy` steps of Shift and an arrow, or of « Déplacer ». */
+export const nudged = (rect: { x: number; y: number }, dx: number, dy: number) => ({
+  x: rect.x + dx * NUDGE,
+  y: rect.y + dy * NUDGE,
+});
+
+/**
+ * The item that Tab reaches: the first of `candidates` that is drawn (a box, a row of one, an event
+ * with its oval). A key that names nothing drawn, an old `?sel`, would leave the canvas without one.
+ */
+function tabStopOf(graph: FluxGraph, layout: FluxLayout, candidates: (string | undefined)[]) {
+  const drawn = (key: string) =>
+    layout.boxes.has(key) ||
+    layout.rows.has(key) ||
+    graph.events.some((event) => eventKey(event.name) === key && layout.ovals.has(event.name));
+  return candidates.find((key) => key !== undefined && drawn(key));
+}
 
 /**
  * The Flux drawn: the boxes of the applications (a row per workflow), the database, the ovals of
@@ -60,11 +80,15 @@ export function FluxCanvas({
   onReorganize,
   unsaved = false,
   onRetry,
+  unread = false,
+  reloading = false,
+  onReload,
   children,
 }: {
   graph: FluxGraph;
   layout: FluxLayout;
-  health: EnvironmentHealth | undefined;
+  health: EnvironmentHealth;
+  /** The last check of the environment failed: its states are no longer known to hold. */
   failed: boolean;
   selection: string | undefined;
   related: Related | undefined;
@@ -78,6 +102,11 @@ export function FluxCanvas({
   /** The last move could not be saved. */
   unsaved?: boolean;
   onRetry?: () => void;
+  /** The layout kept for the project could not be read: the boxes are where the Flux puts them. */
+  unread?: boolean;
+  /** That layout is being read again. */
+  reloading?: boolean;
+  onReload?: () => void;
   /** The panel of the choice, over the canvas. */
   children?: ReactNode;
 }) {
@@ -86,6 +115,16 @@ export function FluxCanvas({
   const fitted = useRef(false);
   const [asking, setAsking] = useState(false);
   const adjust = useRef<HTMLButtonElement>(null);
+  // The notice of a layout not read goes once it is read, with the focus maybe on its button:
+  // « Ajuster » takes it, as when « Réorganiser » goes.
+  const handBack = useCallback(
+    (element: HTMLElement | null) => () => {
+      if (element) {
+        handOffFocus(element, () => adjust.current);
+      }
+    },
+    [],
+  );
   // The size of the canvas, for the minimap: what of the Flux it shows.
   const [size, setSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -108,7 +147,7 @@ export function FluxCanvas({
       return;
     }
     // A touch screen keeps its targets of 44 px: its first view is never under 100 %.
-    const coarse = matchMedia("(pointer: coarse)").matches;
+    const coarse = matchMedia(COARSE).matches;
     const scale = coarse
       ? 1
       : clamp(Math.min(box.width / layout.width, box.height / layout.height, 1), 0.5, 1);
@@ -195,9 +234,23 @@ export function FluxCanvas({
       return { scale, x: px - (px - current.x) * ratio, y: py - (py - current.y) * ratio };
     });
 
-  // Arrows go from one thing to the next in reading order; one of them takes Tab.
+  // Arrows go from one thing to the next in reading order; one of them takes Tab. Escape lets go of
+  // the choice from anywhere in the canvas; from its panel, which goes with it, the focus goes back
+  // to what was chosen.
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = [...(host.current?.querySelectorAll<HTMLElement>("[data-flux-item]") ?? [])];
+    if (event.key === "Escape") {
+      if (selection) {
+        if ((event.target as HTMLElement).closest("[data-flux-panel]")) {
+          (
+            items.find((element) => element.dataset.fluxItem === selection) ??
+            items.find((element) => element.tabIndex === 0)
+          )?.focus();
+        }
+        onSelect(undefined);
+      }
+      return;
+    }
     const at = items.indexOf(document.activeElement as HTMLElement);
     if (at < 0) {
       return;
@@ -208,7 +261,7 @@ export function FluxCanvas({
       const rect = box ? layout.boxes.get(box.key) : undefined;
       if (box && rect && onMove) {
         event.preventDefault();
-        onMove(box, { x: rect.x + arrow[0] * NUDGE, y: rect.y + arrow[1] * NUDGE });
+        onMove(box, nudged(rect, arrow[0], arrow[1]));
       }
       return;
     }
@@ -222,13 +275,9 @@ export function FluxCanvas({
       event.preventDefault();
       items[clamp(at + step, 0, items.length - 1)]?.focus();
     }
-    if (event.key === "Escape" && selection) {
-      onSelect(undefined);
-    }
   };
   const [roving, setRoving] = useState<string | undefined>(undefined);
-  const first = graph.boxes[0]?.key;
-  const tabStop = roving ?? selection ?? first;
+  const tabStop = tabStopOf(graph, layout, [roving, selection, graph.boxes[0]?.key]);
 
   const compact = view.scale < COMPACT;
   const lit = (key: string | undefined, kind: "rows" | "boxes" | "events") =>
@@ -301,7 +350,7 @@ export function FluxCanvas({
     },
   });
   const healthOf = (applicationId: string) =>
-    health?.applications.find((candidate) => candidate.applicationId === applicationId);
+    health.applications.find((candidate) => candidate.applicationId === applicationId);
 
   return (
     <div className="flex flex-col gap-2">
@@ -425,7 +474,10 @@ export function FluxCanvas({
                   type="button"
                   {...item(box.key)}
                   {...header(box)}
-                  className="flex h-10 shrink-0 cursor-grab items-center gap-2 rounded-t-lg border-b px-3 text-left text-sm font-medium outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring active:cursor-grabbing pointer-coarse:h-11"
+                  className={cn(
+                    "flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b px-3 text-left text-sm font-medium outline-none hover:bg-row-hover focus-visible:inset-ring-2 focus-visible:inset-ring-ring pointer-coarse:h-11",
+                    onMove && "cursor-grab active:cursor-grabbing",
+                  )}
                 >
                   <span aria-hidden className="relative flex shrink-0">
                     <Icon className={cn("size-4", look?.tone ?? "text-muted-foreground")} />
@@ -561,7 +613,10 @@ export function FluxCanvas({
           })}
         </div>
 
-        {children}
+        {/* The panel, where Escape gives the focus back to the canvas: no box, its parts over it. */}
+        <div data-flux-panel="" className="contents">
+          {children}
+        </div>
 
         {size.w >= MAP_ROOM &&
           (!selection || size.w >= MAP_ROOM + 360) &&
@@ -614,6 +669,24 @@ export function FluxCanvas({
         </div>
       </div>
       <div role="status" className="empty:sr-only">
+        {unread && (
+          <p className="flex flex-wrap items-center gap-2 text-sm text-status-waiting">
+            La disposition des boîtes n'a pas pu être lue : elles sont à la place que le flux leur
+            donne, et ne se déplacent pas.
+            {onReload && (
+              <Button
+                ref={handBack}
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={reloading}
+                onClick={onReload}
+              >
+                {reloading ? "Nouvel essai…" : "Réessayer"}
+              </Button>
+            )}
+          </p>
+        )}
         {unsaved && (
           <p className="flex flex-wrap items-center gap-2 text-sm text-destructive">
             Disposition non enregistrée

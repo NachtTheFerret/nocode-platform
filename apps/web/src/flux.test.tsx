@@ -10,8 +10,11 @@ import {
   getReadFluxLayoutMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentPlan, FluxLayout, Project } from "#src/api/generated/api.schemas";
-import { LOCAL, MAIN_API, project, workflows } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { SAVE_DELAY_MS } from "#src/components/flux/positions";
+import { fluxLink } from "#src/lib/links";
+import { POLL_MS } from "#src/lib/polling";
+import { health, LOCAL, MAIN_API, project, workflows } from "#src/test-fixtures";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const SHIPPING = "0198f0b2-0000-7000-8000-0000000000c9";
 
@@ -95,6 +98,30 @@ const plan: EnvironmentPlan = {
   ],
 };
 
+const ATELIER = "0198f0b2-0000-7000-8000-0000000000d1";
+const RECETTE = "0198f0b2-0000-7000-8000-0000000000d2";
+const ATELIER_API = "0198f0b2-0000-7000-8000-0000000000d3";
+
+/** Another project, Atelier: its API alone, in Recette. */
+const atelier: Project = {
+  ...project,
+  id: ATELIER,
+  slug: "atelier",
+  name: "Atelier",
+  applications: [
+    { id: ATELIER_API, slug: "atelier", name: "API de l'atelier", type: "api", group: null },
+  ],
+  environments: [
+    {
+      ...project.environments[0]!,
+      id: RECETTE,
+      slug: "recette",
+      name: "Recette",
+      deployments: [{ applicationId: ATELIER_API, url: "http://localhost:3100", keySetAt: null }],
+    },
+  ],
+};
+
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [boutique] }),
   getReadEnvironmentPlanMockHandler(plan),
@@ -127,6 +154,15 @@ function at(header: { element: () => Element }) {
 }
 
 const shippingHeader = /^Expéditions shipping : API/;
+
+/** Long enough for a move to have been saved, were it to be. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS + 250));
+
+/** The items of the canvas that Tab reaches. */
+const tabStops = () =>
+  [...document.querySelectorAll<HTMLElement>("[data-flux-item]")].filter(
+    (element) => element.tabIndex === 0,
+  );
 
 describe("the Flux of an environment", () => {
   it("draws each API with its workflows, and the events between them", async () => {
@@ -216,6 +252,60 @@ describe("the Flux of an environment", () => {
     await expect.poll(() => screen.router.state.location.search).toEqual({});
   });
 
+  it("lets go of a choice with Escape from its panel, the focus back on what was chosen", async () => {
+    const screen = await renderApp(`${flux}?sel=${encodeURIComponent("app:shipping")}`);
+    const panel = screen.getByRole("region", { name: "Expéditions" });
+    await expect.element(panel.getByRole("heading", { name: "Expéditions" })).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.poll(() => screen.router.state.location.search).toEqual({});
+    await expect.element(screen.getByRole("button", { name: shippingHeader })).toHaveFocus();
+  });
+
+  it("keeps a way in with Tab when what is chosen is no longer in the Flux", async () => {
+    const screen = await renderApp(`${flux}?sel=${encodeURIComponent("wf:api/gone")}`);
+    await expect.element(screen.getByText("Ce choix n'est plus dans le flux.")).toBeVisible();
+
+    expect(tabStops()).toEqual([
+      screen.getByRole("button", { name: /^API principale api : API/ }).element(),
+    ]);
+  });
+
+  it("keeps the Flux when the environment could not be checked again, and says so", async () => {
+    let down = false;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", () =>
+        down
+          ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
+          : HttpResponse.json(health),
+      ),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(`${flux}?sel=${encodeURIComponent("app:api")}`);
+    const canvas = screen.getByRole("group", {
+      name: "Le flux : applications, workflows et événements",
+    });
+    const panel = screen.getByRole("region", { name: "API principale" });
+    await expect
+      .element(canvas.getByRole("button", { name: /^API principale api : API, répond/ }))
+      .toBeVisible();
+    // The state, then the address of the application, in one line of the panel.
+    await expect.element(panel.getByText(/^Répond/)).toBeVisible();
+
+    down = true;
+    const notice = screen
+      .getByRole("status")
+      .filter({ hasText: "L'état de l'environnement n'a pas pu être relu" });
+    await clock.until(() => notice.query(), POLL_MS.environment);
+
+    // Drawn as it was, its states no longer known to hold: on the canvas and in the panel.
+    await expect
+      .element(canvas.getByRole("button", { name: /^API principale api : API, non vérifiée/ }))
+      .toBeVisible();
+    await expect.element(panel.getByText(/^Non vérifiée/)).toBeVisible();
+  });
+
   it("reads as a list, by event, on demand and always on a phone", async () => {
     const screen = await renderApp(`${flux}?view=list`);
 
@@ -290,6 +380,22 @@ describe("the Flux of an environment", () => {
       .not.toBeInTheDocument();
   });
 
+  it("moves the database chosen too, kept by a key of its own", async () => {
+    const saved = saves();
+    const screen = await renderApp(`${flux}?sel=db`);
+    const header = screen.getByRole("button", { name: /^Base de données/ });
+    await expect.element(header).toBeVisible();
+    const before = at(header);
+
+    await screen
+      .getByRole("group", { name: "Déplacer la boîte" })
+      .getByRole("button", { name: "Déplacer vers la droite" })
+      .click();
+
+    expect(at(header)).toEqual({ x: before.x + 16, y: before.y });
+    await expect.poll(() => saved.at(-1)?.boxes.database, { timeout: 3000 }).toEqual(at(header));
+  });
+
   it("sends a move at once when the page goes before it was saved", async () => {
     const saved = saves();
     const screen = await renderApp(flux);
@@ -302,6 +408,40 @@ describe("the Flux of an environment", () => {
     await screen.router.navigate({ to: "/" });
 
     await expect.poll(() => saved.length).toBe(1);
+  });
+
+  it("draws another environment of another project anew: no box moved there, its own view", async () => {
+    worker.use(getListProjectsMockHandler({ projects: [boutique, atelier] }));
+    const saved = saves();
+    const screen = await renderApp("/projects/atelier/environments/recette/flux");
+    const database = screen.getByRole("button", { name: /^Base de données/ });
+    const content = () =>
+      screen
+        .getByRole("group", { name: "Le flux : applications, workflows et événements" })
+        .element().firstElementChild as HTMLElement;
+    await expect.element(screen.getByRole("button", { name: /^API de l'atelier/ })).toBeVisible();
+    const recette = { database: at(database), view: content().style.transform };
+
+    // In Boutique, the database moved and the canvas zoomed.
+    await screen.router.navigate(fluxLink({ project: "boutique", environment: "local" }));
+    await expect.element(screen.getByRole("button", { name: shippingHeader })).toBeVisible();
+    const before = at(database);
+    (database.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    const moved = { x: before.x + 16, y: before.y };
+    expect(at(database)).toEqual(moved);
+    // Where it went is not where Recette puts it: what follows would tell nothing otherwise.
+    expect(moved).not.toEqual(recette.database);
+    await screen.getByRole("button", { name: "Zoomer" }).click();
+
+    await screen.router.navigate(fluxLink({ project: "atelier", environment: "recette" }));
+    await expect.element(screen.getByRole("button", { name: /^API de l'atelier/ })).toBeVisible();
+
+    expect(at(database)).toEqual(recette.database);
+    expect(content().style.transform).toBe(recette.view);
+    // The move of Boutique is saved, for Boutique alone.
+    await expect.poll(() => saved.length).toBe(1);
+    expect(saved[0]!.boxes).toEqual({ database: moved });
   });
 
   it("says a layout it could not save, and saves it again on demand", async () => {
@@ -320,6 +460,129 @@ describe("the Flux of an environment", () => {
     await status.getByRole("button", { name: "Réessayer" }).click();
     await expect.poll(() => saved.length).toBe(1);
     await expect.element(screen.getByText("Disposition non enregistrée")).not.toBeInTheDocument();
+  });
+
+  it("saves one layout at a time, in the order of the moves, skipping one a newer move replaced", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(release);
+    // Where each layout sent puts Expéditions, as it reaches the API; what the API keeps.
+    const sent: number[] = [];
+    let open = 0;
+    let most = 0;
+    let stored: FluxLayout["boxes"] = {};
+    worker.use(
+      http.put("*/projects/:projectId/layout", async ({ request }) => {
+        const body = (await request.json()) as FluxLayout;
+        sent.push(body.boxes[`app:${SHIPPING}`]!.y);
+        open += 1;
+        most = Math.max(most, open);
+        if (sent.length === 1) {
+          await held;
+        }
+        // The API writes what it was sent as it answers: a request held writes last.
+        stored = body.boxes;
+        open -= 1;
+        return HttpResponse.json({ ...body, updatedAt: "2026-11-12T10:00:00.000Z" });
+      }),
+    );
+    const screen = await renderApp(flux);
+    const header = screen.getByRole("button", { name: shippingHeader });
+    await expect.element(header).toBeVisible();
+    const before = at(header);
+    (header.element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    await expect.poll(() => sent.length, { timeout: 3000 }).toBe(1);
+    // Two more moves, each due while the first save is held: the first of them is replaced.
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    await settle();
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    await settle();
+    expect(sent).toEqual([before.y + 16]);
+
+    release();
+    await expect.poll(() => sent).toEqual([before.y + 16, before.y + 48]);
+    await expect.poll(() => stored[`app:${SHIPPING}`]).toEqual({ x: before.x, y: before.y + 48 });
+    expect(most).toBe(1);
+    expect(at(header)).toEqual({ x: before.x, y: before.y + 48 });
+  });
+
+  it("moves no box while their layout could not be read, and reads it again on demand", async () => {
+    let readable = false;
+    // A read of the layout answers when the test says so, while `held` is set.
+    let held: Promise<void> | undefined;
+    let release = () => {};
+    const hold = () => {
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    onTestFinished(() => release());
+    worker.use(
+      http.get("*/projects/:projectId/layout", async () => {
+        await held;
+        if (!readable) {
+          return HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 });
+        }
+        return HttpResponse.json({
+          boxes: { [`app:${SHIPPING}`]: { x: 900, y: 600 } },
+          updatedAt: "2026-11-12T09:00:00.000Z",
+        });
+      }),
+    );
+    const saved = saves();
+    const screen = await renderApp(`${flux}?sel=${encodeURIComponent("app:shipping")}`);
+    const header = screen.getByRole("button", { name: shippingHeader });
+    await expect.element(header).toBeVisible();
+    const notice = screen
+      .getByRole("status")
+      .filter({ hasText: "La disposition des boîtes n'a pas pu être lue" });
+    await expect.element(notice).toBeVisible();
+    // A move would write over the layout that could not be read: there is none to make.
+    expect(screen.getByRole("group", { name: "Déplacer la boîte" }).elements()).toEqual([]);
+    const before = at(header);
+
+    (header.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    await settle();
+    expect(at(header)).toEqual(before);
+    expect(saved).toEqual([]);
+
+    const canvas = screen
+      .getByRole("group", { name: "Le flux : applications, workflows et événements" })
+      .element();
+    const reload = notice.getByRole("button", { name: "Réessayer" }).element() as HTMLElement;
+    hold();
+    await userEvent.click(reload);
+    // While it is read again, the canvas stays as it was, with the focus on the button, which
+    // says it is on it; nothing moves yet.
+    await expect.poll(() => reload.textContent).toBe("Nouvel essai…");
+    expect(canvas.isConnected).toBe(true);
+    expect(document.activeElement).toBe(reload);
+    expect(reload).toHaveAttribute("aria-disabled", "true");
+    expect(at(header)).toEqual(before);
+
+    // Read again in vain: the same canvas, the button offered again with the focus still on it.
+    release();
+    await expect.poll(() => reload.textContent).toBe("Réessayer");
+    expect(canvas.isConnected).toBe(true);
+    expect(document.activeElement).toBe(reload);
+    expect(at(header)).toEqual(before);
+
+    readable = true;
+    hold();
+    await userEvent.click(reload);
+    await expect.poll(() => reload.textContent).toBe("Nouvel essai…");
+    release();
+    await expect.poll(() => at(header)).toEqual({ x: 900, y: 600 });
+    expect(canvas.isConnected).toBe(true);
+    // The notice gone with its button, the focus goes to « Ajuster », beside it.
+    await expect.element(screen.getByRole("button", { name: "Ajuster" })).toHaveFocus();
+    await expect.element(screen.getByRole("group", { name: "Déplacer la boîte" })).toBeVisible();
+    expect(saved).toEqual([]);
   });
 
   it("puts the boxes back where the Flux puts them, once asked", async () => {

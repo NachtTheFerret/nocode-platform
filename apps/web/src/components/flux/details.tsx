@@ -8,6 +8,7 @@ import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { Kbd } from "#src/components/ui/kbd";
+import { lastUpOf } from "#src/lib/environment";
 import { countOf, formatCount } from "#src/lib/format";
 import {
   applicationLink,
@@ -18,7 +19,7 @@ import {
 } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
-import { DATABASE, eventKey, type FluxGraph, type FluxRow } from "./graph";
+import type { FluxChoice, FluxGraph, FluxRow } from "./graph";
 
 /** The « Déplacer » buttons of a box: what a drag does, without one (WCAG 2.5.7). */
 const NUDGES = [
@@ -73,6 +74,20 @@ function Group({
   );
 }
 
+/** The page of what is chosen, where it has one: an event has none. */
+export function pageOf(place: EnvironmentPlace, choice: FluxChoice | undefined) {
+  switch (choice?.kind) {
+    case "database":
+      return databaseLink(place);
+    case "application":
+      return applicationLink(place, choice.application.slug);
+    case "workflow":
+      return workflowLink(place, choice.row.slug);
+    default:
+      return undefined;
+  }
+}
+
 /**
  * What is chosen, over the canvas: a workflow (its trigger, its emissions, its runs), an
  * application (its workflows, what it emits and listens to, its figures), an event (what emits,
@@ -80,40 +95,40 @@ function Group({
  */
 export function FluxPanel({
   graph,
-  selection,
+  choice,
   health,
+  failed,
   place,
   onClose,
   onNudge,
 }: {
   graph: FluxGraph;
-  selection: string;
-  health: EnvironmentHealth | undefined;
+  /** What is chosen, or nothing: a choice no longer in the Flux. */
+  choice: FluxChoice | undefined;
+  health: EnvironmentHealth;
+  /** The last check of the environment failed: its states are no longer known to hold. */
+  failed: boolean;
   place: EnvironmentPlace;
   onClose: () => void;
   /** Moves the chosen box by a step, where it is a box. */
   onNudge?: (dx: number, dy: number) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const key = choice?.key;
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
-  }, [selection]);
+  }, [key]);
 
   let kind = "";
   let title = "";
   let body: React.ReactNode = null;
-  let open:
-    | ReturnType<typeof applicationLink>
-    | ReturnType<typeof databaseLink>
-    | ReturnType<typeof workflowLink>
-    | undefined;
+  const open = pageOf(place, choice);
   let runs: ReturnType<typeof runsLink> | undefined;
 
-  if (selection === DATABASE) {
+  if (choice?.kind === "database") {
     kind = "Base de données";
     title = "Base de données";
-    open = databaseLink(place);
-    const up = health?.environment.state === "up" ? health.environment : undefined;
+    const up = lastUpOf(health);
     body = (
       <div className="flex flex-col gap-3 text-sm">
         <p>
@@ -143,122 +158,113 @@ export function FluxPanel({
         ))}
       </div>
     );
-  } else if (selection.startsWith("app:")) {
-    const box = graph.boxes.find((candidate) => candidate.key === selection);
-    const application = box?.application;
-    if (box && application) {
-      kind = application.type === "web" ? "Application · Web" : "Application · API";
-      title = application.name;
-      open = applicationLink(place, application.slug);
-      const mine = health?.applications.find((item) => item.applicationId === application.id);
-      const look = lookOf(true, mine, false);
-      const emitted = [...new Set(box.rows.flatMap((row) => row.emits))];
-      const heard = [...new Set(box.rows.flatMap((row) => (row.listens ? [row.listens] : [])))];
-      const http = box.rows.filter((row) => row.http).length;
-      const byEvent = box.rows.filter((row) => row.listens).length;
-      body = (
-        <div className="flex flex-col gap-3 text-sm">
-          <p className={look.tone}>
-            {look.short}
-            {box.url && (
-              <code className="ml-2 font-mono text-xs text-muted-foreground">{box.url}</code>
-            )}
-          </p>
-          {box.kind === "api" && (
-            <p>
-              {countOf(box.rows.length, "workflow")}
-              {box.rows.length > 0 &&
-                ` : ${http} lancés par un appel HTTP, ${byEvent} par un événement.`}
-            </p>
+  } else if (choice?.kind === "application") {
+    const { box, application } = choice;
+    kind = application.type === "web" ? "Application · Web" : "Application · API";
+    title = application.name;
+    const mine = health.applications.find((item) => item.applicationId === application.id);
+    const look = lookOf(true, mine, failed);
+    const emitted = [...new Set(box.rows.flatMap((row) => row.emits))];
+    const heard = [...new Set(box.rows.flatMap((row) => (row.listens ? [row.listens] : [])))];
+    const http = box.rows.filter((row) => row.http).length;
+    const byEvent = box.rows.filter((row) => row.listens).length;
+    body = (
+      <div className="flex flex-col gap-3 text-sm">
+        <p className={look.tone}>
+          {look.short}
+          {box.url && (
+            <code className="ml-2 font-mono text-xs text-muted-foreground">{box.url}</code>
           )}
-          {emitted.length > 0 && (
-            <p>
-              <span className="text-muted-foreground">Émet </span>
-              <span className="font-mono">{emitted.join(", ")}</span>
-            </p>
-          )}
-          {heard.length > 0 && (
-            <p>
-              <span className="text-muted-foreground">Écoute </span>
-              <span className="font-mono">{heard.join(", ")}</span>
-            </p>
-          )}
-          {mine?.figures?.recent && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-              <dt className="text-muted-foreground">Lancés en 24 h</dt>
-              <dd className="font-mono">{formatCount(mine.figures.recent.runs)}</dd>
-              <dt className="text-muted-foreground">Échoués en 24 h</dt>
-              <dd className={cn("font-mono", mine.figures.recent.failed > 0 && STATUS_TEXT.failed)}>
-                {formatCount(mine.figures.recent.failed)}
-              </dd>
-              <dt className="text-muted-foreground">Runs actifs</dt>
-              <dd className="font-mono">{formatCount(mine.figures.active)}</dd>
-            </dl>
-          )}
-        </div>
-      );
-    }
-  } else if (selection.startsWith("wf:")) {
-    const row = graph.rows.get(selection);
-    if (row) {
-      kind = `Workflow · ${row.application.name}`;
-      title = row.slug;
-      open = workflowLink(place, row.slug);
-      runs = runsLink(place, { workflow: row.slug });
-      const starters = row.listens
-        ? (graph.events.find((event) => event.name === row.listens)?.emitters ?? [])
-        : [];
-      body = (
-        <div className="flex flex-col gap-3 text-sm">
-          {row.name !== row.slug && <p className="text-muted-foreground">{row.name}</p>}
+        </p>
+        {box.kind === "api" && (
           <p>
-            <span className="text-muted-foreground">Lancé par </span>
-            {row.trigger}
-            {starters.length > 0 &&
-              `, émis par ${starters.map((item) => `${item.slug} (${item.application.name})`).join(", ")}`}
+            {countOf(box.rows.length, "workflow")}
+            {box.rows.length > 0 &&
+              ` : ${http} lancés par un appel HTTP, ${byEvent} par un événement.`}
           </p>
-          {row.emits.length > 0 && (
-            <p>
-              <span className="text-muted-foreground">Émet </span>
-              <span className="font-mono">{row.emits.join(", ")}</span>
-            </p>
-          )}
-          {row.waits.length > 0 && (
-            <p>
-              <span className="text-muted-foreground">Attend </span>
-              <span className="font-mono">{row.waits.join(", ")}</span>
-            </p>
-          )}
-          {row.disabled && <p className="text-muted-foreground">Désactivé.</p>}
-          {row.late && <p className="text-status-waiting">En retard.</p>}
-          {row.failed > 0 && (
-            <p className={STATUS_TEXT.failed}>
-              {countOf(row.failed, "échec")} en 24 h
-              {row.lastFailedAt && (
-                <>
-                  , dernier <Time value={row.lastFailedAt} />
-                </>
-              )}
-              .
-            </p>
-          )}
-        </div>
-      );
-    }
-  } else if (selection.startsWith("event:")) {
-    const event = graph.events.find((candidate) => eventKey(candidate.name) === selection);
-    if (event) {
-      kind = "Événement";
-      title = event.name;
-      body = (
-        <div className="flex flex-col gap-3">
-          {event.label && <p className="text-sm text-muted-foreground">{event.label}</p>}
-          <Group title="Émis par" rows={event.emitters} place={place} />
-          <Group title="Écouté par" rows={event.listeners} place={place} />
-          <Group title="Attendu par" rows={event.waiters} place={place} />
-        </div>
-      );
-    }
+        )}
+        {emitted.length > 0 && (
+          <p>
+            <span className="text-muted-foreground">Émet </span>
+            <span className="font-mono">{emitted.join(", ")}</span>
+          </p>
+        )}
+        {heard.length > 0 && (
+          <p>
+            <span className="text-muted-foreground">Écoute </span>
+            <span className="font-mono">{heard.join(", ")}</span>
+          </p>
+        )}
+        {mine?.figures?.recent && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+            <dt className="text-muted-foreground">Lancés en 24 h</dt>
+            <dd className="font-mono">{formatCount(mine.figures.recent.runs)}</dd>
+            <dt className="text-muted-foreground">Échoués en 24 h</dt>
+            <dd className={cn("font-mono", mine.figures.recent.failed > 0 && STATUS_TEXT.failed)}>
+              {formatCount(mine.figures.recent.failed)}
+            </dd>
+            <dt className="text-muted-foreground">Runs actifs</dt>
+            <dd className="font-mono">{formatCount(mine.figures.active)}</dd>
+          </dl>
+        )}
+      </div>
+    );
+  } else if (choice?.kind === "workflow") {
+    const { row } = choice;
+    kind = `Workflow · ${row.application.name}`;
+    title = row.slug;
+    runs = runsLink(place, { workflow: row.slug });
+    const starters = row.listens
+      ? (graph.events.find((event) => event.name === row.listens)?.emitters ?? [])
+      : [];
+    body = (
+      <div className="flex flex-col gap-3 text-sm">
+        {row.name !== row.slug && <p className="text-muted-foreground">{row.name}</p>}
+        <p>
+          <span className="text-muted-foreground">Lancé par </span>
+          {row.trigger}
+          {starters.length > 0 &&
+            `, émis par ${starters.map((item) => `${item.slug} (${item.application.name})`).join(", ")}`}
+        </p>
+        {row.emits.length > 0 && (
+          <p>
+            <span className="text-muted-foreground">Émet </span>
+            <span className="font-mono">{row.emits.join(", ")}</span>
+          </p>
+        )}
+        {row.waits.length > 0 && (
+          <p>
+            <span className="text-muted-foreground">Attend </span>
+            <span className="font-mono">{row.waits.join(", ")}</span>
+          </p>
+        )}
+        {row.disabled && <p className="text-muted-foreground">Désactivé.</p>}
+        {row.late && <p className="text-status-waiting">En retard.</p>}
+        {row.failed > 0 && (
+          <p className={STATUS_TEXT.failed}>
+            {countOf(row.failed, "échec")} en 24 h
+            {row.lastFailedAt && (
+              <>
+                , dernier <Time value={row.lastFailedAt} />
+              </>
+            )}
+            .
+          </p>
+        )}
+      </div>
+    );
+  } else if (choice?.kind === "event") {
+    const { event } = choice;
+    kind = "Événement";
+    title = event.name;
+    body = (
+      <div className="flex flex-col gap-3">
+        {event.label && <p className="text-sm text-muted-foreground">{event.label}</p>}
+        <Group title="Émis par" rows={event.emitters} place={place} />
+        <Group title="Écouté par" rows={event.listeners} place={place} />
+        <Group title="Attendu par" rows={event.waiters} place={place} />
+      </div>
+    );
   }
 
   return (

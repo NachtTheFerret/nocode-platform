@@ -1,4 +1,4 @@
-import { boxKey, DATABASE, type FluxBox, type FluxGraph, type FluxRow } from "./graph";
+import { boxKey, type FluxBox, type FluxGraph, keptKey } from "./graph";
 
 /** The sizes of the Flux at 100 %, in px; a row follows the height the text gives it. */
 export interface Geometry {
@@ -55,44 +55,59 @@ export interface FluxLayout {
 
 /**
  * The column of each API: 0 for one nothing starts from another (called over HTTP, or on its own),
- * then one more than the APIs whose emissions start it. A cycle is broken by the order declared.
+ * then one more than the APIs whose emissions start it. A cycle is broken where a walk along the
+ * emissions comes back to an API on its way: a walk from the APIs called over HTTP first, then from
+ * the others in the order declared. Where a chain starts stays in the first column.
  */
 function columnsOf(graph: FluxGraph): Map<string, number> {
   const apis = graph.boxes.filter((box) => box.kind === "api");
-  const sources = new Map<string, Set<string>>(apis.map((box) => [box.key, new Set()]));
+  const targets = new Map<string, Set<string>>(apis.map((box) => [box.key, new Set()]));
   for (const event of graph.events) {
     for (const emitter of event.emitters) {
       for (const listener of event.listeners) {
         const from = boxKey(emitter.application);
         const to = boxKey(listener.application);
         if (from !== to) {
-          sources.get(to)?.add(from);
+          targets.get(from)?.add(to);
         }
       }
     }
   }
-  const order = new Map(apis.map((box, index) => [box.key, index]));
+
+  // The walk, forward: each step kept as a source of the API it reaches, but a step back to an API
+  // on the way, which would close a cycle.
+  const sources = new Map<string, string[]>(apis.map((box) => [box.key, []]));
+  const reached = new Set<string>();
+  const way = new Set<string>();
+  const walk = (key: string) => {
+    reached.add(key);
+    way.add(key);
+    for (const next of apis) {
+      if (!targets.get(key)!.has(next.key) || way.has(next.key)) {
+        continue;
+      }
+      sources.get(next.key)!.push(key);
+      if (!reached.has(next.key)) {
+        walk(next.key);
+      }
+    }
+    way.delete(key);
+  };
+  const http = apis.filter((box) => box.rows.some((row) => row.http));
+  for (const box of [...http, ...apis]) {
+    if (!reached.has(box.key)) {
+      walk(box.key);
+    }
+  }
+
+  // With no cycle left, one more than the furthest of its sources.
   const column = new Map<string, number>();
-  const visiting = new Set<string>();
   const rank = (key: string): number => {
-    const known = column.get(key);
-    if (known !== undefined) {
-      return known;
+    let value = column.get(key);
+    if (value === undefined) {
+      value = Math.max(0, ...sources.get(key)!.map((source) => rank(source) + 1));
+      column.set(key, value);
     }
-    visiting.add(key);
-    let value = 0;
-    for (const source of sources.get(key) ?? []) {
-      // A source on the way here closes a cycle: the one declared later gives way.
-      if (visiting.has(source) && (order.get(source) ?? 0) > (order.get(key) ?? 0)) {
-        continue;
-      }
-      if (visiting.has(source)) {
-        continue;
-      }
-      value = Math.max(value, rank(source) + 1);
-    }
-    visiting.delete(key);
-    column.set(key, value);
     return value;
   };
   for (const box of apis) {
@@ -126,7 +141,7 @@ export function layoutFlux(
       ? header + 2 * row + 4
       : header + Math.max(1, box.rows.length) * row + 4;
   const place = (box: FluxBox, rect: Rect) => {
-    const saved = kept[box.application ? `app:${box.application.id}` : "database"];
+    const saved = kept[keptKey(box)];
     const at = saved ? { ...rect, x: saved.x, y: saved.y } : rect;
     boxes.set(box.key, at);
     box.rows.forEach((item, index) => {
@@ -190,7 +205,7 @@ export function layoutFlux(
     if (ends.length === 0) {
       continue;
     }
-    const anchor = (event.emitters.find((item) => rows.has(item.key)) ?? ends[0]!) as FluxRow;
+    const anchor = event.emitters.find((item) => rows.has(item.key)) ?? ends[0]!;
     const anchorBox = boxes.get(boxKey(anchor.application))!;
     const gutterOf = Math.round((anchorBox.x - margin) / (width + gutter));
     const target = ends.reduce((sum, item) => sum + center(rows.get(item.key)!), 0) / ends.length;
@@ -321,6 +336,3 @@ export function layoutFlux(
     height: Math.max(...all.map(bottom), margin) + margin,
   };
 }
-
-/** Whether a box is the database: it has no rows of its own in the graph. */
-export const isDatabase = (key: string) => key === DATABASE;

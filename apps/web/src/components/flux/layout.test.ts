@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Application, Environment, EnvironmentPlan } from "#src/api/generated/api.schemas";
 
 import { fluxGraph } from "./graph";
-import { type FluxLayout, layoutFlux, type Rect } from "./layout";
+import { type FluxLayout, GEOMETRY, layoutFlux, type Rect } from "./layout";
 
 type Plan = NonNullable<EnvironmentPlan["applications"][number]["plan"]>;
 type Workflow = Plan["workflows"][number];
@@ -23,15 +23,12 @@ const workflow = (
   versions: [{ version: 1, trigger, emits, waits }],
 });
 
-/**
- * `count` APIs in a chain: the first called over HTTP, each emitting what the next one listens
- * to, and each with a second workflow that the same API wakes (a bracket), and a scheduled one.
- */
-function chain(count: number) {
-  const applications: Application[] = Array.from({ length: count }, (_, index) => ({
+/** The graph of APIs deployed in Local, in the order given, each with its workflows. */
+function graphOf(apis: { slug: string; workflows: Workflow[] }[]) {
+  const applications: Application[] = apis.map((api, index) => ({
     id: id(index + 1),
-    slug: `app-${index}`,
-    name: `Application ${index}`,
+    slug: api.slug,
+    name: `Application ${api.slug}`,
     type: "api",
     group: null,
   }));
@@ -62,26 +59,60 @@ function chain(count: number) {
         port: 3000 + index,
         serves: { root: true, modules: [] },
         events: [],
-        workflows: [
-          index === 0
-            ? workflow(`start-${index}`, { type: "http", method: "POST", path: "/start" }, [
-                `step.${index}`,
-              ])
-            : workflow(`start-${index}`, { type: "event", event: `step.${index - 1}` }, [
-                `step.${index}`,
-              ]),
-          workflow(
-            `follow-${index}`,
-            { type: "event", event: `step.${index}` },
-            [],
-            [`done.${index}`],
-          ),
-          workflow(`nightly-${index}`, { type: "cron" }),
-        ],
+        workflows: apis[index]!.workflows,
       },
     })),
   };
   return fluxGraph({ applications, environment, plan, workflows: undefined, health: undefined });
+}
+
+/**
+ * `count` APIs in a chain: the first called over HTTP, each emitting what the next one listens
+ * to, and each with a second workflow that the same API wakes (a bracket), and a scheduled one.
+ */
+function chain(count: number) {
+  return graphOf(
+    Array.from({ length: count }, (_, index) => ({
+      slug: `app-${index}`,
+      workflows: [
+        index === 0
+          ? workflow(`start-${index}`, { type: "http", method: "POST", path: "/start" }, [
+              `step.${index}`,
+            ])
+          : workflow(`start-${index}`, { type: "event", event: `step.${index - 1}` }, [
+              `step.${index}`,
+            ]),
+        workflow(
+          `follow-${index}`,
+          { type: "event", event: `step.${index}` },
+          [],
+          [`done.${index}`],
+        ),
+        workflow(`nightly-${index}`, { type: "cron" }),
+      ],
+    })),
+  );
+}
+
+/**
+ * Two APIs that start each other: `ping`, called over HTTP, emits what starts `pong`, which emits
+ * what wakes another workflow of `ping`. In the order given.
+ */
+function pingPong(order: ("ping" | "pong")[]) {
+  const apis = {
+    ping: {
+      slug: "ping",
+      workflows: [
+        workflow("serve", { type: "http", method: "POST", path: "/ping" }, ["ping.sent"]),
+        workflow("answer", { type: "event", event: "pong.sent" }),
+      ],
+    },
+    pong: {
+      slug: "pong",
+      workflows: [workflow("reply", { type: "event", event: "ping.sent" }, ["pong.sent"])],
+    },
+  };
+  return graphOf(order.map((name) => apis[name]));
 }
 
 const inside = (rect: Rect, [x, y]: [number, number]) =>
@@ -155,6 +186,37 @@ describe("the layout of the Flux", () => {
       expect(layoutFlux(chain(count))).toEqual(layout);
     });
   }
+
+  for (const order of [
+    ["ping", "pong"],
+    ["pong", "ping"],
+  ] as const) {
+    it(`breaks a cycle of two APIs after the one called over HTTP, declared ${order[0] === "ping" ? "first" : "second"}: it is in the first column`, () => {
+      const layout = layoutFlux(pingPong([...order]));
+
+      expect(layout.boxes.get("app:ping")!.x).toBe(GEOMETRY.margin);
+      expect(layout.boxes.get("app:pong")!.x).toBe(
+        GEOMETRY.margin + GEOMETRY.box + GEOMETRY.gutter,
+      );
+      expectClean(layout);
+    });
+  }
+
+  it("breaks a cycle that nothing calls over HTTP after the API declared first", () => {
+    const graph = graphOf([
+      { slug: "first", workflows: [workflow("a", { type: "event", event: "b.done" }, ["a.done"])] },
+      {
+        slug: "second",
+        workflows: [workflow("b", { type: "event", event: "a.done" }, ["b.done"])],
+      },
+    ]);
+    const layout = layoutFlux(graph);
+
+    expect(layout.boxes.get("app:first")!.x).toBe(GEOMETRY.margin);
+    expect(layout.boxes.get("app:second")!.x).toBe(
+      GEOMETRY.margin + GEOMETRY.box + GEOMETRY.gutter,
+    );
+  });
 
   it("draws a wait dashed, and keeps the boxes a viewer moved where they were left", () => {
     const graph = chain(2);

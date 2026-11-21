@@ -57,12 +57,246 @@ interface Operation {
 
 type StepOf<Op extends Step["op"]> = Extract<Step, { op: Op }>;
 
+/** After these words, an expression starts: a slash starts a regular expression. */
+const BEFORE_AN_EXPRESSION = new Set(
+  "case delete do else in instanceof new return throw typeof void".split(" "),
+);
+/** These may name a variable too: a slash after them may be a division. */
+const MAYBE_BEFORE_AN_EXPRESSION = new Set(["await", "of", "yield"]);
+/** After the parentheses of these comes a statement, which may start with a regular expression. */
+const HEADS = new Set(["for", "if", "while", "with"]);
+
+const NAME_START = /[\p{ID_Start}$_]/u;
+const NAME_PART = /[\p{ID_Continue}$]/u;
+
+/** Every word of a text: the most a piece of code may mention. */
+function everyWord(text: string) {
+  return new Set(Array.from(text.matchAll(/[a-zA-Z_$][\w$]*/g), ([word]) => word));
+}
+
+/**
+ * The names a piece of code mentions: not the words of its comments, of the text of its strings
+ * and templates (what their `${}` hold is code), of its regular expressions, nor the names of
+ * properties after a dot (a spread is read). Where it cannot tell what a slash starts, or finds a
+ * text that does not end, every word counts: a name too many only declares what nothing reads,
+ * one too few would leave the code a name it does not have.
+ */
+function codeNames(code: string): Set<string> {
+  return scannedNames(code) ?? everyWord(code);
+}
+
+/** What `codeNames` reads token by token, or undefined where it is in doubt. */
+function scannedNames(code: string): Set<string> | undefined {
+  const names = new Set<string>();
+  /** What is open: brackets, and the `${` of templates, whose `}` goes back to their text. */
+  const open: string[] = [];
+  /** Whether an expression may start here, so that a slash starts a regular expression. */
+  let expecting: boolean | "unsure" = true;
+  /** After a dot: the next word names a property. */
+  let property = false;
+  /** The last token, when it was a name. */
+  let lastName: string | undefined;
+  let at = 0;
+
+  /** Goes over the text of a template, from its backquote or the `}` of one of its `${`. */
+  function template() {
+    while (at < code.length) {
+      const char = code[at];
+      if (char === "`") {
+        at += 1;
+        expecting = false;
+        return true;
+      }
+      if (char === "$" && code[at + 1] === "{") {
+        at += 2;
+        open.push("${");
+        expecting = true;
+        return true;
+      }
+      at += char === "\\" ? 2 : 1;
+    }
+    return false;
+  }
+
+  /** Goes past a string, from its quote: it ends on its line. */
+  function string(quote: string) {
+    at += 1;
+    while (code[at] !== quote) {
+      const char = code[at];
+      if (char === undefined || char === "\n" || char === "\r") {
+        return false;
+      }
+      at += char === "\\" ? 2 : 1;
+    }
+    at += 1;
+    return true;
+  }
+
+  /** Goes past a regular expression and its flags, from its slash: it ends on its line. */
+  function regularExpression() {
+    let inClass = false;
+    at += 1;
+    while (inClass || code[at] !== "/") {
+      const char = code[at];
+      if (char === undefined || char === "\n" || char === "\r") {
+        return false;
+      }
+      if (char === "[") {
+        inClass = true;
+      } else if (char === "]") {
+        inClass = false;
+      }
+      at += char === "\\" ? 2 : 1;
+    }
+    at += 1;
+    while (at < code.length && NAME_PART.test(code[at]!)) {
+      at += 1;
+    }
+    return true;
+  }
+
+  while (at < code.length) {
+    const char = code[at]!;
+    const next = code[at + 1] ?? "";
+    if (/\s/u.test(char)) {
+      at += 1;
+      continue;
+    }
+    if (char === "/" && (next === "/" || next === "*")) {
+      const end = next === "/" ? code.indexOf("\n", at) : code.indexOf("*/", at + 2);
+      if (end === -1 && next === "*") {
+        return undefined;
+      }
+      at = end === -1 ? code.length : end + (next === "*" ? 2 : 0);
+      continue;
+    }
+    const before = lastName;
+    lastName = undefined;
+    const afterDot = property;
+    property = false;
+    if (NAME_START.test(char) || (char === "#" && NAME_START.test(next))) {
+      const start = at;
+      at += 1;
+      while (at < code.length && NAME_PART.test(code[at]!)) {
+        at += 1;
+      }
+      const name = code.slice(start, at);
+      expecting = false;
+      // A property, or a private name: never a variable.
+      if (afterDot || char === "#") {
+        continue;
+      }
+      names.add(name);
+      lastName = name;
+      if (BEFORE_AN_EXPRESSION.has(name)) {
+        expecting = true;
+      } else if (MAYBE_BEFORE_AN_EXPRESSION.has(name)) {
+        expecting = "unsure";
+      }
+      continue;
+    }
+    if (/\d/.test(char) || (char === "." && /\d/.test(next))) {
+      at += 1;
+      while (at < code.length && /[\w.]/.test(code[at]!)) {
+        at += 1;
+      }
+      expecting = false;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      if (!string(char)) {
+        return undefined;
+      }
+      expecting = false;
+      continue;
+    }
+    if (char === "`") {
+      // To its end, or into its first `${`: `template` says what may come next.
+      at += 1;
+      if (!template()) {
+        return undefined;
+      }
+      continue;
+    }
+    if (char === "/") {
+      if (expecting === "unsure") {
+        return undefined;
+      }
+      if (expecting) {
+        if (!regularExpression()) {
+          return undefined;
+        }
+        expecting = false;
+      } else {
+        // A division, or the start of `/=`.
+        at += 1;
+        expecting = true;
+      }
+      continue;
+    }
+    if (char === "." || (char === "?" && next === "." && !/\d/.test(code[at + 2] ?? ""))) {
+      if (code.startsWith("...", at)) {
+        at += 3;
+      } else {
+        at += char === "." ? 1 : 2;
+        property = true;
+      }
+      expecting = true;
+      continue;
+    }
+    if (char === "(" || char === "[" || char === "{") {
+      open.push(char === "(" && before !== undefined && HEADS.has(before) ? "head" : char);
+      at += 1;
+      expecting = true;
+      continue;
+    }
+    if (char === ")" || char === "]" || char === "}") {
+      const opened = open.pop();
+      at += 1;
+      if (char === "}" && opened === "${") {
+        if (!template()) {
+          return undefined;
+        }
+      } else if (char === ")" && (opened === "(" || opened === "head")) {
+        // After the head of an if or of a loop, a statement starts; after other parentheses, a
+        // value ends.
+        expecting = opened === "head";
+      } else if (char === "]" && opened === "[") {
+        expecting = false;
+      } else if (char === "}" && opened === "{") {
+        // The end of a block, before a statement, or of an object, a value.
+        expecting = "unsure";
+      } else {
+        return undefined;
+      }
+      continue;
+    }
+    if (char === "!" && next !== "=" && expecting === false) {
+      // TypeScript's `value!`: the value ends there still.
+      at += 1;
+      continue;
+    }
+    if ((char === "+" || char === "-") && next === char) {
+      // After a value, `++` ends it still; before one, an expression starts still.
+      at += 2;
+      continue;
+    }
+    if (char === "\\") {
+      // An escape in a name.
+      return undefined;
+    }
+    at += 1;
+    expecting = true;
+  }
+  return open.length === 0 ? names : undefined;
+}
+
 /** Every name an expression, a reference or a piece of code mentions, outside of `ignored`. */
 function mentionedNames(root: unknown, ...ignored: unknown[]) {
   const names = new Set<string>();
   const words = (text: string) => {
-    for (const [word] of text.matchAll(/[a-zA-Z_$][\w$]*/g)) {
-      names.add(word);
+    for (const name of codeNames(text)) {
+      names.add(name);
     }
   };
   const visit = (value: unknown, inValue = false) => {
@@ -125,6 +359,15 @@ export function transactionOutputs(workflow: Workflow, step: StepOf<"transaction
     .map((inner) => inner.id);
 }
 
+/**
+ * Whether a step gives the branch it is in a context of its own: the journal keys of what runs in
+ * that branch start with its path. The rule of the versions generated before, which runs under
+ * way replay: the keys they recorded must not move. A fail never does. An if does when its branches
+ * do, never for its condition, even journaled: the condition was keyed in the context around the
+ * branch, and a scope would move its key. A loop does whatever its steps: a condition journaled
+ * next to it was keyed in the scope of the branch. A branch whose steps use no context at all,
+ * which journal nothing, takes none either way (see `writesContext`).
+ */
 function usesContext(step: Step): boolean {
   switch (step.op) {
     case "fail":
@@ -144,9 +387,20 @@ export function workflowSource(
   keptVersion?: number,
 ): string {
   const durable = workflow.trigger.type !== "http";
+  // From the definition, not the text: a message or a column may say input, or ctx.
+  const mentioned = mentionedNames(workflow);
   /** Whether the value of a step is read, other than by its own undo. */
-  const isRead = (step: Step) =>
-    mentionedNames(workflow, "undo" in step ? step.undo : undefined).has(step.id);
+  const isRead = (step: Step) => {
+    const undo = "undo" in step ? step.undo : undefined;
+    return mentioned.has(step.id) && (!undo || mentionedNames(workflow, undo).has(step.id));
+  };
+  /** What each transaction gives, which its step and its undo both ask for. */
+  const outputs = new Map<Step, string[]>();
+  const outputsOf = (step: StepOf<"transaction">) => {
+    const known = outputs.get(step) ?? transactionOutputs(workflow, step);
+    outputs.set(step, known);
+    return known;
+  };
   const nullable = new Set<string>();
   const imports = new Imports();
 
@@ -331,7 +585,7 @@ export function workflowSource(
     const inUndo = mentionedNames(step.undo);
     let output = "";
     if (step.op === "transaction") {
-      const names = transactionOutputs(workflow, step).filter((id) => inUndo.has(id));
+      const names = outputsOf(step).filter((id) => inUndo.has(id));
       output = names.length > 0 ? `{ ${names.join(", ")} }` : "";
     } else if (givesValue(step) && inUndo.has(step.id)) {
       output = step.id;
@@ -353,7 +607,7 @@ export function workflowSource(
   }
 
   function transaction(step: StepOf<"transaction">, place: Place) {
-    const handed = transactionOutputs(workflow, step);
+    const handed = outputsOf(step);
     const afterwards = mentionedNames(workflow, step.steps, step.undo);
     const names = handed.filter((id) => afterwards.has(id));
     const inner = steps(step.steps, { ...place, inTransaction: true, retry: undefined });
@@ -417,9 +671,37 @@ export function workflowSource(
     return value(item);
   }
 
-  /** The steps of a branch, in a context of their own when they need one. */
+  /**
+   * Whether steps, out of a transaction, use the context they are written with. A fail never does;
+   * an if does when its condition may differ on replay, which makes it a step, or when its branches
+   * do: they scope that context or use it as it is; a loop does when its items are journaled so,
+   * or when its steps do: they scope it, round by round. A function declaration: branches ask it
+   * while the steps are written.
+   */
+  function writesContext(list: Step[]): boolean {
+    return list.some((step) => {
+      switch (step.op) {
+        case "fail":
+          return false;
+        case "if":
+          return (
+            (durable && containsExpr(step.cond)) ||
+            writesContext([...step.then, ...(step.else ?? [])])
+          );
+        case "loop":
+          return (durable && containsExpr(step.items)) || writesContext(step.steps);
+        default:
+          return true;
+      }
+    });
+  }
+
+  /**
+   * The steps of a branch, in a context of their own when they need one (`usesContext`) and use a
+   * context at all: a scope nothing uses would be a variable nothing reads.
+   */
   function branch(list: Step[], path: string, name: string, place: Place) {
-    if (place.inTransaction || !list.some(usesContext)) {
+    if (place.inTransaction || !list.some(usesContext) || !writesContext(list)) {
       return steps(list, place);
     }
     const scoped = steps(list, { ...place, ctx: name });
@@ -438,12 +720,17 @@ export function workflowSource(
     const items = local(step.id, "Items");
     const index = local(step.as, "Index");
     const name = local(step.id, "LoopCtx");
-    const scope = `const ${name} = ${place.ctx}.scope(\`${step.id}.\${${index}}\`);`;
     const inner = steps(step.steps, { ...place, ctx: name });
+    // A scope per round, when the steps use one: their keys differ from round to round.
+    const scoped = new RegExp(`\\b${name}\\b`).test(inner);
+    const item = mentionedNames(step.steps).has(step.as) ? step.as : undefined;
+    const head = scoped
+      ? `const [${[index, ...(item ? [item] : [])].join(", ")}] of ${items}.entries()`
+      : `const ${item ?? `_${step.as}`} of ${items}`;
     return [
       `const ${items} = ${controlValue(step.id, step.items, place)};`,
-      `for (const [${index}, ${step.as}] of ${items}.entries()) {`,
-      scope,
+      `for (${head}) {`,
+      ...(scoped ? [`const ${name} = ${place.ctx}.scope(\`${step.id}.\${${index}}\`);`] : []),
       inner,
       "}",
     ].join("\n");
@@ -573,22 +860,7 @@ export function workflowSource(
     properties.push(`waits: ${json(waits)},`);
   }
   const runBody = `${body}${returned}`;
-  // From the definition, not the text: a message or a column may say input, or ctx.
-  const mentioned = mentionedNames(workflow);
   const readsInput = mentioned.has("input");
-  /**
-   * Whether steps use the context they are written with. A fail never does; an if does when its
-   * condition may differ on replay, which makes it a step, or when its branches do: they scope
-   * that context or use it as it is.
-   */
-  const writesContext = (list: Step[]): boolean =>
-    list.some(
-      (step) =>
-        step.op !== "fail" &&
-        (step.op !== "if" ||
-          (durable && containsExpr(step.cond)) ||
-          writesContext([...step.then, ...(step.else ?? [])])),
-    );
   // An expression is code: it may use the context where no step does.
   const readsContext = writesContext(workflow.steps) || mentioned.has("ctx");
   const context = readsContext ? "ctx: WorkflowContext" : "_ctx: WorkflowContext";

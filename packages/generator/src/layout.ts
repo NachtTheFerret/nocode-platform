@@ -158,19 +158,31 @@ const BASE_PREFIXES = new Map([["/admin", "its admin API"]]);
 
 /**
  * The method names of the base's controllers: each is the operationId of its route, which must be
- * unique in the API.
+ * unique in the API. A test compares them with the controllers.
  */
-const BASE_OPERATIONS = new Map([
+export const BASE_OPERATIONS = new Map([
   ["checkHealth", "its health checks"],
   ...[
     "adminReadMeta",
     "adminListWorkflows",
     "adminListRuns",
+    "adminRunFacets",
     "adminReadRun",
     "adminReadStep",
     "adminReadEngine",
     "adminReadApp",
   ].map((operation): [string, string] => [operation, "its admin API"]),
+  ...[
+    "adminTestListBreakpoints",
+    "adminTestSetBreakpoints",
+    "adminTestStartRun",
+    "adminTestResumeRun",
+    "adminTestAdvanceRun",
+    "adminTestEmitEvent",
+    "adminTestListEvents",
+    "adminTestResetDatabase",
+    "adminTestSendRequest",
+  ].map((operation): [string, string] => [operation, "its test mode"]),
 ]);
 
 /**

@@ -28,6 +28,12 @@ export function workflowClass(id: string, keptVersion?: number) {
   return `${pascalCase(id)}Workflow${keptVersion === undefined ? "" : `V${keptVersion}`}`;
 }
 
+/**
+ * Orders text by code unit, as `toSorted()` does: `localeCompare` would follow the language of the
+ * machine, and two machines would generate the same definition in two orders.
+ */
+export const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /** `order.created` → `order-created`: event ids have no dash, so two never share a file. */
 export const eventFile = (id: string) => id.replaceAll(".", "-");
 

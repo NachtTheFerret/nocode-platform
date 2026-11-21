@@ -81,11 +81,49 @@ export function blockIds(folder: string) {
     .map((file) => file.slice(0, -".ts".length));
 }
 
+/** A block written by hand: its id, the folder of its file, and the module of that folder. */
+export interface BlockFile {
+  id: string;
+  folder: string;
+  module: string | undefined;
+}
+
+/** The blocks of a project, folder by folder: what `blocks` makes a document of. */
+export function blockFilesOf(project: string, documents: Documents): BlockFile[] {
+  return blockFoldersOf(project, documents).flatMap(({ path, module }) =>
+    blockIds(path).map((id) => ({ id, folder: path, module })),
+  );
+}
+
+/** The ids found in several folders, with those folders: each one would write the same document. */
+export function repeatedBlocks(files: BlockFile[]): Map<string, string[]> {
+  const folders = new Map<string, string[]>();
+  for (const { id, folder } of files) {
+    folders.set(id, [...(folders.get(id) ?? []), folder]);
+  }
+  return new Map([...folders].filter(([, found]) => found.length > 1));
+}
+
 /** The block a file of `blocks/` exports by default. */
 export async function importBlock(file: string): Promise<DefinedBlock> {
   const module = (await import(pathToFileURL(file).href)) as { default: DefinedBlock };
   return module.default;
 }
+
+/**
+ * A block may take or give what JSON Schema has no type for: a date, which the editor reads as the
+ * date and time of a string, as a step writes it, and anything else (a bigint, a function), which
+ * it reads as any value.
+ */
+const SCHEMA_OPTIONS = {
+  unrepresentable: "any",
+  override: ({ zodSchema, jsonSchema }) => {
+    if (zodSchema._zod.def.type === "date") {
+      jsonSchema.type = "string";
+      jsonSchema.format = "date-time";
+    }
+  },
+} satisfies Parameters<typeof z.toJSONSchema>[1];
 
 /**
  * The copy of a block the editor reads, so that it never has to run the code of a project.
@@ -98,8 +136,8 @@ export function blockDocument(
   module?: string,
 ): BlockDocument {
   // What a step gives the block: a field with a default may be left out.
-  const input = z.toJSONSchema(block.input, { io: "input" });
-  const output = z.toJSONSchema(block.output);
+  const input = z.toJSONSchema(block.input, { ...SCHEMA_OPTIONS, io: "input" });
+  const output = z.toJSONSchema(block.output, SCHEMA_OPTIONS);
   const unchanged =
     previous !== undefined &&
     previous.label === block.name &&

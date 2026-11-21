@@ -10,6 +10,7 @@ import {
   generate,
   type Versions,
 } from "./generate";
+import { compareText } from "./names";
 
 /** The files every monorepo starts from: the platform's base, not the owner's template. */
 const BASE = join(import.meta.dirname, "..", "base");
@@ -69,7 +70,7 @@ const ENGINE_PACKAGE = "packages/workflow/package.json";
 type Manifest = Record<string, Record<string, string>>;
 
 const sortedKeys = (record: Record<string, string>) =>
-  Object.fromEntries(Object.entries(record).toSorted(([a], [b]) => a.localeCompare(b)));
+  Object.fromEntries(Object.entries(record).toSorted(([a], [b]) => compareText(a, b)));
 
 /** The package of the engine, without what only its tests need. */
 function withoutTests(content: string) {
@@ -171,9 +172,10 @@ function baseOf(
     if (!engineTests && ENGINE_TESTS.test(file)) {
       return [];
     }
+    // A function, as a string would read the `$&` or the `$'` of a title as patterns.
     const content = readFileSync(path, "utf8")
       .replaceAll("{{PROJECT_NAME}}", name)
-      .replaceAll("{{PROJECT_TITLE}}", title);
+      .replaceAll("{{PROJECT_TITLE}}", () => title);
     const model = MODEL.exec(file);
     if (model) {
       const [, type, rest] = model;

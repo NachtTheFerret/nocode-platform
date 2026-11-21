@@ -17,6 +17,7 @@ export function defineNodeConfig(dir: string) {
       }
     }
     // What a build writes is no test: the API ships the base of the generator, tests included.
-    return { test: { env, exclude: [...configDefaults.exclude, "dist/**"] } };
+    // Nor are the projects a local executor checks out in its workspaces, tests included.
+    return { test: { env, exclude: [...configDefaults.exclude, "dist/**", ".workspaces/**"] } };
   });
 }

@@ -4,9 +4,10 @@ import type { EnvironmentPlan } from "#src/api/generated/api.schemas";
 
 type AdminApp = NonNullable<EnvironmentPlan["applications"][number]["plan"]>;
 import {
-  byModule,
   chainOrder,
-  hasModules,
+  currentReadTriggerOf,
+  currentVersionOf,
+  httpTriggerOf,
   triggerText,
   workflowGroups,
 } from "#src/lib/workflow-rows";
@@ -97,19 +98,53 @@ describe("the order of the chain", () => {
   });
 });
 
-describe("the modules of the workflows", () => {
-  it("puts the root first, then each module by its path, the order of the chain within each", () => {
-    const rows = [
-      { slug: "b", module: "orders/shipping" },
-      { slug: "a", module: null },
-      { slug: "c", module: "orders" },
-      { slug: "d", module: "orders/shipping" },
-      { slug: "e", module: null },
-    ];
+describe("the current version of a workflow", () => {
+  it("is the one its description names, else its last one", () => {
+    const workflow = {
+      ...described("pay-order", { type: "http", method: "POST", path: "/orders/{id}/pay" }),
+      version: 2,
+      versions: [
+        { version: 1, trigger: { type: "event", event: "order.created" }, emits: [], waits: [] },
+        {
+          version: 2,
+          trigger: { type: "http", method: "POST", path: "/orders/{id}/pay" },
+          emits: [],
+          waits: [],
+        },
+      ],
+    };
 
-    expect(byModule(rows).map((row) => row.slug)).toEqual(["a", "e", "c", "b", "d"]);
-    expect(hasModules(rows)).toBe(true);
-    expect(hasModules([{ module: null }])).toBe(false);
+    expect(currentVersionOf(workflow)?.version).toBe(2);
+    expect(currentVersionOf({ ...workflow, version: 3 })?.version).toBe(2);
+    expect(currentVersionOf({ ...workflow, versions: [] })).toBeUndefined();
+  });
+
+  it("gives the route of a version called over HTTP, and nothing for another", () => {
+    expect(httpTriggerOf({ trigger: { type: "http", method: "POST", path: "/orders" } })).toEqual({
+      method: "POST",
+      path: "/orders",
+    });
+    expect(httpTriggerOf({ trigger: { type: "http" } })).toBeUndefined();
+    expect(httpTriggerOf({ trigger: { type: "event", event: "order.created" } })).toBeUndefined();
+    expect(httpTriggerOf(undefined)).toBeUndefined();
+  });
+
+  it("gives what starts the current version the database keeps", () => {
+    const read = {
+      slug: "old-sync",
+      name: "Ancienne synchro",
+      enabled: true,
+      currentVersion: 3,
+      versions: [
+        { version: 1, status: "retired", trigger: "event", createdAt: null },
+        { version: 3, status: "active", trigger: "cron", createdAt: null },
+      ],
+      runs: {},
+    };
+
+    expect(currentReadTriggerOf(read)).toBe("cron");
+    expect(currentReadTriggerOf({ ...read, currentVersion: 2 })).toBeUndefined();
+    expect(currentReadTriggerOf(undefined)).toBeUndefined();
   });
 });
 

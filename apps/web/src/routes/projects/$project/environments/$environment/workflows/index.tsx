@@ -1,13 +1,13 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { usePlace } from "#src/components/environment-state";
-import { QueryState } from "#src/components/load-state";
+import { MissingEnvironment } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { type WorkflowsSearch, WorkflowsList } from "#src/components/workflows-list";
-import { type EnvironmentPlace, homeLink } from "#src/lib/links";
+import type { EnvironmentPlace } from "#src/lib/links";
 
 const search = z.object({
   /** Which workflows: all, those that failed lately, those late, those disabled. */
@@ -47,20 +47,7 @@ function WorkflowsPage() {
         <PageHeader crumbs={crumbs} />
         <PageBody>
           <PageHeading>{title}</PageHeading>
-          <QueryState
-            query={projects}
-            loading="Chargement…"
-            error="Les workflows n'ont pas pu se charger."
-          >
-            {() => (
-              <p>
-                Cet environnement n'existe pas, ou plus.{" "}
-                <Link {...homeLink()} className="underline underline-offset-4">
-                  Revenir aux projets
-                </Link>
-              </p>
-            )}
-          </QueryState>
+          <MissingEnvironment query={projects} error="Les workflows n'ont pas pu se charger." />
         </PageBody>
       </>
     );
@@ -74,7 +61,7 @@ function WorkflowsPage() {
         <PageHeading>Workflows</PageHeading>
         <WorkflowsList
           project={project}
-          environmentName={environment.name}
+          environment={environment}
           place={place}
           search={query}
           onSearch={(change) =>

@@ -1,5 +1,6 @@
 import type { EnvironmentState } from "@repo/schemas";
 
+import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { PROBLEM, PROBLEM_SHORT, type Tone } from "#src/lib/runs";
 
 // How an environment is doing, derived once from its last check: the sidebar, the home page, the
@@ -13,12 +14,24 @@ interface Check {
 
 export const UNVERIFIED = "L'outil n'a pas pu vérifier cet environnement";
 
+/** Over the data of a page whose check of its environment could not be read again. */
+export const STALE_HEALTH =
+  "L'état de l'environnement n'a pas pu être relu : la page le montre tel qu'il était.";
+
 /**
- * The environment, when its last check found it up. A failed check keeps the data of the one
- * before, which no longer holds: its runs and failures are no longer known.
+ * The environment as the last check that answered found it, when up: what a page draws. A check
+ * that fails after it keeps it on the page, said stale (`StaleNotice`).
  */
-export function upOf(check: Check) {
-  return !check.isError && check.data?.state === "up" ? check.data : undefined;
+export function lastUpOf(health: EnvironmentHealth | undefined) {
+  return health?.environment.state === "up" ? health.environment : undefined;
+}
+
+/**
+ * The environment, when its last check found it up: what may be read of it now (its workflows,
+ * its runs). A failed check keeps the data of the one before, which no longer holds.
+ */
+export function upOf(check: { data?: EnvironmentHealth | undefined; isError: boolean }) {
+  return check.isError ? undefined : lastUpOf(check.data);
 }
 
 export interface Health {

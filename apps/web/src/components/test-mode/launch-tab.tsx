@@ -1,7 +1,10 @@
 import type { AdminTestAnswer } from "@repo/schemas";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { useReadApplicationRoutes } from "#src/api/generated/api";
+import { FormError } from "#src/components/form";
+import { routeOf } from "#src/components/routes";
+import { useLocalAction } from "#src/components/test-mode/use-local-action";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
@@ -14,7 +17,6 @@ import {
   rememberSent,
   sendRequest,
   startRun,
-  TestModeError,
 } from "#src/lib/local/test-mode";
 import { cn } from "#src/lib/utils";
 
@@ -83,24 +85,8 @@ function JsonField({
   );
 }
 
-/** What a launch says once sent: a refusal of the project, or what a route answered. */
-function Outcome({
-  failure,
-  answer,
-}: {
-  failure?: string | undefined;
-  answer?: AdminTestAnswer | undefined;
-}) {
-  if (failure !== undefined) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {failure}
-      </p>
-    );
-  }
-  if (!answer) {
-    return null;
-  }
+/** What a route answered to a request of the test mode. */
+function RouteAnswer({ answer }: { answer: AdminTestAnswer }) {
   let body = answer.body;
   if (answer.contentType?.includes("json")) {
     try {
@@ -133,70 +119,68 @@ function Outcome({
   );
 }
 
-const failureOf = (error: unknown) =>
-  error instanceof TestModeError ? error.message : "Le lancement a échoué.";
+/** What a launch says of a failure the project did not explain. */
+const LAUNCH_FAILED = "Le lancement a échoué.";
 
-/** Emits the event that starts the workflow, with the JSON typed. */
-function EventLaunch({
-  place,
-  workflow,
-  event,
-  lastPayload,
+/**
+ * Sends the JSON typed: the payload of an event, or the input of a run. Until something is typed,
+ * the field shows `start`, as it comes, and says where it comes from.
+ */
+function JsonLaunch({
+  intro,
+  label,
+  description,
+  start,
+  action,
+  send,
   onLaunched,
 }: {
-  place: LocalPlace;
-  workflow: TestWorkflow;
-  event: string;
-  lastPayload: unknown;
+  /** What the launch does, above its field. */
+  intro: ReactNode;
+  label: string;
+  /** What the field says of what is typed in it. */
+  description: string;
+  /** The JSON to start from, and what the field says while it shows it; `{}` without one. */
+  start?: { value: unknown; description: string } | undefined;
+  /** The name of its button. */
+  action: string;
+  send: (value: unknown) => Promise<unknown>;
   onLaunched: () => void;
 }) {
-  const [text, setText] = useState(() => pretty(lastPayload ?? {}));
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const [typed, setTyped] = useState<string>();
+  const shown = typed === undefined ? start : undefined;
+  const text = typed ?? pretty(shown ? shown.value : {});
+  const launch = useLocalAction(LAUNCH_FAILED);
   const json = parsed(text);
-  const emit = async () => {
-    if (!json.ok) return;
-    setSending(true);
-    setFailure(undefined);
-    try {
-      const id = await emitEvent(place, workflow.api, event, json.value ?? {});
-      rememberSent(place.environmentId, id);
-      onLaunched();
-    } catch (error) {
-      setFailure(failureOf(error));
-    } finally {
-      setSending(false);
-    }
-  };
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">
-        Émet l'événement qui déclenche <code className="font-mono">{workflow.slug}</code>, avec le
-        contenu ci-dessous.
-      </p>
+      <p className="text-sm text-muted-foreground">{intro}</p>
       <JsonField
-        label={`Contenu de ${event}`}
-        description={
-          lastPayload === undefined
-            ? "Le schéma de l'événement le vérifie à l'envoi."
-            : `Repris de la dernière émission de ${event}.`
-        }
+        label={label}
+        description={shown ? shown.description : description}
         value={text}
-        onChange={setText}
+        onChange={setTyped}
         error={json.ok ? undefined : json.error}
       />
       <div>
-        <Button disabled={sending || !json.ok} onClick={() => void emit()}>
-          Émettre {event}
+        <Button
+          disabled={launch.busy || !json.ok}
+          onClick={() => {
+            if (!json.ok) return;
+            void launch.run(async () => {
+              // What the field holds, null included; an empty field sends `{}`.
+              await send(json.value === undefined ? {} : json.value);
+              onLaunched();
+            });
+          }}
+        >
+          {action}
         </Button>
       </div>
-      <Outcome failure={failure} />
+      <FormError message={launch.failure} />
     </div>
   );
 }
-
-/** The path of a trigger as OpenAPI writes it: `/orders/:id` → `/orders/{id}`. */
-const openApiPath = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, "{$1}");
 
 /** Sends a request to the route of the workflow, through the admin API of its app. */
 function RequestLaunch({
@@ -222,26 +206,19 @@ function RequestLaunch({
     (METHODS as readonly string[]).includes(triggerMethod) ? (triggerMethod as Method) : "POST",
   );
   const [path, setPath] = useState(workflow.trigger.path ?? "/");
-  const route = routes.data?.routes.find(
-    (candidate) =>
-      candidate.method.toUpperCase() === triggerMethod &&
-      candidate.path === openApiPath(workflow.trigger.path ?? ""),
-  );
+  const route = routeOf(routes.data?.routes, triggerMethod, workflow.trigger.path ?? "");
   const example = route?.body?.schema ? exampleOf(route.body.schema as JsonSchema) : undefined;
   // Typed, the body stays; until then, the example of the route as it comes.
   const [typed, setTyped] = useState<string>();
   const text = typed ?? (example === undefined ? "" : pretty(example));
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const request = useLocalAction(LAUNCH_FAILED);
   const [answer, setAnswer] = useState<AdminTestAnswer>();
   const json = parsed(text);
   const withBody = method !== "GET" && method !== "DELETE";
-  const send = async () => {
+  const send = () => {
     if (withBody && !json.ok) return;
-    setSending(true);
-    setFailure(undefined);
-    setAnswer(undefined);
-    try {
+    void request.run(async () => {
+      setAnswer(undefined);
       setAnswer(
         await sendRequest(place, workflow.api, {
           method,
@@ -250,11 +227,7 @@ function RequestLaunch({
         }),
       );
       onLaunched();
-    } catch (error) {
-      setFailure(failureOf(error));
-    } finally {
-      setSending(false);
-    }
+    });
   };
   return (
     <div className="flex flex-col gap-3">
@@ -302,60 +275,12 @@ function RequestLaunch({
         />
       )}
       <div>
-        <Button disabled={sending || (withBody && !json.ok)} onClick={() => void send()}>
+        <Button disabled={request.busy || (withBody && !json.ok)} onClick={send}>
           Envoyer la requête
         </Button>
       </div>
-      <Outcome failure={failure} answer={answer} />
-    </div>
-  );
-}
-
-/** Starts a run of a workflow no event or route starts here: with the input typed. */
-function RunLaunch({
-  place,
-  workflow,
-  onLaunched,
-}: {
-  place: LocalPlace;
-  workflow: TestWorkflow;
-  onLaunched: () => void;
-}) {
-  const [text, setText] = useState("{}");
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string>();
-  const json = parsed(text);
-  const start = async () => {
-    if (!json.ok) return;
-    setSending(true);
-    setFailure(undefined);
-    try {
-      await startRun(place, workflow.api, workflow.slug, json.value ?? {});
-      onLaunched();
-    } catch (error) {
-      setFailure(failureOf(error));
-    } finally {
-      setSending(false);
-    }
-  };
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">
-        Lance un run de <code className="font-mono">{workflow.slug}</code> avec cette entrée.
-      </p>
-      <JsonField
-        label="Entrée (JSON)"
-        description="Le schéma d'entrée du workflow la vérifie au lancement."
-        value={text}
-        onChange={setText}
-        error={json.ok ? undefined : json.error}
-      />
-      <div>
-        <Button disabled={sending || !json.ok} onClick={() => void start()}>
-          Lancer un run
-        </Button>
-      </div>
-      <Outcome failure={failure} />
+      <FormError message={request.failure} />
+      {answer && <RouteAnswer answer={answer} />}
     </div>
   );
 }
@@ -392,6 +317,7 @@ export function LaunchTab({
     );
   }
   const event = workflow.trigger.type === "event" ? workflow.trigger.event : undefined;
+  const lastPayload = event === undefined ? undefined : lastPayloadOf(event);
   return (
     <div className="flex flex-col gap-4">
       <Field>
@@ -410,12 +336,26 @@ export function LaunchTab({
         </Select>
       </Field>
       {event !== undefined ? (
-        <EventLaunch
-          key={workflow.slug}
-          place={place}
-          workflow={workflow}
-          event={event}
-          lastPayload={lastPayloadOf(event)}
+        <JsonLaunch
+          // Keyed by its kind too: a workflow whose trigger changes keeps nothing typed for the other.
+          key={`${workflow.slug}:event:${event}`}
+          intro={
+            <>
+              Émet l'événement qui déclenche <code className="font-mono">{workflow.slug}</code>,
+              avec le contenu ci-dessous.
+            </>
+          }
+          label={`Contenu de ${event}`}
+          description="Le schéma de l'événement le vérifie à l'envoi."
+          start={
+            lastPayload === undefined
+              ? undefined
+              : { value: lastPayload, description: `Repris de la dernière émission de ${event}.` }
+          }
+          action={`Émettre ${event}`}
+          send={async (payload) => {
+            rememberSent(place.environmentId, await emitEvent(place, workflow.api, event, payload));
+          }}
           onLaunched={onLaunched}
         />
       ) : workflow.trigger.type === "http" ? (
@@ -426,7 +366,19 @@ export function LaunchTab({
           onLaunched={onLaunched}
         />
       ) : (
-        <RunLaunch key={workflow.slug} place={place} workflow={workflow} onLaunched={onLaunched} />
+        <JsonLaunch
+          key={`${workflow.slug}:run`}
+          intro={
+            <>
+              Lance un run de <code className="font-mono">{workflow.slug}</code> avec cette entrée.
+            </>
+          }
+          label="Entrée (JSON)"
+          description="Le schéma d'entrée du workflow la vérifie au lancement."
+          action="Lancer un run"
+          send={(input) => startRun(place, workflow.api, workflow.slug, input)}
+          onLaunched={onLaunched}
+        />
       )}
     </div>
   );

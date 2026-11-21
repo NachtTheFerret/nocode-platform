@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useListEnvironmentRuns, useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
+import { FormError } from "#src/components/form";
+import { QueryState, StaleNotice } from "#src/components/load-state";
 import { useLocalKey } from "#src/components/local-link";
 import { RunTimeline } from "#src/components/run-timeline";
 import { RunFacts } from "#src/components/run/run-facts";
@@ -12,17 +14,23 @@ import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { RunStatusPill } from "#src/components/status";
 import { LaunchTab, type TestWorkflow } from "#src/components/test-mode/launch-tab";
 import { TestDock } from "#src/components/test-mode/test-dock";
+import { useLocalAction } from "#src/components/test-mode/use-local-action";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
-import { newEnvironmentLink, overviewLink, runLink, type EnvironmentPlace } from "#src/lib/links";
+import {
+  newEnvironmentLink,
+  overviewLink,
+  placeOf,
+  runLink,
+  type EnvironmentPlace,
+} from "#src/lib/links";
 import {
   advanceRun,
   type LocalApi,
-  type LocalPlace,
   listEmissions,
   startRun,
-  TestModeError,
+  testModeFailure,
 } from "#src/lib/local/test-mode";
 import { POLL_MS } from "#src/lib/polling";
 import { useRun } from "#src/lib/run-queries";
@@ -32,6 +40,17 @@ import { cn } from "#src/lib/utils";
 
 /** The runs of Local the test mode lists: the last ones, the newest first. */
 const RECENT_RUNS = 20;
+
+/** Why the test mode is not there yet, and the way to what it needs. */
+function TestModeNotice({ children, action }: { children: ReactNode; action: ReactNode }) {
+  return (
+    <div className="flex max-w-prose flex-col gap-3 p-6 text-sm">
+      <h2 className="text-base font-semibold">Mode test</h2>
+      <p>{children}</p>
+      <div>{action}</div>
+    </div>
+  );
+}
 
 /**
  * The test mode of the editor (ADR 0020): the project running on this machine, Local, read and
@@ -43,22 +62,20 @@ export function TestMode({ project }: { project: Project }) {
   const local = project.environments.find((environment) => environment.readByBrowser);
   if (!local) {
     return (
-      <div className="flex max-w-prose flex-col gap-3 p-6 text-sm">
-        <h2 className="text-base font-semibold">Mode test</h2>
-        <p>
-          Le mode test tourne sur Local, le projet que <code className="font-mono">pnpm dev</code>{" "}
-          lance sur votre machine, et que ce navigateur lit directement. Ce projet n'a pas encore
-          d'environnement « Sur votre machine ».
-        </p>
-        <div>
+      <TestModeNotice
+        action={
           <Link
             {...newEnvironmentLink(project.slug)}
             className={buttonVariants({ variant: "outline" })}
           >
             Ajouter un environnement
           </Link>
-        </div>
-      </div>
+        }
+      >
+        Le mode test tourne sur Local, le projet que <code className="font-mono">pnpm dev</code>{" "}
+        lance sur votre machine, et que ce navigateur lit directement. Ce projet n'a pas encore
+        d'environnement « Sur votre machine ».
+      </TestModeNotice>
     );
   }
   return <LocalTestMode key={local.id} project={project} local={local} />;
@@ -66,34 +83,33 @@ export function TestMode({ project }: { project: Project }) {
 
 function LocalTestMode({ project, local }: { project: Project; local: ProjectEnvironmentsItem }) {
   const key = useLocalKey(project.id, local.id);
-  const slugs = { project: project.slug, environment: local.slug };
+  const ids = placeOf(project, local);
   if (key === null) {
     return (
-      <div className="flex max-w-prose flex-col gap-3 p-6 text-sm">
-        <h2 className="text-base font-semibold">Mode test</h2>
-        <p>
-          Ce navigateur n'a pas encore la clé de votre projet local : reliez-le depuis son tableau
-          de bord, puis revenez ici.
-        </p>
-        <div>
-          <Link {...overviewLink(slugs)} className={buttonVariants({ variant: "outline" })}>
+      <TestModeNotice
+        action={
+          <Link {...overviewLink(ids)} className={buttonVariants({ variant: "outline" })}>
             Relier votre projet local
           </Link>
-        </div>
-      </div>
+        }
+      >
+        Ce navigateur n'a pas encore la clé de votre projet local : reliez-le depuis son tableau de
+        bord, puis revenez ici.
+      </TestModeNotice>
     );
   }
-  return <Linked project={project} local={local} />;
+  return <Linked project={project} local={local} ids={ids} />;
 }
 
-function Linked({ project, local }: { project: Project; local: ProjectEnvironmentsItem }) {
-  const place: LocalPlace = { projectId: project.id, environmentId: local.id };
-  const ids: EnvironmentPlace = {
-    project: project.slug,
-    environment: local.slug,
-    projectId: project.id,
-    environmentId: local.id,
-  };
+function Linked({
+  project,
+  local,
+  ids,
+}: {
+  project: Project;
+  local: ProjectEnvironmentsItem;
+  ids: EnvironmentPlace;
+}) {
   const apis: LocalApi[] = local.deployments.flatMap((deployment) => {
     const application = project.applications.find((item) => item.id === deployment.applicationId);
     return application?.type === "api"
@@ -117,7 +133,7 @@ function Linked({ project, local }: { project: Project; local: ProjectEnvironmen
   );
   const emissions = useQuery({
     queryKey: ["local-emissions", local.id],
-    queryFn: () => listEmissions(place, apis[0]!),
+    queryFn: () => listEmissions(ids, apis[0]!),
     enabled: apis.length > 0,
     refetchInterval: POLL_MS.run,
     retry: false,
@@ -148,8 +164,9 @@ function Linked({ project, local }: { project: Project; local: ProjectEnvironmen
   const [drawer, setDrawer] = useState<"launch" | "step">("launch");
   const [chosenWorkflow, setChosenWorkflow] = useState<string>();
   const listed = runs.data?.runs ?? [];
-  // Nothing chosen: the newest run, the one just started once it is there.
-  const launched = () => {
+  // Nothing chosen: the newest run, the one just started once it is there, or what a reset of the
+  // database left.
+  const showNewest = () => {
     setChosenRun(undefined);
     setChosenStep(undefined);
     void runs.refetch();
@@ -193,41 +210,50 @@ function Linked({ project, local }: { project: Project; local: ProjectEnvironmen
 
       <section aria-label="Runs de Local" className="flex min-h-0 flex-col">
         <nav aria-label="Derniers runs" className="max-h-36 shrink-0 overflow-auto border-b">
-          {listed.length === 0 ? (
-            <p className={cn(PLACEHOLDER, "p-3")}>
-              Aucun run dans Local : lancez un workflow, à droite.
-            </p>
-          ) : (
-            <ul className="flex flex-col">
-              {listed.map((run) => (
-                <li key={run.id}>
-                  <button
-                    type="button"
-                    aria-current={run.id === runId ? "true" : undefined}
-                    onClick={() => {
-                      setChosenRun(run.id);
-                      setChosenStep(undefined);
-                    }}
-                    className="flex w-full items-center gap-3 border-b px-3 py-1.5 text-left text-sm hover:bg-muted/40 aria-[current=true]:bg-muted/60"
-                  >
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                      {run.workflow}
-                    </span>
-                    <RunStatusPill status={run.status} />
-                    <span className="text-xs text-muted-foreground">
-                      <Time value={run.createdAt} />
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <StaleNotice query={runs} className="border-b px-3 py-2">
+            Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+          </StaleNotice>
+          {/* Loading and failed, in a margin of their own; the rows have theirs. */}
+          <div className={runs.data ? undefined : "p-3"}>
+            <QueryState query={runs} loading="Chargement des runs…">
+              {(data) =>
+                data.runs.length === 0 ? (
+                  <p className={cn(PLACEHOLDER, "p-3")}>
+                    Aucun run dans Local : lancez un workflow, à droite.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col">
+                    {data.runs.map((run) => (
+                      <li key={run.id}>
+                        <button
+                          type="button"
+                          aria-current={run.id === runId ? "true" : undefined}
+                          onClick={() => {
+                            setChosenRun(run.id);
+                            setChosenStep(undefined);
+                          }}
+                          className="flex w-full items-center gap-3 border-b px-3 py-1.5 text-left text-sm hover:bg-muted/40 aria-[current=true]:bg-muted/60"
+                        >
+                          <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                            {run.workflow}
+                          </span>
+                          <RunStatusPill status={run.status} />
+                          <span className="text-xs text-muted-foreground">
+                            <Time value={run.createdAt} />
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              }
+            </QueryState>
+          </div>
         </nav>
         <div className="min-h-0 flex-1 overflow-auto p-4">
           {runId ? (
             <TestRun
               key={runId}
-              place={place}
               ids={ids}
               runId={runId}
               step={chosenStep}
@@ -236,7 +262,7 @@ function Linked({ project, local }: { project: Project; local: ProjectEnvironmen
                 setChosenStep(key);
                 setDrawer("step");
               }}
-              onLaunched={launched}
+              onLaunched={showNewest}
             />
           ) : (
             <p className={PLACEHOLDER}>Le run lancé s'affiche ici, étape par étape.</p>
@@ -258,12 +284,12 @@ function Linked({ project, local }: { project: Project; local: ProjectEnvironmen
               label: "Lancer",
               content: (
                 <LaunchTab
-                  place={place}
+                  place={ids}
                   workflows={workflows}
                   chosen={chosenWorkflow}
                   onChoose={setChosenWorkflow}
                   lastPayloadOf={lastPayloadOf}
-                  onLaunched={launched}
+                  onLaunched={showNewest}
                 />
               ),
             },
@@ -284,18 +310,15 @@ function Linked({ project, local }: { project: Project; local: ProjectEnvironmen
       </aside>
 
       <TestDock
-        place={place}
+        place={ids}
         api={apis[0]}
         emissions={emissions.data?.emissions}
         emissionsFailure={
-          emissions.error instanceof TestModeError ? emissions.error.message : undefined
+          emissions.isError
+            ? testModeFailure(emissions.error, "Les émissions de Local n'ont pas pu se lire.")
+            : undefined
         }
-        onReset={() => {
-          setChosenRun(undefined);
-          setChosenStep(undefined);
-          void runs.refetch();
-          void emissions.refetch();
-        }}
+        onReset={showNewest}
       />
     </div>
   );
@@ -303,7 +326,6 @@ function Linked({ project, local }: { project: Project; local: ProjectEnvironmen
 
 /** A run of the test mode: its facts, its timeline, and what can be done to it. */
 function TestRun({
-  place,
   ids,
   runId,
   step,
@@ -311,7 +333,6 @@ function TestRun({
   onStep,
   onLaunched,
 }: {
-  place: LocalPlace;
   ids: EnvironmentPlace;
   runId: string;
   step: string | undefined;
@@ -321,8 +342,7 @@ function TestRun({
 }) {
   const run = useRun(ids.projectId, ids.environmentId, runId);
   const now = useEngineNow(run.data?.now);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const action = useLocalAction("L'action a échoué.");
   if (!run.data) {
     return (
       <p className={PLACEHOLDER}>
@@ -332,18 +352,12 @@ function TestRun({
   }
   const data = run.data;
   const api = appOf(data.workflow);
-  const act = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setFailure(undefined);
-    try {
-      await action();
+  // What it did shows at once: the run is read again.
+  const act = (call: () => Promise<unknown>) =>
+    action.run(async () => {
+      await call();
       void run.refetch();
-    } catch (error) {
-      setFailure(error instanceof TestModeError ? error.message : "L'action a échoué.");
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   const asleep = data.status === "sleeping" || data.status === "waiting";
   return (
     <div className="flex flex-col gap-4">
@@ -357,8 +371,8 @@ function TestRun({
             <Button
               size="sm"
               variant="outline"
-              disabled={busy}
-              onClick={() => void act(() => advanceRun(place, api, data.id))}
+              disabled={action.busy}
+              onClick={() => void act(() => advanceRun(ids, api, data.id))}
             >
               Avancer le temps
             </Button>
@@ -367,10 +381,10 @@ function TestRun({
             <Button
               size="sm"
               variant="outline"
-              disabled={busy}
+              disabled={action.busy}
               onClick={() =>
                 void act(async () => {
-                  await startRun(place, api, data.workflow, data.input);
+                  await startRun(ids, api, data.workflow, data.input);
                   onLaunched();
                 })
               }
@@ -386,11 +400,7 @@ function TestRun({
           </Link>
         </div>
       </div>
-      {failure !== undefined && (
-        <p role="alert" className="text-sm text-destructive">
-          {failure}
-        </p>
-      )}
+      <FormError message={action.failure} />
       <RunFacts run={data} now={now} />
       <RunTimeline run={data} now={now} selected={step} onSelect={onStep} />
     </div>

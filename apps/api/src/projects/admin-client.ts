@@ -27,7 +27,7 @@ import type { z } from "zod";
 import { type ApiEnv, ENV } from "#src/env";
 import { environmentAgent, LOOKUP, RefusedAddress } from "#src/projects/addresses";
 
-export { ADMIN_TIMEOUT_MS, type AdminTarget, EnvironmentError } from "@repo/environment-reader";
+export { ADMIN_TIMEOUT_MS, EnvironmentError } from "@repo/environment-reader";
 
 /** An environment is not the platform: what fails there is a 502, with what failed. */
 @Catch(EnvironmentError)
@@ -124,19 +124,9 @@ export class AdminClient implements OnApplicationShutdown {
     return this.reader.probe(url);
   }
 
-  /** The OpenAPI document an API serves at /docs-json (AdminReader.openApi). */
-  openApi(url: string) {
-    return this.reader.openApi(url);
-  }
-
-  /** What an environment said of its revision lately, without asking it. */
-  known(target: AdminTarget) {
-    return this.reader.known(target);
-  }
-
-  /** What the app says it is and does, with when it was read (AdminReader.app). */
-  app(target: AdminTarget) {
-    return this.reader.app(target);
+  /** The OpenAPI document an API serves at /docs-json, of Dev with `dev` (AdminReader.openApi). */
+  openApi(url: string, options?: { dev?: boolean | undefined }) {
+    return this.reader.openApi(url, options);
   }
 
   /** Forgets what the environments said of their revision: the next call asks again. */

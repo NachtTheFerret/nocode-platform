@@ -274,11 +274,17 @@ export class ProjectsController {
     description:
       "Dev: the executor does not answer, or has no bases for it (dev_unavailable); nothing is saved",
   })
-  saveEnvironment(
+  async saveEnvironment(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
     @Body({ schema: saveEnvironmentSchema }) body: z.output<typeof saveEnvironmentSchema>,
   ) {
-    return this.projects.saveEnvironment(params.projectId, params.environmentId, body);
+    try {
+      return await this.projects.saveEnvironment(params.projectId, params.environmentId, body);
+    } finally {
+      // Another key, address or Dev: the health read with the old ones is not shared again. After
+      // a failure too, which may come once the save is committed.
+      this.health.forgetHealth(params.environmentId);
+    }
   }
 
   @Delete(":projectId/environments/:environmentId")
@@ -288,7 +294,11 @@ export class ProjectsController {
   async deleteEnvironment(
     @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
   ) {
-    await this.projects.removeEnvironment(params.projectId, params.environmentId);
+    try {
+      await this.projects.removeEnvironment(params.projectId, params.environmentId);
+    } finally {
+      this.health.forgetHealth(params.environmentId);
+    }
   }
 
   /** The revision of the admin API the environment serves, and what it adds. */
@@ -415,7 +425,7 @@ export class ProjectsController {
     if (deployed?.type !== "api") {
       throw new NotFoundException("No API of this id is deployed in this environment");
     }
-    const document = await this.admin.openApi(deployed.url);
+    const document = await this.admin.openApi(deployed.url, { dev: deployed.dev });
     return { readAt: new Date().toISOString(), routes: routesOf(document) };
   }
 

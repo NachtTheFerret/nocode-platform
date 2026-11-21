@@ -16,10 +16,10 @@ import { and, asc, count, eq } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
-import { pgCode, pgConstraint } from "#src/projects/projects.service";
+import { isUniqueViolation } from "#src/postgres-errors";
 
-const UNIQUE_VIOLATION = "23505";
-const FOREIGN_KEY_VIOLATION = "23503";
+/** The unique index of the names of the views of a project, which drizzle-kit names. */
+const VIEW_NAME = "saved_views_project_id_name_index";
 
 function viewOf(row: typeof savedViewsTable.$inferSelect): SavedView {
   return {
@@ -32,7 +32,7 @@ function viewOf(row: typeof savedViewsTable.$inferSelect): SavedView {
 
 /** A name another view of the project has: 409. */
 function conflictOf(error: unknown, name: string | undefined) {
-  return pgCode(error) === UNIQUE_VIOLATION && pgConstraint(error)?.includes("saved_views")
+  return isUniqueViolation(error, VIEW_NAME)
     ? new ConflictException(`The project has a view named ${name ?? "so"}`)
     : undefined;
 }
@@ -91,9 +91,6 @@ export class ViewsService {
         return viewOf(row!);
       });
     } catch (error) {
-      if (pgCode(error) === FOREIGN_KEY_VIOLATION) {
-        throw new NotFoundException("No such project");
-      }
       throw conflictOf(error, body.name) ?? error;
     }
   }

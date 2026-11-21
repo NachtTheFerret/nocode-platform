@@ -5,7 +5,7 @@ import { type AddressInfo, isIP, type LookupFunction } from "node:net";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 
-import type { INestApplication } from "@nestjs/common";
+import { type INestApplication, Logger } from "@nestjs/common";
 import {
   applicationsTable,
   type Db,
@@ -27,7 +27,7 @@ import {
 } from "@repo/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 
 import { DB } from "#src/database";
@@ -782,6 +782,24 @@ describe("the projects of the platform and their environments", () => {
     },
   );
 
+  it("reads the health again once its environment is saved with another key, or removed", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId, {
+      key: "another-key-of-the-admin-api-entirely",
+    });
+    const path = `/projects/${projectId}/environments/${environmentId}`;
+
+    const before = await healthOf(projectId, environmentId).expect(200);
+    await api().put(path).send(environmentBody(projectId)).expect(200);
+    // Within the 5 s the first one is shared: read again, with the key given now.
+    const after = await healthOf(projectId, environmentId).expect(200);
+    await api().delete(path).expect(204);
+
+    expect(before.body.applications[0]).toMatchObject({ state: "refused" });
+    expect(after.body.applications[0]).toMatchObject({ state: "up" });
+    await healthOf(projectId, environmentId).expect(404);
+  });
+
   it("does not follow a redirect, which could carry the key elsewhere, and says where it leads", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
@@ -1144,6 +1162,25 @@ describe("the projects of the platform and their environments", () => {
     await api().post(`/projects/${projectId}/views`).send(body).expect(400);
   });
 
+  it("refuses a change of a view that says neither its name nor its conditions", async () => {
+    const projectId = await project();
+    const { body: view } = await api()
+      .post(`/projects/${projectId}/views`)
+      .send({ name: "Échecs", query: { status: "failed" } })
+      .expect(201);
+
+    const { body } = await api()
+      .patch(`/projects/${projectId}/views/${view.id}`)
+      .send({})
+      .expect(400);
+
+    expect(body.message).toEqual([
+      expect.stringContaining("Donnez un nom ou des conditions à la vue"),
+    ]);
+    const { body: listed } = await api().get(`/projects/${projectId}/views`).expect(200);
+    expect(listed.views).toEqual([view]);
+  });
+
   it("keeps fifty views at most by project, even saved at once", async () => {
     const projectId = await project();
     for (let index = 0; index < 49; index++) {
@@ -1424,6 +1461,24 @@ describe("the projects of the platform and their environments", () => {
           name: "Boutique",
           applications: [apiApp("api"), webApp("site")],
           environment: { name: "Local", deployments: [{ application: "api", deployed: false }] },
+        })
+        .expect(400);
+
+      expect(await db.select().from(projectsTable)).toEqual([]);
+    });
+
+    it("makes nothing when the first environment names an application twice", async () => {
+      const deployed = { application: "api", deployed: true, url: adminUrl, key: KEY };
+
+      await api()
+        .post("/projects")
+        .send({
+          name: "Boutique",
+          applications: [apiApp("api")],
+          environment: {
+            name: "Local",
+            deployments: [deployed, { ...deployed, url: elsewhereUrl }],
+          },
         })
         .expect(400);
 
@@ -2356,6 +2411,70 @@ describe("the repository of a project", () => {
     expect(conflict.body.problem).toBe("workspace_exists");
   });
 
+  it("makes one repository of two asked at once, and keeps its workspace", async () => {
+    const id = await newProject();
+
+    const answers = await Promise.all(
+      [0, 1].map(async () => {
+        const { status, body } = await api()
+          .put(`/projects/${id}/repository`)
+          .send({ start: "empty" });
+        return { status, problem: body.problem as string | undefined };
+      }),
+    );
+
+    expect(answers.map((answer) => answer.status).toSorted((a, b) => a - b)).toEqual([201, 409]);
+    expect(answers.find((answer) => answer.status === 409)?.problem).toBe("workspace_exists");
+    // The second waited for the first, and found its repository: the executor was asked once.
+    expect(
+      executor.calls.filter((call) => call.action === "createWorkspace" && call.projectId === id),
+    ).toHaveLength(1);
+    expect(executor.workspaces.has(id)).toBe(true);
+    expect(executor.commits).toHaveLength(1);
+    await api().get(`/projects/${id}/repository/tree`).query({ branch: "main" }).expect(200);
+  });
+
+  it("answers 404 when the project goes while its repository is made, and leaves no workspace", async () => {
+    const id = await newProject();
+    const commit = executor.commit.bind(executor);
+    const spy = vi.spyOn(executor, "commit").mockImplementationOnce(async (projectId, input) => {
+      await db.delete(projectsTable).where(eq(projectsTable.id, id));
+      return commit(projectId, input);
+    });
+    try {
+      const { body } = await api()
+        .put(`/projects/${id}/repository`)
+        .send({ start: "empty" })
+        .expect(404);
+
+      expect(body.message).toBe("No such project");
+      expect(executor.workspaces.has(id)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("gives the repository even when its first migration cannot start, and logs why", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    const start = vi
+      .spyOn(executor, "startMigrations")
+      .mockRejectedValueOnce(new Error("The executor does not answer"));
+    try {
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+
+      await vi.waitFor(() =>
+        expect(warn).toHaveBeenCalledWith(
+          `First migration of ${id} not started: The executor does not answer`,
+        ),
+      );
+      await api().get(`/projects/${id}/repository`).expect(200);
+    } finally {
+      start.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it("names the application api when the project declares none", async () => {
     const id = await newProject([]);
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
@@ -3057,7 +3176,9 @@ describe("the checks of a project", () => {
     ]);
   });
 
-  it("commits even when the checks cannot start", async () => {
+  it("commits even when the checks cannot start, and logs why", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
     const { id, head } = await started();
     const readme = await api()
       .get(`/projects/${id}/repository/file`)
@@ -3083,6 +3204,10 @@ describe("the checks of a project", () => {
         paths: ["README.md"],
       })
       .expect(201);
+
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(`Checks of ${id} on main not started: down`),
+    );
   });
 
   it("starts the checks of a branch when asked, and refuses what is not there", async () => {
@@ -3204,13 +3329,21 @@ describe("the Dev of a project", () => {
       .where(eq(deploymentsTable.environmentId, environment.id));
     expect(row!.adminKey).not.toContain(deployed.apps[0]!.adminKey);
     expect(JSON.stringify(environment)).not.toContain(deployed.apps[0]!.adminKey);
-    // Saved again, it deploys again with the same key and the same address.
-    await api()
-      .put(`/projects/${id}/environments/${environment.id}`)
-      .send({ name: "Dev", deployments: [] })
+    // Renamed, it runs what it ran: nothing to deploy.
+    const path = `/projects/${id}/environments/${environment.id}`;
+    await api().put(path).send({ name: "Dev renommé", deployments: [] }).expect(200);
+    expect(deploys(id)).toBe(1);
+    // On another branch, it deploys again, with the same key and the same address.
+    const { body: moved } = await api()
+      .put(path)
+      .send({ name: "Dev", branch: "main", deployments: [] })
       .expect(200);
     expect(deploys(id)).toBe(2);
-    expect(executor.devs.get(id)!.apps).toEqual(deployed.apps);
+    expect(executor.devs.get(id)).toMatchObject({ branch: "main", apps: deployed.apps });
+    expect(moved.deployments).toEqual(environment.deployments);
+    // Saved again on the same branch: nothing to deploy.
+    await api().put(path).send({ name: "Dev", branch: "main", deployments: [] }).expect(200);
+    expect(deploys(id)).toBe(2);
   });
 
   it("asks the executor for the first migration after the starter, and not for a remote's code", async () => {
@@ -3313,6 +3446,60 @@ describe("the Dev of a project", () => {
     expect(deploys(other.id)).toBe(0);
   });
 
+  it("deploys again when an API goes, and leaves Dev alone when a web app comes or goes", async () => {
+    const { id } = await project();
+    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+
+    // A web app, which Dev does not deploy yet.
+    const { body: blog } = await api()
+      .post(`/projects/${id}/applications`)
+      .send({ slug: "blog", name: "Blog", type: "web" })
+      .expect(201);
+    await api().delete(`/projects/${id}/applications/${blog.id}`).expect(204);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(deploys(id)).toBe(1);
+
+    const { body: shipping } = await api()
+      .post(`/projects/${id}/applications`)
+      .send({ slug: "shipping", name: "Livraison", type: "api" })
+      .expect(201);
+    await vi.waitFor(() => expect(deploys(id)).toBe(2));
+    await api().delete(`/projects/${id}/applications/${shipping.id}`).expect(204);
+    await vi.waitFor(() => expect(deploys(id)).toBe(3));
+    expect(executor.devs.get(id)!.apps.map((app) => app.id)).toEqual(["api"]);
+  });
+
+  it("deploys again after a new token whose fetch moved its branch", async () => {
+    const remote = "https://git.example.com/team/token.git";
+    executor.remotes.set(remote, {
+      defaultBranch: "main",
+      branches: new Map(),
+      token: "ghp_old-token-1111",
+    });
+    const { body } = await api()
+      .post("/projects")
+      .send({ name: "Avec jeton", applications: [MAIN_API] })
+      .expect(201);
+    const id = body.id as string;
+    await api()
+      .put(`/projects/${id}/repository`)
+      .send({ start: "empty", remote: { url: remote, token: "ghp_old-token-1111" } })
+      .expect(201);
+    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    expect(deploys(id)).toBe(1);
+
+    // The owner of the remote replaced the token, and a developer pushed on dev.
+    executor.remotes.get(remote)!.token = "ghp_new-token-2222";
+    executor.remotes.get(remote)!.branches.set("dev", "e".repeat(40));
+    await api()
+      .put(`/projects/${id}/repository/token`)
+      .send({ token: "ghp_new-token-2222" })
+      .expect(200);
+
+    await vi.waitFor(() => expect(deploys(id)).toBe(2));
+    expect(executor.devs.get(id)!.commit).toBe("e".repeat(40));
+  });
+
   it("refuses a Dev without repository, a second one, and addresses given by hand", async () => {
     const bare = await project({ repository: false });
     await api().post(`/projects/${bare.id}/environments`).send(DEV).expect(409);
@@ -3380,8 +3567,58 @@ describe("the Dev of a project", () => {
     expect(again.deployments.map((item: { url: string }) => item.url)).toEqual([
       "http://127.0.0.1:4100",
     ]);
+    // Dev again: the key typed for http://dev.test never reaches the executor, Dev has its own.
+    expect(executor.devs.get(id)!.apps[0]!.adminKey).not.toBe(KEY);
+    expect(again.deployments[0].keySetAt).not.toBe(manual.deployments[0].keySetAt);
+    const [row] = await db
+      .select()
+      .from(deploymentsTable)
+      .where(eq(deploymentsTable.environmentId, environment.id));
+    expect(app.get(KeyVault).open(row!.adminKey!, { deploymentId: row!.id, url: row!.url })).toBe(
+      executor.devs.get(id)!.apps[0]!.adminKey,
+    );
     await api().delete(`/projects/${id}/environments/${environment.id}`).expect(204);
     expect(executor.devs.has(id)).toBe(false);
+  });
+
+  it("stays Dev when the form that would end it is refused, and tells the executor nothing", async () => {
+    const { id, applications } = await project();
+    const { body: environment } = await api()
+      .post(`/projects/${id}/environments`)
+      .send(DEV)
+      .expect(201);
+    const path = `/projects/${id}/environments/${environment.id}`;
+
+    // An API at a new address, without its key.
+    await api()
+      .put(path)
+      .send({
+        name: "Dev",
+        deployedByTool: false,
+        deployments: [
+          { application: applications[0]!.id, deployed: true, url: "http://dev.test" },
+          { application: applications[1]!.id, deployed: false },
+        ],
+      })
+      .expect(400);
+    // A form that knew one application of the two.
+    await api()
+      .put(path)
+      .send({
+        name: "Dev",
+        deployedByTool: false,
+        deployments: [
+          { application: applications[0]!.id, deployed: true, url: "http://dev.test", key: KEY },
+        ],
+      })
+      .expect(409);
+
+    expect(executor.devs.has(id)).toBe(true);
+    expect(executor.calls.filter((call) => call.action === "deleteDev")).toEqual([]);
+    const after = await read(id);
+    expect(after.environments).toEqual([
+      expect.objectContaining({ id: environment.id, deployedByTool: true }),
+    ]);
   });
 
   it("says what Dev runs: its commit, the head of its branch, its latest deploy, each API", async () => {
@@ -3450,6 +3687,43 @@ describe("the Dev of a project", () => {
     expect(body.problem).toBe("executor_unavailable");
   });
 
+  it("reads the routes of an API of Dev as those of Dev, and of another environment as its own", async () => {
+    const { id, applications } = await project();
+    const { body: dev } = await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    const { body: staging } = await api()
+      .post(`/projects/${id}/environments`)
+      .send({
+        name: "Staging",
+        deployments: [
+          {
+            application: applications[0]!.id,
+            deployed: true,
+            url: "http://staging.test",
+            key: KEY,
+          },
+          { application: applications[1]!.id, deployed: false },
+        ],
+      })
+      .expect(201);
+    const document = { openapi: "3.1.0", info: { title: "api", version: "1" }, paths: {} };
+    const openApi = vi
+      .spyOn(app.get(AdminClient), "openApi")
+      .mockResolvedValueOnce(document)
+      .mockResolvedValueOnce(document);
+    onTestFinished(() => openApi.mockRestore());
+    const routes = (environmentId: string) =>
+      `/projects/${id}/environments/${environmentId}/applications/${applications[0]!.id}/routes`;
+
+    // Dev runs on the machine of the executor: read as Dev, never refused as a private address.
+    const { body } = await api().get(routes(dev.id)).expect(200);
+    expect(body).toEqual({ readAt: expect.any(String), routes: [] });
+    expect(openApi).toHaveBeenLastCalledWith(dev.deployments[0].url, { dev: true });
+    // Another environment goes through ENVIRONMENT_ADDRESSES.
+    await api().get(routes(staging.id)).expect(200);
+    expect(openApi).toHaveBeenLastCalledWith("http://staging.test", { dev: undefined });
+    expect(openApi).toHaveBeenCalledTimes(2);
+  });
+
   it("reaches Dev on this machine even when ENVIRONMENT_ADDRESSES is public", async () => {
     const server = createServer(serveAdminApi);
     const url = await listen(server);
@@ -3462,6 +3736,11 @@ describe("the Dev of a project", () => {
       await expect(client.meta({ url, key: KEY })).rejects.toMatchObject({ problem: "blocked" });
       await expect(client.meta({ url, key: KEY, dev: true })).resolves.toMatchObject({
         revision: expect.any(Number),
+      });
+      // The routes of an API of Dev too, read from the OpenAPI it serves.
+      await expect(client.openApi(url)).rejects.toMatchObject({ problem: "blocked" });
+      await expect(client.openApi(url, { dev: true })).resolves.toMatchObject({
+        paths: expect.any(Object),
       });
     } finally {
       await client.onApplicationShutdown();
@@ -3590,6 +3869,22 @@ describe("the language server of the editor", () => {
       code: 4404,
       reason: "no_repository",
     });
+  });
+
+  it("closes a connection that sends text that is not UTF-8, and goes on serving", async () => {
+    const id = await withRepository();
+    // No Origin: a client that is no browser.
+    const socket = new WebSocket(
+      `${base.replace(/^http/, "ws")}/projects/${id}/repository/lsp?branch=main`,
+    );
+    socket.on("error", () => {});
+    const closed = new Promise<number>((done) => socket.once("close", (code) => done(code)));
+    await once(socket, "open");
+
+    socket.send(Buffer.from([0xff]), { binary: false });
+
+    expect(await closed).toBe(1007);
+    await api().get("/health").expect(200);
   });
 
   it("refuses a page of another site, a name the API does not answer to, and another path", async () => {

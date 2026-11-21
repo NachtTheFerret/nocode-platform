@@ -126,11 +126,17 @@ export class RepositoryController {
   @SerializeOptions({ schema: repositorySchema })
   @ApiOkResponse({ standardSchema: repositorySchema })
   @ApiConflictResponse({ description: "The project has no remote", standardSchema: error })
-  replaceRepositoryToken(
+  async replaceRepositoryToken(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: replaceTokenSchema }) body: z.output<typeof replaceTokenSchema>,
   ) {
-    return this.repositories.replaceToken(projectId, body.token);
+    const repository = await this.repositories.replaceToken(projectId, body.token);
+    // The new token fetched the remote, as a fetch does: Dev deploys again when it moved its branch.
+    const { workspace } = repository;
+    if (workspace) {
+      this.dev.inBackground(projectId, () => this.dev.afterFetch(projectId, workspace));
+    }
+    return repository;
   }
 
   @Post("fetch")
@@ -144,8 +150,9 @@ export class RepositoryController {
   ) {
     const repository = await this.repositories.fetch(projectId);
     // Dev deploys again when the fetch moved its branch.
-    if (repository.workspace) {
-      this.dev.inBackground(projectId, this.dev.afterFetch(projectId, repository.workspace));
+    const { workspace } = repository;
+    if (workspace) {
+      this.dev.inBackground(projectId, () => this.dev.afterFetch(projectId, workspace));
     }
     return repository;
   }

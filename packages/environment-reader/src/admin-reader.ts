@@ -309,12 +309,16 @@ export class AdminReader {
   /**
    * The OpenAPI document an API serves at /docs-json, which documents its routes: public, asked
    * without a key, through the same transport (the same addresses refused, the same 5 s). An API
-   * that serves none answers 404: its project was generated before, `outdated`.
+   * that serves none answers 404: its project was generated before, `outdated`. An API of Dev
+   * (`dev`) is reached as its admin API is, on the machine of the executor.
    */
-  async openApi(url: string): Promise<OpenApiDocument> {
-    const target = { url, key: "" };
+  async openApi(
+    url: string,
+    { dev = false }: { dev?: boolean | undefined } = {},
+  ): Promise<OpenApiDocument> {
+    const target: AdminTarget = { url, key: "", ...(dev ? { dev: true } : {}) };
     const address = new URL(`${url}/docs-json`);
-    return this.shared(`${url} docs-json`, async () => {
+    return this.shared(`${url} ${dev ? "dev" : "env"} docs-json`, async () => {
       const response = await this.transport(target, address);
       if (response.status === 404) {
         await discard(response);

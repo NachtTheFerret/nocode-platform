@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { type Db, draftsTable, environmentsTable } from "@repo/db";
 import {
   CONFLICT_MARKER,
@@ -11,6 +11,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
+import { inBackground } from "#src/projects/background";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
@@ -35,6 +36,8 @@ const draftOf = (row: Row): Draft => ({
  */
 @Injectable()
 export class DraftsService {
+  private readonly logger = new Logger(DraftsService.name);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
@@ -261,9 +264,11 @@ export class DraftsService {
     });
     // The CI of the tool (ADR 0019): the commit is checked in the background; a failure to
     // start it takes nothing from the commit.
-    this.executor.startChecks(projectId, body.branch).catch(() => undefined);
+    inBackground(this.logger, `Checks of ${projectId} on ${body.branch} not started`, () =>
+      this.executor.startChecks(projectId, body.branch),
+    );
     // Dev deploys each commit on its branch (ADR 0020), in the background as well.
-    this.dev.inBackground(projectId, this.dev.redeploy(projectId, { branch: body.branch }));
+    this.dev.inBackground(projectId, () => this.dev.redeploy(projectId, { branch: body.branch }));
     return { ...result, committed: rows.map((row) => row.path).toSorted() };
   }
 }

@@ -151,7 +151,7 @@ const apiUrl = z
  * ADMIN_API_KEY as `pnpm bootstrap` writes it in the project: visible ASCII, no space. A line
  * break would make every request fail, with the key in the error that says so.
  */
-const adminKey = z
+export const adminKeySchema = z
   .string()
   .trim()
   .min(32, "La clé ADMIN_API_KEY du .env de l'API, 32 caractères au moins")
@@ -214,19 +214,20 @@ const deploymentInput = <Ref extends z.ZodType>(ref: Ref) =>
       application: ref,
       deployed: z.literal(true),
       url: apiUrl,
-      key: adminKey.optional(),
+      key: adminKeySchema.optional(),
     }),
     z.object({ application: ref, deployed: z.literal(false) }),
   ]);
+
+/** Each application named once in what an environment deploys. */
+const onePerApplication = <Item extends { application: string }>(list: Item[]) =>
+  new Set(list.map((item) => item.application)).size === list.length;
 
 /** Each application of the project once, by its id: the form says what it knew. */
 const deploymentsInput = z
   .array(deploymentInput(z.uuid()))
   .max(MAX_APPLICATIONS)
-  .refine(
-    (list) => new Set(list.map((item) => item.application)).size === list.length,
-    "Une application à la fois",
-  );
+  .refine(onePerApplication, "Une application à la fois");
 
 /** An environment and what it deploys of each application of its project. */
 export const environmentDeploymentsSchema = z.object({
@@ -275,7 +276,10 @@ export const createProjectSchema = newProjectSchema.extend({
       name: environmentName,
       slug: slug(true).optional(),
       ...appearance,
-      deployments: z.array(deploymentInput(slug(false))).max(MAX_APPLICATIONS),
+      deployments: z
+        .array(deploymentInput(slug(false)))
+        .max(MAX_APPLICATIONS)
+        .refine(onePerApplication, "Une application à la fois"),
     })
     .optional(),
 });
@@ -335,7 +339,7 @@ export const projectSchema = z.object({
 export const connectionTestSchema = z.object({
   type: applicationTypeSchema,
   url: apiUrl,
-  key: adminKey.optional(),
+  key: adminKeySchema.optional(),
   stored: z
     .object({ projectId: z.uuid(), environmentId: z.uuid(), applicationId: z.uuid() })
     .optional(),
@@ -481,10 +485,15 @@ export const newSavedViewSchema = z.object({
 });
 
 /** Its name, its conditions, or both: what is left out stays. */
-export const saveViewSchema = z.object({
-  name: name("Donnez un nom à la vue").optional(),
-  query: savedViewQuerySchema.optional(),
-});
+export const saveViewSchema = z
+  .object({
+    name: name("Donnez un nom à la vue").optional(),
+    query: savedViewQuerySchema.optional(),
+  })
+  .refine(
+    (body) => body.name !== undefined || body.query !== undefined,
+    "Donnez un nom ou des conditions à la vue",
+  );
 
 export type SavedView = z.infer<typeof savedViewSchema>;
 
@@ -603,7 +612,6 @@ export const environmentErrorSchema = z.object({
 
 export type Project = z.infer<typeof projectSchema>;
 export type Application = z.infer<typeof applicationSchema>;
-export type Deployment = z.infer<typeof deploymentSchema>;
 export type Environment = z.infer<typeof environmentSchema>;
 export type ConnectionResult = z.infer<typeof connectionResultSchema>;
 export type ApplicationHealth = z.infer<typeof applicationHealthSchema>;

@@ -61,7 +61,8 @@ pris par les pages de la console).
   décrivent compte pour la première déclarée (`claimedTwice`), un que personne ne décrit compte à
   part (`unattributed`), et une application qui décrit un workflow durable que la base ne connaît
   pas lit sans doute une autre base (`notInDatabase`) : ses chiffres ne sont pas donnés. La
-  réponse est partagée 5 s entre ceux qui la demandent. Jamais 502.
+  réponse est partagée 5 s entre ceux qui la demandent, et relue dès que l'environnement est
+  enregistré, supprimé ou redéployé en Dev (une autre clé, une autre adresse). Jamais 502.
 - `GET …/environments/:id/plan` donne ce que dit chaque API d'elle-même : lu maintenant, sinon la
   dernière description gardée (`deployments.plan`, jamais un run), avec le problème de la
   lecture. La description gardée n'est réécrite que si elle change, ou au bout de 5 minutes, et
@@ -212,7 +213,10 @@ commit (`baseSha`, null pour un nouveau fichier).
 - **Dev (ADR 0020, 0021).** Un environnement « déployé par l'outil » (`deployedByTool`, un par
   projet) est Dev : l'exécuteur construit sa branche et lance chaque API du projet, avec sa base.
   L'API donne la clé de chaque API et prend l'adresse que l'exécuteur donne ; elle redéploie Dev
-  après chaque commit sur sa branche, une récupération qui l'a déplacée, ou une nouvelle API.
+  après chaque commit sur sa branche, une récupération (ou un nouveau jeton) qui l'a déplacée,
+  une API ajoutée ou retirée, ou un changement de branche. Un nouveau nom ne le redéploie pas.
+  Un environnement qui devient Dev oublie les adresses et les clés saisies à la main ; celui qui
+  cesse de l'être est vérifié en entier avant que l'exécuteur n'arrête son Dev.
   `GET …/environments/:environmentId/dev` dit le commit qui tourne, la tête de sa branche, son
   dernier déploiement et l'état de chaque API avec ses journaux ;
   `POST …/environments/:environmentId/dev/deploy` le redéploie. À la création d'un dépôt depuis

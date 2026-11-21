@@ -14,6 +14,7 @@ import { and, asc, eq } from "drizzle-orm";
 
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
+import { inBackground } from "#src/projects/background";
 import {
   ExecutorClient,
   ExecutorError,
@@ -270,11 +271,7 @@ export class DevService {
   }
 
   /** A redeploy started in the background, after the change that asks for it went through. */
-  inBackground(projectId: string, what: Promise<unknown>) {
-    what.catch((error: unknown) => {
-      this.logger.warn(
-        `Dev of ${projectId} not deployed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
+  inBackground(projectId: string, call: () => Promise<unknown>) {
+    inBackground(this.logger, `Dev of ${projectId} not deployed`, call);
   }
 }

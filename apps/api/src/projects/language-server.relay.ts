@@ -21,7 +21,7 @@ const PATH = /^\/projects\/([0-9a-f-]{36})\/repository\/lsp$/;
 const MAX_MESSAGE = 16 * 1024 * 1024;
 
 /** The closes the editor reads, besides those of the executor (4400 to 4500). */
-export const RELAY_CLOSE = { noRepository: 4404, unavailable: 4503 } as const;
+const RELAY_CLOSE = { noRepository: 4404, unavailable: 4503 } as const;
 
 function textOf(data: RawData) {
   if (Buffer.isBuffer(data)) return data.toString("utf8");
@@ -34,7 +34,7 @@ function textOf(data: RawData) {
  * Whether a page of this site opened the connection: a browser always says the origin of the
  * page, which a page of another site cannot hide. Its host must be the one asked.
  */
-export function sameOrigin(request: IncomingMessage) {
+function sameOrigin(request: IncomingMessage) {
   const origin = request.headers.origin;
   if (origin === undefined) return true;
   try {
@@ -101,6 +101,9 @@ export class LanguageServerRelay implements OnApplicationBootstrap, OnApplicatio
       else waiting.push(textOf(data));
     });
     client.once("close", () => upstream?.terminate());
+    // A frame ws refuses (too large, text that is not UTF-8, against the protocol): ws has sent
+    // its close (1009, 1007, 1002) already. Without a listener, its error would bring the API down.
+    client.on("error", () => upstream?.terminate());
 
     void (async () => {
       try {

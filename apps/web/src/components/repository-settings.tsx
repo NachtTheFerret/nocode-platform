@@ -27,6 +27,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { fieldErrors } from "#src/lib/field-errors";
 import { environmentSettingsLink } from "#src/lib/links";
 
 /** Why the server refused an action on the repository, in the words of the page. */
@@ -67,7 +68,7 @@ export function repositoryRefusal(error: unknown) {
 }
 
 /** How a project gets its repository, as its fields hold it. */
-export interface RepositoryStart {
+interface RepositoryStart {
   start: "empty" | "remote";
   defaultBranch: string;
   url: string;
@@ -81,31 +82,30 @@ export const NEW_START: RepositoryStart = {
   token: "",
 };
 
-/** The body of `PUT /repository`: no remote for an empty address, no token for an empty one. */
+/**
+ * The body of `PUT /repository`: no remote for an empty address, no token for an empty one, and
+ * the branch only for a new monorepo. A repository that exists keeps its own: its field is hidden,
+ * and what it still holds must not stop the form.
+ */
 export function startBody({ start, defaultBranch, url, token }: RepositoryStart) {
   return {
     start,
-    defaultBranch,
+    ...(start === "empty" ? { defaultBranch } : {}),
     ...(url.trim() === "" && start === "empty"
       ? {}
       : { remote: { url, ...(token.trim() === "" ? {} : { token }) } }),
   };
 }
 
-export type StartErrors = Partial<Record<"defaultBranch" | "url" | "token", string>>;
+type StartErrors = Partial<Record<"defaultBranch" | "url" | "token", string>>;
 
 /** What is wrong with the fields, by field. */
 export function startErrors(value: RepositoryStart): StartErrors {
   const parsed = createRepositorySchema.safeParse(startBody(value));
   if (parsed.success) return {};
-  const errors: StartErrors = {};
-  for (const issue of parsed.error.issues) {
-    const [first, second] = issue.path;
-    const field =
-      first === "defaultBranch" ? "defaultBranch" : second === "token" ? "token" : "url";
-    errors[field] ??= issue.message;
-  }
-  return errors;
+  return fieldErrors(parsed.error.issues, ([first, second]) =>
+    first === "defaultBranch" ? "defaultBranch" : second === "token" ? "token" : "url",
+  );
 }
 
 /**
@@ -453,11 +453,9 @@ function LinkRemote({ project }: { project: Project }) {
         };
         const parsed = remoteSchema.safeParse(body);
         if (!parsed.success) {
-          const found: StartErrors = {};
-          for (const issue of parsed.error.issues) {
-            found[issue.path[0] === "token" ? "token" : "url"] ??= issue.message;
-          }
-          setErrors(found);
+          setErrors(
+            fieldErrors(parsed.error.issues, ([first]) => (first === "token" ? "token" : "url")),
+          );
           return;
         }
         setErrors({});

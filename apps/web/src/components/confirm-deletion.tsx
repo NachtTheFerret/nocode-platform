@@ -8,7 +8,7 @@ import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 
 /** How to type a name exactly: with its capitals, said, since the test is case-sensitive. */
-export function typeHint(name: string) {
+function typeHint(name: string) {
   const capitals = name.match(/\p{Lu}/gu)?.length ?? 0;
   return capitals === 0
     ? `Tapez ${name}.`
@@ -158,6 +158,9 @@ export function ConfirmDeletion({
               className="flex flex-col gap-4"
               onSubmit={(event) => {
                 event.preventDefault();
+                // The dialog is in a portal, but React bubbles its events through the tree: not
+                // to a form the trigger sits in (the row of an application, which would save).
+                event.stopPropagation();
                 if (exact && !busy) {
                   void remove();
                 }

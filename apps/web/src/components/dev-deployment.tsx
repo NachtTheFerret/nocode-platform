@@ -21,6 +21,15 @@ const STATUS: Record<DevApplication["status"], string> = {
 
 const short = (commit: string) => commit.slice(0, 7);
 
+/**
+ * Logs opened on their last lines: what an application wrote last is what is looked for. Defined
+ * once, so that React calls it when the logs appear, not on each render: Dev is read again every
+ * 2 s while a deploy runs, and the reader stays where they scrolled.
+ */
+function scrollToEnd(element: HTMLElement | null) {
+  element?.scrollTo({ top: element.scrollHeight });
+}
+
 /** What an application of Dev wrote, its last start included, in a dialog. */
 function Logs({ application }: { application: DevApplication }) {
   const [open, setOpen] = useState(false);
@@ -56,8 +65,7 @@ function Logs({ application }: { application: DevApplication }) {
           <p className="text-sm text-muted-foreground">Elle n'a rien écrit.</p>
         ) : (
           <pre
-            // Opened on its last lines: what it wrote last is what is looked for.
-            ref={(element) => element?.scrollTo({ top: element.scrollHeight })}
+            ref={scrollToEnd}
             className="min-h-0 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap"
           >
             {application.output}

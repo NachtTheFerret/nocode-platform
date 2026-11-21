@@ -30,6 +30,19 @@ describe("createLoggerOptions", () => {
     expect(line.res).not.toHaveProperty("headers");
   });
 
+  // An email in a filter, a token in a link: what follows the path is the client's.
+  it("logs the path of a request without its query or its fragment", () => {
+    const urlOf = (url: string) =>
+      (
+        logged((logger) => logger.info({ req: { id: 1, method: "GET", url } }, "request completed"))
+          .req as { url: string }
+      ).url;
+
+    expect(urlOf("/orders?email=a@b.c")).toBe("/orders");
+    expect(urlOf("/orders#token=x")).toBe("/orders");
+    expect(urlOf("/orders/1")).toBe("/orders/1");
+  });
+
   it("redacts the token in the URL of a Discord error, and the client of a pg error", () => {
     const line = logged((logger) =>
       logger.error(

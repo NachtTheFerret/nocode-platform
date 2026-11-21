@@ -119,7 +119,8 @@ export function createEngine(options: EngineOptions): Engine {
   const workerId = options.workerId ?? `worker-${randomUUID()}`;
   const leaseMs = options.leaseMs ?? 30_000;
 
-  const store = new Store(db, workerId, leaseMs);
+  // Its kept versions are workflows of their own, with the same slug.
+  const store = new Store(db, workerId, leaseMs, workflows);
   const registry = createRegistry(workflows, events);
   const wakeQueue = createWakeQueue(connection);
   const outages = createOutageReporter(connection, logger);

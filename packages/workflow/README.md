@@ -95,7 +95,9 @@ statut et ce message.
 | `ctx.rollback(options)`               | Dans un `catch` : défait les étapes déjà faites                            |
 | `ctx.db`                              | Accède à la base de données                                                |
 
-Les durées s'écrivent `300ms`, `5s`, `10m`, `2h` ou `7d`.
+Les durées s'écrivent `300ms`, `5s`, `10m`, `2h` ou `7d`, et vont jusqu'à `36500d` (cent ans) :
+Postgres ne sait pas ajouter beaucoup plus à une date. Le délai entre deux essais, qui double à
+chaque fois, s'arrête là aussi.
 
 Options de `ctx.step` :
 
@@ -108,12 +110,14 @@ Options de `ctx.step` :
 - `input` : une fonction qui donne ce sur quoi l'étape travaille, pour le journal (`steps.input`).
   Elle n'est appelée que quand l'étape s'exécute, jamais au rejeu ni dans une requête. Le moteur ne
   fait que l'afficher : si elle échoue ou si le résultat est trop gros, l'étape continue. Ce qu'elle
-  rend reste en base : n'y mets pas de secret.
+  rend reste en base : n'y mettez pas de secret.
 
 Options de `ctx.waitFor` :
 
 - `timeout` : délai maximum, obligatoire.
-- `match` : ce que le contenu de l'événement doit contenir, par exemple `{ orderId: 1 }`.
+- `match` : ce que le contenu de l'événement doit contenir, par exemple `{ orderId: 1 }`. Chaque
+  valeur de `match` doit être définie, à toute profondeur : sinon le run échoue, car une clé à
+  `undefined` laisserait passer n'importe quel contenu.
 
 ## Exemples
 
@@ -250,6 +254,7 @@ flowchart LR
 - Un `undo` qui échoue n'arrête pas les suivants. Il reste visible dans le journal, sous la clé
   `undo:<clé de l'étape>`.
 - Un `undo` peut s'exécuter plusieurs fois : son effet doit être idempotent.
+- Les étapes d'un `undo` ne sont jamais défaites : un `undo` donné à l'une d'elles ne s'exécute pas.
 - Avec `rollbackOnFailure: false` dans `defineWorkflow`, un run en échec ne défait rien.
 
 ### Choisir quoi faire avec `try`, `catch` et `finally`
@@ -325,7 +330,10 @@ faire tourner en même temps.
   prolonge tant qu'il travaille. S'il meurt, le bail expire et un autre worker reprend le run.
 - **Le dispatcher** distribue les événements émis : il crée les runs abonnés et débloque les attentes.
 - **La tâche de rattrapage** vérifie chaque seconde dans Postgres ce qui doit repartir : pauses
-  terminées, délais dépassés, workers morts, réveils perdus.
+  terminées, délais dépassés, workers morts, réveils perdus. Elle laisse les runs d'une version dont
+  le code n'est plus là : aucun worker ne pourrait les prendre, et ils passeraient devant les autres.
+  Quand un réveil n'a pas pu partir, le dispatcher n'en envoie plus d'autres jusqu'à sa prochaine
+  passe : leurs runs restent dus dans Postgres, et le rattrapage les réveille.
 
 Voici ce qui se passe quand un worker meurt :
 

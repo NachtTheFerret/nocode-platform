@@ -208,14 +208,17 @@ class SynchronousContext implements WorkflowContext {
   /** The latest first. An undo that fails is reported, and stops nothing. */
   async undoFrom(index: number) {
     const { undos, deps } = this.call;
-    while (undos.length > index) {
-      const { key, run } = undos.pop() as PendingUndo;
+    // Taken off first, as the steps of an undo put their own undos on the list: never run, these
+    // are dropped after.
+    const pending = undos.splice(index);
+    for (const { key, run } of pending.toReversed()) {
       try {
         await run(new SynchronousContext(this.call, `undo:${key}`));
       } catch (error) {
         deps.logger.warn({ err: error, stepKey: key }, "A step could not be undone");
       }
     }
+    undos.splice(index);
   }
 }
 

@@ -31,6 +31,9 @@ const CLOCK = sql`clock_timestamp()`;
 /** Once per statement: an index can compare with a sub-select, not with a volatile function. */
 const STATEMENT_CLOCK = sql`(select clock_timestamp())`;
 
+/** Orders text by code unit, the same in every process whatever its locale. */
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * One definition for what the catch-up task wakes and what a claim accepts. A claim that blocks
  * on a row lock keeps the time it started with: at worst it refuses, and the next catch-up wakes
@@ -118,11 +121,29 @@ export class Store {
   readonly db: WorkflowDb;
   private readonly workerId: string;
   private readonly leaseMs: number;
+  /**
+   * The runs this engine has the code for: of its workflows, at one of its versions. A run of a
+   * version whose code is gone is left alone: woken, it would not be claimed, stay due, and fill
+   * every batch of the catch-up before the runs it can take.
+   */
+  private readonly own: SQL;
 
-  constructor(db: WorkflowDb, workerId: string, leaseMs: number) {
+  constructor(
+    db: WorkflowDb,
+    workerId: string,
+    leaseMs: number,
+    workflows: readonly Pick<WorkflowDefinition, "slug" | "version">[],
+  ) {
     this.db = db;
     this.workerId = workerId;
     this.leaseMs = leaseMs;
+    const slugs = workflows.map((workflow) => workflow.slug);
+    const versions = workflows.map((workflow) => workflow.version);
+    this.own = sql`(workflow_id, version) in (
+      select w.id, k.version
+      from unnest(${sql.param(slugs)}::text[], ${sql.param(versions)}::int[]) k(slug, version)
+      join wf.workflows w using (slug)
+    )`;
   }
 
   transaction<T>(work: (tx: WorkflowDb) => Promise<T>): Promise<T> {
@@ -131,10 +152,13 @@ export class Store {
 
   // The catalog.
 
-  /** Mirrors the code. In a fixed order, as several processes may do it at once. */
+  /**
+   * Mirrors the code. In a fixed order, as several processes may do it at once: by code unit,
+   * as `localeCompare` would follow the locale of each process.
+   */
   async sync(workflows: readonly WorkflowDefinition[], events: readonly EventDefinition[]) {
     await this.transaction(async (tx) => {
-      for (const event of events.toSorted((a, b) => a.name.localeCompare(b.name))) {
+      for (const event of events.toSorted((a, b) => byText(a.name, b.name))) {
         const values = {
           source: event.source,
           payloadSchema: z.toJSONSchema(event.schema, { unrepresentable: "any" }) as Json,
@@ -145,9 +169,7 @@ export class Store {
           .values({ name: event.name, ...values })
           .onConflictDoUpdate({ target: wfEvents.name, set: values });
       }
-      const ordered = workflows.toSorted(
-        (a, b) => a.slug.localeCompare(b.slug) || a.version - b.version,
-      );
+      const ordered = workflows.toSorted((a, b) => byText(a.slug, b.slug) || a.version - b.version);
       for (const workflow of ordered) {
         await this.syncWorkflow(tx, workflow);
       }
@@ -318,14 +340,14 @@ export class Store {
   }
 
   /**
-   * What the catch-up task has to wake: runs that are due, and runs left by a dead worker.
-   * A union, not an `or`: each branch reads its own partial index.
+   * What the catch-up task has to wake: runs that are due, and runs left by a dead worker, of
+   * this engine's workflows. A union, not an `or`: each branch reads its own partial index.
    */
   async dueRuns(limit: number): Promise<string[]> {
     const { rows } = await this.db.execute<{ id: string }>(sql`
-      (select id from wf.runs where ${DUE} order by wake_at limit ${limit})
+      (select id from wf.runs where ${DUE} and ${this.own} order by wake_at limit ${limit})
       union all
-      (select id from wf.runs where ${LEASE_EXPIRED} order by lease_until limit ${limit})
+      (select id from wf.runs where ${LEASE_EXPIRED} and ${this.own} order by lease_until limit ${limit})
     `);
     return rows.map((row) => row.id);
   }

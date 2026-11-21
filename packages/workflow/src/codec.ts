@@ -3,14 +3,19 @@ export type Json = string | number | boolean | null | Json[] | { [key: string]: 
 
 const TAG = "$wf";
 
-/**
- * Refused here rather than by Postgres: there it would look like a failure of the engine, and
- * replay for ever, when it is a failure of the code that produced the value.
- */
+// What jsonb cannot store: a NUL character, a lone surrogate. `assertStorable` refuses a value
+// that holds one here rather than in Postgres, where it would look like a failure of the engine,
+// and replay for ever, when it is a failure of the code that produced the value. `storableText`
+// replaces them in the text of a failure, which must always be writable.
+
 function assertStorable(text: string) {
   if (text.includes("\0") || !text.isWellFormed()) {
     throw new Error("A text holds a NUL character or a lone surrogate: jsonb cannot store it");
   }
+}
+
+export function storableText(text: string) {
+  return text.replaceAll("\0", "�").toWellFormed();
 }
 
 function encodeObject(value: Record<string, unknown>) {

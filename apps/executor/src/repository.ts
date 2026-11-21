@@ -444,6 +444,90 @@ export class Repository {
     });
   }
 
+  /**
+   * The files under `folder` that a checkout's folder has otherwise than the commit put in it
+   * (`index` is the one of that checkout): new or changed, a deleted one left out. Listed,
+   * hashed and read by git alone, as the caller's account, never by the executor: a link, or
+   * what is not a plain file, fails, and so do more than `limits.files` files or one larger
+   * than `limits.bytes`. Null when the folder has no file at all, committed or not.
+   */
+  async changedFiles(
+    workTree: string,
+    index: string,
+    folder: string,
+    limits: { files: number; bytes: number },
+  ) {
+    const tree = `--work-tree=${workTree}`;
+    const listed = await this.git(
+      [
+        tree,
+        "ls-files",
+        "-z",
+        "-t",
+        "--cached",
+        "--others",
+        "--modified",
+        "--deleted",
+        "--",
+        repoPath(folder),
+      ],
+      { env: { GIT_INDEX_FILE: index } },
+    );
+    const records = listed.stdout.toString().split("\0").filter(Boolean);
+    if (records.length === 0) return null;
+    const deleted = new Set<string>();
+    const changed = new Set<string>();
+    for (const record of records) {
+      // A tag, a space, the path: `?` not committed, `C` changed, `R` deleted.
+      const [tag, path] = [record.slice(0, 1), record.slice(2)];
+      if (tag === "R") deleted.add(path);
+      else if (tag === "?" || tag === "C") changed.add(path);
+    }
+    const paths = [...changed].filter((path) => !deleted.has(path));
+    if (paths.length > limits.files) {
+      throw new InvalidRequest(`More than ${limits.files} files changed in ${folder}`);
+    }
+    if (paths.length === 0) return [];
+    for (const path of paths) repoPath(path);
+
+    // What each path is, as git would commit it, without reading through a link.
+    const probe = join(this.dir, `nocode-index-${randomUUID()}`);
+    try {
+      await this.git([tree, "update-index", "--add", "--info-only", "-z", "--stdin"], {
+        env: { GIT_INDEX_FILE: probe },
+        input: `${paths.join("\0")}\0`,
+      });
+      const staged = await this.git(["ls-files", "-z", "-s"], { env: { GIT_INDEX_FILE: probe } });
+      for (const record of staged.stdout.toString().split("\0").filter(Boolean)) {
+        const mode = record.slice(0, record.indexOf(" "));
+        const path = record.slice(record.indexOf("\t") + 1);
+        if (mode !== "100644" && mode !== "100755") {
+          throw new InvalidRequest(
+            mode === "120000" ? `${path} is a symbolic link` : `${path} is not a plain file`,
+          );
+        }
+      }
+    } finally {
+      await rm(probe, { force: true });
+    }
+
+    // The bytes as they are, without the conversions of .gitattributes.
+    const hashed = await this.git(["hash-object", "-w", "--no-filters", "--stdin-paths"], {
+      input: `${paths.map((path) => join(workTree, path)).join("\n")}\n`,
+    });
+    const shas = hashed.stdout.toString().trim().split("\n");
+    if (shas.length !== paths.length) throw new Error(`git hashed ${shas.length} files`);
+    const files: { path: string; sha: string; content: Buffer }[] = [];
+    for (const [i, path] of paths.entries()) {
+      const sha = objectId(shas[i]!);
+      const size = Number((await this.git(["cat-file", "-s", sha])).stdout.toString().trim());
+      if (size > limits.bytes) throw new TooLarge(`${path} is ${size} bytes, over ${limits.bytes}`);
+      const { stdout } = await this.git(["cat-file", "blob", sha], { maxOutput: limits.bytes });
+      files.push({ path, sha, content: stdout });
+    }
+    return files;
+  }
+
   /** The default branch of the remote, or null when it has none (an empty remote). */
   async remoteDefaultBranch(auth: RemoteAuth) {
     try {

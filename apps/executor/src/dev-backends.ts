@@ -90,10 +90,12 @@ export class DevBackends {
       maxRetriesPerRequest: 1,
       connectTimeout: 10_000,
       lazyConnect: true,
+      // One attempt: a Valkey that is down fails the step, it is not tried again behind it.
+      retryStrategy: () => null,
     });
     client.on("error", () => {});
-    await client.connect();
     try {
+      await client.connect();
       return await work(client);
     } finally {
       client.disconnect();

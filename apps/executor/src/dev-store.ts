@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { Locks } from "#src/locks";
 import { InvalidRequest, PROJECT_ID } from "#src/names";
 
 /** An application of Dev: its folder in `apps/`, its admin key, the port it listens on. */
@@ -74,6 +75,8 @@ export function allocatePorts(
  */
 export class DevStore {
   private readonly dir: string;
+  /** One change of the store at a time: the ports of a project depend on those of the others. */
+  private readonly locks = new Locks();
 
   constructor(root: string) {
     this.dir = join(root, ".dev");
@@ -82,6 +85,14 @@ export class DevStore {
   private path(projectId: string) {
     if (!PROJECT_ID.test(projectId)) throw new InvalidRequest("The project id must be a uuid");
     return join(this.dir, `${projectId}.json`);
+  }
+
+  /**
+   * Runs a change of the store after the ones before it, whatever their outcome: what it reads
+   * stays true until it writes. Every read then write of a configuration goes through it.
+   */
+  update<T>(change: () => Promise<T>): Promise<T> {
+    return this.locks.run("store", change);
   }
 
   async read(projectId: string): Promise<DevConfig | undefined> {
@@ -97,17 +108,27 @@ export class DevStore {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     await chmod(this.dir, 0o700);
     const path = this.path(projectId);
-    // Written aside, then put in place: a stop halfway leaves the old file whole.
-    await writeFile(`${path}.next`, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    await rename(`${path}.next`, path);
+    // Written aside, then put in place: a stop halfway leaves the old file whole. A name of its
+    // own, so that two writes never share the file aside.
+    const next = `${path}.${randomBytes(6).toString("hex")}.next`;
+    try {
+      await writeFile(next, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+      await rename(next, path);
+    } catch (error) {
+      await rm(next, { force: true });
+      throw error;
+    }
   }
 
   async remove(projectId: string) {
     await rm(this.path(projectId), { force: true });
   }
 
-  /** Every project that has a Dev. */
-  async list() {
+  /**
+   * Every project that has a Dev. A file that cannot be read is left out, and said through
+   * `unreadable`: the others are listed all the same.
+   */
+  async list(unreadable: (projectId: string, error: Error) => void = () => {}) {
     let names: string[];
     try {
       names = await readdir(this.dir);
@@ -118,8 +139,12 @@ export class DevStore {
     for (const name of names) {
       const projectId = name.replace(/\.json$/, "");
       if (!name.endsWith(".json") || !PROJECT_ID.test(projectId)) continue;
-      const config = await this.read(projectId);
-      if (config) configs.push({ projectId, config });
+      try {
+        const config = await this.read(projectId);
+        if (config) configs.push({ projectId, config });
+      } catch (error) {
+        unreadable(projectId, error as Error);
+      }
     }
     return configs;
   }

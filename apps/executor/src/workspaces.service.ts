@@ -1,8 +1,7 @@
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { type ChildProcess, spawn } from "node:child_process";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -15,7 +14,7 @@ import {
 
 import { baseEnv, CommandError, runCommand } from "#src/command";
 import { DevBackends, DevUnavailable } from "#src/dev-backends";
-import { DevProcess, killProcessesOf } from "#src/dev-process";
+import { DevProcess } from "#src/dev-process";
 import { allocatePorts, appId, type DevConfig, devPassword, DevStore } from "#src/dev-store";
 import { type AppEnv, ENV } from "#src/env";
 import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
@@ -35,10 +34,16 @@ import {
 /** The largest file the editor gets: larger ones are refused. */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
+/** The most files a migrations job commits at once: drizzle-kit writes two per migration. */
+const MAX_MIGRATION_FILES = 1000;
+
 export type RemoteInput = { url: string; token?: string | undefined };
 
 /** A step of a job: an exit code other than 0 is an answer (it failed), not an error. */
 type StepRun = () => Promise<{ exitCode: number; output: string }>;
+
+/** A language server of a project: counted once asked for, its process known once it runs. */
+type LanguageServerSlot = { server: ChildProcess | undefined };
 
 /**
  * What the API asks of a project's Dev: its branch, and the admin key of each application. A
@@ -63,9 +68,22 @@ export type MigrationsInput = {
 /** Where drizzle-kit writes the migrations of a project, as `pnpm bootstrap` has them. */
 const MIGRATIONS = "packages/db/migrations";
 
-/** The id git gives a file: equal contents, equal ids. */
-function blobOf(content: Buffer) {
-  return createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+/**
+ * The git index of a checkout's folder, next to it. No folder of a branch takes that name: a `~`
+ * in it stands for a `/` of the branch name, and no part of a branch name starts with `.`.
+ */
+function indexFile(folder: string) {
+  return `${folder}~.index`;
+}
+
+/** What a step that threw shows: the end of what its command wrote, then why it was stopped. */
+function failureOutput(error: unknown) {
+  if (error instanceof CommandError && error.reason !== "exit") {
+    const written = tail(`${error.stdout}${error.stderr}`);
+    const separator = written === "" || written.endsWith("\n") ? "" : "\n";
+    return `${written}${separator}Stopped: ${error.message}`;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -84,9 +102,20 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   /** The applications of Dev that run, by project then by application. */
   private readonly devApps = new Map<string, Map<string, DevProcess>>();
   private readonly logger = new Logger(WorkspacesService.name);
-  /** The language servers of each project that run. */
-  private readonly languageServers = new Map<string, number>();
+  /** The language servers of each project, starting or running. */
+  private readonly languageServers = new Map<string, Set<LanguageServerSlot>>();
+  /** The projects being deleted: their jobs skip what is left, nothing of theirs starts. */
+  private readonly closing = new Set<string>();
+  /** What stops the commands of a project's jobs when it is deleted. */
+  private readonly aborts = new Map<string, AbortController>();
+  /** Whether the executor is stopping: no job step, no command of a job, no Dev starts. */
+  private stopping = false;
+  /** The folder of the askpass script, made for this run of the executor. */
+  private askpassDir = "";
   private askpass = "";
+  /** The warning for a Dev whose configuration cannot be read: the others run all the same. */
+  private readonly unreadableDev = (projectId: string, error: Error) =>
+    this.logger.warn(`The Dev of ${projectId} cannot be read: ${error.message}`);
 
   constructor(@Inject(ENV) private readonly env: AppEnv) {
     this.root = resolve(env.WORKSPACES_DIR);
@@ -98,29 +127,52 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   async onModuleInit() {
     await mkdir(this.root, { recursive: true });
     // Git asks this script for the user name and the token of a remote: it reads the token from
-    // the environment of the one git command that needs it, and holds no secret itself.
-    this.askpass = join(tmpdir(), `nocode-askpass-${process.pid}.sh`);
+    // the environment of the one git command that needs it, and holds no secret itself. In a
+    // folder of a name no one can guess, made for it: the users of the projects run it, none of
+    // them may change it.
+    this.askpassDir = await mkdtemp(join(tmpdir(), "nocode-askpass-"));
+    await chmod(this.askpassDir, 0o755);
+    this.askpass = join(this.askpassDir, "askpass.sh");
     await writeFile(
       this.askpass,
       '#!/bin/sh\ncase "$1" in\n  Username*) echo "x-access-token" ;;\n  *) echo "$NOCODE_GIT_TOKEN" ;;\nesac\n',
+      { flag: "wx", mode: 0o755 },
     );
     await chmod(this.askpass, 0o755);
     // The users of the projects live in the container: a new one makes them again first.
     await this.isolation.restore(this.root, (message) => this.logger.warn(message));
-    // Dev runs again as it was, from what its last deploy built: in the background.
-    void this.bootDev();
+    // Dev runs again as it was, from what its last deploy built: in the background, but in the
+    // work of each project from now on, before any request can queue a job there.
+    const devs = await this.devStore.list(this.unreadableDev);
+    for (const { projectId, config } of devs) {
+      void this.locks.run(`${projectId}#work`, () => this.bootDev(projectId, config));
+    }
   }
 
   async onApplicationShutdown() {
+    // What the projects run, which leads a process group of its own on POSIX: it would outlive
+    // the executor. The steps after it are skipped, and nothing starts any more.
+    this.stopping = true;
+    for (const controller of this.aborts.values()) controller.abort();
+    this.aborts.clear();
+    for (const slots of this.languageServers.values()) {
+      for (const slot of slots) slot.server?.kill("SIGKILL");
+    }
     await Promise.all(
       [...this.devApps.values()].flatMap((apps) =>
         [...apps.values()].map((app) => app.stop(5_000)),
       ),
     );
+    if (this.askpassDir) await rm(this.askpassDir, { recursive: true, force: true });
   }
 
   private home(projectId: string) {
     return join(this.root, validProjectId(projectId));
+  }
+
+  /** The folder a branch is put in for its checks and its language server. */
+  private workFolder(projectId: string, branch: string) {
+    return join(this.home(projectId), "work", branch.replaceAll("/", "~"));
   }
 
   private auth(token: string | undefined): RemoteAuth {
@@ -144,7 +196,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   private async repository(projectId: string, { mustExist = true } = {}) {
     const home = this.home(projectId);
     const dir = join(home, "repo.git");
-    const account = await this.isolation.account(projectId, home);
+    // Before its account: a project without a workspace gets no user.
     if (mustExist) {
       try {
         await stat(join(dir, "HEAD"));
@@ -152,6 +204,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         throw new NotFound("This project has no workspace", "no_workspace");
       }
     }
+    const account = await this.isolation.account(projectId, home);
     const repository = new Repository(dir, (args, options = {}) =>
       runCommand("git", [...gitPrefix(dir), ...args], {
         cwd: home,
@@ -212,9 +265,16 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         }
         return await this.summary(repository);
       } catch (error) {
-        // A workspace half made would block the next attempt; its user would outlive it.
+        // A workspace half made would block the next attempt; its user would outlive it. A user
+        // that cannot be removed is said, and the error that stopped the creation answers.
         await rm(home, { recursive: true, force: true });
-        await this.isolation.forget(projectId);
+        await this.isolation
+          .forget(projectId)
+          .catch((cleanup: unknown) =>
+            this.logger.warn(
+              `The user of project ${projectId} cannot be removed: ${(cleanup as Error).message}`,
+            ),
+          );
         throw error;
       }
     });
@@ -227,13 +287,54 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
-  delete(projectId: string) {
-    return this.locks.run(projectId, async () => {
-      await this.removeDev(projectId);
-      await rm(this.home(projectId), { recursive: true, force: true });
-      await this.isolation.forget(projectId);
-      this.board.forget(projectId);
-    });
+  /**
+   * Deletes the workspace of a project, its Dev and its user. What the project runs is stopped
+   * first, so that the job running does not hold the deletion: its step ends, the steps after
+   * it are skipped. Then, after its work and its actions, everything goes.
+   */
+  async delete(projectId: string) {
+    const id = validProjectId(projectId);
+    this.closing.add(id);
+    try {
+      await this.stopProcesses(id);
+      // The work first, then the actions: a job takes them in that order too.
+      await this.locks.run(`${id}#work`, () =>
+        this.locks.run(id, async () => {
+          // What started while the locks were awaited.
+          await this.stopProcesses(id);
+          await this.removeDev(id);
+          await rm(this.home(id), { recursive: true, force: true });
+          await this.isolation.forget(id);
+          this.board.forget(id);
+        }),
+      );
+    } finally {
+      this.closing.delete(id);
+    }
+  }
+
+  /**
+   * Stops every process of a project: the command of its job, its language servers, its Dev,
+   * then whatever its user still runs.
+   */
+  private async stopProcesses(projectId: string) {
+    this.aborts.get(projectId)?.abort();
+    this.aborts.delete(projectId);
+    for (const slot of this.languageServers.get(projectId) ?? []) slot.server?.kill("SIGKILL");
+    const dev = this.stopDevApps(projectId);
+    await this.isolation.kill(projectId);
+    await dev;
+  }
+
+  /** What stops the commands of a project's jobs when the project is deleted, or the executor stops. */
+  private abortSignal(projectId: string) {
+    if (this.stopping) return AbortSignal.abort();
+    let controller = this.aborts.get(projectId);
+    if (!controller) {
+      controller = new AbortController();
+      this.aborts.set(projectId, controller);
+    }
+    return controller.signal;
   }
 
   /**
@@ -248,9 +349,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
     });
     const job = this.board.add(projectId, newJob(branch));
-    const work = join(this.home(projectId), "work", branch.replaceAll("/", "~"));
+    const work = this.workFolder(projectId, branch);
     void this.locks.run(`${projectId}#work`, () =>
-      this.runJob(job, {
+      this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
         install: () => this.install(projectId, work),
         checks: () => this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean)),
@@ -273,14 +374,18 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     return job;
   }
 
-  /** Runs the steps of a job in order: a step that fails skips the ones after it. */
-  private async runJob(job: Job, runs: Partial<Record<StepName, StepRun>>) {
+  /**
+   * Runs the steps of a job in order: a step that fails skips the ones after it, and so do the
+   * deletion of its project and the end of the executor.
+   */
+  private async runJob(projectId: string, job: Job, runs: Partial<Record<StepName, StepRun>>) {
     job.status = "running";
     job.startedAt = new Date().toISOString();
     let failed = false;
     for (const step of job.steps) {
-      if (failed) {
+      if (failed || this.stopping || this.closing.has(projectId)) {
         step.status = "skipped";
+        failed = true;
         continue;
       }
       step.status = "running";
@@ -294,12 +399,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         step.status = exitCode === 0 ? "passed" : "failed";
       } catch (error) {
         step.status = "failed";
-        step.output =
-          error instanceof CommandError && error.reason === "timeout"
-            ? `Stopped: longer than ${this.env.JOB_STEP_TIMEOUT_MS} ms`
-            : error instanceof Error
-              ? error.message
-              : String(error);
+        step.output = failureOutput(error);
       }
       step.endedAt = new Date().toISOString();
       failed = step.status === "failed";
@@ -308,22 +408,23 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     job.endedAt = new Date().toISOString();
   }
 
-  /** The head of the branch in its folder, owned by the project's user. */
+  /** The head of the branch in its folder, which the project's user makes: its own. */
   private checkout(projectId: string, job: Job, work: string) {
     return this.locks.run(projectId, async () => {
-      const { repository, account } = await this.repository(projectId);
+      const { repository, home, account } = await this.repository(projectId);
       const commit = await repository.head(job.branch);
       if (commit === null) throw new NotFound(`No branch ${job.branch}`);
       job.commit = commit;
-      for (const folder of [dirname(work), work]) {
-        try {
-          await stat(folder);
-        } catch {
-          await mkdir(folder, { recursive: true });
-          await this.isolation.own(folder, account);
-        }
+      // An older executor kept the index of a folder at `<folder>.index`, where the folder of the
+      // branch `<name>.index` goes. Taken to its place by whichever of the two branches comes
+      // first: a folder there is that branch's, and stays.
+      if (work.endsWith(".index")) {
+        const owner = work.slice(0, -".index".length);
+        await this.isolation.moveFile(work, indexFile(owner), home, account);
       }
-      await repository.checkout(commit, work, `${work}.index`);
+      await this.isolation.folder(work, home, account);
+      await this.isolation.moveFile(`${work}.index`, indexFile(work), home, account);
+      await repository.checkout(commit, work, indexFile(work));
       return { exitCode: 0, output: `${commit}\n` };
     });
   }
@@ -359,6 +460,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         account,
         maxOutput: 64 * 1024 * 1024,
         accept: () => true,
+        signal: this.abortSignal(projectId),
         env: {
           HOME: home,
           CI: "true",
@@ -384,9 +486,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
     });
     const job = this.board.add(projectId, newJob(branch, "migrations"));
-    const work = join(this.home(projectId), "work", branch.replaceAll("/", "~"));
+    const work = this.workFolder(projectId, branch);
     void this.locks.run(`${projectId}#work`, () =>
-      this.runJob(job, {
+      this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
         install: () => this.install(projectId, work),
         // drizzle-kit generate reads the schema only: the address is never reached.
@@ -403,25 +505,26 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     return job;
   }
 
-  /** Commits the files of the migrations that the head of the branch lacks or has otherwise. */
+  /**
+   * Commits the files of the migrations that the head of the branch lacks or has otherwise. Git
+   * lists and reads them, as the project's user: the executor never opens a file the project's
+   * code wrote, nor a link it put there.
+   */
   private async commitMigrations(
     projectId: string,
     job: Job,
     work: string,
     input: MigrationsInput,
   ) {
-    let names: string[];
-    try {
-      names = await readdir(join(work, MIGRATIONS), { recursive: true });
-    } catch {
+    const files = await this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.changedFiles(work, indexFile(work), MIGRATIONS, {
+        files: MAX_MIGRATION_FILES,
+        bytes: MAX_FILE_BYTES,
+      });
+    });
+    if (files === null) {
       return { exitCode: 0, output: "No migration: the project has no packages/db\n" };
-    }
-    const files: { path: string; content: Buffer }[] = [];
-    for (const name of names) {
-      const path = `${MIGRATIONS}/${name.replaceAll("\\", "/")}`;
-      if ((await stat(join(work, path))).isFile()) {
-        files.push({ path, content: await readFile(join(work, path)) });
-      }
     }
     const { files: atHead } = await this.status(projectId, {
       branch: job.branch,
@@ -429,7 +532,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     });
     const known = new Map(atHead.map((file) => [file.path, file.sha]));
     const changes = files
-      .filter((file) => known.get(file.path) !== blobOf(file.content))
+      .filter((file) => known.get(file.path) !== file.sha)
       .map((file) => ({ path: file.path, content: file.content.toString("utf8") }));
     if (changes.length === 0) return { exitCode: 0, output: "No new migration\n" };
     // On the commit it was written from: a branch that moved meanwhile refuses it.
@@ -477,22 +580,30 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       throw new LanguageServerRefusal(CLOSE.invalid, "invalid");
     }
     const home = this.home(id);
+    if (this.closing.has(id)) throw new LanguageServerRefusal(CLOSE.notFound, "no_workspace");
     try {
       await stat(join(home, "repo.git", "HEAD"));
     } catch {
       throw new LanguageServerRefusal(CLOSE.notFound, "no_workspace");
     }
-    const folder = join(home, "work", name.replaceAll("/", "~"));
+    const folder = this.workFolder(id, name);
     const locate = join(folder, "node_modules", "@typescript", "native", "lib", "getExePath.js");
     try {
       await stat(locate);
     } catch {
       throw new LanguageServerRefusal(CLOSE.notInstalled, "not_installed");
     }
-    const running = this.languageServers.get(id) ?? 0;
-    if (running >= SESSIONS_PER_PROJECT) throw new LanguageServerRefusal(CLOSE.busy, "busy");
-    this.languageServers.set(id, running + 1);
-    const done = () => this.languageServers.set(id, (this.languageServers.get(id) ?? 1) - 1);
+    const slots = this.languageServers.get(id) ?? new Set<LanguageServerSlot>();
+    if (slots.size >= SESSIONS_PER_PROJECT) throw new LanguageServerRefusal(CLOSE.busy, "busy");
+    const slot: LanguageServerSlot = { server: undefined };
+    slots.add(slot);
+    this.languageServers.set(id, slots);
+    const done = () => {
+      slots.delete(slot);
+      if (slots.size === 0 && this.languageServers.get(id) === slots) {
+        this.languageServers.delete(id);
+      }
+    };
     try {
       const account = await this.isolation.account(id, home);
       // The binary of TypeScript 7 for this machine, as its own `tsc` finds it.
@@ -505,6 +616,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         ],
         { cwd: folder, timeoutMs: 30_000, account },
       );
+      if (this.closing.has(id)) throw new LanguageServerRefusal(CLOSE.notFound, "no_workspace");
       const exe = stdout.toString().trim();
       const linux = process.platform === "linux";
       const server = spawn(
@@ -518,14 +630,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
           ...(account ? { uid: account.uid, gid: account.gid } : {}),
         },
       );
-      let counted = true;
-      const end = () => {
-        if (!counted) return;
-        counted = false;
-        done();
-      };
-      server.once("exit", end);
-      server.once("error", end);
+      slot.server = server;
+      server.once("exit", done);
+      server.once("error", done);
       return { server, folder };
     } catch (error) {
       done();
@@ -552,8 +659,19 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     }
     // Its workspace must be there; its branch is made by the job, after the jobs before it.
     await this.locks.run(projectId, () => this.repository(projectId));
-    const config = await this.locks.run(`${projectId}#dev`, async () => {
-      const others = (await this.devStore.list()).filter((entry) => entry.projectId !== projectId);
+    // Under the lock of the store: the ports another deploy gives meanwhile are seen.
+    const config = await this.devStore.update(async () => {
+      // A project being deleted, or deleted since its workspace was seen, keeps no Dev.
+      const gone = new NotFound("This project has no workspace", "no_workspace");
+      if (this.closing.has(projectId)) throw gone;
+      try {
+        await stat(join(this.home(projectId), "repo.git", "HEAD"));
+      } catch {
+        throw gone;
+      }
+      const others = (await this.devStore.list(this.unreadableDev)).filter(
+        (entry) => entry.projectId !== projectId,
+      );
       const taken = new Set(others.flatMap((entry) => entry.config.apps.map((app) => app.port)));
       const current = await this.devStore.read(projectId);
       const ports = allocatePorts(ids, current?.apps ?? [], taken, this.env.DEV_PORTS);
@@ -600,71 +718,136 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     };
   }
 
-  /** Stops the Dev of a project and removes it: its folders, its database, its Valkey user. */
-  deleteDev(projectId: string) {
-    return this.locks.run(`${projectId}#work`, () => this.removeDev(validProjectId(projectId)));
+  /**
+   * Stops the Dev of a project and removes it: its configuration and its applications at once,
+   * then its folders, its database and its Valkey user after the job running, which still uses
+   * them. A deploy asked for afterwards comes after that.
+   */
+  async deleteDev(projectId: string) {
+    const id = validProjectId(projectId);
+    await this.devStore.update(async () => {
+      if (!(await this.hasDev(id))) throw new NotFound("This project has no Dev", "no_dev");
+      await this.devStore.remove(id);
+    });
+    await this.stopDevApps(id);
+    void this.locks
+      .run(`${id}#work`, () => this.teardownDev(id))
+      .catch((error: unknown) =>
+        this.logger.warn(`The Dev of ${id} is not all removed: ${(error as Error).message}`),
+      );
   }
 
+  /** Whether a project has a configuration of Dev: one that cannot be read counts. */
+  private async hasDev(projectId: string) {
+    try {
+      return (await this.devStore.read(projectId)) !== undefined;
+    } catch {
+      return true;
+    }
+  }
+
+  /** The Dev of a project that is deleted: its configuration, then all the rest. */
   private async removeDev(projectId: string) {
+    const had = await this.devStore.update(async () => {
+      const had = await this.hasDev(projectId);
+      await this.devStore.remove(projectId);
+      return had;
+    });
+    if (had) await this.teardownDev(projectId);
+    else await this.stopDevApps(projectId);
+  }
+
+  /** What a Dev leaves once its configuration is gone: its applications, bases and folders. */
+  private async teardownDev(projectId: string) {
     await this.stopDevApps(projectId);
-    const config = await this.devStore.read(projectId);
-    if (!config) return;
     if (this.devBackends.available) await this.devBackends.drop(projectUser(projectId));
     await rm(join(this.home(projectId), "dev"), { recursive: true, force: true });
-    await this.devStore.remove(projectId);
   }
 
   private async runDeploy(projectId: string, job: Job, token?: string) {
     // The configuration as it is now: a later deploy may have changed it while this one waited.
-    const config = await this.devStore.read(projectId);
+    let config: DevConfig | undefined;
+    let unreadable = "";
+    try {
+      config = await this.devStore.read(projectId);
+    } catch (error) {
+      unreadable = (error as Error).message;
+    }
     if (!config) {
-      job.status = "failed";
-      job.endedAt = new Date().toISOString();
+      const reason = unreadable
+        ? `The configuration of this Dev cannot be read: ${unreadable}`
+        : "This project has no Dev any more";
+      await this.runJob(projectId, job, {
+        checkout: () => Promise.reject(new Error(reason)),
+      });
       return;
     }
-    const slot = config.slot === "a" ? "b" : "a";
+    const built = config;
+    const slot = built.slot === "a" ? "b" : "a";
     const folder = join(this.home(projectId), "dev", slot);
-    await this.runJob(job, {
+    // Without an application, nothing to install or build: `turbo run build` would build all.
+    const nothing: StepRun = async () => ({ exitCode: 0, output: "No application to build\n" });
+    await this.runJob(projectId, job, {
       checkout: async () => {
-        await this.ensureBranch(projectId, config.branch, token);
+        await this.ensureBranch(projectId, built.branch, token);
         return this.checkout(projectId, job, folder);
       },
-      install: () => this.install(projectId, folder),
-      build: () =>
-        this.pnpm(projectId, folder, [
-          "turbo",
-          "run",
-          "build",
-          ...config.apps.map((app) => `--filter=${app.id}`),
-          "--output-logs=errors-only",
-        ]),
+      install: built.apps.length === 0 ? nothing : () => this.install(projectId, folder),
+      build:
+        built.apps.length === 0
+          ? nothing
+          : () =>
+              this.pnpm(projectId, folder, [
+                "turbo",
+                "run",
+                "build",
+                ...built.apps.map((app) => `--filter=${app.id}`),
+                "--output-logs=errors-only",
+              ]),
       database: async () => {
         const name = projectUser(projectId);
         await this.devBackends.ensure(name, {
-          database: config.databasePassword,
-          valkey: config.valkeyPassword,
+          database: built.databasePassword,
+          valkey: built.valkeyPassword,
         });
         return { exitCode: 0, output: `Postgres: database ${name}\nValkey: user ${name}\n` };
       },
       start: async () => {
         await this.stopDevApps(projectId);
-        await this.devStore.write(projectId, {
-          ...config,
-          slot,
-          commit: job.commit,
-          deployedAt: new Date().toISOString(),
+        // The configuration as it is now, of which only where it runs changes: a deploy asked
+        // for meanwhile keeps its keys. Passwords made again: the Dev was removed meanwhile.
+        const latest = await this.devStore.update(async () => {
+          const now = await this.devStore.read(projectId);
+          if (!now || now.databasePassword !== built.databasePassword) return undefined;
+          const next: DevConfig = {
+            ...now,
+            slot,
+            commit: job.commit,
+            deployedAt: new Date().toISOString(),
+          };
+          await this.devStore.write(projectId, next);
+          return next;
         });
-        await this.startDevApps(projectId, { ...config, slot });
-        return this.waitForDev(projectId, config);
+        if (!latest) throw new Error("This Dev was removed meanwhile: nothing starts");
+        // The applications this job built, with what the configuration gives them now.
+        const ids = new Set(built.apps.map((app) => app.id));
+        const running = { ...latest, apps: latest.apps.filter((app) => ids.has(app.id)) };
+        await this.startDevApps(projectId, running);
+        return this.waitForDev(projectId, running);
       },
     });
   }
 
-  /** Starts the applications of a project's Dev, from the folder of its last deploy. */
+  /**
+   * Starts the applications of a project's Dev, from the folder of its last deploy, in place of
+   * those that run. Nothing starts for a project being deleted, nor once the executor stops.
+   */
   private async startDevApps(projectId: string, config: DevConfig) {
     if (config.slot === null) return;
     const home = this.home(projectId);
     const account = await this.isolation.account(projectId, home);
+    await this.stopDevApps(projectId);
+    if (this.stopping || this.closing.has(projectId)) return;
     const name = projectUser(projectId);
     const folder = join(home, "dev", config.slot);
     const linux = process.platform === "linux";
@@ -710,7 +893,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     for (const app of config.apps) {
       const url = `http://127.0.0.1:${app.port}/health`;
       let ok = false;
-      while (!ok && Date.now() < until) {
+      while (!ok && Date.now() < until && !this.closing.has(projectId)) {
         try {
           ok = (await fetch(url, { signal: AbortSignal.timeout(2_000) })).ok;
         } catch {
@@ -732,23 +915,21 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
-   * At the start of the executor: the applications of every Dev start again from their last
-   * build, after the processes a crash of the executor left behind are stopped.
+   * At the start of the executor, in the work of the project: the applications of its Dev
+   * start again from their last build, after the processes a crash of the executor left behind
+   * are stopped.
    */
-  private async bootDev() {
-    for (const { projectId, config } of await this.devStore.list()) {
-      try {
-        if (config.slot === null) continue;
-        const account = await this.isolation.account(projectId, this.home(projectId));
-        if (account) await killProcessesOf(account.uid);
-        await this.devBackends.ensure(projectUser(projectId), {
-          database: config.databasePassword,
-          valkey: config.valkeyPassword,
-        });
-        await this.startDevApps(projectId, config);
-      } catch (error) {
-        this.logger.warn(`The Dev of ${projectId} cannot start again: ${(error as Error).message}`);
-      }
+  private async bootDev(projectId: string, config: DevConfig) {
+    try {
+      if (config.slot === null) return;
+      await this.isolation.kill(projectId);
+      await this.devBackends.ensure(projectUser(projectId), {
+        database: config.databasePassword,
+        valkey: config.valkeyPassword,
+      });
+      await this.startDevApps(projectId, config);
+    } catch (error) {
+      this.logger.warn(`The Dev of ${projectId} cannot start again: ${(error as Error).message}`);
     }
   }
 

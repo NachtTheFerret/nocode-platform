@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +21,7 @@ import { allocatePorts, type DevConfig, DevStore } from "#src/dev-store";
 import { appEnv, ENV } from "#src/env";
 import { projectUser } from "#src/isolation";
 import { InvalidRequest } from "#src/names";
+import { WorkspacesService } from "#src/workspaces.service";
 
 const SECRET = "cd".repeat(32);
 const author = { name: "Ada", email: "ada@example.com" };
@@ -36,6 +39,15 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
+
+/** A port of this machine that nothing listens on. */
+async function freePort() {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
 
 describe("allocatePorts", () => {
   const range = { first: 4100, last: 4103 };
@@ -88,6 +100,46 @@ describe("DevStore", () => {
   it("refuses what is not a project id", async () => {
     const store = new DevStore(join(root, "store"));
     await expect(store.read("../secrets")).rejects.toThrow(InvalidRequest);
+  });
+
+  it("lists the others when a file cannot be read, and says which", async () => {
+    const store = new DevStore(join(root, "corrupt"));
+    const [good, bad] = [randomUUID(), randomUUID()];
+    await store.write(good, config);
+    await store.write(bad, config);
+    await writeFile(join(root, "corrupt", ".dev", `${bad}.json`), "{ not json");
+    const unreadable: string[] = [];
+    expect(await store.list((projectId) => unreadable.push(projectId))).toEqual([
+      { projectId: good, config },
+    ]);
+    expect(unreadable).toEqual([bad]);
+  });
+
+  // Windows refuses two renames onto one file at once; the store's lock keeps its writes apart.
+  it.skipIf(process.platform === "win32")(
+    "takes writes of the same project at once, the last one whole",
+    async () => {
+      const store = new DevStore(join(root, "writes"));
+      const id = randomUUID();
+      const versions = Array.from({ length: 10 }, (_, n) => ({ ...config, branch: `dev-${n}` }));
+      await Promise.all(versions.map((version) => store.write(id, version)));
+      expect(versions).toContainEqual(await store.read(id));
+      // Nothing left aside.
+      expect(await readdir(join(root, "writes", ".dev"))).toEqual([`${id}.json`]);
+    },
+  );
+
+  it("runs its changes one after the other", async () => {
+    const store = new DevStore(join(root, "updates"));
+    const order: string[] = [];
+    const change = (name: string, ms: number) =>
+      store.update(async () => {
+        order.push(`start ${name}`);
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        order.push(`end ${name}`);
+      });
+    await Promise.all([change("a", 30), change("b", 1)]);
+    expect(order).toEqual(["start a", "end a", "start b", "end b"]);
   });
 });
 
@@ -274,6 +326,30 @@ describe.skipIf(!services)("the bases of Dev", () => {
     }
   });
 
+  it("tries a Valkey that is down once, and leaves it there", async () => {
+    const port = await freePort();
+    const down = new DevBackends(executor.url, `redis://127.0.0.1:${port}`);
+    const gone = projectUser(randomUUID());
+    try {
+      await expect(down.ensure(gone, passwords)).rejects.toThrow();
+      // A client that kept trying would now reach a server there.
+      let attempts = 0;
+      const server = createServer((socket) => {
+        attempts += 1;
+        socket.destroy();
+      });
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        expect(attempts).toBe(0);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    } finally {
+      await backends.drop(gone);
+    }
+  });
+
   it("removes the database, the role, the user and the keys of a project", async () => {
     const gone = projectUser(randomUUID());
     await backends.ensure(gone, passwords);
@@ -302,7 +378,8 @@ describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
 
   /**
    * A project with one application and no dependency: its build copies its source to dist,
-   * unless state.txt says otherwise. It answers with what Dev gave it.
+   * unless state.txt says otherwise (`broken` fails, `slow` takes 4 s, `stuck` never ends). It
+   * answers with what Dev gave it.
    */
   const files = (version: string, state = "ok") => ({
     "package.json": JSON.stringify({
@@ -312,11 +389,18 @@ describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
     }),
     "build.cjs":
       'const fs = require("node:fs");\n' +
-      'if (fs.readFileSync("state.txt", "utf8").trim() !== "ok") {\n' +
+      'const state = fs.readFileSync("state.txt", "utf8").trim();\n' +
+      'if (state === "broken") {\n' +
       '  console.error("La construction échoue"); process.exit(1);\n' +
       "}\n" +
-      'fs.mkdirSync("apps/api/dist", { recursive: true });\n' +
-      'fs.copyFileSync("apps/api/src/main.js", "apps/api/dist/main.js");\n',
+      "const build = () => {\n" +
+      '  fs.mkdirSync("apps/api/dist", { recursive: true });\n' +
+      '  fs.copyFileSync("apps/api/src/main.js", "apps/api/dist/main.js");\n' +
+      "};\n" +
+      'console.log("La construction commence");\n' +
+      'if (state === "slow") setTimeout(build, 4_000);\n' +
+      'else if (state === "stuck") setTimeout(() => {}, 120_000);\n' +
+      "else build();\n",
     "state.txt": `${state}\n`,
     "apps/api/src/main.js":
       'const { createServer } = require("node:http");\n' +
@@ -347,10 +431,10 @@ describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
     return response.body.commit as string;
   }
 
-  async function project() {
+  async function project(state = "ok") {
     const id = randomUUID();
     await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "dev" }).expect(201);
-    const head = await commit(id, "dev", null, files("v1"));
+    const head = await commit(id, "dev", null, files("v1", state));
     return { id, head };
   }
 
@@ -361,6 +445,22 @@ describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error("The job did not end");
+  }
+
+  const deploy = (
+    id: string,
+    apps: { id: string; adminKey: string }[] = [{ id: "api", adminKey }],
+  ) => call("put", `/v1/projects/${id}/dev`).send({ branch: "dev", apps }).expect(202);
+
+  /** Waits for a step of a job to run. */
+  async function running(id: string, jobId: string, step: number) {
+    await vi.waitFor(
+      async () => {
+        const { body } = await call("get", `/v1/projects/${id}/jobs/${jobId}`).expect(200);
+        expect(body.steps[step].status).toBe("running");
+      },
+      { timeout: 60_000, interval: 100 },
+    );
   }
 
   async function answer(port: number, path = "/") {
@@ -556,18 +656,126 @@ describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
       await call("delete", `/v1/projects/${id}/dev`).expect(204);
     }
   });
+
+  it("keeps the keys of the last deploy asked for, though the one before ends after it", async () => {
+    const { id } = await project();
+    const latest = "m".repeat(64);
+    try {
+      const first = await deploy(id);
+      const second = await deploy(id, [{ id: "api", adminKey: latest }]);
+      await ended(id, first.body.job.id);
+      expect((await ended(id, second.body.job.id)).status).toBe("passed");
+      expect((await answer(second.body.apps[0].port)).key).toBe(latest);
+      const saved = await readFile(join(root, "dev", ".dev", `${id}.json`), "utf8");
+      expect(saved).toContain(latest);
+      expect(saved).not.toContain(adminKey);
+    } finally {
+      await call("delete", `/v1/projects/${id}/dev`).expect(204);
+    }
+  });
+
+  it("gives two projects deployed at once ports of their own", async () => {
+    const [a, b] = await Promise.all([project(), project()]);
+    try {
+      const [first, second] = await Promise.all([deploy(a.id), deploy(b.id)]);
+      expect(first.body.apps[0].port).not.toBe(second.body.apps[0].port);
+      expect((await ended(a.id, first.body.job.id)).status).toBe("passed");
+      expect((await ended(b.id, second.body.job.id)).status).toBe("passed");
+    } finally {
+      await call("delete", `/v1/projects/${a.id}/dev`).expect(204);
+      await call("delete", `/v1/projects/${b.id}/dev`).expect(204);
+    }
+  });
+
+  it("deploys without an application: nothing built, its commit recorded, the old ones stopped", async () => {
+    const { id, head } = await project();
+    try {
+      const first = await deploy(id);
+      const port = first.body.apps[0].port as number;
+      expect((await ended(id, first.body.job.id)).status).toBe("passed");
+      const none = await deploy(id, []);
+      expect(none.body.apps).toEqual([]);
+      const job = await ended(id, none.body.job.id);
+      expect(job.steps.map((step: { status: string }) => step.status)).toEqual([
+        "passed",
+        "passed",
+        "passed",
+        "passed",
+        "passed",
+      ]);
+      expect(job.steps[1].output).toBe("No application to build\n");
+      expect(job.steps[2].output).toBe("No application to build\n");
+      const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
+      expect(dev).toMatchObject({ commit: head, apps: [] });
+      await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+    } finally {
+      await call("delete", `/v1/projects/${id}/dev`).expect(204);
+    }
+  });
+
+  it("removes a Dev at once while a job runs, and deploys it again after", async () => {
+    const { id } = await project("slow");
+    try {
+      const first = await deploy(id);
+      await running(id, first.body.job.id, 2);
+      const started = Date.now();
+      await call("delete", `/v1/projects/${id}/dev`).expect(204);
+      expect(Date.now() - started).toBeLessThan(2_000);
+      const { body: still } = await call("get", `/v1/projects/${id}/jobs/${first.body.job.id}`);
+      expect(still.status).toBe("running");
+      await call("get", `/v1/projects/${id}/dev`).expect(404);
+      await call("delete", `/v1/projects/${id}/dev`).expect(404);
+
+      const again = await deploy(id);
+      // The job of the Dev removed starts nothing.
+      expect((await ended(id, first.body.job.id)).steps[4]).toMatchObject({ status: "failed" });
+      expect((await ended(id, again.body.job.id)).status).toBe("passed");
+      expect((await answer(again.body.apps[0].port)).version).toBe("v1");
+      const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
+      expect(dev.apps).toEqual([expect.objectContaining({ status: "running" })]);
+    } finally {
+      await call("delete", `/v1/projects/${id}/dev`).expect(204);
+    }
+  });
+
+  it("deletes a project at once while its Dev builds: no step after it, no Dev left", async () => {
+    const { id, head } = await project();
+    const first = await deploy(id);
+    const port = first.body.apps[0].port as number;
+    expect((await ended(id, first.body.job.id)).status).toBe("passed");
+    await commit(id, "dev", head, files("v2", "stuck"));
+    const next = await deploy(id);
+    // The job itself: the board of a deleted project is gone.
+    const job = app.get(WorkspacesService).job(id, next.body.job.id);
+    await running(id, next.body.job.id, 2);
+    const started = Date.now();
+    await call("delete", `/v1/projects/${id}/workspace`).expect(204);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(job.status).toBe("failed");
+    expect(job.steps.map((step) => step.status)).toEqual([
+      "passed",
+      "passed",
+      "failed",
+      "skipped",
+      "skipped",
+    ]);
+    expect(job.steps[2]?.output).toContain("Stopped: The command was asked to stop");
+    expect(existsSync(join(root, "dev", ".dev", `${id}.json`))).toBe(false);
+    expect(existsSync(join(root, "dev", id))).toBe(false);
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+  });
 });
 
 describe("the migrations of a project", { timeout: 60_000 }, () => {
   let app: INestApplication;
-  const call = (method: "get" | "post" | "put", path: string) =>
+  const call = (method: "get" | "post" | "put" | "delete", path: string) =>
     request(app.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
 
   /**
    * A workspace whose @repo/db writes a migration as drizzle-kit does: a folder per migration,
-   * named after `--name`, the same content for the same schema.
+   * named after `--name`, the same content for the same schema. `generate` replaces what it does.
    */
-  const files = (schema: string) => ({
+  const files = (schema: string, generate?: string) => ({
     "package.json": JSON.stringify({ name: "essai", private: true }),
     "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
     "packages/db/package.json": JSON.stringify({
@@ -577,21 +785,22 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
     }),
     "packages/db/schema.txt": `${schema}\n`,
     "packages/db/generate.cjs":
+      generate ??
       'const fs = require("node:fs");\n' +
-      'if (!process.env.DATABASE_URL) { console.error("DATABASE_URL"); process.exit(1); }\n' +
-      'const schema = fs.readFileSync("schema.txt", "utf8").trim();\n' +
-      'const name = process.argv.includes("--name") ? process.argv[process.argv.indexOf("--name") + 1] : "auto";\n' +
-      'const done = fs.existsSync("migrations") ? fs.readdirSync("migrations") : [];\n' +
-      'if (done.some((folder) => fs.readFileSync(`migrations/${folder}/migration.sql`, "utf8").includes(schema))) {\n' +
-      '  console.log("No schema changes"); process.exit(0);\n' +
-      "}\n" +
-      "const folder = `migrations/000${done.length + 1}_${name}`;\n" +
-      "fs.mkdirSync(folder, { recursive: true });\n" +
-      "fs.writeFileSync(`${folder}/migration.sql`, `CREATE TABLE ${schema};\\n`);\n" +
-      'fs.writeFileSync(`${folder}/snapshot.json`, JSON.stringify({ schema }) + "\\n");\n',
+        'if (!process.env.DATABASE_URL) { console.error("DATABASE_URL"); process.exit(1); }\n' +
+        'const schema = fs.readFileSync("schema.txt", "utf8").trim();\n' +
+        'const name = process.argv.includes("--name") ? process.argv[process.argv.indexOf("--name") + 1] : "auto";\n' +
+        'const done = fs.existsSync("migrations") ? fs.readdirSync("migrations") : [];\n' +
+        'if (done.some((folder) => fs.readFileSync(`migrations/${folder}/migration.sql`, "utf8").includes(schema))) {\n' +
+        '  console.log("No schema changes"); process.exit(0);\n' +
+        "}\n" +
+        "const folder = `migrations/000${done.length + 1}_${name}`;\n" +
+        "fs.mkdirSync(folder, { recursive: true });\n" +
+        "fs.writeFileSync(`${folder}/migration.sql`, `CREATE TABLE ${schema};\\n`);\n" +
+        'fs.writeFileSync(`${folder}/snapshot.json`, JSON.stringify({ schema }) + "\\n");\n',
   });
 
-  async function project() {
+  async function project(generate?: string) {
     const id = randomUUID();
     await call("put", `/v1/projects/${id}/workspace`).send({ defaultBranch: "main" }).expect(201);
     const { body } = await call("post", `/v1/projects/${id}/commits`)
@@ -600,10 +809,22 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
         parent: null,
         message: "chore: monorepo de départ",
         author,
-        changes: Object.entries(files("notes")).map(([path, content]) => ({ path, content })),
+        changes: Object.entries(files("notes", generate)).map(([path, content]) => ({
+          path,
+          content,
+        })),
       })
       .expect(201);
     return { id, head: body.commit as string };
+  }
+
+  /** The head of main, and the job's commit step once it ended. */
+  async function generated(generate: string) {
+    const { id, head } = await project(generate);
+    const job = await ended(id, (await migrations(id, "init")).body.id);
+    const { body: workspace } = await call("get", `/v1/projects/${id}/workspace`).expect(200);
+    const main = workspace.branches.find((branch: { name: string }) => branch.name === "main");
+    return { id, head, now: main.head as string, commit: job.steps[3] };
   }
 
   async function ended(id: string, jobId: string) {
@@ -705,6 +926,89 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
         author: { name: "Outil", email: "outil@nocode.local" },
       })
       .expect(404);
+  });
+
+  describe.skipIf(process.platform === "win32")("a link among the migrations", () => {
+    it("fails, and never takes what a file it links to holds", async () => {
+      const secret = join(root, "secret-file.txt");
+      await writeFile(secret, "Le secret d'un autre\n");
+      const { id, head, now, commit } = await generated(
+        'const fs = require("node:fs");\n' +
+          'fs.mkdirSync("migrations/0001_init", { recursive: true });\n' +
+          `fs.symlinkSync(${JSON.stringify(secret)}, "migrations/0001_init/migration.sql");\n`,
+      );
+      expect(commit).toMatchObject({ status: "failed" });
+      expect(commit.output).toContain("symbolic link");
+      expect(now).toBe(head);
+      await call("get", `/v1/projects/${id}/file`)
+        .query({ branch: "main", path: "packages/db/migrations/0001_init/migration.sql" })
+        .expect(404);
+    });
+
+    it("fails, and never takes what a folder it links to holds", async () => {
+      const elsewhere = join(root, "secret-folder");
+      await mkdir(join(elsewhere, "0001_init"), { recursive: true });
+      await writeFile(join(elsewhere, "0001_init", "migration.sql"), "Le secret d'un autre\n");
+      const { id, head, now, commit } = await generated(
+        'const fs = require("node:fs");\n' +
+          `fs.symlinkSync(${JSON.stringify(elsewhere)}, "migrations");\n`,
+      );
+      expect(commit).toMatchObject({ status: "failed" });
+      expect(commit.output).toContain("symbolic link");
+      expect(now).toBe(head);
+      await call("get", `/v1/projects/${id}/file`)
+        .query({ branch: "main", path: "packages/db/migrations/0001_init/migration.sql" })
+        .expect(404);
+    });
+  });
+
+  it("fails on too many files, or one too large, and commits nothing", async () => {
+    const many = await generated(
+      'const fs = require("node:fs");\n' +
+        'fs.mkdirSync("migrations/0001_init", { recursive: true });\n' +
+        'for (let n = 0; n <= 1000; n += 1) fs.writeFileSync(`migrations/0001_init/${n}.sql`, "x");\n',
+    );
+    expect(many.commit).toMatchObject({ status: "failed" });
+    expect(many.commit.output).toContain("More than 1000 files");
+    expect(many.now).toBe(many.head);
+
+    const large = await generated(
+      'const fs = require("node:fs");\n' +
+        'fs.mkdirSync("migrations/0001_init", { recursive: true });\n' +
+        'fs.writeFileSync("migrations/0001_init/migration.sql", "x".repeat(2 * 1024 * 1024 + 1));\n',
+    );
+    expect(large.commit).toMatchObject({ status: "failed" });
+    expect(large.commit.output).toContain("over 2097152");
+    expect(large.now).toBe(large.head);
+  });
+
+  it("deletes a project at once during a step: the steps after it are skipped", async () => {
+    const { id } = await project(
+      'const fs = require("node:fs");\n' +
+        'fs.writeSync(1, "La génération commence\\n");\n' +
+        'fs.writeFileSync("started", "");\n' +
+        "setTimeout(() => {}, 120_000);\n",
+    );
+    const { body } = await migrations(id, "init");
+    // The job itself: the board of a deleted project is gone.
+    const job = app.get(WorkspacesService).job(id, body.id);
+    const marker = join(root, "migrations", id, "work", "main", "packages", "db", "started");
+    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), {
+      timeout: 60_000,
+      interval: 100,
+    });
+    // What it wrote reaches the executor.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(job.steps[2]?.status).toBe("running");
+    const started = Date.now();
+    await call("delete", `/v1/projects/${id}/workspace`).expect(204);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(job.status).toBe("failed");
+    expect(job.steps.map((step) => step.status)).toEqual(["passed", "passed", "failed", "skipped"]);
+    expect(job.steps[2]?.output).toContain("La génération commence");
+    expect(job.steps[2]?.output).toContain("Stopped: The command was asked to stop");
+    expect(existsSync(join(root, "migrations", id))).toBe(false);
+    await call("get", `/v1/projects/${id}/workspace`).expect(404);
   });
 });
 

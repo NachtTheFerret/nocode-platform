@@ -20,26 +20,49 @@ export type CommandOptions = {
   account?: Account;
   /** Exit codes other than 0 that are an answer, not a failure: `git merge-file`'s conflicts. */
   accept?: (exitCode: number) => boolean;
+  /** Stops the command, and what it started, when it aborts: a project being deleted. */
+  signal?: AbortSignal;
 };
 
 export type CommandResult = { stdout: Buffer; stderr: string; exitCode: number };
 
-/** Why a command failed: its exit code, a timeout, or an output larger than allowed. */
+/** Why a command was stopped before its end: too long, too much output, or asked to. */
+type StopReason = "timeout" | "output" | "aborted";
+
+/**
+ * Why a command failed: its exit code, a timeout, an output larger than allowed, or a stop it
+ * was asked for. It keeps what the command wrote, to show where it was.
+ */
 export class CommandError extends Error {
+  /** The standard output it wrote until then. */
+  readonly stdout: string;
+  /** The longest it could run, in milliseconds. */
+  readonly limitMs: number | undefined;
+
   constructor(
-    readonly reason: "exit" | "timeout" | "output",
+    readonly reason: "exit" | StopReason,
     readonly exitCode: number | null,
     readonly stderr: string,
+    details: { stdout?: string; limitMs?: number } = {},
   ) {
     super(
       reason === "timeout"
-        ? "The command took too long"
+        ? details.limitMs === undefined
+          ? "The command took too long"
+          : `The command took longer than ${details.limitMs} ms`
         : reason === "output"
           ? "The command wrote too much"
-          : `The command failed (${exitCode}): ${stderr.trim().split("\n").at(-1) ?? ""}`,
+          : reason === "aborted"
+            ? "The command was asked to stop"
+            : `The command failed (${exitCode}): ${stderr.trim().split("\n").at(-1) ?? ""}`,
     );
+    this.stdout = details.stdout ?? "";
+    this.limitMs = details.limitMs;
   }
 }
+
+/** How long the output of a command that exited may stay open: what it started holds it. */
+const EXIT_GRACE_MS = 2_000;
 
 /**
  * The environment every command starts from: no inherited variable, so nothing of the
@@ -62,30 +85,97 @@ export function baseEnv(home: string): Record<string, string> {
   };
 }
 
-/** Runs a program without a shell, and resolves with its output once it exits with 0. */
+/**
+ * Runs a program without a shell, and resolves with its output once it exits with 0. On POSIX
+ * it leads a process group of its own: a stop kills what it started too, and a process it left
+ * behind holding its output never keeps it, or the job and the lock waiting for it, from ending.
+ */
 export function runCommand(bin: string, args: string[], options: CommandOptions) {
   const maxOutput = options.maxOutput ?? 64 * 1024 * 1024;
+  const group = process.platform !== "win32";
   return new Promise<CommandResult>((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd: options.cwd,
       env: { ...baseEnv(options.cwd), ...options.env },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      detached: group,
       ...(options.account ? { uid: options.account.uid, gid: options.account.gid } : {}),
     });
     const out: Buffer[] = [];
     let outSize = 0;
     let err = "";
-    let failed: CommandError | undefined;
-    const stop = (error: CommandError) => {
-      failed ??= error;
+    let stopped: StopReason | undefined;
+    let settled = false;
+    let grace: NodeJS.Timeout | undefined;
+
+    /** Kills the command and every process of its group; only itself where there is none. */
+    const killAll = () => {
+      if (group && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+          return;
+        } catch {
+          // The group is gone: the command itself may still be there.
+        }
+      } else if (
+        process.platform === "win32" &&
+        child.pid !== undefined &&
+        child.exitCode === null &&
+        child.signalCode === null
+      ) {
+        // While the command runs, its id names it alone: taskkill ends it and what it started,
+        // which it finds through it, so the command must still be there when it looks.
+        const killer = spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        killer.on("error", () => child.kill("SIGKILL"));
+        killer.on("exit", (code) => {
+          if (code !== 0) child.kill("SIGKILL");
+        });
+        return;
+      }
       child.kill("SIGKILL");
     };
-    const timer = setTimeout(() => stop(new CommandError("timeout", null, err)), options.timeoutMs);
+    // Once: each chunk written past the limit stops it again, and on Windows each stop would
+    // start another taskkill.
+    const stop = (reason: StopReason) => {
+      if (stopped) return;
+      stopped = reason;
+      killAll();
+    };
+    const onAbort = () => stop("aborted");
+    const timer = setTimeout(() => stop("timeout"), options.timeoutMs);
+
+    /** Ends the promise once, whichever of its ends comes first. */
+    const settle = (end: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      options.signal?.removeEventListener("abort", onAbort);
+      end();
+    };
+    const finish = (code: number | null) =>
+      settle(() => {
+        const stdout = Buffer.concat(out);
+        if (stopped) {
+          reject(
+            new CommandError(stopped, null, err, {
+              stdout: stdout.toString("utf8"),
+              limitMs: options.timeoutMs,
+            }),
+          );
+        } else if (code !== 0 && !(code !== null && options.accept?.(code))) {
+          reject(new CommandError("exit", code, err, { stdout: stdout.toString("utf8") }));
+        } else resolve({ stdout, stderr: err, exitCode: code ?? 0 });
+      });
+
     child.stdout.on("data", (chunk: Buffer) => {
       outSize += chunk.length;
       if (outSize > maxOutput) {
-        stop(new CommandError("output", null, err));
+        stop("output");
         return;
       }
       out.push(chunk);
@@ -94,20 +184,25 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
       // Enough to explain a failure, never the whole of a long log.
       if (err.length < 16_384) err += chunk.toString("utf8");
     });
-    child.on("error", (error) => {
+    child.on("error", (error) => settle(() => reject(error)));
+    child.on("exit", (code) => {
+      // It ended in time: its limit passing now would make its end a timeout. Asked to stop
+      // meanwhile (its project deleted), what it started is stopped still.
       clearTimeout(timer);
-      reject(error);
+      // Its output closes with it, unless a process it started still holds it.
+      grace = setTimeout(() => {
+        killAll();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(code);
+      }, EXIT_GRACE_MS);
     });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (failed) reject(failed);
-      else if (code !== 0 && !(code !== null && options.accept?.(code))) {
-        reject(new CommandError("exit", code, err));
-      } else resolve({ stdout: Buffer.concat(out), stderr: err, exitCode: code ?? 0 });
-    });
+    child.on("close", (code) => finish(code));
     child.stdin.on("error", () => {
       // A command that exits before reading its input: its exit code tells what happened.
     });
+    if (options.signal?.aborted) stop("aborted");
+    else options.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdin.end(options.input ?? "");
   });
 }

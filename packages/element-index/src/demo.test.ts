@@ -53,9 +53,9 @@ function keysOf(outline: OutlineNode[]): string[] {
 describe("a project written by hand", () => {
   it("has only the problems the demo makes on purpose", () => {
     expect(index.problems.map((problem) => [problem.code, problem.path])).toEqual([
-      ["slug-not-literal", "apps/api/src/ops/promote-products.workflow.ts"],
-      ["workflow-in-no-module", "apps/api/src/ops/legacy-sync.workflow.ts"],
-      ["declared-emits-unused", "apps/api/src/ops/promote-products.workflow.ts"],
+      ["slug-not-literal", "apps/api/src/workflows/promote-products.workflow.ts"],
+      ["workflow-in-no-module", "apps/api/src/workflows/legacy-sync.workflow.ts"],
+      ["declared-emits-unused", "apps/api/src/workflows/promote-products.workflow.ts"],
     ]);
   });
 

@@ -1,9 +1,9 @@
 import { Module } from "@nestjs/common";
 
-import { legacySyncRequestedEvent } from "#src/ops/legacy-sync-requested.event";
-import { NightlyReportWorkflow } from "#src/ops/nightly-report.workflow";
-import { PromoteProductsWorkflow } from "#src/ops/promote-products.workflow";
-import { reportRequestedEvent } from "#src/ops/report-requested.event";
+import { legacySyncRequestedEvent } from "#src/events/legacy-sync-requested.event";
+import { reportRequestedEvent } from "#src/events/report-requested.event";
+import { NightlyReportWorkflow } from "#src/workflows/nightly-report.workflow";
+import { PromoteProductsWorkflow } from "#src/workflows/promote-products.workflow";
 import { WorkflowsModule } from "#src/workflows/workflows.module";
 
 @Module({

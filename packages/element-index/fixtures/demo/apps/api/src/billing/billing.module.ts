@@ -1,8 +1,8 @@
 import { Module } from "@nestjs/common";
 
-import { paymentFailedEvent } from "#src/billing/payment-failed.event";
-import { RenewSubscriptionWorkflow } from "#src/billing/renew-subscription.workflow";
-import { subscriptionDueEvent } from "#src/billing/subscription-due.event";
+import { paymentFailedEvent } from "#src/events/payment-failed.event";
+import { subscriptionDueEvent } from "#src/events/subscription-due.event";
+import { RenewSubscriptionWorkflow } from "#src/workflows/renew-subscription.workflow";
 import { WorkflowsModule } from "#src/workflows/workflows.module";
 
 @Module({

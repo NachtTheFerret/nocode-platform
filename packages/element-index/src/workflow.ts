@@ -66,6 +66,14 @@ function stepWork(fn: SyntaxNode | undefined, source: Source) {
   return { does: "code" as const };
 }
 
+/** `onFailure: { action: "skip", value }`: the value the run goes on with, as written. */
+function skipOf(failure: Map<string, SyntaxNode>, source: Source) {
+  const value = failure.get("value");
+  return source.string(failure.get("action")) === "skip" && value
+    ? { skipWith: source.of(value) }
+    : {};
+}
+
 /** Whether an outline holds nothing but code, at any depth. */
 function onlyCode(nodes: OutlineNode[]): boolean {
   return nodes.every((node) => node.kind === "code");
@@ -221,6 +229,10 @@ class OutlineReader {
       kind: "step",
       ...work,
       ...(typeof attempts === "number" ? { attempts } : {}),
+      ...(this.source.string(settings.get("backoff")) === undefined
+        ? {}
+        : { backoff: this.source.string(settings.get("backoff")) }),
+      ...skipOf(this.source.properties(settings.get("onFailure")), this.source),
       ...(emits.length > 0 ? { emits } : {}),
       undo:
         undo && undoContext

@@ -1,16 +1,21 @@
-import type { IndexedWorkflow, Location, OutlineNode } from "@repo/element-index";
+import type { IndexedWorkflow, KeyedNode, Location, OutlineNode } from "@repo/element-index";
 import {
+  ChevronDown,
+  ChevronRight,
+  CircleX,
   Code,
   CornerDownLeft,
   Flag,
   Globe,
-  Hand,
   Hourglass,
   Layers,
   type LucideIcon,
+  Minus,
   Moon,
   OctagonX,
+  Plus,
   Repeat,
+  RotateCw,
   Send,
   Shield,
   Split,
@@ -18,13 +23,21 @@ import {
   Undo2,
   Zap,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "#src/lib/utils";
+
+// The organigramme of the final mockup (V2-organigramme, FINAL-RULES 24 to 27): 300 px nodes, an
+// icon square and the type at the right, wires with an arrow, Si with its two branches side by
+// side, the frames of Essayer and Pour chaque, Pour défaire folded in its step, the end as a pill.
 
 /** A node's identity in the organigramme: its key as the journal has it, or its place. */
 export const nodeId = (node: OutlineNode) =>
   "fullKey" in node ? node.fullKey : `${node.kind}@${node.at.from}`;
+
+/** « ligne 12 », « lignes 12–18 ». */
+export const lines = (at: Location) =>
+  at.line === at.endLine ? `ligne ${at.line}` : `lignes ${at.line}–${at.endLine}`;
 
 /** What a node is, in the editor's words, and its icon (FINAL-RULES 27, 41). */
 export function describe(node: OutlineNode): {
@@ -35,22 +48,14 @@ export function describe(node: OutlineNode): {
 } {
   switch (node.kind) {
     case "step": {
-      const type =
+      const [icon, type] =
         node.does === "http"
-          ? "Appel HTTP"
+          ? [Globe, "Appel HTTP"]
           : node.does === "function"
-            ? "Appeler une fonction"
+            ? [SquareFunction, "Fonction"]
             : node.does === "transaction"
-              ? "Transaction"
-              : "Étape de code";
-      const icon =
-        node.does === "http"
-          ? Globe
-          : node.does === "function"
-            ? SquareFunction
-            : node.does === "transaction"
-              ? Layers
-              : Code;
+              ? [Layers, "Transaction"]
+              : [Code, "Étape de code"];
       return { icon, type, title: node.key, ...(node.detail ? { detail: node.detail } : {}) };
     }
     case "sleep":
@@ -72,17 +77,25 @@ export function describe(node: OutlineNode): {
     case "try":
       return { icon: Shield, type: "Essayer", title: node.key };
     case "emit":
-      return { icon: Send, type: "Émettre", title: node.event ?? "un événement" };
+      return {
+        icon: Send,
+        type: "Émettre",
+        title: "Émettre",
+        ...(node.event ? { detail: node.event } : {}),
+      };
     case "rollback":
       return {
         icon: Undo2,
         type: "Défaire",
-        title: node.scope === "run" ? "tout le run" : "le bloc",
+        title: node.scope === "run" ? "Défaire tout le run" : "Défaire ce bloc",
       };
     case "if":
-      return { icon: Split, type: "Si", title: node.condition };
+      // A condition a step reads has that step's key; any other is shown as it is written.
+      return keyOfCondition(node) === undefined
+        ? { icon: Split, type: "Si", title: node.condition }
+        : { icon: Split, type: "Si", title: keyOfCondition(node) ?? "", detail: node.condition };
     case "for":
-      return { icon: Repeat, type: "Pour chaque", title: node.over };
+      return { icon: Repeat, type: "Pour chaque", title: "Pour chaque", detail: node.over };
     case "fail":
       return {
         icon: OctagonX,
@@ -91,91 +104,331 @@ export function describe(node: OutlineNode): {
         ...(node.message ? { detail: `« ${node.message} »` } : {}),
       };
     case "return":
-      return { icon: CornerDownLeft, type: "Rendre", title: node.value || "rien" };
+      return {
+        icon: CornerDownLeft,
+        type: "Rendre",
+        title: "Rendre",
+        detail: node.value || "rien",
+      };
     case "code":
-      return { icon: Code, type: "Code", title: lines(node.at) };
+      return { icon: Code, type: "Code", title: "Code" };
   }
 }
 
-/** « ligne 12 », « lignes 12–18 ». */
-export const lines = (at: Location) =>
-  at.line === at.endLine ? `ligne ${at.line}` : `lignes ${at.line}–${at.endLine}`;
+/** A condition read by a step of its own (`if (await ctx.step("late", …))`): that step's key. */
+function keyOfCondition(node: Extract<OutlineNode, { kind: "if" }>) {
+  const [check] = node.checks;
+  return node.checks.length === 1 && check && "key" in check ? check.key : undefined;
+}
 
-/** The thin line between two nodes of a flow. */
-const Connector = () => <div aria-hidden className="mx-auto h-5 w-px bg-border" />;
+/** How many keyed parts a list holds, at any depth: « 6 étapes ». */
+function stepsIn(nodes: OutlineNode[]): number {
+  return nodes.reduce((count, node) => {
+    const own = "key" in node ? 1 : 0;
+    switch (node.kind) {
+      case "try":
+        return count + own + stepsIn(node.try) + stepsIn(node.catch) + stepsIn(node.finally);
+      case "if":
+        return count + stepsIn(node.checks) + stepsIn(node.whenTrue) + stepsIn(node.whenFalse);
+      case "for":
+        return count + stepsIn(node.body);
+      default:
+        return count + own;
+    }
+  }, 0);
+}
+
+/** « 3 essais, 2 s puis doublé ». */
+function attemptsOf(node: Extract<KeyedNode, { kind: "step" }>) {
+  if (node.attempts === undefined || node.attempts <= 1) return undefined;
+  const delay = node.backoff?.replace(/^(\d+)(ms|s|m|h|d)$/, "$1 $2");
+  return `${node.attempts} essais${delay ? `, ${delay} puis doublé` : ""}`;
+}
+
+/** The wire from one node to the next: a line and its arrow. */
+function Wire({ height = 18 }: { height?: number }) {
+  return (
+    <span aria-hidden className="flex flex-none flex-col items-center">
+      <span className="w-px bg-wire" style={{ height }} />
+      <svg width="9" height="6" viewBox="0 0 9 6" className="block fill-wire">
+        <path d="M0 0h9L4.5 6z" />
+      </svg>
+    </span>
+  );
+}
+
+/** The square of a node's icon: tinted with the accent when the node is chosen. */
+function IconSquare({ icon: Icon, chosen }: { icon: LucideIcon; chosen: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex size-[22px] flex-none items-center justify-center rounded-md border",
+        chosen
+          ? "border-primary/40 bg-primary/15 text-primary"
+          : "border-border bg-muted text-muted-foreground",
+      )}
+    >
+      <Icon className="size-3.5" />
+    </span>
+  );
+}
+
+/** A line under the first one of a node: muted, indented under the key. */
+function Line({
+  children,
+  mono = false,
+  title,
+}: {
+  children: ReactNode;
+  mono?: boolean;
+  title?: string;
+}) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        "truncate pl-[30px] text-xs whitespace-nowrap text-muted-foreground",
+        mono && "font-mono",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** `POST` as a chip, then the address. */
+function HttpLine({ detail }: { detail: string }) {
+  const [method, ...rest] = detail.split(" ");
+  const url = rest.join(" ");
+  if (!url) return <Line mono>{detail}</Line>;
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 pl-[30px] text-xs whitespace-nowrap text-muted-foreground">
+      <span className="h-[18px] flex-none rounded bg-secondary px-[5px] font-mono text-[10.5px] leading-[18px] font-semibold text-foreground">
+        {method}
+      </span>
+      <span className="truncate" title={url}>
+        {url}
+      </span>
+    </span>
+  );
+}
 
 interface Selection {
   selected: string | undefined;
   onSelect: (node: OutlineNode) => void;
+  /** The text of the file: the first line of a block of code. */
+  text: string | undefined;
 }
 
-/** One node: a button that opens its drawer. */
+/** The first line of code a block holds, as it is written. */
+function firstLine(text: string | undefined, at: Location) {
+  return text
+    ?.slice(at.from, at.to)
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "" && !line.startsWith("//"));
+}
+
+const NODE =
+  "flex w-[300px] max-w-full flex-col gap-1 rounded-[10px] border border-node-border bg-card px-3 py-[9px] text-left text-[12.5px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
+
+/** One node: a button that opens its drawer, and for a step, its Pour défaire folded under it. */
 function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection }) {
-  const { icon: Icon, type, title, detail } = describe(node);
+  const [unfolded, setUnfolded] = useState(false);
+  const { icon, type, title, detail } = describe(node);
   const chosen = selection.selected === nodeId(node);
-  const failing = node.kind === "fail";
-  return (
+  // The key, or the condition of a Si, in mono; the type at the right.
+  const keyed = "key" in node || node.kind === "if";
+  const main = (
     <button
       type="button"
       aria-pressed={chosen}
       onClick={() => selection.onSelect(node)}
       className={cn(
-        "flex w-[300px] max-w-full items-start gap-2 rounded-lg border bg-card px-3 py-2 text-left text-sm outline-none",
-        "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-        chosen && "border-primary ring-1 ring-primary",
-        failing && "border-destructive/50 bg-destructive/10",
-        node.kind === "code" && "border-dashed text-muted-foreground",
+        NODE,
+        node.kind === "step" &&
+          node.undo.length > 0 &&
+          "w-full rounded-b-none border-0 hover:bg-accent",
+        chosen && node.kind !== "step" && "border-primary bg-selected ring-1 ring-primary",
+        chosen &&
+          node.kind === "step" &&
+          node.undo.length === 0 &&
+          "border-primary bg-selected ring-1 ring-primary",
       )}
     >
-      <span
+      <span className="flex items-center gap-2">
+        <IconSquare icon={icon} chosen={chosen} />
+        <span
+          className={cn(
+            "truncate",
+            keyed && "font-mono",
+            keyed && (chosen ? "font-semibold text-foreground" : "font-medium"),
+          )}
+          title={title}
+        >
+          {title}
+        </span>
+        {keyed && (
+          <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">{type}</span>
+        )}
+      </span>
+      {node.kind === "step" && node.does === "http" && detail ? (
+        <HttpLine detail={detail} />
+      ) : node.kind === "code" ? (
+        <>
+          {firstLine(selection.text, node.at) && (
+            <Line mono>{firstLine(selection.text, node.at)}</Line>
+          )}
+          <Line>{lines(node.at)}</Line>
+        </>
+      ) : (
+        detail && (
+          <Line mono={node.kind !== "fail"} title={detail}>
+            {detail}
+          </Line>
+        )
+      )}
+      {node.kind === "step" && attemptsOf(node) && <Line>{attemptsOf(node)}</Line>}
+      {node.kind === "step" && node.skipWith !== undefined && (
+        <Line>
+          en cas d'échec, continuer avec <span className="font-mono">{node.skipWith}</span>
+        </Line>
+      )}
+      {node.kind === "step" &&
+        node.does === "transaction" &&
+        node.emits &&
+        node.emits.length > 0 && (
+          <Line>
+            émet <span className="font-mono">{node.emits.join(", ")}</span>
+          </Line>
+        )}
+    </button>
+  );
+  if (node.kind !== "step" || node.undo.length === 0) return main;
+  const [undo] = node.undo;
+  const undoKey = undo && "key" in undo ? undo.key : "défaire";
+  const undoAttempts = undo?.kind === "step" && undo.attempts ? ` · ${undo.attempts} essais` : "";
+  return (
+    <div
+      className={cn(
+        "w-[300px] max-w-full overflow-hidden rounded-[10px] border border-node-border bg-card",
+        chosen && "border-primary bg-selected ring-1 ring-primary",
+      )}
+    >
+      {main}
+      <button
+        type="button"
+        aria-expanded={unfolded}
+        onClick={() => setUnfolded(!unfolded)}
         className={cn(
-          "flex size-6 shrink-0 items-center justify-center rounded-md border bg-muted",
-          failing && "border-destructive/40 text-destructive",
+          "flex h-[30px] w-full items-center gap-1.5 border-t px-3 text-left text-xs whitespace-nowrap text-muted-foreground hover:bg-accent",
+          chosen ? "border-primary/40" : "border-border",
         )}
       >
-        <Icon aria-hidden className="size-3.5" />
-      </span>
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate">
-          <span className={cn("font-mono", chosen ? "font-semibold" : "font-medium")} title={title}>
-            {title}
-          </span>{" "}
-          <span className="text-xs text-muted-foreground">· {type}</span>
-        </span>
-        {detail && (
-          <span className="truncate font-mono text-xs text-muted-foreground" title={detail}>
-            {detail}
-          </span>
+        {unfolded ? (
+          <ChevronDown aria-hidden className="size-3" />
+        ) : (
+          <ChevronRight aria-hidden className="size-3" />
         )}
-      </span>
-    </button>
+        <Undo2 aria-hidden className="size-3" />
+        Pour défaire : <span className="font-mono text-foreground/85">{undoKey}</span>
+        {undoAttempts}
+      </button>
+      {unfolded && (
+        <div className="flex flex-col items-center border-t border-dashed px-3 py-3">
+          <Flow nodes={node.undo} selection={selection} />
+        </div>
+      )}
+    </div>
   );
 }
 
-/** A frame around nodes: Essayer, En cas d'échec, Toujours, Pour chaque, Pour défaire. */
+/** Échouer: a red node as wide as its words, and where the failure goes inside an Essayer. */
+function FailNode({
+  node,
+  selection,
+  insideTry,
+}: {
+  node: Extract<OutlineNode, { kind: "fail" }>;
+  selection: Selection;
+  insideTry: boolean;
+}) {
+  const chosen = selection.selected === nodeId(node);
+  return (
+    <span className="flex flex-col items-center">
+      <button
+        type="button"
+        aria-pressed={chosen}
+        onClick={() => selection.onSelect(node)}
+        className={cn(
+          "inline-flex w-max min-w-[240px] items-center gap-2 rounded-[10px] border border-destructive/45 bg-destructive/12 px-2.5 py-[9px] text-left text-[12.5px] whitespace-nowrap outline-none hover:bg-destructive/20 focus-visible:ring-2 focus-visible:ring-ring",
+          chosen && "ring-1 ring-primary",
+        )}
+      >
+        <OctagonX aria-hidden className="size-4 flex-none text-destructive" />
+        <span>
+          Échouer {node.status !== undefined && <span className="font-mono">{node.status}</span>}{" "}
+          {node.message && <span>« {node.message} »</span>}
+        </span>
+      </button>
+      {insideTry && (
+        <span className="mt-1 text-[11px] whitespace-nowrap text-muted-foreground">
+          va dans « En cas d'échec »
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A frame around nodes: the parts of Essayer, and Pour chaque. */
 function Frame({
-  label,
-  tone = "default",
+  header,
+  width,
   children,
 }: {
-  label: ReactNode;
-  tone?: "default" | "danger" | "muted";
+  header: ReactNode;
+  width: number;
   children: ReactNode;
 }) {
   return (
     <div
+      className="max-w-full rounded-xl border border-node-border bg-canvas-frame"
+      style={{ width }}
+    >
+      <div className="flex h-10 items-center gap-2 border-b px-3 text-[12.5px]">{header}</div>
+      {children}
+    </div>
+  );
+}
+
+/** « En cas d'échec » and « Toujours »: dashed, their title in capitals. */
+function Part({
+  label,
+  tone,
+  children,
+}: {
+  label: string;
+  tone: "danger" | "muted";
+  children: ReactNode;
+}) {
+  const Icon = tone === "danger" ? CircleX : RotateCw;
+  return (
+    <div
+      role="group"
+      aria-label={label}
       className={cn(
-        "flex flex-col items-center gap-2 rounded-xl border p-3",
-        tone === "danger" && "border-dashed border-destructive/50",
-        tone === "muted" && "border-dashed",
+        "flex flex-col items-center rounded-[10px] border border-dashed px-2.5 pt-2 pb-3",
+        tone === "danger" ? "border-destructive/45" : "border-node-border",
       )}
     >
       <span
         className={cn(
-          "self-start text-xs font-semibold",
+          "mb-1.5 flex h-[22px] items-center gap-1.5 self-stretch text-[10.5px] font-semibold tracking-[0.06em] uppercase",
           tone === "danger" ? "text-destructive" : "text-muted-foreground",
         )}
       >
+        <Icon aria-hidden className="size-[13px]" />
         {label}
       </span>
       {children}
@@ -183,25 +436,68 @@ function Frame({
   );
 }
 
-/** A list of nodes, one under the other, joined by lines. */
+/** One branch of a Si: its half of the bar, its pill, its arrow and its nodes. */
+function Branch({
+  side,
+  label,
+  nodes,
+  selection,
+  insideTry,
+}: {
+  side: "left" | "right";
+  label: string;
+  nodes: OutlineNode[];
+  selection: Selection;
+  insideTry: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        "relative flex flex-col items-center px-2",
+        nodes.length === 0 && "min-w-[120px]",
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "absolute top-0 h-px bg-wire",
+          side === "left" ? "right-0 left-1/2" : "right-1/2 left-0",
+        )}
+      />
+      <span aria-hidden className="h-2.5 w-px bg-wire" />
+      {nodes.length === 0 ? (
+        <span className="rounded-full border border-dashed border-node-border px-[7px] text-[11px] leading-[18px] whitespace-nowrap text-muted-foreground">
+          {label} : rien
+        </span>
+      ) : (
+        <>
+          <span className="rounded-full border border-node-border bg-card px-[7px] text-[11px] leading-[18px]">
+            {label}
+          </span>
+          <Wire height={8} />
+          <Flow nodes={nodes} selection={selection} insideTry={insideTry} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A list of nodes, one under the other, joined by wires. */
 function Flow({
   nodes,
   selection,
-  empty,
+  insideTry = false,
 }: {
   nodes: OutlineNode[];
   selection: Selection;
-  empty?: string;
+  insideTry?: boolean;
 }) {
-  if (nodes.length === 0) {
-    return empty ? <p className="text-xs text-muted-foreground">{empty}</p> : null;
-  }
   return (
     <div className="flex flex-col items-center">
       {nodes.map((node, index) => (
         <div key={nodeId(node)} className="flex flex-col items-center">
-          {index > 0 && <Connector />}
-          <Part node={node} selection={selection} />
+          {index > 0 && <Wire />}
+          <Piece node={node} selection={selection} insideTry={insideTry} />
         </div>
       ))}
     </div>
@@ -209,93 +505,147 @@ function Flow({
 }
 
 /** A node with what it holds: the branches of a Si, the frames of Essayer and Pour chaque. */
-function Part({ node, selection }: { node: OutlineNode; selection: Selection }) {
+function Piece({
+  node,
+  selection,
+  insideTry,
+}: {
+  node: OutlineNode;
+  selection: Selection;
+  insideTry: boolean;
+}) {
   switch (node.kind) {
+    case "fail":
+      return <FailNode node={node} selection={selection} insideTry={insideTry} />;
     case "if":
       return (
         <div className="flex flex-col items-center">
           <NodeCard node={node} selection={selection} />
-          {node.checks.length > 0 && (
-            <div className="mt-2">
-              <Frame label="La condition lit">
-                <Flow nodes={node.checks} selection={selection} />
-              </Frame>
-            </div>
-          )}
-          <Connector />
-          <div className="flex items-start gap-12">
-            <Frame label="Alors">
-              <Flow nodes={node.whenTrue} selection={selection} empty="Rien" />
-            </Frame>
-            <Frame label="Sinon">
-              <Flow nodes={node.whenFalse} selection={selection} empty="Rien" />
-            </Frame>
+          <span aria-hidden className="h-3 w-px bg-wire" />
+          <div
+            role="group"
+            aria-label={`Branches de ${describe(node).title}`}
+            className="grid grid-cols-[max-content_max-content]"
+          >
+            <Branch
+              side="left"
+              label="Alors"
+              nodes={node.whenTrue}
+              selection={selection}
+              insideTry={insideTry}
+            />
+            <Branch
+              side="right"
+              label="Sinon"
+              nodes={node.whenFalse}
+              selection={selection}
+              insideTry={insideTry}
+            />
           </div>
         </div>
       );
     case "for":
       return (
-        <Frame label={`Pour chaque · ${node.over}`}>
-          <Flow nodes={node.body} selection={selection} empty="Rien" />
+        <Frame
+          width={360}
+          header={
+            <>
+              <IconSquare icon={Repeat} chosen={false} />
+              <span className="truncate text-[11.5px] whitespace-nowrap text-muted-foreground">
+                Pour chaque élément de{" "}
+                <span className="font-mono text-foreground">{node.over}</span>
+              </span>
+            </>
+          }
+        >
+          <div className="flex flex-col items-center px-3 py-4">
+            <Flow nodes={node.body} selection={selection} insideTry={insideTry} />
+          </div>
         </Frame>
       );
-    case "try":
+    case "try": {
+      const count = stepsIn(node.try);
       return (
-        <div className="flex flex-col items-center gap-2">
-          <Frame
-            label={
-              <span className="flex items-center gap-1.5">
-                <Shield aria-hidden className="size-3.5" /> Essayer ·{" "}
-                <span className="font-mono">{node.key}</span>
+        <Frame
+          width={460}
+          header={
+            <button
+              type="button"
+              aria-pressed={selection.selected === nodeId(node)}
+              onClick={() => selection.onSelect(node)}
+              className="-mx-3 flex h-full flex-1 items-center gap-2 rounded-t-[11px] px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <IconSquare icon={Shield} chosen={selection.selected === nodeId(node)} />
+              <span className="font-mono font-medium">{node.key}</span>
+              <span className="text-[11.5px] text-muted-foreground">Essayer</span>
+              <span className="ml-auto text-[11.5px] text-muted-foreground">
+                {count} étape{count > 1 ? "s" : ""}
               </span>
-            }
-          >
-            <Flow nodes={node.try} selection={selection} empty="Rien" />
-          </Frame>
-          {node.catch.length > 0 && (
-            <Frame label="En cas d'échec" tone="danger">
-              <Flow nodes={node.catch} selection={selection} />
-            </Frame>
+            </button>
+          }
+        >
+          <div className="flex flex-col items-center px-3 py-4">
+            <Flow nodes={node.try} selection={selection} insideTry={node.catch.length > 0} />
+          </div>
+          {(node.catch.length > 0 || node.finally.length > 0) && (
+            <div className="flex flex-col gap-3 border-t px-3 py-3.5">
+              {node.catch.length > 0 && (
+                <Part label="En cas d'échec" tone="danger">
+                  <Flow nodes={node.catch} selection={selection} />
+                </Part>
+              )}
+              {node.finally.length > 0 && (
+                <Part label="Toujours" tone="muted">
+                  <Flow nodes={node.finally} selection={selection} />
+                </Part>
+              )}
+            </div>
           )}
-          {node.finally.length > 0 && (
-            <Frame label="Toujours" tone="muted">
-              <Flow nodes={node.finally} selection={selection} />
-            </Frame>
-          )}
-        </div>
+        </Frame>
       );
-    case "step":
-      return (
-        <div className="flex flex-col items-center gap-2">
-          <NodeCard node={node} selection={selection} />
-          {node.undo.length > 0 && (
-            <Frame label="Pour défaire" tone="muted">
-              <Flow nodes={node.undo} selection={selection} />
-            </Frame>
-          )}
-        </div>
-      );
+    }
     default:
       return <NodeCard node={node} selection={selection} />;
   }
 }
 
 /** How a workflow starts, at the top of its organigramme. */
-function TriggerCard({ workflow }: { workflow: IndexedWorkflow }) {
+function TriggerNode({
+  workflow,
+  inputFields,
+}: {
+  workflow: IndexedWorkflow;
+  inputFields: string[] | undefined;
+}) {
   const { trigger } = workflow;
-  const [Icon, text] =
-    trigger.type === "event"
-      ? [Zap, trigger.event ?? trigger.reference?.local ?? "un événement"]
-      : trigger.type === "http"
-        ? [Globe, [trigger.method, trigger.path].filter(Boolean).join(" ") || "une requête HTTP"]
-        : trigger.type === "manual"
-          ? [Hand, "à la main"]
-          : [Zap, "déclencheur inconnu"];
+  const event = trigger.type === "event" ? (trigger.event ?? trigger.reference?.local) : undefined;
+  const route =
+    trigger.type === "http" ? [trigger.method, trigger.path].filter(Boolean).join(" ") : undefined;
   return (
-    <div className="flex w-[300px] max-w-full items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-sm">
-      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="text-xs text-muted-foreground">Lancé par</span>
-      <span className="truncate font-mono">{text}</span>
+    <div className={NODE.replace("hover:bg-accent", "")}>
+      <span className="flex items-center gap-2">
+        <IconSquare icon={trigger.type === "http" ? Globe : Zap} chosen={false} />
+        <span className="truncate">
+          {event !== undefined ? (
+            <>
+              Quand <span className="font-mono font-medium">{event}</span> est émis
+            </>
+          ) : route !== undefined ? (
+            "Quand on appelle sa route"
+          ) : trigger.type === "manual" ? (
+            "Lancé à la main"
+          ) : (
+            "Déclencheur inconnu"
+          )}
+        </span>
+        <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">Déclencheur</span>
+      </span>
+      {route && <HttpLine detail={route} />}
+      {inputFields && inputFields.length > 0 && (
+        <Line>
+          entrée <span className="font-mono">{inputFields.join(", ")}</span>
+        </Line>
+      )}
     </div>
   );
 }
@@ -306,28 +656,88 @@ function TriggerCard({ workflow }: { workflow: IndexedWorkflow }) {
  */
 export function Organigram({
   workflow,
+  text,
+  inputFields,
+  drawerOpen = false,
   selected,
   onSelect,
 }: {
   workflow: IndexedWorkflow;
+  /** The text of the file, for the first line of each block of code. */
+  text: string | undefined;
+  /** The fields of the event that starts it, as the index of the branch knows them. */
+  inputFields?: string[] | undefined;
+  /** The room the drawer takes at the right: the chart centres in what it leaves. */
+  drawerOpen?: boolean;
   selected: string | undefined;
   onSelect: (node: OutlineNode) => void;
 }) {
-  const selection = { selected, onSelect };
+  const [zoom, setZoom] = useState(1);
+  const selection = { selected, onSelect, text };
   const answers = workflow.trigger.type === "http";
+  const zoomTo = (next: number) =>
+    setZoom(Math.min(1.5, Math.max(0.5, Math.round(next * 10) / 10)));
   return (
-    <div
-      role="group"
-      aria-label={`Organigramme de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}
-      className="flex min-w-max flex-col items-center p-8"
-    >
-      <TriggerCard workflow={workflow} />
-      <Connector />
-      <Flow nodes={workflow.outline} selection={selection} empty="Aucune étape." />
-      <Connector />
-      <div className="flex items-center gap-2 rounded-full border px-3 py-1 text-xs text-muted-foreground">
-        <Flag aria-hidden className="size-3.5" />
-        {answers ? "Fin · la réponse part" : "Fin"}
+    <div className="relative h-full">
+      <div className={cn("h-full overflow-auto bg-canvas", drawerOpen && "pr-[25rem]")}>
+        <div
+          role="group"
+          aria-label={`Organigramme de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}
+          className="flex min-w-max flex-col items-center px-3 pt-5 pb-16"
+          style={{ zoom }}
+        >
+          <TriggerNode workflow={workflow} inputFields={inputFields} />
+          <Wire />
+          {workflow.outline.length > 0 ? (
+            <>
+              <Flow nodes={workflow.outline} selection={selection} />
+              <Wire />
+            </>
+          ) : null}
+          <span
+            title={
+              answers
+                ? "Lancé par HTTP : la réponse est ce que le workflow rend."
+                : "Lancé par un événement : personne n'attend de réponse."
+            }
+            className="inline-flex h-[34px] items-center gap-2 rounded-full border border-node-border bg-card px-3.5 text-[12.5px] text-muted-foreground"
+          >
+            <Flag aria-hidden className="size-3.5" />
+            {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}
+          </span>
+        </div>
+      </div>
+      <div
+        role="group"
+        aria-label="Zoom"
+        className="absolute bottom-4 left-4 inline-flex items-center gap-0.5 rounded-[9px] border bg-popover p-0.5"
+      >
+        <button
+          type="button"
+          aria-label="Dézoomer"
+          title="Dézoomer"
+          onClick={() => zoomTo(zoom - 0.1)}
+          className="flex size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-accent"
+        >
+          <Minus aria-hidden className="size-4" />
+        </button>
+        <button
+          type="button"
+          title="Revenir à 100 %"
+          onClick={() => setZoom(1)}
+          className="h-7 rounded-[7px] px-1.5 font-mono text-xs tabular-nums hover:bg-accent"
+        >
+          {Math.round(zoom * 100)} %
+        </button>
+        <button
+          type="button"
+          aria-label="Zoomer"
+          title="Zoomer"
+          onClick={() => zoomTo(zoom + 0.1)}
+          className="flex size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-accent"
+        >
+          <Plus aria-hidden className="size-4" />
+        </button>
       </div>
     </div>
   );

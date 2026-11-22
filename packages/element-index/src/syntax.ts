@@ -126,11 +126,11 @@ function unquote(text: string) {
   }
 }
 
-/** The children of a node, its punctuation left out. */
+/** The children of a node, its punctuation and its comments left out. */
 export function children(node: SyntaxNode) {
   const found: SyntaxNode[] = [];
   for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (!/^[[\](){},;.:]$|^⚠$/.test(child.name)) found.push(child);
+    if (!/^[[\](){},;.:]$|^⚠$|Comment$/.test(child.name)) found.push(child);
   }
   return found;
 }

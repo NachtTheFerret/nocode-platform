@@ -158,6 +158,19 @@ export function FilePane({
   const view = usePreference((preferences) => preferences.editorView);
   const organigram = workflow !== undefined && view === "organigram";
   const [chosen, setChosen] = useState<OutlineNode>();
+  // The fields of the event that starts it, for the trigger node: the index of the branch knows them.
+  const startedBy = index.data?.elements.find(
+    (element) =>
+      element.kind === "event" &&
+      workflow?.trigger.type === "event" &&
+      element.name === workflow.trigger.event,
+  );
+  const triggerFields = startedBy?.kind === "event" ? startedBy.fields : undefined;
+  // Shown again after the organigramme, the editor measures its height again: hidden, it kept the
+  // lines it drew then, and the code stopped half way down.
+  useEffect(() => {
+    if (!organigram) requestAnimationFrame(() => handle.current?.measure());
+  }, [organigram]);
   const showCode = (line: number) => {
     setChosen(undefined);
     setPreferences({ editorView: "code" });
@@ -480,18 +493,18 @@ export function FilePane({
       ))}
       {organigram && workflow && (
         <div className="relative min-h-0 flex-1">
-          {/* With the drawer open, the organigramme centres in the room it leaves. */}
-          <div className={cn("h-full overflow-auto bg-muted/20", chosen && "pr-[25rem]")}>
-            <Organigram
-              workflow={workflow}
-              selected={chosen ? nodeId(chosen) : undefined}
-              onSelect={(node) =>
-                setChosen((current) =>
-                  current && nodeId(current) === nodeId(node) ? undefined : node,
-                )
-              }
-            />
-          </div>
+          <Organigram
+            workflow={workflow}
+            text={shown ?? undefined}
+            inputFields={triggerFields}
+            drawerOpen={chosen !== undefined}
+            selected={chosen ? nodeId(chosen) : undefined}
+            onSelect={(node) =>
+              setChosen((current) =>
+                current && nodeId(current) === nodeId(node) ? undefined : node,
+              )
+            }
+          />
           {chosen && (
             <StepDrawer node={chosen} onClose={() => setChosen(undefined)} onShowCode={showCode} />
           )}
@@ -499,7 +512,9 @@ export function FilePane({
       )}
       <div
         className={cn(
-          "min-h-0 flex-1 [--code-leading:1.5] [--code-size:0.8125rem]",
+          // No ceiling here: the editor takes the whole height of the pane (the shared look stops
+          // a block of code at 32 rem, which cut the code half way down a tall screen).
+          "min-h-0 flex-1 [--code-leading:1.5] [--code-max-h:none] [--code-size:0.8125rem]",
           organigram && "hidden",
         )}
       >

@@ -103,22 +103,30 @@ describe("the organigramme of a workflow", () => {
     const organigram = screen.getByRole("group", { name: "Organigramme de ship-order" });
 
     await expect.element(organigram).toBeVisible();
-    await expect.element(organigram.getByText("order.created")).toBeVisible();
-    await expect.element(organigram.getByText(/Essayer · shipping/)).toBeVisible();
+    await expect.element(organigram.getByText("order.created").first()).toBeVisible();
     await expect
-      .element(organigram.getByRole("button", { name: /label · Appel HTTP/ }))
+      .element(organigram.getByRole("button", { name: /shipping Essayer/ }))
       .toBeVisible();
-    await expect.element(organigram.getByText("POST https://carrier.example/labels")).toBeVisible();
     await expect
-      .element(organigram.getByRole("button", { name: /cool_down · Dormir/ }))
+      .element(organigram.getByRole("button", { name: /label Appel HTTP/ }))
+      .toBeVisible();
+    await expect.element(organigram.getByText("https://carrier.example/labels")).toBeVisible();
+    await expect
+      .element(organigram.getByRole("button", { name: /cool_down Dormir/ }))
       .toBeVisible();
     await expect.element(organigram.getByText("En cas d'échec")).toBeVisible();
     await expect
-      .element(organigram.getByRole("button", { name: /shipping\.failed · Émettre/ }))
+      .element(organigram.getByRole("button", { name: /Émettre shipping\.failed/ }))
       .toBeVisible();
-    await expect.element(organigram.getByRole("button", { name: /Si/ })).toBeVisible();
-    await expect.element(organigram.getByRole("button", { name: /400 · Échouer/ })).toBeVisible();
-    await expect.element(organigram.getByText("Fin", { exact: true })).toBeVisible();
+    await expect
+      .element(organigram.getByRole("button", { name: /input.order_id === "" Si/ }))
+      .toBeVisible();
+    await expect
+      .element(organigram.getByRole("button", { name: /Échouer 400 « No order »/ }))
+      .toBeVisible();
+    await expect
+      .element(organigram.getByText("Fin · pas de réponse (lancé par un événement)"))
+      .toBeVisible();
     await expect
       .element(
         screen
@@ -131,7 +139,7 @@ describe("the organigramme of a workflow", () => {
   it("opens the drawer of a part, closes it with Échap, and goes to its line in the code", async () => {
     setPreferences({ editorView: "organigram" });
     const screen = await open(SHIP_ORDER);
-    await screen.getByRole("button", { name: /cool_down · Dormir/ }).click();
+    await screen.getByRole("button", { name: /cool_down Dormir/ }).click();
 
     const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
     await expect.element(drawer.getByText("shipping.try.cool_down")).toBeVisible();
@@ -139,7 +147,7 @@ describe("the organigramme of a workflow", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(drawer).not.toBeInTheDocument();
 
-    await screen.getByRole("button", { name: /cool_down · Dormir/ }).click();
+    await screen.getByRole("button", { name: /cool_down Dormir/ }).click();
     await screen.getByRole("button", { name: "Voir dans le code" }).click();
     await expect
       .element(screen.getByRole("group", { name: "Organigramme de ship-order" }))
@@ -154,6 +162,8 @@ describe("the organigramme of a workflow", () => {
 
     await expect.element(screen.getByText("Ln 1, Col 1")).toBeVisible();
     expect(screen.getByRole("group", { name: "Organigramme de ship-order" }).query()).toBeNull();
+    // The code takes the whole height of the pane: no ceiling, which cut it on a tall screen.
+    expect(getComputedStyle(document.querySelector(".cm-editor")!).maxHeight).toBe("none");
     await screen.getByRole("button", { name: "Organigramme", exact: true }).click();
     await expect
       .element(screen.getByRole("group", { name: "Organigramme de ship-order" }))

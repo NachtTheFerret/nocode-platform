@@ -26,6 +26,11 @@
   --color-code-punctuation: var(--code-punctuation);
   /* An environment named like a production one: a hue no status uses, never the failure red. */
   --color-production: var(--production);
+  /* The canvas of the organigramme, the frames on it, the edge of its nodes and its wires. */
+  --color-canvas: var(--canvas);
+  --color-canvas-frame: var(--canvas-frame);
+  --color-node-border: var(--node-border);
+  --color-wire: var(--wire);
   --color-row-hover: var(--row-hover);
   --color-row-focus: var(--row-focus);
   --color-selected: var(--selected);
@@ -132,6 +137,10 @@
   --selected-border: oklch(0.55 0.15 260);
   /* The shadow at the edge of what scrolls on: a table wider than its box. */
   --edge-shadow: oklch(0 0 0 / 0.16);
+  --canvas: oklch(0.975 0.002 260);
+  --canvas-frame: oklch(0.985 0.002 260);
+  --node-border: oklch(0.86 0.004 260);
+  --wire: oklch(0.62 0.008 260);
 }
 
 :root[data-density="comfort"] {
@@ -234,6 +243,11 @@
   --selected: var(--accent);
   --selected-border: var(--primary);
   --edge-shadow: oklch(0 0 0 / 0.55);
+  /* As the mockup draws them: #0a0b0e, #0f1013, #393a3d and #5f6062. */
+  --canvas: oklch(0.145 0.005 260);
+  --canvas-frame: oklch(0.16 0.005 260);
+  --node-border: oklch(0.34 0.005 260);
+  --wire: oklch(0.48 0.004 260);
 }
 
 /* Motion: three durations, three curves. An element comes in `base` on `enter` and goes in `fast`

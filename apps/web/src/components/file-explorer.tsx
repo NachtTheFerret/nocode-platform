@@ -1,20 +1,26 @@
 import { useQueries } from "@tanstack/react-query";
 import {
-  Braces,
+  Blocks,
   ChevronRight,
+  Cog,
   File,
-  FileCode,
   Folder,
   FolderOpen,
   Link2,
   Lock,
+  type LucideIcon,
   Package,
+  Route,
+  SquareFunction,
+  Table,
+  Workflow,
+  Zap,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { RepositoryTree } from "#src/api/generated/api.schemas";
-import { languageOf, readOnlyReason } from "#src/lib/files";
+import { readOnlyReason } from "#src/lib/files";
 import { cn } from "#src/lib/utils";
 
 type TreeEntry = RepositoryTree["entries"][number];
@@ -33,12 +39,22 @@ type Row =
   | { kind: "entry"; entry: TreeEntry; level: number; setSize: number; position: number }
   | { kind: "loading" | "failed"; folder: string; level: number };
 
+/** What a file is, by its suffix (ADR 0020), as the explorer of the mockup draws it (V3-explorateur). */
+const KINDS: [suffix: string, icon: LucideIcon][] = [
+  [".workflow.ts", Workflow],
+  [".function.ts", SquareFunction],
+  [".event.ts", Zap],
+  [".table.ts", Table],
+  [".module.ts", Blocks],
+  [".controller.ts", Route],
+  [".service.ts", Cog],
+];
+
 function iconOf(entry: TreeEntry, expanded: boolean) {
   if (entry.type === "folder") return expanded ? FolderOpen : Folder;
   if (entry.type === "symlink") return Link2;
   if (entry.type === "submodule") return Package;
-  const language = languageOf(entry.path);
-  return language === "json" ? Braces : language === "text" ? File : FileCode;
+  return KINDS.find(([suffix]) => entry.name.endsWith(suffix))?.[1] ?? File;
 }
 
 /**
@@ -250,7 +266,13 @@ export function FileExplorer({
                 isOpen && "rotate-90",
               )}
             />
-            <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <Icon
+              aria-hidden
+              className={cn(
+                "size-4 shrink-0",
+                entry.path === selected ? "text-primary" : "text-muted-foreground",
+              )}
+            />
             <span className="min-w-0 flex-1 truncate">{entry.name}</span>
             {locked && <Lock aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
             {mark && (

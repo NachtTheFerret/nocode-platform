@@ -246,6 +246,11 @@ describe("the editor of a project", () => {
       .element(tree.getByRole("treeitem", { name: "app.module.ts" }))
       .toHaveAttribute("aria-selected", "true");
     expect(asked).toEqual(["main:", "main:apps", "main:apps/api"]);
+    // Each file says what it is by its icon (V3-explorateur): a module, an ordinary file.
+    const iconOf = (name: string) =>
+      tree.getByRole("treeitem", { name }).element().querySelectorAll("svg")[1]?.classList;
+    expect(iconOf("app.module.ts")).toContain("lucide-blocks");
+    expect(iconOf("package.json")).toContain("lucide-file");
   });
 
   it("opens the folders of the file in its address", async () => {

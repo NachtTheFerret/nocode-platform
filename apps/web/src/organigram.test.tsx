@@ -103,6 +103,8 @@ describe("the organigramme of a workflow", () => {
     const organigram = screen.getByRole("group", { name: "Organigramme de ship-order" });
 
     await expect.element(organigram).toBeVisible();
+    // The editor fills the screen: the page keeps no gutter for a scroll bar it never shows.
+    expect(getComputedStyle(document.documentElement).scrollbarGutter).toBe("auto");
     await expect.element(organigram.getByText("order.created").first()).toBeVisible();
     await expect
       .element(organigram.getByRole("button", { name: /shipping Essayer/ }))
@@ -119,7 +121,7 @@ describe("the organigramme of a workflow", () => {
       .element(organigram.getByRole("button", { name: /Émettre shipping\.failed/ }))
       .toBeVisible();
     await expect
-      .element(organigram.getByRole("button", { name: /input.order_id === "" Si/ }))
+      .element(organigram.getByRole("button", { name: /input.order_id est vide Si/ }))
       .toBeVisible();
     await expect
       .element(organigram.getByRole("button", { name: /Échouer 400 « No order »/ }))

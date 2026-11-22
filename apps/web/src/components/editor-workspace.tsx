@@ -6,6 +6,7 @@ import { useListDrafts } from "#src/api/generated/api";
 import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { ChangesDialog } from "#src/components/changes-dialog";
 import { ChecksStatus } from "#src/components/checks-status";
+import { ElementIndexPanel } from "#src/components/element-index";
 import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
 import { QueryState } from "#src/components/load-state";
@@ -186,6 +187,7 @@ export function EditorWorkspace({
             <p className="text-sm text-muted-foreground">
               Aucun fichier ouvert : choisissez-en un dans l'explorateur.
             </p>
+            <ElementIndexPanel project={project} branch={branch} />
             {list.length > 0 && (
               <div className="flex flex-col gap-2">
                 <h2 className="text-sm font-semibold">Brouillons sur {branch}</h2>

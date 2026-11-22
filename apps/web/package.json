@@ -30,6 +30,7 @@
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
     "@lezer/highlight": "catalog:",
+    "@repo/element-index": "workspace:*",
     "@repo/environment-reader": "workspace:*",
     "@repo/schemas": "workspace:*",
     "@t3-oss/env-core": "catalog:",

@@ -31,6 +31,10 @@ own, and the template version they come from, in `template.json`. Stack decision
 - `packages/environment-reader` what reads the admin API of an environment: the reader, the
   health, the routes. The API reads the environments through it with undici; the console reads
   Local through it from the browser (ADR 0020). Browser-safe, the network given by its caller.
+- `packages/element-index` reads a project's code without running it (ADR 0020): its workflows,
+  functions, events and tables, known by the suffix of their file, the outline of each workflow,
+  and what is wrong. The executor indexes a branch with it; the console reads again the file it
+  opens. Browser-safe, parsed with Lezer.
 - `packages/generator` turns a definition into a whole monorepo, from its own `base/`
   (usage in its README). The platform holds no app of a user: what the generator writes is
   checked in a project apart (`pnpm --filter @repo/generator

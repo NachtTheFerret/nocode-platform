@@ -22,6 +22,7 @@ import {
   useReadRepositoryFile,
 } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
+import { ElementHeading, useElementFile } from "#src/components/element-heading";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-settings";
@@ -137,6 +138,8 @@ export function FilePane({
   const original = file.data?.encoding === "utf-8" ? (file.data.content ?? "") : undefined;
   const drafted = draftData === undefined ? undefined : draftData.content;
   const shown = typed ?? (drafted !== undefined ? drafted : original);
+  // An element file says what it declares, read again from what it shows (ADR 0020).
+  const elementFile = useElementFile(path, shown);
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -284,6 +287,9 @@ export function FilePane({
         <span className="truncate font-mono text-xs text-muted-foreground" title={path}>
           {folderOf(path) || "racine du dépôt"}
         </span>
+        {elementFile?.elements.map((element) => (
+          <ElementHeading key={`${element.kind}:${element.at.from}`} element={element} />
+        ))}
       </div>
       <p role="status" className="shrink-0 text-xs text-muted-foreground">
         {save.state === "saving"
@@ -413,6 +419,13 @@ export function FilePane({
     });
   }
   if (merged !== undefined) notices.push({ key: "merged", tone: "info", content: merged });
+  for (const problem of elementFile?.problems ?? []) {
+    notices.push({
+      key: `element:${problem.code}:${problem.at?.from ?? 0}`,
+      tone: "warn",
+      content: problem.message,
+    });
+  }
 
   return (
     <>

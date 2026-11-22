@@ -565,6 +565,7 @@ function Branch({
 }) {
   return (
     <div
+      data-branch={side}
       className={cn(
         "relative flex flex-col items-center px-2",
         nodes.length === 0 && "min-w-[120px]",
@@ -591,17 +592,89 @@ function Branch({
       {/* A branch that goes on joins the other under the Si; one that fails or answers stops. */}
       {/* Room under the tallest branch before the bar: 16 px, its wire through it on a branch that goes on. */}
       {merges && stops(nodes) && <span aria-hidden className="h-4 flex-none" />}
-      {merges && !stops(nodes) && (
-        <>
-          <span aria-hidden className="min-h-4 w-px flex-1 bg-wire" />
-          <span
-            aria-hidden
-            className={cn(
-              "absolute bottom-0 h-px bg-wire",
-              side === "left" ? "right-0 left-1/2" : "right-1/2 left-0",
-            )}
-          />
-        </>
+      {merges && !stops(nodes) && <span aria-hidden className="min-h-4 w-px flex-1 bg-wire" />}
+    </div>
+  );
+}
+
+/**
+ * The two branches of a Si, each as wide as itself (V2-organigramme). Each draws its half of the bar
+ * on top, from its middle to the other: the stem of the Si, in the middle of the two, falls on it.
+ * The bar that joins them at the bottom runs from the middle of each branch that goes on to the wire
+ * that goes down, in the middle too: measured, since the widths of the two are not the same.
+ */
+function Branches({
+  node,
+  selection,
+  insideTry,
+  followed,
+}: {
+  node: Extract<OutlineNode, { kind: "if" }>;
+  selection: Selection;
+  insideTry: boolean;
+  followed: boolean;
+}) {
+  const grid = useRef<HTMLDivElement>(null);
+  const [join, setJoin] = useState<{ left: number; right: number }>();
+  const leftGoesOn = followed && !stops(node.whenTrue);
+  const rightGoesOn = followed && !stops(node.whenFalse);
+  useLayoutEffect(() => {
+    const element = grid.current;
+    if (!element || !(leftGoesOn || rightGoesOn)) {
+      setJoin(undefined);
+      return;
+    }
+    const measure = () => {
+      const width = element.offsetWidth;
+      const columns = [...element.children].filter(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement && child.dataset.branch !== undefined,
+      );
+      const middles = columns
+        .filter((column) => (column.dataset.branch === "left" ? leftGoesOn : rightGoesOn))
+        .map((column) => column.offsetLeft + column.offsetWidth / 2);
+      const points = [width / 2, ...middles];
+      // In hundredths of the width: the zoom of the chart changes neither.
+      setJoin({
+        left: (Math.min(...points) / width) * 100,
+        right: 100 - (Math.max(...points) / width) * 100,
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [leftGoesOn, rightGoesOn]);
+  return (
+    <div
+      ref={grid}
+      role="group"
+      aria-label={`Branches de ${describe(node).title}`}
+      className="relative grid w-max grid-cols-[max-content_max-content]"
+    >
+      <Branch
+        side="left"
+        label="Alors"
+        nodes={node.whenTrue}
+        selection={selection}
+        insideTry={insideTry}
+        merges={followed}
+      />
+      <Branch
+        side="right"
+        label="Sinon"
+        nodes={node.whenFalse}
+        selection={selection}
+        insideTry={insideTry}
+        merges={followed}
+      />
+      {join && (
+        <span
+          aria-hidden
+          className="absolute bottom-0 h-px bg-wire"
+          style={{ left: `${join.left}%`, right: `${join.right}%` }}
+        />
       )}
     </div>
   );
@@ -660,31 +733,7 @@ function Piece({
         <div className="flex flex-col items-center">
           <NodeCard node={node} selection={selection} />
           <span aria-hidden className="h-3 w-px bg-wire" />
-          {/* Each branch as wide as itself (V2-organigramme): each draws its half of the bar, from its
-              middle to the other, so the bar holds whatever their widths, and the stem of the Si,
-              in the middle of the two, always falls on it. */}
-          <div
-            role="group"
-            aria-label={`Branches de ${describe(node).title}`}
-            className="grid w-max grid-cols-[max-content_max-content]"
-          >
-            <Branch
-              side="left"
-              label="Alors"
-              nodes={node.whenTrue}
-              selection={selection}
-              insideTry={insideTry}
-              merges={followed}
-            />
-            <Branch
-              side="right"
-              label="Sinon"
-              nodes={node.whenFalse}
-              selection={selection}
-              insideTry={insideTry}
-              merges={followed}
-            />
-          </div>
+          <Branches node={node} selection={selection} insideTry={insideTry} followed={followed} />
         </div>
       );
     case "for":

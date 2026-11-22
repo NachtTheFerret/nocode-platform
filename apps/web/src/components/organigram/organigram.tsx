@@ -393,8 +393,9 @@ function Frame({
 }) {
   return (
     <div
-      className="max-w-full rounded-xl border border-node-border bg-canvas-frame"
-      style={{ width }}
+      // As wide as the mockup draws it, or as what it holds: an Essayer inside a Pour chaque.
+      className="w-max rounded-xl border border-node-border bg-canvas-frame"
+      style={{ minWidth: width }}
     >
       <div className="flex h-10 items-center gap-2 border-b px-3 text-[12.5px]">{header}</div>
       {children}

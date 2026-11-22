@@ -11,7 +11,7 @@ import type { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DB } from "#src/database";
-import { CreateOrderWorkflow } from "#src/orders/create-order.workflow";
+import { CreateOrderWorkflow } from "#src/orders/workflows/create-order.workflow";
 import { apiClient, startApp } from "#src/testing";
 import { VALKEY } from "#src/valkey";
 import { ENGINE, WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";

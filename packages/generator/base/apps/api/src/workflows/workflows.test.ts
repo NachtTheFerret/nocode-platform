@@ -4,6 +4,7 @@ import {
   defineEvent,
   defineWorkflow,
   type Engine,
+  Step,
   type WorkflowContext,
   WorkflowError,
 } from "@repo/workflow";
@@ -39,6 +40,25 @@ class GreetWorkflow implements WorkflowRun<{ name: string }, string> {
   }
 }
 
+/** Its step written as a method, which the engine finds with no ctx. */
+@Workflow({
+  slug: "probe-quote",
+  trigger: { type: "http" },
+  input: z.object({ quantity: z.number() }),
+})
+class QuoteWorkflow implements WorkflowRun<{ quantity: number }, string> {
+  constructor(@Inject(Greeter) private readonly greeter: Greeter) {}
+
+  async run(_ctx: WorkflowContext, input: { quantity: number }) {
+    return this.price(input.quantity);
+  }
+
+  @Step()
+  async price(quantity: number) {
+    return `${this.greeter.greet("buyer")}: ${quantity * 5}`;
+  }
+}
+
 @Workflow({
   slug: "probe-on-ping",
   trigger: { type: "event", event: pinged.name },
@@ -65,7 +85,14 @@ class MovedWorkflow implements WorkflowRun {
 
 @Module({
   imports: [WorkflowsModule.forFeature({ events: [pinged] })],
-  providers: [Greeter, GreetWorkflow, OnPingWorkflow, MovedWorkflowV1, MovedWorkflow],
+  providers: [
+    Greeter,
+    GreetWorkflow,
+    QuoteWorkflow,
+    OnPingWorkflow,
+    MovedWorkflowV1,
+    MovedWorkflow,
+  ],
 })
 class ProbeModule {}
 
@@ -82,6 +109,12 @@ describe("the workflows of the modules of the app", () => {
 
   it("runs a workflow a module provides, with what it injects", async () => {
     await expect(app.get(Workflows).run(GreetWorkflow, { name: "Ada" })).resolves.toBe("hello Ada");
+  });
+
+  it("runs a workflow whose step is a method, with what its class injects", async () => {
+    await expect(app.get(Workflows).run(QuoteWorkflow, { quantity: 3 })).resolves.toBe(
+      "hello buyer: 15",
+    );
   });
 
   it("finds the workflows and the events of the modules", () => {

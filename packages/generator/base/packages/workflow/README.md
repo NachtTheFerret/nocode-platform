@@ -119,8 +119,8 @@ Les réglages de `@Step` sont ceux de `ctx.step` (`attempts`, `backoff`, `transa
   masquées (`token`, `password`, `secret`, `apiKey`, `authorization`, `cookie`) ; une fonction des
   arguments choisit, `false` ne montre rien.
 
-Dans l'API Nest, une classe `@Workflow` dont `run` ne prend que l'entrée est appelée ainsi ; son
-module la déclare et l'injecte comme les autres.
+Dans l'API Nest, la méthode `run` d'une classe `@Workflow` reçoit encore `ctx` en premier :
+`run(_ctx, input)`. Ses étapes peuvent déjà être des méthodes `@Step`, et le reste s'importe.
 
 Les règles :
 

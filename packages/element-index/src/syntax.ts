@@ -1,0 +1,163 @@
+import type { SyntaxNode } from "@lezer/common";
+import { parser } from "@lezer/javascript";
+
+import type { Location } from "./types";
+
+const typescript = parser.configure({ dialect: "ts" });
+
+/** A file read once: its text, its tree, and the start of each line. */
+export class Source {
+  readonly top: SyntaxNode;
+  private readonly lineStarts: number[];
+
+  constructor(readonly text: string) {
+    this.top = typescript.parse(text).topNode;
+    this.lineStarts = [0];
+    for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+      this.lineStarts.push(index + 1);
+    }
+  }
+
+  of(node: SyntaxNode) {
+    return this.text.slice(node.from, node.to);
+  }
+
+  /** The line of an offset, from 1. */
+  line(offset: number) {
+    let low = 0;
+    let high = this.lineStarts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if ((this.lineStarts[middle] ?? 0) <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return low + 1;
+  }
+
+  /** Where a node is; from `start` when what it is begins before it (a decorator). */
+  at(node: SyntaxNode, start?: SyntaxNode): Location {
+    const from = Math.min(node.from, start?.from ?? node.from);
+    return { from, to: node.to, line: this.line(from), endLine: this.line(node.to) };
+  }
+
+  /** The value of a literal: a string, a template with no `${}`, a number, a boolean. */
+  literal(node: SyntaxNode | null | undefined): string | number | boolean | undefined {
+    if (!node) return undefined;
+    const text = this.of(node);
+    switch (node.name) {
+      case "String":
+        return unquote(text);
+      case "TemplateString":
+        return node.getChild("Interpolation") ? undefined : text.slice(1, -1);
+      case "Number":
+        return Number(text.replaceAll("_", ""));
+      case "BooleanLiteral":
+        return text === "true";
+      default:
+        return undefined;
+    }
+  }
+
+  string(node: SyntaxNode | null | undefined) {
+    const value = this.literal(node);
+    return typeof value === "string" ? value : undefined;
+  }
+
+  /** A string, or a template whose `${…}` stay as written: `survey.${index}`. */
+  pattern(node: SyntaxNode | null | undefined) {
+    if (!node) return undefined;
+    if (node.name === "TemplateString") return this.of(node).slice(1, -1);
+    return this.string(node);
+  }
+
+  /** The properties of an object literal by name, the spreads left out. */
+  properties(object: SyntaxNode | null | undefined) {
+    const found = new Map<string, SyntaxNode>();
+    if (object?.name !== "ObjectExpression") return found;
+    for (const property of object.getChildren("Property")) {
+      // `async run() {}` starts with its modifier: the name is the first name or literal.
+      const name = children(property).find((child) =>
+        ["PropertyDefinition", "String", "Number"].includes(child.name),
+      );
+      const value =
+        name?.nextSibling?.name === ":" ? name.nextSibling.nextSibling : name?.nextSibling;
+      if (!name || !value) continue;
+      const key = name.name === "PropertyDefinition" ? this.of(name) : this.string(name);
+      if (key !== undefined) found.set(key, value);
+    }
+    return found;
+  }
+
+  /** The strings of an array literal: `["order.created"]`. */
+  strings(node: SyntaxNode | null | undefined) {
+    if (node?.name !== "ArrayExpression") return [];
+    return children(node)
+      .map((item) => this.string(item))
+      .filter((item) => item !== undefined);
+  }
+
+  /** `a.b.c` as `["a", "b", "c"]`, or undefined for anything else. */
+  path(node: SyntaxNode | null | undefined): string[] | undefined {
+    if (!node) return undefined;
+    if (node.name === "VariableName") return [this.of(node)];
+    if (node.name !== "MemberExpression") return undefined;
+    const object = node.firstChild;
+    const property = node.lastChild;
+    const head = this.path(object);
+    if (!head || property?.name !== "PropertyName") return undefined;
+    return [...head, this.of(property)];
+  }
+}
+
+/** `"a"` or `'a'`, with its escapes. */
+function unquote(text: string) {
+  if (text.startsWith('"')) {
+    try {
+      return JSON.parse(text) as string;
+    } catch {
+      return text.slice(1, -1);
+    }
+  }
+  const inner = text.slice(1, -1).replaceAll(/\\'/g, "'").replaceAll(/"/g, '\\"');
+  try {
+    return JSON.parse(`"${inner}"`) as string;
+  } catch {
+    return text.slice(1, -1);
+  }
+}
+
+/** The children of a node, its punctuation left out. */
+export function children(node: SyntaxNode) {
+  const found: SyntaxNode[] = [];
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (!/^[[\](){},;.:]$|^⚠$/.test(child.name)) found.push(child);
+  }
+  return found;
+}
+
+/** The arguments of a call. */
+export function argumentsOf(call: SyntaxNode) {
+  const list = call.getChild("ArgList");
+  return list ? children(list) : [];
+}
+
+/** Every node under `node` (itself included) that `match` accepts, in the order of the text. */
+export function findAll(node: SyntaxNode, match: (candidate: SyntaxNode) => boolean) {
+  const found: SyntaxNode[] = [];
+  const cursor = node.cursor();
+  do {
+    if (match(cursor.node)) found.push(cursor.node);
+  } while (cursor.next() && cursor.from < node.to);
+  return found.filter((candidate) => candidate.from >= node.from && candidate.to <= node.to);
+}
+
+/** The value a variable declaration gives: `const x = <value>`. */
+export function initializerOf(declaration: SyntaxNode) {
+  const equals = declaration.getChild("Equals");
+  return equals?.nextSibling ?? null;
+}
+
+/** An `await` taken off: `await x` is read as `x`. */
+export function awaited(node: SyntaxNode | null | undefined) {
+  return node?.name === "AwaitExpression" ? node.lastChild : node;
+}

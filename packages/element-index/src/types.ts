@@ -1,0 +1,149 @@
+/** Where something is in its file: offsets, and lines from 1. */
+export interface Location {
+  from: number;
+  to: number;
+  line: number;
+  endLine: number;
+}
+
+/** A name imported or declared in a file: where to find what it stands for. */
+export interface Reference {
+  /** The name in the file that uses it. */
+  local: string;
+  /** The module it is imported from, as written (`#src/orders/order-created.event`); none if declared here. */
+  from?: string;
+}
+
+export type Trigger =
+  | { type: "http"; method?: string; path?: string }
+  | { type: "event"; event?: string; reference?: Reference }
+  | { type: "manual" }
+  | { type: "unknown" };
+
+/**
+ * What a workflow does, in the order of its code: its calls to the context (each with its key),
+ * its conditions, loops, failures and answer, and the rest as code.
+ */
+export type OutlineNode =
+  | KeyedNode
+  | { kind: "emit"; at: Location; event?: string }
+  | { kind: "rollback"; at: Location; scope: "block" | "run" }
+  | {
+      kind: "if";
+      at: Location;
+      condition: string;
+      checks: OutlineNode[];
+      whenTrue: OutlineNode[];
+      whenFalse: OutlineNode[];
+    }
+  | { kind: "for"; at: Location; over: string; body: OutlineNode[] }
+  | { kind: "fail"; at: Location; status?: number; message?: string }
+  | { kind: "return"; at: Location; value: string }
+  | { kind: "code"; at: Location };
+
+export type KeyedNode = {
+  /** Its key in the call, as written: `label`. */
+  key: string;
+  /** With its scopes, as the journal has it: `shipping.try.label`; a loop's index is `*`. */
+  fullKey: string;
+  at: Location;
+} & (
+  | {
+      kind: "step";
+      /** What its function does, when the reader knows it. */
+      does: "code" | "http" | "function" | "transaction";
+      /** `POST https://carrier.example/labels`, or the function called. */
+      detail?: string;
+      attempts?: number;
+      /** What its function emits, inside it: a transaction's emissions leave with its writes. */
+      emits?: string[];
+      undo: OutlineNode[];
+    }
+  | { kind: "sleep"; duration?: string }
+  | { kind: "wait"; event?: string; timeout?: string }
+  | { kind: "try"; try: OutlineNode[]; catch: OutlineNode[]; finally: OutlineNode[] }
+);
+
+export interface IndexedWorkflow {
+  kind: "workflow";
+  path: string;
+  at: Location;
+  /** The class, or the variable of `defineWorkflow`. */
+  declaredAs?: string;
+  slug?: string;
+  name?: string;
+  version: number;
+  trigger: Trigger;
+  description?: string;
+  /** What it says it emits and waits for, in its decorator. */
+  declared: { emits: string[]; waits: string[] };
+  /** What its code emits and waits for. */
+  emits: string[];
+  waits: string[];
+  outline: OutlineNode[];
+}
+
+export interface IndexedFunction {
+  kind: "function";
+  path: string;
+  at: Location;
+  declaredAs?: string;
+  slug?: string;
+  name?: string;
+}
+
+export interface IndexedEvent {
+  kind: "event";
+  path: string;
+  at: Location;
+  declaredAs?: string;
+  name?: string;
+  description?: string;
+  fields: string[];
+}
+
+export interface IndexedTable {
+  kind: "table";
+  path: string;
+  at: Location;
+  declaredAs?: string;
+  name?: string;
+  columns: { name: string; type: string; at: Location }[];
+}
+
+export type IndexedElement = IndexedWorkflow | IndexedFunction | IndexedEvent | IndexedTable;
+export type ElementKind = IndexedElement["kind"];
+
+/** A NestJS module: the classes it registers, for the workflows that are in none. */
+export interface IndexedModule {
+  path: string;
+  at: Location;
+  declaredAs?: string;
+  providers: Reference[];
+}
+
+export interface Problem {
+  severity: "error" | "warning";
+  /** Stable, for the tests and the console: `duplicate-slug`. */
+  code: string;
+  /** In French, for the editor. */
+  message: string;
+  path: string;
+  at?: Location;
+}
+
+/** What one file holds. */
+export interface IndexedFile {
+  path: string;
+  elements: IndexedElement[];
+  modules: IndexedModule[];
+  /** The names this file imports, and where from. */
+  imports: Record<string, string>;
+  problems: Problem[];
+}
+
+/** What a whole branch holds. */
+export interface ProjectIndex {
+  elements: IndexedElement[];
+  problems: Problem[];
+}

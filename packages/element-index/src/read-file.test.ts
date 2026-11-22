@@ -1,0 +1,347 @@
+import { describe, expect, it } from "vitest";
+
+import { combine, indexProject, kindOfPath, readFile } from "./index";
+import type { IndexedWorkflow, OutlineNode } from "./types";
+
+// What the reader makes of code written as the generator writes it, and as a person might.
+
+const SHIP_ORDER = `import { httpRequest } from "@repo/workflow/runtime";
+import { WorkflowError, type WorkflowContext } from "@repo/workflow";
+import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
+import { orderCreatedEvent } from "#src/orders/order-created.event";
+
+@Workflow({
+  slug: "ship-order",
+  name: "Expédier une commande",
+  version: 2,
+  trigger: { type: "event", event: orderCreatedEvent.name },
+  input: orderCreatedEvent.schema,
+  emits: ["shipping.failed"],
+  waits: ["order.delivered"],
+})
+export class ShipOrderWorkflow implements WorkflowRun<unknown> {
+  async run(ctx: WorkflowContext, input: { order_id: string }) {
+    const invoice = await ctx.step("invoice", (stepInfo) => sendInvoice.run({ ...stepInfo }, input));
+    await ctx.try("shipping", {
+      steps: async (tryCtx) => {
+        await tryCtx.step(
+          "label",
+          (stepInfo) => httpRequest({ method: "POST", url: "https://carrier.example/labels" }, stepInfo),
+          {
+            attempts: 3,
+            undo: async (undoCtx, label) => {
+              await undoCtx.step("cancel_label", (stepInfo) => httpRequest({ method: "DELETE", url: \`https://carrier.example/labels/\${label.body.id}\` }, stepInfo));
+            },
+          },
+        );
+        await tryCtx.sleep("cool_down", "1h");
+        const delivered = await tryCtx.waitFor("delivered", "order.delivered", { match: { order_id: input.order_id }, timeout: "7d" });
+        if (await tryCtx.step("late", async () => delivered === null)) {
+          throw new WorkflowError(504, "Never delivered");
+        }
+      },
+      catch: async (catchCtx) => {
+        await catchCtx.rollback({ scope: "block" });
+        await catchCtx.emit("shipping.failed", { order_id: input.order_id });
+      },
+      finally: async (finallyCtx) => {
+        await finallyCtx.step("report", async () => ({ done: true }), { transactional: true });
+      },
+    });
+    const rounds = await ctx.step("survey", async () => [1, 2, 3]);
+    for (const [index, round] of rounds.entries()) {
+      const loopCtx = ctx.scope(\`survey.\${index}\`);
+      await loopCtx.step("ask", async () => round);
+    }
+    console.log(invoice);
+    return invoice;
+  }
+}
+`;
+
+const keysOf = (outline: OutlineNode[]): string[] =>
+  outline.flatMap((node) => {
+    const own = "fullKey" in node ? [node.fullKey] : [];
+    switch (node.kind) {
+      case "step":
+        return [...own, ...keysOf(node.undo)];
+      case "try":
+        return [...own, ...keysOf(node.try), ...keysOf(node.catch), ...keysOf(node.finally)];
+      case "if":
+        return [...keysOf(node.checks), ...keysOf(node.whenTrue), ...keysOf(node.whenFalse)];
+      case "for":
+        return keysOf(node.body);
+      default:
+        return own;
+    }
+  });
+
+function workflowOf(path: string, text: string) {
+  const [element] = readFile(path, text).elements;
+  expect(element?.kind).toBe("workflow");
+  return element as IndexedWorkflow;
+}
+
+describe("readFile", () => {
+  it("knows an element by the suffix of its file, in any folder", () => {
+    expect(kindOfPath("apps/api/src/orders/ship-order.workflow.ts")).toBe("workflow");
+    expect(kindOfPath("apps/api/src/x/order-paid.event.ts")).toBe("event");
+    expect(kindOfPath("packages/db/src/tables/orders.table.ts")).toBe("table");
+    expect(kindOfPath("apps/api/src/billing/send-invoice.function.ts")).toBe("function");
+    expect(kindOfPath("apps/api/src/orders/orders.module.ts")).toBe("module");
+    expect(kindOfPath("apps/api/src/orders/workflows/ship-order.ts")).toBeUndefined();
+    expect(readFile("README.md", "# x").elements).toEqual([]);
+  });
+
+  it("reads a workflow's identity from its decorator, even before export class", () => {
+    const workflow = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
+
+    expect(workflow).toMatchObject({
+      declaredAs: "ShipOrderWorkflow",
+      slug: "ship-order",
+      name: "Expédier une commande",
+      version: 2,
+      trigger: {
+        type: "event",
+        reference: { local: "orderCreatedEvent", from: "#src/orders/order-created.event" },
+      },
+      declared: { emits: ["shipping.failed"], waits: ["order.delivered"] },
+      emits: ["shipping.failed"],
+      waits: ["order.delivered"],
+    });
+    expect(workflow.at.line).toBe(6);
+  });
+
+  it("outlines the calls of the context with their keys as the journal has them", () => {
+    const workflow = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
+
+    expect(keysOf(workflow.outline)).toEqual([
+      "invoice",
+      "shipping",
+      "shipping.try.label",
+      "undo:shipping.try.label.cancel_label",
+      "shipping.try.cool_down",
+      "shipping.try.delivered",
+      "shipping.try.late",
+      "shipping.finally.report",
+      "survey",
+      "survey.*.ask",
+    ]);
+  });
+
+  it("says what each step does, its conditions, loops, failures and answer", () => {
+    const { outline } = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
+    const [invoice, shipping, survey, loop, code, answer] = outline;
+
+    expect(invoice).toMatchObject({ kind: "step", does: "function", detail: "sendInvoice" });
+    expect(shipping?.kind).toBe("try");
+    if (shipping?.kind !== "try") return;
+    const [label, coolDown, delivered, check] = shipping.try;
+    expect(label).toMatchObject({
+      kind: "step",
+      does: "http",
+      detail: "POST https://carrier.example/labels",
+      attempts: 3,
+    });
+    expect(label?.kind === "step" && label.undo[0]).toMatchObject({
+      does: "http",
+      detail: "DELETE https://carrier.example/labels/${label.body.id}",
+    });
+    expect(coolDown).toMatchObject({ kind: "sleep", duration: "1h" });
+    expect(delivered).toMatchObject({ kind: "wait", event: "order.delivered", timeout: "7d" });
+    expect(check).toMatchObject({
+      kind: "if",
+      condition: 'await tryCtx.step("late", async () => delivered === null)',
+      whenTrue: [{ kind: "fail", status: 504, message: "Never delivered" }],
+      whenFalse: [],
+    });
+    expect(shipping.catch.map((node) => node.kind)).toEqual(["rollback", "emit"]);
+    expect(shipping.finally).toMatchObject([{ kind: "step", does: "transaction" }]);
+    expect(survey).toMatchObject({ kind: "step", key: "survey", does: "code" });
+    expect(loop).toMatchObject({ kind: "for", over: "rounds.entries()" });
+    expect(code?.kind).toBe("code");
+    expect(answer).toMatchObject({ kind: "return", value: "invoice" });
+  });
+
+  it("keeps the lines of each part, for the frames of the steps and the breakpoints", () => {
+    const { outline } = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
+    const shipping = outline[1];
+
+    expect(outline[0]?.at.line).toBe(17);
+    expect(shipping?.at).toMatchObject({ line: 18, endLine: 43 });
+  });
+
+  it("reads defineWorkflow as well as the decorator", () => {
+    const workflow = workflowOf(
+      "apps/api/src/ping.workflow.ts",
+      `export const ping = defineWorkflow({
+  slug: "ping",
+  trigger: { type: "event", event: "pinged" },
+  input: z.object({}),
+  async run(ctx) {
+    await ctx.sleep("wait", "1s");
+  },
+});`,
+    );
+
+    expect(workflow).toMatchObject({
+      declaredAs: "ping",
+      slug: "ping",
+      version: 1,
+      trigger: { type: "event", event: "pinged" },
+    });
+    expect(keysOf(workflow.outline)).toEqual(["wait"]);
+  });
+
+  it("reads the route of an HTTP workflow and its description", () => {
+    const workflow = workflowOf(
+      "apps/api/src/orders/create-order.workflow.ts",
+      `@Workflow({ slug: "create-order", trigger: { type: "http" }, route: { method: "POST", path: "/orders" }, description: "Crée une commande." })
+export class CreateOrderWorkflow {}`,
+    );
+
+    expect(workflow).toMatchObject({
+      trigger: { type: "http", method: "POST", path: "/orders" },
+      description: "Crée une commande.",
+      outline: [],
+    });
+  });
+
+  it("says what it cannot read, and a file whose suffix promises an element it does not declare", () => {
+    const read = readFile(
+      "apps/api/src/orders/odd.workflow.ts",
+      `const SLUG = "odd";
+@Workflow({ slug: SLUG, trigger: { type: "manual" } })
+export class OddWorkflow {}`,
+    );
+    expect(read.problems.map((problem) => problem.code)).toEqual(["slug-not-literal"]);
+    expect(read.elements[0]).toMatchObject({ trigger: { type: "manual" } });
+
+    expect(
+      readFile("apps/api/src/orders/empty.workflow.ts", "export const x = 1;").problems,
+    ).toMatchObject([{ code: "no-workflow", severity: "warning" }]);
+  });
+
+  it("reads an event, its fields and its description", () => {
+    const [event] = readFile(
+      "apps/api/src/orders/order-created.event.ts",
+      `export const orderCreatedEvent = defineEvent("order.created", z.object({ order_id: z.uuid(), "quantity": z.int() }), { description: "Commande créée" });`,
+    ).elements;
+
+    expect(event).toMatchObject({
+      kind: "event",
+      declaredAs: "orderCreatedEvent",
+      name: "order.created",
+      description: "Commande créée",
+      fields: ["order_id", "quantity"],
+    });
+  });
+
+  it("reads a table and the type of its columns", () => {
+    const [table] = readFile(
+      "packages/db/src/tables/orders.table.ts",
+      `export const ordersTable = snakeCase.table("orders", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  quantity: integer().notNull(),
+  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});`,
+    ).elements;
+
+    expect(table).toMatchObject({
+      kind: "table",
+      name: "orders",
+      columns: [
+        { name: "id", type: "uuid" },
+        { name: "quantity", type: "integer" },
+        { name: "created_at", type: "timestamp" },
+      ],
+    });
+  });
+
+  it("reads half-typed code without failing", () => {
+    const read = readFile(
+      "apps/api/src/orders/ship-order.workflow.ts",
+      SHIP_ORDER.replace(
+        'await tryCtx.sleep("cool_down", "1h");',
+        'await tryCtx.sleep("cool_down", ',
+      ),
+    );
+
+    expect(read.elements[0]).toMatchObject({ slug: "ship-order" });
+  });
+});
+
+describe("indexProject", () => {
+  const event = {
+    path: "apps/api/src/orders/order-created.event.ts",
+    text: `export const orderCreatedEvent = defineEvent("order.created", z.object({}));`,
+  };
+  const module = {
+    path: "apps/api/src/orders/orders.module.ts",
+    text: `import { ShipOrderWorkflow } from "#src/orders/ship-order.workflow";
+@Module({ providers: [ShipOrderWorkflow] })
+export class OrdersModule {}`,
+  };
+  const workflow = { path: "apps/api/src/orders/ship-order.workflow.ts", text: SHIP_ORDER };
+
+  it("gives a trigger the name of the event it imports", () => {
+    const index = indexProject([event, module, workflow]);
+
+    expect(index.elements.find((element) => element.kind === "workflow")).toMatchObject({
+      trigger: { type: "event", event: "order.created" },
+    });
+    expect(index.problems).toEqual([]);
+  });
+
+  it("finds a workflow that no module registers, and a trigger that names no event", () => {
+    const codes = indexProject([workflow]).problems.map((problem) => problem.code);
+
+    expect(codes).toEqual(["trigger-event-unknown", "workflow-in-no-module"]);
+  });
+
+  it("finds the same slug twice in the same version, but not an old version kept beside", () => {
+    const kept = {
+      path: "apps/api/src/orders/ship-order.v1.workflow.ts",
+      text: SHIP_ORDER.replace("version: 2", "version: 1"),
+    };
+    const copy = { path: "apps/api/src/orders/ship-order-copy.workflow.ts", text: SHIP_ORDER };
+    const keptModule = {
+      ...module,
+      text: `import { ShipOrderWorkflow } from "#src/orders/ship-order.workflow";
+import { ShipOrderWorkflow as Kept } from "#src/orders/ship-order.v1.workflow";
+@Module({ providers: [ShipOrderWorkflow, Kept] })
+export class OrdersModule {}`,
+    };
+
+    expect(
+      indexProject([event, keptModule, workflow, kept]).problems.map((problem) => problem.code),
+    ).not.toContain("duplicate-workflow");
+    expect(
+      indexProject([event, module, workflow, copy]).problems.filter(
+        (problem) => problem.code === "duplicate-workflow",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("compares what a decorator says it emits and waits for with what the code does", () => {
+    const silent = {
+      ...workflow,
+      text: SHIP_ORDER.replace(
+        'await catchCtx.emit("shipping.failed", { order_id: input.order_id });',
+        "",
+      ).replace('waits: ["order.delivered"]', "waits: []"),
+    };
+
+    expect(indexProject([event, module, silent]).problems.map((problem) => problem.code)).toEqual([
+      "declared-emits-unused",
+      "undeclared-waits",
+    ]);
+  });
+
+  it("reads drafts over the files of the branch, without changing what was read", () => {
+    const read = [readFile(event.path, event.text), readFile(workflow.path, workflow.text)];
+
+    expect(combine(read).elements[1]).toMatchObject({ trigger: { event: "order.created" } });
+    expect(read[1]?.elements[0]).not.toHaveProperty("trigger.event");
+  });
+});

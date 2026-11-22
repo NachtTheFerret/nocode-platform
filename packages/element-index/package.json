@@ -1,0 +1,25 @@
+{
+  "name": "@repo/element-index",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "oxlint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@lezer/common": "catalog:",
+    "@lezer/javascript": "catalog:"
+  },
+  "devDependencies": {
+    "@repo/definition": "workspace:*",
+    "@repo/generator": "workspace:*",
+    "@repo/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,17 +1,34 @@
 import { useQueries } from "@tanstack/react-query";
 import {
   Blocks,
+  BookOpen,
   ChevronRight,
+  CodeXml,
   Cog,
+  Container,
+  Database,
   File,
+  FileBraces,
+  FileCode,
+  FileCog,
+  FileLock,
+  FileSpreadsheet,
+  FileText,
+  FlaskConical,
   Folder,
   FolderOpen,
+  GitBranch,
+  Image,
+  KeyRound,
   Link2,
   Lock,
   type LucideIcon,
   Package,
+  Palette,
   Route,
+  Scale,
   SquareFunction,
+  SquareTerminal,
   Table,
   Workflow,
   Zap,
@@ -39,22 +56,48 @@ type Row =
   | { kind: "entry"; entry: TreeEntry; level: number; setSize: number; position: number }
   | { kind: "loading" | "failed"; folder: string; level: number };
 
-/** What a file is, by its suffix (ADR 0020), as the explorer of the mockup draws it (V3-explorateur). */
-const KINDS: [suffix: string, icon: LucideIcon][] = [
-  [".workflow.ts", Workflow],
-  [".function.ts", SquareFunction],
-  [".event.ts", Zap],
-  [".table.ts", Table],
-  [".module.ts", Blocks],
-  [".controller.ts", Route],
-  [".service.ts", Cog],
+/**
+ * What a file is, by its name, the first that matches: the elements of the tool by their suffix
+ * (ADR 0020) and the NestJS files, as the explorer of the mockup draws them (V3-explorateur), then
+ * the tests, the files a tool knows by name, and the rest by their extension.
+ */
+const KINDS: [name: RegExp, icon: LucideIcon][] = [
+  [/.workflow.ts$/, Workflow],
+  [/.function.ts$/, SquareFunction],
+  [/.event.ts$/, Zap],
+  [/.table.ts$/, Table],
+  [/.module.ts$/, Blocks],
+  [/.controller.ts$/, Route],
+  [/.service.ts$/, Cog],
+  [/.(test|spec).[cm]?[jt]sx?$/, FlaskConical],
+  [/^package.json$/, Package],
+  [/^(pnpm-lock.yaml|package-lock.json|yarn.lock|bun.lockb?)$/, FileLock],
+  [/^(Dockerfile.*|.dockerignore|(docker-)?compose(..+)?.ya?ml)$/, Container],
+  [/^.env/, KeyRound],
+  [/^.git(ignore|attributes|modules)$/, GitBranch],
+  [/^(README|CHANGELOG)(..+)?$/i, BookOpen],
+  [/^(LICEN[CS]E|COPYING)(..+)?$/i, Scale],
+  [
+    /^(tsconfig.*.json|.+.config.[cm]?[jt]s|turbo.jsonc?|nest-cli.json|pnpm-workspace.yaml|lefthook.ya?ml|.[a-z]+rc(.[a-z]+)?|.editorconfig)$/,
+    FileCog,
+  ],
+  [/.[cm]?[jt]sx?$/, FileCode],
+  [/.jsonc?$/, FileBraces],
+  [/.(md|mdx|txt)$/, FileText],
+  [/.(ya?ml|toml|ini)$/, FileCog],
+  [/.sql$/, Database],
+  [/.(css|scss)$/, Palette],
+  [/.(png|jpe?g|gif|webp|avif|ico|svg)$/, Image],
+  [/.(html?|xml)$/, CodeXml],
+  [/.(sh|ps1|bat|cmd)$/, SquareTerminal],
+  [/.(csv|tsv)$/, FileSpreadsheet],
 ];
 
 function iconOf(entry: TreeEntry, expanded: boolean) {
   if (entry.type === "folder") return expanded ? FolderOpen : Folder;
   if (entry.type === "symlink") return Link2;
   if (entry.type === "submodule") return Package;
-  return KINDS.find(([suffix]) => entry.name.endsWith(suffix))?.[1] ?? File;
+  return KINDS.find(([name]) => name.test(entry.name))?.[1] ?? File;
 }
 
 /**

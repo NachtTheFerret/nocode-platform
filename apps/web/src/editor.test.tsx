@@ -246,11 +246,16 @@ describe("the editor of a project", () => {
       .element(tree.getByRole("treeitem", { name: "app.module.ts" }))
       .toHaveAttribute("aria-selected", "true");
     expect(asked).toEqual(["main:", "main:apps", "main:apps/api"]);
-    // Each file says what it is by its icon (V3-explorateur): a module, an ordinary file.
+    // Each file says what it is by its icon (V3-explorateur): a module, a file of code, a file a
+    // tool knows by its name, the lock of the packages, a JSON file, an image.
     const iconOf = (name: string) =>
       tree.getByRole("treeitem", { name }).element().querySelectorAll("svg")[1]?.classList;
     expect(iconOf("app.module.ts")).toContain("lucide-blocks");
-    expect(iconOf("package.json")).toContain("lucide-file");
+    expect(iconOf("missing.ts")).toContain("lucide-file-code");
+    expect(iconOf("package.json")).toContain("lucide-package");
+    expect(iconOf("pnpm-lock.yaml, lecture seule")).toContain("lucide-file-lock");
+    expect(iconOf("huge.json")).toContain("lucide-file-braces");
+    expect(iconOf("logo.png")).toContain("lucide-image");
   });
 
   it("opens the folders of the file in its address", async () => {

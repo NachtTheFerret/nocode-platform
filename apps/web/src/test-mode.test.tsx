@@ -437,7 +437,8 @@ describe("the test mode of the editor", () => {
     await expect
       .element(screen.getByRole("tablist", { name: "Outils du mode test" }))
       .toBeVisible();
-    await expect.element(screen.getByRole("tab", { name: "Événements" })).toBeVisible();
+    // « Événements 1 » once the emissions are read: the name says their count after it.
+    await expect.element(screen.getByRole("tab", { name: /^Événements/ })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Base de Local" }).query()).toBeNull();
     expect(screen.getByRole("button", { name: /Réinitialiser la base/ }).query()).toBeNull();
   });

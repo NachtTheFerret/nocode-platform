@@ -1,5 +1,8 @@
 import { QueryClient } from "@tanstack/react-query";
 
+import { getListProjectsQueryKey } from "#src/api/generated/api";
+import { followProjects } from "#src/lib/local/relay";
+
 /** The generated client throws an Error with the HTTP status for any response other than 2xx. */
 function isClientError(error: unknown) {
   return (
@@ -12,7 +15,7 @@ function isClientError(error: unknown) {
 }
 
 export function createQueryClient() {
-  return new QueryClient({
+  const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
         // A 4xx answer will not change by asking again; a network or server error may.
@@ -20,4 +23,7 @@ export function createQueryClient() {
       },
     },
   });
+  // The relay of the browser tells Local from the list of the projects the pages read (ADR 0020).
+  followProjects(queryClient, getListProjectsQueryKey());
+  return queryClient;
 }

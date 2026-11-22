@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
+import { kindOfPath } from "@repo/element-index";
+
 import { CommandError, type CommandResult, GIT_DEV_NULL } from "#src/command";
 import { branchName, InvalidRequest, objectId, repoPath } from "#src/names";
 
@@ -221,6 +223,59 @@ export class Repository {
       (a, b) =>
         Number(b.type === "folder") - Number(a.type === "folder") || a.name.localeCompare(b.name),
     );
+  }
+
+  /**
+   * The element files of a branch, known by their suffix (`.workflow.ts`…), and its NestJS modules,
+   * as text: what the element index reads. Read in one `git cat-file --batch`; a file over
+   * `limits.bytes`, one that is not UTF-8, and those past `limits.files` are left out.
+   */
+  async elementSources(branch: string, limits: { files: number; bytes: number }) {
+    const head = await this.requireHead(branch);
+    const { stdout } = await this.git(["ls-tree", "-r", "-z", "--long", head], {
+      maxOutput: 64 * 1024 * 1024,
+    });
+    const listed = stdout
+      .toString()
+      .split("\0")
+      .filter(Boolean)
+      .flatMap((record) => {
+        const tab = record.indexOf("\t");
+        const [mode, kind, sha, size] = record.slice(0, tab).split(/\s+/);
+        const path = record.slice(tab + 1);
+        const element = kindOfPath(path) !== undefined;
+        if (kind !== "blob" || mode === "120000" || !element || path.includes("node_modules/"))
+          return [];
+        return [{ path, sha: objectId(sha!), size: Number(size) }];
+      });
+    const kept = listed.filter((file) => file.size <= limits.bytes).slice(0, limits.files);
+    const truncated = kept.length < listed.length;
+    const files: { path: string; text: string }[] = [];
+    if (kept.length > 0) {
+      const total = kept.reduce((sum, file) => sum + file.size + 64, 0);
+      const batch = await this.git(["cat-file", "--batch"], {
+        input: `${kept.map((file) => file.sha).join("\n")}\n`,
+        maxOutput: total + 1024,
+      });
+      let offset = 0;
+      const output = batch.stdout;
+      for (const file of kept) {
+        const end = output.indexOf(10, offset);
+        if (end === -1) break;
+        const size = Number(output.subarray(offset, end).toString().split(" ")[2]);
+        const content = output.subarray(end + 1, end + 1 + size);
+        offset = end + 1 + size + 1;
+        try {
+          files.push({
+            path: file.path,
+            text: new TextDecoder("utf-8", { fatal: true }).decode(content),
+          });
+        } catch {
+          // Not text: an element file is TypeScript, so this one is left out.
+        }
+      }
+    }
+    return { head, files, truncated: truncated || files.length < kept.length };
   }
 
   /** A file on a branch, as text when it is UTF-8 without a NUL byte. */

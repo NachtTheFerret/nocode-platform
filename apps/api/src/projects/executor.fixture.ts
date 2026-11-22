@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
+import { indexProject, kindOfPath } from "@repo/element-index";
 import { CONFLICT_MARKER, type Job } from "@repo/schemas";
 
 import {
@@ -205,6 +206,27 @@ export class FakeExecutor implements Public<ExecutorClient> {
       commit: this.workspace(projectId).branches.get(branch)!,
       encoding: "utf-8" as const,
       content,
+    };
+  }
+
+  /** The index as the executor gives it: read from the files of the branch, without outlines. */
+  async index(projectId: string, branch: string) {
+    this.record("index", projectId);
+    const files = this.files(projectId, branch);
+    const read = [...files]
+      .filter(([path]) => kindOfPath(path) !== undefined)
+      .map(([path, text]) => ({ path, text }));
+    const { elements, problems } = indexProject(read);
+    return {
+      branch,
+      head: this.workspace(projectId).branches.get(branch)!,
+      elements: elements.map((element) => {
+        if (element.kind !== "workflow") return element;
+        const { outline: _outline, declared: _declared, ...summary } = element;
+        return summary;
+      }),
+      problems,
+      truncated: false,
     };
   }
 

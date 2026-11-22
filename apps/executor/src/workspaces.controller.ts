@@ -89,6 +89,8 @@ const readSchema = z.object({
   path: z.string().max(1024).default(""),
 });
 
+const indexSchema = z.object({ branch: z.string().min(1).max(200) });
+
 const commitSchema = z.object({
   branch: z.string().min(1).max(200),
   parent: z.string().length(40).nullable(),
@@ -209,6 +211,14 @@ export class WorkspacesController {
     @Query({ schema: readSchema }) query: z.output<typeof readSchema>,
   ) {
     return this.workspaces.tree(projectId, query.branch, query.path);
+  }
+
+  @Get("index")
+  readIndex(
+    @Param("projectId") projectId: string,
+    @Query({ schema: indexSchema }) query: z.output<typeof indexSchema>,
+  ) {
+    return this.workspaces.index(projectId, query.branch);
   }
 
   @Get("file")

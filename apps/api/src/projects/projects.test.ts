@@ -2647,6 +2647,26 @@ describe("the repository of a project", () => {
       .expect(404);
   });
 
+  it("gives the element index of a branch, as the executor reads it", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+
+    const index = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(index.body).toMatchObject({ branch: "main", truncated: false, problems: [] });
+    expect(index.body.head).toMatch(/\S/);
+    expect(Array.isArray(index.body.elements)).toBe(true);
+    expect(executor.calls.at(-1)).toMatchObject({ action: "index" });
+    await api().get(`/projects/${id}/repository/index`).query({ branch: "nope" }).expect(404);
+    await api().get(`/projects/${id}/repository/index`).query({ branch: "a..b" }).expect(400);
+    await api()
+      .get(`/projects/${randomUUID()}/repository/index`)
+      .query({ branch: "main" })
+      .expect(404);
+  });
+
   it("refuses an address that is not https or holds credentials, and invalid branches", async () => {
     const id = await newProject();
     for (const remote of [

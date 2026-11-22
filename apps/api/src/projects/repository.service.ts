@@ -354,6 +354,11 @@ export class RepositoryService {
     return this.executor.file(projectId, branch, path);
   }
 
+  async index(projectId: string, branch: string) {
+    await this.existing(projectId);
+    return this.executor.index(projectId, branch);
+  }
+
   /**
    * Deletes the workspace of a project about to be deleted: first, so that an executor that does
    * not answer keeps the project, and the code it alone may hold.

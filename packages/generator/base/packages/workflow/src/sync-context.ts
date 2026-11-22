@@ -14,6 +14,7 @@ import type {
   WorkflowContext,
   WorkflowDb,
 } from "./context";
+import { currentStep, type EngineContext, inPlace } from "./current";
 import { toMilliseconds } from "./duration";
 import type { EngineLogger } from "./engine";
 import { swallowedStatement } from "./errors";
@@ -36,6 +37,10 @@ interface Call {
   blocks: Block[];
   /** The emissions already made by a step, which its next attempt must not make again. */
   emitted: Set<string>;
+  /** A misuse of the engine: thrown again at each call, and the call fails on it, caught or not. */
+  fatal?: Error;
+  /** The key of the step whose function runs: no other may start meanwhile. */
+  stepping?: string | undefined;
 }
 
 interface RunningStep {
@@ -52,7 +57,7 @@ const runningStep = new AsyncLocalStorage<RunningStep>();
  * The same workflow code, run in the request: nothing is recorded, and nothing resumes it if the
  * process dies. There is no replay here, so a JavaScript `finally` is the right one.
  */
-class SynchronousContext implements WorkflowContext {
+class SynchronousContext implements EngineContext {
   private readonly call: Call;
   private readonly store: Store;
   private readonly prefix: string;
@@ -81,17 +86,37 @@ class SynchronousContext implements WorkflowContext {
     return this.prefix ? `${this.prefix}.${id}` : id;
   }
 
+  /** A misuse of the engine: the workflow may catch it, the call fails on it all the same. */
+  private misuse(error: Error): never {
+    this.call.fatal ??= error;
+    throw error;
+  }
+
+  private assertFine() {
+    if (this.call.fatal) {
+      throw this.call.fatal;
+    }
+  }
+
   private assertOutsideStep(method: string) {
     if (runningStep.getStore()) {
-      throw new Error(`ctx.${method} cannot be called inside a step`);
+      this.misuse(new Error(`ctx.${method} cannot be called inside a step`));
     }
   }
 
   private enter(method: string, id: string) {
+    this.assertFine();
     this.assertOutsideStep(method);
     const key = this.key(id);
+    if (this.call.stepping) {
+      this.misuse(
+        new Error(
+          `${key} started while the step ${this.call.stepping} ran: await each step, one at a time`,
+        ),
+      );
+    }
     if (this.call.seen.has(key)) {
-      throw new Error(`The id ${key} is used twice in this run: use ctx.scope in a loop`);
+      this.misuse(new Error(`The id ${key} is used twice in this run: use ctx.scope in a loop`));
     }
     this.call.seen.add(key);
     return key;
@@ -104,10 +129,14 @@ class SynchronousContext implements WorkflowContext {
     transactional: boolean | undefined,
   ): Promise<T> {
     if (!transactional) {
-      return runningStep.run({ key, emissions: new Map() }, () => fn(info));
+      return runningStep.run({ key, emissions: new Map() }, () =>
+        currentStep.run({ info }, () => fn(info)),
+      );
     }
     return this.store.transaction(async (tx) => {
-      const output = await runningStep.run({ key, tx }, () => fn(info));
+      const output = await runningStep.run({ key, tx }, () =>
+        currentStep.run({ info, tx }, () => fn(info)),
+      );
       try {
         // Postgres answers the commit of an aborted transaction with a rollback, and no error.
         await tx.execute(sql`select 1`);
@@ -128,7 +157,14 @@ class SynchronousContext implements WorkflowContext {
     const { attempts = 1, backoff = "1s", onFailure, transactional, undo } = options;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const output = await this.attempt(key, fn, { idempotencyKey, attempt }, transactional);
+        this.call.stepping = key;
+        let output: T;
+        try {
+          output = await this.attempt(key, fn, { idempotencyKey, attempt }, transactional);
+        } finally {
+          this.call.stepping = undefined;
+        }
+        this.assertFine();
         if (undo) {
           this.call.undos.push({ key, run: (ctx) => undo(ctx, output) });
         }
@@ -160,6 +196,7 @@ class SynchronousContext implements WorkflowContext {
   }
 
   async emit(event: string, payload: unknown): Promise<void> {
+    this.assertFine();
     const encoded = this.call.deps.registry.encodePayload(event, payload);
     const step = runningStep.getStore();
     if (!step?.emissions) {
@@ -197,12 +234,24 @@ class SynchronousContext implements WorkflowContext {
   }
 
   async rollback({ scope = "block" }: RollbackOptions = {}): Promise<void> {
+    this.assertFine();
     this.assertOutsideStep("rollback");
     const block = this.call.blocks.at(-1);
     if (!block?.catching) {
-      throw new Error("ctx.rollback belongs in the catch of a ctx.try");
+      this.misuse(new Error("ctx.rollback belongs in the catch of a ctx.try"));
     }
     await this.undoFrom(scope === "run" ? 0 : block.undosFrom);
+  }
+
+  undoMark(): number {
+    return this.call.undos.length;
+  }
+
+  /** The rollback of `rollback()`: the catch it is in is the workflow's own. */
+  async undoTo(index: number): Promise<void> {
+    this.assertFine();
+    this.assertOutsideStep("rollback");
+    await this.undoFrom(index);
   }
 
   /** The latest first. An undo that fails is reported, and stops nothing. */
@@ -213,7 +262,8 @@ class SynchronousContext implements WorkflowContext {
     const pending = undos.splice(index);
     for (const { key, run } of pending.toReversed()) {
       try {
-        await run(new SynchronousContext(this.call, `undo:${key}`));
+        const ctx = new SynchronousContext(this.call, `undo:${key}`);
+        await inPlace(ctx, () => run(ctx));
       } catch (error) {
         deps.logger.warn({ err: error, stepKey: key }, "A step could not be undone");
       }
@@ -239,11 +289,16 @@ export async function runSync<Output>(
   };
   const context = new SynchronousContext(call, "");
   try {
-    return await workflow.run(context, parsed as never);
+    const output = await inPlace(context, () => workflow.run(context, parsed as never));
+    if (call.fatal) {
+      throw call.fatal;
+    }
+    return output;
   } catch (error) {
     if (workflow.rollbackOnFailure) {
       await context.undoFrom(0);
     }
-    throw error;
+    // An error of the engine the workflow caught is what the call fails on.
+    throw call.fatal ?? error;
   }
 }

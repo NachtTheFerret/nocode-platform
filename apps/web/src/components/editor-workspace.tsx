@@ -92,7 +92,10 @@ export function EditorWorkspace({
     : undefined;
   const paneSaysIt = Boolean(path) && !test && drafts.data === undefined;
   return (
-    <div className="grid h-[calc(100dvh-var(--header-h))] grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)] border-t">
+    <div
+      data-fills-screen
+      className="grid h-[calc(100dvh-var(--header-h))] grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)] border-t"
+    >
       <nav aria-label="Explorateur" className="flex min-h-0 flex-col border-r">
         <div className="flex flex-col gap-2 border-b p-2">
           <div className="flex flex-col gap-1">

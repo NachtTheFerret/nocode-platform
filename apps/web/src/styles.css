@@ -505,6 +505,9 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    /* Thin scroll bars in the colours of the theme, the page's and every scroller's. */
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
   }
   body {
     @apply bg-background text-foreground;
@@ -520,6 +523,10 @@
     /* What the keyboard brings into view stays out from under the sticky header. */
     scroll-padding-top: calc(var(--header-h) + 0.5rem);
     scroll-padding-bottom: var(--safe-bottom);
+  }
+  /* A page that fills the screen (the editor) never scrolls: no empty gutter at its right. */
+  html:has([data-fills-screen]) {
+    scrollbar-gutter: auto;
   }
   /* What a click acts on says so under the pointer: Tailwind 4 leaves buttons at the default
      arrow. A class (`cursor-grab` on a box of the Flux) still says otherwise. */

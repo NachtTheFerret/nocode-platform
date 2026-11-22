@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { describe, lines } from "#src/components/organigram/organigram";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { cn } from "#src/lib/utils";
 
 /** A line of the drawer: what, then its value. */
 function Row({
@@ -55,7 +56,7 @@ export function StepDrawer({
           <Icon aria-hidden className="size-3.5" />
         </span>
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-          <span className="font-mono">{title}</span>{" "}
+          <span className={cn((node.kind !== "if" || detail) && "font-mono")}>{title}</span>{" "}
           <span className="font-medium text-muted-foreground">· {type}</span>
         </h2>
         <IconButton label="Fermer" title="Fermer (Échap)" onClick={onClose}>
@@ -68,7 +69,7 @@ export function StepDrawer({
             {node.fullKey}
           </Row>
         )}
-        {detail && (
+        {detail && node.kind !== "if" && (
           <Row
             term={node.kind === "step" && node.does === "function" ? "Fonction appelée" : "Détail"}
             mono

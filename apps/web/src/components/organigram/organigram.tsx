@@ -1,4 +1,11 @@
-import type { IndexedWorkflow, KeyedNode, Location, OutlineNode } from "@repo/element-index";
+import {
+  conditionInWords,
+  type IndexedWorkflow,
+  type KeyedNode,
+  type Location,
+  type OutlineNode,
+  type Words,
+} from "@repo/element-index";
 import {
   ChevronDown,
   ChevronRight,
@@ -89,11 +96,14 @@ export function describe(node: OutlineNode): {
         type: "Défaire",
         title: node.scope === "run" ? "Défaire tout le run" : "Défaire ce bloc",
       };
-    case "if":
-      // A condition a step reads has that step's key; any other is shown as it is written.
-      return keyOfCondition(node) === undefined
-        ? { icon: Split, type: "Si", title: node.condition }
-        : { icon: Split, type: "Si", title: keyOfCondition(node) ?? "", detail: node.condition };
+    case "if": {
+      // A condition a step reads has that step's key; any other is its sentence (FINAL-RULES 27).
+      const key = keyOfCondition(node);
+      const sentence = plain(conditionInWords(node.condition));
+      return key === undefined
+        ? { icon: Split, type: "Si", title: sentence }
+        : { icon: Split, type: "Si", title: key, detail: `Si ${sentence}` };
+    }
     case "for":
       return { icon: Repeat, type: "Pour chaque", title: "Pour chaque", detail: node.over };
     case "fail":
@@ -113,6 +123,26 @@ export function describe(node: OutlineNode): {
     case "code":
       return { icon: Code, type: "Code", title: "Code" };
   }
+}
+
+/** A sentence as plain text: a name, a tooltip. */
+const plain = (words: Words[]) => words.map((piece) => piece.text).join("");
+
+/** A condition in words, what it reads in mono: « Si `delivered` est vide ». */
+function Sentence({ words, strong = false }: { words: Words[]; strong?: boolean }) {
+  return words.map((piece, index) =>
+    piece.code ? (
+      <span
+        // oxlint-disable-next-line react/no-array-index-key -- the pieces never move
+        key={index}
+        className={cn("font-mono", strong ? "font-medium" : "text-foreground/85")}
+      >
+        {piece.text}
+      </span>
+    ) : (
+      piece.text
+    ),
+  );
 }
 
 /** A condition read by a step of its own (`if (await ctx.step("late", …))`): that step's key. */
@@ -238,8 +268,10 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
   const [unfolded, setUnfolded] = useState(false);
   const { icon, type, title, detail } = describe(node);
   const chosen = selection.selected === nodeId(node);
-  // The key, or the condition of a Si, in mono; the type at the right.
+  // The key in mono, or the condition of a Si in words; the type at the right.
   const keyed = "key" in node || node.kind === "if";
+  const words = node.kind === "if" ? conditionInWords(node.condition) : undefined;
+  const inWords = node.kind === "if" && keyOfCondition(node) === undefined;
   const main = (
     <button
       type="button"
@@ -261,13 +293,13 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
         <IconSquare icon={icon} chosen={chosen} />
         <span
           className={cn(
-            "truncate",
-            keyed && "font-mono",
-            keyed && (chosen ? "font-semibold text-foreground" : "font-medium"),
+            inWords ? "line-clamp-2" : "truncate",
+            keyed && !inWords && "font-mono",
+            keyed && !inWords && (chosen ? "font-semibold text-foreground" : "font-medium"),
           )}
-          title={title}
+          title={node.kind === "if" ? node.condition : title}
         >
-          {title}
+          {inWords && words ? <Sentence words={words} strong /> : title}
         </span>
         {keyed && (
           <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">{type}</span>
@@ -275,6 +307,12 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
       </span>
       {node.kind === "step" && node.does === "http" && detail ? (
         <HttpLine detail={detail} />
+      ) : node.kind === "if" && words ? (
+        !inWords && (
+          <Line title={node.condition}>
+            Si <Sentence words={words} />
+          </Line>
+        )
       ) : node.kind === "code" ? (
         <>
           {firstLine(selection.text, node.at) && (
@@ -352,7 +390,12 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
   );
 }
 
-/** Échouer: a red node as wide as its words, and where the failure goes inside an Essayer. */
+/** What ends a flow, as the end of the workflow does: Échouer, Rendre, Fin. A pill as wide as its words. */
+const PILL =
+  "inline-flex h-[34px] w-max max-w-[300px] items-center gap-2 rounded-full border px-3.5 text-[12.5px] whitespace-nowrap";
+const PILL_BUTTON = `${PILL} text-left outline-none focus-visible:ring-2 focus-visible:ring-ring`;
+
+/** Échouer: a red pill, and where the failure goes inside an Essayer. */
 function FailNode({
   node,
   selection,
@@ -370,12 +413,13 @@ function FailNode({
         aria-pressed={chosen}
         onClick={() => selection.onSelect(node)}
         className={cn(
-          "inline-flex w-max min-w-[240px] items-center gap-2 rounded-[10px] border border-destructive/45 bg-destructive/12 px-2.5 py-[9px] text-left text-[12.5px] whitespace-nowrap outline-none hover:bg-destructive/20 focus-visible:ring-2 focus-visible:ring-ring",
+          PILL_BUTTON,
+          "border-destructive/45 bg-destructive/12 hover:bg-destructive/20",
           chosen && "ring-1 ring-primary",
         )}
       >
-        <OctagonX aria-hidden className="size-4 flex-none text-destructive" />
-        <span>
+        <OctagonX aria-hidden className="size-3.5 flex-none text-destructive" />
+        <span className="truncate">
           Échouer {node.status !== undefined && <span className="font-mono">{node.status}</span>}{" "}
           {node.message && <span>« {node.message} »</span>}
         </span>
@@ -386,6 +430,40 @@ function FailNode({
         </span>
       )}
     </span>
+  );
+}
+
+/** Rendre: the answer of the workflow, a pill as the end is. */
+function ReturnNode({
+  node,
+  selection,
+}: {
+  node: Extract<OutlineNode, { kind: "return" }>;
+  selection: Selection;
+}) {
+  const chosen = selection.selected === nodeId(node);
+  return (
+    <button
+      type="button"
+      aria-pressed={chosen}
+      title={node.value ? `Rendre ${node.value}` : undefined}
+      onClick={() => selection.onSelect(node)}
+      className={cn(
+        PILL_BUTTON,
+        "border-node-border bg-card hover:bg-accent",
+        chosen && "border-primary bg-selected ring-1 ring-primary",
+      )}
+    >
+      <CornerDownLeft aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+      <span className="truncate">
+        Rendre{" "}
+        {node.value ? (
+          <span className="font-mono">{node.value}</span>
+        ) : (
+          <span className="text-muted-foreground">rien</span>
+        )}
+      </span>
+    </button>
   );
 }
 
@@ -464,6 +542,10 @@ function stops(nodes: OutlineNode[]): boolean {
   );
 }
 
+/** The pill of a branch, its words in the middle of its height. */
+const LABEL =
+  "inline-flex h-5 items-center rounded-full border border-node-border px-[7px] text-[11px] leading-none whitespace-nowrap";
+
 /** One branch of a Si: its half of the bar, its pill, its arrow and its nodes. */
 function Branch({
   side,
@@ -497,23 +579,21 @@ function Branch({
       />
       <span aria-hidden className="h-2.5 w-px bg-wire" />
       {nodes.length === 0 ? (
-        <span className="rounded-full border border-dashed border-node-border px-[7px] text-[11px] leading-[18px] whitespace-nowrap text-muted-foreground">
-          {label} : rien
-        </span>
+        <span className={cn(LABEL, "border-dashed text-muted-foreground")}>{label} : rien</span>
       ) : (
         <>
-          <span className="rounded-full border border-node-border bg-card px-[7px] text-[11px] leading-[18px]">
-            {label}
-          </span>
+          <span className={cn(LABEL, "bg-card")}>{label}</span>
           <Wire height={8} />
           {/* A Si at the end of a branch that joins: it joins first, then the branch does. */}
           <Flow nodes={nodes} selection={selection} insideTry={insideTry} continues={merges} />
         </>
       )}
       {/* A branch that goes on joins the other under the Si; one that fails or answers stops. */}
+      {/* Room under the tallest branch before the bar: 16 px, its wire through it on a branch that goes on. */}
+      {merges && stops(nodes) && <span aria-hidden className="h-4 flex-none" />}
       {merges && !stops(nodes) && (
         <>
-          <span aria-hidden className="min-h-3 w-px flex-1 bg-wire" />
+          <span aria-hidden className="min-h-4 w-px flex-1 bg-wire" />
           <span
             aria-hidden
             className={cn(
@@ -573,6 +653,8 @@ function Piece({
   switch (node.kind) {
     case "fail":
       return <FailNode node={node} selection={selection} insideTry={insideTry} />;
+    case "return":
+      return <ReturnNode node={node} selection={selection} />;
     case "if":
       return (
         <div className="flex flex-col items-center">
@@ -759,7 +841,7 @@ export function Organigram({
                 ? "Lancé par HTTP : la réponse est ce que le workflow rend."
                 : "Lancé par un événement : personne n'attend de réponse."
             }
-            className="inline-flex h-[34px] items-center gap-2 rounded-full border border-node-border bg-card px-3.5 text-[12.5px] text-muted-foreground"
+            className={cn(PILL, "border-node-border bg-card text-muted-foreground")}
           >
             <Flag aria-hidden className="size-3.5" />
             {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}

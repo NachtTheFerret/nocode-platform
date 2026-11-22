@@ -13,10 +13,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@lezer/common": "catalog:",
+    "@lezer/javascript": "catalog:",
     "@nestjs/common": "catalog:",
     "@nestjs/core": "catalog:",
     "@nestjs/platform-express": "catalog:",
     "@nestjs/terminus": "catalog:",
+    "@repo/element-index": "workspace:*",
     "@repo/env": "workspace:*",
     "@repo/logger": "workspace:*",
     "@t3-oss/env-core": "catalog:",

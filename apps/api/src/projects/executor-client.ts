@@ -5,7 +5,13 @@ import {
   Inject,
   Injectable,
 } from "@nestjs/common";
-import type { Job, RepositoryFile, RepositoryProblem, RepositoryTree } from "@repo/schemas";
+import type {
+  ElementIndex,
+  Job,
+  RepositoryFile,
+  RepositoryProblem,
+  RepositoryTree,
+} from "@repo/schemas";
 
 import { type ApiEnv, ENV } from "#src/env";
 import { messageOf } from "#src/projects/background";
@@ -219,6 +225,11 @@ export class ExecutorClient {
 
   file(projectId: string, branch: string, path: string) {
     return this.call<RepositoryFile>("GET", projectId, "file", { query: { branch, path } });
+  }
+
+  /** The element index of a branch (ADR 0020): its workflows, functions, events, tables, problems. */
+  index(projectId: string, branch: string) {
+    return this.call<ElementIndex>("GET", projectId, "index", { query: { branch } });
   }
 
   commit(projectId: string, input: ExecutorCommit & { token?: string | undefined }) {

@@ -542,6 +542,9 @@ importers:
       '@nestjs/testing':
         specifier: 'catalog:'
         version: 12.3.2(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.3.2)(@nestjs/platform-express@12.3.2)
+      '@repo/element-index':
+        specifier: workspace:*
+        version: link:../../packages/element-index
       '@repo/rspack-config':
         specifier: workspace:*
         version: link:../../tooling/rspack-config
@@ -605,6 +608,12 @@ importers:
 
   apps/executor:
     dependencies:
+      '@lezer/common':
+        specifier: 'catalog:'
+        version: 1.5.5
+      '@lezer/javascript':
+        specifier: 'catalog:'
+        version: 1.5.6
       '@nestjs/common':
         specifier: 'catalog:'
         version: 12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0)
@@ -617,6 +626,9 @@ importers:
       '@nestjs/terminus':
         specifier: 'catalog:'
         version: 12.1.0(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.3.2)(@nestjs/swagger@12.1.0(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@7.2.0))(@nestjs/core@12.3.2)(reflect-metadata@0.2.2)(typescript@6.0.3))(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@repo/element-index':
+        specifier: workspace:*
+        version: link:../../packages/element-index
       '@repo/env':
         specifier: workspace:*
         version: link:../../packages/env
@@ -756,6 +768,9 @@ importers:
       '@lezer/highlight':
         specifier: 'catalog:'
         version: 1.2.5
+      '@repo/element-index':
+        specifier: workspace:*
+        version: link:../../packages/element-index
       '@repo/environment-reader':
         specifier: workspace:*
         version: link:../../packages/environment-reader

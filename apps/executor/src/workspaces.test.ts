@@ -246,6 +246,62 @@ describe("a workspace without a remote", () => {
     expect(workspace.body.branches).toEqual([{ name: "main", head: second.body.commit }]);
   });
 
+  it("indexes the elements of a branch, kept by commit, without the outline of each workflow", async () => {
+    const id = await newWorkspace();
+    const event = {
+      path: "apps/api/src/orders/order-created.event.ts",
+      content:
+        'export const orderCreatedEvent = defineEvent("order.created", z.object({ order_id: z.uuid() }));\n',
+    };
+    const workflow = {
+      path: "apps/api/src/orders/ship-order.workflow.ts",
+      content: `import { orderCreatedEvent } from "#src/orders/order-created.event";
+@Workflow({ slug: "ship-order", trigger: { type: "event", event: orderCreatedEvent.name } })
+export class ShipOrderWorkflow {
+  async run(ctx: WorkflowContext) {
+    await ctx.sleep("wait", "1h");
+  }
+}
+`,
+    };
+    const first = await commit(id, null, [
+      event,
+      workflow,
+      { path: "README.md", content: "# Projet\n" },
+      { path: "logo.workflow.ts", content: "\u0000\u0001" },
+    ]).expect(201);
+
+    const index = await api("get", `/v1/projects/${id}/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(index.body).toMatchObject({ branch: "main", head: first.body.commit, truncated: false });
+    expect(index.body.elements).toMatchObject([
+      { kind: "event", name: "order.created", path: event.path },
+      { kind: "workflow", slug: "ship-order", trigger: { type: "event", event: "order.created" } },
+    ]);
+    expect(index.body.elements[1]).not.toHaveProperty("outline");
+    // No module registers it yet; the binary file is read, and declares no workflow.
+    expect(index.body.problems.map((problem: { code: string }) => problem.code).toSorted()).toEqual(
+      ["no-workflow", "workflow-in-no-module"],
+    );
+
+    await commit(id, first.body.commit, [
+      {
+        path: "apps/api/src/orders/orders.module.ts",
+        content: `import { ShipOrderWorkflow } from "#src/orders/ship-order.workflow";
+@Module({ providers: [ShipOrderWorkflow] })
+export class OrdersModule {}
+`,
+      },
+      { path: "logo.workflow.ts", content: null },
+    ]).expect(201);
+    const next = await api("get", `/v1/projects/${id}/index`).query({ branch: "main" }).expect(200);
+    expect(next.body.problems).toEqual([]);
+
+    await api("get", `/v1/projects/${id}/index`).query({ branch: "nope" }).expect(404);
+    await api("get", `/v1/projects/${id}/index`).expect(400);
+  });
+
   it("refuses a commit made on a head that moved, and writes nothing", async () => {
     const id = await newWorkspace();
     const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);

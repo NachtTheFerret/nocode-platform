@@ -11,6 +11,7 @@ import {
   type OnApplicationShutdown,
   type OnModuleInit,
 } from "@nestjs/common";
+import { indexProject, type ProjectIndex } from "@repo/element-index";
 
 import { baseEnv, CommandError, runCommand } from "#src/command";
 import { DevBackends, DevUnavailable } from "#src/dev-backends";
@@ -36,6 +37,10 @@ export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 /** The most files a migrations job commits at once: drizzle-kit writes two per migration. */
 const MAX_MIGRATION_FILES = 1000;
+/** What the element index reads of a branch: its element files and modules, each this small. */
+const INDEX_LIMITS = { files: 2000, bytes: 512 * 1024 };
+/** The indexes kept, by project and commit: a commit's index never changes. */
+const KEPT_INDEXES = 32;
 
 export type RemoteInput = { url: string; token?: string | undefined };
 
@@ -95,6 +100,7 @@ function failureOutput(error: unknown) {
 export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   private readonly root: string;
   private readonly locks = new Locks();
+  private readonly indexes = new Map<string, ReturnType<typeof summaryOf>>();
   private readonly board = new JobBoard();
   private readonly isolation: Isolation;
   private readonly devStore: DevStore;
@@ -962,6 +968,39 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
+  /**
+   * The element index of a branch: its workflows, functions, events and tables, and what is wrong
+   * with them. Kept by commit; the outline of each workflow is left out (the console reads it from
+   * the file it opens).
+   */
+  index(projectId: string, branch: string) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const head = await repository.head(branchName(branch));
+      const key = `${projectId}
+${head}`;
+      const kept = head === null ? undefined : this.indexes.get(key);
+      if (kept) return { branch, ...kept };
+      const {
+        head: read,
+        files,
+        truncated,
+      } = await repository.elementSources(branchName(branch), INDEX_LIMITS);
+      const summary = summaryOf(read, indexProject(files), truncated);
+      this.indexes.delete(key);
+      this.indexes.set(
+        `${projectId}
+${read}`,
+        summary,
+      );
+      for (const old of this.indexes.keys()) {
+        if (this.indexes.size <= KEPT_INDEXES) break;
+        this.indexes.delete(old);
+      }
+      return { branch, ...summary };
+    });
+  }
+
   file(projectId: string, branch: string, path: string) {
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
@@ -1046,4 +1085,18 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       return this.summary(repository);
     });
   }
+}
+
+/** An index as the API gives it: each workflow without its outline. */
+function summaryOf(head: string, index: ProjectIndex, truncated: boolean) {
+  return {
+    head,
+    elements: index.elements.map((element) => {
+      if (element.kind !== "workflow") return element;
+      const { outline: _outline, declared: _declared, ...summary } = element;
+      return summary;
+    }),
+    problems: index.problems,
+    truncated,
+  };
 }

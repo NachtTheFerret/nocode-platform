@@ -25,6 +25,8 @@ import {
 } from "@nestjs/swagger";
 import {
   createdBranchSchema,
+  elementIndexQuerySchema,
+  elementIndexSchema,
   createRepositorySchema,
   newBranchSchema,
   remoteSchema,
@@ -182,6 +184,17 @@ export class RepositoryController {
     query: z.output<typeof repositoryPathQuerySchema>,
   ) {
     return this.repositories.tree(projectId, query.branch, query.path);
+  }
+
+  @Get("index")
+  @OnTheRepository()
+  @SerializeOptions({ schema: elementIndexSchema })
+  @ApiOkResponse({ standardSchema: elementIndexSchema.meta({ id: "ElementIndex" }) })
+  readElementIndex(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: elementIndexQuerySchema }) query: z.output<typeof elementIndexQuerySchema>,
+  ) {
+    return this.repositories.index(projectId, query.branch);
   }
 
   @Get("file")

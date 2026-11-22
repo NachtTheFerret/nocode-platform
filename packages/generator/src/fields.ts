@@ -117,7 +117,7 @@ function columnSource(column: Column, imports: Imports, tableId: string) {
   if (column.references) {
     const target = tableVariable(column.references);
     if (column.references !== tableId) {
-      imports.add(`./${column.references}`, target);
+      imports.add(`./${column.references}.table`, target);
     }
     // Typed: a table that references itself would otherwise have an implicit any.
     imports.add("drizzle-orm/pg-core", "type AnyPgColumn");

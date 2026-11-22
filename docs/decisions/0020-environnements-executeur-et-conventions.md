@@ -1,7 +1,9 @@
 # 0020. Quatre environnements, l'exécuteur et les conventions du code
 
 Date : 15 novembre 2026. Statut : accepté. Complète l'ADR 0019, et en remplace les points cités plus bas.
-Sa section « L'infrastructure » est remplacée par l'ADR 0021 : une seule image.
+Sa section « L'infrastructure » est remplacée par l'ADR 0021 : une seule image. Révisé le 22 novembre 2026 :
+chaque module range ses workflows et ses événements dans ses dossiers (voir « Révision du 22 novembre
+2026 »).
 
 ## Contexte
 
@@ -124,8 +126,9 @@ L'outil se lance avec docker compose, de la même façon sur la machine du propr
   | `.table.ts`    | une table          | une table Drizzle              |
   | `.type.ts`     | un type de données | un schéma Zod nommé, plus tard |
 
-  Le dossier `packages/db/src/tables/` garde les tables, car la base est commune. Les dossiers
-  `workflows/`, `events/` et `functions/` disparaissent.
+  Le dossier `packages/db/src/tables/` garde les tables, car la base est commune. ~~Les dossiers
+  `workflows/`, `events/` et `functions/` disparaissent.~~ Chaque module range ses workflows dans
+  son dossier `workflows/` et ses événements dans son dossier `events/` (révision du 22 novembre 2026).
 
 - **Les blocs disparaissent.** Tout code réutilisable est une fonction (`@WorkflowFunction`), qu'elle soit
   écrite dans l'éditeur ou à la main.
@@ -178,6 +181,8 @@ L'outil se lance avec docker compose, de la même façon sur la machine du propr
 ## Ce que cet ADR remplace dans l'ADR 0019
 
 - **Les dossiers conventionnels** (`workflows/`, `events/`, `blocks/`) : remplacés par les suffixes de fichier.
+  Revu le 22 novembre 2026 : les suffixes restent, et chaque module range de nouveau ses workflows et ses
+  événements dans `workflows/` et `events/`.
 - **Les blocs écrits à la main** (`defineBlock`) : remplacés par les fonctions.
 - **« Un conteneur Docker isolé par projet » et la proposition « Docker sans clé de la maison »** (exécuteur
   derrière un proxy du socket Docker) : remplacés par un exécuteur unique, sans accès à Docker, avec un
@@ -221,3 +226,19 @@ Viendront ensuite :
   - le gros des tests est fait avant que le propriétaire teste lui-même.
 - **Les points ouverts** sont le vocabulaire (« Défaire », « Pour défaire », « En cas d'échec »,
   « Toujours »), que la maquette applique, et Safari pour la lecture de Local.
+
+## Révision du 22 novembre 2026
+
+Le propriétaire veut des dossiers rangés : **chaque module range ses workflows dans son dossier
+`workflows/` et ses événements dans son dossier `events/`**, et non tous ses fichiers côte à côte.
+
+- **Par module, pas pour toute l'application** : `apps/api/src/orders/workflows/create-order.workflow.ts`,
+  `apps/api/src/orders/events/order-created.event.ts`, `apps/api/src/orders/shipping/workflows/…` pour un
+  sous-module.
+- **La racine** range les siens dans `apps/api/src/workflows/`, à côté du branchement du moteur
+  (`workflows.module.ts`), et dans `apps/api/src/events/`.
+- **Un package partagé** range ses événements dans `packages/<module>/src/events/`, comme ses blocs dans
+  `blocks/`.
+- **Le suffixe reste ce qui dit ce qu'est un fichier** : l'index des éléments le reconnaît dans
+  n'importe quel dossier, et un fichier écrit à la main ailleurs reste lu.
+- **Les fonctions** iront de même dans `functions/` quand le générateur les écrira.

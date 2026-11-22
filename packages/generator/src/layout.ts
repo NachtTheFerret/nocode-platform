@@ -48,7 +48,7 @@ export function placeOf(path: string | undefined, app: string): Place {
 export const packageName = (module: string | undefined) =>
   module === undefined ? "shared" : module.replaceAll("/", "-");
 
-/** A package holds one module: its events and blocks are at the top of its `src/`. */
+/** A package holds one module: its events and its blocks are in their folders of its `src/`. */
 export function packageFolder(module: string | undefined): Folder {
   const name = packageName(module);
   return { dir: `packages/${name}/src`, alias: `@repo/${name}` };
@@ -69,10 +69,13 @@ const BASE_PACKAGES = new Set([
 export const parentOf = (path: string) =>
   path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : undefined;
 
-/** One file per workflow, next to its module: the suffix says what it is (ADR 0020). */
+/**
+ * One file per workflow, in the `workflows/` folder of its module (ADR 0020, revised): the suffix
+ * still says what it is.
+ */
 export const workflowFile = (place: Folder, file: string) => ({
-  path: `${place.dir}/${file}.workflow.ts`,
-  alias: `${place.alias}/${file}.workflow`,
+  path: `${place.dir}/workflows/${file}.workflow.ts`,
+  alias: `${place.alias}/workflows/${file}.workflow`,
 });
 
 export const moduleFile = (place: Place, kind: "module" | "controller") => ({
@@ -85,10 +88,13 @@ export const blockFile = (folder: Folder, id: string) => ({
   alias: `${folder.alias}/blocks/${id}`,
 });
 
-/** One file per event, next to its module: the suffix says what it is (ADR 0020). */
+/**
+ * One file per event, in the `events/` folder of its module, or of its package (ADR 0020, revised):
+ * the suffix still says what it is.
+ */
 export const eventFile = (folder: Folder, id: string) => ({
-  path: `${folder.dir}/${eventFileName(id)}.event.ts`,
-  alias: `${folder.alias}/${eventFileName(id)}.event`,
+  path: `${folder.dir}/events/${eventFileName(id)}.event.ts`,
+  alias: `${folder.alias}/events/${eventFileName(id)}.event`,
 });
 
 /**

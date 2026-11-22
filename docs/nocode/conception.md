@@ -255,8 +255,9 @@ Cette classe est un provider de son module Nest, et peut recevoir des services p
     - lire après une transaction une valeur qu'elle ne rendait pas ;
     - changer le déclencheur.
   - Un workflow qui était HTTP n'a aucun run en cours : il ne change pas de version, même s'il devient durable.
-- **Un changement cassant d'un workflow durable crée une nouvelle version**, le `version` de son décorateur, qui garde le nom du workflow. L'ancienne reste dans le code à côté (`FulfillOrderWorkflowV1`, dans `fulfill-order.v1.ts`) pour les runs qui l'utilisent encore. La retirer quand plus aucun run ne l'utilise (statuts `draining` puis `retired`) demande de lire la base du projet déployé : ce n'est pas encore fait.
-- **L'avertissement vient au déploiement**, jamais pendant l'édition. `nocode check --env` compare le code à ce qui tourne, et dit combien de runs pas finis une modification touche. Au démarrage, le moteur marque « bloqués : version absente » les runs dont la version n'est plus dans le code.
+- **La règle : « Un run garde jusqu'au bout le code avec lequel il a démarré. »** Le détail est dans l'ADR 0022.
+- **Un changement cassant d'un workflow durable crée une nouvelle version**, le `version` de son décorateur, qui garde le nom du workflow. C'est l'outil qui l'augmente, au commit, jamais l'utilisateur. L'ancienne reste dans le code à côté (`FulfillOrderWorkflowV1`, dans `fulfill-order.v1.workflow.ts`) pour les runs qui l'utilisent encore. Son retrait est proposé quand plus aucun run pas fini ne l'utilise, jamais fait tout seul (statuts `draining` puis `retired`).
+- **L'avertissement vient au déploiement**, jamais pendant l'édition. `nocode check --env` compare le code à ce qui tourne, et dit combien de runs pas finis une modification touche. Un run dont la version n'est dans le code d'aucune instance en marche est « bloqué : version absente ». La version courante ne descend jamais toute seule.
 - **L'historique des changements, c'est git** : il n'y a plus de numéro de publication propre à l'outil.
 
 ---
@@ -534,6 +535,19 @@ Contrainte : unicité de (`run_id`, `matched_occurrence_id`) quand la colonne es
 L'horloge de Postgres peut reculer : celle d'une machine virtuelle que son hôte remet à l'heure (sous Docker Desktop, près d'une seconde toutes les trente secondes environ). Une émission faite juste après un recul porterait alors un `created_at` antérieur à celui d'un run créé juste avant, et son `waitFor` la manquerait. « Depuis le début du run » se décide donc par l'ordre d'enregistrement : une émission compte pour un run si son `seq` dépasse le `emissions_after` du run, lu sur la séquence à sa création. Le propriétaire a validé cette colonne le 10 novembre 2026. Un run créé avant elle (`emissions_after` nul) garde la règle par `created_at`. Le délai d'une attente reste sur l'horloge : un recul peut faire accepter une émission en retard de sa durée, jamais en manquer une à temps.
 
 La référence circulaire entre `runs` et `event_occurrences` est voulue. Pour permettre la purge, les références nullables vers une émission ou un run (`trigger_occurrence_id`, `matched_occurrence_id`, `source_run_id`) sont en `on delete set null`, et `steps.run_id` en `on delete cascade`.
+
+### `instances` — les processus qui tournent
+
+| Colonne       | Type        | Contraintes / rôle                                                         |
+| ------------- | ----------- | -------------------------------------------------------------------------- |
+| `id`          | uuid        | PK, l'identifiant de l'instance                                            |
+| `app`         | text        | l'identifiant de l'application (`apps/<id>`)                               |
+| `commit`      | text        | celui que le processus fait tourner (`APP_COMMIT`), nullable               |
+| `description` | jsonb       | workflows, routes, émissions, attentes, événements et versions de son code |
+| `started_at`  | timestamptz |                                                                            |
+| `seen_at`     | timestamptz | son signe de vie, toutes les 10 s                                          |
+
+Ajoutée par l'ADR 0022, validée par le propriétaire le 22 novembre 2026. Une application est en marche si l'une de ses instances a été vue il y a moins de 30 s ; une ligne qu'on n'a pas vue depuis 24 h est effacée. N'importe quelle API de l'environnement lit ainsi tout le projet, avec une seule clé.
 
 ### Index
 

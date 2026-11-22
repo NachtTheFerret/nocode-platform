@@ -1,0 +1,133 @@
+# 0022. L'inscription des applications et les versions des workflows
+
+Date : 22 novembre 2026. Statut : accepté. Complète la section « Versioning des workflows » de la
+conception et l'ADR 0019, et change un point de l'ADR 0017 : une seule clé par environnement.
+
+## Contexte
+
+Sur la maquette, le propriétaire a trouvé le système de versions « encore trop flou » : il veut des
+certitudes, et l'interface en parle trop peu. Il a aussi proposé une API d'administration à part,
+générée avec le projet, pour ne plus imposer une API à la création et tout administrer au même
+endroit.
+
+Ce qui existe aujourd'hui :
+
+- le numéro `version` du décorateur `@Workflow`, écrit à la main (1 par défaut) ;
+- chaque run garde la version qui l'a créé ;
+- au démarrage, chaque application écrit les versions de ses workflows, et la version de son code
+  devient la courante : les nouveaux runs la prennent ;
+- un worker qui n'a pas le code d'une version laisse le run à un autre.
+
+Ce qui était décidé sans être construit : la comparaison de deux versions du code, l'ancien code
+gardé à côté, l'avertissement au déploiement, le statut « bloqué : version absente » et le retrait
+des anciennes versions. D'où deux dangers réels :
+
+- **une version oubliée** : les runs pas finis rejouent le nouveau code et partent de travers ;
+- **un ancien fichier supprimé** : ses runs attendent pour toujours, avec une ligne de journal pour
+  seule trace.
+
+L'audit a ajouté un troisième point : pendant un déploiement progressif, une instance plus ancienne
+qui démarre fait redescendre la version courante.
+
+## Décision
+
+### Les applications s'inscrivent dans la base
+
+- **Une table `wf.instances`** dans la base des projets générés, une ligne par processus qui tourne :
+  - `id` (uuid, l'identifiant de l'instance) ;
+  - `app` (l'identifiant de l'application, son dossier `apps/<id>`) ;
+  - `commit` (celui que le processus fait tourner, ou null s'il est inconnu) ;
+  - `started_at`, puis `seen_at`, son signe de vie, toutes les 10 s, à l'heure de Postgres ;
+  - `description` (jsonb) : ce que dit aujourd'hui `GET /admin/v1/app` (workflows, routes, émissions,
+    attentes, événements, versions).
+
+  Les lignes qu'on n'a pas vues depuis 24 h sont effacées par n'importe quelle instance.
+
+- **Une application est en marche** si l'une de ses instances a été vue il y a moins de 30 s (trois
+  signes de vie). L'horloge de Postgres sous Docker, qui recule d'environ une seconde, ne compte pas
+  à cette échelle.
+- **N'importe quelle API d'un environnement répond pour tout le projet** : ses applications, leur
+  commit, leur santé et leurs workflows, lus dans cette table (une révision 6 de l'API
+  d'administration). `GET /admin/v1/app` reste, pour les projets plus anciens.
+- **Une seule clé par environnement.** Toutes les API d'un environnement partagent la même
+  `ADMIN_API_KEY`, comme `pnpm bootstrap` le fait déjà en local. L'outil garde une clé scellée par
+  environnement, et essaie les adresses de ses API l'une après l'autre. Chaque application garde son
+  adresse : pour les liens, pour « Essayer » une route, et pour la santé d'une application web, qui
+  n'écrit pas dans la base et reste interrogée en HTTP.
+- **Le commit** vient d'une variable `APP_COMMIT` posée au déploiement : par l'exécuteur pour Dev,
+  par le build de l'hébergeur pour Staging et Production. Local le lit avec git au démarrage. Sans
+  elle, la console dit « commit inconnu ».
+- **Le mode test reste dans chaque application**, en développement : ses points d'arrêt sont dans sa
+  mémoire.
+
+### L'administration reste dans chaque API
+
+- **`/admin/v1` reste un module de chaque API** (`apps/api/src/admin` de la base). Son code est
+  dans le dépôt, lisible et extensible ; ses routes sont listées dans la page API de la console,
+  marquées « système ».
+- **Une application d'administration à part (`apps/admin`) est mise de côté.** Elle coûterait un
+  processus de plus à héberger dans chaque environnement, chaque application garderait de toute façon
+  son identité et son mode test, et un projet sans API n'a pas de runs à administrer. Ses gains
+  s'obtiennent par l'inscription : une adresse et une clé par environnement, une administration
+  lisible. Si un jour il le faut, le module passe dans sa propre application sans être réécrit.
+- **Pas de workflows « système » pour l'administration.** Elle doit répondre quand le moteur va mal,
+  et passer par lui ajouterait des runs et du bruit. Pour ne pas fausser les statistiques, la
+  console a un filtre d'affichage, « Masquer des statistiques », par workflow, gardé dans l'outil
+  par projet comme les vues enregistrées.
+
+### Les versions
+
+La règle, dite telle quelle dans l'interface : **« Un run garde jusqu'au bout le code avec lequel il
+a démarré. »**
+
+1. **L'outil fixe le numéro, jamais l'utilisateur.** À chaque commit fait dans l'outil, il compare le
+   modèle des étapes de chaque workflow durable à celui du commit précédent, avec les règles de la
+   conception (section 3). Sur un changement cassant, il augmente le `version` du décorateur et garde
+   l'ancien code à côté, dans `<slug>.v<N>.workflow.ts`, sa classe renommée
+   (`FulfillOrderWorkflowV3`) et déclarée dans le même module, dans le même commit. La fenêtre de
+   commit le dit, avec la raison (« étape label supprimée »). Un changement compatible ne change rien.
+2. **Le code écrit hors de l'outil** passe par les vérifications après chaque commit et par
+   `nocode check` : un changement cassant sans nouvelle version est une erreur, « changement cassant
+   sans nouvelle version », avec « Créer la version N » dans l'éditeur, qui écrit le fichier gardé.
+3. **Avant un déploiement**, `nocode check --env <environnement>` et la console disent combien de runs
+   pas finis restent sur chaque ancienne version.
+4. **Retirer une ancienne version est proposé, jamais automatique.** Quand plus aucun run pas fini ne
+   l'utilise, dans tous les environnements que l'outil lit, le panneau Problèmes le note
+   (« fulfill-order.v3.workflow.ts peut être retiré ») avec « Retirer », qui met la suppression dans
+   les Changements. Un environnement qui ne répond pas suspend la proposition. Le statut de la
+   version (`workflow_versions.status`) passe de `draining` à `retired` quand son code n'est plus
+   déployé nulle part.
+5. **Une version absente bloque ses runs, et on le voit.** Un run pas fini dont la version n'est dans
+   le code d'aucune instance en marche (lu dans `wf.instances`) prend le statut `blocked` (« Bloqué ·
+   version absente »). `runs.status` est un texte : pas de migration. Il repart seul quand le code
+   revient. La console propose deux sorties : restaurer le fichier depuis le commit où il était
+   encore, ou annuler le run (lot 4).
+6. **La version courante ne descend jamais toute seule.** Au démarrage, une application ne fait
+   que la monter, jusqu'à la version de son code. L'exception reste la version HTTP d'un workflow qui
+   était durable (conception, section 5). Après un retour en arrière, les nouveaux runs se créent
+   sur une version absente et sont bloqués, ce qui se voit ; la console propose « Revenir à vN »,
+   une action qui écrit la version courante (lot 4).
+7. **Les versions se voient partout :**
+   - dans l'en-tête d'un workflow, « v4 · abc1234 » : le commit qui a créé la version, que
+     l'exécuteur trouve dans git, sert d'identifiant unique ;
+   - un onglet Versions : pour chacune, pourquoi elle existe, son commit et sa date, ses runs pas
+     finis par environnement, et son état (courante, en vidage, retirée) ;
+   - sur la page d'un run d'une ancienne version : « v3 · ancienne version : ce run garde le code avec
+     lequel il a démarré » ;
+   - la colonne et la facette Version de la liste des runs ;
+   - la ligne de la fenêtre de commit, et une page d'aide, « Comment marchent les versions ».
+
+## Conséquences
+
+- **La table `wf.instances` est ajoutée à la base des projets générés**, avec la révision 6 de l'API
+  d'administration. Un projet existant la reçoit par sa prochaine migration (`db:generate`).
+- **Dans l'outil, la clé passe des déploiements aux environnements.** C'est une migration qui déplace
+  des données, écrite à la main comme celle de l'ADR 0017 : elle sera soumise au propriétaire quand
+  elle sera écrite.
+- **Le `version` du décorateur est écrit par l'outil.** Un développeur peut encore l'écrire à la main :
+  la vérification le contrôle.
+- **La comparaison des versions a besoin du modèle des étapes** : elle vient avec l'index des éléments
+  (ADR 0020, prochaine étape).
+- **Le commit de Staging et de Production dépend de l'hébergeur**, qui doit poser `APP_COMMIT` au
+  build ; le Dockerfile des applications générées prend un argument de build pour cela.
+- **L'API d'administration à part reste une porte ouverte**, pas un projet.

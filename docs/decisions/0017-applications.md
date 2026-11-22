@@ -1,7 +1,8 @@
 # 0017 — Les applications d'un projet dans l'outil
 
 - Date : 11 novembre 2026
-- Statut : acceptée
+- Statut : acceptée ; l'ADR 0022 la change sur un point : une seule clé par environnement, partagée
+  par ses API, au lieu d'une par déploiement
 
 ## Contexte
 

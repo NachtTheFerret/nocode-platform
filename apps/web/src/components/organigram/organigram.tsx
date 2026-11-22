@@ -660,11 +660,13 @@ function Piece({
         <div className="flex flex-col items-center">
           <NodeCard node={node} selection={selection} />
           <span aria-hidden className="h-3 w-px bg-wire" />
-          {/* Two columns as wide as the widest: the stem of the Si falls in the middle of the bar. */}
+          {/* Each branch as wide as itself (V2-organigramme): each draws its half of the bar, from its
+              middle to the other, so the bar holds whatever their widths, and the stem of the Si,
+              in the middle of the two, always falls on it. */}
           <div
             role="group"
             aria-label={`Branches de ${describe(node).title}`}
-            className="grid w-max grid-cols-2"
+            className="grid w-max grid-cols-[max-content_max-content]"
           >
             <Branch
               side="left"

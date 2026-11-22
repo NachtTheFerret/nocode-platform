@@ -42,7 +42,7 @@ const BLOCK = "packages/billing/src/blocks/send-invoice.ts";
  */
 const HAND_EDITS = [
   {
-    path: "apps/api/src/workflows/job-versioned.ts",
+    path: "apps/api/src/job-versioned.workflow.ts",
     before: "@Workflow({",
     note: "// Written by hand: a regeneration keeps it, with what the definition changed.",
     generated: "version: 2,",

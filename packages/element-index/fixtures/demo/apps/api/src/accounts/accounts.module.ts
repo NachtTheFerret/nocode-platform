@@ -1,8 +1,8 @@
 import { Module } from "@nestjs/common";
 
-import { OnboardingWorkflow } from "#src/accounts/onboarding.workflow";
-import { userActivatedEvent } from "#src/accounts/user-activated.event";
-import { userSignedUpEvent } from "#src/accounts/user-signed-up.event";
+import { userActivatedEvent } from "#src/events/user-activated.event";
+import { userSignedUpEvent } from "#src/events/user-signed-up.event";
+import { OnboardingWorkflow } from "#src/workflows/onboarding.workflow";
 import { WorkflowsModule } from "#src/workflows/workflows.module";
 
 @Module({

@@ -2,7 +2,7 @@ import type { WorkflowContext } from "@repo/workflow";
 import { httpRequest } from "@repo/workflow/runtime";
 import type { z } from "zod";
 
-import { userSignedUpEvent } from "#src/accounts/user-signed-up.event";
+import { userSignedUpEvent } from "#src/events/user-signed-up.event";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 
 type Input = z.output<typeof userSignedUpEvent.schema>;

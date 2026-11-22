@@ -533,10 +533,11 @@ function Piece({
         <div className="flex flex-col items-center">
           <NodeCard node={node} selection={selection} />
           <span aria-hidden className="h-3 w-px bg-wire" />
+          {/* Two columns as wide as the widest: the stem of the Si falls in the middle of the bar. */}
           <div
             role="group"
             aria-label={`Branches de ${describe(node).title}`}
-            className="grid grid-cols-[max-content_max-content]"
+            className="grid w-max grid-cols-2"
           >
             <Branch
               side="left"

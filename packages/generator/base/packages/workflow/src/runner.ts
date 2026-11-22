@@ -11,6 +11,7 @@ import type {
   WorkflowContext,
   WorkflowDb,
 } from "./context";
+import { currentStep, type EngineContext, inPlace } from "./current";
 import { MAX_DURATION_MS, toMilliseconds } from "./duration";
 import type { ExecutionOutcome, EngineLogger } from "./engine";
 import { swallowedStatement, WorkflowError } from "./errors";
@@ -114,6 +115,12 @@ interface Execution {
   blocks: Block[];
   /** Once set, the replay is over: whatever the workflow caught, nothing more gets written. */
   halt?: Error;
+  /** A misuse of the engine: thrown again at each call, and the run fails on it, caught or not. */
+  fatal?: Error;
+  /** The key of the step whose function runs: no other may start meanwhile. */
+  stepping?: string | undefined;
+  /** Tells the runner the replay is over, while the code of the workflow waits forever. */
+  stop: () => void;
 }
 
 export interface PendingUndo {
@@ -160,7 +167,7 @@ async function engineCall<T>(execution: Execution, work: () => Promise<T>): Prom
   }
 }
 
-class DurableContext implements WorkflowContext {
+class DurableContext implements EngineContext {
   private readonly execution: Execution;
   private readonly store: Store;
   private readonly runId: string;
@@ -198,15 +205,49 @@ class DurableContext implements WorkflowContext {
   }
 
   private assertRunning() {
+    if (this.execution.fatal) {
+      throw this.execution.fatal;
+    }
     if (this.execution.halt) {
       throw this.execution.halt;
     }
   }
 
+  /** A misuse of the engine: the workflow may catch it, the run fails on it all the same. */
+  private refuse(error: Error): never {
+    this.execution.fatal ??= error;
+    throw error;
+  }
+
   /** `step`, `sleep` and `waitFor` belong to the workflow, not to the function of a step. */
   private assertOutsideStep(method: string) {
     if (runningStep.getStore()) {
-      throw new Error(`ctx.${method} cannot be called inside a step`);
+      this.refuse(new Error(`ctx.${method} cannot be called inside a step`));
+    }
+  }
+
+  /**
+   * Where the code of the workflow calls the engine. A halt, a pause first of all,
+   * never comes out as an error there: an ordinary `catch` would take it for a failure, and an
+   * ordinary `finally` would run at each pause. The call waits forever instead, and the runner,
+   * told, ends the replay; nothing refers to the waiting code any more. Inside the function of a
+   * step a halt stays a throw: the transaction of the step must roll back.
+   */
+  private async boundary<T>(work: () => Promise<T>): Promise<T> {
+    if (runningStep.getStore()) {
+      return work();
+    }
+    try {
+      return await work();
+    } catch (error) {
+      if (isHalt(error)) {
+        this.execution.halt ??= error as Error;
+      }
+      if (this.execution.halt) {
+        this.execution.stop();
+        return new Promise<never>(() => undefined);
+      }
+      throw error;
     }
   }
 
@@ -218,9 +259,14 @@ class DurableContext implements WorkflowContext {
     this.assertRunning();
     this.assertOutsideStep(method);
     const key = this.key(id);
-    const { seen, steps } = this.execution;
+    const { seen, steps, stepping } = this.execution;
+    if (stepping) {
+      this.refuse(
+        new Error(`${key} started while the step ${stepping} ran: await each step, one at a time`),
+      );
+    }
     if (seen.has(key)) {
-      throw new Error(`The id ${key} is used twice in this run: use ctx.scope in a loop`);
+      this.refuse(new Error(`The id ${key} is used twice in this run: use ctx.scope in a loop`));
     }
     seen.add(key);
     return { key, known: steps.get(key) };
@@ -280,7 +326,9 @@ class DurableContext implements WorkflowContext {
     fn: (info: StepInfo) => Promise<unknown>,
   ): Promise<Settled<Json>> {
     try {
-      const value = await runningStep.run(step, () => fn(info));
+      const value = await runningStep.run(step, () =>
+        currentStep.run({ info, ...(step.tx && { tx: step.tx }) }, () => fn(info)),
+      );
       this.assertRunning();
       return { failed: false, value: this.checkedOutput(value) };
     } catch (error) {
@@ -314,10 +362,18 @@ class DurableContext implements WorkflowContext {
     return row;
   }
 
-  async step<T>(
+  step<T>(
     id: string,
     fn: (info: StepInfo) => Promise<T>,
     options: StepOptions<T> = {},
+  ): Promise<T> {
+    return this.boundary(() => this.runStep(id, fn, options));
+  }
+
+  private async runStep<T>(
+    id: string,
+    fn: (info: StepInfo) => Promise<T>,
+    options: StepOptions<T>,
   ): Promise<T> {
     const { key, known } = this.enter("step", id);
     if (known?.status === "completed") {
@@ -339,9 +395,15 @@ class DurableContext implements WorkflowContext {
       await this.guarded((tx) => this.store.pause(tx, this.runId, key, input));
       return this.throwSuspend();
     }
-    const result = await (options.transactional
-      ? this.attemptInTransaction(key, info, fn, input)
-      : this.attempt(key, info, fn, input));
+    this.execution.stepping = key;
+    let result: Settled<StepRow>;
+    try {
+      result = await (options.transactional
+        ? this.attemptInTransaction(key, info, fn, input)
+        : this.attempt(key, info, fn, input));
+    } finally {
+      this.execution.stepping = undefined;
+    }
     if (result.failed) {
       return this.handleFailure(key, info.attempt, options, result.error, input);
     }
@@ -493,7 +555,11 @@ class DurableContext implements WorkflowContext {
    * Not a JavaScript `finally`: the halt of a pause would go through it, and the block would run
    * at each pause. A replay comes back here, and finds what `catch` and `finally` did memoized.
    */
-  async try<T>(id: string, block: TryBlock<T>): Promise<T> {
+  try<T>(id: string, block: TryBlock<T>): Promise<T> {
+    return this.boundary(() => this.runTry(id, block));
+  }
+
+  private async runTry<T>(id: string, block: TryBlock<T>): Promise<T> {
     this.enter("try", id);
     const { blocks, undos } = this.execution;
     const current: Block = { undosFrom: undos.length, catching: false };
@@ -517,14 +583,29 @@ class DurableContext implements WorkflowContext {
     return result.value;
   }
 
-  async rollback({ scope = "block" }: RollbackOptions = {}): Promise<void> {
-    this.assertRunning();
-    this.assertOutsideStep("rollback");
-    const block = this.execution.blocks.at(-1);
-    if (!block?.catching) {
-      throw new Error("ctx.rollback belongs in the catch of a ctx.try");
-    }
-    await this.undoFrom(scope === "run" ? 0 : block.undosFrom);
+  rollback({ scope = "block" }: RollbackOptions = {}): Promise<void> {
+    return this.boundary(async () => {
+      this.assertRunning();
+      this.assertOutsideStep("rollback");
+      const block = this.execution.blocks.at(-1);
+      if (!block?.catching) {
+        this.refuse(new Error("ctx.rollback belongs in the catch of a ctx.try"));
+      }
+      await this.undoFrom(scope === "run" ? 0 : block.undosFrom);
+    });
+  }
+
+  undoMark(): number {
+    return this.execution.undos.length;
+  }
+
+  /** The rollback of `rollback()`: the catch it is in is the workflow's own. */
+  undoTo(index: number): Promise<void> {
+    return this.boundary(async () => {
+      this.assertRunning();
+      this.assertOutsideStep("rollback");
+      await this.undoFrom(index);
+    });
   }
 
   /** The latest first. An undo that fails stops nothing: only a halt comes out of here. */
@@ -545,7 +626,10 @@ class DurableContext implements WorkflowContext {
     if (this.execution.steps.has(undoKey)) {
       return;
     }
-    const result = await this.settle(() => run(new DurableContext(this.execution, undoKey)));
+    const result = await this.settle(() => {
+      const ctx = new DurableContext(this.execution, undoKey);
+      return inPlace(ctx, () => run(ctx));
+    });
     if (result.failed) {
       this.execution.deps.logger.warn(
         { err: result.error, runId: this.runId, stepKey: key },
@@ -562,7 +646,11 @@ class DurableContext implements WorkflowContext {
     );
   }
 
-  async sleep(id: string, duration: Duration): Promise<void> {
+  sleep(id: string, duration: Duration): Promise<void> {
+    return this.boundary(() => this.runSleep(id, duration));
+  }
+
+  private async runSleep(id: string, duration: Duration): Promise<void> {
     const { key, known } = this.enter("sleep", id);
     if (known?.status === "completed") {
       return;
@@ -592,7 +680,11 @@ class DurableContext implements WorkflowContext {
     return this.throwSuspend();
   }
 
-  async waitFor<T>(id: string, event: string, options: WaitOptions): Promise<T | null> {
+  waitFor<T>(id: string, event: string, options: WaitOptions): Promise<T | null> {
+    return this.boundary(() => this.runWaitFor<T>(id, event, options));
+  }
+
+  private async runWaitFor<T>(id: string, event: string, options: WaitOptions): Promise<T | null> {
     const { key, known } = this.enter("waitFor", id);
     if (known?.status === "completed") {
       return decode(known.output) as T | null;
@@ -632,7 +724,11 @@ class DurableContext implements WorkflowContext {
     return decode(settled.output) as T | null;
   }
 
-  async emit(event: string, payload: unknown): Promise<void> {
+  emit(event: string, payload: unknown): Promise<void> {
+    return this.boundary(() => this.runEmit(event, payload));
+  }
+
+  private async runEmit(event: string, payload: unknown): Promise<void> {
     this.assertRunning();
     const encoded = this.execution.deps.registry.encodePayload(event, payload);
     const step = runningStep.getStore();
@@ -718,6 +814,7 @@ export async function executeRun(
     return "not-claimed";
   }
 
+  const stopped = Promise.withResolvers<"stopped">();
   const execution: Execution = {
     deps,
     run,
@@ -726,6 +823,7 @@ export async function executeRun(
     seen: new Set(),
     undos: [],
     blocks: [],
+    stop: () => stopped.resolve("stopped"),
   };
   const context = new DurableContext(execution, "");
   const heartbeat = setInterval(() => {
@@ -747,10 +845,18 @@ export async function executeRun(
       }
     });
     const input = workflow.input.parse(decode(run.input));
-    const output = encode(await workflow.run(context, input as never));
-    if (execution.halt) {
-      return outcomeOf(execution, execution.halt);
+    // After a halt, the code of the workflow waits forever: the runner goes on without it.
+    const ended = await Promise.race([
+      inPlace(context, () => workflow.run(context, input as never)).then((value) => ({ value })),
+      stopped.promise,
+    ]);
+    if (ended === "stopped" || execution.halt) {
+      return outcomeOf(execution, execution.halt ?? new Suspend());
     }
+    if (execution.fatal) {
+      throw execution.fatal;
+    }
+    const output = encode(ended.value);
     return await recordEnd(
       execution,
       () => store.completeRun(runId, run.leaseOwner, output),
@@ -759,15 +865,18 @@ export async function executeRun(
   } catch (error) {
     // Only a failure undoes anything: after a pause or a crash, the run resumes.
     if (!execution.halt && workflow.rollbackOnFailure) {
-      // Only a halt can come out of this, and the execution has kept it.
-      await context.undoFrom(0).catch(() => undefined);
+      // Only a halt can come out of this, and the execution has kept it; an undo written by the
+      // workflow waits forever after one.
+      await Promise.race([context.undoFrom(0).catch(() => undefined), stopped.promise]);
     }
     if (execution.halt) {
       return outcomeOf(execution, execution.halt);
     }
+    // An error of the engine the workflow caught is what the run fails on.
+    const failure = execution.fatal ?? error;
     return await recordEnd(
       execution,
-      () => store.failRun(runId, run.leaseOwner, serializeError(error)),
+      () => store.failRun(runId, run.leaseOwner, serializeError(failure)),
       "failed",
     );
   } finally {

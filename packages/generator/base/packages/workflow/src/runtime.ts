@@ -2,6 +2,7 @@
 import type { z } from "zod";
 
 import type { StepInfo, WorkflowDb } from "./context";
+import { stepInfo } from "./steps";
 
 /** What the function of a custom block receives. */
 export interface BlockContext extends StepInfo {
@@ -152,7 +153,11 @@ export function shownUrl(url: string): string {
 }
 
 /** A call of a step: a status that is no success is a failure, for its retries. */
-export async function httpRequest(request: HttpRequest, info: StepInfo): Promise<HttpResponse> {
+/** Inside a step: its idempotency key, unless `info` is given. */
+export async function httpRequest(
+  request: HttpRequest,
+  info: StepInfo = stepInfo(),
+): Promise<HttpResponse> {
   const headers: Record<string, string> = { "idempotency-key": info.idempotencyKey };
   if (request.body !== undefined) {
     headers["content-type"] = "application/json";

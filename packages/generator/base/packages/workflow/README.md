@@ -56,6 +56,88 @@ depuis l'application : `engine.emit("order.paid", { orderId: 1 })`.
 
 À l'arrêt, appelez `engine.stop()`, puis fermez vous-même `db` et `connection`.
 
+## Écrire un workflow en code ordinaire
+
+Une étape peut s'écrire comme une méthode décorée `@Step`, et le reste du moteur s'importe : le code
+du workflow n'a plus besoin de `ctx`.
+
+```ts
+import { rollback, sleep, Step, waitFor } from "@repo/workflow";
+
+export class CheckoutWorkflow {
+  async run(input: CheckoutInput) {
+    const order = await this.reserve(input);
+    try {
+      await this.charge(order);
+    } catch (error) {
+      await rollback(); // défait reserve
+      throw error;
+    }
+    await sleep("2h");
+    const delivered = await waitFor(orderDelivered, {
+      match: { order_id: order.id },
+      timeout: "10d",
+    });
+    if (delivered === null) {
+      await this.claim(order);
+    }
+    return { id: order.id };
+  }
+
+  @Step({ transactional: true, undo: "release" })
+  async reserve(input: CheckoutInput) {
+    // du code ordinaire
+  }
+
+  @Step({ attempts: 3, backoff: "2s", undo: "refund" })
+  async charge(order: Order) {
+    // …
+  }
+}
+```
+
+| Primitive                                     | Effet                                                                                |
+| --------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `@Step(réglages)`                             | La méthode est une étape, sous son nom                                               |
+| `step(clé, fonction, réglages)`               | Une petite étape écrite sur place : `step("now", () => new Date())`                  |
+| `sleep(durée, { key })`                       | Met le run en pause, sous la clé `sleep`                                             |
+| `waitFor(événement, { match, timeout, key })` | Attend un événement, sous la clé `wait:<événement>` ; typé par sa définition         |
+| `emit(événement, contenu)`                    | Émet un événement                                                                    |
+| `group(nom, fonction)`                        | Range les clés de ce qu'il contient sous son nom, et limite ce que `rollback` défait |
+| `rollback({ scope })`                         | Dans un `catch` : défait les étapes du `group` le plus proche, ou du run             |
+| `stepInfo()`                                  | Dans une étape : sa clé d'idempotence et le numéro de l'essai                        |
+| `@WorkflowFunction({ slug })`                 | Une classe partagée par des workflows : ses étapes sont sous son slug                |
+| `stepAwareDb(db)`                             | La base qui écrit dans la transaction de l'étape transactionnelle en cours           |
+
+Les réglages de `@Step` sont ceux de `ctx.step` (`attempts`, `backoff`, `transactional`,
+`onFailure`), plus :
+
+- `key` : la clé de l'étape, son nom par défaut ; une fonction des arguments en donne une par appel ;
+- `undo` : le nom de la méthode qui la défait, appelée avec le résultat de l'étape, puis ses
+  arguments ;
+- `input` : ce que le journal montre. Ce sont les arguments par défaut, les clés qui nomment un secret
+  masquées (`token`, `password`, `secret`, `apiKey`, `authorization`, `cookie`) ; une fonction des
+  arguments choisit, `false` ne montre rien.
+
+Dans l'API Nest, une classe `@Workflow` dont `run` ne prend que l'entrée est appelée ainsi ; son
+module la déclare et l'injecte comme les autres.
+
+Les règles :
+
+1. **Une clé qui revient au même endroit est numérotée** : `log`, `log#2`. Une clé tirée des arguments
+   ne l'est pas, et doit être unique.
+2. **`try`, `catch` et `finally` sont ceux de JavaScript.** Une pause ne passe ni par `catch` ni par
+   `finally` : `finally` ne s'exécute qu'à la vraie fin du bloc.
+3. **Une étape à la fois.** Une étape appelée sans `await`, ou dans un `Promise.all`, fait échouer le
+   run.
+4. **Une erreur du moteur fait échouer le run, même attrapée** : une clé en double, une étape dans une
+   étape, deux étapes à la fois.
+5. **Hors d'un run, ou appelée depuis une étape, une méthode `@Step` est une méthode ordinaire** : elle
+   se teste comme telle.
+6. **Pas d'état sur `this`** : une classe de workflow sert à tous ses runs.
+7. **Tout effet reste dans une étape** (règle 1 plus bas) : le code de `run` est rejoué à chaque
+   reprise.
+
 ## Dans l'API Nest
 
 Chaque application branche son moteur dans `apps/<id>/src/workflows` : elle le démarre après les

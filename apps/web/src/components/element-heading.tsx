@@ -25,6 +25,39 @@ export function useElementFile(path: string, text: string | null | undefined) {
   }, [path, deferred]);
 }
 
+/**
+ * An element read in the browser, with the name of the event its trigger imports, which only the
+ * index of the branch knows (`orderCreatedEvent.name` in another file).
+ */
+export function withKnownTrigger<T extends IndexedElement>(
+  element: T,
+  index:
+    | {
+        elements: {
+          path: string;
+          kind: string;
+          declaredAs?: string;
+          trigger?: { type: string; event?: string };
+        }[];
+      }
+    | undefined,
+): T {
+  if (
+    element.kind !== "workflow" ||
+    element.trigger.type !== "event" ||
+    element.trigger.event !== undefined
+  )
+    return element;
+  const known = index?.elements.find(
+    (candidate) =>
+      candidate.path === element.path &&
+      candidate.kind === "workflow" &&
+      candidate.declaredAs === element.declaredAs,
+  );
+  const event = known?.trigger?.type === "event" ? known.trigger.event : undefined;
+  return event === undefined ? element : { ...element, trigger: { ...element.trigger, event } };
+}
+
 /** The identity of an element: what it is, then its name in the code. */
 export function identityOf(element: IndexedElement) {
   return element.kind === "workflow" || element.kind === "function" ? element.slug : element.name;

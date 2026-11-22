@@ -155,7 +155,7 @@ describe("generate", () => {
       .filter((path) => path.startsWith("packages/db/src/tables/"));
 
     expect(tables).toEqual(
-      ["a1", "a_b", "orders", "products"].map((id) => `packages/db/src/tables/${id}.ts`),
+      ["a1", "a_b", "orders", "products"].map((id) => `packages/db/src/tables/${id}.table.ts`),
     );
     expect(["b", "a_b", "a1", "B", "a-b"].toSorted(compareText)).toEqual([
       "B",
@@ -172,22 +172,22 @@ describe("generate", () => {
     expect(paths).toEqual(
       expect.arrayContaining([
         "packages/db/src/schema.ts",
-        "packages/db/src/tables/orders.ts",
-        "packages/db/src/tables/products.ts",
+        "packages/db/src/tables/orders.table.ts",
+        "packages/db/src/tables/products.table.ts",
         `${SRC}/app.module.ts`,
         `${ORDERS}/orders.module.ts`,
         `${ORDERS}/orders.controller.ts`,
-        `${ORDERS}/events/order-created.ts`,
-        `${ORDERS}/events/order-delivered.ts`,
-        `${ORDERS}/workflows/create-order.ts`,
-        `${ORDERS}/workflows/fulfill-order.ts`,
+        `${ORDERS}/order-created.event.ts`,
+        `${ORDERS}/order-delivered.event.ts`,
+        `${ORDERS}/create-order.workflow.ts`,
+        `${ORDERS}/fulfill-order.workflow.ts`,
         `${ORDERS}/shipping/shipping.module.ts`,
-        `${ORDERS}/shipping/events/shipping-failed.ts`,
-        `${ORDERS}/shipping/workflows/ship-order.ts`,
+        `${ORDERS}/shipping/shipping-failed.event.ts`,
+        `${ORDERS}/shipping/ship-order.workflow.ts`,
       ]),
     );
     expect(contentOf(generate(boutique()).files, "packages/db/src/schema.ts")).toContain(
-      `export * from "./tables/orders";`,
+      `export * from "./tables/orders.table";`,
     );
     // Nothing that only the platform would read: no copy of the definition, no state.
     expect(paths.filter((path) => path.endsWith(".json"))).toEqual([]);
@@ -211,7 +211,7 @@ describe("generate", () => {
     );
     expect(orders).toContain("imports: [WorkflowsModule.forFeature");
     expect(orders).toContain("OrdersShippingModule");
-    const fulfil = contentOf(files, `${ORDERS}/workflows/fulfill-order.ts`);
+    const fulfil = contentOf(files, `${ORDERS}/fulfill-order.workflow.ts`);
     expect(fulfil).toContain("@Workflow({");
     expect(fulfil).toContain("export class FulfillOrderWorkflow implements WorkflowRun<");
     expect(fulfil).toContain('trigger: { type: "event", event: orderCreatedEvent.name }');
@@ -219,9 +219,9 @@ describe("generate", () => {
 
   it("says in the decorator the route of a request, and what the steps emit and wait for", () => {
     const { files } = generate(boutique());
-    const create = contentOf(files, `${ORDERS}/workflows/create-order.ts`);
-    const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.ts`);
-    const fulfil = contentOf(files, `${ORDERS}/workflows/fulfill-order.ts`);
+    const create = contentOf(files, `${ORDERS}/create-order.workflow.ts`);
+    const ship = contentOf(files, `${ORDERS}/shipping/ship-order.workflow.ts`);
+    const fulfil = contentOf(files, `${ORDERS}/fulfill-order.workflow.ts`);
 
     expect(create).toContain('route: { method: "POST", path: "/orders" },');
     // In a transaction: as deep as it is.
@@ -271,7 +271,7 @@ describe("generate", () => {
       ),
     );
 
-    const deep = contentOf(generate(documents).files, `${SRC}/workflows/deep.ts`);
+    const deep = contentOf(generate(documents).files, `${SRC}/deep.workflow.ts`);
 
     expect(deep).toContain('emits: ["a.one","b.two"],');
     expect(deep).toContain('waits: ["c.three"],');
@@ -313,7 +313,7 @@ describe("generate", () => {
 
     expect(contentOf(files, `${SRC}/app.controller.ts`)).toContain("export class AppController");
     expect(contentOf(files, `${SRC}/app.module.ts`)).toContain("controllers: [AppController]");
-    expect(files.map((file) => file.path)).toContain(`${SRC}/workflows/ping.ts`);
+    expect(files.map((file) => file.path)).toContain(`${SRC}/ping.workflow.ts`);
   });
 
   it("runs the workflows of a request through the workflows of the app", () => {
@@ -327,9 +327,9 @@ describe("generate", () => {
 
   it("imports the events and the blocks of other modules", () => {
     const { files } = generate(boutique());
-    const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.ts`);
+    const ship = contentOf(files, `${ORDERS}/shipping/ship-order.workflow.ts`);
 
-    expect(ship).toContain(`from "#src/orders/events/order-created"`);
+    expect(ship).toContain(`from "#src/orders/order-created.event"`);
     expect(ship).toContain(`import sendInvoiceBlock from "#src/billing/blocks/send-invoice"`);
     // The helpers of generated code come with the engine: a package may use them too.
     expect(ship).toContain(`from "@repo/workflow/runtime"`);
@@ -340,7 +340,7 @@ describe("generate", () => {
     byId(documents.events, "order.created").payload.ref = { type: "string", optional: true };
     byId(documents.workflows, "create-order").steps[2].steps[1].payload.ref = "abc";
 
-    expect(contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`)).toContain(
+    expect(contentOf(generate(documents).files, `${ORDERS}/create-order.workflow.ts`)).toContain(
       'ref: "abc"',
     );
   });
@@ -348,7 +348,7 @@ describe("generate", () => {
   it("writes the label of a table as a comment, whatever it holds", async () => {
     const documents = boutique();
     byId(documents.tables, "orders").label = "Commandes */ export const leaked = 1; /* TTC\nou HT";
-    const path = "packages/db/src/tables/orders.ts";
+    const path = "packages/db/src/tables/orders.table.ts";
 
     const [file] = await formatFiles([
       { path, content: contentOf(generate(documents).files, path) },
@@ -363,7 +363,7 @@ describe("generate", () => {
     byId(documents.tables, "orders").columns.expr = { type: "string", optional: true };
     byId(documents.workflows, "create-order").steps[2].steps[0].values.expr = "abc";
 
-    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`);
+    const source = contentOf(generate(documents).files, `${ORDERS}/create-order.workflow.ts`);
 
     expect(source).toContain(`expr: "abc"`);
   });
@@ -375,7 +375,7 @@ describe("generate", () => {
     // `reserve` is read only by the expression next to it.
     fulfil.steps[0].steps[1].set[name] = "abc";
 
-    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/fulfill-order.ts`);
+    const source = contentOf(generate(documents).files, `${ORDERS}/fulfill-order.workflow.ts`);
 
     expect(source).toContain("const reserve = { count: reserveRows.length };");
   });
@@ -398,7 +398,7 @@ describe("generate", () => {
       ],
     });
 
-    const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+    const source = contentOf(generate(documents).files, `${SRC}/probe.workflow.ts`);
 
     expect(source).toContain("const product =");
     expect(source).toContain("async run(ctx: WorkflowContext, input: z.output<typeof probeInput>)");
@@ -412,7 +412,7 @@ describe("generate", () => {
 
     const { files } = generate(documents);
     const controller = contentOf(files, `${ORDERS}/orders.controller.ts`);
-    const workflow = contentOf(files, `${ORDERS}/workflows/create-order.ts`);
+    const workflow = contentOf(files, `${ORDERS}/create-order.workflow.ts`);
 
     expect(controller).toContain(
       '@ApiOperation({ summary: "Créer une commande", description: "# Créer\\n\\nRéserve le **stock**, puis émet `order.created`." })',
@@ -425,7 +425,7 @@ describe("generate", () => {
   it("files a workflow and the routes of a module under the path of that module", () => {
     const { files } = generate(boutique());
     const controller = contentOf(files, `${ORDERS}/orders.controller.ts`);
-    const ship = contentOf(files, `${ORDERS}/shipping/workflows/ship-order.ts`);
+    const ship = contentOf(files, `${ORDERS}/shipping/ship-order.workflow.ts`);
 
     expect(controller).toContain('@ApiTags("orders")\n@Controller()');
     expect(ship).toContain('module: "orders/shipping",');
@@ -491,7 +491,7 @@ describe("generate", () => {
     const documents = boutique();
     documents.workflows.push(httpWorkflow("ping"));
 
-    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+    const ping = contentOf(generate(documents).files, `${SRC}/ping.workflow.ts`);
 
     expect(ping).toContain("async run() {");
     expect(ping).not.toContain("WorkflowContext");
@@ -538,10 +538,7 @@ describe("generate", () => {
   });
 
   it("journals the address of a call without its query: a token may be in it", () => {
-    const ship = contentOf(
-      generate(boutique()).files,
-      `${ORDERS}/shipping/workflows/ship-order.ts`,
-    );
+    const ship = contentOf(generate(boutique()).files, `${ORDERS}/shipping/ship-order.workflow.ts`);
 
     expect(ship).toContain(
       'input: () => ({ method: "POST", url: shownUrl("https://carrier.example/labels")',
@@ -705,7 +702,7 @@ describe("generate", () => {
 
   it("does not expose a step that nothing reads", () => {
     const { files } = generate(boutique());
-    const source = contentOf(files, `${ORDERS}/workflows/fulfill-order.ts`);
+    const source = contentOf(files, `${ORDERS}/fulfill-order.workflow.ts`);
 
     // Read by the next step of its transaction, and by nothing after it.
     expect(source).toContain("const reserve =");
@@ -717,7 +714,7 @@ describe("generate", () => {
     const documents = boutique();
     byId(documents.workflows, "create-order").steps[0].where.name = { ne: null };
 
-    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`);
+    const source = contentOf(generate(documents).files, `${ORDERS}/create-order.workflow.ts`);
 
     expect(source).toContain("isNotNull(productsTable.name)");
   });
@@ -752,7 +749,7 @@ describe("generate", () => {
     const documents = boutique();
     byId(documents.workflows, "create-order").steps[2].on_failure = { action: "skip", value: null };
 
-    const source = contentOf(generate(documents).files, `${ORDERS}/workflows/create-order.ts`);
+    const source = contentOf(generate(documents).files, `${ORDERS}/create-order.workflow.ts`);
 
     expect(source).toContain("const order = saveResult?.order ?? null;");
   });
@@ -781,7 +778,7 @@ describe("generate", () => {
       ],
     });
 
-    const source = contentOf(generate(documents).files, `${SRC}/workflows/nest.ts`);
+    const source = contentOf(generate(documents).files, `${SRC}/nest.workflow.ts`);
 
     expect(source).toContain("const xThenLoopCtx = xThenCtx.scope(");
     expect(source).not.toContain("const xThenCtx = xThenCtx");
@@ -791,7 +788,7 @@ describe("generate", () => {
     const documents = boutique();
     documents.workflows.push(checkLines());
 
-    const source = contentOf(generate(documents).files, `${SRC}/workflows/check-lines.ts`);
+    const source = contentOf(generate(documents).files, `${SRC}/check-lines.workflow.ts`);
 
     expect(source).toContain("for (const line of eachLineItems) {");
     expect(source).not.toContain("LoopCtx");
@@ -810,7 +807,7 @@ describe("generate", () => {
       steps: [{ id: "when", op: "if", cond: true, then: lines.steps }],
     });
 
-    const source = contentOf(generate(documents).files, `${SRC}/workflows/check-lines.ts`);
+    const source = contentOf(generate(documents).files, `${SRC}/check-lines.workflow.ts`);
 
     expect(source).toContain("for (const line of eachLineItems) {");
     expect(source).not.toContain("ThenCtx");
@@ -826,7 +823,7 @@ describe("generate", () => {
   const roundsSource = (workflow: Json) => {
     const documents = boutique();
     documents.workflows.push(workflow);
-    return contentOf(generate(documents).files, `${SRC}/workflows/rounds-job.ts`);
+    return contentOf(generate(documents).files, `${SRC}/rounds-job.workflow.ts`);
   };
   const refuse = (id = "refuse") => ({ id, op: "fail", status: 400 });
 
@@ -906,7 +903,7 @@ describe("generate", () => {
         { id: "note", op: "code", code },
       ],
     });
-    return contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+    return contentOf(generate(documents).files, `${SRC}/probe.workflow.ts`);
   };
 
   it.each([
@@ -941,7 +938,7 @@ describe("generate", () => {
       steps: [{ id: "note", op: "code", code: '// input\nvoid "input.q";' }],
     });
 
-    const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+    const source = contentOf(generate(documents).files, `${SRC}/probe.workflow.ts`);
 
     expect(source).toContain("async run(ctx: WorkflowContext) {");
   });
@@ -953,7 +950,7 @@ describe("generate", () => {
       steps: [{ id: "no", op: "fail", status: 400, message: { expr: "'no ctx here'" } }],
     });
 
-    const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.ts`);
+    const source = contentOf(generate(documents).files, `${SRC}/probe.workflow.ts`);
 
     expect(source).toContain("async run() {");
   });
@@ -965,7 +962,7 @@ describe("generate", () => {
 
     const source = contentOf(
       generate(documents).files,
-      `${ORDERS}/shipping/workflows/ship-order.ts`,
+      `${ORDERS}/shipping/ship-order.workflow.ts`,
     );
 
     expect(source).toContain(`label.body["3ds"]["01"][0]`);
@@ -978,7 +975,7 @@ describe("generate", () => {
       steps: [{ id: "refuse", op: "fail", status: 400, message: "Invalid input" }],
     });
 
-    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+    const ping = contentOf(generate(documents).files, `${SRC}/ping.workflow.ts`);
 
     expect(ping).toContain("async run() {");
   });
@@ -990,7 +987,7 @@ describe("generate", () => {
       steps: [{ id: "refuse", op: "fail", status: 400, message: "Bad ctx." }],
     });
 
-    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+    const ping = contentOf(generate(documents).files, `${SRC}/ping.workflow.ts`);
 
     expect(ping).toContain("async run() {");
   });
@@ -1002,7 +999,7 @@ describe("generate", () => {
       steps: [{ id: "refuse", op: "fail", status: 400, message: { expr: "typeof ctx" } }],
     });
 
-    const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.ts`);
+    const ping = contentOf(generate(documents).files, `${SRC}/ping.workflow.ts`);
 
     expect(ping).toContain("async run(ctx: WorkflowContext) {");
   });
@@ -1026,9 +1023,9 @@ describe("several apps", () => {
   it("puts a module in the app that serves it, and the rest in the main one", () => {
     const paths = generate(withShipping()).files.map((file) => file.path);
 
-    expect(paths).toContain(`${SHIPPING}/orders/shipping/workflows/ship-order.ts`);
-    expect(paths).toContain(`${SHIPPING}/orders/shipping/events/shipping-failed.ts`);
-    expect(paths).toContain(`${ORDERS}/workflows/create-order.ts`);
+    expect(paths).toContain(`${SHIPPING}/orders/shipping/ship-order.workflow.ts`);
+    expect(paths).toContain(`${SHIPPING}/orders/shipping/shipping-failed.event.ts`);
+    expect(paths).toContain(`${ORDERS}/create-order.workflow.ts`);
     expect(paths.filter((path) => path.startsWith(`${ORDERS}/shipping/`))).toEqual([]);
     // Each app has its own module of the app.
     expect(paths).toContain(`${SRC}/app.module.ts`);
@@ -1066,19 +1063,19 @@ describe("several apps", () => {
     const { files } = generate(withShipping());
     const paths = files.map((file) => file.path);
 
-    expect(paths).toContain("packages/orders/src/events/order-created.ts");
-    expect(paths).toContain("packages/orders/src/events/order-delivered.ts");
-    expect(paths).not.toContain(`${ORDERS}/events/order-created.ts`);
-    expect(contentOf(files, `${SHIPPING}/orders/shipping/workflows/ship-order.ts`)).toContain(
-      `from "@repo/orders/events/order-created"`,
+    expect(paths).toContain("packages/orders/src/order-created.event.ts");
+    expect(paths).toContain("packages/orders/src/order-delivered.event.ts");
+    expect(paths).not.toContain(`${ORDERS}/order-created.event.ts`);
+    expect(contentOf(files, `${SHIPPING}/orders/shipping/ship-order.workflow.ts`)).toContain(
+      `from "@repo/orders/order-created.event"`,
     );
     // The module that owns them declares them from the package too.
     expect(contentOf(files, `${ORDERS}/orders.module.ts`)).toContain(
-      `import { orderCreatedEvent } from "@repo/orders/events/order-created";`,
+      `import { orderCreatedEvent } from "@repo/orders/order-created.event";`,
     );
     // One app only uses it: it stays there.
     expect(contentOf(files, `${SHIPPING}/orders/shipping/shipping.module.ts`)).toContain(
-      `from "#src/orders/shipping/events/shipping-failed"`,
+      `from "#src/orders/shipping/shipping-failed.event"`,
     );
   });
 
@@ -1086,7 +1083,7 @@ describe("several apps", () => {
     const { files } = generate(withShipping());
 
     // billing is the main app's, and shipping calls its block.
-    expect(contentOf(files, `${SHIPPING}/orders/shipping/workflows/ship-order.ts`)).toContain(
+    expect(contentOf(files, `${SHIPPING}/orders/shipping/ship-order.workflow.ts`)).toContain(
       `import sendInvoiceBlock from "@repo/billing/blocks/send-invoice"`,
     );
     const billing = JSON.parse(contentOf(files, "packages/billing/package.json"));
@@ -1160,7 +1157,7 @@ describe("several apps", () => {
 
     const paths = generate(documents).files.map((file) => file.path);
 
-    expect(paths).toContain("packages/shared/src/events/pinged.ts");
+    expect(paths).toContain("packages/shared/src/pinged.event.ts");
   });
 
   it("does not read a value shaped like a step as a use of the event it names", () => {
@@ -1202,7 +1199,7 @@ describe("several apps", () => {
 
     const { files } = generate(documents, previous as Json);
 
-    const kept = contentOf(files, `${SHIPPING}/orders/shipping/workflows/ship-order.v1.ts`);
+    const kept = contentOf(files, `${SHIPPING}/orders/shipping/ship-order.v1.workflow.ts`);
     expect(kept).toContain("export class ShipOrderWorkflowV1");
     // Its block, called by the old version only, is still imported where it runs.
     expect(kept).toContain(`from "@repo/billing/blocks/send-invoice"`);
@@ -1343,7 +1340,7 @@ describe("generateMonorepo", () => {
         "tooling/tsconfig/base.json",
         // And the code of the definition.
         "apps/api/src/orders/orders.controller.ts",
-        "packages/db/src/tables/orders.ts",
+        "packages/db/src/tables/orders.table.ts",
       ]),
     );
     expect(generated.some((file) => file.content.includes("{{PROJECT_"))).toBe(false);
@@ -1739,7 +1736,7 @@ describe("mergeGeneration", () => {
   it("regenerates a whole project: an edit by hand stays, and the same definition writes nothing", async () => {
     project({});
     const first = await generateInto(directory, boutique());
-    const path = "apps/api/src/orders/workflows/fulfill-order.ts";
+    const path = "apps/api/src/orders/fulfill-order.workflow.ts";
     const edited = `// Written by hand.\n${contentOfFile(path)}`;
     writeFileSync(join(directory, path), edited);
 
@@ -1787,7 +1784,7 @@ describe("mergeGeneration", () => {
     byId(documents.workflows, "create-order").response = { expr: "order." };
 
     await expect(generateInto(directory, documents)).rejects.toThrow(
-      "create-order.ts cannot be formatted",
+      "create-order.workflow.ts cannot be formatted",
     );
     expect(readdirSync(directory)).toEqual([]);
   });
@@ -1823,7 +1820,7 @@ describe("mergeGeneration", () => {
   it("keeps the previous base of a file it could not write", async () => {
     project({});
     const first = await generateInto(directory, boutique());
-    const path = "apps/api/src/orders/workflows/fulfill-order.ts";
+    const path = "apps/api/src/orders/fulfill-order.workflow.ts";
     rmSync(join(directory, path));
     mkdirSync(join(directory, path));
     const documents = boutique();
@@ -1853,7 +1850,7 @@ describe("the versions of a workflow", () => {
 
     expect(next.versions.workflows["fulfill-order"]).toMatchObject({ version: 1, kept: [] });
     expect(next.files.map((file) => file.path)).not.toContain(
-      `${ORDERS}/workflows/fulfill-order.v1.ts`,
+      `${ORDERS}/fulfill-order.v1.workflow.ts`,
     );
   });
 
@@ -1865,8 +1862,8 @@ describe("the versions of a workflow", () => {
     const next = generate(documents, versions);
 
     expect(next.versions.workflows["fulfill-order"]?.version).toBe(2);
-    expect(contentOf(next.files, `${ORDERS}/workflows/fulfill-order.ts`)).toContain("version: 2");
-    const kept = contentOf(next.files, `${ORDERS}/workflows/fulfill-order.v1.ts`);
+    expect(contentOf(next.files, `${ORDERS}/fulfill-order.workflow.ts`)).toContain("version: 2");
+    const kept = contentOf(next.files, `${ORDERS}/fulfill-order.v1.workflow.ts`);
     expect(kept).toContain("version: 1");
     expect(kept).toContain("export class FulfillOrderWorkflowV1");
     expect(contentOf(next.files, `${ORDERS}/orders.module.ts`)).toContain(
@@ -1953,7 +1950,7 @@ describe("the versions of a workflow", () => {
 
     expect(third.versions.workflows["fulfill-order"]?.kept.map((old) => old.version)).toEqual([1]);
     expect(third.files.map((file) => file.path)).toContain(
-      `${ORDERS}/workflows/fulfill-order.v1.ts`,
+      `${ORDERS}/fulfill-order.v1.workflow.ts`,
     );
   });
 
@@ -1974,9 +1971,9 @@ describe("the versions of a workflow", () => {
 
     // Neither version 1 nor 2: the database has their runs, and would give them this code.
     expect(back.versions.workflows["fulfill-order"]).toMatchObject({ version: 3, kept: [] });
-    expect(contentOf(back.files, `${ORDERS}/workflows/fulfill-order.ts`)).toContain("version: 3");
+    expect(contentOf(back.files, `${ORDERS}/fulfill-order.workflow.ts`)).toContain("version: 3");
     expect(back.files.map((file) => file.path)).not.toContain(
-      `${ORDERS}/workflows/fulfill-order.v1.ts`,
+      `${ORDERS}/fulfill-order.v1.workflow.ts`,
     );
   });
 

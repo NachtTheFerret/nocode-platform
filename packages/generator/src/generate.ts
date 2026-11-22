@@ -339,7 +339,10 @@ export function generate(
   };
 
   const files: GeneratedFile[] = [
-    ...tables.map((table) => ({ path: `${TABLES}/${table.id}.ts`, content: tableSource(table) })),
+    ...tables.map((table) => ({
+      path: `${TABLES}/${table.id}.table.ts`,
+      content: tableSource(table),
+    })),
     { path: SCHEMA, content: schemaSource(tables.map((table) => table.id)) },
     ...events.map((event) => ({
       path: eventFile(folderOf(`events/${event.id}`, event.module), event.id).path,

@@ -37,7 +37,7 @@ export const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0
 /** `order.created` → `order-created`: event ids have no dash, so two never share a file. */
 export const eventFile = (id: string) => id.replaceAll(".", "-");
 
-/** The file of a workflow, without its extension. */
+/** The name of a workflow file, before its suffix: `ship-order`, or `ship-order.v1` for a kept version. */
 export function workflowFile(id: string, keptVersion?: number) {
   return keptVersion === undefined ? id : `${id}.v${keptVersion}`;
 }

@@ -153,7 +153,7 @@ export function packageFiles(name: string, withBlocks: boolean) {
 export function schemaSource(tables: string[]) {
   return [
     "// The tables of the project, one file each in tables/, exported here for drizzle-kit.",
-    ...tables.map((id) => `export * from ${json(`./tables/${id}`)};`),
+    ...tables.map((id) => `export * from ${json(`./tables/${id}.table`)};`),
     "// Those of the workflow engine, which share these migrations.",
     `export * from "@repo/workflow/tables";`,
   ].join("\n");

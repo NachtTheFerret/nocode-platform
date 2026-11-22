@@ -69,9 +69,10 @@ const BASE_PACKAGES = new Set([
 export const parentOf = (path: string) =>
   path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : undefined;
 
+/** One file per workflow, next to its module: the suffix says what it is (ADR 0020). */
 export const workflowFile = (place: Folder, file: string) => ({
-  path: `${place.dir}/workflows/${file}.ts`,
-  alias: `${place.alias}/workflows/${file}`,
+  path: `${place.dir}/${file}.workflow.ts`,
+  alias: `${place.alias}/${file}.workflow`,
 });
 
 export const moduleFile = (place: Place, kind: "module" | "controller") => ({
@@ -84,10 +85,10 @@ export const blockFile = (folder: Folder, id: string) => ({
   alias: `${folder.alias}/blocks/${id}`,
 });
 
-/** One file per event, in the `events/` folder of its module. */
+/** One file per event, next to its module: the suffix says what it is (ADR 0020). */
 export const eventFile = (folder: Folder, id: string) => ({
-  path: `${folder.dir}/events/${eventFileName(id)}.ts`,
-  alias: `${folder.alias}/events/${eventFileName(id)}`,
+  path: `${folder.dir}/${eventFileName(id)}.event.ts`,
+  alias: `${folder.alias}/${eventFileName(id)}.event`,
 });
 
 /**

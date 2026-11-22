@@ -4,7 +4,7 @@ import { httpRequest } from "@repo/workflow/runtime";
 import { eq, sql } from "drizzle-orm";
 import type { z } from "zod";
 
-import { subscriptionDueEvent } from "#src/events/subscription-due.event";
+import { subscriptionDueEvent } from "#src/billing/events/subscription-due.event";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 
 type Input = z.output<typeof subscriptionDueEvent.schema>;

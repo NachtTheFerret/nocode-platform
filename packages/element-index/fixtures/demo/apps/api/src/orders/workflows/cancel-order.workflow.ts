@@ -4,7 +4,7 @@ import { httpRequest } from "@repo/workflow/runtime";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
 
-import { orderCancelledEvent } from "#src/events/order-cancelled.event";
+import { orderCancelledEvent } from "#src/orders/events/order-cancelled.event";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 
 type Input = z.output<typeof orderCancelledEvent.schema>;

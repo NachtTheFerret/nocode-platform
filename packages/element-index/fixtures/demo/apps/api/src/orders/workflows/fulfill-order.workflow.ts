@@ -4,8 +4,8 @@ import { httpRequest } from "@repo/workflow/runtime";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
 
-import type { orderDeliveredEvent } from "#src/events/order-delivered.event";
-import { orderPaidEvent } from "#src/events/order-paid.event";
+import type { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";
+import { orderPaidEvent } from "#src/orders/events/order-paid.event";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 
 type Input = z.output<typeof orderPaidEvent.schema>;

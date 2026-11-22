@@ -53,28 +53,32 @@ et un sous-module un dossier dans un dossier.
 apps/api/src/                    l'application principale
 ├─ app.module.ts                 importe les modules de l'application, avec ce qu'a la racine
 ├─ app.controller.ts             les routes de la racine
-├─ events/<event>.ts             les événements de la racine
+├─ <event>.event.ts              les événements de la racine
+├─ <id>.workflow.ts              les workflows de la racine
 ├─ workflows/
 │  ├─ workflows.module.ts        le moteur, qui découvre les workflows des modules (base)
-│  ├─ workflow.decorator.ts      @Workflow et WorkflowRun (base)
-│  └─ <id>.ts                    les workflows de la racine
+│  └─ workflow.decorator.ts      @Workflow et WorkflowRun (base)
 ├─ identity.ts                   quelle application c'est : son id, son port, ce qu'elle sert
 ├─ orders/                       le module orders
 │  ├─ orders.module.ts           ses workflows en providers, ses événements par forFeature
 │  ├─ orders.controller.ts       une route par workflow HTTP du module
-│  ├─ events/order-created.ts    un événement par fichier
-│  ├─ workflows/create-order.ts  une classe @Workflow par fichier, et ses anciennes versions
+│  ├─ order-created.event.ts     un événement par fichier
+│  ├─ create-order.workflow.ts   une classe @Workflow par fichier, et ses anciennes versions
+│  │                             (create-order.v1.workflow.ts)
 │  └─ blocks/                    ses blocs custom, écrits à la main
 └─ …
 apps/shipping/src/               une autre application, qui sert orders/shipping
 └─ orders/shipping/…             rangé de la même façon, dans son parent
 packages/orders/src/             ce que plusieurs applications utilisent du module orders
-├─ events/order-created.ts
+├─ order-created.event.ts
 └─ blocks/                       ses blocs, écrits à la main
 packages/db/src/
 ├─ schema.ts                     les tables, et celles du moteur
-└─ tables/<table>.ts             une table Drizzle par document, à plat : la base est commune
+└─ tables/<table>.table.ts       une table Drizzle par document, à plat : la base est commune
 ```
+
+Le suffixe du fichier dit ce qu'il contient (ADR 0020) : `.workflow.ts`, `.event.ts`, `.table.ts`.
+C'est ce que l'index des éléments lit.
 
 **Ce qu'une seule application utilise reste dans cette application ; ce que plusieurs utilisent va
 dans le package de son module** (`@repo/orders`, `@repo/orders-shipping` pour un sous-module,

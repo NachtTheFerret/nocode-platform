@@ -66,6 +66,25 @@ function stepWork(fn: SyntaxNode | undefined, source: Source) {
   return { does: "code" as const };
 }
 
+/** Whether an outline holds nothing but code, at any depth. */
+function onlyCode(nodes: OutlineNode[]): boolean {
+  return nodes.every((node) => node.kind === "code");
+}
+
+/** An `if` or a `for` whose parts are all code is one block of code. */
+function plainOrNot(node: OutlineNode, at: Location): OutlineNode {
+  if (
+    node.kind === "if" &&
+    node.checks.length === 0 &&
+    onlyCode(node.whenTrue) &&
+    onlyCode(node.whenFalse)
+  ) {
+    return { kind: "code", at };
+  }
+  if (node.kind === "for" && onlyCode(node.body)) return { kind: "code", at };
+  return node;
+}
+
 /** Reads the body of `run` (or of a block of it) into its outline. */
 class OutlineReader {
   constructor(private readonly source: Source) {}
@@ -95,10 +114,11 @@ class OutlineReader {
   private statement(node: SyntaxNode, contexts: Contexts): OutlineNode[] {
     const at = this.source.at(node);
     switch (node.name) {
+      // A condition or a loop with nothing but code in it is code: it says nothing to the tool.
       case "IfStatement":
-        return [this.condition(node, contexts)];
+        return [plainOrNot(this.condition(node, contexts), at)];
       case "ForStatement":
-        return [this.loop(node, contexts)];
+        return [plainOrNot(this.loop(node, contexts), at)];
       case "ThrowStatement":
         return [this.failure(node)];
       case "ReturnStatement": {

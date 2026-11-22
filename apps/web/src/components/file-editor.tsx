@@ -69,6 +69,8 @@ const filling = EditorView.theme({
 export interface FileEditorHandle {
   search: () => void;
   focus: () => void;
+  /** Puts the caret at the start of a line, in the middle of the view. */
+  goTo: (line: number) => void;
 }
 
 export interface Cursor {
@@ -190,6 +192,15 @@ export default function FileEditor({
     latest.current.onReady({
       search: () => openSearchPanel(editor),
       focus: () => editor.focus(),
+      goTo: (line) => {
+        const { doc } = editor.state;
+        const target = doc.line(Math.min(Math.max(1, line), doc.lines));
+        editor.dispatch({
+          selection: { anchor: target.from },
+          effects: EditorView.scrollIntoView(target.from, { y: "center" }),
+        });
+        editor.focus();
+      },
     });
     latest.current.onCursor({ line: 1, column: 1 });
     return () => editor.destroy();

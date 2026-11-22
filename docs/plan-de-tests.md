@@ -1156,6 +1156,18 @@ Le code lu sans être exécuté (ADR 0020, `@repo/element-index`) : les élémen
 | P     | Le serveur d'exécution ne répond pas : l'accueil dit que les éléments n'ont pas pu se lire, avec « Réessayer »                                                                                                                                                                                                   | couvert : `web/element-index.test.tsx`                                                        |
 | I     | Une branche inconnue (404), un nom de branche invalide (400), un projet inconnu (404)                                                                                                                                                                                                                            | couvert : `executor/workspaces.test.ts`, `api/projects/projects.test.ts`                      |
 
+## L'organigramme d'un workflow
+
+Le plan d'un workflow dessiné dans l'éditeur (ADR 0019), en lecture seule pour l'instant : relu dans le navigateur depuis le fichier ouvert, brouillon et frappe compris.
+
+| Cond. | Attendu                                                                                                                                                                                                                                                          | Statut et test                                                      |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| N     | Un fichier de workflow s'ouvre sur l'organigramme : le déclencheur (l'événement nommé par l'index), chaque partie dans l'ordre du code, les cadres Essayer, En cas d'échec, Toujours, Pour chaque et Pour défaire, les deux branches d'un Si, l'échec, et la fin | couvert : `web/organigram.test.tsx`                                 |
+| N     | Un clic ouvre le tiroir d'une partie, en lecture : sa clé dans le journal, ce qu'elle fait, ses essais, ses lignes ; Échap le ferme ; l'organigramme se centre dans la place qu'il laisse                                                                        | couvert : `web/organigram.test.tsx` ; vu dans le navigateur de test |
+| N     | « Voir dans le code » ouvre la vue Code à la ligne de la partie, et l'éditeur garde son texte et son historique                                                                                                                                                  | couvert : `web/organigram.test.tsx`                                 |
+| N     | La vue choisie (Organigramme ou Code) est retenue pour chacun, et rouvre la prochaine fois                                                                                                                                                                       | couvert : `web/organigram.test.tsx`                                 |
+| E     | Un fichier qui n'est pas un workflow n'a ni bascule ni organigramme                                                                                                                                                                                              | couvert : `web/organigram.test.tsx`                                 |
+
 ## Installer l'outil
 
 L'image unique (ADR 0021) : un superviseur lance Postgres, Valkey, l'exécuteur, l'API et Caddy,

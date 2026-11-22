@@ -186,6 +186,7 @@ describe("the element index", () => {
         ),
       )
       .toBeVisible();
-    await expect.element(screen.getByText("POST /odd")).toBeVisible();
+    // In the header, and at the top of the organigramme.
+    await expect.element(screen.getByText("POST /odd").first()).toBeVisible();
   });
 });

@@ -42,6 +42,8 @@ export const preferencesSchema = z.object({
   shortcuts: z.boolean().catch(true),
   pageSize: z.union([z.literal(25), z.literal(50), z.literal(100)]).catch(50),
   sidebar: z.enum(["open", "closed"]).catch("open"),
+  /** The view a workflow file opens in, in the editor: the organigramme by default (ADR 0019). */
+  editorView: z.enum(["organigram", "code"]).catch("organigram"),
   /** The project and the environment visited last: the sidebar of a page with none shows them. */
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /** The layout of each table, by its id. */

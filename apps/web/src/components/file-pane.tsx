@@ -1,3 +1,4 @@
+import type { OutlineNode } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
 import {
@@ -19,15 +20,19 @@ import {
   mergeDraft,
   saveDraft,
   useReadDraft,
+  useReadElementIndex,
   useReadRepositoryFile,
 } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
-import { ElementHeading, useElementFile } from "#src/components/element-heading";
+import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
+import { nodeId, Organigram } from "#src/components/organigram/organigram";
+import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { Segmented } from "#src/components/ui/segmented";
 import {
   LANGUAGE_IDS,
   STATUS_TEXT,
@@ -44,6 +49,8 @@ import {
   readOnlyReason,
 } from "#src/lib/files";
 import { countOf, plural, sizeOf } from "#src/lib/format";
+import { setPreferences, usePreference } from "#src/lib/preferences";
+import { cn } from "#src/lib/utils";
 
 // The editor comes with the first file opened, in a chunk of its own.
 const FileEditor = lazy(() => import("#src/components/file-editor"));
@@ -138,8 +145,25 @@ export function FilePane({
   const original = file.data?.encoding === "utf-8" ? (file.data.content ?? "") : undefined;
   const drafted = draftData === undefined ? undefined : draftData.content;
   const shown = typed ?? (drafted !== undefined ? drafted : original);
-  // An element file says what it declares, read again from what it shows (ADR 0020).
-  const elementFile = useElementFile(path, shown);
+  // An element file says what it declares, read again from what it shows (ADR 0020); the index of
+  // the branch names the event a trigger imports.
+  const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
+  const read = useElementFile(path, shown);
+  const elementFile = read && {
+    ...read,
+    elements: read.elements.map((element) => withKnownTrigger(element, index.data)),
+  };
+  const workflow = elementFile?.elements.find((element) => element.kind === "workflow");
+  // A workflow opens in the view each person chose last: the organigramme by default (ADR 0019).
+  const view = usePreference((preferences) => preferences.editorView);
+  const organigram = workflow !== undefined && view === "organigram";
+  const [chosen, setChosen] = useState<OutlineNode>();
+  const showCode = (line: number) => {
+    setChosen(undefined);
+    setPreferences({ editorView: "code" });
+    // The editor stays mounted behind the organigramme: it only has to show, then move.
+    requestAnimationFrame(() => handle.current?.goTo(line));
+  };
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -291,6 +315,18 @@ export function FilePane({
           <ElementHeading key={`${element.kind}:${element.at.from}`} element={element} />
         ))}
       </div>
+      {workflow !== undefined && (
+        <Segmented
+          label="Vue du workflow"
+          size="sm"
+          value={view}
+          options={[
+            { value: "organigram", label: "Organigramme" },
+            { value: "code", label: "Code" },
+          ]}
+          onChange={(next) => setPreferences({ editorView: next })}
+        />
+      )}
       <p role="status" className="shrink-0 text-xs text-muted-foreground">
         {save.state === "saving"
           ? "Enregistrement…"
@@ -305,7 +341,7 @@ export function FilePane({
           <Undo2 aria-hidden /> Abandonner le brouillon
         </Button>
       )}
-      {shown !== undefined && shown !== null && (
+      {shown !== undefined && shown !== null && !organigram && (
         <IconButton
           label="Chercher dans le fichier"
           title="Chercher (Ctrl F dans le fichier)"
@@ -442,7 +478,31 @@ export function FilePane({
           {notice.content}
         </div>
       ))}
-      <div className="min-h-0 flex-1 [--code-leading:1.5] [--code-size:0.8125rem]">
+      {organigram && workflow && (
+        <div className="relative min-h-0 flex-1">
+          {/* With the drawer open, the organigramme centres in the room it leaves. */}
+          <div className={cn("h-full overflow-auto bg-muted/20", chosen && "pr-[25rem]")}>
+            <Organigram
+              workflow={workflow}
+              selected={chosen ? nodeId(chosen) : undefined}
+              onSelect={(node) =>
+                setChosen((current) =>
+                  current && nodeId(current) === nodeId(node) ? undefined : node,
+                )
+              }
+            />
+          </div>
+          {chosen && (
+            <StepDrawer node={chosen} onClose={() => setChosen(undefined)} onShowCode={showCode} />
+          )}
+        </div>
+      )}
+      <div
+        className={cn(
+          "min-h-0 flex-1 [--code-leading:1.5] [--code-size:0.8125rem]",
+          organigram && "hidden",
+        )}
+      >
         <Suspense fallback={<Loading>Chargement de l'éditeur…</Loading>}>
           <FileEditor
             text={text}
@@ -462,14 +522,16 @@ export function FilePane({
           />
         </Suspense>
       </div>
-      <FileStatusBar
-        text={text}
-        language={language}
-        languageServer={languageId ? languageServer : undefined}
-        cursor={cursor}
-        readAt={file.data?.commit}
-        onReread={() => void file.refetch()}
-      />
+      {!organigram && (
+        <FileStatusBar
+          text={text}
+          language={language}
+          languageServer={languageId ? languageServer : undefined}
+          cursor={cursor}
+          readAt={file.data?.commit}
+          onReread={() => void file.refetch()}
+        />
+      )}
     </>
   );
 }

@@ -92,11 +92,10 @@ describe("a project written by hand", () => {
     ]);
   });
 
-  it("reads a checkout: a transaction, a payment tried with its refund, then the answers", () => {
+  it("reads a checkout, its comments left out: a transaction, a payment tried, then the answers", () => {
     const { outline } = workflow("checkout");
 
     expect(outline.map((node) => node.kind)).toEqual([
-      "code",
       "step",
       "if",
       "code",
@@ -106,20 +105,19 @@ describe("a project written by hand", () => {
       "step",
       "return",
     ]);
-    expect(outline[4]).toMatchObject({
+    expect(outline[3]).toMatchObject({
       kind: "step",
       key: "reserve",
       does: "transaction",
       emits: ["order.placed"],
     });
-    const payment = outline[5];
+    const payment = outline[4];
     expect(payment?.kind === "try" && payment.catch.map((node) => node.kind)).toEqual([
-      "code",
       "rollback",
       "step",
       "fail",
     ]);
-    const answer = outline[6];
+    const answer = outline[5];
     expect(answer).toMatchObject({ kind: "if", whenTrue: [{ kind: "fail", status: 402 }] });
     expect(answer?.kind === "if" && answer.whenFalse[0]).toMatchObject({
       kind: "if",

@@ -71,6 +71,8 @@ export interface FileEditorHandle {
   focus: () => void;
   /** Puts the caret at the start of a line, in the middle of the view. */
   goTo: (line: number) => void;
+  /** Measures the editor again: it was hidden, and draws only the lines it thought it showed. */
+  measure: () => void;
 }
 
 export interface Cursor {
@@ -192,6 +194,7 @@ export default function FileEditor({
     latest.current.onReady({
       search: () => openSearchPanel(editor),
       focus: () => editor.focus(),
+      measure: () => editor.requestMeasure(),
       goTo: (line) => {
         const { doc } = editor.state;
         const target = doc.line(Math.min(Math.max(1, line), doc.lines));

@@ -55,6 +55,10 @@ export type KeyedNode = {
       /** `POST https://carrier.example/labels`, or the function called. */
       detail?: string;
       attempts?: number;
+      /** The delay before the second attempt, doubled after: `2s`. */
+      backoff?: string;
+      /** What the run goes on with when the step fails for good, as written: `null`. */
+      skipWith?: string;
       /** What its function emits, inside it: a transaction's emissions leave with its writes. */
       emits?: string[];
       undo: OutlineNode[];

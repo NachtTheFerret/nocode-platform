@@ -447,6 +447,23 @@ function Part({
   );
 }
 
+/**
+ * Whether a list of nodes ends the block it is in: it fails, answers, or each branch of its last Si
+ * does. What follows a Si is reached only by the branches that do not stop.
+ */
+function stops(nodes: OutlineNode[]): boolean {
+  const last = nodes.at(-1);
+  if (!last) return false;
+  if (last.kind === "fail" || last.kind === "return") return true;
+  return (
+    last.kind === "if" &&
+    last.whenTrue.length > 0 &&
+    last.whenFalse.length > 0 &&
+    stops(last.whenTrue) &&
+    stops(last.whenFalse)
+  );
+}
+
 /** One branch of a Si: its half of the bar, its pill, its arrow and its nodes. */
 function Branch({
   side,
@@ -454,12 +471,15 @@ function Branch({
   nodes,
   selection,
   insideTry,
+  merges,
 }: {
   side: "left" | "right";
   label: string;
   nodes: OutlineNode[];
   selection: Selection;
   insideTry: boolean;
+  /** Something follows the Si: the branches that go on join it. */
+  merges: boolean;
 }) {
   return (
     <div
@@ -486,7 +506,21 @@ function Branch({
             {label}
           </span>
           <Wire height={8} />
-          <Flow nodes={nodes} selection={selection} insideTry={insideTry} />
+          {/* A Si at the end of a branch that joins: it joins first, then the branch does. */}
+          <Flow nodes={nodes} selection={selection} insideTry={insideTry} continues={merges} />
+        </>
+      )}
+      {/* A branch that goes on joins the other under the Si; one that fails or answers stops. */}
+      {merges && !stops(nodes) && (
+        <>
+          <span aria-hidden className="min-h-3 w-px flex-1 bg-wire" />
+          <span
+            aria-hidden
+            className={cn(
+              "absolute bottom-0 h-px bg-wire",
+              side === "left" ? "right-0 left-1/2" : "right-1/2 left-0",
+            )}
+          />
         </>
       )}
     </div>
@@ -498,17 +532,25 @@ function Flow({
   nodes,
   selection,
   insideTry = false,
+  continues = false,
 }: {
   nodes: OutlineNode[];
   selection: Selection;
   insideTry?: boolean;
+  /** Something follows the whole list: the end of the workflow, after its own flow. */
+  continues?: boolean;
 }) {
   return (
     <div className="flex flex-col items-center">
       {nodes.map((node, index) => (
         <div key={nodeId(node)} className="flex flex-col items-center">
           {index > 0 && <Wire />}
-          <Piece node={node} selection={selection} insideTry={insideTry} />
+          <Piece
+            node={node}
+            selection={selection}
+            insideTry={insideTry}
+            followed={index < nodes.length - 1 || continues}
+          />
         </div>
       ))}
     </div>
@@ -520,9 +562,12 @@ function Piece({
   node,
   selection,
   insideTry,
+  followed,
 }: {
   node: OutlineNode;
   selection: Selection;
+  /** Whether a node follows it in its flow. */
+  followed: boolean;
   insideTry: boolean;
 }) {
   switch (node.kind) {
@@ -545,6 +590,7 @@ function Piece({
               nodes={node.whenTrue}
               selection={selection}
               insideTry={insideTry}
+              merges={followed}
             />
             <Branch
               side="right"
@@ -552,6 +598,7 @@ function Piece({
               nodes={node.whenFalse}
               selection={selection}
               insideTry={insideTry}
+              merges={followed}
             />
           </div>
         </div>
@@ -702,7 +749,7 @@ export function Organigram({
           <Wire />
           {workflow.outline.length > 0 ? (
             <>
-              <Flow nodes={workflow.outline} selection={selection} />
+              <Flow nodes={workflow.outline} selection={selection} continues />
               <Wire />
             </>
           ) : null}

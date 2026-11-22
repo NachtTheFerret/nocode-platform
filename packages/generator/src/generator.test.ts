@@ -345,6 +345,12 @@ describe("generate", () => {
     );
   });
 
+  it("imports the table a column references from its .table file", () => {
+    const orders = contentOf(generate(boutique()).files, "packages/db/src/tables/orders.table.ts");
+
+    expect(orders).toContain('import { productsTable } from "./products.table";');
+  });
+
   it("writes the label of a table as a comment, whatever it holds", async () => {
     const documents = boutique();
     byId(documents.tables, "orders").label = "Commandes */ export const leaked = 1; /* TTC\nou HT";

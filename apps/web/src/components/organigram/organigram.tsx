@@ -30,7 +30,7 @@ import {
   Undo2,
   Zap,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "#src/lib/utils";
 
@@ -814,13 +814,23 @@ export function Organigram({
   onSelect: (node: OutlineNode) => void;
 }) {
   const [zoom, setZoom] = useState(1);
+  const scroller = useRef<HTMLDivElement>(null);
+  // A chart wider than the pane opens on its middle, where its trigger is, not on its left side.
+  const shown = `${workflow.path}#${workflow.declaredAs ?? ""}`;
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element) element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
+  }, [shown]);
   const selection = { selected, onSelect, text };
   const answers = workflow.trigger.type === "http";
   const zoomTo = (next: number) =>
     setZoom(Math.min(1.5, Math.max(0.5, Math.round(next * 10) / 10)));
   return (
     <div className="relative h-full">
-      <div className={cn("h-full overflow-auto bg-canvas", drawerOpen && "pr-[25rem]")}>
+      <div
+        ref={scroller}
+        className={cn("h-full overflow-auto bg-canvas", drawerOpen && "pr-[25rem]")}
+      >
         <div
           role="group"
           aria-label={`Organigramme de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}

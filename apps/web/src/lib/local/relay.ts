@@ -27,6 +27,7 @@ import {
   RUN_SORTS,
   runConditionsSchema,
 } from "@repo/schemas";
+import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { localKey, onLocalKeys } from "#src/lib/local/key";
@@ -69,8 +70,46 @@ interface LocalEnvironment {
   deployed: Omit<Deployed, "target" | "kept">[];
 }
 
-/** The environments this browser reads, by id, from the last list of the projects. */
+/** The environments this browser reads, by id, from the list of the projects the pages read. */
 const registry = new Map<string, LocalEnvironment>();
+
+function waitingForList() {
+  let resolve = () => {};
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/**
+ * Settled by the first list of the projects, and by the first after `forgetLocal`; null while the
+ * relay has one. Without it the relay cannot tell Local from the other environments: a route of
+ * an environment waits for it, rather than going to the API of the tool on a guess.
+ */
+let unlisted: ReturnType<typeof waitingForList> | null = waitingForList();
+
+/** Once the relay has a list of the projects; or the abort of the request that waits for it. */
+function listed(signal: AbortSignal | null | undefined) {
+  const waiting = unlisted;
+  if (waiting === null) {
+    return Promise.resolve();
+  }
+  if (!signal) {
+    return waiting.promise;
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason as Error);
+      return;
+    }
+    const abort = () => reject(signal.reason as Error);
+    signal.addEventListener("abort", abort, { once: true });
+    void waiting.promise.then(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    });
+  });
+}
 
 const PLAN_PREFIX = "nocode.local-plan";
 const HEALTH_PREFIX = "nocode.local-health";
@@ -226,15 +265,9 @@ onLocalKeys(() => {
   }
 });
 
-/** Keeps the environments the browser reads, from a list of the projects the API gave. */
-export function rememberProjects(url: string, options: RequestInit, data: unknown) {
-  if (
-    (options.method ?? "GET").toUpperCase() !== "GET" ||
-    !new URL(url, window.location.origin).pathname.endsWith("/projects")
-  ) {
-    return;
-  }
-  const projects = (data as { projects?: ListedProject[] }).projects;
+/** Keeps the environments the browser reads, from a list of the projects. */
+function rememberProjects(data: unknown) {
+  const projects = (data as { projects?: ListedProject[] } | undefined)?.projects;
   if (!Array.isArray(projects)) {
     return;
   }
@@ -267,6 +300,27 @@ export function rememberProjects(url: string, options: RequestInit, data: unknow
       });
     }
   }
+  unlisted?.resolve();
+  unlisted = null;
+}
+
+/**
+ * Follows the list of the projects in the cache of `queryClient`, where the pages read it: as it
+ * is fetched, and as a page writes it there after a change (an environment added or saved). The
+ * relay knows an environment of the list before any page can ask for it, a Local just added
+ * included, without waiting for the API to give the list again.
+ */
+export function followProjects(queryClient: QueryClient, queryKey: QueryKey) {
+  const hash = hashKey(queryKey);
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "success" &&
+      event.query.queryHash === hash
+    ) {
+      rememberProjects(event.query.state.data);
+    }
+  });
 }
 
 const json = (status: number, body: unknown) =>
@@ -298,7 +352,8 @@ const ROUTE =
 
 /**
  * The answer to a request of the generated client, when it asks a route of an environment this
- * browser reads; undefined for any other, which the API of the tool answers.
+ * browser reads; undefined for any other, which the API of the tool answers. A route of an
+ * environment asked before the relay has a list of the projects waits for it.
  */
 export async function localAnswer(
   url: string,
@@ -309,7 +364,11 @@ export async function localAnswer(
   }
   const address = new URL(url, window.location.origin);
   const match = ROUTE.exec(address.pathname);
-  if (!match || !registry.has(match[2]!)) {
+  if (!match) {
+    return undefined;
+  }
+  await listed(options.signal);
+  if (!registry.has(match[2]!)) {
     return undefined;
   }
   const [, projectId, environmentId, route, runId, stepRunId, stepKey, applicationId] =
@@ -406,9 +465,13 @@ export function forgetLocalHealth(environmentId: string) {
   reader.forgetHealth(environmentId);
 }
 
-/** Forgets what was read of Local: for the tests. */
+/**
+ * Forgets what was read of Local, and which environments are Local until the next list of the
+ * projects: for the tests.
+ */
 export function forgetLocal() {
   registry.clear();
+  unlisted ??= waitingForList();
   plans.clear();
   admin.forget();
   reader.forget();

@@ -1,13 +1,16 @@
 import "./styles.css";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
+import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
+  getAddEnvironmentMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
-import type { AdminMeta, Project } from "#src/api/generated/api.schemas";
+import type { AdminMeta, Environment, Project } from "#src/api/generated/api.schemas";
 import { forgetLocal, forgetLocalHealth, localAnswer } from "#src/lib/local/relay";
+import { createQueryClient } from "#src/query-client";
 import {
   engine,
   health,
@@ -238,11 +241,9 @@ describe("Local, read by this browser", () => {
   });
 
   it("answers as the API of the tool: the problem of Local, a 404 for what is not there", async () => {
-    // The list of the projects makes it known.
-    await renderApp(page);
-    await expect
-      .poll(() => localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))
-      .toBeDefined();
+    // The list of the projects makes it known, without a page: a read of the test, asked while one
+    // of the page's is on its way, would share its answer.
+    createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
 
     const refused = (await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/meta`, {}))!;
     expect(refused.status).toBe(502);
@@ -280,5 +281,75 @@ describe("Local, read by this browser", () => {
     expect(
       await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}`, { method: "PUT" }),
     ).toBeUndefined();
+  });
+
+  it("holds a route of an environment asked before the list of the projects, never for the tool", async () => {
+    // Nothing is known yet of which environment this browser reads.
+    const health = `/projects/${PROJECT}/environments/${LOCAL}/health`;
+    const early = localAnswer(health, {});
+    const controller = new AbortController();
+    const dropped = localAnswer(health, { signal: controller.signal });
+    controller.abort();
+    await expect(dropped).rejects.toThrow();
+
+    await renderApp(page);
+    const answer = await early;
+    expect(answer).toBeDefined();
+    expect((await answer!.json()).applications).toEqual([
+      expect.objectContaining({ state: "refused" }),
+    ]);
+    expect(toTool).toEqual([]);
+  });
+
+  it("asks the tool nothing of a Local just made, while the list of the projects is read again", async () => {
+    const made: Environment = {
+      id: "0198f0b2-0000-7000-8000-0000000000ab",
+      slug: "mon-poste",
+      name: "Mon poste",
+      icon: null,
+      color: null,
+      branch: null,
+      protected: false,
+      deployedByTool: false,
+      readByBrowser: true,
+      createdAt: "2026-11-22T09:00:00.000Z",
+      deployments: [{ applicationId: MAIN_API, url: "http://localhost:3000", keySetAt: null }],
+    };
+    const asked: string[] = [];
+    let added = false;
+    let listedAgain = false;
+    worker.use(
+      // Boutique has no environment on this machine yet; once made, the list says it, slowly.
+      http.get("*/projects", async () => {
+        if (!added) {
+          return HttpResponse.json({ projects: [project] });
+        }
+        await delay(400);
+        listedAgain = true;
+        return HttpResponse.json({
+          projects: [{ ...project, environments: [...project.environments, made] }],
+        });
+      }),
+      getAddEnvironmentMockHandler(() => {
+        added = true;
+        return made;
+      }),
+      http.get(`*/projects/:projectId/environments/${made.id}/*`, ({ request }) => {
+        asked.push(new URL(request.url).pathname);
+        return HttpResponse.json({ statusCode: 409 }, { status: 409 });
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/new");
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Mon poste");
+    await screen.getByRole("switch", { name: "Sur votre machine" }).click();
+    await screen.getByRole("textbox", { name: "Adresse" }).first().fill("http://localhost:3000");
+    await screen.getByRole("button", { name: "Créer l'environnement" }).click();
+
+    // Its dashboard reads it from the list the form wrote, before the API says it again.
+    await expect
+      .element(screen.getByRole("region", { name: "Relier votre projet local" }))
+      .toBeVisible();
+    await expect.poll(() => listedAgain).toBe(true);
+    expect(asked).toEqual([]);
   });
 });

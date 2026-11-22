@@ -1,4 +1,4 @@
-import { localAnswer, rememberProjects } from "#src/lib/local/relay";
+import { localAnswer } from "#src/lib/local/relay";
 
 /**
  * The fetch of the generated client: a response other than 2xx throws, with its body as `info`
@@ -16,6 +16,5 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     error.status = response.status;
     throw error;
   }
-  rememberProjects(url, options, data);
   return data as T;
 }

@@ -4,7 +4,7 @@ import { httpRequest } from "@repo/workflow/runtime";
 import { and, gte, lt } from "drizzle-orm";
 import type { z } from "zod";
 
-import { reportRequestedEvent } from "#src/events/report-requested.event";
+import { reportRequestedEvent } from "#src/ops/events/report-requested.event";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 
 type Input = z.output<typeof reportRequestedEvent.schema>;

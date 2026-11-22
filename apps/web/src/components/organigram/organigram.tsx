@@ -309,36 +309,44 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
   const [undo] = node.undo;
   const undoKey = undo && "key" in undo ? undo.key : "défaire";
   const undoAttempts = undo?.kind === "step" && undo.attempts ? ` · ${undo.attempts} essais` : "";
+  const undoDetail = undo?.kind === "step" && undo.detail ? ` · ${undo.detail}` : "";
   return (
-    <div
-      className={cn(
-        "w-[300px] max-w-full overflow-hidden rounded-[10px] border border-node-border bg-card",
-        chosen && "border-primary bg-selected ring-1 ring-primary",
-      )}
-    >
-      {main}
-      <button
-        type="button"
-        aria-expanded={unfolded}
-        onClick={() => setUnfolded(!unfolded)}
+    <div className="flex flex-col items-center">
+      <div
         className={cn(
-          "flex h-[30px] w-full items-center gap-1.5 border-t px-3 text-left text-xs whitespace-nowrap text-muted-foreground hover:bg-accent",
-          chosen ? "border-primary/40" : "border-border",
+          "w-[300px] max-w-full overflow-hidden rounded-[10px] border border-node-border bg-card",
+          chosen && "border-primary bg-selected ring-1 ring-primary",
         )}
       >
-        {unfolded ? (
-          <ChevronDown aria-hidden className="size-3" />
-        ) : (
-          <ChevronRight aria-hidden className="size-3" />
-        )}
-        <Undo2 aria-hidden className="size-3" />
-        Pour défaire : <span className="font-mono text-foreground/85">{undoKey}</span>
-        {undoAttempts}
-      </button>
+        {main}
+        <button
+          type="button"
+          aria-expanded={unfolded}
+          title={`Pour défaire : ${undoKey}${undoDetail}${undoAttempts}`}
+          onClick={() => setUnfolded(!unfolded)}
+          className={cn(
+            "flex h-[30px] w-full items-center gap-1.5 border-t px-3 text-left text-xs whitespace-nowrap text-muted-foreground hover:bg-accent",
+            chosen ? "border-primary/40" : "border-border",
+          )}
+        >
+          {unfolded ? (
+            <ChevronDown aria-hidden className="size-3" />
+          ) : (
+            <ChevronRight aria-hidden className="size-3" />
+          )}
+          <Undo2 aria-hidden className="size-3" />
+          Pour défaire : <span className="font-mono text-foreground/85">{undoKey}</span>
+          {undoAttempts}
+        </button>
+      </div>
+      {/* Unfolded, it leaves the card: a frame of its own under the step, as wide as it needs. */}
       {unfolded && (
-        <div className="flex flex-col items-center border-t border-dashed px-3 py-3">
-          <Flow nodes={node.undo} selection={selection} />
-        </div>
+        <>
+          <span aria-hidden className="h-2.5 w-px bg-wire" />
+          <Part label="Pour défaire" tone="muted" icon={Undo2}>
+            <Flow nodes={node.undo} selection={selection} />
+          </Part>
+        </>
       )}
     </div>
   );
@@ -407,13 +415,15 @@ function Frame({
 function Part({
   label,
   tone,
+  icon,
   children,
 }: {
   label: string;
   tone: "danger" | "muted";
+  icon?: LucideIcon;
   children: ReactNode;
 }) {
-  const Icon = tone === "danger" ? CircleX : RotateCw;
+  const Icon = icon ?? (tone === "danger" ? CircleX : RotateCw);
   return (
     <div
       role="group"

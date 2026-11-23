@@ -39,6 +39,8 @@ export function StepDrawer({
   onShowCode: (line: number) => void;
 }) {
   const { icon: Icon, type, title, detail } = describe(node);
+  // A step written as a method is read in its method, not where run calls it (ADR 0023).
+  const place = node.kind === "step" && node.method ? node.method : node.at;
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -95,7 +97,7 @@ export function StepDrawer({
             {node.over}
           </Row>
         )}
-        <Row term="Dans le code">{lines(node.at)}</Row>
+        <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>{lines(place)}</Row>
         <p className="text-xs text-muted-foreground">
           Lecture seule : l'organigramme ne se modifie pas encore.
         </p>
@@ -103,7 +105,7 @@ export function StepDrawer({
           variant="outline"
           size="sm"
           className="self-start"
-          onClick={() => onShowCode(node.at.line)}
+          onClick={() => onShowCode(place.line)}
         >
           <Code aria-hidden /> Voir dans le code
         </Button>

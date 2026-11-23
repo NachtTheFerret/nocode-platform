@@ -1,4 +1,10 @@
-import { type IndexedElement, kindOfPath, readFile } from "@repo/element-index";
+import {
+  type IndexedElement,
+  type IndexedWorkflow,
+  kindOfPath,
+  readFile,
+  resolveWorkflow,
+} from "@repo/element-index";
 import { Zap } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 
@@ -26,8 +32,9 @@ export function useElementFile(path: string, text: string | null | undefined) {
 }
 
 /**
- * An element read in the browser, with the name of the event its trigger imports, which only the
- * index of the branch knows (`orderCreatedEvent.name` in another file).
+ * An element read in the browser, with what only the index of the branch knows: the name of the
+ * event its trigger imports (`orderCreatedEvent.name` in another file), and in its outline the
+ * events given by their definition and the slugs of the functions it calls (ADR 0023).
  */
 export function withKnownTrigger<T extends IndexedElement>(
   element: T,
@@ -37,17 +44,19 @@ export function withKnownTrigger<T extends IndexedElement>(
           path: string;
           kind: string;
           declaredAs?: string;
+          name?: string;
+          slug?: string;
           trigger?: { type: string; event?: string };
         }[];
       }
     | undefined,
 ): T {
-  if (
-    element.kind !== "workflow" ||
-    element.trigger.type !== "event" ||
-    element.trigger.event !== undefined
-  )
-    return element;
+  if (element.kind !== "workflow") return element;
+  const read = element as IndexedWorkflow;
+  const workflow = index ? resolveWorkflow(read, index.elements) : read;
+  if (workflow.trigger.type !== "event" || workflow.trigger.event !== undefined) {
+    return workflow as T;
+  }
   const known = index?.elements.find(
     (candidate) =>
       candidate.path === element.path &&
@@ -55,7 +64,9 @@ export function withKnownTrigger<T extends IndexedElement>(
       candidate.declaredAs === element.declaredAs,
   );
   const event = known?.trigger?.type === "event" ? known.trigger.event : undefined;
-  return event === undefined ? element : { ...element, trigger: { ...element.trigger, event } };
+  return (
+    event === undefined ? workflow : { ...workflow, trigger: { ...workflow.trigger, event } }
+  ) as T;
 }
 
 /** The identity of an element: what it is, then its name in the code. */

@@ -53,7 +53,8 @@ export type OutlineNode =
     }
   | { kind: "for"; at: Location; over: string; body: OutlineNode[] }
   | { kind: "fail"; at: Location; status?: number; message?: string }
-  | { kind: "return"; at: Location; value: string }
+  /** `leaves`: the key of the group a return in its function leaves; the run goes on after it. */
+  | { kind: "return"; at: Location; value: string; leaves?: string }
   | { kind: "code"; at: Location };
 
 export type KeyedNode = {

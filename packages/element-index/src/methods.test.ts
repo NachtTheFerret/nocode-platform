@@ -230,6 +230,42 @@ describe("a workflow written as plain code", () => {
       "log#3",
     ]);
   });
+
+  it("reads a return in the function of a group as leaving the group: the run goes on after it", () => {
+    const text = CHECKOUT.replace(
+      '    await sleep("2h");',
+      [
+        "    for (const attempt of [0, 1]) {",
+        "      const paid = await group(`tries[${attempt}]`, async () => {",
+        "        const charge = await this.charge(order);",
+        "        if (charge.status === 201) {",
+        "          return true;",
+        "        }",
+        "        return false;",
+        "      });",
+        "      if (paid) return order;",
+        "    }",
+        '    await sleep("2h");',
+      ].join("\n"),
+    );
+    const read = readFile(CHECKOUT_PATH, text).elements[0] as IndexedWorkflow;
+    // The loop of the sample comes first, this one after it.
+    const loop = read.outline.filter((node) => node.kind === "for").at(-1);
+    const [tries, after] = loop?.kind === "for" ? loop.body : [];
+
+    expect(tries).toMatchObject({
+      kind: "group",
+      fullKey: "tries[*]",
+      body: [
+        { kind: "step", fullKey: "tries[*].charge" },
+        { kind: "if", whenTrue: [{ kind: "return", value: "true", leaves: "tries[*]" }] },
+        { kind: "return", value: "false", leaves: "tries[*]" },
+      ],
+    });
+    // Outside the group, a return answers the run.
+    expect(after).toMatchObject({ kind: "if", whenTrue: [{ kind: "return", value: "order" }] });
+    expect(after?.kind === "if" && after.whenTrue[0]).not.toHaveProperty("leaves");
+  });
 });
 
 const MISUSED = `import { rollback, sleep, Step, step } from "@repo/workflow";

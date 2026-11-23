@@ -20,6 +20,8 @@ type Contexts = Map<string, string>;
 interface Place {
   prefix: string;
   counts: Map<string, number>;
+  /** The key of the group whose function this is: a return in it leaves the group. */
+  group?: string;
 }
 
 const rootPlace = (): Place => ({ prefix: "", counts: new Map() });
@@ -262,7 +264,13 @@ class OutlineReader {
         const called = given ? this.call(awaited(given), contexts, place) : undefined;
         return [
           ...(called ?? []).filter((item) => item.kind !== "code"),
-          { kind: "return", at, value: given ? this.source.of(given) : "" },
+          {
+            kind: "return",
+            at,
+            value: given ? this.source.of(given) : "",
+            // In the function of a group, what the group gives: the run goes on after it.
+            ...(place.group === undefined ? {} : { leaves: place.group }),
+          },
         ];
       }
       case "VariableDeclaration": {
@@ -415,7 +423,11 @@ class OutlineReader {
           {
             ...keyed,
             kind: "group",
-            body: this.block(fn.body, contexts, { prefix: keyed.fullKey, counts: new Map() }),
+            body: this.block(fn.body, contexts, {
+              prefix: keyed.fullKey,
+              counts: new Map(),
+              group: keyed.fullKey,
+            }),
           },
         ];
       }
@@ -574,7 +586,7 @@ class OutlineReader {
     const before = new Map(place.counts);
     const tried = this.block(node.getChild("Block"), contexts, place);
     // The catch follows a failure, somewhere along the try: it counts from before it.
-    const catching = { prefix: place.prefix, counts: new Map(before) };
+    const catching = { ...place, counts: new Map(before) };
     const caught = this.block(node.getChild("CatchClause")?.getChild("Block"), contexts, catching);
     joinCounts(place, catching.counts);
     return {
@@ -599,8 +611,8 @@ class OutlineReader {
     );
     const [then, otherwise] = branches;
     // Each branch counts from where the condition is; after it, from the furthest either went.
-    const whenTrue = { prefix: place.prefix, counts: new Map(place.counts) };
-    const whenFalse = { prefix: place.prefix, counts: new Map(place.counts) };
+    const whenTrue = { ...place, counts: new Map(place.counts) };
+    const whenFalse = { ...place, counts: new Map(place.counts) };
     const outline: OutlineNode = {
       kind: "if",
       at: this.source.at(node),

@@ -21,13 +21,28 @@ export type Trigger =
   | { type: "unknown" };
 
 /**
- * What a workflow does, in the order of its code: its calls to the context (each with its key),
- * its conditions, loops, failures and answer, and the rest as code.
+ * What a workflow does, in the order of its code: its calls to the engine (each with its key),
+ * its conditions, loops, failures and answer, and the rest as code. The engine is called through
+ * `ctx`, or written as plain code: steps as methods `@Step`, the rest imported (ADR 0023).
  */
 export type OutlineNode =
   | KeyedNode
-  | { kind: "emit"; at: Location; event?: string }
+  /** An event given by its definition is a reference until the project names it. */
+  | { kind: "emit"; at: Location; event?: string; reference?: Reference }
   | { kind: "rollback"; at: Location; scope: "block" | "run" }
+  /**
+   * `ctx.try(id, …)` has a key; an ordinary `try`, written as plain code, has none: the keys of
+   * its steps are those of the place it is in.
+   */
+  | {
+      kind: "try";
+      at: Location;
+      key?: string;
+      fullKey?: string;
+      try: OutlineNode[];
+      catch: OutlineNode[];
+      finally: OutlineNode[];
+    }
   | {
       kind: "if";
       at: Location;
@@ -52,6 +67,10 @@ export type KeyedNode = {
       kind: "step";
       /** What its function does, when the reader knows it. */
       does: "code" | "http" | "function" | "transaction";
+      /** Where its method is, for a step written as a method. */
+      method?: Location;
+      /** A step of a function the class injects: `this.invoices.send(…)`, its key under its slug. */
+      calls?: { field: string; method: string; reference: Reference };
       /** `POST https://carrier.example/labels`, or the function called. */
       detail?: string;
       attempts?: number;
@@ -61,11 +80,14 @@ export type KeyedNode = {
       skipWith?: string;
       /** What its function emits, inside it: a transaction's emissions leave with its writes. */
       emits?: string[];
+      /** Events it emits given by their definition, until the project names them. */
+      emitReferences?: Reference[];
       undo: OutlineNode[];
     }
   | { kind: "sleep"; duration?: string }
-  | { kind: "wait"; event?: string; timeout?: string }
-  | { kind: "try"; try: OutlineNode[]; catch: OutlineNode[]; finally: OutlineNode[] }
+  | { kind: "wait"; event?: string; reference?: Reference; timeout?: string }
+  /** `group(name, …)`: its name prefixes the keys of what it holds, and bounds `rollback()`. */
+  | { kind: "group"; body: OutlineNode[] }
 );
 
 export interface IndexedWorkflow {

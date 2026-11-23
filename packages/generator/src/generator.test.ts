@@ -413,7 +413,8 @@ describe("generate", () => {
     const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.workflow.ts`);
 
     expect(source).toContain("const product =");
-    expect(source).toContain("async run(ctx: WorkflowContext, input: z.output<typeof probeInput>)");
+    expect(source).toContain("type Input = z.output<typeof probeInput>;");
+    expect(source).toContain("async run(input: Input)");
   });
 
   it("gives a route its label and its documentation, and the decorator of its workflow the documentation", () => {
@@ -549,16 +550,17 @@ describe("generate", () => {
     ]);
   });
 
-  it("journals the address of a call without its query: a token may be in it", () => {
+  it("leaves the address and the headers of a call out of the journal: it shows what a step takes", () => {
     const ship = contentOf(
       generate(boutique()).files,
       `${ORDERS}/shipping/workflows/ship-order.workflow.ts`,
     );
 
+    // The address is made inside the step; the journal shows its arguments, secrets masked.
     expect(ship).toContain(
-      'input: () => ({ method: "POST", url: shownUrl("https://carrier.example/labels")',
+      'async label(input: Input, invoice: StepOutput<ShipOrderWorkflow, "invoice">)',
     );
-    expect(ship).toMatch(/import \{[^}]*\bshownUrl\b[^}]*\} from "@repo\/workflow\/runtime"/);
+    expect(ship).not.toContain("shownUrl");
   });
 
   it("refuses two ids that would be one variable", () => {
@@ -775,7 +777,7 @@ describe("generate", () => {
     expect(source).toContain("const order = saveResult?.order ?? null;");
   });
 
-  it("gives a loop a context no branch can name", () => {
+  it("gives each round of a loop a group of its own, in a branch too", () => {
     const documents = boutique();
     documents.workflows.push({
       id: "nest",
@@ -801,11 +803,11 @@ describe("generate", () => {
 
     const source = contentOf(generate(documents).files, `${SRC}/workflows/nest.workflow.ts`);
 
-    expect(source).toContain("const xThenLoopCtx = xThenCtx.scope(");
-    expect(source).not.toContain("const xThenCtx = xThenCtx");
+    expect(source).toContain("await group(`x_then[${itemIndex}]`, async () => {");
+    expect(source).not.toContain("scope(");
   });
 
-  it("gives a loop whose steps use no context no scope, and goes over its items as they are", () => {
+  it("gives a loop whose steps record nothing no group, and goes over its items as they are", () => {
     const documents = boutique();
     documents.workflows.push(checkLines());
 
@@ -814,10 +816,7 @@ describe("generate", () => {
     expect(source).toContain("for (const line of eachLineItems) {");
     expect(source).not.toContain("LoopCtx");
     expect(source).not.toContain("lineIndex");
-    // Nothing uses the context of the run either.
-    expect(source).toContain(
-      "async run(_ctx: WorkflowContext, input: z.output<typeof checkLinesInput>)",
-    );
+    expect(source).toContain("async run(input: Input)");
   });
 
   it("gives a branch whose loop uses no context no context of its own", () => {
@@ -850,10 +849,10 @@ describe("generate", () => {
 
   it.each([
     [
-      "steps that use a scope per round",
+      "steps that have a group per round",
       [step("nap")],
       undefined,
-      "[roundIndex] of roundsItems.entries()",
+      "[roundIndex, _round] of roundsItems.entries()",
     ],
     [
       "steps that use no context",
@@ -873,23 +872,23 @@ describe("generate", () => {
 
     const source = roundsSource(rounds(body, { expr: "[1, 2]" }));
 
-    expect(source).toContain('const roundsItems = await ctx.step("rounds", async () => ([1, 2]));');
+    expect(source).toContain('@Step({ key: "rounds" })');
+    expect(source).toContain("const roundsItems = await this.roundsItems();");
     expect(source).toContain("for (const round of roundsItems) {");
-    expect(source).not.toContain("LoopCtx");
-    expect(source).toContain("async run(ctx: WorkflowContext)");
+    expect(source).toContain("async run() {");
   });
 
-  it("keeps a scope per round for a condition journaled in a loop: each round has its key", () => {
+  it("keeps a group per round for a condition journaled in a loop: each round has its key", () => {
     const body = [{ id: "too_big", op: "if", cond: { expr: "round > 1" }, then: [refuse()] }];
 
     const source = roundsSource(rounds(body));
 
     expect(source).toContain("for (const [roundIndex, round] of roundsItems.entries()) {");
-    expect(source).toContain("const roundsLoopCtx = ctx.scope(`rounds.${roundIndex}`);");
-    expect(source).toContain('await roundsLoopCtx.step("too_big"');
+    expect(source).toContain("await group(`rounds[${roundIndex}]`, async () => {");
+    expect(source).toContain('if (await step("too_big", async () => (round > 1))) {');
   });
 
-  it("journals a condition of a branch in the context around it: the keys of the runs under way", () => {
+  it("journals a condition of a branch under its own key, with no context", () => {
     const inner = { id: "inner", op: "if", cond: { expr: "1 > 0" }, then: [refuse()] };
 
     const source = roundsSource({
@@ -897,11 +896,11 @@ describe("generate", () => {
       steps: [{ id: "x", op: "if", cond: true, then: [inner] }],
     });
 
-    expect(source).toContain('await ctx.step("inner"');
-    expect(source).not.toContain("xThenCtx");
+    expect(source).toContain('await step("inner"');
+    expect(source).not.toContain("Ctx");
   });
 
-  it("keeps the context of a branch where a loop is next to a journaled condition: its key stays", () => {
+  it("journals a condition next to a loop in a branch under its own key", () => {
     const inner = { id: "inner", op: "if", cond: { expr: "1 > 0" }, then: [refuse()] };
     const loop = rounds([refuse("too_many")]).steps[0];
 
@@ -910,8 +909,8 @@ describe("generate", () => {
       steps: [{ id: "x", op: "if", cond: true, then: [loop, inner] }],
     });
 
-    expect(source).toContain('const xThenCtx = ctx.scope("x.then");');
-    expect(source).toContain('await xThenCtx.step("inner"');
+    expect(source).toContain('if (await step("inner", async () => (1 > 0))) {');
+    expect(source).not.toContain("scope(");
   });
 
   /** A request with a step `order` that nothing reads, unless the code of the step after it does. */
@@ -961,7 +960,7 @@ describe("generate", () => {
 
     const source = contentOf(generate(documents).files, `${SRC}/workflows/probe.workflow.ts`);
 
-    expect(source).toContain("async run(ctx: WorkflowContext) {");
+    expect(source).toContain("async run() {");
   });
 
   it("names no context that an expression says only in a string", () => {
@@ -1013,7 +1012,7 @@ describe("generate", () => {
     expect(ping).toContain("async run() {");
   });
 
-  it("takes the context an expression uses, even with no step that does", () => {
+  it("has no context to give: run takes the input alone, whatever an expression says", () => {
     const documents = boutique();
     documents.workflows.push({
       ...httpWorkflow("ping"),
@@ -1022,7 +1021,8 @@ describe("generate", () => {
 
     const ping = contentOf(generate(documents).files, `${SRC}/workflows/ping.workflow.ts`);
 
-    expect(ping).toContain("async run(ctx: WorkflowContext) {");
+    expect(ping).toContain("async run() {");
+    expect(ping).not.toContain("WorkflowContext");
   });
 });
 
@@ -1774,7 +1774,7 @@ describe("mergeGeneration", () => {
     expect(same.state.files[path]).toBe(first.state.files[path]);
     expect(changed.conflicts).toEqual([]);
     expect(contentOfFile(path)).toContain("// Written by hand.\n");
-    expect(contentOfFile(path)).toContain(`ctx.sleep("extra", "1s")`);
+    expect(contentOfFile(path)).toContain(`sleep("1s", { key: "extra" })`);
   });
 
   it.each([

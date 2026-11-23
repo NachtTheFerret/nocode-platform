@@ -396,16 +396,14 @@ describe("the project generated from the definition", () => {
       const rows = await db.select().from(wfSteps).where(eq(wfSteps.runId, runId));
       const input = (key: string) => rows.find((row) => row.stepKey === key)?.input;
       const [order] = await ordersOf(db, book.id);
-      expect(input("found")).toEqual({ where: { id: book.id, stock: { gte: 0 } } });
-      expect(input("call")).toEqual({
-        method: "POST",
-        url: `${serviceUrl}/${path}`,
-        body: { for: book.id },
-      });
+      // What its method takes: the input of the run, its address without the query.
+      for (const key of ["found", "call", "bump", "added"]) {
+        expect(input(key)).toEqual({ product_id: book.id, url: `${serviceUrl}/${path}` });
+      }
+      // The header of the call is written in its method, the token of the address cut.
       expect(JSON.stringify(rows)).not.toContain("a-secret");
-      expect(input("bump")).toEqual({ where: { id: book.id }, set: { stock: { increment: 1 } } });
-      expect(input("added")).toEqual({ values: { product_id: book.id, quantity: 1 } });
-      expect(input("invoice")).toEqual({ order_id: order?.id, email: "a@example.com" });
+      // The row a step gave.
+      expect(input("invoice")).toMatchObject({ id: order?.id, product_id: book.id, quantity: 1 });
     });
 
     it("rolls back the whole run from a catch, when asked", async () => {
@@ -508,9 +506,9 @@ describe("the project generated from the definition", () => {
         .where(eq(wfSteps.runId, runId));
       expect(keys.map((row) => row.key).toSorted()).toEqual([
         "rounds",
-        "rounds.0.bump",
-        "rounds.1.bump",
-        "rounds.2.bump",
+        "rounds[0].bump",
+        "rounds[1].bump",
+        "rounds[2].bump",
       ]);
     });
 
@@ -533,8 +531,8 @@ describe("the project generated from the definition", () => {
         .from(wfSteps)
         .where(eq(wfSteps.runId, runId));
       // The sleep is what makes the run replay.
-      expect(keys.map((row) => row.key)).toContain("pick.then.nap");
-      expect(keys.map((row) => row.key)).toContain("pick.then.picked");
+      expect(keys.map((row) => row.key)).toContain("nap");
+      expect(keys.map((row) => row.key)).toContain("picked");
     });
 
     it("waits for an event that matches, and reads its payload", async () => {

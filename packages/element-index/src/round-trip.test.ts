@@ -47,6 +47,9 @@ function expectedOf(steps: Json[]): { key?: string; kind: string; event?: string
       case "custom":
         return [{ key: step.id, kind: "function" }];
       case "transaction":
+      // A write on its own is one with its checkpoint: a transaction of one step.
+      case "db.insert":
+      case "db.update":
         return [{ key: step.id, kind: "transaction" }];
       case "sleep":
         return [{ key: step.id, kind: "sleep" }];
@@ -55,8 +58,10 @@ function expectedOf(steps: Json[]): { key?: string; kind: string; event?: string
       case "emit":
         return [{ kind: "emit", event: step.event }];
       case "try":
+        // In a group of its own, so that a rollback in its catch undoes what it tried.
         return [
-          { key: step.id, kind: "try" },
+          { key: step.id, kind: "group" },
+          { kind: "try" },
           ...expectedOf(step.steps),
           ...expectedOf(step.catch ?? []),
           ...expectedOf(step.finally ?? []),
@@ -85,11 +90,16 @@ function foundOf(outline: OutlineNode[]): { key?: string; kind: string; event?: 
         return [{ kind: "emit", ...(node.event ? { event: node.event } : {}) }];
       case "try":
         return [
-          { key: node.key, kind: "try" },
+          { kind: "try" },
           ...foundOf(node.try),
           ...foundOf(node.catch),
           ...foundOf(node.finally),
         ];
+      case "group":
+        // A round of a loop, `rounds[*]`, is the loop's: only a try's group stands for a step.
+        return node.key.endsWith("[*]")
+          ? foundOf(node.body)
+          : [{ key: node.key, kind: "group" }, ...foundOf(node.body)];
       case "if":
         return [...foundOf(node.whenTrue), ...foundOf(node.whenFalse)];
       case "for":
@@ -113,6 +123,9 @@ function keysOf(outline: OutlineNode[]): string[] {
         return [...keysOf(node.checks), ...keysOf(node.whenTrue), ...keysOf(node.whenFalse)];
       case "for":
         return keysOf(node.body);
+      case "group":
+        // `rounds[*]`: the group of a round of the loop `rounds`.
+        return [node.key.replace(/\[\*\]$/, ""), ...keysOf(node.body)];
       default:
         return own;
     }

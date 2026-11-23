@@ -60,21 +60,24 @@ Staging et Production ──▶ API d'administration ──▶ console de l'outi
 - **Packages partagés.** Ce qu'une seule application utilise reste chez elle. Ce que deux applications ou plus utilisent d'un dossier (événements, fonctions) devient le package de ce dossier (`packages/orders-shipping` pour `orders/shipping`, `packages/shared` pour la racine). Les tables vont toutes dans `packages/db`, car la base est commune. Plus tard viendront les schémas qu'une API échange avec son front…
 - **Des dossiers, pas de modules propres à l'outil (ADR 0019).** Les éléments se rangent dans des dossiers et des sous-dossiers. Un dossier a son module NestJS quand il en a besoin, et l'éditeur ajoute un nouvel élément aux `providers` du module le plus proche. L'utilisateur n'a jamais à créer de dossier pour avancer : l'éditeur range dans le dossier ouvert.
 - **La plateforme ne contient aucune application d'utilisateur :** ni ses tables, ni son code, ni ses tests. Le code généré se vérifie dans un projet à part (`pnpm --filter @repo/generator check-project`).
-- **Fonctions écrites à la main (ADR 0020) :** il n'y a plus de blocs. Une fonction, écrite dans l'éditeur ou à la main, est une classe `@WorkflowFunction` dans un fichier `.function.ts`. Son formulaire vient de ses schémas Zod d'entrée et de sortie, et l'éditeur décompose son corps comme celui d'un workflow.
+- **Fonctions écrites à la main (ADR 0020, 0023) :** il n'y a plus de blocs. Une fonction, écrite dans l'éditeur ou à la main, est une classe injectable `@WorkflowFunction` dans un fichier `.function.ts`. Ses méthodes `@Step` sont des étapes, sous son slug. Un workflow l'injecte et l'appelle, et l'éditeur décompose son corps comme celui d'un workflow.
 
 ```ts
-// apps/api/src/billing/send-invoice.function.ts, écrit à la main
-@WorkflowFunction({
-  slug: "send-invoice",
-  name: "Envoyer une facture",
-  input: z.object({ order_id: z.uuid(), email: z.string() }),
-  output: z.object({ invoice_url: z.url() }),
-})
-export default class SendInvoiceFunction {
-  async run(ctx: FunctionContext, input: { order_id: string; email: string }) {
-    // ...
+// apps/api/src/billing/invoices.function.ts, écrit à la main
+@WorkflowFunction({ slug: "invoices" })
+export class Invoices {
+  @Step({ attempts: 3 })
+  async send(orderId: string, email: string) {
+    return httpRequest({
+      method: "POST",
+      url: "https://billing.example/invoices",
+      body: { order_id: orderId, email },
+    });
   }
 }
+
+// Dans un workflow qui la reçoit par injection : une étape de clé invoices.send.
+await this.invoices.send(order.id, input.email);
 ```
 
 - **Deux bases distinctes :** la base de la plateforme stocke les brouillons édités dans l'éditeur, par branche et par fichier ; chaque application a sa propre base, avec un registre de ce qui est déployé.
@@ -129,14 +132,14 @@ packages/db/src/tables/orders.table.ts une table : Drizzle, une par fichier
 
   `name` n'est que le libellé affiché.
 
-- **Les clés d'étapes sont stables.** La clé de `ctx.step("product", …)` est ce que le journal des runs retient. Seuls les appels au contexte (`step`, `sleep`, `waitFor`, `try`…) ont une clé.
+- **Les clés d'étapes sont stables.** La clé d'une étape est le nom de sa méthode `@Step` (`product`), ou celui que lui donne `key` : c'est ce que le journal des runs retient. Seuls les étapes, `sleep`, `waitFor` et `group` ont une clé, sous celle du `group` où ils sont (ADR 0023).
 - **La découverte suit celle de NestJS.** Un workflow est une classe `@Workflow` enregistrée dans les `providers` d'un module de l'application. `nocode check` signale une classe décorée qui n'est dans aucun module.
 - **Les noms en snake_case.** Les clés, les colonnes et les étapes gardent ce nom dans le code et ses expressions : `input.product_id`. Le code écrit à la main reste en camelCase.
 - **La documentation.** Un workflow peut porter une `description` en Markdown (20 000 caractères au plus) : à quoi il sert, comment l'appeler. Elle vit dans son décorateur, puisque l'application doit la lire. L'API la donne à sa route dans son OpenAPI et dans sa description d'administration. L'éditeur la modifie, avec la source et l'aperçu côte à côte.
-- **La transaction.** C'est une étape `{ transactional: true }`. Ses écritures et ses émissions partent ensemble.
+- **La transaction.** C'est une méthode `@Step({ transactional: true })`. Ses écritures, faites avec la base injectée `WORKFLOW_DB`, et ses émissions partent ensemble.
 - **Les conditions en base ne sont pas des expressions.** `gte`, `increment` ou `decrement` sont exécutés par Postgres dans la requête : c'est ce qui départage deux écritures simultanées.
 - **Les sorties sont les types.** Ce que rend une étape est son type TypeScript. Le serveur de langage du conteneur le donne à l'éditeur, qui propose alors `product.stock` dans son sélecteur.
-- **Les fonctions** se déclarent avec `@WorkflowFunction`, qu'elles soient écrites dans l'éditeur ou à la main. L'éditeur lit leur signature et décompose leur corps sans les exécuter. Appelée depuis un workflow, une fonction compte pour une étape.
+- **Les fonctions** se déclarent avec `@WorkflowFunction`, qu'elles soient écrites dans l'éditeur ou à la main. L'éditeur lit leur signature et décompose leur corps sans les exécuter. Appelée depuis un workflow, une méthode `@Step` d'une fonction compte pour une étape.
 - **La validation** passe par trois contrôles :
   - la lecture du sous-ensemble connu ;
   - le lint de durabilité ;
@@ -144,23 +147,25 @@ packages/db/src/tables/orders.table.ts une table : Drizzle, une par fichier
 
 Ce que l'éditeur reconnaît dans le code :
 
-| Dans l'éditeur       | Dans le code                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------- |
-| Étape                | `await ctx.step("clé", fn, options)`                                                  |
-| Réglages d'une étape | les options de `ctx.step` : `attempts`, `backoff`, `onFailure`, `undo`                |
-| Appel HTTP           | `httpRequest({ method, url, body }, stepInfo)` dans une étape                         |
-| Appeler une fonction | `sendInvoice.run(…)` dans une étape                                                   |
-| Si                   | `if (…) { … } else { … }`                                                             |
-| Pour chaque          | `for (const [index, item] of items.entries())`, avec `ctx.scope(…)`                   |
-| Essayer              | `ctx.try("clé", { steps, catch, finally })`                                           |
-| Dormir, attendre     | `ctx.sleep("clé", "1h")`, `ctx.waitFor("clé", "order.delivered", { match, timeout })` |
-| Émettre              | `ctx.emit("order.created", { … })`                                                    |
-| Échouer              | `throw new WorkflowError(409, "…")`                                                   |
-| Défaire              | `ctx.rollback({ scope: "block" })` ou `{ scope: "run" }`                              |
-| Transaction          | `ctx.step("clé", fn, { transactional: true })`                                        |
-| Tout autre code      | un bloc de code opaque, modifiable dans la vue Code                                   |
+| Dans l'éditeur       | Dans le code                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| Étape                | une méthode `@Step`, appelée par `await this.clé(…)` ; ou `await step("clé", fn)`, écrite sur place |
+| Réglages d'une étape | les réglages de `@Step` : `attempts`, `backoff`, `onFailure`, `undo`, `transactional`               |
+| Appel HTTP           | `httpRequest({ method, url, body })` dans une étape                                                 |
+| Appeler une fonction | `await this.invoices.send(…)`, une fonction injectée                                                |
+| Si                   | `if (…) { … } else { … }`                                                                           |
+| Pour chaque          | `for (const [index, item] of items.entries())`, avec un `group` par tour                            |
+| Essayer              | `try { … } catch { … } finally { … }`                                                               |
+| Groupe               | `group("nom", async () => { … })`                                                                   |
+| Dormir, attendre     | `sleep("1h")`, `waitFor(orderDeliveredEvent, { match, timeout })`                                   |
+| Émettre              | `emit(orderCreatedEvent, { … })`                                                                    |
+| Échouer              | `throw new WorkflowError(409, "…")`                                                                 |
+| Rendre               | `return …` ; dans un `group`, ce que le groupe rend                                                 |
+| Défaire              | `rollback()` ou `rollback({ scope: "run" })`, dans un `catch`                                       |
+| Transaction          | `@Step({ transactional: true })`                                                                    |
+| Tout autre code      | un bloc de code opaque, modifiable dans la vue Code                                                 |
 
-Dans un workflow durable, la condition d'un Si qui lit autre chose que des étapes est journalisée comme une étape, par exemple `ctx.step("late", async () => delivered === null)` : relue au rejeu, elle doit rendre la même réponse.
+Dans un workflow durable, la condition d'un Si qui lit autre chose que des étapes est journalisée comme une étape, par exemple `step("late", async () => delivered === null)` : relue au rejeu, elle doit rendre la même réponse.
 
 ### À alléger avant d'écrire ce code à la main
 
@@ -168,15 +173,17 @@ Le code d'aujourd'hui a été pensé pour être généré. Le voici écrit par d
 
 - **Le champ `module` du décorateur** disparaît : le dossier le dit.
 - **`emits` et `waits`** sont lus dans le code par l'outil. S'ils restent dans le décorateur pour l'API d'administration, le lint vérifie qu'ils correspondent au code.
-- **L'entrée répétée de chaque étape** (`input: () => (…)`, pour le journal) disparaît : les aides du moteur enregistrent elles-mêmes leur entrée, et masquent les URL comme `shownUrl` le fait aujourd'hui.
+- **L'entrée répétée de chaque étape** (`input: () => (…)`, pour le journal) a disparu (ADR 0023) : le journal montre les arguments de la méthode, les clés qui nomment un secret masquées, et une adresse sans sa query.
 - **Les opérations en base passent par des aides du moteur** (`dbGet`, `dbInsert`, `dbUpdate`), comme `httpRequest` le fait déjà pour HTTP. Le code est plus court à écrire, et l'éditeur le reconnaît sans peine. Du Drizzle brut reste possible : il s'affiche comme une étape de code.
 
 ### Exemple
 
-Le workflow `create-order` (dans les conventions de l'ADR 0020 : `apps/api/src/orders/create-order.workflow.ts`), tel que le générateur l'écrit aujourd'hui pour le projet d'exemple Boutique :
+Le workflow `create-order` (dans les conventions des ADR 0020 et 0023 : `apps/api/src/orders/workflows/create-order.workflow.ts`), tel que le générateur l'écrit aujourd'hui pour le projet d'exemple Boutique :
 
 ```ts
 export const createOrderInput = z.object({ product_id: z.uuid(), quantity: z.int().min(1) });
+
+type Input = z.output<typeof createOrderInput>;
 
 @Workflow({
   slug: "create-order",
@@ -188,47 +195,47 @@ export const createOrderInput = z.object({ product_id: z.uuid(), quantity: z.int
   input: createOrderInput,
   emits: ["order.created"],
 })
-export class CreateOrderWorkflow implements WorkflowRun<z.output<typeof createOrderInput>> {
-  async run(ctx: WorkflowContext, input: z.output<typeof createOrderInput>) {
-    const product = await ctx.step(
-      "product",
-      async () => {
-        const [productRow] = await ctx.db
-          .select()
-          .from(productsTable)
-          .where(eq(productsTable.id, input.product_id))
-          .limit(1);
-        if (!productRow) {
-          throw new WorkflowError(404, "Unknown product");
-        }
-        return productRow;
-      },
-      { input: () => ({ where: { id: input.product_id } }) },
-    );
+export class CreateOrderWorkflow implements WorkflowRun<Input> {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run(input: Input) {
+    const product = await this.product(input);
     if (product.stock < input.quantity) {
       throw new WorkflowError(409, "Not enough stock");
     }
-    const { order } = await ctx.step(
-      "save",
-      async () => {
-        const [orderRow] = await ctx.db
-          .insert(ordersTable)
-          .values({ product_id: product.id, quantity: input.quantity })
-          .returning();
-        if (!orderRow) {
-          throw new Error("orders: the row was not written");
-        }
-        const order = orderRow;
-        await ctx.emit("order.created", {
-          order_id: order.id,
-          product_id: order.product_id,
-          quantity: order.quantity,
-        });
-        return { order };
-      },
-      { transactional: true },
-    );
+    const { order } = await this.save(input, product);
     return order;
+  }
+
+  @Step()
+  async product(input: Input) {
+    const [productRow] = await this.db
+      .select()
+      .from(productsTable)
+      .where(eq(productsTable.id, input.product_id))
+      .limit(1);
+    if (!productRow) {
+      throw new WorkflowError(404, "Unknown product");
+    }
+    return productRow;
+  }
+
+  @Step({ transactional: true })
+  async save(input: Input, product: StepOutput<CreateOrderWorkflow, "product">) {
+    const [orderRow] = await this.db
+      .insert(ordersTable)
+      .values({ product_id: product.id, quantity: input.quantity })
+      .returning();
+    if (!orderRow) {
+      throw new Error("orders: the row was not written");
+    }
+    const order = orderRow;
+    await emit("order.created", {
+      order_id: order.id,
+      product_id: order.product_id,
+      quantity: order.quantity,
+    });
+    return { order };
   }
 }
 ```
@@ -236,12 +243,13 @@ export class CreateOrderWorkflow implements WorkflowRun<z.output<typeof createOr
 Une fois allégée, l'étape `product` pourrait s'écrire ainsi. C'est une esquisse : la forme des aides reste à décider.
 
 ```ts
-const product = await ctx.step("product", () =>
-  dbGet(productsTable, { id: input.product_id }, { orFail: [404, "Unknown product"] }),
-);
+@Step()
+async product(input: Input) {
+  return dbGet(productsTable, { id: input.product_id }, { orFail: [404, "Unknown product"] });
+}
 ```
 
-Cette classe est un provider de son module Nest, et peut recevoir des services par injection. Autour d'elle, un contrôleur pour le déclencheur HTTP la lance par `this.workflows.run(CreateOrderWorkflow, body)`. Un workflow déclenché par `order.created` est durable, exécuté par le moteur.
+Cette classe est un provider de son module Nest, et peut recevoir des services par injection, dont `WORKFLOW_DB` : la base qui suit l'étape en cours. Autour d'elle, un contrôleur pour le déclencheur HTTP la lance par `this.workflows.run(CreateOrderWorkflow, body)`. Un workflow déclenché par `order.created` est durable, exécuté par le moteur.
 
 ### Versioning des workflows
 
@@ -280,38 +288,45 @@ Le code généré ne dépend que de l'interface de `@repo/workflow`. Un adaptate
 
 - **Rejeu avec mémorisation.** À chaque reprise, la fonction du workflow est réexécutée depuis le début. Les étapes déjà terminées renvoient leur résultat stocké au lieu d'être exécutées à nouveau.
 - **Postgres est la source de vérité.** BullMQ (sur Valkey) sert uniquement à réveiller les runs et ne porte aucun état.
-- **Le déterminisme est garanti par construction.** Le générateur contrôle tout le code entre les étapes. Les expressions et les fonctions s'exécutent dans un `ctx.step`. La date et l'aléatoire passent par `ctx`.
-- **Les clés d'étape sont des chemins** (`notify[3].send-mail`, `check.then.fail`), grâce à un `ctx` propre à chaque itération et à chaque branche.
+- **Le déterminisme se vérifie à la lecture.** Le générateur met chaque effet dans une étape. Dans le code écrit à la main, l'index signale un effet hors étape dans `run` : `Date.now()`, `Math.random()`, un appel HTTP, `this.db`.
+- **Les clés d'étape sont des chemins** (`notify[3].sendMail`, `undo:charge.refund`), grâce à un `group` par itération. Une clé qui revient au même endroit est numérotée (`log#2`).
 
 ### 4.3 Interface
 
+Le code d'un workflow est ordinaire (ADR 0023) : ses étapes sont des méthodes, et le reste s'importe de `@repo/workflow`.
+
 ```ts
-export interface WorkflowContext {
-  readonly db: WorkflowDb;
-  step<T>(id: string, fn: (info: StepInfo) => Promise<T>, opts?: StepOptions): Promise<T>;
-  sleep(id: string, duration: Duration): Promise<void>;
-  waitFor<T>(
-    id: string,
-    event: string,
-    opts: { match?: Record<string, unknown>; timeout: Duration },
-  ): Promise<T | null>;
-  emit(event: string, payload: unknown): Promise<void>;
-  scope(path: string): WorkflowContext;
-  try<T>(id: string, block: TryBlock<T>): Promise<T>;
-  rollback(options?: RollbackOptions): Promise<void>;
-}
+// Une étape : une méthode décorée, sous son nom.
+declare function Step(options?: StepMethodOptions): MethodDecorator;
+
+// Les primitives : chacune trouve son run par un AsyncLocalStorage.
+declare function step<T>(
+  key: string,
+  fn: (info: StepInfo) => Promise<T> | T,
+  options?: StepOptions<T>,
+): Promise<T>;
+declare function sleep(duration: Duration, options?: { key?: string }): Promise<void>;
+declare function waitFor<E extends EventRef>(
+  event: E,
+  options: { match?: Record<string, unknown>; timeout: Duration; key?: string },
+): Promise<PayloadOf<E> | null>;
+declare function emit<E extends EventRef>(event: E, payload: PayloadOf<E>): Promise<void>;
+declare function group<T>(name: string, work: () => Promise<T>): Promise<T>;
+declare function rollback(options?: { scope?: "group" | "run" }): Promise<void>;
+declare function stepInfo(): StepInfo;
+declare function stepAwareDb(db: Db): Db;
 ```
 
-- `StepOptions` : nombre de tentatives, backoff, exécution dans la transaction du checkpoint, `onFailure` et `undo` (section 4.7).
+- `StepMethodOptions` : nombre de tentatives, backoff, exécution dans la transaction du checkpoint, `onFailure`, `undo` (la méthode qui la défait, section 4.7), `key`, et `input`, ce que le journal montre de ses arguments.
 - `StepInfo` : la clé d'idempotence de l'étape, à transmettre aux appels externes, et le numéro de la tentative.
-- `db` : la base, ou la transaction du checkpoint à l'intérieur d'une étape transactionnelle.
-- `scope(path)` : un `ctx` dont les clés sont sous `path`, un par itération et par branche.
-- `emit` est une étape mémorisée implicite, de clé `emit:<événement>#<rang>` : un rejeu n'émet pas deux fois. Le rang compte les émissions du même `ctx` ; dans une étape, il compte celles de l'étape et la clé est sous la sienne. Dans une étape transactionnelle, l'émission part avec le checkpoint et n'a rien à mémoriser.
-- Une valeur passe par un codec avant le journal : le JSON reste tel quel, `Date`, `BigInt` et `undefined` sont balisés. `step` rend toujours la valeur telle que Postgres l'a stockée, décodée, y compris la première fois, pour que l'exécution initiale et le rejeu voient la même chose.
-- Le même code généré tourne avec deux implémentations de `ctx` : synchrone (HTTP, `step` exécute simplement la fonction) ou durable (chaque étape est enregistrée).
-- `sleep` et `waitFor` arrêtent proprement l'exécution (exception interne `Suspend`). Le run est repris plus tard par le réveil, et rien ne reste en mémoire.
+- `stepAwareDb(db)` : la base, ou la transaction du checkpoint à l'intérieur d'une étape transactionnelle.
+- `group(nom, …)` : les clés de ce qu'il contient sont sous `nom`, un groupe par itération ; il borne aussi ce que `rollback()` défait.
+- `emit` est une étape mémorisée implicite, de clé `emit:<événement>#<rang>` : un rejeu n'émet pas deux fois. Le rang compte les émissions du même endroit ; dans une étape, il compte celles de l'étape et la clé est sous la sienne. Dans une étape transactionnelle, l'émission part avec le checkpoint et n'a rien à mémoriser.
+- Une valeur passe par un codec avant le journal : le JSON reste tel quel, `Date`, `BigInt` et `undefined` sont balisés. Une étape rend toujours la valeur telle que Postgres l'a stockée, décodée, y compris la première fois, pour que l'exécution initiale et le rejeu voient la même chose.
+- Les primitives passent par le contexte interne du moteur, `ctx` (l'interface `WorkflowContext`), qui ne sort pas du moteur. Il a deux implémentations : synchrone (HTTP, une étape exécute simplement sa fonction) ou durable (chaque étape est enregistrée).
+- `sleep` et `waitFor` qui attendent ne rendent jamais leur promesse : le runner rend le run, repris plus tard par le réveil, et rien ne reste en mémoire. Un `try` ou un `finally` autour d'eux ne voit donc rien passer.
 
-Esquisse du cœur :
+Esquisse du cœur, dans le `ctx` interne :
 
 ```ts
 async step<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -371,44 +386,38 @@ Tout est optionnel et se règle dans l'éditeur : l'utilisateur garde le contrô
 
 **Deux blocs de plus**, au même niveau que `if` et la boucle :
 
-- `try`, avec ses `steps`, son `catch` et son `finally`. `onFailure` n'en est qu'un raccourci pour une seule étape.
-- `rollback`, dans un `catch`. Il défait par défaut les étapes de son bloc (`scope: "block"`), ou tout le run (`scope: "run"`).
+- `try`, avec son `catch` et son `finally` : ceux de JavaScript. `onFailure` n'en est qu'un raccourci pour une seule étape.
+- `rollback()`, dans un `catch`. Il défait par défaut les étapes du `group` le plus proche (`scope: "group"`), ou tout le run (`scope: "run"`).
 
 ```ts
-// Trois essais, un délai de 1 s qui double, et une étape qui la défait.
-const label = await ctx.step(
-  "label",
-  (stepInfo) => httpRequest({ method: "POST", url, body }, stepInfo),
-  {
-    attempts: 3,
-    backoff: "1s",
-    undo: async (undoCtx, label) => {
-      await undoCtx.step(
-        "cancel_label",
-        (stepInfo) => httpRequest({ method: "DELETE", url: `${url}/${label.body.id}` }, stepInfo),
-        { attempts: 5 },
-      );
-    },
-  },
-);
+// Trois essais, un délai de 1 s qui double, et une méthode qui la défait.
+@Step({ attempts: 3, backoff: "1s", undo: "cancelLabel" })
+async label(order: Order) {
+  return httpRequest({ method: "POST", url, body: { order: order.id } });
+}
+
+// Appelée avec ce que label a rendu, puis ses arguments.
+@Step({ attempts: 5 })
+async cancelLabel(label: HttpResponse) {
+  return httpRequest({ method: "DELETE", url: `${url}/${label.body.id}` });
+}
 
 // En échec, continuer avec une valeur de repli.
-await ctx.step("notify", (stepInfo) => httpRequest({ method: "POST", url: notifyUrl }, stepInfo), {
-  onFailure: { action: "skip", value: null },
-});
+@Step({ onFailure: { action: "skip", value: null } })
+async notify() {
+  return httpRequest({ method: "POST", url: notifyUrl });
+}
 
-// Un bloc Essayer, ses parties « En cas d'échec » et « Toujours ».
-await ctx.try("shipping", {
-  steps: async (tryCtx) => {
+// Un bloc Essayer, ses parties « En cas d'échec » et « Toujours », dans un groupe.
+await group("shipping", async () => {
+  try {
     /* … */
-  },
-  catch: async (catchCtx) => {
-    await catchCtx.rollback({ scope: "block" });
-    await catchCtx.emit("shipping.failed", { order_id: input.order_id });
-  },
-  finally: async (finallyCtx) => {
-    await finallyCtx.emit("shipping.done", { order_id: input.order_id });
-  },
+  } catch {
+    await rollback();
+    await emit(shippingFailedEvent, { order_id: input.order_id });
+  } finally {
+    await emit(shippingDoneEvent, { order_id: input.order_id });
+  }
 });
 ```
 
@@ -422,7 +431,7 @@ await ctx.try("shipping", {
 - `finally` s'exécute après le `try` et le `catch`, qu'ils aient réussi ou échoué, mais jamais lors d'une mise en pause ou d'un crash. Il passe avant le rollback automatique du run. S'il échoue, son erreur remplace la précédente, comme en JavaScript.
 - Une étape ignorée prend le statut `skipped`, et sa valeur de repli est mémorisée pour que le rejeu voie la même.
 
-**Dans le moteur :** `StepOptions` a `undo` et `onFailure`, `ctx` a `try` et `rollback`, et `defineWorkflow` a `rollbackOnFailure`. Le moteur est implémenté, avec `undo` comme fonction qui reçoit un `ctx` et la sortie de l'étape. L'éditeur lit et écrit ces réglages directement dans ces options (section 3). Un `try`/`finally` TypeScript généré tel quel ne convient pas : l'arrêt interne d'un `sleep` le traverserait, et `finally` s'exécuterait à chaque pause. `ctx.try` distingue une pause d'un échec, et délimite le bloc pour `rollback`. Les étapes de `undo`, de `catch` et de `finally` sont des étapes mémorisées ordinaires, avec leurs propres clés. Il n'y a ni nouvelle table ni migration : `status` est un `text` sans contrainte SQL.
+**Dans le moteur :** `@Step` a `undo` et `onFailure`, `rollback` s'importe, et le décorateur du workflow a `rollbackOnFailure`. `undo` nomme la méthode qui défait l'étape : elle reçoit la sortie de l'étape, puis ses arguments, et ses étapes sont sous `undo:<clé>`. L'éditeur lit et écrit ces réglages dans le décorateur (section 3). `try`, `catch` et `finally` sont ceux de JavaScript : une pause est une promesse qui ne se résout jamais, donc elle ne passe ni par le `catch` ni par le `finally`, et `finally` ne s'exécute qu'à la vraie fin du bloc (ADR 0023). Les étapes de `undo`, de `catch` et de `finally` sont des étapes mémorisées ordinaires, avec leurs propres clés. Il n'y a ni nouvelle table ni migration : `status` est un `text` sans contrainte SQL.
 
 **Limites :**
 

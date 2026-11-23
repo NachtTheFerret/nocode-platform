@@ -56,6 +56,8 @@ export interface ClassInfo {
   steps: Map<string, StepMethod>;
   /** Its constructor parameters with a type: `invoices` is an `Invoices`, imported from there. */
   fields: Map<string, Reference>;
+  /** All its methods but the constructor: a method that undoes may be an ordinary one. */
+  methods: Map<string, SyntaxNode>;
 }
 
 /** A function given as an argument: its parameters and its body. */
@@ -472,10 +474,17 @@ class OutlineReader {
     const emits = emitted.flatMap((event) => (event.event === undefined ? [] : [event.event]));
     const emitReferences = emitted.flatMap((event) => (event.reference ? [event.reference] : []));
     const undoName = this.source.string(settings.get("undo"));
+    // The method that undoes it: a step, or an ordinary method whose steps undo (ADR 0023).
+    const undoPlace = { prefix: `undo:${keyed.fullKey}`, counts: new Map<string, number>() };
+    const undoMethod = undoName === undefined ? undefined : this.klass.methods.get(undoName);
     const undo =
-      undoName !== undefined && this.klass.steps.has(undoName)
-        ? [this.methodStep(undoName, at, { prefix: `undo:${keyed.fullKey}`, counts: new Map() })]
-        : [];
+      undoName === undefined
+        ? []
+        : this.klass.steps.has(undoName)
+          ? [this.methodStep(undoName, at, undoPlace)]
+          : undoMethod
+            ? this.block(undoMethod.getChild("Block"), new Map(), undoPlace)
+            : [];
     return {
       ...keyed,
       kind: "step",
@@ -669,7 +678,7 @@ export function walkOutline(outline: OutlineNode[], visit: (node: OutlineNode) =
   }
 }
 
-const NO_CLASS: ClassInfo = { steps: new Map(), fields: new Map() };
+const NO_CLASS: ClassInfo = { steps: new Map(), fields: new Map(), methods: new Map() };
 
 /**
  * The first parameter of `run` is the context when it is written with one: two parameters, or a

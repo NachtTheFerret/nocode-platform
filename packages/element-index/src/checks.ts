@@ -235,12 +235,12 @@ function checkSteps(className: string, checked: Checked) {
   const { source, klass } = checked;
   for (const step of klass.steps.values()) {
     const undo = source.string(step.settings.get("undo"));
-    if (undo !== undefined && !klass.steps.has(undo)) {
+    if (undo !== undefined && !klass.methods.has(undo)) {
       report(
         checked,
         "error",
         "undo-unknown",
-        `L'undo de ${step.name} nomme ${undo}, qui n'est pas une méthode @Step de ${className}.`,
+        `L'undo de ${step.name} nomme ${undo}, qui n'est pas une méthode de ${className}.`,
         step.settings.get("undo") as SyntaxNode,
       );
     }

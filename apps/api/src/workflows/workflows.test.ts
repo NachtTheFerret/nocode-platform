@@ -1,6 +1,6 @@
 import { Controller, Get, Inject, type INestApplication } from "@nestjs/common";
 import { createConnection } from "@repo/queue";
-import { defineWorkflow, type Engine, WorkflowError } from "@repo/workflow";
+import { defineWorkflow, type Engine, step, WorkflowError } from "@repo/workflow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -12,7 +12,8 @@ const echo = defineWorkflow({
   slug: "echo",
   trigger: { type: "http" },
   input: z.object({ word: z.string() }),
-  run: (ctx, input) => ctx.step("say", async () => input.word),
+  // Plain code: the engine gives its context first, the step is imported.
+  run: (_ctx, input) => step("say", async () => input.word),
 });
 
 const refusal = defineWorkflow({

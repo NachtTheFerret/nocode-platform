@@ -119,6 +119,7 @@ function classInfoOf(
   imports: Record<string, string>,
 ): ClassInfo {
   const steps = new Map<string, StepMethod>();
+  const methods = new Map<string, SyntaxNode>();
   const fields = new Map<string, { local: string; from?: string }>();
   for (const method of body?.getChildren("MethodDeclaration") ?? []) {
     const nameNode = method.getChild("PropertyDefinition");
@@ -144,6 +145,7 @@ function classInfoOf(
       }
       continue;
     }
+    methods.set(name, method);
     const step = decoratorSettings(method.getChildren("Decorator"), "Step", source);
     if (step && method.getChild("static") === null) {
       steps.set(name, {
@@ -154,7 +156,7 @@ function classInfoOf(
       });
     }
   }
-  return { steps, fields };
+  return { steps, fields, methods };
 }
 
 /** The method `run` of a class. */
@@ -277,7 +279,7 @@ function readWorkflows(
         path,
         source,
         imports,
-        klass: { steps: new Map(), fields: new Map() },
+        klass: { steps: new Map(), fields: new Map(), methods: new Map() },
         problems,
       });
     }

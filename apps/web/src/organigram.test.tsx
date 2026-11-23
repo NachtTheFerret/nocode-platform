@@ -36,7 +36,7 @@ export class QuoteWorkflow {
       await rollback();
     }
     await group("pack", async () => {
-      await this.price(2);
+      return this.price(2);
     });
     return waitFor(orderDeliveredEvent, { timeout: "1d" });
   }
@@ -222,6 +222,11 @@ describe("the organigramme of a workflow", () => {
     await expect
       .element(organigram.getByRole("button", { name: /order\.delivered Attendre/ }))
       .toBeVisible();
+    // A return in the group leaves the group; the one of run answers the workflow.
+    await expect
+      .element(organigram.getByRole("button", { name: "Sortir du groupe avec this.price(2)" }))
+      .toBeVisible();
+    await expect.element(organigram.getByRole("button", { name: /^Rendre waitFor/ })).toBeVisible();
 
     // A step written as a method opens on its method, not where run calls it.
     await organigram

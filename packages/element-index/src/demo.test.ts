@@ -44,6 +44,8 @@ function keysOf(outline: OutlineNode[]): string[] {
         return [...keysOf(node.checks), ...keysOf(node.whenTrue), ...keysOf(node.whenFalse)];
       case "for":
         return keysOf(node.body);
+      case "group":
+        return [...own, ...keysOf(node.body)];
       default:
         return own;
     }
@@ -78,18 +80,41 @@ describe("a project written by hand", () => {
     expect(index.elements.filter((element) => element.kind === "table")).toHaveLength(4);
   });
 
-  it("keys the steps of an article's try in a loop, and their undo, as the journal does", () => {
+  it("keys the steps of an article's group in a loop, and their undo, as the journal does", () => {
     expect(keysOf(workflow("fulfill-order", 2).outline)).toEqual([
-      "items.*.pick",
-      "items.*.pick.try.reserve_slot",
-      "undo:items.*.pick.try.reserve_slot.free_slot",
-      "items.*.pick.finally.log",
+      "items[*]",
+      "items[*].reserveSlot",
+      "undo:items[*].reserveSlot.freeSlot",
+      "items[*].log",
       "label",
-      "pickup_window",
-      "delivered",
+      "pickupWindow",
+      "wait:order.delivered",
       "claim",
       "complete",
     ]);
+  });
+
+  it("reads what a group gives as leaving the group, the run going on after the loop", () => {
+    const [, , loop, suspend] = workflow("renew-subscription").outline;
+
+    expect(loop?.kind === "for" && loop.body[0]).toMatchObject({
+      kind: "group",
+      fullKey: "tries[*]",
+      body: [
+        { kind: "step", fullKey: "tries[*].charge", skipWith: "{ status: 0, body: null }" },
+        {
+          kind: "if",
+          whenTrue: [
+            { kind: "step", fullKey: "tries[*].extend", does: "transaction" },
+            { kind: "return", value: "true", leaves: "tries[*]" },
+          ],
+        },
+        { kind: "emit", event: "payment.failed" },
+        { kind: "if", whenTrue: [{ kind: "sleep", fullKey: "tries[*].coolDown" }] },
+        { kind: "return", value: "false", leaves: "tries[*]" },
+      ],
+    });
+    expect(suspend).toMatchObject({ kind: "step", fullKey: "suspend", does: "transaction" });
   });
 
   it("reads a checkout, its comments left out: a transaction, a payment tried, then the answers", () => {
@@ -100,6 +125,7 @@ describe("a project written by hand", () => {
       "if",
       "code",
       "step",
+      "code",
       "try",
       "if",
       "step",
@@ -111,13 +137,18 @@ describe("a project written by hand", () => {
       does: "transaction",
       emits: ["order.placed"],
     });
-    const payment = outline[4];
+    const payment = outline[5];
+    expect(payment?.kind === "try" && payment.try[0]).toMatchObject({
+      kind: "step",
+      key: "charge",
+      undo: [{ kind: "step", fullKey: "undo:charge.refund" }],
+    });
     expect(payment?.kind === "try" && payment.catch.map((node) => node.kind)).toEqual([
       "rollback",
       "step",
       "fail",
     ]);
-    const answer = outline[5];
+    const answer = outline[6];
     expect(answer).toMatchObject({ kind: "if", whenTrue: [{ kind: "fail", status: 402 }] });
     expect(answer?.kind === "if" && answer.whenFalse[0]).toMatchObject({
       kind: "if",
@@ -145,6 +176,6 @@ describe("a project written by hand", () => {
     const kinds = workflow("nightly-report").outline.map((node) => node.kind);
 
     expect(kinds).not.toContain("for");
-    expect(kinds).toEqual(["code", "if", "step", "return"]);
+    expect(kinds).toEqual(["code", "step", "step", "code", "if", "step", "return"]);
   });
 });

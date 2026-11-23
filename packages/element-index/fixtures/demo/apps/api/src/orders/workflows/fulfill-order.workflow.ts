@@ -1,14 +1,19 @@
-import { ordersTable } from "@repo/db";
-import { type WorkflowContext, WorkflowError } from "@repo/workflow";
-import { httpRequest } from "@repo/workflow/runtime";
+import { Inject } from "@nestjs/common";
+import { type Db, ordersTable } from "@repo/db";
+import { emit, group, rollback, sleep, Step, waitFor, WorkflowError } from "@repo/workflow";
+import { httpRequest, type HttpResponse } from "@repo/workflow/runtime";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
 
-import type { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";
+import { itemBackorderedEvent } from "#src/orders/events/item-backordered.event";
+import { orderCompletedEvent } from "#src/orders/events/order-completed.event";
+import { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";
 import { orderPaidEvent } from "#src/orders/events/order-paid.event";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
 
 type Input = z.output<typeof orderPaidEvent.schema>;
+type Item = Input["items"][number];
 
 @Workflow({
   slug: "fulfill-order",
@@ -23,101 +28,92 @@ type Input = z.output<typeof orderPaidEvent.schema>;
   waits: ["order.delivered"],
 })
 export class FulfillOrderWorkflow implements WorkflowRun<Input> {
-  async run(ctx: WorkflowContext, input: Input) {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run(input: Input) {
     // The articles the warehouse lacks: the carrier leaves them out of the parcel.
     const missing: string[] = [];
     for (const [index, item] of input.items.entries()) {
-      const itemCtx = ctx.scope(`items.${index}`);
-      await itemCtx.try("pick", {
-        steps: async (pickCtx) => {
-          const slot = await pickCtx.step(
-            "reserve_slot",
-            (info) =>
-              httpRequest(
-                {
-                  method: "POST",
-                  url: "https://warehouse.example/reservations",
-                  body: { product: item.product_id, quantity: item.quantity },
-                },
-                info,
-              ),
-            {
-              attempts: 4,
-              backoff: "5s",
-              undo: async (undoCtx, reserved) => {
-                await undoCtx.step("free_slot", (info) =>
-                  httpRequest(
-                    {
-                      method: "DELETE",
-                      url: `https://warehouse.example/reservations/${reserved.body.id}`,
-                    },
-                    info,
-                  ),
-                );
-              },
-            },
-          );
+      // Each article in a group of its own: its rollback frees only its own slot.
+      await group(`items[${index}]`, async () => {
+        try {
+          const slot = await this.reserveSlot(item);
           if (slot.status === 409) {
             throw new WorkflowError(409, "Out of stock in the warehouse");
           }
-        },
-        catch: async (catchCtx) => {
-          await catchCtx.rollback({ scope: "block" });
-          await catchCtx.emit("item.backordered", {
+        } catch {
+          await rollback();
+          await emit(itemBackorderedEvent, {
             order_id: input.order_id,
             product_id: item.product_id,
           });
           missing.push(item.product_id);
-        },
-        finally: async (finallyCtx) => {
-          await finallyCtx.step("log", async () => ({
-            product: item.product_id,
-            missing: missing.length,
-          }));
-        },
+        } finally {
+          await this.log(item.product_id, missing.length);
+        }
       });
     }
 
-    const label = await ctx.step(
-      "label",
-      (info) =>
-        httpRequest(
-          {
-            method: "POST",
-            url: "https://carrier.example/labels",
-            body: { order: input.order_id, leave_out: missing },
-          },
-          info,
-        ),
-      { attempts: 3, backoff: "10s" },
-    );
-    await ctx.sleep("pickup_window", "2h");
+    const label = await this.label(input.order_id, missing);
+    await sleep("2h", { key: "pickupWindow" });
 
-    const delivered = await ctx.waitFor<z.output<typeof orderDeliveredEvent.schema>>(
-      "delivered",
-      "order.delivered",
-      { match: { order_id: input.order_id }, timeout: "10d" },
-    );
+    const delivered = await waitFor(orderDeliveredEvent, {
+      match: { order_id: input.order_id },
+      timeout: "10d",
+    });
     if (delivered === null) {
-      await ctx.step("claim", (info) =>
-        httpRequest(
-          { method: "POST", url: `https://carrier.example/labels/${label.body.id}/claims` },
-          info,
-        ),
-      );
+      await this.claim(label);
       throw new WorkflowError(504, "Never delivered");
     }
 
-    await ctx.step(
-      "complete",
-      async () => {
-        await ctx.db
-          .update(ordersTable)
-          .set({ status: "delivered" })
-          .where(eq(ordersTable.id, input.order_id));
-        await ctx.emit("order.completed", { order_id: input.order_id });
-      },
-      { transactional: true },
-    );
+    await this.complete(input.order_id);
+  }
+
+  @Step({ attempts: 4, backoff: "5s", undo: "freeSlot" })
+  async reserveSlot(item: Item) {
+    return httpRequest({
+      method: "POST",
+      url: "https://warehouse.example/reservations",
+      body: { product: item.product_id, quantity: item.quantity },
+    });
+  }
+
+  @Step()
+  async freeSlot(reserved: HttpResponse) {
+    return httpRequest({
+      method: "DELETE",
+      url: `https://warehouse.example/reservations/${reserved.body.id}`,
+    });
+  }
+
+  @Step()
+  async log(product: string, missing: number) {
+    return { product, missing };
+  }
+
+  @Step({ attempts: 3, backoff: "10s" })
+  async label(orderId: string, leaveOut: string[]) {
+    return httpRequest({
+      method: "POST",
+      url: "https://carrier.example/labels",
+      body: { order: orderId, leave_out: leaveOut },
+    });
+  }
+
+  @Step()
+  async claim(label: HttpResponse) {
+    return httpRequest({
+      method: "POST",
+      url: `https://carrier.example/labels/${label.body.id}/claims`,
+    });
+  }
+
+  @Step({ transactional: true })
+  async complete(orderId: string) {
+    await this.db
+      .update(ordersTable)
+      .set({ status: "delivered" })
+      .where(eq(ordersTable.id, orderId));
+    await emit(orderCompletedEvent, { order_id: orderId });
   }
 }

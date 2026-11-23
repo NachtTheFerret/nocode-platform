@@ -1,6 +1,6 @@
 import { applyDecorators, Injectable } from "@nestjs/common";
 import { DiscoveryService } from "@nestjs/core";
-import type { EventDefinition, WorkflowContext, WorkflowTrigger } from "@repo/workflow";
+import type { EventDefinition, WorkflowTrigger } from "@repo/workflow";
 import type { z } from "zod";
 
 /** The route of a workflow its HTTP trigger runs: as the controller of its module serves it. */
@@ -36,9 +36,12 @@ export interface WorkflowOptions extends WorkflowDescription {
   rollbackOnFailure?: boolean;
 }
 
-/** What a class decorated with `@Workflow` does: the steps of the workflow. */
+/**
+ * What a class decorated with `@Workflow` does: its code, whose steps are its methods decorated
+ * `@Step`, the rest of the engine imported.
+ */
 export interface WorkflowRun<Input = unknown, Output = unknown> {
-  run(ctx: WorkflowContext, input: Input): Promise<Output>;
+  run(input: Input): Promise<Output>;
 }
 
 export const WorkflowMetadata = DiscoveryService.createDecorator<WorkflowOptions>();

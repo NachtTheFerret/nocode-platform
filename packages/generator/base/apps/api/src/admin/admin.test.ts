@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { type INestApplication, Module } from "@nestjs/common";
 import { createDb, type Db } from "@repo/db";
-import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
+import { defineEvent, emit, type Engine, sleep, Step } from "@repo/workflow";
 import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -27,11 +27,15 @@ const charged = defineEvent("admin-probe.charged", z.object({ order: z.int() }))
   input: pinged.schema,
 })
 class ShipWorkflow implements WorkflowRun<{ order: number }> {
-  async run(ctx: WorkflowContext, input: { order: number }) {
-    await ctx.step("label", async () => ({ at: new Date("2026-01-02T03:04:05.000Z"), id: 10n }), {
-      input: () => input,
-    });
-    await ctx.sleep("nap", "1h");
+  async run(input: { order: number }) {
+    await this.label(input);
+    await sleep("1h", { key: "nap" });
+  }
+
+  /** The journal shows what it takes: the input. */
+  @Step()
+  async label(_input: { order: number }) {
+    return { at: new Date("2026-01-02T03:04:05.000Z"), id: 10n };
   }
 }
 
@@ -43,11 +47,14 @@ class ShipWorkflow implements WorkflowRun<{ order: number }> {
   emits: [charged.name, charged.name],
 })
 class ChargeWorkflow implements WorkflowRun<{ order: number }> {
-  async run(ctx: WorkflowContext, input: { order: number }) {
-    await ctx.emit(charged.name, { order: input.order });
-    await ctx.step("charge", async () => {
-      throw new Error("card declined");
-    });
+  async run(input: { order: number }) {
+    await emit(charged, { order: input.order });
+    await this.charge();
+  }
+
+  @Step()
+  async charge(): Promise<never> {
+    throw new Error("card declined");
   }
 }
 

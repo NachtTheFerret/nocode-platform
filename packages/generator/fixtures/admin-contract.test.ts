@@ -3,7 +3,7 @@
 // schemas the platform reads them with, and each app must say what it is.
 import { type INestApplication, Module } from "@nestjs/common";
 import type { Db } from "@repo/db";
-import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
+import { defineEvent, type Engine, Step, waitFor } from "@repo/workflow";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -39,18 +39,21 @@ const paid = defineEvent("contract-probe.paid", z.object({ order: z.int() }));
   input: paid.schema,
 })
 class ProbeWorkflow implements WorkflowRun<{ order: number }> {
-  async run(ctx: WorkflowContext, input: { order: number }) {
-    await ctx.step("label", async () => ({ at: new Date("2026-01-02T03:04:05.000Z"), id: 10n }), {
-      input: () => input,
-    });
-    await ctx.step(
-      "flaky",
-      async () => {
-        throw new Error("the carrier answered 500");
-      },
-      { onFailure: { action: "skip", value: null } },
-    );
-    await ctx.waitFor("paid", paid.name, { match: { order: input.order }, timeout: "1h" });
+  async run(input: { order: number }) {
+    await this.label(input);
+    await this.flaky();
+    await waitFor(paid, { key: "paid", match: { order: input.order }, timeout: "1h" });
+  }
+
+  /** The journal shows what it takes: the input. */
+  @Step()
+  async label(_input: { order: number }) {
+    return { at: new Date("2026-01-02T03:04:05.000Z"), id: 10n };
+  }
+
+  @Step({ onFailure: { action: "skip", value: null } })
+  async flaky(): Promise<never> {
+    throw new Error("the carrier answered 500");
   }
 }
 

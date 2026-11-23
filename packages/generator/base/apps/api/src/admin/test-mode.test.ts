@@ -3,7 +3,7 @@ import type { ServerResponse } from "node:http";
 
 import { Controller, Get, type INestApplication, Module, Res } from "@nestjs/common";
 import type { Db } from "@repo/db";
-import { defineEvent, type Engine, type WorkflowContext } from "@repo/workflow";
+import { defineEvent, type Engine, sleep, Step } from "@repo/workflow";
 import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -26,12 +26,15 @@ const moved = defineEvent("test-mode-probe.moved", z.object({}));
   input: paid.schema,
 })
 class ShipWorkflow implements WorkflowRun<{ order: number }> {
-  async run(ctx: WorkflowContext, input: { order: number }) {
-    const label = await ctx.step("label", async () => `label-${input.order}`, {
-      input: () => ({ carrier: "https://carrier.example/labels", order: input.order }),
-    });
-    await ctx.sleep("cool_down", "1h");
+  async run(input: { order: number }) {
+    const label = await this.label(input.order);
+    await sleep("1h", { key: "cool_down" });
     return { label };
+  }
+
+  @Step({ input: (order: number) => ({ carrier: "https://carrier.example/labels", order }) })
+  async label(order: number) {
+    return `label-${order}`;
   }
 }
 

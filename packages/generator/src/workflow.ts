@@ -16,6 +16,7 @@ const DB = "@repo/db";
 const DRIZZLE = "drizzle-orm";
 const ENGINE = "@repo/workflow";
 const DECORATOR = "#src/workflows/workflow.decorator";
+const WORKFLOWS_MODULE = "#src/workflows/workflows.module";
 
 const COMPARISONS = new Set(["gte", "gt", "lte", "lt", "ne"]);
 
@@ -37,8 +38,6 @@ function isComparison(test: unknown): test is Comparison {
 
 /** Where a step is written. */
 interface Place {
-  /** The variable holding the context here. */
-  ctx: string;
   inTransaction: boolean;
   /** The attempts of an undo, for the steps that do not set their own. */
   retry?: Retry | undefined;
@@ -50,7 +49,6 @@ interface Operation {
   result: string;
   /** Whether `result` is a promise. */
   awaits?: boolean;
-  usesInfo?: boolean;
   /** Replaces `statements` in a transaction, when nothing reads the result. */
   unread?: string[];
 }
@@ -359,27 +357,49 @@ export function transactionOutputs(workflow: Workflow, step: StepOf<"transaction
     .map((inner) => inner.id);
 }
 
-/**
- * Whether a step gives the branch it is in a context of its own: the journal keys of what runs in
- * that branch start with its path. The rule of the versions generated before, which runs under
- * way replay: the keys they recorded must not move. A fail never does. An if does when its branches
- * do, never for its condition, even journaled: the condition was keyed in the context around the
- * branch, and a scope would move its key. A loop does whatever its steps: a condition journaled
- * next to it was keyed in the scope of the branch. A branch whose steps use no context at all,
- * which journal nothing, takes none either way (see `writesContext`).
- */
-function usesContext(step: Step): boolean {
-  switch (step.op) {
-    case "fail":
-      return false;
-    case "if":
-      return [...step.then, ...(step.else ?? [])].some(usesContext);
-    default:
-      return true;
-  }
+/** Every step id of a step and of what it holds, its undo included. */
+function idsOf(step: Step): string[] {
+  const nested = (list: Step[] | undefined) => (list ?? []).flatMap(idsOf);
+  return [
+    step.id,
+    ...("steps" in step ? nested(step.steps as Step[]) : []),
+    ...(step.op === "if" ? [...nested(step.then), ...nested(step.else)] : []),
+    ...(step.op === "try" ? [...nested(step.catch), ...nested(step.finally)] : []),
+    ...("undo" in step && step.undo ? nested(step.undo.steps) : []),
+  ];
 }
 
-/** The `.ts` of one workflow. `keptVersion`: an old version, kept for the runs under way. */
+/**
+ * Whether steps record something in the journal, out of a transaction: what gives the rounds of a
+ * loop a group of their own. A fail never does; an if does when its condition is journaled, or
+ * its branches do; a loop when its items are journaled, or its steps do.
+ */
+function recordsSomething(list: Step[], durable: boolean): boolean {
+  return list.some((step) => {
+    switch (step.op) {
+      case "fail":
+        return false;
+      case "if":
+        return (
+          (durable && containsExpr(step.cond)) ||
+          recordsSomething([...step.then, ...(step.else ?? [])], durable)
+        );
+      case "loop":
+        return (durable && containsExpr(step.items)) || recordsSomething(step.steps, durable);
+      default:
+        return true;
+    }
+  });
+}
+
+/**
+ * The `.ts` of one workflow. `keptVersion`: an old version, kept for the runs under way.
+ *
+ * Written as plain code (ADR 0023): each step with an effect is a method decorated `@Step`, which
+ * takes what it uses of the code of `run` (the input, the values of the steps before it, the item
+ * of a loop) as arguments, typed with `StepOutput`; `run(input)` calls them, and imports the rest
+ * of the engine. The steps of a transaction are the statements of its method.
+ */
 export function workflowSource(
   workflow: Workflow,
   version: number,
@@ -387,7 +407,7 @@ export function workflowSource(
   keptVersion?: number,
 ): string {
   const durable = workflow.trigger.type !== "http";
-  // From the definition, not the text: a message or a column may say input, or ctx.
+  // From the definition, not the text: a message or a column may say input.
   const mentioned = mentionedNames(workflow);
   /** Whether the value of a step is read, other than by its own undo. */
   const isRead = (step: Step) => {
@@ -403,11 +423,57 @@ export function workflowSource(
   };
   const nullable = new Set<string>();
   const imports = new Imports();
+  const className = workflowClass(workflow.id, keptVersion);
 
   const value = (item: Value) => valueSource(item, nullable);
   // Settings: their keys name columns or fields, which may be `ref` or `expr`.
   const object = (item: Record<string, Value>) => objectSource(item, nullable);
   const table = (id: string) => imports.add(DB, tableVariable(id));
+  const engine = (name: string) => imports.add(ENGINE, name);
+
+  /** The methods of the class after `run`, in the order of the code. */
+  const methods: string[] = [];
+  /** Whether a step reads or writes the database: the class injects it then. */
+  let usesDb = false;
+  const db = () => {
+    usesDb = true;
+    return "this.db";
+  };
+
+  /** The names the code of `run` declares, in order, with their types: what a method may take. */
+  const declared: string[] = [];
+  const types = new Map<string, string>();
+  const declare = (name: string, type: string) => {
+    if (!types.has(name)) {
+      declared.push(name);
+    }
+    types.set(name, nullable.has(name) ? `${type} | null` : type);
+  };
+  /** What a method of this class gives, once awaited. */
+  const outputType = (method: string) => `StepOutput<${className}, ${json(method)}>`;
+  /** A type as a parameter writes it: `StepOutput` is imported only when one says it. */
+  const written = (type: string) => {
+    if (type.includes("StepOutput<")) {
+      imports.add(ENGINE, "type StepOutput");
+    }
+    return type;
+  };
+
+  /** The names of `run` a step takes: those it mentions, its undo included, but its own. */
+  function takes(step: Step) {
+    const mentions = mentionedNames(step);
+    const own = new Set(idsOf(step));
+    return declared.filter((name) => mentions.has(name) && !own.has(name));
+  }
+
+  /** Parameters of a method: typed, and `_`-prefixed where its body does not read them. */
+  function parameters(names: string[], used: ReadonlySet<string>) {
+    return names
+      .map(
+        (name) => `${used.has(name) ? name : `_${name}`}: ${written(types.get(name) ?? "unknown")}`,
+      )
+      .join(", ");
+  }
 
   function conditions(tableId: string, where: Record<string, unknown>) {
     const variable = table(tableId);
@@ -453,17 +519,16 @@ export function workflowSource(
 
   /** Throws the refusal of the definition; `WorkflowError` carries its status to the response. */
   function refusal(status: number, message: string | undefined) {
-    imports.add(ENGINE, "WorkflowError");
+    engine("WorkflowError");
     const args = message === undefined ? `${status}` : `${status}, ${message}`;
     return `throw new WorkflowError(${args});`;
   }
 
-  function operation(step: Step, place: Place): Operation {
-    const db = `${place.ctx}.db`;
+  function operation(step: Step): Operation {
     switch (step.op) {
       case "db.get": {
         const row = local(step.id, "Row");
-        const query = `await ${db}.select().from(${table(step.table)})${conditions(step.table, step.where)}.limit(1)`;
+        const query = `await ${db()}.select().from(${table(step.table)})${conditions(step.table, step.where)}.limit(1)`;
         const statements = [`const [${row}] = ${query};`];
         if (!step.or_fail) {
           return { statements, result: `${row} ?? null`, unread: [`${query};`] };
@@ -477,7 +542,7 @@ export function workflowSource(
         const values = object(step.values);
         return {
           statements: [
-            `const [${row}] = await ${db}.insert(${table(step.table)}).values(${values}).returning();`,
+            `const [${row}] = await ${db()}.insert(${table(step.table)}).values(${values}).returning();`,
             `if (!${row}) { throw new Error(${json(`${step.table}: the row was not written`)}); }`,
           ],
           result: row,
@@ -488,7 +553,7 @@ export function workflowSource(
         const variable = table(step.table);
         const set = assignments(step.table, step.set);
         const where = conditions(step.table, step.where);
-        const query = `await ${db}.update(${variable}).set(${set})${where}.returning({ id: ${variable}.id })`;
+        const query = `await ${db()}.update(${variable}).set(${set})${where}.returning({ id: ${variable}.id })`;
         return {
           statements: [`const ${rows} = ${query};`],
           result: `{ count: ${rows}.length }`,
@@ -496,6 +561,7 @@ export function workflowSource(
         };
       }
       case "http.request": {
+        // Inside its step, it takes the step's idempotency key by itself.
         const http = imports.add(RUNTIME_IMPORT, "httpRequest");
         const parts = [`method: ${json(step.method)}`, `url: ${value(step.url)}`];
         if (step.headers) {
@@ -504,20 +570,15 @@ export function workflowSource(
         if (step.body !== undefined) {
           parts.push(`body: ${value(step.body)}`);
         }
-        return {
-          statements: [],
-          result: `${http}({ ${parts.join(", ")} }, stepInfo)`,
-          awaits: true,
-          usesInfo: true,
-        };
+        return { statements: [], result: `${http}({ ${parts.join(", ")} })`, awaits: true };
       }
       case "custom": {
         const block = imports.addDefault(paths.block(step.block), blockVariable(step.block));
+        const info = engine("stepInfo");
         return {
           statements: [],
-          result: `${block}.run({ db: ${db}, ...stepInfo }, ${object(step.input)})`,
+          result: `${block}.run({ db: ${db()}, ...${info}() }, ${object(step.input)})`,
           awaits: true,
-          usesInfo: true,
         };
       }
       default:
@@ -525,7 +586,12 @@ export function workflowSource(
     }
   }
 
-  function options(step: StepOf<EffectOp>, place: Place, transactional = false) {
+  function skipsToNull(step: StepOf<EffectOp>) {
+    return step.on_failure?.action === "skip" && step.on_failure.value === null;
+  }
+
+  /** The settings of `@Step`: attempts, backoff, what to do on failure, the method that undoes it. */
+  function settings(step: StepOf<EffectOp>, place: Place, names: string[], transactional = false) {
     const entries: string[] = [];
     if (transactional) {
       entries.push("transactional: true");
@@ -541,69 +607,48 @@ export function workflowSource(
       entries.push(`onFailure: { action: "skip", value: ${value(step.on_failure.value)} }`);
     }
     if (step.undo) {
-      entries.push(`undo: ${undo(step, place)}`);
+      entries.push(`undo: ${json(undoMethod(step, place, names))}`);
     }
-    const shown = journalInput(step);
-    if (shown) {
-      entries.push(`input: () => (${shown})`);
-    }
-    return entries.length > 0 ? `, { ${entries.join(", ")} }` : "";
+    return entries.length > 0 ? `{ ${entries.join(", ")} }` : "";
   }
 
   /**
-   * What the journal shows of the settings of a step, resolved. Never the headers of a call, nor
-   * the query or the credentials of its address: they often hold a token, and the journal is
-   * read by whoever looks at the runs.
+   * The method that undoes a step: given what the step gave, then what it took. Its steps are
+   * methods too, whose keys go under `undo:<key of the step>`.
    */
-  function journalInput(step: StepOf<EffectOp>) {
-    const record = (item: object) => object(item as Record<string, Value>);
-    switch (step.op) {
-      case "db.get":
-        return `{ where: ${record(step.where)} }`;
-      case "db.insert":
-        return `{ values: ${record(step.values)} }`;
-      case "db.update":
-        return `{ where: ${record(step.where)}, set: ${record(step.set)} }`;
-      case "http.request": {
-        const body = step.body === undefined ? "" : `, body: ${value(step.body)}`;
-        const shown = imports.add(RUNTIME_IMPORT, "shownUrl");
-        return `{ method: ${json(step.method)}, url: ${shown}(${value(step.url)})${body} }`;
-      }
-      case "custom":
-        return record(step.input);
-      default:
-        // What a transaction or a piece of code works on is computed inside it.
-        return undefined;
-    }
-  }
-
-  function undo(step: StepOf<EffectOp>, place: Place) {
+  function undoMethod(step: StepOf<EffectOp>, place: Place, names: string[]) {
     const { steps: list, attempts, backoff } = step.undo!;
-    const name = local(step.id, "UndoCtx");
+    const name = local(step.id, "Undo");
     const retry = attempts === undefined ? place.retry : { attempts, backoff };
-    const body = steps(list, { ctx: name, inTransaction: false, retry });
     const inUndo = mentionedNames(step.undo);
-    let output = "";
+    const output = written(outputType(step.id));
+    let given = `_output: ${output}`;
     if (step.op === "transaction") {
-      const names = outputsOf(step).filter((id) => inUndo.has(id));
-      output = names.length > 0 ? `{ ${names.join(", ")} }` : "";
+      const read = outputsOf(step).filter((id) => inUndo.has(id));
+      if (read.length > 0) {
+        given = `{ ${read.join(", ")} }: ${output}`;
+      }
     } else if (givesValue(step) && inUndo.has(step.id)) {
-      output = step.id;
+      given = `${step.id}: ${output}`;
     }
-    return `async (${parameters(body, name, output)}) => {\n${body}\n}`;
+    // Its place first: the methods of its steps come after it.
+    const at = methods.push("") - 1;
+    const body = steps(list, { inTransaction: false, retry });
+    const rest = parameters(names, inUndo);
+    methods[at] =
+      `/** Undoes ${step.id}: given what it gave, then what it took. */\nasync ${name}(${[given, rest].filter(Boolean).join(", ")}) {\n${body}\n}`;
+    return name;
   }
 
-  /** The context a function gets, named only if it is used, and what follows it. */
-  function parameters(body: string, context: string, ...others: string[]) {
-    const uses = new RegExp(`\\b${context}\\b`).test(body);
-    const rest = others.filter(Boolean);
-    return [...(uses ? [context] : rest.length > 0 ? [`_${context}`] : []), ...rest].join(", ");
-  }
-
-  const infoParameter = (body: string) => (/\bstepInfo\b/.test(body) ? "stepInfo" : "");
-
-  function skipsToNull(step: StepOf<EffectOp>) {
-    return step.on_failure?.action === "skip" && step.on_failure.value === null;
+  /** A step as a method of the class; what `run` calls it with. */
+  function stepMethod(step: StepOf<EffectOp>, place: Place, body: string, transactional = false) {
+    const names = takes(step);
+    const used = mentionedNames(step, "undo" in step ? step.undo : undefined);
+    // Its place first: the method that undoes it comes after it.
+    const at = methods.push("") - 1;
+    const decorator = `@${engine("Step")}(${settings(step, place, names, transactional)})`;
+    methods[at] = `${decorator}\nasync ${step.id}(${parameters(names, used)}) {\n${body}\n}`;
+    return `this.${step.id}(${names.join(", ")})`;
   }
 
   function transaction(step: StepOf<"transaction">, place: Place) {
@@ -612,35 +657,43 @@ export function workflowSource(
     const names = handed.filter((id) => afterwards.has(id));
     const inner = steps(step.steps, { ...place, inTransaction: true, retry: undefined });
     const returned = handed.length > 0 ? `\nreturn { ${handed.join(", ")} };` : "";
-    const call = `await ${place.ctx}.step(${json(step.id)}, async (${infoParameter(inner)}) => {\n${inner}${returned}\n}${options(step, place, true)});`;
+    // Its values, for the steps after it and for its undo.
+    for (const name of handed) {
+      if (skipsToNull(step)) {
+        nullable.add(name);
+      }
+      declare(name, `${outputType(step.id)}[${json(name)}]`);
+    }
+    const call = `await ${stepMethod(step, place, `${inner}${returned}`, true)}`;
     if (names.length === 0) {
-      return call;
+      return `${call};`;
     }
     if (!skipsToNull(step)) {
-      return `const { ${names.join(", ")} } = ${call}`;
+      return `const { ${names.join(", ")} } = ${call};`;
     }
     // Skipped, the transaction gives null: what it would have written is null too.
     const result = local(step.id, "Result");
-    for (const name of names) {
-      nullable.add(name);
-    }
     const reads = names.map((name) => `const ${name} = ${result}?.${name} ?? null;`);
-    return [`const ${result} = ${call}`, ...reads].join("\n");
+    return [`const ${result} = ${call};`, ...reads].join("\n");
   }
 
   function code(step: StepOf<"code">, place: Place) {
-    const declared = givesValue(step) && isRead(step) ? `const ${step.id} = ` : "";
+    const read = givesValue(step) && isRead(step);
+    const declaration = read ? `const ${step.id} = ` : "";
     if (place.inTransaction) {
-      return `${declared}await (async () => {\n${step.code}\n})();`;
+      return `${declaration}await (async () => {\n${step.code}\n})();`;
     }
-    return `${declared}await ${place.ctx}.step(${json(step.id)}, async (${infoParameter(step.code)}) => {\n${step.code}\n}${options(step, place)});`;
+    if (givesValue(step)) {
+      declare(step.id, outputType(step.id));
+    }
+    return `${declaration}await ${stepMethod(step, place, step.code)};`;
   }
 
   function effect(
     step: StepOf<"db.get" | "db.insert" | "db.update" | "http.request" | "custom">,
     place: Place,
   ) {
-    const operated = operation(step, place);
+    const operated = operation(step);
     const used = isRead(step);
     const awaited = operated.awaits ? "await " : "";
     if (place.inTransaction) {
@@ -654,110 +707,92 @@ export function workflowSource(
       }
       return (operated.unread ?? operated.statements).join("\n");
     }
-    const parameter = operated.usesInfo ? "stepInfo" : "";
-    const body =
-      operated.statements.length > 0
-        ? `async (${parameter}) => {\n${operated.statements.join("\n")}\nreturn ${operated.result};\n}`
-        : `(${parameter}) => ${operated.result}`;
-    const declared = used ? `const ${step.id} = ` : "";
-    return `${declared}await ${place.ctx}.step(${json(step.id)}, ${body}${options(step, place)});`;
+    // Declared before its method is written: its undo takes it.
+    declare(step.id, outputType(step.id));
+    const body = [...operated.statements, `return ${operated.result};`].join("\n");
+    // A write is one with its checkpoint: a crash right after it does not write it twice.
+    const writes = step.op === "db.insert" || step.op === "db.update";
+    const call = stepMethod(step, place, body, writes);
+    return used ? `const ${step.id} = await ${call};` : `await ${call};`;
   }
 
-  /** The value of a condition or of a loop: an expression may differ on replay, so it is journaled. */
-  function controlValue(id: string, item: Value, place: Place) {
-    if (durable && !place.inTransaction && containsExpr(item)) {
-      return `await ${place.ctx}.step(${json(id)}, async () => (${value(item)}))`;
+  /** The condition of an if: an expression may differ on replay, so it is journaled. */
+  function condition(step: StepOf<"if">, place: Place) {
+    if (durable && !place.inTransaction && containsExpr(step.cond)) {
+      return `await ${engine("step")}(${json(step.id)}, async () => (${value(step.cond)}))`;
     }
-    return value(item);
-  }
-
-  /**
-   * Whether steps, out of a transaction, use the context they are written with. A fail never does;
-   * an if does when its condition may differ on replay, which makes it a step, or when its branches
-   * do: they scope that context or use it as it is; a loop does when its items are journaled so,
-   * or when its steps do: they scope it, round by round. A function declaration: branches ask it
-   * while the steps are written.
-   */
-  function writesContext(list: Step[]): boolean {
-    return list.some((step) => {
-      switch (step.op) {
-        case "fail":
-          return false;
-        case "if":
-          return (
-            (durable && containsExpr(step.cond)) ||
-            writesContext([...step.then, ...(step.else ?? [])])
-          );
-        case "loop":
-          return (durable && containsExpr(step.items)) || writesContext(step.steps);
-        default:
-          return true;
-      }
-    });
-  }
-
-  /**
-   * The steps of a branch, in a context of their own when they need one (`usesContext`) and use a
-   * context at all: a scope nothing uses would be a variable nothing reads.
-   */
-  function branch(list: Step[], path: string, name: string, place: Place) {
-    if (place.inTransaction || !list.some(usesContext) || !writesContext(list)) {
-      return steps(list, place);
-    }
-    const scoped = steps(list, { ...place, ctx: name });
-    return `const ${name} = ${place.ctx}.scope(${json(path)});\n${scoped}`;
+    return value(step.cond);
   }
 
   function conditional(step: StepOf<"if">, place: Place) {
-    const then = branch(step.then, `${step.id}.then`, local(step.id, "ThenCtx"), place);
-    const otherwise = step.else
-      ? ` else {\n${branch(step.else, `${step.id}.else`, local(step.id, "ElseCtx"), place)}\n}`
-      : "";
-    return `if (${controlValue(step.id, step.cond, place)}) {\n${then}\n}${otherwise}`;
+    const then = steps(step.then, place);
+    const otherwise = step.else ? ` else {\n${steps(step.else, place)}\n}` : "";
+    return `if (${condition(step, place)}) {\n${then}\n}${otherwise}`;
   }
 
+  /**
+   * A loop: its items come from a method, which gives the type of its item to the methods that
+   * take it, and which is a step when an expression may differ on replay; each round of steps is a
+   * group of its own, whose keys hold the index of the round.
+   */
   function loop(step: StepOf<"loop">, place: Place) {
     const items = local(step.id, "Items");
+    const item = mentionedNames(step.steps).has(step.as) ? step.as : `_${step.as}`;
+    if (place.inTransaction) {
+      const inner = steps(step.steps, place);
+      return [
+        `const ${items} = ${value(step.items)};`,
+        `for (const ${item} of ${items}) {`,
+        inner,
+        "}",
+      ].join("\n");
+    }
+    const journaled = durable && containsExpr(step.items);
+    const mentions = mentionedNames(step.items);
+    const names = declared.filter((name) => mentions.has(name));
+    const decorator = journaled ? `@${engine("Step")}({ key: ${json(step.id)} })\nasync ` : "";
+    methods.push(
+      `/** The items of the loop ${step.id}. */\n${decorator}${items}(${parameters(names, mentions)}) {\nreturn ${value(step.items)};\n}`,
+    );
+    declare(step.as, `${outputType(items)}[number]`);
+    const inner = steps(step.steps, place);
+    const call = `const ${items} = ${journaled ? "await " : ""}this.${items}(${names.join(", ")});`;
+    if (!recordsSomething(step.steps, durable)) {
+      return [call, `for (const ${item} of ${items}) {`, inner, "}"].join("\n");
+    }
     const index = local(step.as, "Index");
-    const name = local(step.id, "LoopCtx");
-    const inner = steps(step.steps, { ...place, ctx: name });
-    // A scope per round, when the steps use one: their keys differ from round to round.
-    const scoped = new RegExp(`\\b${name}\\b`).test(inner);
-    const item = mentionedNames(step.steps).has(step.as) ? step.as : undefined;
-    const head = scoped
-      ? `const [${[index, ...(item ? [item] : [])].join(", ")}] of ${items}.entries()`
-      : `const ${item ?? `_${step.as}`} of ${items}`;
     return [
-      `const ${items} = ${controlValue(step.id, step.items, place)};`,
-      `for (${head}) {`,
-      ...(scoped ? [`const ${name} = ${place.ctx}.scope(\`${step.id}.\${${index}}\`);`] : []),
-      inner,
+      call,
+      `for (const [${index}, ${item}] of ${items}.entries()) {`,
+      `await ${engine("group")}(\`${step.id}[\${${index}}]\`, async () => {\n${inner}\n});`,
       "}",
     ].join("\n");
   }
 
+  /**
+   * A try: in a group of its own, so that a rollback in its catch undoes the steps it tried, and
+   * only those.
+   */
   function tryBlock(step: StepOf<"try">, place: Place) {
-    const part = (key: "steps" | "catch" | "finally", list: Step[] | undefined, suffix: string) => {
-      if (!list) {
-        return "";
-      }
-      const name = local(step.id, suffix);
-      const body = steps(list, { ...place, ctx: name });
-      return `${key}: async (${parameters(body, name)}) => {\n${body}\n},\n`;
-    };
-    const parts = [
-      part("steps", step.steps, "TryCtx"),
-      part("catch", step.catch, "CatchCtx"),
-      part("finally", step.finally, "FinallyCtx"),
-    ];
-    return `await ${place.ctx}.try(${json(step.id)}, {\n${parts.join("")}});`;
+    const tried = steps(step.steps, place);
+    const caught = step.catch ? ` catch {\n${steps(step.catch, place)}\n}` : "";
+    const always = step.finally ? ` finally {\n${steps(step.finally, place)}\n}` : "";
+    const statement = `try {\n${tried}\n}${caught}${always}`;
+    if (place.inTransaction) {
+      return statement;
+    }
+    return `await ${engine("group")}(${json(step.id)}, async () => {\n${statement}\n});`;
   }
 
-  function waitFor(step: StepOf<"wait_for">, place: Place) {
-    const declared = isRead(step) ? `const ${step.id} = ` : "";
+  function waitFor(step: StepOf<"wait_for">) {
     const event = imports.add(paths.event(step.event), eventVariable(step.event));
     const match = step.match ? `match: ${object(step.match)}, ` : "";
-    return `${declared}await ${place.ctx}.waitFor<z.output<typeof ${event}.schema>>(${json(step.id)}, ${json(step.event)}, { ${match}timeout: ${json(step.timeout)} });`;
+    const call = `await ${engine("waitFor")}(${event}, { key: ${json(step.id)}, ${match}timeout: ${json(step.timeout)} });`;
+    if (!isRead(step)) {
+      return call;
+    }
+    declare(step.id, `z.output<typeof ${event}.schema>`);
+    return `const ${step.id} = ${call}`;
   }
 
   function failure(step: StepOf<"fail">) {
@@ -795,16 +830,16 @@ export function workflowSource(
       case "try":
         return tryBlock(step, place);
       case "rollback":
-        return `await ${place.ctx}.rollback(${step.scope ? `{ scope: ${json(step.scope)} }` : ""});`;
+        return `await ${engine("rollback")}(${step.scope === "run" ? `{ scope: "run" }` : ""});`;
       case "fail":
         return failure(step);
       case "emit":
-        return `await ${place.ctx}.emit(${json(step.event)}, ${object(step.payload)});`;
+        return `await ${engine("emit")}(${json(step.event)}, ${object(step.payload)});`;
       case "sleep":
-        return `await ${place.ctx}.sleep(${json(step.id)}, ${json(step.duration)});`;
+        return `await ${engine("sleep")}(${json(step.duration)}, { key: ${json(step.id)} });`;
       case "wait_for":
         nullable.add(step.id);
-        return waitFor(step, place);
+        return waitFor(step);
     }
   }
 
@@ -812,10 +847,6 @@ export function workflowSource(
     return list.map((step) => statement(step, place)).join("\n");
   }
 
-  const body = steps(workflow.steps, { ctx: "ctx", inTransaction: false });
-  const returned = workflow.response === undefined ? "" : `\nreturn ${value(workflow.response)};`;
-
-  const className = workflowClass(workflow.id, keptVersion);
   imports.add(DECORATOR, "Workflow");
   imports.add(DECORATOR, "type WorkflowRun");
   imports.add("zod", "z");
@@ -859,28 +890,36 @@ export function workflowSource(
   if (waits.length > 0) {
     properties.push(`waits: ${json(waits)},`);
   }
-  const runBody = `${body}${returned}`;
+
+  declare("input", "Input");
+  const body = steps(workflow.steps, { inTransaction: false });
+  const returned = workflow.response === undefined ? "" : `\nreturn ${value(workflow.response)};`;
   const readsInput = mentioned.has("input");
-  // An expression is code: it may use the context where no step does.
-  const readsContext = writesContext(workflow.steps) || mentioned.has("ctx");
-  const context = readsContext ? "ctx: WorkflowContext" : "_ctx: WorkflowContext";
-  const runParameters = readsInput
-    ? `${context}, input: ${inputType}`
-    : readsContext
-      ? context
-      : "";
-  if (runParameters) {
-    imports.add(ENGINE, "type WorkflowContext");
+  const constructor = usesDb
+    ? [
+        `constructor(@${imports.add("@nestjs/common", "Inject")}(${imports.add(WORKFLOWS_MODULE, "WORKFLOW_DB")}) private readonly db: Db) {}`,
+      ]
+    : [];
+  if (usesDb) {
+    imports.add(DB, "type Db");
   }
 
+  // A blank line between the members: they read as the methods of a class written by hand.
+  const members = [
+    ...constructor,
+    `async run(${readsInput ? "input: Input" : ""}) {\n${body}${returned}\n}`,
+    ...methods,
+  ].join("\n\n");
   return [
     imports.toString(),
     "",
-    `${inputDeclaration}@Workflow({`,
+    `${inputDeclaration}type Input = ${inputType};`,
+    "",
+    `@Workflow({`,
     ...properties,
     "})",
-    `export class ${className} implements WorkflowRun<${inputType}> {`,
-    `async run(${runParameters}) {\n${runBody}\n}`,
+    `export class ${className} implements WorkflowRun<Input> {`,
+    members,
     "}",
   ].join("\n");
 }

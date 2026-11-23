@@ -101,7 +101,8 @@ migrations s'appliquent au démarrage d'une seule application à la fois, sous u
 Les tests des applications passent l'un après l'autre : ils partagent la base de test.
 
 **Les workflows sont des classes Nest.** Chacune est décorée `@Workflow({ slug, trigger, input })`
-et implémente `run(ctx, input)` ; son module la déclare dans ses `providers`, et elle peut recevoir
+et implémente `run(input)`, son code, dont les étapes sont des méthodes `@Step` ; son module la déclare
+dans ses `providers`, et elle peut recevoir
 des services par injection (`@Inject`). Au démarrage, le moteur découvre les classes `@Workflow` des
 modules que l'application importe, et les événements qu'ils déclarent avec
 `WorkflowsModule.forFeature({ events })` : il n'y a pas de liste à tenir. Un contrôleur lance un
@@ -164,20 +165,35 @@ même voie.
 
 ## Comment une définition devient du code
 
+Le code est ordinaire (ADR 0023) : chaque étape qui a un effet est une méthode `@Step` de la classe, que
+`run(input)` appelle ; le reste du moteur est importé de `@repo/workflow`.
+
 ```mermaid
 flowchart LR
   D["Une étape du JSON"] --> Q{"Où ?"}
-  Q -->|"dans une transaction"| T["Une instruction dans le ctx.step de la transaction"]
-  Q -->|"ailleurs"| S["Un ctx.step avec son id"]
-  S --> O["attempts, backoff, onFailure, undo"]
+  Q -->|"dans une transaction"| T["Une instruction de la méthode de la transaction"]
+  Q -->|"ailleurs"| S["Une méthode @Step, nommée par son id"]
+  S --> O["attempts, backoff, onFailure, undo, transactional"]
 ```
 
-- **Une `transaction` est un seul `ctx.step`.** Ce qu'elle écrit est rendu pour les étapes suivantes.
-- **Un `try`, et une branche ou un tour de boucle dont les étapes utilisent un contexte, ont leur
-  propre `ctx`,** avec `ctx.scope` et `ctx.try` : les clés d'étape restent des chemins. Une boucle
-  dont les étapes ne lisent pas l'élément ne le nomme pas : `_<as>`, ou seulement son index.
-- **Dans un workflow durable, une expression qui décide d'un `if` ou d'une boucle est journalisée.**
-  Au rejeu, elle garde sa valeur.
+- **Une méthode prend ce qu'elle utilise du code de `run`** : l'entrée, la valeur des étapes d'avant,
+  l'élément d'une boucle. Ses arguments sont typés : `Input`, `StepOutput<CheckoutWorkflow, "reserve">`
+  pour ce qu'une étape a rendu.
+- **Une `transaction` est une méthode `@Step({ transactional: true })`.** Ce qu'elle écrit est rendu
+  pour les étapes suivantes. **Une écriture seule** (`db.insert`, `db.update`) l'est aussi : elle part
+  avec l'enregistrement de son étape, une seule fois.
+- **La base des étapes est `WORKFLOW_DB`**, injectée : dans une étape transactionnelle, c'est la
+  transaction de l'étape.
+- **Un `undo` est une méthode `<id>Undo`**, que `@Step({ undo })` nomme : elle reçoit ce que l'étape a
+  rendu, puis ce qu'elle a pris, et ses étapes sont des méthodes, sous `undo:<clé de l'étape>`.
+- **Une boucle prend ses éléments d'une méthode `<id>Items`**, qui type son élément ; chaque tour a son
+  `group`, nommé `<id>[<index>]`, quand ses étapes enregistrent quelque chose. Une boucle dont les étapes
+  ne lisent pas l'élément le nomme `_<as>`.
+- **Un `try` est un `try` ordinaire, dans un `group` à son id** : un `rollback` dans son `catch` défait
+  les étapes qu'il a tentées.
+- **Dans un workflow durable, une expression qui décide d'un `if` ou d'une boucle est journalisée** : une
+  petite étape `step(id, …)` pour un `if`, la méthode `<id>Items` pour une boucle. Au rejeu, elle garde
+  sa valeur.
 - **Ce qui peut être `null` est lu avec `?.`** : un `db.get` sans `or_fail`, un `wait_for` expiré, une
   étape ignorée avec `null`, et ce qu'une transaction ignorée aurait écrit, qui vaut `null`.
 - **Une référence devient un accès :** sous le premier segment, un index (`0`, `12`) lit un élément
@@ -185,19 +201,16 @@ flowchart LR
   `label.body.3ds.0` donne `label.body["3ds"][0]`.
 - **Une condition sur `null` devient `isNull` ou `isNotNull`** : `{ "col": null }` et
   `{ "col": { "ne": null } }`, car `= NULL` et `<> NULL` ne sont jamais vrais en SQL.
-- **Les noms que le générateur choisit ont une majuscule** (`productsTable`, `stepInfo`) : les `id`
-  des étapes et les variables de boucle, en snake_case, ne peuvent pas les masquer. Ces noms ne se
-  masquent pas entre eux : le contexte d'une boucle est `<id>LoopCtx`, distinct de ceux des
-  branches, des `try` et des `undo` (`ThenCtx`, `ElseCtx`, `TryCtx`, `CatchCtx`, `FinallyCtx`,
-  `UndoCtx`). Les noms sans majuscule qu'il importe ou reçoit (`ctx`, `input`, `z`, `eq`, `sql`…)
-  sont refusés par la validation comme nom d'étape ou de variable de boucle.
+- **Les noms que le générateur choisit ont une majuscule** (`productsTable`, `Input`, `labelUndo`,
+  `roundsItems`) : les `id` des étapes et les variables de boucle, en snake_case, ne peuvent pas les
+  masquer. Les noms sans majuscule qu'il importe, reçoit ou donne à la classe (`input`, `z`, `eq`,
+  `sql`, `step`, `sleep`, `emit`, `group`, `rollback`, `run`, `db`…) sont refusés par la validation
+  comme nom d'étape ou de variable de boucle.
 
-**Le journal montre ce sur quoi chaque étape travaille** (`steps.input`) : les filtres d'un
-`db.get`, les valeurs d'un `db.insert` ou d'un `db.update`, la méthode, l'URL et le corps d'un
-`http.request`, les entrées d'un bloc. Jamais les `headers`, qui portent souvent un jeton, ni la
-query, le fragment ou les identifiants de l'URL (`shownUrl`), pour la même raison. Ces
-valeurs sont recalculées pour le journal : une expression qui n'est pas pure (un tirage aléatoire,
-l'heure) peut y montrer une autre valeur que celle utilisée.
+**Le journal montre ce sur quoi chaque étape travaille** (`steps.input`) : ce que sa méthode prend,
+les clés qui nomment un secret masquées (`token`, `password`, `secret`, `apiKey`, `authorization`,
+`cookie`), une adresse sans sa query, son fragment ni ses identifiants. Les `headers` d'un appel sont
+écrits dans sa méthode : le journal ne les montre pas.
 
 Une entrée vient du chemin si son nom y figure (`/orders/:id`), sinon du corps (`POST`, `PUT`,
 `PATCH`) ou de la query (`GET`, `DELETE`), où les nombres et les booléens sont convertis. Dans une

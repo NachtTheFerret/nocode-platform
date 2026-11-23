@@ -1,4 +1,4 @@
-import type { WorkflowContext } from "@repo/workflow";
+import { Step } from "@repo/workflow";
 import { httpRequest } from "@repo/workflow/runtime";
 import type { z } from "zod";
 
@@ -20,12 +20,16 @@ const SLUG = "promote-products";
   emits: ["promotion.published"],
 })
 export class PromoteProductsWorkflow implements WorkflowRun<Input> {
-  async run(ctx: WorkflowContext, input: Input) {
-    await ctx.step("publish", (info) =>
-      httpRequest(
-        { method: "POST", url: "https://shop.example/promotions", body: { day: input.day } },
-        info,
-      ),
-    );
+  async run(input: Input) {
+    await this.publish(input.day);
+  }
+
+  @Step()
+  async publish(day: string) {
+    return httpRequest({
+      method: "POST",
+      url: "https://shop.example/promotions",
+      body: { day },
+    });
   }
 }

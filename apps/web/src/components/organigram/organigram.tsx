@@ -14,6 +14,7 @@ import {
   CornerDownLeft,
   Flag,
   Globe,
+  Group,
   Hourglass,
   Layers,
   type LucideIcon,
@@ -65,24 +66,36 @@ export function describe(node: OutlineNode): {
               : [Code, "Étape de code"];
       return { icon, type, title: node.key, ...(node.detail ? { detail: node.detail } : {}) };
     }
-    case "sleep":
+    case "sleep": {
+      // Written as plain code, a pause with no key of its own is `sleep`: its duration says more.
+      const named = node.key !== "sleep";
       return {
         icon: Moon,
         type: "Dormir",
-        title: node.key,
-        ...(node.duration ? { detail: node.duration } : {}),
+        title: named ? node.key : (node.duration ?? node.key),
+        ...(named && node.duration ? { detail: node.duration } : {}),
       };
-    case "wait":
+    }
+    case "wait": {
+      // And a wait with no key of its own is `wait:<event>`: the event says it.
+      const named = !node.key.startsWith("wait:");
       return {
         icon: Hourglass,
         type: "Attendre",
-        title: node.key,
-        detail: [node.event, node.timeout ? `au plus ${node.timeout}` : undefined]
+        title: named ? node.key : (node.event ?? node.key),
+        detail: [
+          named ? node.event : undefined,
+          node.timeout ? `au plus ${node.timeout}` : undefined,
+        ]
           .filter(Boolean)
           .join(" · "),
       };
+    }
     case "try":
-      return { icon: Shield, type: "Essayer", title: node.key };
+      // An ordinary `try`, written as plain code, has no key (ADR 0023).
+      return { icon: Shield, type: "Essayer", title: node.key ?? "Essayer" };
+    case "group":
+      return { icon: Group, type: "Groupe", title: node.key };
     case "emit":
       return {
         icon: Send,
@@ -161,6 +174,8 @@ function stepsIn(nodes: OutlineNode[]): number {
       case "if":
         return count + stepsIn(node.checks) + stepsIn(node.whenTrue) + stepsIn(node.whenFalse);
       case "for":
+        return count + stepsIn(node.body);
+      case "group":
         return count + stepsIn(node.body);
       default:
         return count + own;
@@ -755,6 +770,33 @@ function Piece({
           </div>
         </Frame>
       );
+    case "group": {
+      const count = stepsIn(node.body);
+      return (
+        <Frame
+          width={360}
+          header={
+            <button
+              type="button"
+              aria-pressed={selection.selected === nodeId(node)}
+              onClick={() => selection.onSelect(node)}
+              className="-mx-3 flex h-full flex-1 items-center gap-2 rounded-t-[11px] px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <IconSquare icon={Group} chosen={selection.selected === nodeId(node)} />
+              <span className="truncate font-mono font-medium">{node.key}</span>
+              <span className="text-[11.5px] text-muted-foreground">Groupe</span>
+              <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">
+                {count} étape{count > 1 ? "s" : ""}
+              </span>
+            </button>
+          }
+        >
+          <div className="flex flex-col items-center px-3 py-4">
+            <Flow nodes={node.body} selection={selection} insideTry={insideTry} />
+          </div>
+        </Frame>
+      );
+    }
     case "try": {
       const count = stepsIn(node.try);
       return (
@@ -768,7 +810,7 @@ function Piece({
               className="-mx-3 flex h-full flex-1 items-center gap-2 rounded-t-[11px] px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <IconSquare icon={Shield} chosen={selection.selected === nodeId(node)} />
-              <span className="font-mono font-medium">{node.key}</span>
+              {node.key !== undefined && <span className="font-mono font-medium">{node.key}</span>}
               <span className="text-[11.5px] text-muted-foreground">Essayer</span>
               <span className="ml-auto text-[11.5px] text-muted-foreground">
                 {count} étape{count > 1 ? "s" : ""}

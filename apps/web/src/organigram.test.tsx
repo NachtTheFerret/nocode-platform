@@ -19,7 +19,34 @@ const repository: Repository = {
 
 const SHIP_ORDER = "apps/api/src/orders/ship-order.workflow.ts";
 const EVENT = "apps/api/src/orders/order-created.event.ts";
+/** Written as plain code (ADR 0023): steps as methods, the engine imported. */
+const QUOTE = "apps/api/src/orders/workflows/quote.workflow.ts";
+const DELIVERED = "apps/api/src/orders/events/order-delivered.event.ts";
 const files: Record<string, string> = {
+  [QUOTE]: `import { group, rollback, Step, waitFor } from "@repo/workflow";
+
+import { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";
+
+@Workflow({ slug: "quote", trigger: { type: "manual" }, input: schema })
+export class QuoteWorkflow {
+  async run(input: { items: string[] }) {
+    try {
+      await this.price(1);
+    } catch {
+      await rollback();
+    }
+    await group("pack", async () => {
+      await this.price(2);
+    });
+    return waitFor(orderDeliveredEvent, { timeout: "1d" });
+  }
+
+  @Step({ attempts: 2 })
+  async price(quantity: number) {
+    return quantity * 5;
+  }
+}
+`,
   [SHIP_ORDER]: `import { orderCreatedEvent } from "#src/orders/order-created.event";
 
 @Workflow({ slug: "ship-order", name: "Expédier une commande", trigger: { type: "event", event: orderCreatedEvent.name } })
@@ -66,6 +93,14 @@ mockApi(
           trigger: { type: "event", event: "order.created" },
           emits: ["shipping.failed"],
           waits: [],
+        },
+        {
+          kind: "event",
+          path: DELIVERED,
+          at: { from: 0, to: 10, line: 1, endLine: 1 },
+          declaredAs: "orderDeliveredEvent",
+          name: "order.delivered",
+          fields: [],
         },
       ],
     }),
@@ -171,6 +206,32 @@ describe("the organigramme of a workflow", () => {
       .element(screen.getByRole("group", { name: "Organigramme de ship-order" }))
       .toBeVisible();
     expect(getPreferences().editorView).toBe("organigram");
+  });
+
+  it("draws a workflow written as plain code: a try, a group, the event by its definition", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(QUOTE);
+    const organigram = screen.getByRole("group", { name: "Organigramme de quote" });
+
+    await expect
+      .element(organigram.getByRole("button", { name: /^Essayer 1 étape/ }))
+      .toBeVisible();
+    await expect
+      .element(organigram.getByRole("button", { name: /pack Groupe 1 étape/ }))
+      .toBeVisible();
+    await expect
+      .element(organigram.getByRole("button", { name: /order\.delivered Attendre/ }))
+      .toBeVisible();
+
+    // A step written as a method opens on its method, not where run calls it.
+    await organigram
+      .getByRole("button", { name: /price Étape de code/ })
+      .first()
+      .click();
+    const drawer = screen.getByRole("complementary", { name: "price · Étape de code" });
+    await expect.element(drawer.getByText("Sa méthode")).toBeVisible();
+    await screen.getByRole("button", { name: "Voir dans le code" }).click();
+    await expect.element(screen.getByText("Ln 19, Col 1")).toBeVisible();
   });
 
   it("has no organigramme for a file that is not a workflow", async () => {

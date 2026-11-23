@@ -117,8 +117,9 @@ Les réglages de `@Step` sont ceux de `ctx.step` (`attempts`, `backoff`, `transa
 - `undo` : le nom de la méthode qui la défait, appelée avec le résultat de l'étape, puis ses
   arguments ;
 - `input` : ce que le journal montre. Ce sont les arguments par défaut, les clés qui nomment un secret
-  masquées (`token`, `password`, `secret`, `apiKey`, `authorization`, `cookie`) ; une fonction des
-  arguments choisit, `false` ne montre rien.
+  masquées (`token`, `password`, `secret`, `apiKey`, `authorization`, `cookie`), une adresse sans sa
+  query, son fragment ni ses identifiants ; une fonction des arguments choisit, `false` ne montre
+  rien.
 
 Avec `defineWorkflow`, le code d'une classe s'appelle ainsi :
 `run: (_ctx, input) => new CheckoutWorkflow(…).run(input)`.

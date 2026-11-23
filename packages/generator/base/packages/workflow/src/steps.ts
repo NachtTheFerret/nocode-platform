@@ -101,8 +101,26 @@ export const MASK = "••••";
 
 const SECRET = /token|password|passwd|secret|api[-_]?key|authorization|cookie/i;
 
-/** A value as the journal may show it: the secrets of its plain objects masked, at any depth. */
+const ADDRESS = /^https?:\/\//i;
+
+/** An address as the journal shows it: its query, its fragment and its credentials hold tokens. */
+function shownAddress(address: string) {
+  try {
+    const { origin, pathname } = new URL(address);
+    return origin + pathname;
+  } catch {
+    return address.replace(/[?#].*$/s, "");
+  }
+}
+
+/**
+ * A value as the journal may show it: the secrets of its plain objects masked, at any depth, and
+ * an address without its query.
+ */
 export function masked(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (typeof value === "string") {
+    return ADDRESS.test(value) ? shownAddress(value) : value;
+  }
   if (value === null || typeof value !== "object") {
     return value;
   }
@@ -123,6 +141,16 @@ export function masked(value: unknown, seen = new WeakSet<object>()): unknown {
     Object.entries(value).map(([key, item]) => [key, SECRET.test(key) ? MASK : masked(item, seen)]),
   );
 }
+
+/**
+ * What a step written as a method gives, once awaited: `StepOutput<CheckoutWorkflow, "reserve">`, to
+ * type what another method takes of it.
+ */
+export type StepOutput<Class, Name extends keyof Class> = Class[Name] extends (
+  ...args: never[]
+) => infer Result
+  ? Awaited<Result>
+  : never;
 
 /** The options of a step written as a method. */
 export interface StepMethodOptions<T = unknown> extends Pick<

@@ -18,5 +18,5 @@ export {
   waitFor,
   WorkflowFunction,
 } from "./steps";
-export type { PayloadOf, StepMethodOptions } from "./steps";
+export type { PayloadOf, StepMethodOptions, StepOutput } from "./steps";
 export { type Breakpoint, MAX_BREAKPOINTS, TestTools } from "./test-tools";

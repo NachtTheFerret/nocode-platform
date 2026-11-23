@@ -129,8 +129,8 @@ export function describe(node: OutlineNode): {
     case "return":
       return {
         icon: CornerDownLeft,
-        type: "Rendre",
-        title: "Rendre",
+        type: node.leaves === undefined ? "Rendre" : "Sortir du groupe",
+        title: node.leaves === undefined ? "Rendre" : "Sortir du groupe",
         detail: node.value || "rien",
       };
     case "code":
@@ -158,7 +158,7 @@ function Sentence({ words, strong = false }: { words: Words[]; strong?: boolean 
   );
 }
 
-/** A condition read by a step of its own (`if (await ctx.step("late", …))`): that step's key. */
+/** A condition read by a step of its own (`if (await step("late", …))`): that step's key. */
 function keyOfCondition(node: Extract<OutlineNode, { kind: "if" }>) {
   const [check] = node.checks;
   return node.checks.length === 1 && check && "key" in check ? check.key : undefined;
@@ -448,7 +448,10 @@ function FailNode({
   );
 }
 
-/** Rendre: the answer of the workflow, a pill as the end is. */
+/**
+ * Rendre: the answer of the workflow, a pill as the end is. In the function of a group, Sortir du
+ * groupe: what the group gives, the run going on after it.
+ */
 function ReturnNode({
   node,
   selection,
@@ -457,11 +460,12 @@ function ReturnNode({
   selection: Selection;
 }) {
   const chosen = selection.selected === nodeId(node);
+  const verb = node.leaves === undefined ? "Rendre" : "Sortir du groupe";
   return (
     <button
       type="button"
       aria-pressed={chosen}
-      title={node.value ? `Rendre ${node.value}` : undefined}
+      title={node.value ? `${verb} ${node.value}` : undefined}
       onClick={() => selection.onSelect(node)}
       className={cn(
         PILL_BUTTON,
@@ -470,14 +474,26 @@ function ReturnNode({
       )}
     >
       <CornerDownLeft aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-      <span className="truncate">
-        Rendre{" "}
-        {node.value ? (
-          <span className="font-mono">{node.value}</span>
-        ) : (
-          <span className="text-muted-foreground">rien</span>
-        )}
-      </span>
+      {node.leaves === undefined ? (
+        <span className="truncate">
+          Rendre{" "}
+          {node.value ? (
+            <span className="font-mono">{node.value}</span>
+          ) : (
+            <span className="text-muted-foreground">rien</span>
+          )}
+        </span>
+      ) : (
+        <span className="truncate">
+          Sortir du groupe
+          {node.value ? (
+            <>
+              {" "}
+              avec <span className="font-mono">{node.value}</span>
+            </>
+          ) : null}
+        </span>
+      )}
     </button>
   );
 }

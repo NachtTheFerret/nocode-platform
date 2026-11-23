@@ -18,4 +18,4 @@ export {
   waitFor,
   WorkflowFunction,
 } from "./steps";
-export type { PayloadOf, StepMethodOptions } from "./steps";
+export type { PayloadOf, StepMethodOptions, StepOutput } from "./steps";

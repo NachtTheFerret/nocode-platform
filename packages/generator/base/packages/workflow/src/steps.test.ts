@@ -480,4 +480,20 @@ describe("what the journal shows of an argument", () => {
     loop.self = loop;
     expect(masked(loop)).toEqual({ id: 1, self: "[circular]" });
   });
+
+  it("shows an address without its query, its fragment or its credentials", () => {
+    expect(
+      masked({
+        url: "https://user:pass@shop.test/hooks/paid?key=a-secret#at",
+        list: ["http://shop.test/a?b=c", "HTTPS://Shop.test/x"],
+        note: "see https://shop.test/?key=a-secret",
+      }),
+    ).toEqual({
+      url: "https://shop.test/hooks/paid",
+      list: ["http://shop.test/a", "https://shop.test/x"],
+      // Only a value that is an address: a sentence that holds one stays as it is.
+      note: "see https://shop.test/?key=a-secret",
+    });
+    expect(masked("https://[broken?key=a-secret")).toBe("https://[broken");
+  });
 });

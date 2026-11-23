@@ -578,6 +578,9 @@ describe("what a definition refers to", () => {
       "reserved_name",
     ],
     ["a step named input", (d) => (stepOf(createOrder(d), "refuse").id = "input"), "reserved_name"],
+    // Its class has run, and imports sleep: a method or a variable would hide them.
+    ["a step named run", (d) => (stepOf(createOrder(d), "refuse").id = "run"), "reserved_name"],
+    ["a step named sleep", (d) => (stepOf(createOrder(d), "refuse").id = "sleep"), "reserved_name"],
     [
       "a loop variable named ctx",
       (d) => (stepOf(shipOrder(d), "survey").as = "ctx"),

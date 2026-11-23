@@ -103,7 +103,7 @@ function foundOf(outline: OutlineNode[]): { key?: string; kind: string; event?: 
 /** Every key of an outline, at any depth. */
 function keysOf(outline: OutlineNode[]): string[] {
   return outline.flatMap((node) => {
-    const own = "key" in node ? [node.key] : [];
+    const own = "key" in node && node.key !== undefined ? [node.key] : [];
     switch (node.kind) {
       case "step":
         return [...own, ...keysOf(node.undo)];

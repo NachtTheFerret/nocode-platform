@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
+import { checkClass, checkDefinedRun } from "./checks";
 import { argumentsOf, children, initializerOf, Source } from "./syntax";
 import type {
   ElementKind,
@@ -11,7 +12,14 @@ import type {
   IndexedWorkflow,
   Problem,
 } from "./types";
-import { calleeOf, outlineOf, triggerOf, walkOutline } from "./workflow";
+import {
+  calleeOf,
+  type ClassInfo,
+  outlineOf,
+  type StepMethod,
+  triggerOf,
+  walkOutline,
+} from "./workflow";
 
 /** What a file's suffix says it holds (ADR 0020). */
 export function kindOfPath(path: string): ElementKind | "module" | undefined {
@@ -101,6 +109,54 @@ function decoratorSettings(decorators: SyntaxNode[], name: string, source: Sourc
   return undefined;
 }
 
+/**
+ * The steps written as methods of a class, and the fields its constructor injects with their type
+ * (ADR 0023): `private readonly invoices: Invoices`, imported from where it says.
+ */
+function classInfoOf(
+  body: SyntaxNode | null,
+  source: Source,
+  imports: Record<string, string>,
+): ClassInfo {
+  const steps = new Map<string, StepMethod>();
+  const fields = new Map<string, { local: string; from?: string }>();
+  for (const method of body?.getChildren("MethodDeclaration") ?? []) {
+    const nameNode = method.getChild("PropertyDefinition");
+    if (!nameNode) continue;
+    const name = source.of(nameNode);
+    if (name === "constructor") {
+      let injected = false;
+      for (const parameter of children(method.getChild("ParamList") ?? method)) {
+        if (parameter.name === "Privacy" || parameter.name === "readonly") injected = true;
+        if (parameter.name !== "VariableDefinition") continue;
+        const type =
+          parameter.nextSibling?.name === "TypeAnnotation"
+            ? parameter.nextSibling.getChild("TypeName")
+            : null;
+        if (injected && type) {
+          const local = source.of(type);
+          fields.set(source.of(parameter), {
+            local,
+            ...(imports[local] === undefined ? {} : { from: imports[local] }),
+          });
+        }
+        injected = false;
+      }
+      continue;
+    }
+    const step = decoratorSettings(method.getChildren("Decorator"), "Step", source);
+    if (step && method.getChild("static") === null) {
+      steps.set(name, {
+        name,
+        node: method,
+        settings: step.settings,
+        body: method.getChild("Block"),
+      });
+    }
+  }
+  return { steps, fields };
+}
+
 /** The method `run` of a class. */
 function runMethod(body: SyntaxNode | null, source: Source) {
   return body?.getChildren("MethodDeclaration").find((method) => {
@@ -117,6 +173,7 @@ function workflowFrom(
     settingsAt: SyntaxNode;
     declaredAs?: string;
     run?: SyntaxNode;
+    klass?: ClassInfo;
   },
   path: string,
   source: Source,
@@ -136,7 +193,7 @@ function workflowFrom(
     });
   }
   const version = source.literal(settings.get("version"));
-  const outline = found.run ? outlineOf(found.run, source) : [];
+  const outline = found.run ? outlineOf(found.run, source, found.klass, imports) : [];
   const emits = new Set<string>();
   const waits = new Set<string>();
   walkOutline(outline, (node) => {
@@ -179,6 +236,14 @@ function readWorkflows(
     const decorator = decoratorSettings(declared.decorators, "Workflow", source);
     if (!decorator) continue;
     const run = runMethod(declared.body, source);
+    const klass = classInfoOf(declared.body, source, imports);
+    checkClass(declared.name ?? "Cette classe", declared.body, run, {
+      path,
+      source,
+      imports,
+      klass,
+      problems,
+    });
     workflows.push(
       workflowFrom(
         {
@@ -187,6 +252,7 @@ function readWorkflows(
           settingsAt: decorator.node,
           ...(declared.name ? { declaredAs: declared.name } : {}),
           ...(run ? { run } : {}),
+          klass,
         },
         path,
         source,
@@ -206,6 +272,15 @@ function readWorkflows(
     // `run: async (ctx, input) => { … }`, or the method `async run(ctx, input) { … }`.
     const given = settings.get("run");
     const run = given?.name === "ParamList" ? given.parent : given;
+    if (run) {
+      checkDefinedRun(run, {
+        path,
+        source,
+        imports,
+        klass: { steps: new Map(), fields: new Map() },
+        problems,
+      });
+    }
     workflows.push(
       workflowFrom(
         {
@@ -320,11 +395,23 @@ function readTables(path: string, source: Source, problems: Problem[]) {
   return tables;
 }
 
-/** `@WorkflowFunction({ slug, name })` classes. */
-function readFunctions(path: string, source: Source) {
+/** `@WorkflowFunction({ slug, name })` classes: their steps written as methods checked too. */
+function readFunctions(
+  path: string,
+  source: Source,
+  imports: Record<string, string>,
+  problems: Problem[],
+) {
   return classes(source).flatMap((declared) => {
     const decorator = decoratorSettings(declared.decorators, "WorkflowFunction", source);
     if (!decorator) return [];
+    checkClass(declared.name ?? "Cette fonction", declared.body, undefined, {
+      path,
+      source,
+      imports,
+      klass: classInfoOf(declared.body, source, imports),
+      problems,
+    });
     const slug = source.string(decorator.settings.get("slug"));
     const name = source.string(decorator.settings.get("name"));
     return [
@@ -389,7 +476,7 @@ export function readFile(path: string, text: string): IndexedFile {
       elements = readTables(path, source, problems);
       break;
     case "function":
-      elements = readFunctions(path, source);
+      elements = readFunctions(path, source, imports, problems);
       break;
     default:
       break;

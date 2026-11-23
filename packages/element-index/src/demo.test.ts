@@ -34,7 +34,7 @@ const workflow = (slug: string, version = 1) => {
 /** Every key of an outline, at any depth, in the order of the code. */
 function keysOf(outline: OutlineNode[]): string[] {
   return outline.flatMap((node) => {
-    const own = "fullKey" in node ? [node.fullKey] : [];
+    const own = "fullKey" in node && node.fullKey !== undefined ? [node.fullKey] : [];
     switch (node.kind) {
       case "step":
         return [...own, ...keysOf(node.undo)];

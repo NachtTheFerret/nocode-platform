@@ -61,7 +61,7 @@ export class ShipOrderWorkflow implements WorkflowRun<unknown> {
 
 const keysOf = (outline: OutlineNode[]): string[] =>
   outline.flatMap((node) => {
-    const own = "fullKey" in node ? [node.fullKey] : [];
+    const own = "fullKey" in node && node.fullKey !== undefined ? [node.fullKey] : [];
     switch (node.kind) {
       case "step":
         return [...own, ...keysOf(node.undo)];

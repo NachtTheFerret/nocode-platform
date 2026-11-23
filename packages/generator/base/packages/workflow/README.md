@@ -116,11 +116,12 @@ Les réglages de `@Step` sont ceux de `ctx.step` (`attempts`, `backoff`, `transa
 - `undo` : le nom de la méthode qui la défait, appelée avec le résultat de l'étape, puis ses
   arguments ;
 - `input` : ce que le journal montre. Ce sont les arguments par défaut, les clés qui nomment un secret
-  masquées (`token`, `password`, `secret`, `apiKey`, `authorization`, `cookie`) ; une fonction des
-  arguments choisit, `false` ne montre rien.
+  masquées (`token`, `password`, `secret`, `apiKey`, `authorization`, `cookie`), une adresse sans sa
+  query, son fragment ni ses identifiants ; une fonction des arguments choisit, `false` ne montre
+  rien.
 
-Dans l'API Nest, la méthode `run` d'une classe `@Workflow` reçoit encore `ctx` en premier :
-`run(_ctx, input)`. Ses étapes peuvent déjà être des méthodes `@Step`, et le reste s'importe.
+Dans l'API Nest, une classe `@Workflow` implémente `run(input)` : ses étapes sont des méthodes
+`@Step`, le reste s'importe, et `WORKFLOW_DB`, injecté, est la base qui suit l'étape en cours.
 
 Les règles :
 

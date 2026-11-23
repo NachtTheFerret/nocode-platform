@@ -18,6 +18,7 @@ import {
   defineWorkflow,
   type Engine,
   type EventDefinition,
+  stepAwareDb,
   TestTools,
   WorkflowError,
   type WorkflowDefinition,
@@ -37,6 +38,11 @@ import {
 
 export const ENGINE = Symbol("ENGINE");
 export const WORKFLOW_CATALOG = Symbol("WORKFLOW_CATALOG");
+/**
+ * The database as the steps of a workflow see it: in a transactional step, the transaction of the
+ * step, with its emissions; anywhere else, the database itself.
+ */
+export const WORKFLOW_DB = Symbol("WORKFLOW_DB");
 
 /** The workflows and the events of the modules the app imports. */
 export interface WorkflowCatalog {
@@ -59,7 +65,8 @@ function catalogOf(discovery: DiscoveryService): WorkflowCatalog {
       const definition = defineWorkflow({
         ...workflow,
         // The instance Nest made, with what it injected: there when a run starts.
-        run: (ctx, input) => (wrapper.instance as WorkflowRun).run(ctx, input),
+        // The code of the class: its steps are methods, the engine is imported.
+        run: (_ctx, input) => (wrapper.instance as WorkflowRun).run(input),
       });
       definitions.set(wrapper.metatype, definition);
       descriptions.set(definition, { route, emits, waits, description, module: filedIn });
@@ -138,9 +145,10 @@ class WorkflowEventsModule {}
       },
     },
     Workflows,
+    { provide: WORKFLOW_DB, inject: [DB], useFactory: (db: Db) => stepAwareDb(db) },
     { provide: APP_FILTER, useClass: WorkflowErrorFilter },
   ],
-  exports: [ENGINE, WORKFLOW_CATALOG, Workflows],
+  exports: [ENGINE, WORKFLOW_CATALOG, WORKFLOW_DB, Workflows],
 })
 export class WorkflowsModule implements BeforeApplicationShutdown {
   constructor(@Inject(ENGINE) private readonly engine: Engine) {}

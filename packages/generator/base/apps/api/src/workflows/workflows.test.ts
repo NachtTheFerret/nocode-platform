@@ -1,13 +1,6 @@
 import { Controller, Get, Inject, Injectable, type INestApplication, Module } from "@nestjs/common";
 import type { Db } from "@repo/db";
-import {
-  defineEvent,
-  defineWorkflow,
-  type Engine,
-  Step,
-  type WorkflowContext,
-  WorkflowError,
-} from "@repo/workflow";
+import { defineEvent, defineWorkflow, type Engine, Step, WorkflowError } from "@repo/workflow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -35,12 +28,17 @@ const pinged = defineEvent("probe.pinged", z.object({ word: z.string() }));
 class GreetWorkflow implements WorkflowRun<{ name: string }, string> {
   constructor(@Inject(Greeter) private readonly greeter: Greeter) {}
 
-  run(ctx: WorkflowContext, input: { name: string }) {
-    return ctx.step("greet", async () => this.greeter.greet(input.name));
+  async run(input: { name: string }) {
+    return this.greet(input.name);
+  }
+
+  @Step()
+  async greet(name: string) {
+    return this.greeter.greet(name);
   }
 }
 
-/** Its step written as a method, which the engine finds with no ctx. */
+/** Its step written as a method, with what the class injects. */
 @Workflow({
   slug: "probe-quote",
   trigger: { type: "http" },
@@ -49,7 +47,7 @@ class GreetWorkflow implements WorkflowRun<{ name: string }, string> {
 class QuoteWorkflow implements WorkflowRun<{ quantity: number }, string> {
   constructor(@Inject(Greeter) private readonly greeter: Greeter) {}
 
-  async run(_ctx: WorkflowContext, input: { quantity: number }) {
+  async run(input: { quantity: number }) {
     return this.price(input.quantity);
   }
 

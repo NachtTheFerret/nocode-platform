@@ -10,6 +10,14 @@ l'API choisit : chaque route est une suite fixe de commandes git.
 
 ## Les espaces de travail
 
+`WORKSPACES_DIR` est hors de tout dépôt : `/data/workspaces` dans l'image, et par défaut
+`~/.nocode-platform/workspaces` sur la machine d'un développeur. Dans un dépôt, son `.gitignore`
+cacherait les fichiers des projets à leurs propres outils : leur lint n'en trouverait aucun.
+L'exécuteur le signale à son démarrage. Les copies de travail de la plateforme partagent ce
+dossier, comme elles partagent la base de dev. Il n'est pas dans `AppData` sous Windows : ce
+qu'une application empaquetée lance (l'application Claude par exemple) y écrit dans un dossier à
+elle, que le même exécuteur lancé d'un terminal ne voit pas.
+
 Chaque projet a un dossier, `WORKSPACES_DIR/<id du projet>`, avec un dépôt git nu,
 `repo.git` : chaque branche se lit et reçoit des commits sans checkout, et deux actions sur deux
 branches ne se marchent pas dessus.

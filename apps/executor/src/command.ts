@@ -82,6 +82,10 @@ export function baseEnv(home: string): Record<string, string> {
     ...(process.platform === "win32" && process.env.SystemRoot
       ? { SystemRoot: process.env.SystemRoot }
       : {}),
+    // The extensions Windows finds a program by: without them, `pnpm turbo` finds no turbo.cmd.
+    ...(process.platform === "win32" && process.env.PATHEXT
+      ? { PATHEXT: process.env.PATHEXT }
+      : {}),
   };
 }
 

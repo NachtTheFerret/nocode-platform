@@ -155,6 +155,14 @@ describe("runCommand", () => {
       delete process.env.EXECUTOR_SECRET_OF_TEST;
     }
   });
+
+  it("gives a command the extensions Windows finds a program by: pnpm finds turbo.cmd", async () => {
+    const { stdout } = await node("console.log(JSON.stringify(process.env.PATHEXT ?? null))");
+
+    expect(JSON.parse(stdout.toString())).toBe(
+      process.platform === "win32" ? (process.env.PATHEXT ?? null) : null,
+    );
+  });
 });
 
 describe("names", () => {

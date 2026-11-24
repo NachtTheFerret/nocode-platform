@@ -26,8 +26,8 @@ function Row({
 }
 
 /**
- * The drawer of a part of the organigramme, read only: what the code says of it, and the way to its
- * line in the Code view. Échap closes it.
+ * The drawer of a part of the organigramme or the pile, read only: what the code says of it, and
+ * the way to its line in the Code view. Échap closes it.
  */
 export function StepDrawer({
   node,
@@ -99,7 +99,7 @@ export function StepDrawer({
         )}
         <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>{lines(place)}</Row>
         <p className="text-xs text-muted-foreground">
-          Lecture seule : l'organigramme ne se modifie pas encore.
+          Lecture seule : l'organigramme et la pile ne modifient pas encore le workflow.
         </p>
         <Button
           variant="outline"

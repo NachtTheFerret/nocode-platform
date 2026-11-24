@@ -2,7 +2,7 @@ import type { OutlineNode } from "@repo/element-index";
 import { Code, X } from "lucide-react";
 import { useEffect } from "react";
 
-import { describe, lines } from "#src/components/organigram/organigram";
+import { describe, lines } from "#src/components/organigram/outline-words";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { cn } from "#src/lib/utils";

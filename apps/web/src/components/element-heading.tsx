@@ -18,7 +18,8 @@ export const KIND_WORDS = {
 
 /**
  * What an element file declares, read again from the text it shows, drafts and typing included
- * (ADR 0020): undefined for any other file. The reading waits for the typing to pause.
+ * (ADR 0020): undefined for any other file. The reading waits for the typing to pause: `text` is
+ * the text it read, which the places it gives are in.
  */
 export function useElementFile(path: string, text: string | null | undefined) {
   const deferred = useDeferredValue(text);
@@ -27,7 +28,7 @@ export function useElementFile(path: string, text: string | null | undefined) {
     if (deferred === null || deferred === undefined || kind === undefined || kind === "module") {
       return undefined;
     }
-    return readFile(path, deferred);
+    return { ...readFile(path, deferred), text: deferred };
   }, [path, deferred]);
 }
 

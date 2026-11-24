@@ -27,6 +27,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
 import { languageServer as languageServerOf } from "#src/components/language-server";
+import { type FramedOutline, setOutline, stepFrames } from "#src/components/step-frames";
 import type { FileLanguage } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
 
@@ -87,6 +88,7 @@ export default function FileEditor({
   readOnly,
   labelledBy,
   languageServer,
+  outline,
   onChange,
   onCursor,
   onReady,
@@ -98,6 +100,8 @@ export default function FileEditor({
   labelledBy: string;
   /** Completion, errors and hover from the project's TypeScript; none for other files. */
   languageServer?: FileLanguageServer | undefined;
+  /** The outline of the workflow the file declares: its steps are framed in the code. */
+  outline?: FramedOutline | undefined;
   onChange: (text: string) => void;
   onCursor: (cursor: Cursor) => void;
   onReady: (handle: FileEditorHandle) => void;
@@ -160,6 +164,7 @@ export default function FileEditor({
         languageOf(options.language),
         server.current.of(serverOf(options.languageServer)),
         syntaxHighlighting(highlight),
+        stepFrames(),
         search({ top: true }),
         // Tab leaves the editor, as it leaves any field: no keyboard trap.
         keymap.of([...searchKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),
@@ -218,6 +223,11 @@ export default function FileEditor({
       editor.dispatch({ changes: { from: 0, to: current.length, insert: text } });
     }
   }, [text]);
+
+  // The outline read again from the text: after the text, so that it is read in the one it shows.
+  useEffect(() => {
+    view.current?.dispatch({ effects: setOutline.of(outline) });
+  }, [outline]);
 
   // Another client of the language server, or none: the file takes it as it is. Not the one the
   // state was made with: a second one would open the file twice in the server.

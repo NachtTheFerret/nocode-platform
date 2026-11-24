@@ -27,7 +27,9 @@ import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
-import { nodeId, Organigram } from "#src/components/organigram/organigram";
+import { Organigram } from "#src/components/organigram/organigram";
+import { nodeId } from "#src/components/organigram/outline-words";
+import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
@@ -149,14 +151,27 @@ export function FilePane({
   // the branch names the event a trigger imports.
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
   const read = useElementFile(path, shown);
-  const elementFile = read && {
-    ...read,
-    elements: read.elements.map((element) => withKnownTrigger(element, index.data)),
-  };
+  // Once per reading: the frames of the code are drawn again only when the outline changes.
+  const elementFile = useMemo(
+    () =>
+      read && {
+        ...read,
+        elements: read.elements.map((element) => withKnownTrigger(element, index.data)),
+      },
+    [read, index.data],
+  );
   const workflow = elementFile?.elements.find((element) => element.kind === "workflow");
+  const outline = useMemo(
+    () =>
+      elementFile && workflow ? { text: elementFile.text, nodes: workflow.outline } : undefined,
+    [elementFile, workflow],
+  );
   // A workflow opens in the view each person chose last: the organigramme by default (ADR 0019).
   const view = usePreference((preferences) => preferences.editorView);
   const organigram = workflow !== undefined && view === "organigram";
+  const pile = workflow !== undefined && view === "pile";
+  // The code stays mounted behind the two views that read it, with its caret and its history.
+  const codeHidden = organigram || pile;
   const [chosen, setChosen] = useState<OutlineNode>();
   // The fields of the event that starts it, for the trigger node: the index of the branch knows them.
   const startedBy = index.data?.elements.find(
@@ -166,17 +181,19 @@ export function FilePane({
       element.name === workflow.trigger.event,
   );
   const triggerFields = startedBy?.kind === "event" ? startedBy.fields : undefined;
-  // Shown again after the organigramme, the editor measures its height again: hidden, it kept the
-  // lines it drew then, and the code stopped half way down.
+  // Shown again after the organigramme or the pile, the editor measures its height again: hidden,
+  // it kept the lines it drew then, and the code stopped half way down.
   useEffect(() => {
-    if (!organigram) requestAnimationFrame(() => handle.current?.measure());
-  }, [organigram]);
+    if (!codeHidden) requestAnimationFrame(() => handle.current?.measure());
+  }, [codeHidden]);
   const showCode = (line: number) => {
     setChosen(undefined);
     setPreferences({ editorView: "code" });
     // The editor stays mounted behind the organigramme: it only has to show, then move.
     requestAnimationFrame(() => handle.current?.goTo(line));
   };
+  const choose = (node: OutlineNode) =>
+    setChosen((current) => (current && nodeId(current) === nodeId(node) ? undefined : node));
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -335,6 +352,7 @@ export function FilePane({
           value={view}
           options={[
             { value: "organigram", label: "Organigramme" },
+            { value: "pile", label: "Pile" },
             { value: "code", label: "Code" },
           ]}
           onChange={(next) => setPreferences({ editorView: next })}
@@ -354,7 +372,7 @@ export function FilePane({
           <Undo2 aria-hidden /> Abandonner le brouillon
         </Button>
       )}
-      {shown !== undefined && shown !== null && !organigram && (
+      {shown !== undefined && shown !== null && !codeHidden && (
         <IconButton
           label="Chercher dans le fichier"
           title="Chercher (Ctrl F dans le fichier)"
@@ -491,20 +509,27 @@ export function FilePane({
           {notice.content}
         </div>
       ))}
-      {organigram && workflow && (
+      {codeHidden && workflow && (
         <div className="relative min-h-0 flex-1">
-          <Organigram
-            workflow={workflow}
-            text={shown ?? undefined}
-            inputFields={triggerFields}
-            drawerOpen={chosen !== undefined}
-            selected={chosen ? nodeId(chosen) : undefined}
-            onSelect={(node) =>
-              setChosen((current) =>
-                current && nodeId(current) === nodeId(node) ? undefined : node,
-              )
-            }
-          />
+          {organigram ? (
+            <Organigram
+              workflow={workflow}
+              text={outline?.text}
+              inputFields={triggerFields}
+              drawerOpen={chosen !== undefined}
+              selected={chosen ? nodeId(chosen) : undefined}
+              onSelect={choose}
+            />
+          ) : (
+            <Pile
+              workflow={workflow}
+              text={outline?.text}
+              inputFields={triggerFields}
+              drawerOpen={chosen !== undefined}
+              selected={chosen ? nodeId(chosen) : undefined}
+              onSelect={choose}
+            />
+          )}
           {chosen && (
             <StepDrawer node={chosen} onClose={() => setChosen(undefined)} onShowCode={showCode} />
           )}
@@ -515,7 +540,7 @@ export function FilePane({
           // No ceiling here: the editor takes the whole height of the pane (the shared look stops
           // a block of code at 32 rem, which cut the code half way down a tall screen).
           "min-h-0 flex-1 [--code-leading:1.5] [--code-max-h:none] [--code-size:0.8125rem]",
-          organigram && "hidden",
+          codeHidden && "hidden",
         )}
       >
         <Suspense fallback={<Loading>Chargement de l'éditeur…</Loading>}>
@@ -529,6 +554,7 @@ export function FilePane({
                 ? { client: languageServer.client, path, languageId }
                 : undefined
             }
+            outline={outline}
             onChange={onChange}
             onCursor={setCursor}
             onReady={(ready) => {
@@ -537,7 +563,7 @@ export function FilePane({
           />
         </Suspense>
       </div>
-      {!organigram && (
+      {!codeHidden && (
         <FileStatusBar
           text={text}
           language={language}

@@ -437,6 +437,13 @@ describe("the primitives imported", () => {
     expect(() => sleep("1s")).toThrow("by the code of a workflow");
   });
 
+  it("take no undo for a step written in place: what undoes a step is a method", () => {
+    // @ts-expect-error -- an undo is the method that @Step({ undo }) names.
+    const options: Parameters<typeof step>[2] = { attempts: 2, undo: async () => undefined };
+
+    expect(options).toMatchObject({ attempts: 2 });
+  });
+
   it("run in a request too, where a pause is refused", async () => {
     class Quote {
       async run() {

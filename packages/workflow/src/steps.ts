@@ -23,11 +23,17 @@ function numbered(place: Place, base: string) {
   return count === 1 ? base : `${base}#${count}`;
 }
 
+/**
+ * The settings of a step written in place. What undoes a step is a method, that `@Step({ undo })`
+ * names: a step that needs one is written as a method.
+ */
+export type StepInPlaceOptions<T> = Omit<StepOptions<T>, "undo">;
+
 /** A step written in place, for a line that does not deserve a method: `step("now", () => new Date())`. */
 export function step<T>(
   key: string,
   fn: (info: StepInfo) => Promise<T> | T,
-  options?: StepOptions<T>,
+  options?: StepInPlaceOptions<T>,
 ): Promise<T> {
   const place = here("step");
   return place.ctx.step(numbered(place, key), async (info) => fn(info), options);

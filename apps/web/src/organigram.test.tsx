@@ -47,23 +47,30 @@ export class QuoteWorkflow {
   }
 }
 `,
-  [SHIP_ORDER]: `import { orderCreatedEvent } from "#src/orders/order-created.event";
+  [SHIP_ORDER]: `import { emit, group, sleep, Step } from "@repo/workflow";
+import { httpRequest } from "@repo/workflow/runtime";
+
+import { orderCreatedEvent } from "#src/orders/order-created.event";
 
 @Workflow({ slug: "ship-order", name: "Expédier une commande", trigger: { type: "event", event: orderCreatedEvent.name } })
 export class ShipOrderWorkflow {
-  async run(ctx: WorkflowContext, input: { order_id: string }) {
-    await ctx.try("shipping", {
-      steps: async (tryCtx) => {
-        await tryCtx.step("label", (stepInfo) => httpRequest({ method: "POST", url: "https://carrier.example/labels" }, stepInfo), { attempts: 3 });
-        await tryCtx.sleep("cool_down", "1h");
-      },
-      catch: async (catchCtx) => {
-        await catchCtx.emit("shipping.failed", { order_id: input.order_id });
-      },
+  async run(input: { order_id: string }) {
+    await group("shipping", async () => {
+      try {
+        await this.label();
+        await sleep("1h", { key: "cool_down" });
+      } catch {
+        await emit("shipping.failed", { order_id: input.order_id });
+      }
     });
     if (input.order_id === "") {
       throw new WorkflowError(400, "No order");
     }
+  }
+
+  @Step({ attempts: 3 })
+  async label() {
+    return httpRequest({ method: "POST", url: "https://carrier.example/labels" });
   }
 }
 `,
@@ -141,9 +148,8 @@ describe("the organigramme of a workflow", () => {
     // The editor fills the screen: the page keeps no gutter for a scroll bar it never shows.
     expect(getComputedStyle(document.documentElement).scrollbarGutter).toBe("auto");
     await expect.element(organigram.getByText("order.created").first()).toBeVisible();
-    await expect
-      .element(organigram.getByRole("button", { name: /shipping Essayer/ }))
-      .toBeVisible();
+    await expect.element(organigram.getByRole("button", { name: /shipping Groupe/ })).toBeVisible();
+    await expect.element(organigram.getByRole("button", { name: /^Essayer/ })).toBeVisible();
     await expect
       .element(organigram.getByRole("button", { name: /label Appel HTTP/ }))
       .toBeVisible();
@@ -179,8 +185,8 @@ describe("the organigramme of a workflow", () => {
     await screen.getByRole("button", { name: /cool_down Dormir/ }).click();
 
     const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
-    await expect.element(drawer.getByText("shipping.try.cool_down")).toBeVisible();
-    await expect.element(drawer.getByText("ligne 9")).toBeVisible();
+    await expect.element(drawer.getByText("shipping.cool_down")).toBeVisible();
+    await expect.element(drawer.getByText("ligne 12")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(drawer).not.toBeInTheDocument();
 
@@ -189,7 +195,7 @@ describe("the organigramme of a workflow", () => {
     await expect
       .element(screen.getByRole("group", { name: "Organigramme de ship-order" }))
       .not.toBeInTheDocument();
-    await expect.element(screen.getByText("Ln 9, Col 1")).toBeVisible();
+    await expect.element(screen.getByText("Ln 12, Col 1")).toBeVisible();
     expect(getPreferences().editorView).toBe("code");
   });
 

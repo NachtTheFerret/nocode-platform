@@ -30,7 +30,8 @@ export function appEnv(runtimeEnv: RuntimeEnv = process.env) {
         .enum(["true", "false"])
         .default("false")
         .transform((value) => value === "true"),
-      // pnpm, which installs and checks the projects: on the PATH in the image.
+      // pnpm, which installs and checks the projects: on the PATH in the image. On Windows, by
+      // default, the pnpm that runs the executor (src/pnpm.ts); a .cjs runs with this Node.
       PNPM: z.string().default("pnpm"),
       // What checks a project once installed, after `pnpm`: its CI, as ADR 0019 has it.
       CHECK_ARGS: z.string().default("turbo run typecheck lint --output-logs=errors-only"),

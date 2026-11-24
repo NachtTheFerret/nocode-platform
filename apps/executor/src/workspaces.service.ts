@@ -23,6 +23,7 @@ import { type Job, JobBoard, newJob, type StepName, tail } from "#src/jobs";
 import { CLOSE, LanguageServerRefusal, SESSIONS_PER_PROJECT } from "#src/language-server";
 import { Locks } from "#src/locks";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
+import { pnpmCommand } from "#src/pnpm";
 import {
   Conflict,
   gitPrefix,
@@ -457,9 +458,10 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     const home = this.home(projectId);
     const account = await this.isolation.account(projectId, home);
     const linux = process.platform === "linux";
+    const pnpm = pnpmCommand(this.env.PNPM);
     const { stdout, stderr, exitCode } = await runCommand(
-      linux ? "nice" : this.env.PNPM,
-      linux ? ["-n", "10", this.env.PNPM, ...args] : args,
+      linux ? "nice" : pnpm.bin,
+      linux ? ["-n", "10", pnpm.bin, ...pnpm.args, ...args] : [...pnpm.args, ...args],
       {
         cwd: work,
         timeoutMs: this.env.JOB_STEP_TIMEOUT_MS,

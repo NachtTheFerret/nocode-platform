@@ -32,6 +32,7 @@ import {
   Repository,
   type Change,
 } from "#src/repository";
+import { defaultWorkspacesDir, repositoryAround } from "#src/workspaces-dir";
 
 /** The largest file the editor gets: larger ones are refused. */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -133,6 +134,15 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
 
   async onModuleInit() {
     await mkdir(this.root, { recursive: true });
+    // As an old .env of a checkout has it: the projects in the repository of the platform.
+    const repository = repositoryAround(this.root);
+    if (repository !== undefined) {
+      this.logger.warn(
+        `The projects are in ${this.root}, inside the repository ${repository}: its .gitignore ` +
+          "hides their files from their own tools, and their lint finds none. Move them out, " +
+          `and remove WORKSPACES_DIR from .env to keep them in ${defaultWorkspacesDir()}.`,
+      );
+    }
     // Git asks this script for the user name and the token of a remote: it reads the token from
     // the environment of the one git command that needs it, and holds no secret itself. In a
     // folder of a name no one can guess, made for it: the users of the projects run it, none of

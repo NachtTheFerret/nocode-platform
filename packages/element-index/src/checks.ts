@@ -63,30 +63,23 @@ function engineCall(node: SyntaxNode, checked: Checked) {
 
 /**
  * The functions defined in `run` whose code is not the code of the workflow as it replays: a step's
- * function, a helper that makes one, a callback kept for later. The body of a `group(…)` and the
- * blocks of `ctx.try` are the code of the workflow, run at each replay.
+ * function, a helper that makes one, a callback kept for later. The body of a `group(…)` is the
+ * code of the workflow, run at each replay.
  */
 function functionsApart(body: SyntaxNode, checked: Checked) {
   const { source } = checked;
-  const replayed = findAll(body, (node) => node.name === "CallExpression").flatMap((call) => {
-    const args = argumentsOf(call);
-    if (primitiveCall(call, source, checked.imports) === "group") return args.slice(1, 2);
-    if (source.path(calleeOf(call))?.at(-1) === "try") {
-      return [...source.properties(args[1]).values()];
-    }
-    return [];
-  });
+  const replayed = findAll(body, (node) => node.name === "CallExpression").flatMap((call) =>
+    primitiveCall(call, source, checked.imports) === "group" ? argumentsOf(call).slice(1, 2) : [],
+  );
   return findAll(body, (node) =>
     ["ArrowFunction", "FunctionExpression", "FunctionDeclaration"].includes(node.name),
   ).filter((fn) => !replayed.some((kept) => kept.from === fn.from && kept.to === fn.to));
 }
 
-/** The functions of steps: the second argument of `step(…)` and of `ctx.step(…)`. */
+/** The functions of steps written in place: the second argument of `step(…)`. */
 function stepFunctions(body: SyntaxNode, checked: Checked) {
   return findAll(body, (node) => node.name === "CallExpression").flatMap((call) => {
-    const isStep =
-      primitiveCall(call, checked.source, checked.imports) === "step" ||
-      checked.source.path(calleeOf(call))?.at(-1) === "step";
+    const isStep = primitiveCall(call, checked.source, checked.imports) === "step";
     const fn = isStep ? argumentsOf(call)[1] : undefined;
     return fn && functionParts(fn, checked.source) ? [fn] : [];
   });
@@ -130,7 +123,7 @@ function checkRun(run: SyntaxNode, checked: Checked) {
       continue;
     }
     if (node.name === "MemberExpression") {
-      // `this.db` or `ctx.db`: a read or a write that the replay does again.
+      // `this.db`: a read or a write that the replay does again.
       const path = pathOf(node, source);
       if (path?.length === 2 && path[1] === "db" && node.parent?.name === "MemberExpression") {
         report(

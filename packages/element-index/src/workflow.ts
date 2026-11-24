@@ -3,15 +3,12 @@ import type { SyntaxNode } from "@lezer/common";
 import { argumentsOf, awaited, children, findAll, initializerOf, type Source } from "./syntax";
 import type { KeyedNode, Location, OutlineNode, Reference, Trigger } from "./types";
 
-/** The calls of a context that the outline knows. */
-const CONTEXT_CALLS = new Set(["step", "sleep", "waitFor", "emit", "try", "rollback"]);
-
-/** What a workflow written as plain code imports from the engine (ADR 0023). */
+/**
+ * What a workflow imports from the engine (ADR 0023). Its code is plain code: the reader knows no
+ * other way of writing it, and a call to the engine's own context is code to it.
+ */
 export const ENGINE_MODULE = "@repo/workflow";
 const PRIMITIVES = new Set(["step", "sleep", "waitFor", "emit", "rollback", "group"]);
-
-/** The contexts in reach, by variable, with the scope each one adds to its keys. */
-type Contexts = Map<string, string>;
 
 /**
  * Where the code is, as keys go: under a group, with what numbers a key that comes back. Static
@@ -77,7 +74,7 @@ export function functionParts(node: SyntaxNode | undefined, source: Source) {
   return body ? { names, body } : undefined;
 }
 
-/** What a call calls: `ctx.waitFor` in `ctx.waitFor<T>(…)` too. */
+/** What a call calls: `waitFor` in `waitFor<T>(…)` too. */
 export function calleeOf(call: SyntaxNode) {
   const callee = call.firstChild;
   return callee?.name === "InstantiationExpression" ? callee.firstChild : callee;
@@ -93,17 +90,6 @@ export function pathOf(node: SyntaxNode | null | undefined, source: Source): str
   const property = node.lastChild;
   if (!head || property?.name !== "PropertyName") return undefined;
   return [...head, source.of(property)];
-}
-
-/** `x.method(…)` where `x` is a context in reach: the context and the method. */
-function contextCall(node: SyntaxNode | null | undefined, contexts: Contexts, source: Source) {
-  if (node?.name !== "CallExpression") return undefined;
-  const path = source.path(calleeOf(node));
-  if (path?.length !== 2) return undefined;
-  const [variable, method] = path as [string, string];
-  const prefix = contexts.get(variable);
-  if (prefix === undefined || !CONTEXT_CALLS.has(method)) return undefined;
-  return { prefix, method, args: argumentsOf(node), node };
 }
 
 /** `sleep(…)`, a primitive of the engine the file imports. */
@@ -160,7 +146,8 @@ function workOf(body: SyntaxNode | undefined | null, source: Source) {
         detail: [method, url].filter(Boolean).join(" ") || undefined,
       };
     }
-    if (callee?.length === 2 && callee[1] === "run" && callee[0] !== "ctx") {
+    // A block the generator calls: `sendInvoiceBlock.run(…)`.
+    if (callee?.length === 2 && callee[1] === "run") {
       return { does: "function" as const, detail: callee[0] };
     }
   }
@@ -196,13 +183,7 @@ function plainOrNot(node: OutlineNode, at: Location): OutlineNode {
     return { kind: "code", at };
   }
   if (node.kind === "for" && onlyCode(node.body)) return { kind: "code", at };
-  if (
-    node.kind === "try" &&
-    node.key === undefined &&
-    onlyCode(node.try) &&
-    onlyCode(node.catch) &&
-    onlyCode(node.finally)
-  ) {
+  if (node.kind === "try" && onlyCode(node.try) && onlyCode(node.catch) && onlyCode(node.finally)) {
     return { kind: "code", at };
   }
   return node;
@@ -223,13 +204,12 @@ class OutlineReader {
     private readonly imports: Record<string, string>,
   ) {}
 
-  block(node: SyntaxNode | null | undefined, contexts: Contexts, place: Place): OutlineNode[] {
+  block(node: SyntaxNode | null | undefined, place: Place): OutlineNode[] {
     if (!node) return [];
     const statements = node.name === "Block" ? children(node) : [node];
     const outline: OutlineNode[] = [];
-    const local = new Map(contexts);
     for (const statement of statements) {
-      for (const item of this.statement(statement, local, place)) {
+      for (const item of this.statement(statement, place)) {
         const last = outline.at(-1);
         if (item.kind === "code" && last?.kind === "code") {
           outline[outline.length - 1] = { kind: "code", at: this.span(last.at, item.at) };
@@ -245,23 +225,23 @@ class OutlineReader {
     return { from: first.from, to: last.to, line: first.line, endLine: last.endLine };
   }
 
-  private statement(node: SyntaxNode, contexts: Contexts, place: Place): OutlineNode[] {
+  private statement(node: SyntaxNode, place: Place): OutlineNode[] {
     const at = this.source.at(node);
     switch (node.name) {
       // A condition or a loop with nothing but code in it is code: it says nothing to the tool.
       case "IfStatement":
-        return [plainOrNot(this.condition(node, contexts, place), at)];
+        return [plainOrNot(this.condition(node, place), at)];
       case "ForStatement":
-        return [plainOrNot(this.loop(node, contexts, place), at)];
+        return [plainOrNot(this.loop(node, place), at)];
       case "TryStatement":
-        return [plainOrNot(this.ordinaryTry(node, contexts, place), at)];
+        return [plainOrNot(this.ordinaryTry(node, place), at)];
       case "ThrowStatement":
         return [this.failure(node)];
       case "ReturnStatement": {
         const value = node.firstChild?.nextSibling;
         const given = value && value.name !== ";" ? value : undefined;
         // `return this.charge(order)`: the step, then the answer.
-        const called = given ? this.call(awaited(given), contexts, place) : undefined;
+        const called = given ? this.call(awaited(given), place) : undefined;
         return [
           ...(called ?? []).filter((item) => item.kind !== "code"),
           {
@@ -274,80 +254,18 @@ class OutlineReader {
         ];
       }
       case "VariableDeclaration": {
-        const value = initializerOf(node);
-        // `const x = ctx.scope(…)`: a context of its own, for what follows.
-        const scoped = this.scope(value, contexts);
-        const name = node.getChild("VariableDefinition");
-        if (scoped !== undefined && name) {
-          contexts.set(this.source.of(name), scoped);
-          return [];
-        }
-        return this.call(awaited(value), contexts, place) ?? [{ kind: "code", at }];
+        return this.call(awaited(initializerOf(node)), place) ?? [{ kind: "code", at }];
       }
       case "ExpressionStatement":
-        return this.call(awaited(node.firstChild), contexts, place) ?? [{ kind: "code", at }];
+        return this.call(awaited(node.firstChild), place) ?? [{ kind: "code", at }];
       default:
-        return [{ kind: "code", at }];
+        // An arrow function whose body is an expression: `group("x", () => this.ask(round))`.
+        return this.call(awaited(node), place) ?? [{ kind: "code", at }];
     }
   }
 
-  /** The scope `ctx.scope("a.${i}")` gives: `a.*` under its context's. */
-  private scope(node: SyntaxNode | null | undefined, contexts: Contexts) {
-    if (node?.name !== "CallExpression") return undefined;
-    const path = this.source.path(calleeOf(node));
-    if (path?.length !== 2 || path[1] !== "scope") return undefined;
-    const prefix = contexts.get(path[0] as string);
-    const scope = this.source.pattern(argumentsOf(node)[0]);
-    if (prefix === undefined || scope === undefined) return undefined;
-    return withScope(prefix, scope.replaceAll(/\$\{[^}]*\}/g, "*"));
-  }
-
-  private call(
-    node: SyntaxNode | null | undefined,
-    contexts: Contexts,
-    place: Place,
-  ): OutlineNode[] | undefined {
-    return (
-      this.contextCall(node, contexts) ??
-      this.primitive(node, contexts, place) ??
-      this.methodCall(node, place)
-    );
-  }
-
-  private contextCall(node: SyntaxNode | null | undefined, contexts: Contexts) {
-    const call = contextCall(node, contexts, this.source);
-    if (!call) return undefined;
-    const at = this.source.at(call.node);
-    const [first, second, third] = call.args;
-    if (call.method === "emit") {
-      return [{ kind: "emit" as const, at, event: this.source.string(first) }];
-    }
-    if (call.method === "rollback") {
-      const scope = this.source.string(this.source.properties(first).get("scope"));
-      return [{ kind: "rollback" as const, at, scope: scope === "run" ? "run" : "block" } as const];
-    }
-    const key = this.source.string(first);
-    if (key === undefined) {
-      return [{ kind: "code" as const, at }];
-    }
-    const keyed = { key, fullKey: withScope(call.prefix, key), at };
-    switch (call.method) {
-      case "sleep":
-        return [{ ...keyed, kind: "sleep" as const, duration: this.source.string(second) }];
-      case "waitFor":
-        return [
-          {
-            ...keyed,
-            kind: "wait" as const,
-            event: this.source.string(second),
-            timeout: this.source.string(this.source.properties(third).get("timeout")),
-          },
-        ];
-      case "try":
-        return [this.attempt(keyed, second, contexts)];
-      default:
-        return [this.step(keyed, second, third, contexts)];
-    }
+  private call(node: SyntaxNode | null | undefined, place: Place): OutlineNode[] | undefined {
+    return this.primitive(node, place) ?? this.methodCall(node, place);
   }
 
   /** An event given by its name, or by its definition, which the project names. */
@@ -377,11 +295,7 @@ class OutlineReader {
   }
 
   /** `step`, `sleep`, `waitFor`, `emit`, `rollback` and `group`, imported (ADR 0023). */
-  private primitive(
-    node: SyntaxNode | null | undefined,
-    contexts: Contexts,
-    place: Place,
-  ): OutlineNode[] | undefined {
+  private primitive(node: SyntaxNode | null | undefined, place: Place): OutlineNode[] | undefined {
     const name = primitiveCall(node, this.source, this.imports);
     if (!name || !node) return undefined;
     const at = this.source.at(node);
@@ -423,7 +337,7 @@ class OutlineReader {
           {
             ...keyed,
             kind: "group",
-            body: this.block(fn.body, contexts, {
+            body: this.block(fn.body, {
               prefix: keyed.fullKey,
               counts: new Map(),
               group: keyed.fullKey,
@@ -434,7 +348,7 @@ class OutlineReader {
       default: {
         const key = this.source.string(first);
         if (key === undefined) return [{ kind: "code", at }];
-        return [this.step(this.keyed(place, key, at), second, third, contexts)];
+        return [this.step(this.keyed(place, key, at), second, third)];
       }
     }
   }
@@ -476,15 +390,6 @@ class OutlineReader {
         : workOf(method.body, this.source);
     const attempts = this.source.literal(settings.get("attempts"));
     const backoff = this.source.string(settings.get("backoff"));
-    const emitted = method.body
-      ? findAll(method.body, (candidate) => candidate.name === "CallExpression").flatMap((call) =>
-          primitiveCall(call, this.source, this.imports) === "emit"
-            ? [this.eventOf(argumentsOf(call)[0])]
-            : [],
-        )
-      : [];
-    const emits = emitted.flatMap((event) => (event.event === undefined ? [] : [event.event]));
-    const emitReferences = emitted.flatMap((event) => (event.reference ? [event.reference] : []));
     const undoName = this.source.string(settings.get("undo"));
     // The method that undoes it: a step, or an ordinary method whose steps undo (ADR 0023).
     const undoPlace = { prefix: `undo:${keyed.fullKey}`, counts: new Map<string, number>() };
@@ -495,7 +400,7 @@ class OutlineReader {
         : this.klass.steps.has(undoName)
           ? [this.methodStep(undoName, at, undoPlace)]
           : undoMethod
-            ? this.block(undoMethod.getChild("Block"), new Map(), undoPlace)
+            ? this.block(undoMethod.getChild("Block"), undoPlace)
             : [];
     return {
       ...keyed,
@@ -505,8 +410,7 @@ class OutlineReader {
       ...(typeof attempts === "number" ? { attempts } : {}),
       ...(backoff === undefined ? {} : { backoff }),
       ...skipOf(this.source.properties(settings.get("onFailure")), this.source),
-      ...(emits.length > 0 ? { emits } : {}),
-      ...(emitReferences.length > 0 ? { emitReferences } : {}),
+      ...this.emissions(method.body),
       undo,
     };
   }
@@ -515,7 +419,6 @@ class OutlineReader {
     keyed: { key: string; fullKey: string; at: Location },
     fn: SyntaxNode | undefined,
     options: SyntaxNode | undefined,
-    contexts: Contexts,
   ): KeyedNode {
     const settings = this.source.properties(options);
     const work =
@@ -523,17 +426,6 @@ class OutlineReader {
         ? { does: "transaction" as const }
         : stepWork(fn, this.source);
     const attempts = this.source.literal(settings.get("attempts"));
-    // A transaction emits from inside its function: its emissions leave with its writes.
-    const body = functionParts(fn, this.source)?.body;
-    const emits = body
-      ? findAll(body, (node) => node.name === "CallExpression").flatMap((call) => {
-          const found = contextCall(call, contexts, this.source);
-          const event = found?.method === "emit" ? this.source.string(found.args[0]) : undefined;
-          return event === undefined ? [] : [event];
-        })
-      : [];
-    const undo = functionParts(settings.get("undo"), this.source);
-    const [undoContext] = undo?.names ?? [];
     return {
       ...keyed,
       kind: "step",
@@ -543,66 +435,52 @@ class OutlineReader {
         ? {}
         : { backoff: this.source.string(settings.get("backoff")) }),
       ...skipOf(this.source.properties(settings.get("onFailure")), this.source),
-      ...(emits.length > 0 ? { emits } : {}),
-      undo:
-        undo && undoContext
-          ? this.block(
-              undo.body,
-              new Map(contexts).set(undoContext, `undo:${keyed.fullKey}`),
-              rootPlace(),
-            )
-          : [],
+      // A transaction emits from inside its function: its emissions leave with its writes.
+      ...this.emissions(functionParts(fn, this.source)?.body),
+      // What undoes a step is a method: a step written in place has none.
+      undo: [],
     };
   }
 
-  private attempt(
-    keyed: { key: string; fullKey: string; at: Location },
-    blocks: SyntaxNode | undefined,
-    contexts: Contexts,
-  ): OutlineNode {
-    const parts = this.source.properties(blocks);
-    const part = (name: "try" | "catch" | "finally", property: string) => {
-      const fn = functionParts(parts.get(property), this.source);
-      const [context] = fn?.names ?? [];
-      return fn && context
-        ? this.block(
-            fn.body,
-            new Map(contexts).set(context, `${keyed.fullKey}.${name}`),
-            rootPlace(),
-          )
-        : [];
-    };
+  /** What a step's code emits: an event by its name, or by its definition, which the project names. */
+  private emissions(body: SyntaxNode | null | undefined) {
+    const emitted = body
+      ? findAll(body, (candidate) => candidate.name === "CallExpression").flatMap((call) =>
+          primitiveCall(call, this.source, this.imports) === "emit"
+            ? [this.eventOf(argumentsOf(call)[0])]
+            : [],
+        )
+      : [];
+    const emits = emitted.flatMap((event) => (event.event === undefined ? [] : [event.event]));
+    const emitReferences = emitted.flatMap((event) => (event.reference ? [event.reference] : []));
     return {
-      ...keyed,
-      kind: "try",
-      try: part("try", "steps"),
-      catch: part("catch", "catch"),
-      finally: part("finally", "finally"),
+      ...(emits.length > 0 ? { emits } : {}),
+      ...(emitReferences.length > 0 ? { emitReferences } : {}),
     };
   }
 
   /** An ordinary `try`, written as plain code: its steps keep the keys of their place. */
-  private ordinaryTry(node: SyntaxNode, contexts: Contexts, place: Place): OutlineNode {
+  private ordinaryTry(node: SyntaxNode, place: Place): OutlineNode {
     const before = new Map(place.counts);
-    const tried = this.block(node.getChild("Block"), contexts, place);
+    const tried = this.block(node.getChild("Block"), place);
     // The catch follows a failure, somewhere along the try: it counts from before it.
     const catching = { ...place, counts: new Map(before) };
-    const caught = this.block(node.getChild("CatchClause")?.getChild("Block"), contexts, catching);
+    const caught = this.block(node.getChild("CatchClause")?.getChild("Block"), catching);
     joinCounts(place, catching.counts);
     return {
       kind: "try",
       at: this.source.at(node),
       try: tried,
       catch: caught,
-      finally: this.block(node.getChild("FinallyClause")?.getChild("Block"), contexts, place),
+      finally: this.block(node.getChild("FinallyClause")?.getChild("Block"), place),
     };
   }
 
-  private condition(node: SyntaxNode, contexts: Contexts, place: Place): OutlineNode {
+  private condition(node: SyntaxNode, place: Place): OutlineNode {
     const test = node.getChild("ParenthesizedExpression");
     const checks = test
       ? findAll(test, (candidate) => candidate.name === "CallExpression").flatMap(
-          (call) => this.call(call, contexts, place) ?? [],
+          (call) => this.call(call, place) ?? [],
         )
       : [];
     // Nodes are made again at each access: they are compared by place, not by identity.
@@ -618,14 +496,14 @@ class OutlineReader {
       at: this.source.at(node),
       condition: test ? this.source.of(test).slice(1, -1).trim() : "",
       checks: checks.filter((check) => check.kind !== "code"),
-      whenTrue: this.block(then, contexts, whenTrue),
-      whenFalse: otherwise ? this.block(otherwise, contexts, whenFalse) : [],
+      whenTrue: this.block(then, whenTrue),
+      whenFalse: otherwise ? this.block(otherwise, whenFalse) : [],
     };
     joinCounts(place, whenTrue.counts, whenFalse.counts);
     return outline;
   }
 
-  private loop(node: SyntaxNode, contexts: Contexts, place: Place): OutlineNode {
+  private loop(node: SyntaxNode, place: Place): OutlineNode {
     const spec =
       node.getChild("ForOfSpec") ?? node.getChild("ForInSpec") ?? node.getChild("ForSpec");
     const over = spec
@@ -637,7 +515,7 @@ class OutlineReader {
       kind: "for",
       at: this.source.at(node),
       over: over ? this.source.of(over) : "",
-      body: this.block(node.getChild("Block"), contexts, place),
+      body: this.block(node.getChild("Block"), place),
     };
   }
 
@@ -692,17 +570,6 @@ export function walkOutline(outline: OutlineNode[], visit: (node: OutlineNode) =
 
 const NO_CLASS: ClassInfo = { steps: new Map(), fields: new Map(), methods: new Map() };
 
-/**
- * The first parameter of `run` is the context when it is written with one: two parameters, or a
- * name that says so. Written as plain code, `run(input)` has none (ADR 0023).
- */
-function contextParameter(parameters: SyntaxNode[], source: Source) {
-  const [first] = parameters;
-  if (!first) return undefined;
-  const name = source.of(first);
-  return parameters.length >= 2 || /^_?(ctx|context)$/i.test(name) ? name : undefined;
-}
-
 /** The outline of a `run` method, or of the `run` of `defineWorkflow`. */
 export function outlineOf(
   method: SyntaxNode,
@@ -710,15 +577,10 @@ export function outlineOf(
   klass: ClassInfo = NO_CLASS,
   imports: Record<string, string> = {},
 ) {
-  const parameters = method.getChild("ParamList");
-  const names = parameters
-    ? children(parameters).filter((child) => child.name === "VariableDefinition")
-    : [];
-  const context = contextParameter(names, source);
+  // Its parameters say nothing to the reader: `run(input)`, or `run(_ctx, input)` in defineWorkflow.
   const body = method.getChild("Block");
   if (!body) return [];
-  const contexts: Contexts = context === undefined ? new Map() : new Map([[context, ""]]);
-  return new OutlineReader(source, klass, imports).block(body, contexts, rootPlace());
+  return new OutlineReader(source, klass, imports).block(body, rootPlace());
 }
 
 /** What `trigger` says, and the route of an HTTP workflow. */

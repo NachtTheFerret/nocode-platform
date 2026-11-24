@@ -40,7 +40,7 @@ describe("a condition in words", () => {
   });
 
   it("names a step by its key, and leaves as code what has no words", () => {
-    expect(said('await ctx.step("late", () => isLate(order))')).toBe("`late` est vrai");
+    expect(said('await step("late", () => isLate(order))')).toBe("`late` est vrai");
     expect(said('typeof a === "string"')).toBe('`typeof a` vaut `"string"`');
     expect(said("a instanceof B")).toBe("`a instanceof B`");
     expect(said("a === ")).toBe("`a === `");

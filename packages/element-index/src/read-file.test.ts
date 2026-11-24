@@ -5,8 +5,8 @@ import type { IndexedWorkflow, OutlineNode } from "./types";
 
 // What the reader makes of code written as the generator writes it, and as a person might.
 
-const SHIP_ORDER = `import { httpRequest } from "@repo/workflow/runtime";
-import { WorkflowError, type WorkflowContext } from "@repo/workflow";
+const SHIP_ORDER = `import { emit, group, rollback, sleep, step, Step, stepInfo, waitFor, WorkflowError } from "@repo/workflow";
+import { httpRequest, type HttpResponse } from "@repo/workflow/runtime";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { orderCreatedEvent } from "#src/orders/order-created.event";
 
@@ -20,41 +20,54 @@ import { orderCreatedEvent } from "#src/orders/order-created.event";
   waits: ["order.delivered"],
 })
 export class ShipOrderWorkflow implements WorkflowRun<unknown> {
-  async run(ctx: WorkflowContext, input: { order_id: string }) {
-    const invoice = await ctx.step("invoice", (stepInfo) => sendInvoice.run({ ...stepInfo }, input));
-    await ctx.try("shipping", {
-      steps: async (tryCtx) => {
-        await tryCtx.step(
-          "label",
-          (stepInfo) => httpRequest({ method: "POST", url: "https://carrier.example/labels" }, stepInfo),
-          {
-            attempts: 3,
-            undo: async (undoCtx, label) => {
-              await undoCtx.step("cancel_label", (stepInfo) => httpRequest({ method: "DELETE", url: \`https://carrier.example/labels/\${label.body.id}\` }, stepInfo));
-            },
-          },
-        );
-        await tryCtx.sleep("cool_down", "1h");
-        const delivered = await tryCtx.waitFor("delivered", "order.delivered", { match: { order_id: input.order_id }, timeout: "7d" });
-        if (await tryCtx.step("late", async () => delivered === null)) {
+  async run(input: { order_id: string }) {
+    const invoice = await this.invoice(input);
+    await group("shipping", async () => {
+      try {
+        await this.label();
+        await sleep("1h", { key: "cool_down" });
+        const delivered = await waitFor("order.delivered", { key: "delivered", match: { order_id: input.order_id }, timeout: "7d" });
+        if (await step("late", async () => delivered === null)) {
           throw new WorkflowError(504, "Never delivered");
         }
-      },
-      catch: async (catchCtx) => {
-        await catchCtx.rollback({ scope: "block" });
-        await catchCtx.emit("shipping.failed", { order_id: input.order_id });
-      },
-      finally: async (finallyCtx) => {
-        await finallyCtx.step("report", async () => ({ done: true }), { transactional: true });
-      },
+      } catch {
+        await rollback();
+        await emit("shipping.failed", { order_id: input.order_id });
+      } finally {
+        await this.report();
+      }
     });
-    const rounds = await ctx.step("survey", async () => [1, 2, 3]);
+    const rounds = await step("survey", async () => [1, 2, 3]);
     for (const [index, round] of rounds.entries()) {
-      const loopCtx = ctx.scope(\`survey.\${index}\`);
-      await loopCtx.step("ask", async () => round);
+      await group(\`survey[\${index}]\`, () => this.ask(round));
     }
     console.log(invoice);
     return invoice;
+  }
+
+  @Step()
+  async invoice(input: { order_id: string }) {
+    return sendInvoice.run({ ...stepInfo() }, input);
+  }
+
+  @Step({ attempts: 3, undo: "cancel_label" })
+  async label() {
+    return httpRequest({ method: "POST", url: "https://carrier.example/labels" });
+  }
+
+  @Step()
+  async cancel_label(label: HttpResponse) {
+    return httpRequest({ method: "DELETE", url: \`https://carrier.example/labels/\${label.body.id}\` });
+  }
+
+  @Step({ transactional: true })
+  async report() {
+    return { done: true };
+  }
+
+  @Step()
+  async ask(round: number) {
+    return round;
   }
 }
 `;
@@ -66,11 +79,13 @@ const keysOf = (outline: OutlineNode[]): string[] =>
       case "step":
         return [...own, ...keysOf(node.undo)];
       case "try":
-        return [...own, ...keysOf(node.try), ...keysOf(node.catch), ...keysOf(node.finally)];
+        return [...keysOf(node.try), ...keysOf(node.catch), ...keysOf(node.finally)];
       case "if":
         return [...keysOf(node.checks), ...keysOf(node.whenTrue), ...keysOf(node.whenFalse)];
       case "for":
         return keysOf(node.body);
+      case "group":
+        return [...own, ...keysOf(node.body)];
       default:
         return own;
     }
@@ -112,28 +127,32 @@ describe("readFile", () => {
     expect(workflow.at.line).toBe(6);
   });
 
-  it("outlines the calls of the context with their keys as the journal has them", () => {
+  it("outlines the calls to the engine with their keys as the journal has them", () => {
     const workflow = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
 
     expect(keysOf(workflow.outline)).toEqual([
       "invoice",
       "shipping",
-      "shipping.try.label",
-      "undo:shipping.try.label.cancel_label",
-      "shipping.try.cool_down",
-      "shipping.try.delivered",
-      "shipping.try.late",
-      "shipping.finally.report",
+      "shipping.label",
+      "undo:shipping.label.cancel_label",
+      "shipping.cool_down",
+      "shipping.delivered",
+      "shipping.late",
+      "shipping.report",
       "survey",
-      "survey.*.ask",
+      // A group whose function is an expression: its step is read all the same.
+      "survey[*]",
+      "survey[*].ask",
     ]);
   });
 
   it("says what each step does, its conditions, loops, failures and answer", () => {
     const { outline } = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
-    const [invoice, shipping, survey, loop, code, answer] = outline;
+    const [invoice, group, survey, loop, code, answer] = outline;
 
     expect(invoice).toMatchObject({ kind: "step", does: "function", detail: "sendInvoice" });
+    expect(group).toMatchObject({ kind: "group", fullKey: "shipping" });
+    const shipping = group?.kind === "group" ? group.body[0] : undefined;
     expect(shipping?.kind).toBe("try");
     if (shipping?.kind !== "try") return;
     const [label, coolDown, delivered, check] = shipping.try;
@@ -151,7 +170,7 @@ describe("readFile", () => {
     expect(delivered).toMatchObject({ kind: "wait", event: "order.delivered", timeout: "7d" });
     expect(check).toMatchObject({
       kind: "if",
-      condition: 'await tryCtx.step("late", async () => delivered === null)',
+      condition: 'await step("late", async () => delivered === null)',
       whenTrue: [{ kind: "fail", status: 504, message: "Never delivered" }],
       whenFalse: [],
     });
@@ -168,18 +187,20 @@ describe("readFile", () => {
     const shipping = outline[1];
 
     expect(outline[0]?.at.line).toBe(17);
-    expect(shipping?.at).toMatchObject({ line: 18, endLine: 43 });
+    expect(shipping?.at).toMatchObject({ line: 18, endLine: 32 });
   });
 
   it("reads defineWorkflow as well as the decorator", () => {
     const workflow = workflowOf(
       "apps/api/src/ping.workflow.ts",
-      `export const ping = defineWorkflow({
+      `import { defineWorkflow, sleep } from "@repo/workflow";
+
+export const ping = defineWorkflow({
   slug: "ping",
   trigger: { type: "event", event: "pinged" },
   input: z.object({}),
-  async run(ctx) {
-    await ctx.sleep("wait", "1s");
+  async run(_ctx) {
+    await sleep("1s", { key: "wait" });
   },
 });`,
     );
@@ -259,12 +280,11 @@ export class OddWorkflow {}`,
   });
 
   it("reads half-typed code without failing", () => {
+    const whole = 'await sleep("1h", { key: "cool_down" });';
+    expect(SHIP_ORDER).toContain(whole);
     const read = readFile(
       "apps/api/src/orders/ship-order.workflow.ts",
-      SHIP_ORDER.replace(
-        'await tryCtx.sleep("cool_down", "1h");',
-        'await tryCtx.sleep("cool_down", ',
-      ),
+      SHIP_ORDER.replace(whole, 'await sleep("1h", '),
     );
 
     expect(read.elements[0]).toMatchObject({ slug: "ship-order" });
@@ -327,7 +347,7 @@ export class OrdersModule {}`,
     const silent = {
       ...workflow,
       text: SHIP_ORDER.replace(
-        'await catchCtx.emit("shipping.failed", { order_id: input.order_id });',
+        'await emit("shipping.failed", { order_id: input.order_id });',
         "",
       ).replace('waits: ["order.delivered"]', "waits: []"),
     };

@@ -20,12 +20,14 @@ const at = (line: number) => ({ from: line * 10, to: line * 10 + 5, line, endLin
 const SHIP_ORDER = "apps/api/src/orders/ship-order.workflow.ts";
 const ODD = "apps/api/src/orders/odd.workflow.ts";
 const files: Record<string, string> = {
-  [SHIP_ORDER]: `import { orderCreatedEvent } from "#src/orders/order-created.event";
+  [SHIP_ORDER]: `import { sleep } from "@repo/workflow";
+
+import { orderCreatedEvent } from "#src/orders/order-created.event";
 
 @Workflow({ slug: "ship-order", name: "Expédier une commande", trigger: { type: "event", event: "order.created" } })
 export class ShipOrderWorkflow {
-  async run(ctx: WorkflowContext) {
-    await ctx.sleep("cool_down", "1h");
+  async run() {
+    await sleep("1h", { key: "cool_down" });
   }
 }
 `,

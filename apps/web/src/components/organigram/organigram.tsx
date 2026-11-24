@@ -92,8 +92,8 @@ export function describe(node: OutlineNode): {
       };
     }
     case "try":
-      // An ordinary `try`, written as plain code, has no key (ADR 0023).
-      return { icon: Shield, type: "Essayer", title: node.key ?? "Essayer" };
+      // An ordinary `try` has no key: a group around it names its steps (ADR 0023).
+      return { icon: Shield, type: "Essayer", title: "Essayer" };
     case "group":
       return { icon: Group, type: "Groupe", title: node.key };
     case "emit":
@@ -826,7 +826,6 @@ function Piece({
               className="-mx-3 flex h-full flex-1 items-center gap-2 rounded-t-[11px] px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <IconSquare icon={Shield} chosen={selection.selected === nodeId(node)} />
-              {node.key !== undefined && <span className="font-mono font-medium">{node.key}</span>}
               <span className="text-[11.5px] text-muted-foreground">Essayer</span>
               <span className="ml-auto text-[11.5px] text-muted-foreground">
                 {count} étape{count > 1 ? "s" : ""}

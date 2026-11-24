@@ -271,7 +271,8 @@ function readWorkflows(
       continue;
     const object = argumentsOf(value)[0];
     const settings = source.properties(object);
-    // `run: async (ctx, input) => { … }`, or the method `async run(ctx, input) { … }`.
+    // `run: async (_ctx, input) => { … }`, or the method `async run(_ctx, input) { … }`: the
+    // engine gives its context first, which plain code leaves unused.
     const given = settings.get("run");
     const run = given?.name === "ParamList" ? given.parent : given;
     if (run) {

@@ -22,8 +22,8 @@ export type Trigger =
 
 /**
  * What a workflow does, in the order of its code: its calls to the engine (each with its key),
- * its conditions, loops, failures and answer, and the rest as code. The engine is called through
- * `ctx`, or written as plain code: steps as methods `@Step`, the rest imported (ADR 0023).
+ * its conditions, loops, failures and answer, and the rest as code. It is written as plain code:
+ * steps as methods `@Step`, the rest imported (ADR 0023).
  */
 export type OutlineNode =
   | KeyedNode
@@ -31,14 +31,12 @@ export type OutlineNode =
   | { kind: "emit"; at: Location; event?: string; reference?: Reference }
   | { kind: "rollback"; at: Location; scope: "block" | "run" }
   /**
-   * `ctx.try(id, …)` has a key; an ordinary `try`, written as plain code, has none: the keys of
-   * its steps are those of the place it is in.
+   * An ordinary `try` has no key: the keys of its steps are those of the place it is in, and a
+   * `group` around it names them.
    */
   | {
       kind: "try";
       at: Location;
-      key?: string;
-      fullKey?: string;
       try: OutlineNode[];
       catch: OutlineNode[];
       finally: OutlineNode[];

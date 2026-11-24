@@ -172,7 +172,6 @@ describe("a workflow written as plain code", () => {
       // From its decorator.
       method: { line: CHECKOUT.split("\n").indexOf("  @Step({ transactional: true })") + 1 },
     });
-    expect(attempt?.kind === "try" && attempt.key).toBeUndefined();
     expect(attempt?.kind === "try" && attempt.try[0]).toMatchObject({
       kind: "step",
       key: "charge",
@@ -347,14 +346,21 @@ describe("what the engine cannot see, and the reader says", () => {
     );
   });
 
-  it("finds nothing in a workflow written with ctx, the effects of its steps included", () => {
-    const text = `@Workflow({ slug: "plain", trigger: { type: "manual" }, input: schema })
+  it("finds nothing in the functions of steps written in place, nor in a helper that makes one", () => {
+    const text = `import { step, Step } from "@repo/workflow";
+
+@Workflow({ slug: "plain", trigger: { type: "manual" }, input: schema })
 export class PlainWorkflow {
-  async run(ctx: WorkflowContext, input: Input) {
-    const send = (template: string) => (info: StepInfo) => httpRequest({ method: "POST", url: template }, info);
-    await ctx.step("welcome", send("welcome"));
-    await ctx.step("now", async () => Date.now());
-    await ctx.step("write", async () => ctx.db.insert(orders).values({}), { transactional: true });
+  async run(input: Input) {
+    const send = (template: string) => () => httpRequest({ method: "POST", url: template });
+    await step("welcome", send("welcome"));
+    await step("now", async () => Date.now());
+    await this.write();
+  }
+
+  @Step({ transactional: true })
+  async write() {
+    await this.db.insert(orders).values({});
   }
 }
 `;

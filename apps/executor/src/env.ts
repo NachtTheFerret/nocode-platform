@@ -4,6 +4,8 @@ import { loggerEnv } from "@repo/logger";
 import { createEnv } from "@t3-oss/env-core";
 import { z } from "zod";
 
+import { defaultWorkspacesDir } from "#src/workspaces-dir";
+
 export function appEnv(runtimeEnv: RuntimeEnv = process.env) {
   const secret = z
     .string({ error: "Required in production: the secret shared with the API (pnpm bootstrap)" })
@@ -17,8 +19,9 @@ export function appEnv(runtimeEnv: RuntimeEnv = process.env) {
       HOST: z.string().default("127.0.0.1"),
       // The API sends it as a bearer token on every action. Without it, every action is refused.
       EXECUTOR_SECRET: runtimeEnv.NODE_ENV === "production" ? secret : secret.optional(),
-      // One folder per project under it: its git repository, later its checkouts and Dev.
-      WORKSPACES_DIR: z.string().default(".workspaces"),
+      // One folder per project under it: its git repository, its checkouts and Dev. Out of any
+      // repository by default, a folder of the user's (src/workspaces-dir.ts); /data in the image.
+      WORKSPACES_DIR: z.string().default(defaultWorkspacesDir()),
       // Runs the commands of each project as a system user of its own. `auto`: when the executor
       // runs as root on Linux, as in its image. Elsewhere (a developer's machine) they run as the
       // executor's own user.

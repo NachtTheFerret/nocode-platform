@@ -255,11 +255,12 @@ describe("a workspace without a remote", () => {
     };
     const workflow = {
       path: "apps/api/src/orders/ship-order.workflow.ts",
-      content: `import { orderCreatedEvent } from "#src/orders/order-created.event";
+      content: `import { sleep } from "@repo/workflow";
+import { orderCreatedEvent } from "#src/orders/order-created.event";
 @Workflow({ slug: "ship-order", trigger: { type: "event", event: orderCreatedEvent.name } })
 export class ShipOrderWorkflow {
-  async run(ctx: WorkflowContext) {
-    await ctx.sleep("wait", "1h");
+  async run() {
+    await sleep("1h", { key: "wait" });
   }
 }
 `,

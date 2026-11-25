@@ -11,6 +11,7 @@ export {
 export { type BaseOptions, generateMonorepo, projectName } from "./monorepo";
 export {
   formatFiles,
+  formatOptionsOf,
   generateInto,
   type GenerationState,
   mergeGeneration,

@@ -11,6 +11,7 @@ import { DraftsController } from "#src/projects/drafts.controller";
 import { DraftsService } from "#src/projects/drafts.service";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorClient } from "#src/projects/executor-client";
+import { Formatter } from "#src/projects/formatter";
 import { JobsController } from "#src/projects/jobs.controller";
 import { KeyVault } from "#src/projects/key-vault";
 import { LanguageServerRelay } from "#src/projects/language-server.relay";
@@ -41,6 +42,7 @@ import { ViewsService } from "#src/projects/views.service";
     AdminClient,
     EnvironmentHealthService,
     ExecutorClient,
+    Formatter,
     RepositoryService,
     DraftsService,
     DevService,

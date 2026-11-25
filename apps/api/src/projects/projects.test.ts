@@ -1,7 +1,10 @@
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, isIP, type LookupFunction } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 
@@ -37,6 +40,7 @@ import { ADMIN_TIMEOUT_MS, AdminClient } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorClient } from "#src/projects/executor-client";
 import { FakeExecutor } from "#src/projects/executor.fixture";
+import { Formatter } from "#src/projects/formatter";
 import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
 import { ProjectsService } from "#src/projects/projects.service";
 import { PLATFORM_AUTHOR, STARTER_MESSAGE } from "#src/projects/repository.service";
@@ -2701,6 +2705,202 @@ describe("the repository of a project", () => {
       .post(`/projects/${randomUUID()}/repository/format`)
       .send({ branch: "main", path, content: "" })
       .expect(404);
+    // Only TypeScript: the editor formats workflows.
+    for (const other of ["README.md", "package.json", "Makefile"]) {
+      await api()
+        .post(`/projects/${id}/repository/format`)
+        .send({ branch: "main", path: other, content: "" })
+        .expect(400);
+    }
+  });
+
+  describe("the settings of the formatter", () => {
+    const path = "apps/api/src/orders/workflows/ship.workflow.ts";
+    const unsorted = 'import { b } from "x";\nimport { a } from "a";\n';
+
+    /** Commits the `.oxfmtrc.json` of main; null deletes it. */
+    async function settings(id: string, content: string | null) {
+      await executor.commit(id, {
+        branch: "main",
+        parent: executor.workspaces.get(id)!.branches.get("main")!,
+        message: "chore: settings",
+        author: PLATFORM_AUTHOR,
+        changes: [{ path: ".oxfmtrc.json", content }],
+      });
+    }
+
+    async function formatted(id: string, content: string) {
+      const { body } = await api()
+        .post(`/projects/${id}/repository/format`)
+        .send({ branch: "main", path, content })
+        .expect(200);
+      return body.content as string;
+    }
+
+    it("formats with the formatter's own settings when the branch's are missing or do not read", async () => {
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+
+      // No settings: the imports keep their order, which only the starter's settings sort.
+      await settings(id, null);
+      expect(await formatted(id, unsorted)).toBe(unsorted);
+      // Settings that are not JSON.
+      await settings(id, "{");
+      expect(await formatted(id, `${unsorted}const  y = 1\n`)).toBe(`${unsorted}const y = 1;\n`);
+      // Settings the formatter refuses: the code is not to blame.
+      await settings(id, JSON.stringify({ printWidth: "120", sortImports: true }));
+      expect(await formatted(id, unsorted)).toBe(unsorted);
+    });
+
+    // A branch's settings once made the API run the JS file that sortTailwindcss.config names.
+    it("never reads or runs a file the branch's settings name", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "format-settings-"));
+      onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+      const marker = join(folder, "ran").replaceAll("\\", "/");
+      const config = join(folder, "tailwind.config.js").replaceAll("\\", "/");
+      writeFileSync(
+        config,
+        `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\nmodule.exports = {};\n`,
+      );
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+      await settings(
+        id,
+        JSON.stringify({ semi: false, sortTailwindcss: { config, functions: ["cn"] } }),
+      );
+
+      // The settings that say how to write still apply.
+      expect(await formatted(id, 'const a = cn("p-2 m-1");\n')).toBe('const a = cn("p-2 m-1")\n');
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    // oxfmt overflowed its native stack on these, which stopped the whole API; the last one got
+    // past a guard that measured the nesting with another parser. Where the stack is large enough
+    // (Linux gives a process more than Windows), oxfmt formats them instead: either way, the API
+    // keeps answering.
+    it("refuses code too nested to format, and keeps answering", async () => {
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+
+      for (const content of [
+        `const a = ${"[".repeat(2000)}${"]".repeat(2000)};\n`,
+        `const a = css\`${"a{".repeat(1000)}${"}".repeat(1000)}\`;\n`,
+        `a=${"async<T,>()=>".repeat(3200)}1`,
+      ]) {
+        const { status, body } = await api()
+          .post(`/projects/${id}/repository/format`)
+          .send({ branch: "main", path, content });
+        if (process.platform === "win32") expect(status).toBe(400);
+        else expect([200, 400]).toContain(status);
+        if (status === 400) {
+          expect(body).toMatchObject({
+            problem: "invalid",
+            message: "Ce code est trop imbriqué pour être formaté.",
+          });
+        }
+        await api().get(`/projects/${id}/repository`).expect(200);
+        expect(await formatted(id, "const  y = 1\n")).toBe("const y = 1;\n");
+      }
+      // Nested code a person writes is formatted.
+      const nested = `const a = ${"[".repeat(50)}${"]".repeat(50)};\n`;
+      expect(await formatted(id, nested)).toMatch(/^const a = \[/);
+    });
+
+    it("refuses the file the formatter stopped on, one file at a time, and formats the next", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "format-worker-"));
+      onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+      // Stops on the file that says so, as oxfmt stops on code nested too deep, whatever the stack.
+      const worker = join(folder, "stopping.mjs");
+      writeFileSync(
+        worker,
+        [
+          "process.send({ ready: true });",
+          'process.on("message", ({ content }) => {',
+          '  if (content.includes("stop")) process.exit(134);',
+          '  process.send({ code: content.replace(/ {2,}/g, " "), errors: [] });',
+          "});",
+          "",
+        ].join("\n"),
+      );
+      const other = new Formatter({ worker, timeout: 5000 });
+      onTestFinished(() => other.onApplicationShutdown());
+      const spy = vi
+        .spyOn(app.get(Formatter), "format")
+        .mockImplementation((...args) => other.format(...args));
+      onTestFinished(() => spy.mockRestore());
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+
+      const answers = await Promise.all(
+        ["const  a = 1\n", "const stop = 1\n", "const  b = 2\n"].map((content) =>
+          api().post(`/projects/${id}/repository/format`).send({ branch: "main", path, content }),
+        ),
+      );
+      expect(answers.map(({ status }) => status)).toEqual([200, 400, 200]);
+      expect(answers[1]!.body).toMatchObject({
+        problem: "invalid",
+        message: "Ce code est trop imbriqué pour être formaté.",
+      });
+      expect(answers[2]!.body).toEqual({ content: "const b = 2\n" });
+    });
+
+    // The API once turned it off whatever the branch said, so that a file it formatted failed
+    // the project's `pnpm format`.
+    it("formats the code inside a template as the branch's settings say", async () => {
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+      const css = "const a = css`a{color:red}`;\n";
+
+      expect(await formatted(id, css)).toBe("const a = css`\n  a {\n    color: red;\n  }\n`;\n");
+      await settings(id, JSON.stringify({ embeddedLanguageFormatting: "off" }));
+      expect(await formatted(id, css)).toBe(css);
+    });
+
+    it("answers 503 when the formatter does not start or answer in time, then formats", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "format-worker-"));
+      onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+      const formatter = app.get(Formatter);
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+
+      for (const [name, script] of [
+        // Takes every file and never answers.
+        ["hanging.mjs", 'process.send({ ready: true });\nprocess.on("message", () => {});\n'],
+        // Stops before it is ready: no file is to blame.
+        ["broken.mjs", "process.exit(1);\n"],
+        // Never gets ready.
+        ["stuck.mjs", "setInterval(() => {}, 1000);\n"],
+      ] as const) {
+        const worker = join(folder, name);
+        writeFileSync(worker, script);
+        const other = new Formatter({ worker, timeout: 300 });
+        onTestFinished(() => other.onApplicationShutdown());
+        const spy = vi
+          .spyOn(formatter, "format")
+          .mockImplementation((...args) => other.format(...args));
+        onTestFinished(() => spy.mockRestore());
+
+        const { body } = await api()
+          .post(`/projects/${id}/repository/format`)
+          .send({ branch: "main", path, content: unsorted })
+          .expect(503);
+        expect(body.problem).toBe("executor_unavailable");
+        spy.mockRestore();
+        expect(await formatted(id, "const  y = 1\n")).toBe("const y = 1;\n");
+      }
+    });
+
+    it("answers 503 while the executor, which holds the settings, does not answer", async () => {
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+      executor.down = true;
+
+      const { body } = await api()
+        .post(`/projects/${id}/repository/format`)
+        .send({ branch: "main", path, content: unsorted })
+        .expect(503);
+      expect(body.problem).toBe("executor_unavailable");
+    });
   });
 
   it("refuses an address that is not https or holds credentials, and invalid branches", async () => {

@@ -28,6 +28,8 @@ import {
   elementIndexQuerySchema,
   elementIndexSchema,
   createRepositorySchema,
+  formatFileSchema,
+  formattedFileSchema,
   newBranchSchema,
   remoteSchema,
   replaceTokenSchema,
@@ -207,5 +209,18 @@ export class RepositoryController {
     query: z.output<typeof repositoryPathQuerySchema>,
   ) {
     return this.repositories.file(projectId, query.branch, query.path);
+  }
+
+  /** A file of the editor as its project's formatter leaves it, after a visual edit (ADR 0019). */
+  @Post("format")
+  @HttpCode(200)
+  @OnTheRepository()
+  @SerializeOptions({ schema: formattedFileSchema })
+  @ApiOkResponse({ standardSchema: formattedFileSchema.meta({ id: "FormattedFile" }) })
+  formatRepositoryFile(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: formatFileSchema }) body: z.output<typeof formatFileSchema>,
+  ) {
+    return this.repositories.format(projectId, body);
   }
 }

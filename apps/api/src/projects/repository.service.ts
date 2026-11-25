@@ -6,11 +6,13 @@ import { applicationsTable, type Db, projectsTable, repositoriesTable } from "@r
 import { DefinitionError, projectName, starterFiles } from "@repo/generator";
 import type {
   createRepositorySchema,
+  formatFileSchema,
   newBranchSchema,
   Repository,
   remoteSchema,
 } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
+import { format, type FormatConfig } from "oxfmt";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
@@ -357,6 +359,43 @@ export class RepositoryService {
   async index(projectId: string, branch: string) {
     await this.existing(projectId);
     return this.executor.index(projectId, branch);
+  }
+
+  /**
+   * A file of the editor as the project's formatter leaves it (ADR 0019): oxfmt, the version the
+   * generated projects have, with the `.oxfmtrc.json` of the branch; its defaults without one.
+   */
+  async format(projectId: string, body: z.output<typeof formatFileSchema>) {
+    await this.existing(projectId);
+    const options = await this.formatOptions(projectId, body.branch);
+    const { code, errors } = await format(body.path, body.content, options);
+    const [first] = errors;
+    if (first) {
+      throw new ExecutorError(400, "invalid", `Ce code ne se formate pas : ${first.message}`);
+    }
+    return { content: code };
+  }
+
+  /** The settings of the formatter on a branch, those that say how to write a file. */
+  private async formatOptions(projectId: string, branch: string): Promise<FormatConfig> {
+    let text: string | null;
+    try {
+      text = (await this.executor.file(projectId, branch, ".oxfmtrc.json")).content;
+    } catch (error) {
+      if (error instanceof ExecutorError && error.problem === "not_found") return {};
+      throw error;
+    }
+    try {
+      const {
+        $schema: _schema,
+        ignorePatterns: _ignored,
+        ...options
+      } = JSON.parse(text ?? "{}") as FormatConfig & { $schema?: string; ignorePatterns?: unknown };
+      return options;
+    } catch {
+      // Settings that do not read: the formatter's own, rather than no formatting at all.
+      return {};
+    }
   }
 
   /**

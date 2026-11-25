@@ -199,6 +199,18 @@ const objectIdSchema = z.string().regex(/^[0-9a-f]{40}$/, "Un identifiant de com
 /** The text a draft holds at most: the most the editor reads of a file. */
 export const MAX_DRAFT_LENGTH = 2 * 1024 * 1024;
 
+/**
+ * A file of the editor to format as its project does (ADR 0019): after a visual edit, the
+ * editor writes the file as the formatter leaves it, with the settings of the branch.
+ */
+export const formatFileSchema = z.object({
+  branch: branchNameSchema,
+  path: repositoryPathSchema,
+  content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+});
+
+export const formattedFileSchema = z.object({ content: z.string() });
+
 /** A draft saved as it is typed: its text (null: the file is deleted), and where it started. */
 export const saveDraftSchema = z.object({
   branch: branchNameSchema,

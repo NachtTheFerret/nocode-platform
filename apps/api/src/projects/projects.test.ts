@@ -2667,6 +2667,42 @@ describe("the repository of a project", () => {
       .expect(404);
   });
 
+  it("formats a file of the editor as its project does, with the settings of its branch", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const path = "apps/api/src/orders/workflows/ship.workflow.ts";
+
+    // The starter's settings sort the imports, as a generated project has them.
+    const formatted = await api()
+      .post(`/projects/${id}/repository/format`)
+      .send({
+        branch: "main",
+        path,
+        content: 'import { b } from "x";\nimport { a } from "a";\nconst  y = {a:1}\n',
+      })
+      .expect(200);
+    expect(formatted.body).toEqual({
+      content: 'import { a } from "a";\nimport { b } from "x";\nconst y = { a: 1 };\n',
+    });
+    expect(executor.calls.at(-1)).toMatchObject({ action: "file" });
+
+    // Code that does not parse is not formatted: the editor keeps what it wrote.
+    const broken = await api()
+      .post(`/projects/${id}/repository/format`)
+      .send({ branch: "main", path, content: "const = ;\n" })
+      .expect(400);
+    expect(broken.body).toMatchObject({ problem: "invalid" });
+    expect(broken.body.message).toMatch(/^Ce code ne se formate pas : /);
+    await api()
+      .post(`/projects/${id}/repository/format`)
+      .send({ branch: "main", path: "../x.ts", content: "" })
+      .expect(400);
+    await api()
+      .post(`/projects/${randomUUID()}/repository/format`)
+      .send({ branch: "main", path, content: "" })
+      .expect(404);
+  });
+
   it("refuses an address that is not https or holds credentials, and invalid branches", async () => {
     const id = await newProject();
     for (const remote of [

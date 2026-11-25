@@ -88,7 +88,30 @@ mockApi(
     return HttpResponse.json({ content: body.content });
   }),
   http.get("*/projects/:projectId/repository/index", () =>
-    HttpResponse.json({ branch: "main", head: HEAD, truncated: false, problems: [], elements: [] }),
+    HttpResponse.json({
+      branch: "main",
+      head: HEAD,
+      truncated: false,
+      problems: [],
+      elements: [
+        {
+          kind: "event",
+          path: "apps/api/src/orders/events/order-shipped.event.ts",
+          at: { from: 0, to: 10, line: 1, endLine: 1 },
+          declaredAs: "orderShippedEvent",
+          name: "order.shipped",
+          fields: ["order_id"],
+        },
+        {
+          kind: "event",
+          path: "packages/billing/src/events/invoice-sent.event.ts",
+          at: { from: 0, to: 10, line: 1, endLine: 1 },
+          declaredAs: "invoiceSentEvent",
+          name: "invoice.sent",
+          fields: [],
+        },
+      ],
+    }),
   ),
   http.get("*/projects/:projectId/repository/tree", ({ request }) =>
     HttpResponse.json({
@@ -219,5 +242,92 @@ describe("the drawer writes the settings of a part in the code", () => {
     await userEvent.click(document.querySelector(".cm-content")!);
     await userEvent.keyboard("{Control>}z{/Control}");
     await expect.poll(code).toContain('sleep("1h"');
+  });
+});
+
+describe("adding, removing and renaming parts", () => {
+  it("removes a part from its drawer, with what nothing reads any more", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    await screen.getByRole("button", { name: "Supprimer" }).click();
+
+    await expect.poll(code).not.toContain("this.label()");
+    expect(code()).not.toContain("async label()");
+    expect(code()).not.toContain("@repo/workflow/runtime");
+    await expect
+      .element(screen.getByRole("complementary", { name: "label · Appel HTTP" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: /^label Appel HTTP/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("adds a part after another, and first in a part of a block", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await expect.element(dialog.getByText("Après label.")).toBeVisible();
+    await dialog.getByRole("combobox", { name: "Sorte" }).selectOptions("Dormir");
+    await dialog.getByRole("textbox", { name: "Clé" }).fill("pause");
+    await dialog.getByRole("textbox", { name: "Durée" }).fill("5m");
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect
+      .poll(code)
+      .toContain('await this.label();\n        await sleep("5m", { key: "pause" });');
+    await expect.element(screen.getByRole("button", { name: /^pause Dormir 5m$/ })).toBeVisible();
+
+    await screen.getByRole("button", { name: /^Essayer/ }).click();
+    await screen.getByRole("button", { name: "Dans Toujours" }).click();
+    await screen.getByRole("textbox", { name: "Nom de la méthode" }).fill("report");
+    await screen.getByRole("button", { name: "Ajouter" }).click();
+    await expect.poll(code).toContain("} finally {\n        await this.report();\n      }");
+    expect(code()).toContain("@Step()\n  async report() {}");
+  });
+
+  it("adds at the end an emission of an event of its application, imported", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: "Ajouter une partie" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("combobox", { name: "Sorte" }).selectOptions("Émettre un événement");
+    // Only the events of its application: one of a shared package is not offered yet.
+    await expect
+      .element(dialog.getByRole("combobox", { name: "Événement" }))
+      .toHaveTextContent("order.shipped");
+    expect(dialog.getByRole("option", { name: "invoice.sent" }).query()).toBeNull();
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+
+    await expect.poll(code).toContain("await emit(orderShippedEvent, {});\n  }");
+    expect(code()).toContain(
+      'import { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
+    );
+  });
+
+  it("says in the dialog why a part cannot be added", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("textbox", { name: "Nom de la méthode" }).fill("label");
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("La classe a déjà une méthode label.");
+  });
+
+  it("renames a step, its method and its calls, the drawer kept on it", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    await screen.getByRole("textbox", { name: "Identifiant" }).fill("print");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(code).toContain("await this.print();");
+    expect(code()).toContain("async print() {");
+    await expect.element(screen.getByRole("button", { name: /^print Appel HTTP/ })).toBeVisible();
+    await expect
+      .element(screen.getByRole("complementary", { name: "print · Appel HTTP" }))
+      .toBeVisible();
   });
 });

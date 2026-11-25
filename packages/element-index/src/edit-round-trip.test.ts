@@ -292,6 +292,35 @@ describe.each([
     expect(removed).toBeGreaterThan(10);
   });
 
+  it("renames each part with a name, and nothing else", async () => {
+    let renamed = 0;
+    const keysOf = (outline: OutlineNode[]) =>
+      partsOf(outline).flatMap((node) => ("key" in node ? [node.key] : []));
+    /** The shape with the names aside: a rename changes names only. */
+    const unnamed = (outline: OutlineNode[]) =>
+      JSON.stringify(shapeOf(outline)).replaceAll(/"(step|sleep|wait|group):[^"]*"/g, '"$1"');
+    for (const file of corpus) {
+      for (const [index, workflow] of workflowsOf(file.path, file.text).entries()) {
+        for (const part of partsOf(workflow.outline)) {
+          if (!("key" in part)) continue;
+          const name = `${part.key.replaceAll(/\W/g, "")}Renamed`;
+          const result = await apply(file, { kind: "rename", at: part.at.from, name });
+          if (result.refused !== undefined) {
+            expect(result.refused).toMatch(/fonction|écrite telle quelle|clé à elle/);
+            continue;
+          }
+          const after = workflowsOf(file.path, result.text as string)[index] as IndexedWorkflow;
+          expect(unnamed(after.outline), `${file.path} ${part.key}`).toBe(
+            unnamed(workflow.outline),
+          );
+          expect(keysOf(after.outline), `${file.path} ${part.key}`).toContain(name);
+          renamed += 1;
+        }
+      }
+    }
+    expect(renamed).toBeGreaterThan(10);
+  });
+
   it("adds a sleep after each part, and nothing else", async () => {
     let added = 0;
     for (const file of corpus) {

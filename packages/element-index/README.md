@@ -54,6 +54,25 @@ attendue ou dans un `Promise.all` (une étape à la fois), un `undo` inconnu, `r
 un service appelé dans `run`, une étape dans une étape, `instanceof` dans un `catch` (au rejeu,
 l'erreur n'est plus de sa classe), une écriture hors transaction, un appel HTTP dans une transaction.
 
+## Ce qu'il écrit
+
+`editWorkflow(path, text, edit)` donne les changements du texte d'une modification visuelle
+(ADR 0019, révisé le 25 novembre 2026), ou la raison de son refus, en français ;
+`applyChanges(text, changes)` les applique.
+
+```ts
+import { applyChanges, editWorkflow } from "@repo/element-index";
+
+const result = editWorkflow(path, text, { kind: "attempts", at: step.at.from, attempts: 5 });
+if ("refused" in result) show(result.refused);
+else save(applyChanges(text, result.changes));
+```
+
+La partie est désignée par le début de sa place dans le plan (`at.from`), lu dans ce même texte. Les
+modifications : `attempts`, `backoff`, `on-failure`, `duration`, `timeout`, `failure`, `scope`,
+`rename`, `remove`, et `insert` d'une nouvelle partie après une autre ou en tête d'un bloc. Le reste
+du fichier ne bouge pas ; l'API le formate ensuite comme son projet.
+
 ## Ce qu'il ne lit pas encore
 
 Le détail des opérations dans une étape (le Drizzle d'une lecture ou d'une écriture) : il viendra
@@ -64,3 +83,7 @@ données (`.type.ts`) viendront avec eux.
 
 `round-trip.test.ts` génère tous les exemples du générateur, les relit, et compare ce qu'il trouve à
 leur définition.
+
+`edit-round-trip.test.ts` fait, sur chaque workflow de la démo et des exemples du générateur, un
+réglage, un renommage, une suppression et un ajout à chaque partie, et vérifie que le plan relu a ce
+changement et rien d'autre.

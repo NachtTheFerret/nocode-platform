@@ -57,7 +57,7 @@ beforeEach(() => {
   formatter = "up";
 });
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
   http.get("*/projects/:projectId/repository/drafts", () =>
@@ -329,5 +329,32 @@ describe("adding, removing and renaming parts", () => {
     await expect
       .element(screen.getByRole("complementary", { name: "print · Appel HTTP" }))
       .toBeVisible();
+  });
+});
+
+describe("a protected branch", () => {
+  it("shows the settings read only, with neither adding nor removing", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await expect.element(drawer.getByText(/^Lecture seule : branche protégée/)).toBeVisible();
+    await expect.element(drawer.getByRole("textbox", { name: "Essais" })).toBeDisabled();
+    expect(drawer.getByRole("button", { name: "Supprimer" }).query()).toBeNull();
+    expect(drawer.getByRole("button", { name: "Ajouter après" }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Ajouter une partie" }).query()).toBeNull();
   });
 });

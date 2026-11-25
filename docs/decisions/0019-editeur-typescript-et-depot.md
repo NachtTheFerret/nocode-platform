@@ -39,7 +39,8 @@ pour le réveil, les tables `wf`.
   reste s'affiche en blocs de code opaques, modifiables dans la vue Code.
 - **La réécriture reste simple.** Le fichier entier est réimprimé depuis le modèle, puis formaté avec
   la version du formateur du projet. Un commentaire suit l'étape qui vient après lui ; un bloc opaque
-  est recopié tel quel. Il n'y a pas de rédacteur ciblé.
+  est recopié tel quel. Il n'y a pas de rédacteur ciblé. _Révisé le 25 novembre 2026 : des
+  modifications ciblées du texte, voir la révision en fin d'ADR._
 - **Les règles de durabilité** sont un lint. Dans un workflow durable, il interdit `Date.now()`,
   `Math.random()` et l'appel d'un service injecté en dehors d'un `ctx.step`. Il signale aussi les
   `ctx.step` cachés dans un utilitaire, invisibles dans l'organigramme.
@@ -211,3 +212,35 @@ Une nouvelle maquette, faite d'après cet ADR, passe avant le développement.
 - **Le statut « bloqué ».** `runs.status` est un `text` sans contrainte, donc il n'y a pas de
   migration, comme pour `paused`. Ajouter ce statut reste à accepter par le propriétaire.
 - **Les doublons** entre l'éditeur et les autres menus de la console.
+
+## Révision du 25 novembre 2026 : des modifications ciblées du texte
+
+Depuis l'ADR 0023, un workflow est du code ordinaire : des imports, une classe, des méthodes `@Step`
+au corps libre, des méthodes d'aide, des commentaires partout. Le modèle ne connaît que le plan de
+`run`. Réimprimer tout le fichier depuis lui obligerait à modéliser tout TypeScript, ou à recopier
+tel quel tout ce qu'il ignore, ce qui revient à modifier le texte là où il faut. Le propriétaire a
+accepté de le dire ainsi.
+
+- **Une modification visuelle est un petit changement du texte**, là où l'index dit qu'est la partie
+  (`editWorkflow` de `@repo/element-index`). Le reste du fichier reste tel qu'il est écrit.
+  - Un réglage change une option du décorateur `@Step` (ou le troisième argument de `step()`), la
+    durée d'un `sleep`, le délai d'un `waitFor`, le code et le message d'un échec, la portée d'un
+    `rollback`.
+  - Supprimer retire l'instruction, les commentaires juste au-dessus, les méthodes des étapes que
+    plus rien n'appelle avec ce qui les défait, et les imports que plus rien ne lit. Un nom que le
+    code lit plus loin, ou une partie prise dans une autre expression, est refusé.
+  - Ajouter écrit l'instruction au retrait de sa place, la méthode d'une nouvelle étape après les
+    autres, et les imports qu'il lui faut.
+  - Renommer change la méthode d'une étape et ses appels, ou la clé d'une étape écrite sur place,
+    d'un groupe, d'un `sleep` ou d'un `waitFor`.
+- **Le formatage** : après la modification, l'API formate le fichier avec oxfmt, la version que les
+  projets générés ont, et le `.oxfmtrc.json` de la branche (`POST …/repository/format`). Sans
+  formateur, la modification reste telle que le rédacteur l'écrit, déjà au bon retrait.
+- **L'éditeur la prend comme une frappe** : un seul changement dans l'éditeur de code, que Ctrl Z
+  défait ; le brouillon s'enregistre ; les trois vues relisent le fichier.
+- **Les tests d'aller-retour** deviennent : sur chaque workflow de la démo et des exemples du
+  générateur, chaque partie reçoit un réglage, est renommée, supprimée, et suivie d'un ajout ; relu,
+  le plan a ce changement et rien d'autre, et le fichier se lit comme avant
+  (`element-index/src/edit-round-trip.test.ts`).
+- **Un Si, un Essayer ou un Pour chaque vide** reste ce qu'il est dans le plan, pour qu'une partie
+  ajoutée depuis l'éditeur se voie et se remplisse.

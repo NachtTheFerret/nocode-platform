@@ -32,6 +32,61 @@ import { cn } from "#src/lib/utils";
 export const nodeId = (node: OutlineNode) =>
   "fullKey" in node ? node.fullKey : `${node.kind}@${node.at.from}`;
 
+/** The parts a part holds, in the order of the code. */
+function partsIn(node: OutlineNode): OutlineNode[] {
+  switch (node.kind) {
+    case "group":
+    case "for":
+      return node.body;
+    case "try":
+      return [...node.try, ...node.catch, ...node.finally];
+    case "if":
+      return [...node.checks, ...node.whenTrue, ...node.whenFalse];
+    case "step":
+      return node.undo;
+    default:
+      return [];
+  }
+}
+
+/** Where a part is in its outline: the index of each part that holds it, then its own. */
+export function pathTo(outline: OutlineNode[], target: OutlineNode): number[] | undefined {
+  for (const [index, node] of outline.entries()) {
+    if (node === target || nodeId(node) === nodeId(target)) return [index];
+    const inner = pathTo(partsIn(node), target);
+    if (inner) return [index, ...inner];
+  }
+  return undefined;
+}
+
+/**
+ * A part chosen before the outline was read again: by its key, or for a part with none, whose
+ * place moves with the text, at the same place of the outline when it is of the same kind.
+ */
+export function findChosen(
+  outline: OutlineNode[],
+  chosen: { id: string; kind: OutlineNode["kind"]; path: number[] },
+): OutlineNode | undefined {
+  let found: OutlineNode | undefined;
+  const visit = (nodes: OutlineNode[]) => {
+    for (const node of nodes) {
+      if (found) return;
+      if (nodeId(node) === chosen.id) found = node;
+      else visit(partsIn(node));
+    }
+  };
+  visit(outline);
+  if (found) return found;
+  let nodes = outline;
+  let node: OutlineNode | undefined;
+  for (const index of chosen.path) {
+    node = nodes[index];
+    if (!node) return undefined;
+    nodes = partsIn(node);
+  }
+  return node?.kind === chosen.kind ? node : undefined;
+}
+
 /** « ligne 12 », « lignes 12–18 ». */
 export const lines = (at: Location) =>
   at.line === at.endLine ? `ligne ${at.line}` : `lignes ${at.line}–${at.endLine}`;

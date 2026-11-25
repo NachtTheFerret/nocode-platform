@@ -28,7 +28,8 @@ import { cn } from "#src/lib/utils";
 
 // The pile of the final mockup (F-pile): the workflow one part under the other, as its code reads,
 // its blocks indented under their header and folded with a chevron; the trigger at the top and the
-// end at the bottom (ADR 0019). Read only, as the organigramme: a click opens the drawer.
+// end at the bottom (ADR 0019). A click opens the drawer, which writes the part's settings; its
+// end adds a part (ADR 0019, revised 2026-11-25).
 
 /** What one level indents: the chevron of the level above. */
 const INDENT = 20;
@@ -624,18 +625,26 @@ export function Pile({
             context={context}
           />
         ))}
-        <li
-          className="flex min-h-10 items-center gap-2 pr-2 pl-[30px] text-[13px]"
-          title={
-            answers
-              ? "Lancé par HTTP : la réponse est ce que le workflow rend."
-              : "Lancé par un événement : personne n'attend de réponse."
-          }
-        >
-          <Flag aria-hidden className="size-4 flex-none text-muted-foreground" />
-          {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}
+        <li className="flex min-h-10 items-center gap-2 pr-2 pl-[30px] text-[13px]">
+          <span
+            className="flex items-center gap-2"
+            title={
+              answers
+                ? "Lancé par HTTP : la réponse est ce que le workflow rend."
+                : "Lancé par un événement : personne n'attend de réponse."
+            }
+          >
+            <Flag aria-hidden className="size-4 flex-none text-muted-foreground" />
+            {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}
+          </span>
           {onAddAtEnd && (
-            <Button variant="ghost" size="sm" className="ml-auto" onClick={onAddAtEnd}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              title="Ajouter une partie à la fin du workflow, avant ce qu'il rend"
+              onClick={onAddAtEnd}
+            >
               <Plus aria-hidden /> Ajouter une partie
             </Button>
           )}

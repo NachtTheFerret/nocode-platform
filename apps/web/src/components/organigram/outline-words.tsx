@@ -59,13 +59,30 @@ export function pathTo(outline: OutlineNode[], target: OutlineNode): number[] | 
   return undefined;
 }
 
+/** A part as the views know it between two readings of the outline: its id, its kind, its place. */
+export interface PartRef {
+  id: string;
+  kind: OutlineNode["kind"];
+  path: number[];
+}
+
+/** What a part is known by now, to find it again in a later reading. */
+export function refOf(outline: OutlineNode[], node: OutlineNode): PartRef {
+  return { id: nodeId(node), kind: node.kind, path: pathTo(outline, node) ?? [] };
+}
+
+/** Whether a part has no key: its id is its place, which moves with the text. */
+export const unkeyed = (ref: PartRef) => ref.id.startsWith(`${ref.kind}@`);
+
 /**
- * A part chosen before the outline was read again: by its key, or for a part with none, whose
- * place moves with the text, at the same place of the outline when it is of the same kind.
+ * A part chosen before the outline was read again: by its key, or, `byPlace`, at the same place of
+ * the outline when it is of the same kind. A part with no key is only found by its place, whose
+ * offset moves with the text; one with a key only by its key, unless it was just renamed.
  */
 export function findChosen(
   outline: OutlineNode[],
-  chosen: { id: string; kind: OutlineNode["kind"]; path: number[] },
+  chosen: PartRef,
+  byPlace = unkeyed(chosen),
 ): OutlineNode | undefined {
   let found: OutlineNode | undefined;
   const visit = (nodes: OutlineNode[]) => {
@@ -76,15 +93,52 @@ export function findChosen(
     }
   };
   visit(outline);
-  if (found) return found;
+  if (found || !byPlace) return found;
+  return atPlace(outline, chosen);
+}
+
+/** The part at the place of a ref in the outline, when it is of the same kind. */
+export function atPlace(outline: OutlineNode[], ref: PartRef): OutlineNode | undefined {
   let nodes = outline;
   let node: OutlineNode | undefined;
-  for (const index of chosen.path) {
+  for (const index of ref.path) {
     node = nodes[index];
     if (!node) return undefined;
     nodes = partsIn(node);
   }
-  return node?.kind === chosen.kind ? node : undefined;
+  return node?.kind === ref.kind ? node : undefined;
+}
+
+/** The first part, in the order of the code, that starts at an offset. */
+export function partAt(outline: OutlineNode[], offset: number): OutlineNode | undefined {
+  for (const node of outline) {
+    if (node.at.from === offset) return node;
+    const inner = partAt(partsIn(node), offset);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a part is the step that undoes another: the reader gives it the place of the call of the
+ * step it undoes, so an edit names it by that place and `undo` (ADR 0023).
+ */
+export function undoesStep(outline: OutlineNode[], target: OutlineNode): boolean {
+  let found = false;
+  const visit = (nodes: OutlineNode[]) => {
+    for (const node of nodes) {
+      if (found) return;
+      if (
+        node.kind === "step" &&
+        node.at.from === target.at.from &&
+        node.undo.some((undo) => nodeId(undo) === nodeId(target))
+      ) {
+        found = true;
+      } else visit(partsIn(node));
+    }
+  };
+  visit(outline);
+  return found;
 }
 
 /** « ligne 12 », « lignes 12–18 ». */

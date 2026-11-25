@@ -1,9 +1,10 @@
 import type { OutlineNode, PartPlace } from "@repo/element-index";
 import { Code, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { describe, lines, nodeId } from "#src/components/organigram/outline-words";
-import { type MakeEdit, PartSettings } from "#src/components/organigram/part-settings";
+import { FormError } from "#src/components/form";
+import { describe, lines } from "#src/components/organigram/outline-words";
+import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { cn } from "#src/lib/utils";
@@ -18,24 +19,25 @@ const SETTINGS = new Set<OutlineNode["kind"]>([
   "group",
 ]);
 
+type Branch = Extract<PartPlace, { first: number }>["branch"];
+
 /** Where a new part can go in a block: first in each of its parts. */
-function placesIn(node: OutlineNode): { label: string; place: PartPlace }[] {
-  const at = node.at.from;
+function placesIn(node: OutlineNode): { label: string; branch?: Branch }[] {
   switch (node.kind) {
     case "group":
-      return [{ label: "Dans le groupe", place: { first: at } }];
+      return [{ label: "Dans le groupe" }];
     case "for":
-      return [{ label: "Dans la boucle", place: { first: at } }];
+      return [{ label: "Dans la boucle" }];
     case "try":
       return [
-        { label: "Dans Essayer", place: { first: at, branch: "try" } },
-        { label: "Dans En cas d'échec", place: { first: at, branch: "catch" } },
-        { label: "Dans Toujours", place: { first: at, branch: "finally" } },
+        { label: "Dans Essayer", branch: "try" },
+        { label: "Dans En cas d'échec", branch: "catch" },
+        { label: "Dans Toujours", branch: "finally" },
       ];
     case "if":
       return [
-        { label: "Dans Alors", place: { first: at, branch: "then" } },
-        { label: "Dans Sinon", place: { first: at, branch: "else" } },
+        { label: "Dans Alors", branch: "then" },
+        { label: "Dans Sinon", branch: "else" },
       ];
     default:
       return [];
@@ -63,42 +65,86 @@ function Row({
 /**
  * The drawer of a part of the organigramme or the pile: its settings, which it writes in the code
  * (ADR 0019), what the code says of it, and the way to its line in the Code view. Échap closes it.
+ * Its parent draws it afresh for each part chosen: nothing typed for one shows for another.
  */
 export function StepDrawer({
   node,
+  undoing = false,
   onClose,
   onShowCode,
   onEdit,
   onAdd,
+  busy = false,
+  notice,
   readOnly,
 }: {
   node: OutlineNode;
+  /** It is the step that undoes another: it takes no part after it, and goes only in the code. */
+  undoing?: boolean;
   onClose: () => void;
   onShowCode: (line: number) => void;
   /** Writes an edit in the code; none: the drawer only reads. */
   onEdit?: MakeEdit | undefined;
-  /** Opens the dialog that adds a part there, said in words. */
-  onAdd?: ((place: PartPlace, where: string) => void) | undefined;
+  /**
+   * Opens the dialog that adds a part next to this one, said in words: the place is taken from
+   * the part as it is when the part is added.
+   */
+  onAdd?:
+    | ((node: OutlineNode, place: (found: OutlineNode) => PartPlace, where: string) => void)
+    | undefined;
+  /** An edit is on its way: a removal waits for it. */
+  busy?: boolean;
+  /** What the formatter said of the last edit, which went in as written. */
+  notice?: string | undefined;
   /** Why the file is read only here: a protected branch, a generated file. */
   readOnly?: string | undefined;
 }) {
   const { icon: Icon, type, title, detail } = describe(node);
-  // Why the part could not be removed, until another is chosen.
+  // Supprimer asks first; why it could not be removed.
+  const [confirming, setConfirming] = useState(false);
   const [removal, setRemoval] = useState<string>();
-  const [shownFor, setShownFor] = useState(nodeId(node));
-  if (nodeId(node) !== shownFor) {
-    setShownFor(nodeId(node));
+  const [removing, setRemoving] = useState(false);
+  // The focus goes into the question, on its safe answer, and back to Supprimer when it is not
+  // removed: the button it was on is gone, and an Échap from the page would close the drawer.
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+  useEffect(() => {
+    if (confirming) cancelButton.current?.focus();
+    else if (wasConfirming.current) removeButton.current?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
+  const cancel = () => {
+    setConfirming(false);
     setRemoval(undefined);
-  }
+  };
+  const part: PartAt = undoing ? { at: node.at.from, undo: true } : { at: node.at.from };
   // A step written as a method is read in its method, not where run calls it (ADR 0023).
   const place = node.kind === "step" && node.method ? node.method : node.at;
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      // An Échap a field or a dialog took for itself does not close the drawer.
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest("[role=dialog]")) return;
+      onClose();
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [onClose]);
+  // Nothing runs after a return or a failure, and what undoes a step is placed in the code.
+  const addsAfter = !undoing && node.kind !== "return" && node.kind !== "fail";
+  const inside = placesIn(node);
+  const remove = async () => {
+    if (!onEdit) return;
+    setRemoving(true);
+    try {
+      const why = await onEdit({ kind: "remove", ...part });
+      setRemoval(why);
+      if (why !== undefined) setConfirming(false);
+    } finally {
+      setRemoving(false);
+    }
+  };
   return (
     <aside
       aria-label={`${title} · ${type}`}
@@ -117,12 +163,22 @@ export function StepDrawer({
         </IconButton>
       </div>
       <div className="flex flex-col gap-5 overflow-auto p-4">
+        {notice && (
+          <p role="status" className="rounded-md bg-status-waiting/10 px-2 py-1.5 text-xs">
+            {notice}
+          </p>
+        )}
         {onEdit && SETTINGS.has(node.kind) && (
           <section aria-label="Réglages" className="flex flex-col gap-4">
             {readOnly !== undefined && (
               <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
             )}
-            <PartSettings node={node} disabled={readOnly !== undefined} onEdit={onEdit} />
+            <PartSettings
+              node={node}
+              part={part}
+              disabled={readOnly !== undefined}
+              onEdit={onEdit}
+            />
           </section>
         )}
         <dl className="flex flex-col gap-4">
@@ -169,45 +225,90 @@ export function StepDrawer({
         >
           <Code aria-hidden /> Voir dans le code
         </Button>
-        {onEdit && onAdd && readOnly === undefined && (
+        {onEdit && onAdd && readOnly === undefined && !undoing && (
           <section aria-label="Ajouter et supprimer" className="flex flex-col gap-2 border-t pt-4">
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onAdd({ after: node.at.from }, `Après ${title}.`)}
-              >
-                <Plus aria-hidden /> Ajouter après
-              </Button>
-              {placesIn(node).map((inside) => (
-                <Button
-                  key={inside.label}
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onAdd(inside.place, `${inside.label} de ${title}.`)}
-                >
-                  <Plus aria-hidden /> {inside.label}
-                </Button>
-              ))}
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="self-start text-destructive hover:text-destructive"
-              onClick={() =>
-                void onEdit({ kind: "remove", at: node.at.from }).then((why) => {
-                  setRemoval(why);
-                  if (why === undefined) onClose();
-                })
-              }
-            >
-              <Trash2 aria-hidden /> Supprimer
-            </Button>
-            {removal && (
-              <p role="alert" className="text-xs text-destructive">
-                {removal}
-              </p>
+            {(addsAfter || inside.length > 0) && (
+              <div className="flex flex-wrap gap-2">
+                {addsAfter && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      onAdd(node, (found) => ({ after: found.at.from }), `Après ${title}.`)
+                    }
+                  >
+                    <Plus aria-hidden /> Ajouter après
+                  </Button>
+                )}
+                {inside.map(({ label, branch }) => (
+                  <Button
+                    key={label}
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      onAdd(
+                        node,
+                        (found) => ({ first: found.at.from, ...(branch ? { branch } : {}) }),
+                        `${label} de ${title}.`,
+                      )
+                    }
+                  >
+                    <Plus aria-hidden /> {label}
+                  </Button>
+                ))}
+              </div>
             )}
+            {confirming ? (
+              <div
+                role="group"
+                aria-label="Supprimer cette partie"
+                className="flex flex-col gap-2 rounded-md border border-destructive/40 p-3"
+                onKeyDown={(event) => {
+                  // Échap there answers no, and leaves the drawer open.
+                  if (event.key !== "Escape" || removing) return;
+                  event.preventDefault();
+                  cancel();
+                }}
+              >
+                <p className="text-sm">
+                  Supprimer <span className="font-mono">{title}</span> ? Les méthodes et les imports
+                  que plus rien n'utilise partent avec. Ctrl Z dans la vue Code la remet.
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={busy || removing}
+                    onClick={() => void remove()}
+                  >
+                    <Trash2 aria-hidden /> Oui, supprimer
+                  </Button>
+                  <Button
+                    ref={cancelButton}
+                    variant="ghost"
+                    size="sm"
+                    disabled={removing}
+                    onClick={cancel}
+                  >
+                    Annuler
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                ref={removeButton}
+                variant="ghost"
+                size="sm"
+                className="self-start text-destructive hover:text-destructive"
+                onClick={() => {
+                  setRemoval(undefined);
+                  setConfirming(true);
+                }}
+              >
+                <Trash2 aria-hidden /> Supprimer
+              </Button>
+            )}
+            <FormError message={removal} />
           </section>
         )}
       </div>

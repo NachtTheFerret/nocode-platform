@@ -2,15 +2,26 @@
 // changes the text where the part is, the API formats the file as its project does, and the
 // editor takes it as typing: the views read it again, the draft is saved, Ctrl Z takes it back.
 import "./styles.css";
+import * as elementIndex from "@repo/element-index";
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
+import {
+  carry,
+  moveEdit,
+  throughChanges,
+  throughFormat,
+  throughText,
+} from "#src/components/organigram/use-visual-edits";
 import { setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
+
+// The writer as it is, each of its functions a spy: a test makes it throw once.
+vi.mock("@repo/element-index", { spy: true });
 
 const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
 const repository: Repository = {
@@ -46,15 +57,84 @@ export class ShipOrderWorkflow {
 }
 `;
 
+/**
+ * A workflow that answers, with two steps of no settings, settings written as code (a constant,
+ * milliseconds, a template), and a step that undoes another.
+ */
+const REFUND_ORDER = "apps/api/src/orders/workflows/refund-order.workflow.ts";
+const REFUND = `import { Step, waitFor } from "@repo/workflow";
+import { orderShippedEvent } from "#src/orders/events/order-shipped.event";
+
+const MAX = 4;
+
+@Workflow({ slug: "refund-order", trigger: { type: "manual" } })
+export class RefundOrderWorkflow {
+  async run(input: { order_id: string }) {
+    await this.check();
+    await this.refund();
+    await this.notify();
+    await waitFor(orderShippedEvent, { key: "shipped", timeout: 60000 });
+    if (input.order_id === "") {
+      throw new WorkflowError(404, \`Order \${input.order_id} not found\`);
+    }
+    return { refunded: true };
+  }
+
+  @Step()
+  async check() {}
+
+  @Step({ attempts: MAX, undo: "cancelRefund" })
+  async refund() {}
+
+  @Step({ attempts: 5 })
+  async cancelRefund() {}
+
+  @Step()
+  async notify() {}
+}
+`;
+
+/** What the formatter of the tests adds, once: the formatted text is not the writer's. */
+const FORMATTED = "// formatted\n";
+
+/** SHIP_ORDER as typed in the Code view: the formatter changes it near its top and its end. */
+const UNTIDY = TEXT.replace("import {", "import  {");
+
 /** What the fake API saw: the files it formatted, the drafts it saved. */
 const formats: string[] = [];
 const saves: string[] = [];
-let formatter: "up" | "down" = "up";
+let formatter: "up" | "down" | "invalid" = "up";
+/** A format held until the test lets it go: an edit on its way. */
+let gate: { promise: Promise<void>; release: () => void } | undefined;
+let formatRequests = 0;
+/** The text of SHIP_ORDER the API serves. */
+let shipOrder = TEXT;
+
+/** Holds every format request until the function it gives is called. */
+const holdFormat = () => {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  gate = { promise, release };
+  return () => {
+    gate = undefined;
+    release();
+  };
+};
 
 beforeEach(() => {
   formats.length = 0;
   saves.length = 0;
   formatter = "up";
+  formatRequests = 0;
+  shipOrder = TEXT;
+});
+
+afterEach(() => {
+  gate?.release();
+  gate = undefined;
+  vi.restoreAllMocks();
 });
 
 const worker = mockApi(
@@ -77,15 +157,31 @@ const worker = mockApi(
   }),
   http.post("*/projects/:projectId/repository/format", async ({ request }) => {
     const body = (await request.json()) as { content: string };
+    formatRequests += 1;
+    if (gate) await gate.promise;
     if (formatter === "down") {
       return HttpResponse.json(
         { statusCode: 503, problem: "executor_unavailable", message: "Down" },
         { status: 503 },
       );
     }
+    if (formatter === "invalid") {
+      return HttpResponse.json(
+        {
+          statusCode: 400,
+          problem: "invalid",
+          message: "Ce code ne se formate pas : Unexpected token.",
+        },
+        { status: 400 },
+      );
+    }
     formats.push(body.content);
-    // The formatter of the tests: it leaves the writer's text as it is.
-    return HttpResponse.json({ content: body.content });
+    // The formatter of the tests puts the spaces of an import right, and leaves a mark at the
+    // end, once.
+    const tidy = body.content.replace("import  {", "import {");
+    return HttpResponse.json({
+      content: tidy.endsWith(FORMATTED) ? tidy : `${tidy}${FORMATTED}`,
+    });
   }),
   http.get("*/projects/:projectId/repository/index", () =>
     HttpResponse.json({
@@ -122,22 +218,23 @@ const worker = mockApi(
   ),
   http.get("*/projects/:projectId/repository/file", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
+    const content = path === REFUND_ORDER ? REFUND : shipOrder;
     return HttpResponse.json({
       branch: "main",
       path,
       sha: "a".repeat(40),
       commit: HEAD,
-      size: TEXT.length,
+      size: content.length,
       encoding: "utf-8",
-      content: TEXT,
+      content,
     });
   }),
 );
 
-/** The editor at the workflow, in the pile. */
-const open = () => {
+/** The editor at a workflow, in the pile. */
+const open = (path = SHIP_ORDER) => {
   setPreferences({ editorView: "pile" });
-  return renderApp(`/projects/boutique/editor?path=${SHIP_ORDER}`, { keepPreferences: true });
+  return renderApp(`/projects/boutique/editor?path=${path}`, { keepPreferences: true });
 };
 
 /** As long as an edit may take under load: the writer, the formatter, the reading again. */
@@ -160,10 +257,14 @@ describe("the drawer writes the settings of a part in the code", () => {
     await expect.poll(() => formats.at(-1), SOON).toContain("@Step({ attempts: 5 })");
     // The pile reads the code again, and the drawer stays on its part.
     await expect
-      .element(screen.getByRole("button", { name: /^label Appel HTTP POST .* · 5 essais$/ }))
+      .element(screen.getByRole("button", { name: /^label Appel HTTP POST .* · 5 essais$/ }), SOON)
       .toBeVisible();
     await expect.element(drawer.getByRole("textbox", { name: "Essais" })).toHaveValue("5");
+    // As the formatter left it, not as the writer wrote it.
     expect(code()).toContain("@Step({ attempts: 5 })");
+    expect(code()).toContain("// formatted");
+    // The field the edit was typed in keeps the focus.
+    expect(document.activeElement).toBe(attempts.element());
     // As typing does: saved as a draft a moment later.
     await expect.poll(() => saves.at(-1), SOON).toContain("@Step({ attempts: 5 })");
   });
@@ -173,11 +274,17 @@ describe("the drawer writes the settings of a part in the code", () => {
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
     const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
 
-    await drawer.getByRole("textbox", { name: "Essais" }).fill("0");
+    const attempts = drawer.getByRole("textbox", { name: "Essais" });
+    await attempts.fill("0");
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(drawer.getByRole("alert"))
+      .element(drawer.getByRole("alert"), SOON)
       .toHaveTextContent("Le nombre d'essais est un entier, au moins 1.");
+    // Said to whoever is in the field.
+    await expect.element(attempts).toHaveAttribute("aria-invalid", "true");
+    expect(attempts.element().getAttribute("aria-describedby")).toContain(
+      drawer.getByRole("alert").element().id,
+    );
     expect(formats).toEqual([]);
     expect(code()).toContain("@Step({ attempts: 3 })");
   });
@@ -189,7 +296,7 @@ describe("the drawer writes the settings of a part in the code", () => {
 
     await drawer.getByRole("button", { name: "Continuer avec une valeur" }).click();
     await expect
-      .poll(code)
+      .poll(code, SOON)
       .toContain('@Step({ attempts: 3, onFailure: { action: "skip", value: null } })');
     const value = drawer.getByRole("textbox", { name: "Valeur avec laquelle le run continue" });
     await expect.element(value).toHaveValue("null");
@@ -197,7 +304,10 @@ describe("the drawer writes the settings of a part in the code", () => {
     await userEvent.keyboard("{Enter}");
     await expect.poll(code, SOON).toContain('onFailure: { action: "skip", value: [] }');
     await expect
-      .element(screen.getByRole("button", { name: /si l'étape échoue, continuer avec \[\]$/ }))
+      .element(
+        screen.getByRole("button", { name: /si l'étape échoue, continuer avec \[\]$/ }),
+        SOON,
+      )
       .toBeVisible();
   });
 
@@ -207,7 +317,7 @@ describe("the drawer writes the settings of a part in the code", () => {
     await screen.getByRole("textbox", { name: "Durée" }).fill("2h");
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(screen.getByRole("button", { name: /^cool_down Dormir 2h$/ }))
+      .element(screen.getByRole("button", { name: /^cool_down Dormir 2h$/ }), SOON)
       .toBeVisible();
 
     await screen.getByRole("button", { name: /^Alors Échouer 400/ }).click();
@@ -221,7 +331,7 @@ describe("the drawer writes the settings of a part in the code", () => {
     await screen.getByRole("button", { name: "Tout le run" }).click();
     await expect.poll(code, SOON).toContain('await rollback({ scope: "run" });');
     await expect
-      .element(screen.getByRole("complementary", { name: "Défaire tout le run · Défaire" }))
+      .element(screen.getByRole("complementary", { name: "Défaire tout le run · Défaire" }), SOON)
       .toBeVisible();
   });
 
@@ -232,6 +342,50 @@ describe("the drawer writes the settings of a part in the code", () => {
     await screen.getByRole("textbox", { name: "Durée" }).fill("30m");
     await userEvent.keyboard("{Enter}");
     await expect.poll(code, SOON).toContain('await sleep("30m", { key: "cool_down" });');
+    expect(code()).not.toContain("// formatted");
+    // A formatter that cannot be had says nothing.
+    expect(screen.getByRole("complementary").getByRole("status").query()).toBeNull();
+  });
+
+  it("writes the change as written when the file does not format, and says why", async () => {
+    formatter = "invalid";
+    const screen = await open();
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    await drawer.getByRole("textbox", { name: "Durée" }).fill("30m");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(code, SOON).toContain('await sleep("30m", { key: "cool_down" });');
+    expect(code()).not.toContain("// formatted");
+    await expect
+      .element(drawer.getByRole("status"), SOON)
+      .toHaveTextContent("Écrit sans mise en forme. Ce code ne se formate pas : Unexpected token.");
+    expect(drawer.getByRole("alert").query()).toBeNull();
+    await expect.poll(() => saves.at(-1), SOON).toContain('sleep("30m"');
+  });
+
+  it("says why when the writer fails, and lets the field be used again", async () => {
+    const failed = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(elementIndex.editWorkflow).mockImplementationOnce(() => {
+      throw new Error("A bug of the writer");
+    });
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const attempts = drawer.getByRole("textbox", { name: "Essais" });
+    await attempts.fill("5");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(drawer.getByRole("alert"), SOON)
+      .toHaveTextContent("Cette modification n'a pas pu s'écrire : faites-la dans la vue Code.");
+    expect(failed).toHaveBeenCalled();
+    expect(code()).toContain("@Step({ attempts: 3 })");
+    await expect.element(attempts).not.toHaveAttribute("readonly");
+    // Written once the writer works again.
+    await attempts.fill("6");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(code, SOON).toContain("@Step({ attempts: 6 })");
   });
 
   it("is taken back by Ctrl Z in the code, as one step", async () => {
@@ -248,18 +402,230 @@ describe("the drawer writes the settings of a part in the code", () => {
   });
 });
 
-describe("adding, removing and renaming parts", () => {
-  it("removes a part from its drawer, with what nothing reads any more", async () => {
+describe("the fields of the drawer", () => {
+  it("writes a field when it is left, and a choice clicked meanwhile after it", async () => {
+    const release = holdFormat();
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
-    await screen.getByRole("button", { name: "Supprimer" }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await drawer.getByRole("textbox", { name: "Essais" }).fill("5");
+    // The click leaves the field, which writes it, then asks for the choice.
+    await drawer.getByRole("button", { name: "Continuer avec une valeur" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    // A removal waits for it.
+    await drawer.getByRole("button", { name: "Supprimer" }).click();
+    const remove = drawer.getByRole("button", { name: "Oui, supprimer" });
+    await expect.element(remove).toBeDisabled();
+    release();
+
+    await expect
+      .poll(code, SOON)
+      .toContain('@Step({ attempts: 5, onFailure: { action: "skip", value: null } })');
+    expect(drawer.getByRole("alert").query()).toBeNull();
+    await expect.element(remove).not.toBeDisabled();
+  });
+
+  it("writes a choice clicked meanwhile in a file the formatter changes above and below it", async () => {
+    shipOrder = UNTIDY;
+    const release = holdFormat();
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await drawer.getByRole("textbox", { name: "Essais" }).fill("5");
+    await drawer.getByRole("button", { name: "Continuer avec une valeur" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    release();
+
+    // The step is found again in the formatted text, its offset gone with what changed around it.
+    await expect
+      .poll(code, SOON)
+      .toContain('@Step({ attempts: 5, onFailure: { action: "skip", value: null } })');
+    expect(code()).toContain(
+      'import { emit, group, rollback, sleep, Step } from "@repo/workflow";',
+    );
+    expect(drawer.getByRole("alert").query()).toBeNull();
+  });
+
+  it("keeps a choice shown until the code reads it: it never flips back", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Défaire ce bloc/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Défaire ce bloc · Défaire" });
+    const block = drawer.getByRole("button", { name: "Ce bloc" }).element();
+    const pressed: (string | null)[] = [];
+    const observer = new MutationObserver(() => pressed.push(block.getAttribute("aria-pressed")));
+    observer.observe(block, { attributes: true, attributeFilter: ["aria-pressed"] });
+    await drawer.getByRole("button", { name: "Tout le run" }).click();
+
+    await expect.poll(code, SOON).toContain('await rollback({ scope: "run" });');
+    await expect
+      .element(screen.getByRole("complementary", { name: "Défaire tout le run · Défaire" }), SOON)
+      .toBeVisible();
+    observer.disconnect();
+    expect(pressed).toEqual(["false"]);
+  });
+
+  it("draws a choice as wide as its options, not as the drawer", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Défaire ce bloc/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Défaire ce bloc · Défaire" });
+    const choice = drawer.getByRole("group", { name: "Portée" }).element();
+    const options = [...choice.querySelectorAll("button")].reduce(
+      (width, option) => width + option.getBoundingClientRect().width,
+      0,
+    );
+    expect(choice.getBoundingClientRect().width).toBeLessThan(options + 8);
+  });
+
+  it("takes a choice once while it is written: a second click asks for nothing", async () => {
+    const release = holdFormat();
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Défaire ce bloc/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Défaire ce bloc · Défaire" });
+    const run = drawer.getByRole("button", { name: "Tout le run" });
+    await run.click();
+    // Shown at once.
+    await expect.element(run).toHaveAttribute("aria-pressed", "true");
+    await drawer.getByRole("button", { name: "Ce bloc" }).click();
+    await run.click();
+    release();
+
+    await expect.poll(code, SOON).toContain('await rollback({ scope: "run" });');
+    expect(formatRequests).toBe(1);
+    await expect
+      .element(screen.getByRole("complementary", { name: "Défaire tout le run · Défaire" }), SOON)
+      .toBeVisible();
+    expect(screen.getByRole("alert").query()).toBeNull();
+  });
+
+  it("starts afresh on another part: what was typed for one never shows for the other", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^check Étape de code/ }).click();
+    const check = screen.getByRole("complementary", { name: "check · Étape de code" });
+    await check.getByRole("textbox", { name: "Essais" }).fill("5");
+    // Leaving the field for the other part writes the first one.
+    await screen.getByRole("button", { name: /^notify Étape de code/ }).click();
+
+    const notify = screen.getByRole("complementary", { name: "notify · Étape de code" });
+    await expect.element(notify.getByRole("textbox", { name: "Essais" })).toHaveValue("");
+    await expect.poll(code, SOON).toContain("@Step({ attempts: 5 })\n  async check() {}");
+    // Its field, left, writes nothing.
+    await notify.getByRole("textbox", { name: "Essais" }).click();
+    await notify.getByRole("textbox", { name: "Identifiant" }).click();
+    expect(code()).toContain("@Step()\n  async notify() {}");
+    expect(notify.getByRole("alert").query()).toBeNull();
+  });
+
+  it("puts a field back on Échap, and closes the drawer on the next", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const attempts = drawer.getByRole("textbox", { name: "Essais" });
+    await attempts.fill("9");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(attempts).toHaveValue("3");
+    await expect.element(drawer).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
+    expect(formatRequests).toBe(0);
+    expect(code()).toContain("@Step({ attempts: 3 })");
+  });
+
+  it("shows a setting written as code, which a value then replaces", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^refund Étape de code/ }).click();
+    const refund = screen.getByRole("complementary", { name: "refund · Étape de code" });
+    const attempts = refund.getByRole("textbox", { name: "Essais" });
+    // The code is said, not offered to edit: what is typed is a value of its own.
+    await expect.element(attempts).toHaveValue("");
+    await expect
+      .element(attempts)
+      .toHaveAccessibleDescription(/^Écrit en code : MAX\. Une valeur ici le remplace\./);
+    // Left empty, it writes nothing.
+    await attempts.click();
+    await refund.getByRole("textbox", { name: "Identifiant" }).click();
+    expect(formatRequests).toBe(0);
+
+    await screen.getByRole("button", { name: /^shipped Attendre/ }).click();
+    const wait = screen.getByRole("complementary", { name: "shipped · Attendre" });
+    const timeout = wait.getByRole("textbox", { name: "Délai" });
+    await expect.element(timeout).toHaveValue("");
+    await expect.element(timeout).toHaveAccessibleDescription(/^Écrit en code : 60000\./);
+    await expect.element(timeout).not.toHaveAttribute("placeholder");
+    // It does not wait without end: no « Vide : … » for a setting the code gives.
+    await expect.element(timeout).not.toHaveAccessibleDescription(/Vide/);
+    await timeout.fill("2m");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(code, SOON)
+      .toContain('await waitFor(orderShippedEvent, { key: "shipped", timeout: "2m" });');
+  });
+
+  it("changes the code of a failure and keeps its message written as a template", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^Alors Échouer 404/ }).click();
+    const failure = screen.getByRole("complementary", { name: "404 · Échouer" });
+    const message = failure.getByRole("textbox", { name: "Message" });
+    // The template is said, not put in the field: an edit of it would write it as a text.
+    await expect.element(message).toHaveValue("");
+    await expect
+      .element(message)
+      .toHaveAccessibleDescription(
+        "Écrit en code : `Order ${input.order_id} not found`. Une valeur ici le remplace.",
+      );
+    await failure.getByRole("textbox", { name: "Code" }).fill("410");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .poll(code, SOON)
+      .toContain("throw new WorkflowError(410, `Order ${input.order_id} not found`);");
+    // A message typed replaces it with a text of its own.
+    await screen
+      .getByRole("complementary", { name: "410 · Échouer" })
+      .getByRole("textbox", { name: "Message" })
+      .fill("Unknown order");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(code, SOON).toContain('throw new WorkflowError(410, "Unknown order");');
+  });
+
+  it("sets what undoes a step in its own decorator, with neither adding nor removing", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: "Déplier Pour défaire : cancelRefund" }).click();
+    await screen.getByRole("button", { name: /^cancelRefund Étape de code/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "cancelRefund · Étape de code" });
+    await expect.element(drawer.getByRole("textbox", { name: "Essais" })).toHaveValue("5");
+    expect(drawer.getByRole("button", { name: "Ajouter après" }).query()).toBeNull();
+    expect(drawer.getByRole("button", { name: "Supprimer" }).query()).toBeNull();
+
+    await drawer.getByRole("textbox", { name: "Essais" }).fill("9");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(code, SOON).toContain("@Step({ attempts: 9 })\n  async cancelRefund()");
+    // The step it undoes is as it was.
+    expect(code()).toContain('@Step({ attempts: MAX, undo: "cancelRefund" })');
+  });
+});
+
+describe("adding, removing and renaming parts", () => {
+  it("removes a part from its drawer once asked, with what nothing reads any more", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await drawer.getByRole("button", { name: "Supprimer" }).click();
+    const asked = drawer.getByRole("group", { name: "Supprimer cette partie" });
+    await expect.element(asked).toBeVisible();
+    expect(asked.element().textContent).toContain(
+      "Les méthodes et les imports que plus rien n'utilise partent avec.",
+    );
+    // Annuler keeps it.
+    await asked.getByRole("button", { name: "Annuler" }).click();
+    expect(formatRequests).toBe(0);
+    await drawer.getByRole("button", { name: "Supprimer" }).click();
+    await drawer.getByRole("button", { name: "Oui, supprimer" }).click();
 
     await expect.poll(code, SOON).not.toContain("this.label()");
     expect(code()).not.toContain("async label()");
     expect(code()).not.toContain("@repo/workflow/runtime");
-    await expect
-      .element(screen.getByRole("complementary", { name: "label · Appel HTTP" }))
-      .not.toBeInTheDocument();
+    await expect.element(drawer).not.toBeInTheDocument();
     await expect
       .element(screen.getByRole("button", { name: /^label Appel HTTP/ }))
       .not.toBeInTheDocument();
@@ -276,11 +642,13 @@ describe("adding, removing and renaming parts", () => {
     await dialog.getByRole("textbox", { name: "Durée" }).fill("5m");
     await dialog.getByRole("button", { name: "Ajouter" }).click();
 
-    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(dialog, SOON).not.toBeInTheDocument();
     await expect
-      .poll(code)
+      .poll(code, SOON)
       .toContain('await this.label();\n        await sleep("5m", { key: "pause" });');
-    await expect.element(screen.getByRole("button", { name: /^pause Dormir 5m$/ })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /^pause Dormir 5m$/ }), SOON)
+      .toBeVisible();
 
     await screen.getByRole("button", { name: /^Essayer/ }).click();
     await screen.getByRole("button", { name: "Dans Toujours" }).click();
@@ -308,6 +676,18 @@ describe("adding, removing and renaming parts", () => {
     );
   });
 
+  it("adds at the end of a workflow that answers before what it returns", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: "Ajouter une partie" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("textbox", { name: "Nom de la méthode" }).fill("archive");
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+
+    await expect
+      .poll(code, SOON)
+      .toContain("    }\n    await this.archive();\n    return { refunded: true };");
+  });
+
   it("says in the dialog why a part cannot be added", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
@@ -316,8 +696,40 @@ describe("adding, removing and renaming parts", () => {
     await dialog.getByRole("textbox", { name: "Nom de la méthode" }).fill("label");
     await dialog.getByRole("button", { name: "Ajouter" }).click();
     await expect
-      .element(dialog.getByRole("alert"))
+      .element(dialog.getByRole("alert"), SOON)
       .toHaveTextContent("La classe a déjà une méthode label.");
+  });
+
+  it("ties the key a part needs to its field", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: "Ajouter une partie" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("combobox", { name: "Sorte" }).selectOptions("Dormir");
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+    const key = dialog.getByRole("textbox", { name: "Clé" });
+    await expect.element(key).toHaveAttribute("aria-invalid", "true");
+    await expect
+      .element(key)
+      .toHaveAccessibleDescription(
+        "Son nom dans le journal. Donnez-lui une clé : son nom dans le journal.",
+      );
+  });
+
+  it("says why when the writer fails, and the dialog still closes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(elementIndex.editWorkflow).mockImplementationOnce(() => {
+      throw new Error("A bug of the writer");
+    });
+    const screen = await open();
+    await screen.getByRole("button", { name: "Ajouter une partie" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("textbox", { name: "Nom de la méthode" }).fill("report");
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+    await expect
+      .element(dialog.getByRole("alert"), SOON)
+      .toHaveTextContent("Cette modification n'a pas pu s'écrire : faites-la dans la vue Code.");
+    await dialog.getByRole("button", { name: "Annuler" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
   });
 
   it("renames a step, its method and its calls, the drawer kept on it", async () => {
@@ -328,10 +740,155 @@ describe("adding, removing and renaming parts", () => {
 
     await expect.poll(code, SOON).toContain("await this.print();");
     expect(code()).toContain("async print() {");
-    await expect.element(screen.getByRole("button", { name: /^print Appel HTTP/ })).toBeVisible();
     await expect
-      .element(screen.getByRole("complementary", { name: "print · Appel HTTP" }))
+      .element(screen.getByRole("button", { name: /^print Appel HTTP/ }), SOON)
       .toBeVisible();
+    const drawer = screen.getByRole("complementary", { name: "print · Appel HTTP" });
+    await expect.element(drawer).toBeVisible();
+
+    // A new part takes the old name: the drawer stays on the renamed one.
+    await drawer.getByRole("button", { name: "Ajouter après" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("textbox", { name: "Nom de la méthode" }).fill("label");
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+    await expect.poll(code, SOON).toContain("await this.print();\n        await this.label();");
+    await expect
+      .element(screen.getByRole("button", { name: /^label Étape de code/ }), SOON)
+      .toBeVisible();
+    await expect.element(drawer).toBeVisible();
+  });
+
+  it("adds a part once the rename the click left lands, where the dialog says", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    await screen.getByRole("textbox", { name: "Identifiant" }).fill("printed_label");
+    // The click leaves the field, which renames the step: the end button waits for it.
+    await screen.getByRole("button", { name: "Ajouter une partie" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("combobox", { name: "Sorte" }).selectOptions("Dormir");
+    await dialog.getByRole("textbox", { name: "Clé" }).fill("pause");
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+
+    await expect.element(dialog, SOON).not.toBeInTheDocument();
+    await expect.poll(code, SOON).toContain('await sleep("1h", { key: "pause" });\n  }');
+    expect(code()).toContain("await this.printed_label();");
+  });
+
+  it("adds after a part the click that opened the dialog renamed", async () => {
+    const release = holdFormat();
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    await screen.getByRole("textbox", { name: "Identifiant" }).fill("print");
+    // The click leaves the field, which renames the step: the dialog opens on it as `label`.
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    const dialog = screen.getByRole("dialog", { name: "Ajouter une partie" });
+    await dialog.getByRole("combobox", { name: "Sorte" }).selectOptions("Dormir");
+    await dialog.getByRole("textbox", { name: "Clé" }).fill("pause");
+    await dialog.getByRole("textbox", { name: "Durée" }).fill("5m");
+    release();
+    await expect.poll(code, SOON).toContain("await this.print();");
+    await expect.element(dialog.getByRole("button", { name: "Ajouter" }), SOON).not.toBeDisabled();
+    await dialog.getByRole("button", { name: "Ajouter" }).click();
+
+    await expect.element(dialog, SOON).not.toBeInTheDocument();
+    await expect
+      .poll(code, SOON)
+      .toContain('await this.print();\n        await sleep("5m", { key: "pause" });');
+  });
+
+  it("moves the focus into the confirmation of a removal, and back when it is not made", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const remove = () => drawer.getByRole("button", { name: "Supprimer", exact: true });
+    await remove().click();
+    const asked = drawer.getByRole("group", { name: "Supprimer cette partie" });
+    // The safe choice first.
+    await expect
+      .poll(() => document.activeElement)
+      .toBe(asked.getByRole("button", { name: "Annuler" }).element());
+    // Échap there cancels it, and leaves the drawer open.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(asked).not.toBeInTheDocument();
+    await expect.element(drawer).toBeVisible();
+    await expect.poll(() => document.activeElement).toBe(remove().element());
+
+    await remove().click();
+    await asked.getByRole("button", { name: "Annuler" }).click();
+    await expect.poll(() => document.activeElement).toBe(remove().element());
+
+    // Refused: said, and the focus back on Supprimer.
+    vi.mocked(elementIndex.editWorkflow).mockImplementationOnce(() => ({
+      refused: "Cette partie ne se supprime pas ici.",
+    }));
+    await remove().click();
+    await drawer.getByRole("button", { name: "Oui, supprimer" }).click();
+    await expect
+      .element(drawer.getByRole("alert"), SOON)
+      .toHaveTextContent("Cette partie ne se supprime pas ici.");
+    await expect.poll(() => document.activeElement).toBe(remove().element());
+    expect(code()).toContain("await this.label();");
+  });
+});
+
+describe("an edit on its way when the pane goes", () => {
+  it("is saved in the draft of its file, and said", async () => {
+    const release = holdFormat();
+    const screen = await open();
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    await screen.getByRole("textbox", { name: "Durée" }).fill("2h");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+
+    await screen.router.navigate({
+      to: "/projects/$project/editor",
+      params: { project: "boutique" },
+      search: { path: REFUND_ORDER },
+    });
+    await expect
+      .element(screen.getByRole("button", { name: /^refund Étape de code/ }), SOON)
+      .toBeVisible();
+    release();
+
+    await expect
+      .poll(() => saves.at(-1), SOON)
+      .toContain('await sleep("2h", { key: "cool_down" });');
+    await expect
+      .element(
+        screen.getByText("Modification enregistrée dans le brouillon de ship-order.workflow.ts."),
+      )
+      .toBeInTheDocument();
+  });
+
+  it("says so when it could not be written", async () => {
+    const release = holdFormat();
+    const screen = await open();
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    await screen.getByRole("textbox", { name: "Durée" }).fill("2h");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    // Typed in the code meanwhile: the edit no longer fits it.
+    await screen.getByRole("button", { name: "Code", exact: true }).click();
+    await userEvent.click(document.querySelector(".cm-content")!);
+    await userEvent.keyboard("x");
+
+    await screen.router.navigate({
+      to: "/projects/$project/editor",
+      params: { project: "boutique" },
+      search: { path: REFUND_ORDER },
+    });
+    await expect.poll(code, SOON).toContain('slug: "refund-order"');
+    release();
+
+    await expect
+      .element(
+        screen.getByText(
+          "Une modification de ship-order.workflow.ts n'a pas pu s'écrire : Le code a changé pendant la modification : réessayez.",
+        ),
+        SOON,
+      )
+      .toBeInTheDocument();
   });
 });
 
@@ -356,8 +913,101 @@ describe("a protected branch", () => {
     const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
     await expect.element(drawer.getByText(/^Lecture seule : branche protégée/)).toBeVisible();
     await expect.element(drawer.getByRole("textbox", { name: "Essais" })).toBeDisabled();
+    // A choice is said disabled, to the keyboard too.
+    await expect
+      .element(drawer.getByRole("button", { name: "Continuer avec une valeur" }))
+      .toHaveAttribute("aria-disabled", "true");
     expect(drawer.getByRole("button", { name: "Supprimer" }).query()).toBeNull();
     expect(drawer.getByRole("button", { name: "Ajouter après" }).query()).toBeNull();
     expect(screen.getByRole("button", { name: "Ajouter une partie" }).query()).toBeNull();
+  });
+});
+
+describe("how an edit made meanwhile moves the offsets of the next", () => {
+  const BASE = "0123456789";
+
+  it("moves what follows a change, keeps what precedes it, and loses what it replaced", () => {
+    const map = throughChanges([{ from: 2, to: 4, insert: "abcd" }]);
+    expect(map(1)).toBe(1);
+    expect(map(4)).toBe(6);
+    expect(map(8)).toBe(10);
+    expect(map(2)).toBeUndefined();
+    expect(map(3)).toBeUndefined();
+    // Something inserted where a part starts goes before it.
+    expect(throughChanges([{ from: 5, to: 5, insert: "xy" }])(5)).toBe(7);
+  });
+
+  it("reads the formatter's change from its two texts", () => {
+    const map = throughText(BASE, "01xx23456789");
+    expect(map(1)).toBe(1);
+    expect(map(2)).toBe(4);
+    expect(throughText("0123", "0ab3")(2)).toBeUndefined();
+  });
+
+  it("finds a part again in the formatted text when the formatter changed above and below it", () => {
+    const before = `${UNTIDY}\n`;
+    const startsIn = (text: string) => {
+      const workflow = elementIndex
+        .readFile(SHIP_ORDER, text)
+        .elements.find((element) => element.kind === "workflow");
+      const starts: number[] = [];
+      const visit = (nodes: elementIndex.OutlineNode[]) => {
+        for (const node of nodes) {
+          starts.push(node.at.from);
+          if (node.kind === "group" || node.kind === "for") visit(node.body);
+          if (node.kind === "try") visit([...node.try, ...node.catch, ...node.finally]);
+          if (node.kind === "if") visit([...node.checks, ...node.whenTrue, ...node.whenFalse]);
+          if (node.kind === "step") visit(node.undo);
+        }
+      };
+      visit(workflow?.kind === "workflow" ? workflow.outline : []);
+      return starts;
+    };
+    const parts = startsIn(before);
+    expect(parts.length).toBeGreaterThan(5);
+    // The two texts share neither the line of the import nor the end: nothing between is kept.
+    expect(parts.map(throughText(before, TEXT)).every((at) => at === undefined)).toBe(true);
+    const map = throughFormat(SHIP_ORDER, before, TEXT);
+    expect(parts.map(map)).toEqual(startsIn(TEXT));
+    // What is not where a part starts is still lost.
+    expect(map(before.indexOf("carrier.example"))).toBeUndefined();
+  });
+
+  it("carries an edit over those that landed since it was read, and not over typing", () => {
+    const landed = [
+      { base: BASE, next: `ab${BASE}`, map: throughText(BASE, `ab${BASE}`) },
+      { base: `ab${BASE}`, next: `ab${BASE}c`, map: throughText(`ab${BASE}`, `ab${BASE}c`) },
+    ];
+    expect(carry(landed, BASE, `ab${BASE}c`)?.(3)).toBe(5);
+    expect(carry(landed, BASE, BASE)?.(3)).toBe(3);
+    // The text changed otherwise: by typing.
+    expect(carry(landed, BASE, `ab${BASE}cd`)).toBeUndefined();
+    expect(carry(landed, "typed", `ab${BASE}c`)).toBeUndefined();
+  });
+
+  it("moves each offset an edit names, and gives up when its part went", () => {
+    const map = (offset: number) => (offset === 0 ? undefined : offset + 10);
+    expect(moveEdit({ kind: "remove", at: 4, undo: true }, map)).toEqual({
+      kind: "remove",
+      at: 14,
+      undo: true,
+    });
+    const part = { kind: "try" } as const;
+    expect(moveEdit({ kind: "insert", place: { after: 2 }, part }, map)).toEqual({
+      kind: "insert",
+      place: { after: 12 },
+      part,
+    });
+    expect(moveEdit({ kind: "insert", place: { first: 3, branch: "catch" }, part }, map)).toEqual({
+      kind: "insert",
+      place: { first: 13, branch: "catch" },
+      part,
+    });
+    expect(moveEdit({ kind: "insert", place: { last: "run" }, part }, map)).toEqual({
+      kind: "insert",
+      place: { last: "run" },
+      part,
+    });
+    expect(moveEdit({ kind: "remove", at: 0 }, map)).toBeUndefined();
   });
 });

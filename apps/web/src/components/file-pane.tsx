@@ -1,10 +1,3 @@
-import {
-  applyChanges,
-  type Edit,
-  editWorkflow,
-  type OutlineNode,
-  type PartPlace,
-} from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
 import {
@@ -21,7 +14,6 @@ import {
 
 import {
   discardDraft,
-  formatRepositoryFile,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
   mergeDraft,
@@ -36,9 +28,10 @@ import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
 import { AddPartDialog, type KnownEvent } from "#src/components/organigram/add-part-dialog";
 import { Organigram } from "#src/components/organigram/organigram";
-import { findChosen, nodeId, pathTo } from "#src/components/organigram/outline-words";
+import { nodeId, undoesStep } from "#src/components/organigram/outline-words";
 import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
+import { useVisualEdits } from "#src/components/organigram/use-visual-edits";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -180,19 +173,17 @@ export function FilePane({
   const pile = workflow !== undefined && view === "pile";
   // The code stays mounted behind the two views that read it, with its caret and its history.
   const codeHidden = organigram || pile;
-  // The part whose drawer is open: found again in each reading, its place moving with the text.
-  const [chosenRef, setChosenRef] = useState<{
-    id: string;
-    kind: OutlineNode["kind"];
-    path: number[];
-  }>();
-  const chosen = workflow && chosenRef ? findChosen(workflow.outline, chosenRef) : undefined;
-  const setChosen = (node: OutlineNode | undefined) =>
-    setChosenRef(
-      node && workflow
-        ? { id: nodeId(node), kind: node.kind, path: pathTo(workflow.outline, node) ?? [] }
-        : undefined,
-    );
+  // The part whose drawer is open, the part being added, and the edits they write (ADR 0019).
+  const visual = useVisualEdits({
+    projectId: project.id,
+    branch,
+    path,
+    outline,
+    editor: handle,
+    readOnly,
+    saveDetached: (text) => queue.save(latest.current.persist(text)),
+  });
+  const { chosen } = visual;
   // The fields of the event that starts it, for the trigger node: the index of the branch knows them.
   const startedBy = index.data?.elements.find(
     (element) =>
@@ -207,65 +198,33 @@ export function FilePane({
     if (!codeHidden) requestAnimationFrame(() => handle.current?.measure());
   }, [codeHidden]);
   const showCode = (line: number) => {
-    setChosen(undefined);
+    visual.close();
     setPreferences({ editorView: "code" });
     // The editor stays mounted behind the organigramme: it only has to show, then move.
     requestAnimationFrame(() => handle.current?.goTo(line));
   };
-  // The events of its application it can wait for or emit, as the file would import them.
-  const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
-  const events: KnownEvent[] = (index.data?.elements ?? [])
-    .flatMap((element) =>
-      element.kind === "event" &&
-      element.name !== undefined &&
-      element.declaredAs !== undefined &&
-      appSource !== undefined &&
-      element.path.startsWith(appSource)
-        ? [
-            {
-              name: element.name,
-              local: element.declaredAs,
-              from: `#src/${element.path.slice(appSource.length).replace(/\.ts$/, "")}`,
-            },
-          ]
-        : [],
-    )
-    .toSorted((a, b) => a.name.localeCompare(b.name));
-  const [adding, setAdding] = useState<{ place: PartPlace; where: string }>();
-  const addAtEnd = () => {
-    const last = workflow?.outline.at(-1);
-    setAdding(
-      last
-        ? { place: { after: last.at.from }, where: "À la fin du workflow." }
-        : { place: { first: "run" }, where: "Au début du workflow." },
-    );
-  };
-
-  const choose = (node: OutlineNode) =>
-    setChosen(chosen && nodeId(chosen) === nodeId(node) ? undefined : node);
-
-  /**
-   * A visual edit (ADR 0019, revised): the writer's changes to the text the outline was read in,
-   * the file as the project's formatter leaves it, then the editor's text, as typing would.
-   */
-  const editPart = async (edit: Edit): Promise<string | undefined> => {
-    const editor = handle.current;
-    if (!outline || !editor) return "Le fichier se lit encore : réessayez dans un instant.";
-    const base = outline.text;
-    if (editor.text() !== base) return "Le code change encore : réessayez dans un instant.";
-    const result = editWorkflow(path, base, edit);
-    if ("refused" in result) return result.refused;
-    const written = applyChanges(base, result.changes);
-    let next = written;
-    try {
-      next = (await formatRepositoryFile(project.id, { branch, path, content: written })).content;
-    } catch {
-      // No formatter to be had: the change as the writer wrote it, which the code reads alike.
-    }
-    if (editor.text() !== base) return "Le code a changé pendant la modification : réessayez.";
-    editor.replace(next);
-    return undefined;
-  };
+  // The events of its application it can wait for or emit, as the file would import them: once
+  // per index, not at each keystroke.
+  const events = useMemo(() => {
+    const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
+    return (index.data?.elements ?? [])
+      .flatMap((element): KnownEvent[] =>
+        element.kind === "event" &&
+        element.name !== undefined &&
+        element.declaredAs !== undefined &&
+        appSource !== undefined &&
+        element.path.startsWith(appSource)
+          ? [
+              {
+                name: element.name,
+                local: element.declaredAs,
+                from: "#src/" + element.path.slice(appSource.length).replace(/\.ts$/, ""),
+              },
+            ]
+          : [],
+      )
+      .toSorted((a, b) => a.name.localeCompare(b.name));
+  }, [index.data, path]);
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -320,8 +279,8 @@ export function FilePane({
     },
     [queue],
   );
-  // Closing the tab while a save waits asks first.
-  const unsaved = queued || save.state === "saving";
+  // Closing the tab while a save waits, or an edit on its way, asks first.
+  const unsaved = queued || save.state === "saving" || visual.editing;
   useEffect(() => {
     if (!unsaved) return;
     const hold = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -558,6 +517,10 @@ export function FilePane({
     });
   }
   if (merged !== undefined) notices.push({ key: "merged", tone: "info", content: merged });
+  // What the formatter said of an edit made with no drawer open: an addition at the end.
+  if (visual.notice !== undefined && !(codeHidden && chosen)) {
+    notices.push({ key: "format", tone: "warn", content: visual.notice });
+  }
   for (const problem of elementFile?.problems ?? []) {
     notices.push({
       key: `element:${problem.code}:${problem.at?.from ?? 0}`,
@@ -590,7 +553,7 @@ export function FilePane({
               inputFields={triggerFields}
               drawerOpen={chosen !== undefined}
               selected={chosen ? nodeId(chosen) : undefined}
-              onSelect={choose}
+              onSelect={visual.choose}
             />
           ) : (
             <Pile
@@ -599,29 +562,33 @@ export function FilePane({
               inputFields={triggerFields}
               drawerOpen={chosen !== undefined}
               selected={chosen ? nodeId(chosen) : undefined}
-              onSelect={choose}
-              onAddAtEnd={readOnly === undefined ? addAtEnd : undefined}
+              onSelect={visual.choose}
+              onAddAtEnd={visual.addAtEnd}
             />
           )}
-          {adding && (
+          {visual.adding && (
             <AddPartDialog
-              open
+              open={visual.adding.open}
               onOpenChange={(open) => {
-                if (!open) setAdding(undefined);
+                if (!open) visual.stopAdding();
               }}
-              where={adding.where}
-              place={adding.place}
+              where={visual.adding.where}
               events={events}
-              onAdd={(place, part) => editPart({ kind: "insert", place, part })}
+              waiting={visual.editing}
+              onAdd={visual.submitAdd}
             />
           )}
-          {chosen && (
+          {chosen && workflow && (
             <StepDrawer
+              key={visual.serial}
               node={chosen}
-              onClose={() => setChosen(undefined)}
+              undoing={undoesStep(workflow.outline, chosen)}
+              onClose={visual.close}
               onShowCode={showCode}
-              onEdit={editPart}
-              onAdd={(place, where) => setAdding({ place, where })}
+              onEdit={visual.edit}
+              onAdd={visual.add}
+              busy={visual.editing}
+              notice={visual.notice}
               readOnly={readOnly}
             />
           )}

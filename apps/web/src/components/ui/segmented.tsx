@@ -23,6 +23,7 @@ export function Segmented<Value extends string | number | boolean>({
   onChange,
   size = "default",
   className,
+  disabled = false,
   "aria-describedby": describedBy,
 }: {
   label: string;
@@ -32,6 +33,11 @@ export function Segmented<Value extends string | number | boolean>({
   /** `sm`: 28 px, as tall as the chips and the fields of a toolbar; its options 24 px. */
   size?: "default" | "sm";
   className?: string;
+  /**
+   * Shown, reached with the keyboard and said disabled, but no option is taken: `aria-disabled`,
+   * not `disabled`, so that the focus stays where it is.
+   */
+  disabled?: boolean;
   /** What says more of the choice: the hint of a setting. */
   "aria-describedby"?: string | undefined;
 }) {
@@ -83,6 +89,7 @@ export function Segmented<Value extends string | number | boolean>({
       className={cn(
         "relative isolate inline-flex max-w-full rounded-lg border bg-muted/40",
         size === "sm" ? "p-px text-xs" : "p-0.5 text-sm",
+        disabled && "opacity-50",
         className,
       )}
     >
@@ -107,7 +114,10 @@ export function Segmented<Value extends string | number | boolean>({
           type="button"
           data-option=""
           aria-pressed={option.value === value}
-          onClick={() => onChange(option.value)}
+          aria-disabled={disabled || undefined}
+          onClick={() => {
+            if (!disabled) onChange(option.value);
+          }}
           className={cn(
             pressable,
             size === "sm" ? "px-2" : "px-2.5 py-1",

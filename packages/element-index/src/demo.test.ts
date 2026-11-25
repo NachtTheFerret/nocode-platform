@@ -1,27 +1,14 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-
 import { describe, expect, it } from "vitest";
 
 import { indexProject } from "./index";
+import { demoFiles } from "./test-corpus";
 import type { IndexedWorkflow, OutlineNode } from "./types";
 
 // A project written by hand, as a person would (fixtures/demo, a shop that compiles against the
 // generated base): the reader must find every workflow, its trigger and its outline, and nothing
 // wrong but what the demo gets wrong on purpose.
 
-const ROOT = join(import.meta.dirname, "../fixtures/demo");
-const walk = (folder: string): string[] =>
-  readdirSync(folder).flatMap((name) => {
-    const path = join(folder, name);
-    return statSync(path).isDirectory() ? walk(path) : [path];
-  });
-const index = indexProject(
-  walk(ROOT).map((path) => ({
-    path: relative(ROOT, path).replaceAll("\\", "/"),
-    text: readFileSync(path, "utf8"),
-  })),
-);
+const index = indexProject(demoFiles());
 const workflow = (slug: string, version = 1) => {
   const found = index.elements.find(
     (element): element is IndexedWorkflow =>

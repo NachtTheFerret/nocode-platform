@@ -20,6 +20,16 @@ export type Trigger =
   | { type: "manual" }
   | { type: "unknown" };
 
+/** An option of a part the reader reads as a literal. */
+export type CodeOption = "attempts" | "backoff" | "duration" | "timeout" | "status" | "message";
+
+/**
+ * The options of a part present in its code in another form than the literal the reader reads
+ * (a constant, a number of milliseconds, a template, a variable): their source text, as written.
+ * An option the code does not give is absent here too.
+ */
+export type AsCode = Partial<Record<CodeOption, string>>;
+
 /**
  * What a workflow does, in the order of its code: its calls to the engine (each with its key),
  * its conditions, loops, failures and answer, and the rest as code. It is written as plain code:
@@ -50,7 +60,7 @@ export type OutlineNode =
       whenFalse: OutlineNode[];
     }
   | { kind: "for"; at: Location; over: string; body: OutlineNode[] }
-  | { kind: "fail"; at: Location; status?: number; message?: string }
+  | { kind: "fail"; at: Location; status?: number; message?: string; asCode?: AsCode }
   /** `leaves`: the key of the group a return in its function leaves; the run goes on after it. */
   | { kind: "return"; at: Location; value: string; leaves?: string }
   | { kind: "code"; at: Location };
@@ -81,10 +91,12 @@ export type KeyedNode = {
       emits?: string[];
       /** Events it emits given by their definition, until the project names them. */
       emitReferences?: Reference[];
+      /** Its attempts and its backoff, when written otherwise. */
+      asCode?: AsCode;
       undo: OutlineNode[];
     }
-  | { kind: "sleep"; duration?: string }
-  | { kind: "wait"; event?: string; reference?: Reference; timeout?: string }
+  | { kind: "sleep"; duration?: string; asCode?: AsCode }
+  | { kind: "wait"; event?: string; reference?: Reference; timeout?: string; asCode?: AsCode }
   /** `group(name, …)`: its name prefixes the keys of what it holds, and bounds `rollback()`. */
   | { kind: "group"; body: OutlineNode[] }
 );

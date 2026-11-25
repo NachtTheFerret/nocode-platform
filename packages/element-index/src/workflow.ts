@@ -1,7 +1,24 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { argumentsOf, awaited, children, findAll, initializerOf, type Source } from "./syntax";
-import type { KeyedNode, Location, OutlineNode, Reference, Trigger } from "./types";
+import {
+  argumentsOf,
+  awaited,
+  children,
+  findAll,
+  ifBranches,
+  initializerOf,
+  returnedValue,
+  type Source,
+} from "./syntax";
+import type {
+  AsCode,
+  CodeOption,
+  KeyedNode,
+  Location,
+  OutlineNode,
+  Reference,
+  Trigger,
+} from "./types";
 
 /**
  * What a workflow imports from the engine (ADR 0023). Its code is plain code: the reader knows no
@@ -45,6 +62,8 @@ function joinCounts(place: Place, ...paths: Map<string, number>[]) {
 export interface StepMethod {
   name: string;
   node: SyntaxNode;
+  /** The call of its decorator: `Step({ … })`. */
+  decorator: SyntaxNode;
   settings: Map<string, SyntaxNode>;
   body: SyntaxNode | null;
 }
@@ -90,6 +109,12 @@ export function pathOf(node: SyntaxNode | null | undefined, source: Source): str
   const property = node.lastChild;
   if (!head || property?.name !== "PropertyName") return undefined;
   return [...head, source.of(property)];
+}
+
+/** `x` for `this.x`; undefined for anything else. */
+export function thisMember(node: SyntaxNode | null | undefined, source: Source) {
+  const path = pathOf(node, source);
+  return path?.length === 2 && path[0] === "this" ? path[1] : undefined;
 }
 
 /** `sleep(…)`, a primitive of the engine the file imports. */
@@ -167,6 +192,31 @@ function skipOf(failure: Map<string, SyntaxNode>, source: Source) {
     : {};
 }
 
+/**
+ * The options given in another form than the literal the reader reads: their text, as written.
+ * Each option is given here only when the reader could not read it.
+ */
+function asCodeOf(
+  source: Source,
+  options: Partial<Record<CodeOption, SyntaxNode | null | undefined>>,
+): { asCode?: AsCode } {
+  const asCode: AsCode = {};
+  for (const [option, node] of Object.entries(options) as [CodeOption, SyntaxNode | undefined][]) {
+    if (node) asCode[option] = source.of(node);
+  }
+  return Object.keys(asCode).length > 0 ? { asCode } : {};
+}
+
+/** The attempts and the backoff of a step, when its options give them otherwise. */
+function stepAsCode(settings: Map<string, SyntaxNode>, source: Source) {
+  const attempts = settings.get("attempts");
+  const backoff = settings.get("backoff");
+  return asCodeOf(source, {
+    attempts: typeof source.literal(attempts) === "number" ? undefined : attempts,
+    backoff: source.string(backoff) === undefined ? backoff : undefined,
+  });
+}
+
 /** Whether some parts are all code: some code, and nothing else. */
 function onlyCode(...lists: OutlineNode[][]): boolean {
   const nodes = lists.flat();
@@ -237,8 +287,7 @@ class OutlineReader {
       case "ThrowStatement":
         return [this.failure(node)];
       case "ReturnStatement": {
-        const value = node.firstChild?.nextSibling;
-        const given = value && value.name !== ";" ? value : undefined;
+        const given = returnedValue(node);
         // `return this.charge(order)`: the step, then the answer.
         const called = given ? this.call(awaited(given), place) : undefined;
         return [
@@ -308,8 +357,14 @@ class OutlineReader {
       }
       case "sleep": {
         const key = this.source.string(this.source.properties(second).get("key")) ?? "sleep";
+        const duration = this.source.string(first);
         return [
-          { ...this.keyed(place, key, at), kind: "sleep", duration: this.source.string(first) },
+          {
+            ...this.keyed(place, key, at),
+            kind: "sleep",
+            duration,
+            ...asCodeOf(this.source, { duration: duration === undefined ? first : undefined }),
+          },
         ];
       }
       case "waitFor": {
@@ -318,12 +373,16 @@ class OutlineReader {
         const key =
           this.source.string(options.get("key")) ??
           `wait:${event.event ?? event.reference?.local ?? "?"}`;
+        const timeout = this.source.string(options.get("timeout"));
         return [
           {
             ...this.keyed(place, key, at),
             kind: "wait",
             ...event,
-            timeout: this.source.string(options.get("timeout")),
+            timeout,
+            ...asCodeOf(this.source, {
+              timeout: timeout === undefined ? options.get("timeout") : undefined,
+            }),
           },
         ];
       }
@@ -410,6 +469,7 @@ class OutlineReader {
       ...(backoff === undefined ? {} : { backoff }),
       ...skipOf(this.source.properties(settings.get("onFailure")), this.source),
       ...this.emissions(method.body),
+      ...stepAsCode(settings, this.source),
       undo,
     };
   }
@@ -436,6 +496,7 @@ class OutlineReader {
       ...skipOf(this.source.properties(settings.get("onFailure")), this.source),
       // A transaction emits from inside its function: its emissions leave with its writes.
       ...this.emissions(functionParts(fn, this.source)?.body),
+      ...stepAsCode(settings, this.source),
       // What undoes a step is a method: a step written in place has none.
       undo: [],
     };
@@ -476,17 +537,12 @@ class OutlineReader {
   }
 
   private condition(node: SyntaxNode, place: Place): OutlineNode {
-    const test = node.getChild("ParenthesizedExpression");
+    const { test, thenBranch: then, elseBranch: otherwise } = ifBranches(node);
     const checks = test
       ? findAll(test, (candidate) => candidate.name === "CallExpression").flatMap(
           (call) => this.call(call, place) ?? [],
         )
       : [];
-    // Nodes are made again at each access: they are compared by place, not by identity.
-    const branches = children(node).filter(
-      (child) => child.from !== test?.from && child.name !== "if" && child.name !== "else",
-    );
-    const [then, otherwise] = branches;
     // Each branch counts from where the condition is; after it, from the furthest either went.
     const whenTrue = { ...place, counts: new Map(place.counts) };
     const whenFalse = { ...place, counts: new Map(place.counts) };
@@ -526,13 +582,16 @@ class OutlineReader {
     }
     const [status, message] = argumentsOf(thrown);
     const code = this.source.literal(status);
+    const text = this.source.string(message);
     return {
       kind: "fail",
       at: this.source.at(node),
       ...(typeof code === "number" ? { status: code } : {}),
-      ...(this.source.string(message) === undefined
-        ? {}
-        : { message: this.source.string(message) }),
+      ...(text === undefined ? {} : { message: text }),
+      ...asCodeOf(this.source, {
+        status: typeof code === "number" ? undefined : status,
+        message: text === undefined ? message : undefined,
+      }),
     };
   }
 }

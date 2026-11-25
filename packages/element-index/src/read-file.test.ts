@@ -358,6 +358,46 @@ export class OrdersModule {}`,
     ]);
   });
 
+  it("keeps the text of an option written otherwise than the literal it reads", () => {
+    const text = `import { sleep, Step, waitFor, WorkflowError } from "@repo/workflow";
+
+import { paidEvent } from "#src/orders/paid.event";
+
+@Workflow({ slug: "pay", trigger: { type: "manual" } })
+export class PayWorkflow {
+  async run(input: { id: string }) {
+    await this.charge();
+    await sleep(5000, { key: "pause" });
+    await sleep("1h", { key: "rest" });
+    const paid = await waitFor(paidEvent, { key: "paid", timeout: 60_000 });
+    if (!paid) throw new WorkflowError(STATUS, \`Late \${input.id}\`);
+  }
+
+  @Step({ attempts: MAX, backoff: 2000 })
+  async charge() {}
+}
+`;
+    const read = readFile("apps/api/src/orders/pay.workflow.ts", text).elements[0];
+    const nodes: OutlineNode[] = [];
+    if (read?.kind === "workflow") {
+      for (const node of read.outline) {
+        nodes.push(node);
+        if (node.kind === "if") nodes.push(...node.whenTrue);
+      }
+    }
+    const [charge, pause, rest, paid, , fail] = nodes;
+    expect(charge).toMatchObject({ kind: "step", asCode: { attempts: "MAX", backoff: "2000" } });
+    expect(charge).not.toHaveProperty("attempts");
+    expect(pause).toMatchObject({ kind: "sleep", asCode: { duration: "5000" } });
+    expect(rest).toMatchObject({ kind: "sleep", duration: "1h" });
+    expect(rest).not.toHaveProperty("asCode");
+    expect(paid).toMatchObject({ kind: "wait", asCode: { timeout: "60_000" } });
+    expect(fail).toMatchObject({
+      kind: "fail",
+      asCode: { status: "STATUS", message: "`Late ${input.id}`" },
+    });
+  });
+
   it("reads drafts over the files of the branch, without changing what was read", () => {
     const read = [readFile(event.path, event.text), readFile(workflow.path, workflow.text)];
 

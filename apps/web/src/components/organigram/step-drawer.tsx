@@ -3,9 +3,13 @@ import { Code, X } from "lucide-react";
 import { useEffect } from "react";
 
 import { describe, lines } from "#src/components/organigram/outline-words";
+import { type MakeEdit, PartSettings } from "#src/components/organigram/part-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { cn } from "#src/lib/utils";
+
+/** The parts whose settings the drawer writes. */
+const SETTINGS = new Set<OutlineNode["kind"]>(["step", "sleep", "wait", "fail", "rollback"]);
 
 /** A line of the drawer: what, then its value. */
 function Row({
@@ -26,17 +30,23 @@ function Row({
 }
 
 /**
- * The drawer of a part of the organigramme or the pile, read only: what the code says of it, and
- * the way to its line in the Code view. Échap closes it.
+ * The drawer of a part of the organigramme or the pile: its settings, which it writes in the code
+ * (ADR 0019), what the code says of it, and the way to its line in the Code view. Échap closes it.
  */
 export function StepDrawer({
   node,
   onClose,
   onShowCode,
+  onEdit,
+  readOnly,
 }: {
   node: OutlineNode;
   onClose: () => void;
   onShowCode: (line: number) => void;
+  /** Writes an edit in the code; none: the drawer only reads. */
+  onEdit?: MakeEdit | undefined;
+  /** Why the file is read only here: a protected branch, a generated file. */
+  readOnly?: string | undefined;
 }) {
   const { icon: Icon, type, title, detail } = describe(node);
   // A step written as a method is read in its method, not where run calls it (ADR 0023).
@@ -65,42 +75,51 @@ export function StepDrawer({
           <X aria-hidden />
         </IconButton>
       </div>
-      <dl className="flex flex-col gap-4 overflow-auto p-4">
-        {"fullKey" in node && (
-          <Row term="Clé dans le journal" mono>
-            {node.fullKey}
-          </Row>
+      <div className="flex flex-col gap-5 overflow-auto p-4">
+        {onEdit && SETTINGS.has(node.kind) && (
+          <section aria-label="Réglages" className="flex flex-col gap-4">
+            {readOnly !== undefined && (
+              <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
+            )}
+            <PartSettings node={node} disabled={readOnly !== undefined} onEdit={onEdit} />
+          </section>
         )}
-        {detail && node.kind !== "if" && (
-          <Row
-            term={node.kind === "step" && node.does === "function" ? "Fonction appelée" : "Détail"}
-            mono
-          >
-            {detail}
-          </Row>
-        )}
-        {node.kind === "step" && node.attempts !== undefined && (
-          <Row term="Essais">{node.attempts}</Row>
-        )}
-        {node.kind === "step" && node.emits && node.emits.length > 0 && (
-          <Row term="Émet" mono>
-            {node.emits.join(", ")}
-          </Row>
-        )}
-        {node.kind === "if" && (
-          <Row term="Condition" mono>
-            {node.condition}
-          </Row>
-        )}
-        {node.kind === "for" && (
-          <Row term="Pour chaque élément de" mono>
-            {node.over}
-          </Row>
-        )}
-        <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>{lines(place)}</Row>
-        <p className="text-xs text-muted-foreground">
-          Lecture seule : l'organigramme et la pile ne modifient pas encore le workflow.
-        </p>
+        <dl className="flex flex-col gap-4">
+          {"fullKey" in node && (
+            <Row term="Clé dans le journal" mono>
+              {node.fullKey}
+            </Row>
+          )}
+          {detail && node.kind !== "if" && (
+            <Row
+              term={
+                node.kind === "step" && node.does === "function" ? "Fonction appelée" : "Détail"
+              }
+              mono
+            >
+              {detail}
+            </Row>
+          )}
+          {!onEdit && node.kind === "step" && node.attempts !== undefined && (
+            <Row term="Essais">{node.attempts}</Row>
+          )}
+          {node.kind === "step" && node.emits && node.emits.length > 0 && (
+            <Row term="Émet" mono>
+              {node.emits.join(", ")}
+            </Row>
+          )}
+          {node.kind === "if" && (
+            <Row term="Condition" mono>
+              {node.condition}
+            </Row>
+          )}
+          {node.kind === "for" && (
+            <Row term="Pour chaque élément de" mono>
+              {node.over}
+            </Row>
+          )}
+          <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>{lines(place)}</Row>
+        </dl>
         <Button
           variant="outline"
           size="sm"
@@ -109,7 +128,7 @@ export function StepDrawer({
         >
           <Code aria-hidden /> Voir dans le code
         </Button>
-      </dl>
+      </div>
     </aside>
   );
 }

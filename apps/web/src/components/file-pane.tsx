@@ -1,4 +1,4 @@
-import type { OutlineNode } from "@repo/element-index";
+import { applyChanges, type Edit, editWorkflow, type OutlineNode } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
 import {
@@ -15,6 +15,7 @@ import {
 
 import {
   discardDraft,
+  formatRepositoryFile,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
   mergeDraft,
@@ -28,7 +29,7 @@ import { ElementHeading, useElementFile, withKnownTrigger } from "#src/component
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
 import { Organigram } from "#src/components/organigram/organigram";
-import { nodeId } from "#src/components/organigram/outline-words";
+import { findChosen, nodeId, pathTo } from "#src/components/organigram/outline-words";
 import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { repositoryRefusal } from "#src/components/repository-settings";
@@ -172,7 +173,19 @@ export function FilePane({
   const pile = workflow !== undefined && view === "pile";
   // The code stays mounted behind the two views that read it, with its caret and its history.
   const codeHidden = organigram || pile;
-  const [chosen, setChosen] = useState<OutlineNode>();
+  // The part whose drawer is open: found again in each reading, its place moving with the text.
+  const [chosenRef, setChosenRef] = useState<{
+    id: string;
+    kind: OutlineNode["kind"];
+    path: number[];
+  }>();
+  const chosen = workflow && chosenRef ? findChosen(workflow.outline, chosenRef) : undefined;
+  const setChosen = (node: OutlineNode | undefined) =>
+    setChosenRef(
+      node && workflow
+        ? { id: nodeId(node), kind: node.kind, path: pathTo(workflow.outline, node) ?? [] }
+        : undefined,
+    );
   // The fields of the event that starts it, for the trigger node: the index of the branch knows them.
   const startedBy = index.data?.elements.find(
     (element) =>
@@ -193,7 +206,30 @@ export function FilePane({
     requestAnimationFrame(() => handle.current?.goTo(line));
   };
   const choose = (node: OutlineNode) =>
-    setChosen((current) => (current && nodeId(current) === nodeId(node) ? undefined : node));
+    setChosen(chosen && nodeId(chosen) === nodeId(node) ? undefined : node);
+
+  /**
+   * A visual edit (ADR 0019, revised): the writer's changes to the text the outline was read in,
+   * the file as the project's formatter leaves it, then the editor's text, as typing would.
+   */
+  const editPart = async (edit: Edit): Promise<string | undefined> => {
+    const editor = handle.current;
+    if (!outline || !editor) return "Le fichier se lit encore : réessayez dans un instant.";
+    const base = outline.text;
+    if (editor.text() !== base) return "Le code change encore : réessayez dans un instant.";
+    const result = editWorkflow(path, base, edit);
+    if ("refused" in result) return result.refused;
+    const written = applyChanges(base, result.changes);
+    let next = written;
+    try {
+      next = (await formatRepositoryFile(project.id, { branch, path, content: written })).content;
+    } catch {
+      // No formatter to be had: the change as the writer wrote it, which the code reads alike.
+    }
+    if (editor.text() !== base) return "Le code a changé pendant la modification : réessayez.";
+    editor.replace(next);
+    return undefined;
+  };
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -531,7 +567,13 @@ export function FilePane({
             />
           )}
           {chosen && (
-            <StepDrawer node={chosen} onClose={() => setChosen(undefined)} onShowCode={showCode} />
+            <StepDrawer
+              node={chosen}
+              onClose={() => setChosen(undefined)}
+              onShowCode={showCode}
+              onEdit={editPart}
+              readOnly={readOnly}
+            />
           )}
         </div>
       )}

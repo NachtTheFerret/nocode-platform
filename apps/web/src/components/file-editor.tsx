@@ -1,4 +1,4 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import {
@@ -70,6 +70,13 @@ const filling = EditorView.theme({
 export interface FileEditorHandle {
   search: () => void;
   focus: () => void;
+  /** The text the editor holds now. */
+  text: () => string;
+  /**
+   * Puts a text in place of the editor's, as one change of what differs: a visual edit, which
+   * Ctrl Z takes back as it does typing.
+   */
+  replace: (text: string) => void;
   /** Puts the caret at the start of a line, in the middle of the view. */
   goTo: (line: number) => void;
   /** Measures the editor again: it was hidden, and draws only the lines it thought it showed. */
@@ -199,6 +206,33 @@ export default function FileEditor({
     latest.current.onReady({
       search: () => openSearchPanel(editor),
       focus: () => editor.focus(),
+      text: () => editor.state.doc.toString(),
+      replace: (next) => {
+        const current = editor.state.doc.toString();
+        if (current === next) return;
+        let start = 0;
+        while (start < current.length && start < next.length && current[start] === next[start]) {
+          start += 1;
+        }
+        let end = 0;
+        while (
+          end < current.length - start &&
+          end < next.length - start &&
+          current[current.length - 1 - end] === next[next.length - 1 - end]
+        ) {
+          end += 1;
+        }
+        editor.dispatch({
+          changes: {
+            from: start,
+            to: current.length - end,
+            insert: next.slice(start, next.length - end),
+          },
+          // A step of its own in the history: Ctrl Z takes back the edit, not the typing before.
+          annotations: isolateHistory.of("full"),
+          userEvent: "input.visual",
+        });
+      },
       measure: () => editor.requestMeasure(),
       goTo: (line) => {
         const { doc } = editor.state;

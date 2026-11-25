@@ -103,7 +103,7 @@ function decoratorSettings(decorators: SyntaxNode[], name: string, source: Sourc
     const call = decorator.getChild("CallExpression");
     const callee = call?.firstChild;
     if (call && callee?.name === "VariableName" && source.of(callee) === name) {
-      return { settings: source.properties(argumentsOf(call)[0]), node: decorator };
+      return { settings: source.properties(argumentsOf(call)[0]), node: decorator, call };
     }
   }
   return undefined;
@@ -151,6 +151,7 @@ function classInfoOf(
       steps.set(name, {
         name,
         node: method,
+        decorator: step.call,
         settings: step.settings,
         body: method.getChild("Block"),
       });
@@ -226,42 +227,71 @@ function workflowFrom(
   };
 }
 
-/** The classes `@Workflow({ … })` of a file, and its `defineWorkflow({ … })`. */
-function readWorkflows(
+/**
+ * A workflow of a file, with the syntax the reader read it from: what the writer edits. Nodes of
+ * the tree it was read in.
+ */
+export interface WorkflowIn {
+  indexed: IndexedWorkflow;
+  /** Its function `run`: the method of its class, or the `run` `defineWorkflow` is given. */
+  run?: SyntaxNode;
+  /** The body of its class; none for `defineWorkflow`. */
+  body?: SyntaxNode;
+  /** What the reader knows of its class: empty for `defineWorkflow`. */
+  klass: ClassInfo;
+  /** Where its settings are: its decorator, or the object `defineWorkflow` is given. */
+  settingsAt: SyntaxNode;
+}
+
+const NO_CLASS = (): ClassInfo => ({ steps: new Map(), fields: new Map(), methods: new Map() });
+
+/**
+ * The classes `@Workflow({ … })` of a file, and its `defineWorkflow({ … })`. What is wrong with
+ * them is checked only when `checked` is given, and goes in its problems.
+ */
+export function workflowsIn(
   path: string,
   source: Source,
-  imports: Record<string, string>,
-  problems: Problem[],
-) {
-  const workflows: IndexedWorkflow[] = [];
+  checked?: { imports: Record<string, string>; problems: Problem[] },
+): WorkflowIn[] {
+  const imports = checked?.imports ?? importsOf(source);
+  const problems = checked?.problems ?? [];
+  const workflows: WorkflowIn[] = [];
   for (const declared of classes(source)) {
     const decorator = decoratorSettings(declared.decorators, "Workflow", source);
     if (!decorator) continue;
     const run = runMethod(declared.body, source);
     const klass = classInfoOf(declared.body, source, imports);
-    checkClass(declared.name ?? "Cette classe", declared.body, run, {
-      path,
-      source,
-      imports,
-      klass,
-      problems,
-    });
-    workflows.push(
-      workflowFrom(
-        {
-          settings: decorator.settings,
-          at: declared.node,
-          settingsAt: decorator.node,
-          ...(declared.name ? { declaredAs: declared.name } : {}),
-          ...(run ? { run } : {}),
-          klass,
-        },
+    if (checked) {
+      checkClass(declared.name ?? "Cette classe", declared.body, run, {
         path,
         source,
         imports,
+        klass,
         problems,
-      ),
+      });
+    }
+    const indexed = workflowFrom(
+      {
+        settings: decorator.settings,
+        at: declared.node,
+        settingsAt: decorator.node,
+        ...(declared.name ? { declaredAs: declared.name } : {}),
+        ...(run ? { run } : {}),
+        klass,
+      },
+      path,
+      source,
+      imports,
+      problems,
     );
+    workflows.push({
+      indexed,
+      ...(run ? { run } : {}),
+      ...(declared.body ? { body: declared.body } : {}),
+      klass,
+      settingsAt: decorator.node,
+    });
   }
   for (const { name, value, node } of constants(source)) {
     if (
@@ -274,32 +304,43 @@ function readWorkflows(
     // `run: async (_ctx, input) => { … }`, or the method `async run(_ctx, input) { … }`: the
     // engine gives its context first, which plain code leaves unused.
     const given = settings.get("run");
-    const run = given?.name === "ParamList" ? given.parent : given;
-    if (run) {
-      checkDefinedRun(run, {
-        path,
-        source,
-        imports,
-        klass: { steps: new Map(), fields: new Map(), methods: new Map() },
-        problems,
-      });
+    const run = (given?.name === "ParamList" ? given.parent : given) ?? undefined;
+    if (run && checked) {
+      checkDefinedRun(run, { path, source, imports, klass: NO_CLASS(), problems });
     }
-    workflows.push(
-      workflowFrom(
-        {
-          settings,
-          at: node,
-          settingsAt: object ?? value,
-          declaredAs: name,
-          ...(run ? { run } : {}),
-        },
-        path,
-        source,
-        imports,
-        problems,
-      ),
+    const indexed = workflowFrom(
+      {
+        settings,
+        at: node,
+        settingsAt: object ?? value,
+        declaredAs: name,
+        ...(run ? { run } : {}),
+      },
+      path,
+      source,
+      imports,
+      problems,
     );
+    workflows.push({
+      indexed,
+      ...(run ? { run } : {}),
+      klass: NO_CLASS(),
+      settingsAt: object ?? value,
+    });
   }
+  return workflows;
+}
+
+/** The workflows of a `.workflow.ts` file, checked; a warning when it declares none. */
+function readWorkflows(
+  path: string,
+  source: Source,
+  imports: Record<string, string>,
+  problems: Problem[],
+) {
+  const workflows = workflowsIn(path, source, { imports, problems }).map(
+    (workflow) => workflow.indexed,
+  );
   if (workflows.length === 0) {
     problems.push({
       severity: "warning",

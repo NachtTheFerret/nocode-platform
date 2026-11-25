@@ -1,10 +1,8 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
-import { generate, readDefinition } from "@repo/generator";
+import { generate } from "@repo/generator";
 import { describe, expect, it } from "vitest";
 
 import { indexProject } from "./index";
+import { generatorDocuments } from "./test-corpus";
 import type { IndexedEvent, IndexedTable, IndexedWorkflow, OutlineNode } from "./types";
 
 // The reader reads what the generator writes: every fixture of the generator is generated, then
@@ -13,25 +11,7 @@ import type { IndexedEvent, IndexedTable, IndexedWorkflow, OutlineNode } from ".
 // The documents are loose JSON here, as in the generator's tests.
 type Json = any;
 
-const FIXTURES = join(import.meta.dirname, "../../generator/fixtures");
-const BOUTIQUE = join(import.meta.dirname, "../../definition/src/fixtures/boutique");
-
-/** The boutique, the operations and the app shipping, as check-project puts them together. */
-function fixtures(): Json {
-  const boutique = readDefinition(BOUTIQUE).documents as Json;
-  const operations = readDefinition(join(FIXTURES, "operations")).documents as Json;
-  const both = (kind: string) => [...boutique[kind], ...operations[kind]];
-  return {
-    project: boutique.project,
-    apps: [...both("apps"), JSON.parse(readFileSync(join(FIXTURES, "shipping.json"), "utf8"))],
-    tables: both("tables"),
-    events: both("events"),
-    workflows: both("workflows"),
-    blocks: both("blocks"),
-  };
-}
-
-const documents = fixtures();
+const documents = generatorDocuments();
 const generated = generate(documents).files.filter((file) => file.path.endsWith(".ts"));
 const index = indexProject(generated.map((file) => ({ path: file.path, text: file.content })));
 const workflows = index.elements.filter(

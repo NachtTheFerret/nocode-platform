@@ -70,20 +70,30 @@ export class Source {
     return this.string(node);
   }
 
-  /** The properties of an object literal by name, the spreads left out. */
+  /**
+   * A property of an object literal: its key (a name or a string), and what follows it: its
+   * value after `:`, the parameters of a method, nothing for a shorthand `{ key }`.
+   */
+  entry(property: SyntaxNode) {
+    // `async run() {}` starts with its modifier: the name is the first name or literal.
+    const name = children(property).find((child) =>
+      ["PropertyDefinition", "String", "Number"].includes(child.name),
+    );
+    if (!name) return undefined;
+    const key = name.name === "PropertyDefinition" ? this.of(name) : this.string(name);
+    if (key === undefined) return undefined;
+    const colon = name.nextSibling?.name === ":";
+    const value = colon ? name.nextSibling?.nextSibling : name.nextSibling;
+    return { key, value: value ?? null, colon };
+  }
+
+  /** The properties of an object literal by name, the spreads and the shorthands left out. */
   properties(object: SyntaxNode | null | undefined) {
     const found = new Map<string, SyntaxNode>();
     if (object?.name !== "ObjectExpression") return found;
     for (const property of object.getChildren("Property")) {
-      // `async run() {}` starts with its modifier: the name is the first name or literal.
-      const name = children(property).find((child) =>
-        ["PropertyDefinition", "String", "Number"].includes(child.name),
-      );
-      const value =
-        name?.nextSibling?.name === ":" ? name.nextSibling.nextSibling : name?.nextSibling;
-      if (!name || !value) continue;
-      const key = name.name === "PropertyDefinition" ? this.of(name) : this.string(name);
-      if (key !== undefined) found.set(key, value);
+      const entry = this.entry(property);
+      if (entry?.value) found.set(entry.key, entry.value);
     }
     return found;
   }
@@ -135,6 +145,15 @@ export function children(node: SyntaxNode) {
   return found;
 }
 
+/** How many nodes of a file the parser could not read: an edit must not add any. */
+export function parseErrors(source: Source) {
+  let count = 0;
+  source.top.cursor().iterate((node) => {
+    if (node.type.isError) count += 1;
+  });
+  return count;
+}
+
 /** The arguments of a call. */
 export function argumentsOf(call: SyntaxNode) {
   const list = call.getChild("ArgList");
@@ -149,6 +168,22 @@ export function findAll(node: SyntaxNode, match: (candidate: SyntaxNode) => bool
     if (match(cursor.node)) found.push(cursor.node);
   } while (cursor.next() && cursor.from < node.to);
   return found.filter((candidate) => candidate.from >= node.from && candidate.to <= node.to);
+}
+
+/** The parts of an `if`: its test in parentheses, its branch, and its `else` (a block or an `if`). */
+export function ifBranches(node: SyntaxNode) {
+  const test = node.getChild("ParenthesizedExpression");
+  // Nodes are made again at each access: they are compared by place, not by identity.
+  const [thenBranch, elseBranch] = children(node).filter(
+    (child) => child.from !== test?.from && child.name !== "if" && child.name !== "else",
+  );
+  return { test, thenBranch, elseBranch };
+}
+
+/** The value a `return` gives, if it gives one. */
+export function returnedValue(node: SyntaxNode) {
+  const value = node.firstChild?.nextSibling;
+  return value && value.name !== ";" ? value : undefined;
 }
 
 /** The value a variable declaration gives: `const x = <value>`. */

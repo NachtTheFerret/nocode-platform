@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { applyChanges, type Edit, editWorkflow } from "./edit";
+import {
+  applyChanges,
+  type Edit,
+  editWorkflow,
+  guarded,
+  type NewPart,
+  type PartPlace,
+} from "./edit";
 import { readFile } from "./read-file";
 import type { IndexedWorkflow, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
@@ -138,13 +145,141 @@ describe("the settings of a step", () => {
     expect(text).toContain('await step("report", () => ({ done: true }), { attempts: 2 });');
   });
 
-  it("refuses the settings of a function's step, and what is not a number of attempts", () => {
+  it("refuses the settings of a function's step, of another part, and what is not a number of attempts", () => {
     expect(
       refused(SHIP_ORDER, { kind: "attempts", at: at(SHIP_ORDER, "label"), attempts: 0 }),
     ).toBe("Le nombre d'essais est un entier, au moins 1.");
     expect(
       refused(SHIP_ORDER, { kind: "backoff", at: at(SHIP_ORDER, "label"), backoff: "soon" }),
     ).toBe("Un délai s'écrit 500ms, 5s, 10m, 2h ou 7d.");
+    expect(
+      refused(SHIP_ORDER, { kind: "attempts", at: at(SHIP_ORDER, "cool_down"), attempts: 2 }),
+    ).toBe("Ce réglage est celui d'une étape.");
+    const injected = SHIP_ORDER.replace(
+      'import { shippingFailedEvent } from "#src/orders/events/shipping-failed.event";\n',
+      'import { shippingFailedEvent } from "#src/orders/events/shipping-failed.event";\nimport { Invoices } from "#src/billing/invoices.function";\n',
+    ).replace(
+      "  async run(input: Input) {\n",
+      "  constructor(private readonly invoices: Invoices) {}\n\n  async run(input: Input) {\n    await this.invoices.send(input.order_id);\n",
+    );
+    const send = workflowOf(injected).outline[0];
+    expect(send).toMatchObject({ kind: "step", does: "function" });
+    expect(refused(injected, { kind: "attempts", at: send!.at.from, attempts: 2 })).toBe(
+      "Cette étape est celle d'une fonction : ses réglages sont dans son fichier.",
+    );
+  });
+
+  it("finds an option written with a quoted key, as the reader does", () => {
+    const text = SHIP_ORDER.replace(
+      '@Step({ attempts: 3, undo: "cancelLabel" })',
+      '@Step({ "attempts": 3, undo: "cancelLabel" })',
+    );
+    expect(workflowOf(text).outline.length).toBeGreaterThan(0);
+    expect(edited(text, { kind: "attempts", at: at(text, "label"), attempts: 7 })).toContain(
+      '@Step({ "attempts": 7, undo: "cancelLabel" })',
+    );
+  });
+
+  it("refuses an option written as a shorthand", () => {
+    const text = SHIP_ORDER.replace("@Step({ attempts: 5 })", "@Step({ attempts })");
+    expect(
+      refused(text, { kind: "attempts", at: at(text, "label"), attempts: 2, undo: true }),
+    ).toBe("L'option attempts n'est pas écrite telle quelle.");
+  });
+
+  it("takes durations as the engine does: decimals, and no more than 36500 days", () => {
+    expect(
+      edited(SHIP_ORDER, { kind: "backoff", at: at(SHIP_ORDER, "notify"), backoff: "1.5s" }),
+    ).toContain('@Step({ backoff: "1.5s" })');
+    expect(
+      edited(SHIP_ORDER, { kind: "duration", at: at(SHIP_ORDER, "cool_down"), duration: "36500d" }),
+    ).toContain('await sleep("36500d"');
+    expect(
+      refused(SHIP_ORDER, {
+        kind: "duration",
+        at: at(SHIP_ORDER, "cool_down"),
+        duration: "36501d",
+      }),
+    ).toBe("Une durée va au plus jusqu'à 36500d.");
+    expect(
+      refused(SHIP_ORDER, { kind: "timeout", at: at(SHIP_ORDER, "delivered"), timeout: "5 s" }),
+    ).toBe("Un délai s'écrit 500ms, 5s, 10m, 2h ou 7d.");
+  });
+
+  it("refuses a value to go on with that is not one expression, naming the field", () => {
+    for (const skipWith of ["{ a: 1", "1 })", "a, b"]) {
+      expect(
+        refused(SHIP_ORDER, { kind: "on-failure", at: at(SHIP_ORDER, "notify"), skipWith }),
+        skipWith,
+      ).toBe("La valeur avec laquelle le run continue ne se lit pas comme une expression.");
+    }
+    expect(
+      edited(SHIP_ORDER, {
+        kind: "on-failure",
+        at: at(SHIP_ORDER, "notify"),
+        skipWith: "{ sent: false }",
+      }),
+    ).toContain('@Step({ onFailure: { action: "skip", value: { sent: false } } })');
+  });
+});
+
+describe("the step that undoes another", () => {
+  // The reader gives it the place of the call of the step it undoes: `undo: true` names it.
+  it("changes the settings of its own decorator, not those of the step it undoes", () => {
+    const undo = workflowOf(SHIP_ORDER).outline.flatMap((node) =>
+      node.kind === "group" ? node.body : [],
+    );
+    expect(JSON.stringify(undo)).toContain('"key":"cancelLabel"');
+    const text = edited(SHIP_ORDER, {
+      kind: "attempts",
+      at: at(SHIP_ORDER, "label"),
+      attempts: 9,
+      undo: true,
+    });
+    expect(text).toBe(
+      SHIP_ORDER.replace(
+        "  @Step({ attempts: 5 })\n  async cancelLabel",
+        "  @Step({ attempts: 9 })\n  async cancelLabel",
+      ),
+    );
+  });
+
+  it("renames its method and the undo that names it, not the step it undoes", () => {
+    const text = edited(SHIP_ORDER, {
+      kind: "rename",
+      at: at(SHIP_ORDER, "label"),
+      name: "undoIt",
+      undo: true,
+    });
+    expect(text).toBe(
+      SHIP_ORDER.replace('undo: "cancelLabel"', 'undo: "undoIt"').replace(
+        "async cancelLabel()",
+        "async undoIt()",
+      ),
+    );
+  });
+
+  it("is neither removed nor followed by a part here", () => {
+    expect(refused(SHIP_ORDER, { kind: "remove", at: at(SHIP_ORDER, "label"), undo: true })).toBe(
+      "Cette étape en défait une autre : retirez-la dans la vue Code.",
+    );
+    expect(
+      refused(SHIP_ORDER, {
+        kind: "insert",
+        place: { after: at(SHIP_ORDER, "label"), undo: true },
+        part: { kind: "sleep", key: "settle", duration: "5s" },
+      }),
+    ).toBe(
+      "Rien ne s'ajoute après une étape qui en défait une autre : ajoutez la partie dans la vue Code.",
+    );
+    expect(
+      refused(SHIP_ORDER, {
+        kind: "attempts",
+        at: at(SHIP_ORDER, "notify"),
+        attempts: 2,
+        undo: true,
+      }),
+    ).toBe("Aucune étape ne défait celle-ci.");
   });
 });
 
@@ -164,6 +299,47 @@ describe("the settings of the other parts", () => {
     expect(text).toContain('await rollback({ scope: "run" });');
     text = edited(text, { kind: "scope", at: at(text, "rollback"), scope: "block" });
     expect(text).toContain("await rollback();");
+  });
+
+  it("changes only what a failure is given: a message written in code stays", () => {
+    const late = SHIP_ORDER.replace(
+      'throw new WorkflowError(504, "Never delivered");',
+      "throw new WorkflowError(409, `Order ${input.order_id} is late`);",
+    );
+    expect(edited(late, { kind: "failure", at: at(late, "fail"), status: 410 })).toContain(
+      "throw new WorkflowError(410, `Order ${input.order_id} is late`);",
+    );
+    expect(
+      edited(SHIP_ORDER, { kind: "failure", at: at(SHIP_ORDER, "fail"), message: "Lost" }),
+    ).toContain('throw new WorkflowError(504, "Lost");');
+    const bare = SHIP_ORDER.replace(
+      'throw new WorkflowError(504, "Never delivered");',
+      "throw new WorkflowError(404);",
+    );
+    expect(edited(bare, { kind: "failure", at: at(bare, "fail"), status: 410 })).toContain(
+      "throw new WorkflowError(410);",
+    );
+    expect(edited(bare, { kind: "failure", at: at(bare, "fail"), message: "Gone" })).toContain(
+      'throw new WorkflowError(404, "Gone");',
+    );
+    const coded = SHIP_ORDER.replace(
+      'throw new WorkflowError(504, "Never delivered");',
+      "throw new WorkflowError(STATUS, reason);",
+    );
+    expect(edited(coded, { kind: "failure", at: at(coded, "fail"), message: "Gone" })).toContain(
+      'throw new WorkflowError(STATUS, "Gone");',
+    );
+  });
+
+  it("refuses a failure given nothing, or a status that is not one", () => {
+    expect(refused(SHIP_ORDER, { kind: "failure", at: at(SHIP_ORDER, "fail") })).toBe(
+      "Donnez à cet échec un code, un message ou les deux.",
+    );
+    for (const status of [Number.NaN, 600, 99.5]) {
+      expect(refused(SHIP_ORDER, { kind: "failure", at: at(SHIP_ORDER, "fail"), status })).toBe(
+        "Le code d'un échec est un statut HTTP, de 100 à 599.",
+      );
+    }
   });
 });
 
@@ -236,6 +412,107 @@ describe("removing a part", () => {
       "Un bloc de code se modifie dans la vue Code.",
     );
   });
+
+  it("sees a name read as a shorthand property: `{ label }`", () => {
+    const text = SHIP_ORDER.replace("await this.notify(label);", "await this.notify({ label });");
+    expect(refused(text, { kind: "remove", at: at(text, "label") })).toBe(
+      "label sert plus loin : retirez d'abord ce qui s'en sert.",
+    );
+    const answered = SHIP_ORDER.replace("if (delivered === null) {", "if (input.late) {").replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("report", () => ({ done: true }));\n    return { delivered };\n',
+    );
+    expect(refused(answered, { kind: "remove", at: at(answered, "delivered") })).toBe(
+      "delivered sert plus loin : retirez d'abord ce qui s'en sert.",
+    );
+  });
+
+  it("keeps an import still read as a shorthand property", () => {
+    const text = SHIP_ORDER.replace(
+      'import { shippingFailedEvent } from "#src/orders/events/shipping-failed.event";\n',
+      'import { schema } from "#src/orders/schema";\nimport { shippingFailedEvent } from "#src/orders/events/shipping-failed.event";\n',
+    ).replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("check", () => schema);\n    await step("report", () => ({ done: true }));\n    return { schema };\n',
+    );
+    const result = edited(text, { kind: "remove", at: at(text, "check") });
+    expect(result).not.toContain('step("check"');
+    expect(result).toContain('import { schema } from "#src/orders/schema";');
+  });
+
+  it("keeps the default name of an import whose other names go", () => {
+    const text = SHIP_ORDER.replace(
+      'import { httpRequest } from "@repo/workflow/runtime";\n',
+      'import { httpRequest } from "@repo/workflow/runtime";\nimport dayjs, { extend } from "dayjs";\n',
+    ).replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("stretch", () => extend(1));\n    await step("report", () => ({ done: dayjs() }));\n',
+    );
+    const result = edited(text, { kind: "remove", at: at(text, "stretch") });
+    expect(result).toContain('import dayjs from "dayjs";\n');
+    expect(result).not.toContain("extend");
+  });
+
+  it("takes out the whole of an import written on several lines", () => {
+    const text = SHIP_ORDER.replace(
+      'import { shippingFailedEvent } from "#src/orders/events/shipping-failed.event";\n',
+      'import {\n  shippingFailedEventWithAVeryLongName,\n  shippingFailedEventWithAnEvenLongerName,\n} from "#src/orders/events/shipping-failed-with-long-names.event";\n',
+    ).replace(
+      "        await emit(shippingFailedEvent, { order_id: input.order_id });\n",
+      "        await emit(shippingFailedEventWithAVeryLongName, {});\n        await emit(shippingFailedEventWithAnEvenLongerName, {});\n",
+    );
+    const emission = (current: string) =>
+      workflowOf(current)
+        .outline.flatMap((node) => (node.kind === "group" ? node.body : []))
+        .flatMap((node) => (node.kind === "try" ? node.catch : []))
+        .find((node) => node.kind === "emit") as OutlineNode;
+    // One name goes: the other stays, on lines of its own as the formatter would have it.
+    let result = edited(text, { kind: "remove", at: emission(text).at.from });
+    expect(result).toContain(
+      'import {\n  shippingFailedEventWithAnEvenLongerName,\n} from "#src/orders/events/shipping-failed-with-long-names.event";\n',
+    );
+    result = edited(result, { kind: "remove", at: emission(result).at.from });
+    expect(result).not.toContain("WithAVeryLongName");
+    expect(result).not.toContain("WithAnEvenLongerName");
+    expect(result).toContain(
+      'import { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";\n\n@Workflow',
+    );
+  });
+
+  it("takes out two imports that share a line without breaking it", () => {
+    const text = SHIP_ORDER.replace(
+      'import { httpRequest } from "@repo/workflow/runtime";\n',
+      'import { httpRequest } from "@repo/workflow/runtime";\nimport { a } from "#src/a"; import { b } from "#src/b";\n',
+    ).replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("both", () => a + b);\n    await step("report", () => ({ done: true }));\n',
+    );
+    const result = edited(text, { kind: "remove", at: at(text, "both") });
+    expect(result).not.toContain('"#src/a"');
+    expect(result).not.toContain('"#src/b"');
+  });
+
+  it("takes the comment above a removed method and the comment after a removed call", () => {
+    const commented = SHIP_ORDER.replace(
+      "  @Step({ attempts: 5 })\n  async cancelLabel",
+      "  /** Undoes label: given what it gave. */\n  @Step({ attempts: 5 })\n  async cancelLabel",
+    )
+      .replace("  @Step()\n  async notify", "  // Tells the customer.\n  @Step()\n  async notify")
+      .replace(
+        'await sleep("1h", { key: "cool_down" });',
+        'await sleep("1h", { key: "cool_down" }); // rests a bit',
+      );
+    const withoutNotify = edited(commented, { kind: "remove", at: at(commented, "notify") });
+    const text = edited(withoutNotify, { kind: "remove", at: at(withoutNotify, "label") });
+    expect(text).not.toContain("Undoes label");
+    expect(text).not.toContain("Tells the customer");
+    expect(text).toMatch(/report", \(\) => \(\{ done: true \}\)\);\n {2}\}\n\}\n$/);
+    const rested = edited(commented, { kind: "remove", at: at(commented, "cool_down") });
+    expect(rested).not.toContain("rests a bit");
+    expect(rested).toContain(
+      "        const label = await this.label(input.order_id);\n        await this.notify(label);\n",
+    );
+  });
 });
 
 describe("renaming a part", () => {
@@ -249,6 +526,23 @@ describe("renaming a part", () => {
       if ("fullKey" in node) keys.push(node.fullKey);
     });
     expect(keys).toContain("shipping.print");
+  });
+
+  it("renames only the undo of a @Step, not an undo property of the data a step gives", () => {
+    const data = SHIP_ORDER.replace(
+      'return httpRequest({ method: "POST", url: "https://mail.example/send", body: { label } });',
+      'return { undo: "label" };',
+    ).replace(
+      'return httpRequest({ method: "POST", url: "https://carrier.example/labels", body: { orderId } });',
+      'return { undo: "notify" };',
+    );
+    const text = edited(data, { kind: "rename", at: at(data, "label"), name: "print" });
+    expect(text).toContain('return { undo: "label" };');
+    expect(text).toContain('@Step({ attempts: 3, undo: "cancelLabel" })\n  async print(orderId');
+    // Nor does such a property keep a method that nothing calls any more.
+    const removed = edited(data, { kind: "remove", at: at(data, "notify") });
+    expect(removed).not.toContain("async notify(");
+    expect(removed).toContain('return { undo: "notify" };');
   });
 
   it("renames the key of a sleep, a wait, a group and a step written in place", () => {
@@ -276,6 +570,79 @@ describe("renaming a part", () => {
     expect(
       refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "cool_down"), name: 'a"b' }),
     ).toBe("Une clé est un texte, sans guillemets ni barre oblique inverse.");
+    expect(
+      refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "delete" }),
+    ).toBe("« delete » est un mot réservé de TypeScript.");
+    expect(
+      refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "constructor" }),
+    ).toBe("La classe a déjà un membre constructor.");
+  });
+
+  it("refuses the name of a field of the class", () => {
+    const text = SHIP_ORDER.replace(
+      "  async run(input: Input) {\n",
+      "  private readonly cache = new Map();\n\n  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}\n\n  async run(input: Input) {\n",
+    );
+    expect(refused(text, { kind: "rename", at: at(text, "notify"), name: "db" })).toBe(
+      "La classe a déjà un membre db.",
+    );
+    expect(refused(text, { kind: "rename", at: at(text, "notify"), name: "cache" })).toBe(
+      "La classe a déjà un membre cache.",
+    );
+  });
+
+  it("refuses a key written in code, as a template", () => {
+    const text = SHIP_ORDER.replace(
+      '        await sleep("1h", { key: "cool_down" });\n',
+      "        for (const day of input.days) {\n          await sleep(day, { key: `remind-${day}` });\n        }\n",
+    );
+    const loop = workflowOf(text)
+      .outline.flatMap((node) => (node.kind === "group" ? node.body : []))
+      .flatMap((node) => (node.kind === "try" ? node.try : []))
+      .find((node) => node.kind === "for");
+    const reminder = loop?.kind === "for" ? loop.body[0] : undefined;
+    expect(reminder).toMatchObject({ kind: "sleep", asCode: { duration: "day" } });
+    expect(refused(text, { kind: "rename", at: reminder!.at.from, name: "remind" })).toBe(
+      "Cette clé n'est pas écrite telle quelle : changez-la dans le code.",
+    );
+  });
+
+  it("refuses the key another part of the same block has, which would number it again", () => {
+    const text = SHIP_ORDER.replace(
+      '        await sleep("1h", { key: "cool_down" });\n',
+      '        await sleep("1h", { key: "cool_down" });\n        await sleep("2h", { key: "rest" });\n',
+    );
+    expect(refused(text, { kind: "rename", at: at(text, "cool_down"), name: "rest" })).toBe(
+      "Une autre partie de ce bloc s'appelle déjà rest.",
+    );
+    expect(refused(text, { kind: "rename", at: at(text, "rest"), name: "cool_down" })).toBe(
+      "Une autre partie de ce bloc s'appelle déjà cool_down.",
+    );
+    expect(refused(text, { kind: "rename", at: at(text, "notify"), name: "rest" })).toBe(
+      "Une autre partie de ce bloc s'appelle déjà rest.",
+    );
+    // Elsewhere, the name is free: a key is numbered in its own block only.
+    expect(edited(text, { kind: "rename", at: at(text, "delivered"), name: "rest" })).toContain(
+      '{ key: "rest" }',
+    );
+  });
+
+  it("refuses a key with a dot or a number at its end, which would take another part's full key", () => {
+    const reason =
+      "Une clé ne contient pas de point et ne finit pas par un numéro (#2) : le moteur les ajoute lui-même.";
+    const text = SHIP_ORDER.replace(
+      '        await sleep("1h", { key: "cool_down" });\n',
+      '        await sleep("1h", { key: "cool_down" });\n        await sleep("2h", { key: "cool_down" });\n',
+    );
+    // `shipping.cool_down#2` is the full key of the second sleep of the group.
+    for (const name of ["shipping.cool_down#2", "shipping.cool_down", "cool_down#2", "#3"]) {
+      expect(refused(text, { kind: "rename", at: at(text, "delivered"), name }), name).toBe(reason);
+    }
+    expect(refused(text, { kind: "rename", at: at(text, "shipping"), name: "a.b" })).toBe(reason);
+    // A number inside a key, or a # not followed by digits only, is the person's own.
+    expect(edited(text, { kind: "rename", at: at(text, "delivered"), name: "step#2b" })).toContain(
+      '{ key: "step#2b" }',
+    );
   });
 });
 
@@ -343,6 +710,225 @@ describe("adding a part", () => {
     });
     expect(text).toContain(
       '      throw new WorkflowError(504, "Never delivered");\n    } else {\n      throw new WorkflowError(409, "Too late");\n    }\n',
+    );
+    text = edited(text, {
+      kind: "insert",
+      place: { first: at(text, "if") },
+      part: {
+        kind: "emit",
+        event: { local: "orderLostEvent", from: "#src/orders/events/order-lost.event" },
+      },
+    });
+    expect(text).toContain(
+      '    if (delivered === null) {\n      await emit(orderLostEvent, {});\n      throw new WorkflowError(504, "Never delivered");\n',
+    );
+    expect(text).toContain(
+      'import { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";\nimport { orderLostEvent } from "#src/orders/events/order-lost.event";\n',
+    );
+  });
+
+  it("adds an emission first in a loop and in a try, and a catch to a try that has none", () => {
+    const text = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("report", () => ({ done: true }));\n    for (const item of input.items) {\n      await this.notify(item);\n    }\n    try {\n      await this.notify(2);\n    } finally {\n      await rollback();\n    }\n',
+    );
+    const loop = workflowOf(text).outline.find((node) => node.kind === "for");
+    const tried = workflowOf(text).outline.findLast((node) => node.kind === "try");
+    const event = { local: "itemSeenEvent", from: "#src/orders/events/item-seen.event" };
+    let result = edited(text, {
+      kind: "insert",
+      place: { first: loop!.at.from },
+      part: { kind: "emit", event },
+    });
+    expect(result).toContain(
+      "    for (const item of input.items) {\n      await emit(itemSeenEvent, {});\n      await this.notify(item);\n",
+    );
+    result = edited(text, {
+      kind: "insert",
+      place: { first: tried!.at.from, branch: "try" },
+      part: { kind: "emit", event },
+    });
+    expect(result).toContain(
+      "    try {\n      await emit(itemSeenEvent, {});\n      await this.notify(2);\n",
+    );
+    result = edited(text, {
+      kind: "insert",
+      place: { first: tried!.at.from, branch: "catch" },
+      part: { kind: "sleep", key: "settle", duration: "5s" },
+    });
+    expect(result).toContain(
+      '      await this.notify(2);\n    } catch {\n      await sleep("5s", { key: "settle" });\n    } finally {\n',
+    );
+  });
+
+  it("adds a condition, a try and a loop that the plan shows as such, empty", () => {
+    const parts = [
+      { kind: "if", condition: "input.express" },
+      { kind: "try" },
+      { kind: "for", item: "line", over: "input.lines" },
+    ] as const;
+    for (const part of parts) {
+      const first = edited(SHIP_ORDER, { kind: "insert", place: { first: "run" }, part });
+      expect(workflowOf(first).outline[0]?.kind).toBe(part.kind);
+      const after = edited(SHIP_ORDER, {
+        kind: "insert",
+        place: { after: at(SHIP_ORDER, "report") },
+        part,
+      });
+      expect(workflowOf(after).outline.at(-1)?.kind).toBe(part.kind);
+    }
+  });
+
+  it("adds a part at the end of run, before the return or the failure that ends it", () => {
+    const sleep = { kind: "sleep", key: "settle", duration: "5s" } as const;
+    expect(edited(SHIP_ORDER, { kind: "insert", place: { last: "run" }, part: sleep })).toContain(
+      '    await step("report", () => ({ done: true }));\n    await sleep("5s", { key: "settle" });\n  }\n',
+    );
+    const answering = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("report", () => ({ done: true }));\n    // The answer.\n    return { ok: true };\n',
+    );
+    expect(edited(answering, { kind: "insert", place: { last: "run" }, part: sleep })).toContain(
+      '    await step("report", () => ({ done: true }));\n    await sleep("5s", { key: "settle" });\n    // The answer.\n    return { ok: true };\n',
+    );
+    const failing = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    throw new WorkflowError(500, "Not yet");\n',
+    );
+    expect(edited(failing, { kind: "insert", place: { last: "run" }, part: sleep })).toContain(
+      '    await sleep("5s", { key: "settle" });\n    throw new WorkflowError(500, "Not yet");\n',
+    );
+    const empty = SHIP_ORDER.replace(
+      /  async run\(input: Input\) \{\n[\s\S]*?\n  \}\n\n  @Step\(\{ attempts: 3/,
+      "  async run(input: Input) {}\n\n  @Step({ attempts: 3",
+    );
+    expect(edited(empty, { kind: "insert", place: { last: "run" }, part: sleep })).toContain(
+      '  async run(input: Input) {\n    await sleep("5s", { key: "settle" });\n  }\n',
+    );
+  });
+
+  it("refuses a part after a return or a failure: it would never run", () => {
+    const answering = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("report", () => ({ done: true }));\n    return { ok: true };\n',
+    );
+    const sleep = { kind: "sleep", key: "settle", duration: "5s" } as const;
+    for (const [text, name] of [
+      [answering, "return"],
+      [SHIP_ORDER, "fail"],
+    ] as const) {
+      expect(refused(text, { kind: "insert", place: { after: at(text, name) }, part: sleep })).toBe(
+        "Rien ne s'exécute après un return, un échec, un break ou un continue : ajoutez la partie avant.",
+      );
+    }
+  });
+
+  it("refuses a part after code that ends with a continue or a break: it would never run", () => {
+    const sleep = { kind: "sleep", key: "settle", duration: "5s" } as const;
+    for (const end of ["continue;", "break;"]) {
+      const text = SHIP_ORDER.replace(
+        '    await step("report", () => ({ done: true }));\n',
+        `    await step("report", () => ({ done: true }));\n    for (const item of input.items) {\n      await sleep("1s", { key: "s" });\n      console.log(item);\n      ${end}\n    }\n`,
+      );
+      const loop = workflowOf(text).outline.find((node) => node.kind === "for");
+      const code =
+        loop?.kind === "for" ? loop.body.find((node) => node.kind === "code") : undefined;
+      expect(code, end).toBeDefined();
+      expect(
+        refused(text, { kind: "insert", place: { after: code!.at.from }, part: sleep }),
+        end,
+      ).toBe(
+        "Rien ne s'exécute après un return, un échec, un break ou un continue : ajoutez la partie avant.",
+      );
+    }
+  });
+
+  it("adds first in a block under the comment of its opening line, which stays there", () => {
+    const sleep = { kind: "sleep", key: "settle", duration: "5s" } as const;
+    const text = SHIP_ORDER.replace(
+      "      try {\n",
+      "      try { // only the carrier part can fail\n",
+    );
+    expect(
+      edited(text, { kind: "insert", place: { first: at(text, "try") }, part: sleep }),
+    ).toContain(
+      '      try { // only the carrier part can fail\n        await sleep("5s", { key: "settle" });\n        // The label first',
+    );
+    // A block that holds only that comment.
+    const lone = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("report", () => ({ done: true }));\n    for (const item of input.items) { // later\n    }\n',
+    );
+    const loop = workflowOf(lone).outline.find((node) => node.kind === "for");
+    expect(
+      edited(lone, { kind: "insert", place: { first: loop!.at.from }, part: sleep }),
+    ).toContain(
+      '    for (const item of input.items) { // later\n      await sleep("5s", { key: "settle" });\n    }\n',
+    );
+  });
+
+  it("adds after a part on a line that closes its block, inside the block", () => {
+    const text = SHIP_ORDER.replace(
+      '    if (delivered === null) {\n      throw new WorkflowError(504, "Never delivered");\n    }\n',
+      "    if (delivered === null) { await this.notify(delivered); }\n",
+    );
+    const condition = workflowOf(text).outline.find((node) => node.kind === "if");
+    const inside = condition?.kind === "if" ? condition.whenTrue[0] : undefined;
+    const result = edited(text, {
+      kind: "insert",
+      place: { after: inside!.at.from },
+      part: { kind: "sleep", key: "settle", duration: "5s" },
+    });
+    expect(result).toContain(
+      '    if (delivered === null) { await this.notify(delivered);\n    await sleep("5s", { key: "settle" }); }\n',
+    );
+    const read = workflowOf(result).outline.find((node) => node.kind === "if");
+    expect(read?.kind === "if" && read.whenTrue.map((node) => node.kind)).toEqual([
+      "step",
+      "sleep",
+    ]);
+  });
+
+  it("adds first in the run of the class, not in another function named run", () => {
+    const text = SHIP_ORDER.replace(
+      "  async run(input: Input) {\n",
+      "  private readonly hooks = { run: () => {} };\n\n  async run(input: Input) {\n",
+    );
+    const result = edited(text, {
+      kind: "insert",
+      place: { first: "run" },
+      part: { kind: "sleep", key: "settle", duration: "5s" },
+    });
+    expect(result).toContain("  private readonly hooks = { run: () => {} };\n");
+    expect(result).toContain(
+      '  async run(input: Input) {\n    await sleep("5s", { key: "settle" });\n    await group(',
+    );
+  });
+
+  it("indents by what run is indented by, a comment of the file aside", () => {
+    const path = "apps/api/src/ops/workflows/sync.workflow.ts";
+    const text = `import { defineWorkflow, sleep, step } from "@repo/workflow";
+import { z } from "zod";
+
+/**
+ * Its comment comes first.
+ */
+export const syncWorkflow = defineWorkflow({
+  slug: "sync",
+  trigger: { type: "manual" },
+  input: z.object({ run: z.string() }),
+  run: async (_ctx, input) => {
+    await step("export", () => input);
+  },
+});
+`;
+    const result = editWorkflow(path, text, {
+      kind: "insert",
+      place: { first: "run" },
+      part: { kind: "group", key: "pick" },
+    });
+    expect("changes" in result && applyChanges(text, result.changes)).toContain(
+      '  run: async (_ctx, input) => {\n    await group("pick", async () => {});\n    await step("export"',
     );
   });
 
@@ -436,9 +1022,310 @@ export const syncWorkflow = defineWorkflow({
     });
   });
 
+  it("refuses a branch the part does not have", () => {
+    const sleep: NewPart = { kind: "sleep", key: "settle", duration: "5s" };
+    const cases: [string, PartPlace & { first: number }][] = [
+      ["catch", { first: at(SHIP_ORDER, "if"), branch: "catch" }],
+      ["else", { first: at(SHIP_ORDER, "try"), branch: "else" }],
+      ["then", { first: at(SHIP_ORDER, "shipping"), branch: "then" }],
+    ];
+    for (const [branch, place] of cases) {
+      expect(refused(SHIP_ORDER, { kind: "insert", place, part: sleep })).toBe(
+        `Cette partie n'a pas de branche ${branch}.`,
+      );
+    }
+  });
+
   it("refuses a part whose text changed since it was read", () => {
     expect(refused(SHIP_ORDER, { kind: "remove", at: 3 })).toBe(
       "Cette partie n'est plus dans le code : il a changé depuis.",
     );
+  });
+});
+
+describe("what a new part may be called and hold", () => {
+  const add = (text: string, part: NewPart, place: PartPlace = { first: "run" }) =>
+    refused(text, { kind: "insert", place, part });
+  const event = { local: "orderReturnedEvent", from: "#src/orders/events/order-returned.event" };
+
+  it("refuses a reserved word as a variable or a method", () => {
+    expect(add(SHIP_ORDER, { kind: "wait", key: "class", event })).toBe(
+      "« class » est un mot réservé de TypeScript.",
+    );
+    expect(add(SHIP_ORDER, { kind: "for", item: "new", over: "input.items" })).toBe(
+      "« new » est un mot réservé de TypeScript.",
+    );
+    expect(add(SHIP_ORDER, { kind: "wait", key: "arguments", event })).toBe(
+      "« arguments » est un mot réservé de TypeScript.",
+    );
+    expect(add(SHIP_ORDER, { kind: "step", name: "constructor", does: "code" })).toBe(
+      "La classe a déjà un membre constructor.",
+    );
+  });
+
+  it("refuses a variable named as what the file imports or declares", () => {
+    expect(add(SHIP_ORDER, { kind: "wait", key: "sleep", event })).toBe(
+      "sleep est déjà un nom du fichier.",
+    );
+    expect(add(SHIP_ORDER, { kind: "wait", key: "orderDeliveredEvent", event })).toBe(
+      "orderDeliveredEvent est déjà un nom du fichier.",
+    );
+    expect(add(SHIP_ORDER, { kind: "wait", key: "orderReturnedEvent", event })).toBe(
+      "orderReturnedEvent est déjà un nom du fichier.",
+    );
+    expect(add(SHIP_ORDER, { kind: "for", item: "ShipOrderWorkflow", over: "input.items" })).toBe(
+      "ShipOrderWorkflow est déjà un nom du fichier.",
+    );
+  });
+
+  it("refuses a step named as a field the class injects", () => {
+    const text = SHIP_ORDER.replace(
+      "  async run(input: Input) {\n",
+      "  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}\n\n  async run(input: Input) {\n",
+    );
+    expect(add(text, { kind: "step", name: "db", does: "code" })).toBe(
+      "La classe a déjà un membre db.",
+    );
+  });
+
+  it("takes a name another block of run has: only the names it would see count", () => {
+    const text = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      '    await step("report", () => ({ done: true }));\n    for (const item of input.a) {\n      await this.notify(item);\n    }\n',
+    );
+    const loop = workflowOf(text).outline.find((node) => node.kind === "for");
+    const second = edited(text, {
+      kind: "insert",
+      place: { after: loop!.at.from },
+      part: { kind: "for", item: "item", over: "input.b" },
+    });
+    expect(second).toContain("    for (const item of input.b) {\n    }\n");
+    // `label` is a variable of the try, which run's own block does not see.
+    expect(
+      edited(SHIP_ORDER, {
+        kind: "insert",
+        place: { first: "run" },
+        part: { kind: "wait", key: "label", event },
+      }),
+    ).toContain('    const label = await waitFor(orderReturnedEvent, { key: "label" });\n');
+    // In the try, it would be declared twice.
+    expect(
+      add(
+        SHIP_ORDER,
+        { kind: "wait", key: "label", event },
+        { after: at(SHIP_ORDER, "cool_down") },
+      ),
+    ).toBe("run a déjà une variable label.");
+  });
+
+  it("refuses the key or the step another part of its block has, first in it or after a part", () => {
+    const taken = (name: string) => `Une autre partie de ce bloc s'appelle déjà ${name}.`;
+    // The try opens no block of keys: its parts are those of the group shipping.
+    const inTheTry = [{ first: at(SHIP_ORDER, "try") }, { after: at(SHIP_ORDER, "label") }];
+    const inRun = [{ first: "run" }, { after: at(SHIP_ORDER, "delivered") }] as const;
+    for (const place of inTheTry) {
+      expect(add(SHIP_ORDER, { kind: "sleep", key: "cool_down", duration: "5s" }, place)).toBe(
+        taken("cool_down"),
+      );
+      expect(add(SHIP_ORDER, { kind: "wait", key: "cool_down", event }, place)).toBe(
+        taken("cool_down"),
+      );
+      expect(add(SHIP_ORDER, { kind: "group", key: "label" }, place)).toBe(taken("label"));
+    }
+    for (const place of inRun) {
+      expect(add(SHIP_ORDER, { kind: "group", key: "shipping" }, place)).toBe(taken("shipping"));
+      expect(add(SHIP_ORDER, { kind: "step", name: "report", does: "code" }, place)).toBe(
+        taken("report"),
+      );
+      expect(add(SHIP_ORDER, { kind: "wait", key: "report", event }, place)).toBe(taken("report"));
+      expect(add(SHIP_ORDER, { kind: "sleep", key: "delivered", duration: "5s" }, place)).toBe(
+        taken("delivered"),
+      );
+    }
+    // First in the group, among its parts; after it, back in run.
+    expect(
+      add(
+        SHIP_ORDER,
+        { kind: "sleep", key: "cool_down", duration: "5s" },
+        {
+          first: at(SHIP_ORDER, "shipping"),
+        },
+      ),
+    ).toBe(taken("cool_down"));
+    expect(
+      add(
+        SHIP_ORDER,
+        { kind: "sleep", key: "report", duration: "5s" },
+        {
+          after: at(SHIP_ORDER, "shipping"),
+        },
+      ),
+    ).toBe(taken("report"));
+    // In another block, the key is free: the full keys differ.
+    const free = edited(SHIP_ORDER, {
+      kind: "insert",
+      place: { first: "run" },
+      part: { kind: "sleep", key: "cool_down", duration: "5s" },
+    });
+    const keys: string[] = [];
+    walkOutline(workflowOf(free).outline, (node) => {
+      if ("fullKey" in node) keys.push(node.fullKey);
+    });
+    expect(keys).toEqual(expect.arrayContaining(["cool_down", "shipping.cool_down"]));
+    expect(keys.filter((key) => key.includes("#"))).toEqual([]);
+    expect(
+      edited(SHIP_ORDER, {
+        kind: "insert",
+        place: { first: at(SHIP_ORDER, "shipping") },
+        part: { kind: "group", key: "shipping" },
+      }),
+    ).toContain(
+      'await group("shipping", async () => {\n      await group("shipping", async () => {});',
+    );
+  });
+
+  it("refuses a key with a dot or a number at its end for a new part", () => {
+    const reason =
+      "Une clé ne contient pas de point et ne finit pas par un numéro (#2) : le moteur les ajoute lui-même.";
+    expect(add(SHIP_ORDER, { kind: "sleep", key: "shipping.cool_down", duration: "5s" })).toBe(
+      reason,
+    );
+    expect(add(SHIP_ORDER, { kind: "group", key: "shipping#2" })).toBe(reason);
+  });
+
+  it("refuses a condition or a list that is not one expression, naming the field", () => {
+    for (const condition of ["input.a // later", "input.items >", "a) || (b", ""]) {
+      expect(add(SHIP_ORDER, { kind: "if", condition }), condition).toBe(
+        "La condition ne se lit pas comme une expression.",
+      );
+    }
+    for (const over of ["input.items)", "input.items) { evil(); } for (const y of ["]) {
+      expect(add(SHIP_ORDER, { kind: "for", item: "item", over }), over).toBe(
+        "La liste ne se lit pas comme une expression.",
+      );
+    }
+  });
+
+  it("refuses a failure whose status is not one, and an empty key", () => {
+    for (const status of [Number.NaN, 0, 600]) {
+      expect(add(SHIP_ORDER, { kind: "fail", status, message: "x" })).toBe(
+        "Le code d'un échec est un statut HTTP, de 100 à 599.",
+      );
+    }
+    expect(add(SHIP_ORDER, { kind: "sleep", key: " ", duration: "5s" })).toBe(
+      "Une clé est un texte, sans guillemets ni barre oblique inverse.",
+    );
+    expect(add(SHIP_ORDER, { kind: "group", key: 'a"b' })).toBe(
+      "Une clé est un texte, sans guillemets ni barre oblique inverse.",
+    );
+    expect(add(SHIP_ORDER, { kind: "sleep", key: "settle", duration: "1w" })).toBe(
+      "Une durée s'écrit 500ms, 5s, 10m, 2h ou 7d.",
+    );
+  });
+
+  it("uses an event the file already imports, from wherever it imports it", () => {
+    const relative = SHIP_ORDER.replace(
+      '"#src/orders/events/order-delivered.event"',
+      '"../events/order-delivered.event"',
+    );
+    const text = edited(relative, {
+      kind: "insert",
+      place: { after: at(relative, "report") },
+      part: {
+        kind: "wait",
+        key: "again",
+        event: { local: "orderDeliveredEvent", from: "#src/orders/events/order-delivered.event" },
+      },
+    });
+    expect(text.match(/import \{ orderDeliveredEvent \}/g)).toHaveLength(1);
+  });
+
+  it("imports as a value an event imported as a type, or refuses", () => {
+    const delivered = {
+      local: "orderDeliveredEvent",
+      from: "#src/orders/events/order-delivered.event",
+    };
+    const inline = SHIP_ORDER.replace(
+      "import { orderDeliveredEvent }",
+      "import { type orderDeliveredEvent }",
+    );
+    expect(
+      edited(inline, {
+        kind: "insert",
+        place: { after: at(inline, "report") },
+        part: { kind: "emit", event: delivered },
+      }),
+    ).toContain('import { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";');
+    const typeOnly = SHIP_ORDER.replace(
+      "import { orderDeliveredEvent }",
+      "import type { orderDeliveredEvent }",
+    );
+    expect(add(typeOnly, { kind: "emit", event: delivered })).toBe(
+      "Ce fichier importe déjà orderDeliveredEvent comme type.",
+    );
+  });
+
+  it("refuses an engine name the file takes from elsewhere", () => {
+    const path = "apps/api/src/ops/workflows/sync.workflow.ts";
+    const text = [
+      'import { defineWorkflow, step } from "@repo/workflow";',
+      "",
+      'import { sleep } from "#src/helpers/sleep";',
+      "",
+      "export const syncWorkflow = defineWorkflow({",
+      '  slug: "sync",',
+      '  trigger: { type: "manual" },',
+      "  async run(_ctx, input) {",
+      '    await step("export", () => sleep(1));',
+      "  },",
+      "});",
+      "",
+    ].join("\n");
+    expect(
+      editWorkflow(path, text, {
+        kind: "insert",
+        place: { first: "run" },
+        part: { kind: "sleep", key: "pause", duration: "1m" },
+      }),
+    ).toEqual({ refused: "Ce fichier a déjà un nom sleep, importé d'ailleurs." });
+  });
+
+  it("adds to an import whose names have a comment, without breaking it", () => {
+    const text = SHIP_ORDER.replace(
+      'import { emit, group, rollback, sleep, step, Step, waitFor, WorkflowError } from "@repo/workflow";',
+      'import {\n  emit,\n  rollback,\n  sleep, // pauses\n  step,\n  Step,\n  waitFor,\n  WorkflowError,\n} from "@repo/workflow";\nimport { group } from "@repo/workflow";',
+    );
+    const stepAdded = edited(text, {
+      kind: "insert",
+      place: { first: "run" },
+      part: { kind: "step", name: "pack", does: "code" },
+    });
+    expect(stepAdded.match(/\bStep,/g)).toHaveLength(1);
+    const withoutGroup = text.replace('\nimport { group } from "@repo/workflow";', "");
+    const grouped = edited(withoutGroup, {
+      kind: "insert",
+      place: { after: at(withoutGroup, "report") },
+      part: { kind: "group", key: "pick" },
+    });
+    expect(grouped).toContain("  sleep, // pauses\n");
+    expect(grouped).toContain('import { group } from "@repo/workflow";');
+  });
+});
+
+describe("the guard on what the writer writes", () => {
+  it("refuses changes that would leave the file with more errors than it had", () => {
+    const text = "const a = 1;\n";
+    expect(guarded(text, [{ from: 10, to: 11, insert: "(" }])).toEqual({
+      refused: "Cette modification casserait le code : faites-la dans la vue Code.",
+    });
+    expect(guarded(text, [{ from: 10, to: 11, insert: "2" }])).toEqual({
+      changes: [{ from: 10, to: 11, insert: "2" }],
+    });
+    expect(
+      guarded(text, [
+        { from: 0, to: 5, insert: "let" },
+        { from: 4, to: 6, insert: "b" },
+      ]),
+    ).toEqual({ refused: "Cette modification casserait le code : faites-la dans la vue Code." });
   });
 });

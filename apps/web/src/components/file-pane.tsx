@@ -1,4 +1,10 @@
-import { applyChanges, type Edit, editWorkflow, type OutlineNode } from "@repo/element-index";
+import {
+  applyChanges,
+  type Edit,
+  editWorkflow,
+  type OutlineNode,
+  type PartPlace,
+} from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
 import {
@@ -28,6 +34,7 @@ import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
+import { AddPartDialog, type KnownEvent } from "#src/components/organigram/add-part-dialog";
 import { Organigram } from "#src/components/organigram/organigram";
 import { findChosen, nodeId, pathTo } from "#src/components/organigram/outline-words";
 import { Pile } from "#src/components/organigram/pile";
@@ -205,6 +212,35 @@ export function FilePane({
     // The editor stays mounted behind the organigramme: it only has to show, then move.
     requestAnimationFrame(() => handle.current?.goTo(line));
   };
+  // The events of its application it can wait for or emit, as the file would import them.
+  const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
+  const events: KnownEvent[] = (index.data?.elements ?? [])
+    .flatMap((element) =>
+      element.kind === "event" &&
+      element.name !== undefined &&
+      element.declaredAs !== undefined &&
+      appSource !== undefined &&
+      element.path.startsWith(appSource)
+        ? [
+            {
+              name: element.name,
+              local: element.declaredAs,
+              from: `#src/${element.path.slice(appSource.length).replace(/\.ts$/, "")}`,
+            },
+          ]
+        : [],
+    )
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+  const [adding, setAdding] = useState<{ place: PartPlace; where: string }>();
+  const addAtEnd = () => {
+    const last = workflow?.outline.at(-1);
+    setAdding(
+      last
+        ? { place: { after: last.at.from }, where: "À la fin du workflow." }
+        : { place: { first: "run" }, where: "Au début du workflow." },
+    );
+  };
+
   const choose = (node: OutlineNode) =>
     setChosen(chosen && nodeId(chosen) === nodeId(node) ? undefined : node);
 
@@ -564,6 +600,19 @@ export function FilePane({
               drawerOpen={chosen !== undefined}
               selected={chosen ? nodeId(chosen) : undefined}
               onSelect={choose}
+              onAddAtEnd={readOnly === undefined ? addAtEnd : undefined}
+            />
+          )}
+          {adding && (
+            <AddPartDialog
+              open
+              onOpenChange={(open) => {
+                if (!open) setAdding(undefined);
+              }}
+              where={adding.where}
+              place={adding.place}
+              events={events}
+              onAdd={(place, part) => editPart({ kind: "insert", place, part })}
             />
           )}
           {chosen && (
@@ -572,6 +621,7 @@ export function FilePane({
               onClose={() => setChosen(undefined)}
               onShowCode={showCode}
               onEdit={editPart}
+              onAdd={(place, where) => setAdding({ place, where })}
               readOnly={readOnly}
             />
           )}

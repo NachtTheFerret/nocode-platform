@@ -6,6 +6,7 @@ import {
   Flag,
   Globe,
   type LucideIcon,
+  Plus,
   RotateCw,
   Undo2,
   Zap,
@@ -22,6 +23,7 @@ import {
   Sentence,
   stepsIn,
 } from "#src/components/organigram/outline-words";
+import { Button } from "#src/components/ui/button";
 import { cn } from "#src/lib/utils";
 
 // The pile of the final mockup (F-pile): the workflow one part under the other, as its code reads,
@@ -584,6 +586,7 @@ export function Pile({
   drawerOpen = false,
   selected,
   onSelect,
+  onAddAtEnd,
 }: {
   workflow: IndexedWorkflow;
   /** The text of the file, for the first line of each block of code. */
@@ -594,6 +597,8 @@ export function Pile({
   drawerOpen?: boolean;
   selected: string | undefined;
   onSelect: (node: OutlineNode) => void;
+  /** Opens the dialog that adds a part at the end; none where the file is read only. */
+  onAddAtEnd?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const context: Context = {
@@ -629,6 +634,11 @@ export function Pile({
         >
           <Flag aria-hidden className="size-4 flex-none text-muted-foreground" />
           {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}
+          {onAddAtEnd && (
+            <Button variant="ghost" size="sm" className="ml-auto" onClick={onAddAtEnd}>
+              <Plus aria-hidden /> Ajouter une partie
+            </Button>
+          )}
         </li>
       </ol>
     </div>

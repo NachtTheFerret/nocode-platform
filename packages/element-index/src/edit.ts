@@ -58,6 +58,11 @@ export type Edit =
   | { kind: "failure"; at: number; status: number; message: string }
   | { kind: "scope"; at: number; scope: "block" | "run" }
   | { kind: "remove"; at: number }
+  /**
+   * The name of a part: the method of a step written as one (its calls and what names it as an
+   * undo with it), or the key of a step written in place, a group, a sleep or a wait.
+   */
+  | { kind: "rename"; at: number; name: string }
   | { kind: "insert"; place: PartPlace; part: NewPart };
 
 /** The text once its changes are made. */
@@ -407,6 +412,74 @@ class WorkflowEditor {
     if (blankBefore && (blankAfter || closes)) this.change(before.from, end(to), "");
     else if (blankAfter && opens) this.change(from, end(after.to), "");
     else this.change(from, end(to), "");
+  }
+
+  // --- Renaming ----------------------------------------------------------------------------
+
+  rename(at: number, name: string) {
+    const { node, workflow } = this.part(at);
+    if (!("key" in node)) return refuse("Cette partie n'a pas de nom.");
+    if (name === node.key) return;
+    if (node.kind === "step" && node.calls) {
+      return refuse("Cette étape est celle d'une fonction : renommez-la dans son fichier.");
+    }
+    const call = this.syntaxAt(at, "CallExpression");
+    if (node.kind === "step" && node.method) {
+      // The method: its name, the calls of the class to it, and an undo that names it.
+      if (!IDENTIFIER.test(name)) {
+        return refuse(`« ${name} » n'est pas un identifiant : des lettres, des chiffres, _ et $.`);
+      }
+      const body = this.classOf(workflow);
+      const methods = this.methodsOf(body);
+      if (methods.has(name)) return refuse(`La classe a déjà une méthode ${name}.`);
+      const method = this.syntaxAt(node.method.from, "MethodDeclaration");
+      const methodName = method.getChild("PropertyDefinition");
+      const old = methodName ? this.source.of(methodName) : undefined;
+      if (!methodName || old === undefined)
+        return refuse("Cette méthode n'a pas de nom à changer.");
+      if (this.source.properties(this.stepOptions(method)).has("key")) {
+        return refuse("Cette étape a une clé à elle (key) : changez-la dans le code.");
+      }
+      this.change(methodName.from, methodName.to, name);
+      for (const member of findAll(body, (child) => child.name === "MemberExpression")) {
+        const path = pathOf(member, this.source);
+        const property = member.lastChild;
+        if (path?.length === 2 && path[0] === "this" && path[1] === old && property) {
+          this.change(property.from, property.to, name);
+        }
+      }
+      for (const property of findAll(body, (child) => child.name === "Property")) {
+        const value = this.propertyValue(property);
+        if (this.propertyName(property) === "undo" && this.source.string(value) === old && value) {
+          this.change(value.from, value.to, quoted(name));
+        }
+      }
+      return;
+    }
+    if (name.trim() === "" || /["`\\]/.test(name)) {
+      return refuse("Une clé est un texte, sans guillemets ni barre oblique inverse.");
+    }
+    switch (node.kind) {
+      case "step":
+      case "group": {
+        const first = argumentsOf(call)[0];
+        if (!first || first.name !== "String") {
+          return refuse("Cette clé n'est pas écrite telle quelle : changez-la dans le code.");
+        }
+        this.change(first.from, first.to, quoted(name));
+        return;
+      }
+      case "sleep":
+      case "wait":
+        this.setOption(call, 1, "key", quoted(name));
+        return;
+    }
+  }
+
+  /** The options object of the `@Step(…)` of a method, if it has one. */
+  stepOptions(method: SyntaxNode) {
+    const step = this.stepDecorator(method);
+    return step?.call ? argumentsOf(step.call)[0] : undefined;
   }
 
   // --- Removal -----------------------------------------------------------------------------
@@ -986,6 +1059,9 @@ export function editWorkflow(path: string, text: string, edit: Edit): EditResult
       }
       case "remove":
         editor.remove(edit.at);
+        break;
+      case "rename":
+        editor.rename(edit.at, edit.name);
         break;
       case "insert":
         editor.insert(edit.place, edit.part);

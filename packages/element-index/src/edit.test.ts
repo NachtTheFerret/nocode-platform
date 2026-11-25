@@ -238,6 +238,47 @@ describe("removing a part", () => {
   });
 });
 
+describe("renaming a part", () => {
+  it("renames a step written as a method: the method, and the calls to it", () => {
+    const text = edited(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "print" });
+    expect(text).toContain("const label = await this.print(input.order_id);");
+    expect(text).toContain('@Step({ attempts: 3, undo: "cancelLabel" })\n  async print(orderId');
+    expect(text).not.toContain("this.label(");
+    const keys: string[] = [];
+    walkOutline(workflowOf(text).outline, (node) => {
+      if ("fullKey" in node) keys.push(node.fullKey);
+    });
+    expect(keys).toContain("shipping.print");
+  });
+
+  it("renames the key of a sleep, a wait, a group and a step written in place", () => {
+    let text = edited(SHIP_ORDER, {
+      kind: "rename",
+      at: at(SHIP_ORDER, "cool_down"),
+      name: "pause",
+    });
+    expect(text).toContain('await sleep("1h", { key: "pause" });');
+    text = edited(text, { kind: "rename", at: at(text, "delivered"), name: "arrived" });
+    expect(text).toContain('waitFor(orderDeliveredEvent, { key: "arrived" });');
+    text = edited(text, { kind: "rename", at: at(text, "shipping"), name: "delivery" });
+    expect(text).toContain('await group("delivery", async () => {');
+    text = edited(text, { kind: "rename", at: at(text, "report"), name: "summary" });
+    expect(text).toContain('await step("summary", () => ({ done: true }));');
+  });
+
+  it("refuses a name the class has, a name that is not one, a key with quotes", () => {
+    expect(
+      refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "notify" }),
+    ).toBe("La classe a déjà une méthode notify.");
+    expect(refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "label"), name: "a b" })).toBe(
+      "« a b » n'est pas un identifiant : des lettres, des chiffres, _ et $.",
+    );
+    expect(
+      refused(SHIP_ORDER, { kind: "rename", at: at(SHIP_ORDER, "cool_down"), name: 'a"b' }),
+    ).toBe("Une clé est un texte, sans guillemets ni barre oblique inverse.");
+  });
+});
+
 describe("adding a part", () => {
   it("adds a step after a part: the call at its indentation, its method after the last step", () => {
     const text = edited(SHIP_ORDER, {

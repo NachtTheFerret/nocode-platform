@@ -134,6 +134,37 @@ export function PartSettings({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
+  const settings = <Settings node={node} disabled={disabled} onEdit={onEdit} />;
+  // The name of a part with one: the method of a step, or its key (V3: « Identifiant »).
+  const named = "key" in node && !(node.kind === "step" && node.calls);
+  return (
+    <>
+      {settings}
+      {named && (
+        <SettingField
+          key={`name:${node.key}`}
+          label="Identifiant"
+          value={node.key}
+          mono
+          hint="Son nom dans le journal ; une étape en méthode change de nom avec ses appels."
+          disabled={disabled}
+          onCommit={(name) => onEdit({ kind: "rename", at: node.at.from, name })}
+        />
+      )}
+    </>
+  );
+}
+
+/** The settings of a part, its name aside. */
+function Settings({
+  node,
+  disabled,
+  onEdit,
+}: {
+  node: OutlineNode;
+  disabled: boolean;
+  onEdit: MakeEdit;
+}) {
   const at = node.at.from;
   switch (node.kind) {
     case "step": {

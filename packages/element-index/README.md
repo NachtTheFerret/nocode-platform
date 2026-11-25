@@ -57,8 +57,9 @@ l'erreur n'est plus de sa classe), une écriture hors transaction, un appel HTTP
 ## Ce qu'il écrit
 
 `editWorkflow(path, text, edit)` donne les changements du texte d'une modification visuelle
-(ADR 0019, révisé le 25 novembre 2026), ou la raison de son refus, en français ;
-`applyChanges(text, changes)` les applique.
+(ADR 0019, révisé le 25 novembre 2026), ou la raison de son refus, en français. Il ne lève jamais
+d'erreur : une erreur imprévue du rédacteur devient un refus. `applyChanges(text, changes)` les
+applique.
 
 ```ts
 import { applyChanges, editWorkflow } from "@repo/element-index";
@@ -68,10 +69,82 @@ if ("refused" in result) show(result.refused);
 else save(applyChanges(text, result.changes));
 ```
 
-La partie est désignée par le début de sa place dans le plan (`at.from`), lu dans ce même texte. Les
-modifications : `attempts`, `backoff`, `on-failure`, `duration`, `timeout`, `failure`, `scope`,
-`rename`, `remove`, et `insert` d'une nouvelle partie après une autre ou en tête d'un bloc. Le reste
-du fichier ne bouge pas ; l'API le formate ensuite comme son projet.
+La partie est désignée par le début de sa place dans le plan (`at.from`), lu dans ce même texte.
+Avec `undo: true`, c'est l'étape qui la défait, à qui le lecteur donne la même place : ses réglages
+sont ceux de son propre `@Step`, et la renommer renomme sa méthode et le `undo: "…"` qui la nomme ;
+on ne la retire pas et on n'ajoute rien après elle ici.
+
+Les modifications (`Edit`) :
+
+- les réglages : `attempts`, `backoff` et `on-failure` d'une étape (dans son `@Step`, ou le
+  troisième argument de `step()`), `duration` d'un Dormir, `timeout` d'une attente, `failure` d'un
+  Échouer, `scope` d'un Défaire. Une option sans valeur part, et l'objet avec sa dernière option.
+  Pour `failure`, seuls le code ou le message donnés s'écrivent : un message écrit en code reste ;
+- `rename` : la méthode d'une étape, ses appels et le `undo: "…"` des `@Step` qui la nomme (pas une
+  propriété `undo` des données qu'une étape rend) ; ou la clé d'une étape écrite sur place, d'un
+  groupe, d'un Dormir, d'une attente ;
+- `remove` ;
+- `insert` d'une nouvelle partie (`NewPart` : une étape de code ou HTTP, un Dormir, une attente, un
+  Émettre, un Échouer, un groupe, un Si, un Essayer, un Pour chaque) à une place (`PartPlace`) :
+  `{ after }` après une partie ; `{ first: "run" }` en tête de `run` ; `{ first, branch }` en tête
+  d'un bloc d'une partie (`try`, `catch`, `finally`, `then`, `else`), créé s'il manque ;
+  `{ last: "run" }` à la fin de `run`, avant le return ou l'échec qui le termine.
+
+Le rédacteur écrit au retrait de la place, et le reste du fichier ne bouge pas. En tête d'un bloc
+dont la ligne d'ouverture finit par un commentaire `//`, il écrit sous elle : le commentaire reste
+sur la ligne de l'accolade. La console fait ensuite formater tout le fichier par l'API, comme son
+projet.
+
+Il lit le fichier une fois, avec le lecteur (`workflowsIn` de `read-file.ts`, qui lui donne de
+chaque workflow sa classe, son `run`, ses méthodes et les réglages de ses `@Step`). `edit.ts` garde
+les types, `applyChanges`, et `editWorkflow`, qui répartit chaque modification puis passe ses
+changements à la garde (`guarded`) : `edit-options.ts` (les réglages), `edit-rename.ts`,
+`edit-remove.ts`, `edit-insert.ts`, avec `edit-names.ts` (les noms libres) et `edit-imports.ts`
+(les imports). `edit-writer.ts` porte le texte, les changements, les lignes avec leurs
+commentaires, et les vérifications de ce qu'on tape.
+
+Retirer une partie emporte les commentaires juste au-dessus d'elle et celui qui la suit sur sa
+ligne, les méthodes d'étapes que plus rien n'appelle (avec leur commentaire) et ce qui les défait,
+et les noms importés que plus rien ne lit. Un nom lu en raccourci (`{ label }`) compte comme lu ;
+le nom par défaut d'un import reste (`import dayjs from "dayjs"`) ; un import écrit sur plusieurs
+lignes part en entier.
+
+Le rédacteur refuse, avec sa raison :
+
+- une partie qui n'est plus là où le plan la lisait ; un bloc de code, ou une partie prise dans une
+  autre expression ; retirer ce qui déclare un nom que le code lit plus loin, même en raccourci ;
+- un nom qui n'est pas un identifiant ou qui est un mot réservé ; pour une méthode, un nom qu'un
+  membre de la classe a déjà (une méthode, un champ, un champ que le constructeur injecte,
+  `constructor`) ; pour une variable (la clé d'une attente, l'élément d'un Pour chaque), un nom
+  que le fichier importe ou déclare, que la partie importe, ou qu'une variable visible à cet
+  endroit a déjà ;
+- une clé vide, avec des guillemets ou une barre oblique inverse, avec un point ou qui finit par un
+  numéro (`#2`), que le moteur ajoute lui-même et qui la ferait prendre la clé complète d'une
+  autre partie ; à l'ajout (un Dormir, un groupe, une attente, une étape en méthode) comme au
+  renommage, une clé qu'une autre partie du même bloc de clés a déjà (le moteur numéroterait l'une
+  d'elles à nouveau : seul un groupe en ouvre un, pas un Essayer, un Si ou un Pour chaque) ; au
+  renommage, une clé écrite en code (un gabarit), l'étape d'une fonction ou une étape qui a sa
+  propre `key` ;
+- une condition, une liste ou une valeur avec laquelle le run continue qui ne se lit pas comme une
+  seule expression ;
+- un nombre d'essais qui n'est pas un entier d'au moins 1, une durée que le moteur ne prendrait pas
+  (`500ms`, `1.5s`, `10m`, `2h`, `7d`, jusqu'à `36500d`), un code d'échec hors de 100 à 599, un
+  Échouer à qui l'on ne donne ni code ni message, une méthode HTTP qui n'est pas en capitales ;
+- le réglage d'une autre sorte de partie, ou de l'étape d'une fonction (il est dans son fichier) ;
+  une option écrite en raccourci (`{ attempts }`), ou des options qui ne sont pas un objet ;
+- une étape en méthode dans un `defineWorkflow` ; une partie après un return ou un échec, ou
+  après un bloc de code qui finit par l'un d'eux, un `break` ou un `continue`, qui ne
+  s'exécuterait jamais ; une branche que la partie n'a pas (`catch` pour un Si, `else` pour un
+  Essayer, une branche quelconque pour un groupe ou un Pour chaque) ; retirer l'étape qui en
+  défait une autre, ou ajouter après elle ;
+- un nom à importer que le fichier importe déjà d'ailleurs, ou comme type seulement (un `type x`
+  dans des accolades devient une valeur), ou qu'il déclare lui-même ;
+- enfin, des changements qui se chevauchent, ou qui laisseraient au texte plus d'erreurs de
+  lecture qu'il n'en avait.
+
+Le plan garde aussi, dans `asCode`, le texte d'un réglage écrit autrement que le littéral qu'il lit
+(une constante, un nombre de millisecondes, un gabarit, une variable) : les essais et le délai
+d'une étape, la durée d'un Dormir, le délai d'une attente, le code et le message d'un Échouer.
 
 ## Ce qu'il ne lit pas encore
 
@@ -84,6 +157,15 @@ données (`.type.ts`) viendront avec eux.
 `round-trip.test.ts` génère tous les exemples du générateur, les relit, et compare ce qu'il trouve à
 leur définition.
 
-`edit-round-trip.test.ts` fait, sur chaque workflow de la démo et des exemples du générateur, un
-réglage, un renommage, une suppression et un ajout à chaque partie, et vérifie que le plan relu a ce
-changement et rien d'autre.
+`edit-round-trip.test.ts` fait, sur chaque workflow de la démo et des exemples du générateur :
+les essais de chaque étape (hors fonctions), le renommage de chaque partie qui a un nom, la
+suppression de chaque partie qui n'est pas du code, un Dormir ajouté après chaque partie et en tête
+de chacun de ses blocs, un Dormir en tête et à la fin du `run` du premier workflow du fichier, et
+une étape, une étape HTTP et une attente ajoutées après la première étape en méthode d'un workflow
+écrit en classe. Un refus doit avoir une raison attendue (un nom lu plus loin, l'étape d'une
+fonction…). Sinon, relu après le formateur, le plan a ce changement et rien d'autre (les nœuds
+entiers, leurs places à part). Le texte du rédacteur a autant d'erreurs de lecture qu'avant ; un
+Dormir ajouté, comme les essais dans un décorateur, est déjà écrit comme le formateur l'écrit ; une
+suppression ne laisse aucun nom lu sans son import ou sa déclaration ; un ajout après un return ou
+un échec est refusé. `edit.test.ts` essaie un à un les autres réglages, les autres sortes de
+parties et les refus. Les trois tests du corpus prennent leurs fichiers dans `test-corpus.ts`.

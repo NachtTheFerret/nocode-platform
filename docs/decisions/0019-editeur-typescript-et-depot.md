@@ -23,7 +23,9 @@ pour le réveil, les tables `wf`.
 
 - **Plus de définition en JSON.** Le code du projet est la définition. L'outil lit le TypeScript pour
   dessiner, et le réécrit après une modification visuelle. Les schémas Zod de `packages/definition`
-  restent le modèle en mémoire de l'éditeur ; ils ne sont plus écrits sur disque.
+  restent le modèle en mémoire de l'éditeur ; ils ne sont plus écrits sur disque. _Révisé le 25
+  novembre 2026 : l'outil n'écrit que de petits changements du texte, voir la révision en fin
+  d'ADR._
 - **Le style.** Impératif, avec des décorateurs par défaut : une classe `@Workflow({ … })` qui
   implémente `WorkflowRun`, comme le générateur l'écrit déjà. Dans le corps : `const product = await
   ctx.step(…)`, de vrais `if`, `try` et `for`.
@@ -177,7 +179,8 @@ accès.
   ses règles (la portée des valeurs, la validation, la comparaison des versions), désormais nourri par
   le TypeScript.
 - **À construire :** le lecteur du TypeScript vers le modèle, la réimpression, le lint de durabilité,
-  le serveur d'exécution, la synchro git, l'explorateur, l'éditeur de code.
+  le serveur d'exécution, la synchro git, l'explorateur, l'éditeur de code. _Révisé le 25 novembre
+  2026 : à la place de la réimpression, un rédacteur de modifications ciblées du texte._
 - **À alléger :** le code d'aujourd'hui a été pensé pour être généré, et sera désormais écrit par des
   personnes. La section 3 de la conception liste ce qui change :
   - le champ `module` disparaît ;
@@ -186,7 +189,8 @@ accès.
   - la base passe par des aides du moteur.
 - **Les tests :** avant toute modification visuelle, un aller-retour sur tout le projet d'exemple
   Boutique : lire, réimprimer, retrouver le même fichier. Le gros des tests est fait avant que le
-  propriétaire teste lui-même.
+  propriétaire teste lui-même. _Révisé le 25 novembre 2026 : l'aller-retour fait des modifications
+  ciblées sur la démo et les exemples du générateur, voir la révision en fin d'ADR._
 - **Les nouvelles dépendances**, chacune à valider par le propriétaire : les paquets CodeMirror pour
   l'autocomplétion et le TypeScript, un client LSP, un parseur TypeScript, le proxy Docker.
 
@@ -195,7 +199,8 @@ accès.
 1. Le serveur d'exécution, la synchro git, l'explorateur et l'éditeur de code : on peut déjà modifier
    le projet depuis l'outil.
 2. L'index des éléments, puis l'organigramme et la pile, en lecture.
-3. La modification visuelle, avec la réimpression et ses tests d'aller-retour.
+3. La modification visuelle, avec la réimpression et ses tests d'aller-retour. _Révisé le 25
+   novembre 2026 : des modifications ciblées du texte, voir la révision en fin d'ADR._
 4. Les fonctions et les appels de workflows, qui changent le moteur.
 5. Plus tard : GitHub et GitLab par leur API, l'historique, les valeurs d'env dans l'outil.
 
@@ -222,25 +227,87 @@ tel quel tout ce qu'il ignore, ce qui revient à modifier le texte là où il fa
 accepté de le dire ainsi.
 
 - **Une modification visuelle est un petit changement du texte**, là où l'index dit qu'est la partie
-  (`editWorkflow` de `@repo/element-index`). Le reste du fichier reste tel qu'il est écrit.
-  - Un réglage change une option du décorateur `@Step` (ou le troisième argument de `step()`), la
-    durée d'un `sleep`, le délai d'un `waitFor`, le code et le message d'un échec, la portée d'un
-    `rollback`.
-  - Supprimer retire l'instruction, les commentaires juste au-dessus, les méthodes des étapes que
-    plus rien n'appelle avec ce qui les défait, et les imports que plus rien ne lit. Un nom que le
-    code lit plus loin, ou une partie prise dans une autre expression, est refusé.
-  - Ajouter écrit l'instruction au retrait de sa place, la méthode d'une nouvelle étape après les
-    autres, et les imports qu'il lui faut.
-  - Renommer change la méthode d'une étape et ses appels, ou la clé d'une étape écrite sur place,
-    d'un groupe, d'un `sleep` ou d'un `waitFor`.
+  (`editWorkflow` de `@repo/element-index`). Le rédacteur lit le fichier une fois, avec le lecteur,
+  et écrit au retrait de la place. Le reste du fichier reste tel qu'il est écrit.
+  - Un réglage change une option du décorateur `@Step` (ou le troisième argument de `step()`) : les
+    essais, le délai entre deux essais, la valeur avec laquelle le run continue. Ou bien la durée
+    d'un `sleep`, le délai d'un `waitFor`, la portée d'un `rollback`. Pour un échec, seul ce qui
+    est donné s'écrit : changer le code garde un message écrit en code.
+  - Supprimer retire l'instruction avec ses commentaires (au-dessus d'elle, et en fin de ligne), les
+    méthodes des étapes que plus rien n'appelle avec ce qui les défait, et les noms importés que
+    plus rien ne lit. Un `return` dont la valeur est une partie la garde, en `await`.
+  - Ajouter écrit l'instruction après une partie, en tête d'un bloc ou à la fin de `run`. Une
+    branche qui manque (`catch`, `finally`, `else`) est créée. La méthode d'une nouvelle étape va
+    après la dernière méthode `@Step`, sinon après `run` ; les imports qu'il faut vont à leur place
+    parmi les autres.
+  - Renommer change la méthode d'une étape, ses appels et le `undo: "…"` des `@Step` qui la nomme.
+    Ou bien la clé d'une étape écrite sur place, d'un groupe, d'un `sleep` ou d'un `waitFor` : la
+    variable qui reçoit l'événement garde son nom.
+- **L'étape qui en défait une autre** a, dans le plan, la place de l'étape qu'elle défait : une
+  modification la désigne avec `undo: true`. Ses réglages vont dans son propre `@Step`, et la
+  renommer renomme sa méthode et le `undo: "…"` qui la nomme. L'éditeur ne la retire pas et n'ajoute
+  rien après elle : la vue Code le fait.
+- **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
+  ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
+  `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la
+  partie ne s'exécuterait jamais. Le rédacteur le refuse, et le tiroir ne propose pas « Ajouter
+  après » sur un Rendre ou un Échouer.
+- **Les refus.** Ce que le rédacteur ne saurait pas écrire juste, il le refuse, avec sa raison en
+  français, et le code ne change pas :
+  - une partie qui n'est plus là où le plan la lisait, un bloc de code, une partie prise dans une
+    autre expression ; retirer une partie qui déclare un nom que le code lit plus loin ;
+  - un nom qui n'est pas un identifiant, un mot réservé, un nom que la classe ou le fichier a déjà,
+    ou qu'une variable visible à cet endroit porte ;
+  - une clé avec un point ou qui finit par un numéro (`#2`) : le moteur les ajoute lui-même, et elle
+    pourrait être la clé complète d'une autre partie ; à l'ajout comme au renommage, une clé (ou le
+    nom d'une étape en méthode) qu'une autre partie du même bloc de clés a déjà, car le moteur
+    numéroterait l'une d'elles à nouveau et le journal des runs en cours ne la retrouverait plus.
+    Seul un groupe ouvre un bloc de clés, pas un Essayer, un Si ou un Pour chaque. Au renommage
+    encore, une clé écrite en code ;
+  - du code tapé (une condition, une liste, une valeur) qui n'est pas une seule expression ; une
+    durée que le moteur ne prendrait pas ; un code d'échec hors de 100 à 599 ;
+  - enfin, des changements qui se chevauchent, ou qui laisseraient au texte plus d'erreurs de
+    lecture qu'il n'en avait. Une erreur imprévue du rédacteur devient elle aussi un refus.
 - **Le formatage** : après la modification, l'API formate le fichier avec oxfmt, la version que les
-  projets générés ont, et le `.oxfmtrc.json` de la branche (`POST …/repository/format`). Sans
-  formateur, la modification reste telle que le rédacteur l'écrit, déjà au bon retrait.
+  projets générés ont, et le `.oxfmtrc.json` de la branche (`POST …/repository/format`, un fichier
+  `.ts` seulement). De ces réglages, elle ne garde que ceux qui disent comment écrire, avec les
+  anciens noms de deux d'entre eux qu'oxfmt prend encore (`experimentalSortImports`,
+  `experimentalSortPackageJson`), et jamais un fichier qu'ils nomment (`sortTailwindcss.config`).
+  Un réglage qu'une version d'oxfmt ajoute, ni gardé ni écarté, fait échouer le typecheck du
+  générateur (`formatOptionsOf`). Le code d'un gabarit (du CSS, du Markdown) se formate comme le
+  disent ces réglages (`embeddedLanguageFormatting`), comme le fait `pnpm format` dans le projet.
+  Sans réglages, ou avec des réglages qui ne se lisent pas ou qu'oxfmt refuse, elle prend ceux
+  d'oxfmt.
+- **Le formateur, à part** : sur du code assez imbriqué, oxfmt dépasse sa pile native, ce qui
+  arrête le processus qui le lance sans erreur à rattraper. L'API le lance donc dans un processus à
+  elle (`Formatter`, `format-worker.ts`), sans son environnement ni ses options de Node : démarré au
+  premier fichier, et de nouveau après un arrêt, il formate un fichier à la fois. S'il s'arrête
+  pendant un fichier, c'est celui-là qui est refusé : « Ce code est trop imbriqué pour être
+  formaté. » (400 `invalid`). S'il ne démarre pas, ou ne répond pas en 10 secondes, démarrage
+  compris, le fichier reçoit 503 `executor_unavailable`, et le formateur est arrêté : le fichier
+  suivant en démarre un autre. Une garde qui mesurait d'abord la profondeur de l'arbre de Lezer
+  laissait passer du code que Lezer lit moins imbriqué qu'oxfmt (`async<T,>()=>` répété) : elle
+  est retirée.
+- **Ce que dit le formateur.** Un fichier qu'il ne formate pas (400 `invalid`, par exemple pour une
+  erreur d'avant la modification, ou du code trop imbriqué) reçoit la modification telle que le
+  rédacteur l'écrit, et la console le dit sans bloquer : « Écrit sans mise en forme. », suivi de la
+  raison. Sans formateur (l'API ou son formateur ne répond pas), la modification s'écrit de même,
+  sans rien dire : elle est déjà au bon retrait.
 - **L'éditeur la prend comme une frappe** : un seul changement dans l'éditeur de code, que Ctrl Z
-  défait ; le brouillon s'enregistre ; les trois vues relisent le fichier.
-- **Les tests d'aller-retour** deviennent : sur chaque workflow de la démo et des exemples du
-  générateur, chaque partie reçoit un réglage, est renommée, supprimée, et suivie d'un ajout ; relu,
-  le plan a ce changement et rien d'autre, et le fichier se lit comme avant
-  (`element-index/src/edit-round-trip.test.ts`).
+  défait ; le brouillon s'enregistre ; les trois vues relisent le fichier. Les modifications
+  s'écrivent une à une. Une modification lue avant qu'une autre n'arrive est reportée sur le
+  nouveau texte, même quand le formateur a changé le fichier au-dessus et au-dessous de sa partie :
+  elle est retrouvée à sa place dans le plan du texte formaté. Une frappe entre-temps la fait
+  refuser, à refaire. Une modification qui arrive quand son fichier n'est plus ouvert s'enregistre
+  dans son brouillon, et la console le dit ; si elle ne peut pas s'écrire, la console le dit aussi.
+- **Les tests d'aller-retour** deviennent, sur chaque workflow de la démo et des exemples du
+  générateur : les essais de chaque étape changent, chaque partie qui a un nom est renommée,
+  chaque partie qui n'est pas du code est supprimée, un Dormir s'ajoute après chaque partie, en
+  tête de chacun de ses blocs, en tête et à la fin de `run`, et une étape, une étape HTTP et une
+  attente s'ajoutent après une étape en méthode. Quand le rédacteur refuse, c'est pour une raison
+  attendue. Sinon, relu après le formateur, le plan a ce changement et rien d'autre. Le texte du
+  rédacteur a autant d'erreurs de lecture qu'avant, et une suppression ne laisse aucun nom lu sans
+  son import ou sa déclaration (`element-index/src/edit-round-trip.test.ts`). Les autres réglages,
+  les autres sortes de parties et les refus sont essayés un à un (`edit.test.ts`).
 - **Un Si, un Essayer ou un Pour chaque vide** reste ce qu'il est dans le plan, pour qu'une partie
   ajoutée depuis l'éditeur se voie et se remplisse.

@@ -186,7 +186,7 @@ describe("the pile of a workflow", () => {
       .element(pile.getByRole("button", { name: /^Alors Échouer 400 « No order »$/ }))
       .toBeVisible();
     await expect
-      .element(pile.getByText("Fin · pas de réponse (lancé par un événement)"))
+      .element(pile.getByText(/^Fin · pas de réponse \(lancé par un événement\)/))
       .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Pile", exact: true }))

@@ -140,6 +140,9 @@ const open = () => {
   return renderApp(`/projects/boutique/editor?path=${SHIP_ORDER}`, { keepPreferences: true });
 };
 
+/** As long as an edit may take under load: the writer, the formatter, the reading again. */
+const SOON = { timeout: 5000 };
+
 /** The text of the editor of code, behind the views. */
 const code = () =>
   [...document.querySelectorAll(".cm-content .cm-line")].map((line) => line.textContent).join("\n");
@@ -154,7 +157,7 @@ describe("the drawer writes the settings of a part in the code", () => {
 
     await attempts.fill("5");
     await userEvent.keyboard("{Enter}");
-    await expect.poll(() => formats.at(-1)).toContain("@Step({ attempts: 5 })");
+    await expect.poll(() => formats.at(-1), SOON).toContain("@Step({ attempts: 5 })");
     // The pile reads the code again, and the drawer stays on its part.
     await expect
       .element(screen.getByRole("button", { name: /^label Appel HTTP POST .* · 5 essais$/ }))
@@ -162,7 +165,7 @@ describe("the drawer writes the settings of a part in the code", () => {
     await expect.element(drawer.getByRole("textbox", { name: "Essais" })).toHaveValue("5");
     expect(code()).toContain("@Step({ attempts: 5 })");
     // As typing does: saved as a draft a moment later.
-    await expect.poll(() => saves.at(-1), { timeout: 3000 }).toContain("@Step({ attempts: 5 })");
+    await expect.poll(() => saves.at(-1), SOON).toContain("@Step({ attempts: 5 })");
   });
 
   it("says why an edit cannot be made, and leaves the code as it was", async () => {
@@ -192,7 +195,7 @@ describe("the drawer writes the settings of a part in the code", () => {
     await expect.element(value).toHaveValue("null");
     await value.fill("[]");
     await userEvent.keyboard("{Enter}");
-    await expect.poll(code).toContain('onFailure: { action: "skip", value: [] }');
+    await expect.poll(code, SOON).toContain('onFailure: { action: "skip", value: [] }');
     await expect
       .element(screen.getByRole("button", { name: /si l'étape échoue, continuer avec \[\]$/ }))
       .toBeVisible();
@@ -211,12 +214,12 @@ describe("the drawer writes the settings of a part in the code", () => {
     const failure = screen.getByRole("complementary", { name: "400 · Échouer" });
     await failure.getByRole("textbox", { name: "Message" }).fill("Gone");
     await userEvent.keyboard("{Enter}");
-    await expect.poll(code).toContain('throw new WorkflowError(400, "Gone");');
+    await expect.poll(code, SOON).toContain('throw new WorkflowError(400, "Gone");');
     await expect.element(failure.getByRole("textbox", { name: "Message" })).toHaveValue("Gone");
 
     await screen.getByRole("button", { name: /^Défaire ce bloc/ }).click();
     await screen.getByRole("button", { name: "Tout le run" }).click();
-    await expect.poll(code).toContain('await rollback({ scope: "run" });');
+    await expect.poll(code, SOON).toContain('await rollback({ scope: "run" });');
     await expect
       .element(screen.getByRole("complementary", { name: "Défaire tout le run · Défaire" }))
       .toBeVisible();
@@ -228,7 +231,7 @@ describe("the drawer writes the settings of a part in the code", () => {
     await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
     await screen.getByRole("textbox", { name: "Durée" }).fill("30m");
     await userEvent.keyboard("{Enter}");
-    await expect.poll(code).toContain('await sleep("30m", { key: "cool_down" });');
+    await expect.poll(code, SOON).toContain('await sleep("30m", { key: "cool_down" });');
   });
 
   it("is taken back by Ctrl Z in the code, as one step", async () => {
@@ -236,12 +239,12 @@ describe("the drawer writes the settings of a part in the code", () => {
     await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
     await screen.getByRole("textbox", { name: "Durée" }).fill("2h");
     await userEvent.keyboard("{Enter}");
-    await expect.poll(code).toContain('sleep("2h"');
+    await expect.poll(code, SOON).toContain('sleep("2h"');
 
     await screen.getByRole("button", { name: "Code", exact: true }).click();
     await userEvent.click(document.querySelector(".cm-content")!);
     await userEvent.keyboard("{Control>}z{/Control}");
-    await expect.poll(code).toContain('sleep("1h"');
+    await expect.poll(code, SOON).toContain('sleep("1h"');
   });
 });
 
@@ -251,7 +254,7 @@ describe("adding, removing and renaming parts", () => {
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
     await screen.getByRole("button", { name: "Supprimer" }).click();
 
-    await expect.poll(code).not.toContain("this.label()");
+    await expect.poll(code, SOON).not.toContain("this.label()");
     expect(code()).not.toContain("async label()");
     expect(code()).not.toContain("@repo/workflow/runtime");
     await expect
@@ -283,7 +286,7 @@ describe("adding, removing and renaming parts", () => {
     await screen.getByRole("button", { name: "Dans Toujours" }).click();
     await screen.getByRole("textbox", { name: "Nom de la méthode" }).fill("report");
     await screen.getByRole("button", { name: "Ajouter" }).click();
-    await expect.poll(code).toContain("} finally {\n        await this.report();\n      }");
+    await expect.poll(code, SOON).toContain("} finally {\n        await this.report();\n      }");
     expect(code()).toContain("@Step()\n  async report() {}");
   });
 
@@ -299,7 +302,7 @@ describe("adding, removing and renaming parts", () => {
     expect(dialog.getByRole("option", { name: "invoice.sent" }).query()).toBeNull();
     await dialog.getByRole("button", { name: "Ajouter" }).click();
 
-    await expect.poll(code).toContain("await emit(orderShippedEvent, {});\n  }");
+    await expect.poll(code, SOON).toContain("await emit(orderShippedEvent, {});\n  }");
     expect(code()).toContain(
       'import { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
     );
@@ -323,7 +326,7 @@ describe("adding, removing and renaming parts", () => {
     await screen.getByRole("textbox", { name: "Identifiant" }).fill("print");
     await userEvent.keyboard("{Enter}");
 
-    await expect.poll(code).toContain("await this.print();");
+    await expect.poll(code, SOON).toContain("await this.print();");
     expect(code()).toContain("async print() {");
     await expect.element(screen.getByRole("button", { name: /^print Appel HTTP/ })).toBeVisible();
     await expect

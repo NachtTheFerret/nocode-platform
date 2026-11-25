@@ -167,23 +167,22 @@ function skipOf(failure: Map<string, SyntaxNode>, source: Source) {
     : {};
 }
 
-/** Whether an outline holds nothing but code, at any depth. */
-function onlyCode(nodes: OutlineNode[]): boolean {
-  return nodes.every((node) => node.kind === "code");
+/** Whether some parts are all code: some code, and nothing else. */
+function onlyCode(...lists: OutlineNode[][]): boolean {
+  const nodes = lists.flat();
+  return nodes.length > 0 && nodes.every((node) => node.kind === "code");
 }
 
-/** An `if`, a `for` or an ordinary `try` whose parts are all code is one block of code. */
+/**
+ * An `if`, a `for` or an ordinary `try` whose parts are all code is one block of code. One with
+ * nothing in it at all stays what it is: the editor has just added it, to be filled.
+ */
 function plainOrNot(node: OutlineNode, at: Location): OutlineNode {
-  if (
-    node.kind === "if" &&
-    node.checks.length === 0 &&
-    onlyCode(node.whenTrue) &&
-    onlyCode(node.whenFalse)
-  ) {
+  if (node.kind === "if" && node.checks.length === 0 && onlyCode(node.whenTrue, node.whenFalse)) {
     return { kind: "code", at };
   }
   if (node.kind === "for" && onlyCode(node.body)) return { kind: "code", at };
-  if (node.kind === "try" && onlyCode(node.try) && onlyCode(node.catch) && onlyCode(node.finally)) {
+  if (node.kind === "try" && onlyCode(node.try, node.catch, node.finally)) {
     return { kind: "code", at };
   }
   return node;

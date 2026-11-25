@@ -134,7 +134,10 @@ export const repositoryFileSchema = z.object({
 
 /** What failed with the repository, for the page to say it. */
 export const REPOSITORY_PROBLEMS = [
-  /** The executor does not answer, or refuses the platform (its secret). */
+  /**
+   * The executor does not answer, or refuses the platform (its secret); or the API's formatter
+   * does not answer.
+   */
   "executor_unavailable",
   /** The remote refused the token. */
   "remote_auth",
@@ -201,11 +204,12 @@ export const MAX_DRAFT_LENGTH = 2 * 1024 * 1024;
 
 /**
  * A file of the editor to format as its project does (ADR 0019): after a visual edit, the
- * editor writes the file as the formatter leaves it, with the settings of the branch.
+ * editor writes the file as the formatter leaves it, with the settings of the branch. Only a
+ * TypeScript file: the editor edits only workflows visually.
  */
 export const formatFileSchema = z.object({
   branch: branchNameSchema,
-  path: repositoryPathSchema,
+  path: repositoryPathSchema.refine((path) => path.endsWith(".ts"), "Un fichier TypeScript (.ts)"),
   content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
 });
 

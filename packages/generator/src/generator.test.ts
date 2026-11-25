@@ -27,6 +27,7 @@ import {
   compareWorkflows,
   DefinitionError,
   formatFiles,
+  formatOptionsOf,
   generate,
   generateInto,
   generateMonorepo,
@@ -1614,6 +1615,55 @@ describe("formatFiles", () => {
     await expect(
       formatFiles([{ path: "apps/api/src/x.ts", content: "const = ;" }]),
     ).rejects.toThrow("apps/api/src/x.ts");
+  });
+});
+
+describe("formatOptionsOf", () => {
+  it("keeps the settings that say how to write a file", () => {
+    const settings = {
+      printWidth: 100,
+      semi: false,
+      singleQuote: true,
+      trailingComma: "es5",
+      sortImports: { ignoreCase: true },
+      jsdoc: true,
+      embeddedLanguageFormatting: "off",
+    };
+
+    expect(formatOptionsOf(JSON.stringify({ $schema: "./x.json", ...settings }))).toEqual(settings);
+  });
+
+  // `oxfmt` still applies them, so that a project that has them sorted its imports, unlike the API.
+  it("keeps the former names of the settings that sort", () => {
+    const settings = { experimentalSortImports: {}, experimentalSortPackageJson: false };
+
+    expect(formatOptionsOf(JSON.stringify(settings))).toEqual(settings);
+  });
+
+  // oxfmt runs the JS file that sortTailwindcss.config names, and reads its stylesheet.
+  it("leaves out what names a file, the plugins, and what format() does not apply", () => {
+    const options = formatOptionsOf(
+      JSON.stringify({
+        semi: false,
+        sortTailwindcss: { config: "/tmp/tw.js", stylesheet: "/etc/x.css", functions: ["cn"] },
+        experimentalTailwindcss: { config: "/tmp/tw.js" },
+        svelte: true,
+        astro: true,
+        associations: [{ files: ["*.x"], language: "html" }],
+        overrides: [{ files: ["*.ts"], options: { semi: true } }],
+        ignorePatterns: ["dist"],
+      }),
+    );
+
+    expect(options).toEqual({ semi: false });
+  });
+
+  it("gives none without settings, or for settings that are not an object", () => {
+    expect(formatOptionsOf(undefined)).toEqual({});
+    for (const text of ["null", "[]", "5", '"semi"']) {
+      expect(formatOptionsOf(text)).toEqual({});
+    }
+    expect(() => formatOptionsOf("{")).toThrow(SyntaxError);
   });
 });
 

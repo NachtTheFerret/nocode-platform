@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { Documents } from "@repo/definition";
-import { format, type FormatConfig } from "oxfmt";
+import { format, type FormatConfig, type FormatOptions, type OxfmtConfig } from "oxfmt";
 
 import type { GeneratedFile, Versions } from "./generate";
 import { type BaseOptions, generateMonorepo } from "./monorepo";
@@ -165,19 +165,90 @@ export function mergeGeneration(
 const FORMATTED = /\.(ts|json|jsonc|md|ya?ml)$/;
 
 /**
+ * The settings of an `.oxfmtrc.json` that say how to write a file, and that name no file: those
+ * of oxfmt but those of `LeftOut`. With the former names of two of them, which `oxfmt` still
+ * applies.
+ */
+const FORMAT_OPTIONS = [
+  "printWidth",
+  "tabWidth",
+  "useTabs",
+  "semi",
+  "singleQuote",
+  "jsxSingleQuote",
+  "quoteProps",
+  "trailingComma",
+  "bracketSpacing",
+  "bracketSameLine",
+  "arrowParens",
+  "endOfLine",
+  "objectWrap",
+  "experimentalOperatorPosition",
+  "insertFinalNewline",
+  "embeddedLanguageFormatting",
+  "htmlWhitespaceSensitivity",
+  "singleAttributePerLine",
+  "vueIndentScriptAndStyle",
+  "sortImports",
+  "sortPackageJson",
+  "jsdoc",
+  "proseWrap",
+  "experimentalSortImports",
+  "experimentalSortPackageJson",
+] as const satisfies readonly (keyof FormatOptions)[];
+
+/**
+ * The settings left out: `sortTailwindcss` and its former name (oxfmt runs the JS file its
+ * `config` names, and reads the CSS file its `stylesheet` names), `svelte` and `astro` (plugins),
+ * `associations`, and what `format()` does not apply: `overrides` and `ignorePatterns`.
+ */
+type LeftOut =
+  | "associations"
+  | "astro"
+  | "experimentalTailwindcss"
+  | "ignorePatterns"
+  | "overrides"
+  | "sortTailwindcss"
+  | "svelte";
+
+/** The keys of `T` but those of its index signatures. */
+type NamedKeys<T> = keyof {
+  [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K];
+};
+
+/**
+ * The settings of oxfmt, in a file or given to `format()`, neither kept nor left out: none, or
+ * the typecheck fails here when an oxfmt adds one, which `Unsorted` then names.
+ */
+type Unsorted = Exclude<
+  NamedKeys<OxfmtConfig> | NamedKeys<FormatOptions>,
+  (typeof FORMAT_OPTIONS)[number] | LeftOut
+>;
+const _everySettingSorted: [Unsorted] extends [never] ? true : Unsorted = true;
+
+/**
+ * The options of `format()` from the text of a project's `.oxfmtrc.json`, or none without one:
+ * only the settings of `FORMAT_OPTIONS`, whatever else it holds, so that a project's settings
+ * never make the formatter read or run one of its files. Throws a SyntaxError when the text is
+ * not JSON; settings that are not an object give none.
+ */
+export function formatOptionsOf(configText: string | undefined): FormatConfig {
+  if (configText === undefined) return {};
+  const config: unknown = JSON.parse(configText);
+  if (typeof config !== "object" || config === null || Array.isArray(config)) return {};
+  const settings = config as Record<string, unknown>;
+  return Object.fromEntries(
+    FORMAT_OPTIONS.filter((key) => Object.hasOwn(settings, key)).map((key) => [key, settings[key]]),
+  ) as FormatConfig;
+}
+
+/**
  * The files as the project's formatter leaves them, with the project's own configuration: the
  * project needs nothing installed for that. Code that does not parse, such as an expression of the
  * definition that is not TypeScript, is reported here.
  */
 export async function formatFiles(files: GeneratedFile[]): Promise<GeneratedFile[]> {
-  const config = files.find((file) => file.path === ".oxfmtrc.json");
-  const {
-    $schema: _schema,
-    ignorePatterns: _ignored,
-    ...options
-  } = config
-    ? (JSON.parse(config.content) as FormatConfig & { $schema?: string; ignorePatterns?: unknown })
-    : {};
+  const options = formatOptionsOf(files.find((file) => file.path === ".oxfmtrc.json")?.content);
   return Promise.all(
     files.map(async (file) => {
       if (!FORMATTED.test(file.path)) {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { applicationsTable, type Db, projectsTable, repositoriesTable } from "@repo/db";
-import { DefinitionError, projectName, starterFiles } from "@repo/generator";
+import { DefinitionError, formatOptionsOf, projectName, starterFiles } from "@repo/generator";
 import type {
   createRepositorySchema,
   formatFileSchema,
@@ -12,7 +12,7 @@ import type {
   remoteSchema,
 } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
-import { format, type FormatConfig } from "oxfmt";
+import type { FormatConfig } from "oxfmt";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
@@ -24,6 +24,7 @@ import {
   ExecutorError,
   type ExecutorWorkspace,
 } from "#src/projects/executor-client";
+import { Formatter } from "#src/projects/formatter";
 import { KeyVault, repositoryBinding } from "#src/projects/key-vault";
 
 /**
@@ -55,6 +56,7 @@ export class RepositoryService {
     @Inject(DB) private readonly db: Db,
     @Inject(KeyVault) private readonly vault: KeyVault,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
+    @Inject(Formatter) private readonly formatter: Formatter,
   ) {}
 
   private async project(projectId: string) {
@@ -364,14 +366,19 @@ export class RepositoryService {
   /**
    * A file of the editor as the project's formatter leaves it (ADR 0019): oxfmt, the version the
    * generated projects have, with the `.oxfmtrc.json` of the branch; its defaults without one.
+   * oxfmt runs in a process apart (`Formatter`), which code nested too deep for it stops.
    */
   async format(projectId: string, body: z.output<typeof formatFileSchema>) {
     await this.existing(projectId);
     const options = await this.formatOptions(projectId, body.branch);
-    const { code, errors } = await format(body.path, body.content, options);
+    let { code, errors } = await this.formatter.format(body.path, body.content, options);
+    if (errors[0]?.startsWith("Failed to parse configuration")) {
+      // Settings the formatter refuses: its own, as for settings that are not JSON.
+      ({ code, errors } = await this.formatter.format(body.path, body.content, {}));
+    }
     const [first] = errors;
     if (first) {
-      throw new ExecutorError(400, "invalid", `Ce code ne se formate pas : ${first.message}`);
+      throw new ExecutorError(400, "invalid", `Ce code ne se formate pas : ${first}`);
     }
     return { content: code };
   }
@@ -386,12 +393,7 @@ export class RepositoryService {
       throw error;
     }
     try {
-      const {
-        $schema: _schema,
-        ignorePatterns: _ignored,
-        ...options
-      } = JSON.parse(text ?? "{}") as FormatConfig & { $schema?: string; ignorePatterns?: unknown };
-      return options;
+      return formatOptionsOf(text ?? undefined);
     } catch {
       // Settings that do not read: the formatter's own, rather than no formatting at all.
       return {};

@@ -42,4 +42,14 @@ describe("API", () => {
       .set("Sec-Fetch-Site", "cross-site")
       .expect(403);
   });
+
+  // The parser reads up to MAX_BODY: a request refused does not get that far.
+  it("refuses a cross-site write before reading its body", async () => {
+    await request(app.getHttpServer())
+      .post("/projects")
+      .set("Sec-Fetch-Site", "cross-site")
+      .set("Content-Type", "application/json")
+      .send("{ not JSON")
+      .expect(403);
+  });
 });

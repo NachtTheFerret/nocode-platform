@@ -27,6 +27,7 @@ import {
   type AdminRuns,
   type AdminStep,
   type AdminWorkflows,
+  MAX_DRAFT_LENGTH,
 } from "@repo/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
@@ -2714,6 +2715,30 @@ describe("the repository of a project", () => {
     }
   });
 
+  // Express parses 100 KB of JSON by default: a longer file got a 413 before its schema read it.
+  it("formats a file as long as a draft, and refuses a longer one with the schema's message", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const path = "apps/api/src/orders/workflows/ship.workflow.ts";
+    const lines = Array.from({ length: 7000 }, (_, index) => index);
+    const content = lines.map((index) => `const  a${index} = {b:"c"}\n`).join("");
+    expect(content.length).toBeGreaterThan(150_000);
+
+    const formatted = await api()
+      .post(`/projects/${id}/repository/format`)
+      .send({ branch: "main", path, content })
+      .expect(200);
+    expect(formatted.body.content).toBe(
+      lines.map((index) => `const a${index} = { b: "c" };\n`).join(""),
+    );
+
+    const over = await api()
+      .post(`/projects/${id}/repository/format`)
+      .send({ branch: "main", path, content: "\u0001".repeat(MAX_DRAFT_LENGTH + 1) })
+      .expect(400);
+    expect(over.body.message).toEqual(["content: 2 Mo au plus"]);
+  });
+
   describe("the settings of the formatter", () => {
     const path = "apps/api/src/orders/workflows/ship.workflow.ts";
     const unsorted = 'import { b } from "x";\nimport { a } from "a";\n';
@@ -3060,6 +3085,32 @@ describe("the drafts of a project", () => {
       .get(`/projects/${id}/repository/drafts/file`)
       .query({ branch: "main", path: "README.md" })
       .expect(404);
+  });
+
+  // Express parses 100 KB of JSON by default: a longer draft got a 413 before its schema read it.
+  it("saves a draft as long as its schema allows, and refuses a longer one with its message", async () => {
+    const { id, head } = await started();
+    const long = 'console.log("Une ligne du brouillon");\n'.repeat(4000);
+    expect(long.length).toBeGreaterThan(150_000);
+    await save(id, { path: "src/long.ts", content: long, base: head, baseSha: null }).expect(200);
+    const { body } = await api()
+      .get(`/projects/${id}/repository/drafts/file`)
+      .query({ branch: "main", path: "src/long.ts" })
+      .expect(200);
+    expect(body.content).toBe(long);
+
+    // The characters JSON writes longest, six bytes each: the schema still judges the length.
+    const longest = "\u0001".repeat(MAX_DRAFT_LENGTH);
+    await save(id, { path: "src/longest.ts", content: longest, base: head, baseSha: null }).expect(
+      200,
+    );
+    const over = await save(id, {
+      path: "src/over.ts",
+      content: `${longest}\u0001`,
+      base: head,
+      baseSha: null,
+    }).expect(400);
+    expect(over.body.message).toEqual(["content: 2 Mo au plus"]);
   });
 
   it("commits the drafts checked, with the author given, and keeps the others", async () => {

@@ -1,5 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
+import { MAX_DRAFT_LENGTH } from "@repo/schemas";
 import { Logger } from "nestjs-pino";
 import type { z } from "zod";
 import { createSchema } from "zod-openapi";
@@ -7,13 +9,24 @@ import { createSchema } from "zod-openapi";
 import { type ApiEnv, ENV } from "#src/env";
 import { hostCheck } from "#src/host-check";
 
+/**
+ * The largest JSON body a request may carry, in bytes: a draft or a file to format of
+ * `MAX_DRAFT_LENGTH` characters, each written as JSON writes the longest (`\u0001`, six bytes),
+ * with its path. Then the schemas, not the parser, say a text is too long; Express's 100 KB by
+ * default answered 413 to a draft of 100 KB.
+ */
+export const MAX_BODY = 6 * MAX_DRAFT_LENGTH + 64 * 1024;
+
 /** Application-level settings, shared by the server and the tests. */
-export function configureApp(app: INestApplication) {
+export function configureApp(app: NestExpressApplication) {
   app.useLogger(app.get(Logger));
   // Before the routes: the API has no accounts, and a page renamed to reach it reads nothing.
   app.use(hostCheck(app.get<ApiEnv>(ENV).ALLOWED_HOSTS));
   app.useSecurityHeaders();
   app.enableCsrfProtection();
+  // After the checks above, which refuse a request before its body is read. Nest then adds only
+  // its other parsers, at init.
+  app.useBodyParser("json", { limit: MAX_BODY });
   return app;
 }
 

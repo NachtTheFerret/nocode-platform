@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { SwaggerModule } from "@nestjs/swagger";
 import type { Db } from "@repo/db";
 // feature:workflow
@@ -17,7 +18,9 @@ import { type ApiEnv, ENV } from "#src/env";
 import { ENGINE } from "#src/workflows/workflows.module";
 // end feature:workflow
 
-const app = configureApp(await NestFactory.create(AppModule, { bufferLogs: true }));
+const app = configureApp(
+  await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true }),
+);
 app.enableShutdownHooks();
 
 const logger = new Logger("Startup");

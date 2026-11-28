@@ -35,6 +35,17 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
 - **Ce que seul le projet sait** : `resolveWorkflow` nomme un événement passé par sa définition et le
   slug d'une fonction, pour l'index d'une branche comme pour la console, avec les éléments de l'API.
 - **Les lignes de chaque partie**, pour les cadres des étapes et les points d'arrêt.
+- **Les valeurs des parties** (maquette V3-valeur) : ce qu'un Émettre envoie (`payload`), ce
+  qu'une attente attend (`match`), la condition d'un Si (`test`), ce qu'une étape HTTP envoie
+  (`request` : sa méthode, son adresse, ses en-têtes, son corps). Chaque valeur est une
+  référence (`input.order_id`, `label?.body.id`), une valeur fixe (une chaîne, un gabarit sans
+  `${}` ni échappement, un nombre, un booléen, `null`) ou une expression ; un objet se lit champ
+  par champ, ou reste du code quand il a un `...`, une méthode ou une clé calculée.
+- **Les noms qu'une valeur peut lire** : `namesAt(text, offset)` donne, dans l'ordre du texte,
+  l'entrée de `run`, les paramètres de la fonction où l'on est, et ce que les blocs autour
+  déclarent avant cet endroit (le résultat d'une étape, un événement attendu, l'élément d'une
+  boucle, une autre variable), avec leur type quand le code l'écrit. Une étape en méthode ne voit
+  que ses paramètres.
 
 Le lecteur est Lezer (`@lezer/javascript`), celui de l'éditeur de code : il lit aussi du code à moitié
 tapé.
@@ -88,7 +99,13 @@ Les modifications (`Edit`) :
   Émettre, un Échouer, un groupe, un Si, un Essayer, un Pour chaque) à une place (`PartPlace`) :
   `{ after }` après une partie ; `{ first: "run" }` en tête de `run` ; `{ first, branch }` en tête
   d'un bloc d'une partie (`try`, `catch`, `finally`, `then`, `else`), créé s'il manque ;
-  `{ last: "run" }` à la fin de `run`, avant le return ou l'échec qui le termine.
+  `{ last: "run" }` à la fin de `run`, avant le return ou l'échec qui le termine ;
+- les valeurs (`ValueEdit`, une `ValueInput` : `{ reference }`, `{ fixed }` ou `{ expression }`) :
+  `condition` d'un Si ; `field` de ce qu'un Émettre envoie, de ce qu'une attente attend, des
+  en-têtes ou du corps d'une étape HTTP, posé, ajouté (avec son objet s'il manque) ou retiré (avec
+  son objet quand c'est le dernier, mais ce qu'un Émettre envoie reste `{}`) ; `request` : la
+  méthode et l'adresse d'une étape HTTP. Un champ au nom qui n'est pas un identifiant s'écrit entre
+  guillemets (`"Idempotency-Key"`), un raccourci `{ item }` devient `item: …`.
 
 Le rédacteur écrit au retrait de la place, et le reste du fichier ne bouge pas. En tête d'un bloc
 dont la ligne d'ouverture finit par un commentaire `//`, il écrit sous elle : le commentaire reste
@@ -99,7 +116,7 @@ Il lit le fichier une fois, avec le lecteur (`workflowsIn` de `read-file.ts`, qu
 chaque workflow sa classe, son `run`, ses méthodes et les réglages de ses `@Step`). `edit.ts` garde
 les types, `applyChanges`, et `editWorkflow`, qui répartit chaque modification puis passe ses
 changements à la garde (`guarded`) : `edit-options.ts` (les réglages), `edit-rename.ts`,
-`edit-remove.ts`, `edit-insert.ts`, avec `edit-names.ts` (les noms libres) et `edit-imports.ts`
+`edit-remove.ts`, `edit-insert.ts`, `edit-values.ts` (les valeurs), avec `edit-names.ts` (les noms libres) et `edit-imports.ts`
 (les imports). `edit-writer.ts` porte le texte, les changements, les lignes avec leurs
 commentaires, et les vérifications de ce qu'on tape.
 
@@ -139,6 +156,9 @@ Le rédacteur refuse, avec sa raison :
   défait une autre, ou ajouter après elle ;
 - un nom à importer que le fichier importe déjà d'ailleurs, ou comme type seulement (un `type x`
   dans des accolades devient une valeur), ou qu'il déclare lui-même ;
+- une référence qui n'est pas un nom suivi de ses champs, ou dont le nom n'est pas connu là où va
+  la valeur (déclaré plus loin, dans `run` pour une étape en méthode) ; un nombre qui ne s'écrit
+  pas (`NaN`) ; un champ sans nom ; un objet qui n'est pas écrit champ par champ ;
 - enfin, des changements qui se chevauchent, ou qui laisseraient au texte plus d'erreurs de
   lecture qu'il n'en avait.
 

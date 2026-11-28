@@ -94,6 +94,44 @@ export class RefundOrderWorkflow {
 }
 `;
 
+/**
+ * A workflow an event starts, whose input has fields: a condition that calls a step, a method
+ * written as a variable, and options written as a variable.
+ */
+const WATCH_ORDER = "apps/api/src/orders/workflows/watch-order.workflow.ts";
+const WATCH = `import { emit, Step } from "@repo/workflow";
+import { httpRequest } from "@repo/workflow/runtime";
+
+const options = { url: "https://carrier.example/labels" };
+const verb = "POST";
+
+@Workflow({ slug: "watch-order", trigger: { type: "event", event: "order.shipped" } })
+export class WatchOrderWorkflow {
+  async run(input: { order_id: string }) {
+    if (await this.paid()) {
+      await emit("order.watched", { order_id: input.order_id });
+    }
+    await this.post();
+    await this.send();
+  }
+
+  @Step()
+  async paid() {
+    return true;
+  }
+
+  @Step()
+  async post() {
+    return httpRequest({ method: verb, url: "https://carrier.example/a" });
+  }
+
+  @Step()
+  async send() {
+    return httpRequest(options);
+  }
+}
+`;
+
 /** What the formatter of the tests adds, once: the formatted text is not the writer's. */
 const FORMATTED = "// formatted\n";
 
@@ -109,6 +147,8 @@ let gate: { promise: Promise<void>; release: () => void } | undefined;
 let formatRequests = 0;
 /** The text of SHIP_ORDER the API serves. */
 let shipOrder = TEXT;
+/** The text of WATCH_ORDER the API serves. */
+let watchOrder = WATCH;
 
 /** Holds every format request until the function it gives is called. */
 const holdFormat = () => {
@@ -129,6 +169,7 @@ beforeEach(() => {
   formatter = "up";
   formatRequests = 0;
   shipOrder = TEXT;
+  watchOrder = WATCH;
 });
 
 afterEach(() => {
@@ -218,7 +259,7 @@ const worker = mockApi(
   ),
   http.get("*/projects/:projectId/repository/file", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
-    const content = path === REFUND_ORDER ? REFUND : shipOrder;
+    const content = path === REFUND_ORDER ? REFUND : path === WATCH_ORDER ? watchOrder : shipOrder;
     return HttpResponse.json({
       branch: "main",
       path,
@@ -920,6 +961,22 @@ describe("a protected branch", () => {
     expect(drawer.getByRole("button", { name: "Supprimer" }).query()).toBeNull();
     expect(drawer.getByRole("button", { name: "Ajouter après" }).query()).toBeNull();
     expect(screen.getByRole("button", { name: "Ajouter une partie" }).query()).toBeNull();
+    // Its values are read only: still read in full, reached with the keyboard.
+    await expect.element(drawer.getByRole("combobox", { name: "Méthode" })).toBeDisabled();
+    const address = drawer
+      .getByRole("group", { name: "Adresse", exact: true })
+      .getByRole("textbox");
+    await expect.element(address).toHaveAttribute("readonly");
+    await expect.element(address).not.toBeDisabled();
+    expect(drawer.getByRole("button", { name: "Ajouter un champ" }).query()).toBeNull();
+
+    // The condition of an if is there whole, as the code writes it.
+    await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
+    const test = screen.getByRole("complementary", { name: /· Si$/ });
+    await expect.element(test.getByText('input.order_id === ""', { exact: true })).toBeVisible();
+    await expect
+      .element(test.getByRole("group", { name: "Condition", exact: true }).getByRole("textbox"))
+      .toHaveAttribute("readonly");
   });
 });
 
@@ -1013,6 +1070,17 @@ describe("how an edit made meanwhile moves the offsets of the next", () => {
 });
 
 describe("the drawer writes the values of a part (V3-valeur)", () => {
+  /** The emission of SHIP_ORDER, its drawer open: its field order_id is input.order_id. */
+  const emission = async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Émettre · Émettre" });
+    const sent = drawer.getByRole("region", { name: "Données envoyées" });
+    const orderId = sent.getByRole("group", { name: "order_id", exact: true });
+    await expect.element(orderId.getByRole("combobox")).toHaveValue("input.order_id");
+    return { screen, drawer, sent, orderId };
+  };
+
   it("writes the condition of an if, and refuses a name the code does not have there", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
@@ -1027,23 +1095,138 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await field.fill("input.order_id.length === 0");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => formats.at(-1), SOON).toContain("if (input.order_id.length === 0) {");
+    // Read again before the next edit (saved a moment after): the field shows what the code says.
+    await expect.poll(() => saves.at(-1), SOON).toContain("if (input.order_id.length === 0) {");
+    expect(formats).toHaveLength(1);
 
     await condition.getByRole("button", { name: "Référence" }).click();
     await condition.getByRole("combobox").fill("order.paid");
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(drawer.getByText("La condition : order n'est pas un nom connu à cet endroit."))
+      .element(drawer.getByText("La condition : order n'est pas un nom connu à cet endroit."), SOON)
       .toBeVisible();
-    expect(formats.at(-1)).not.toContain("order.paid");
+    expect(formats).toHaveLength(1);
   });
 
-  it("sets, adds and takes off the fields of what an emission sends", async () => {
+  it("puts a value back on Échap, and the drawer stays open", async () => {
     const screen = await open();
-    await screen.getByRole("button", { name: /^Émettre/ }).click();
-    const drawer = screen.getByRole("complementary", { name: "Émettre · Émettre" });
-    const sent = drawer.getByRole("region", { name: "Données envoyées" });
-    const orderId = sent.getByRole("group", { name: "order_id", exact: true });
-    await expect.element(orderId.getByRole("combobox")).toHaveValue("input.order_id");
+    await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
+    const drawer = screen.getByRole("complementary", { name: /· Si$/ });
+    const field = drawer
+      .getByRole("group", { name: "Condition", exact: true })
+      .getByRole("textbox");
+    await field.fill("input.order_id.len");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue('input.order_id === ""');
+    await expect.element(drawer).toBeVisible();
+    // Again: the value is as the code says, and the drawer still open.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).toBeVisible();
+    expect(document.activeElement).toBe(field.element());
+    expect(formatRequests).toBe(0);
+  });
+
+  it("closes the list of names on Échap, then puts the reference back", async () => {
+    const { screen, drawer, orderId } = await emission();
+    const field = orderId.getByRole("combobox");
+    await field.fill("in");
+    await expect.element(screen.getByRole("option", { name: /^input/ }).first()).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    // The list only.
+    expect(document.querySelector("[role=option]")).toBeNull();
+    await expect.element(field).toHaveValue("in");
+    await expect.element(drawer).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue("input.order_id");
+    await expect.element(drawer).toBeVisible();
+    // A name that is in no list: nothing is open, nothing hidden; Échap puts it back too.
+    await field.fill("zzz");
+    expect(document.querySelector("[role=listbox]")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue("input.order_id");
+    await expect.element(drawer).toBeVisible();
+    expect(formatRequests).toBe(0);
+  });
+
+  it("writes only the name picked with the keyboard", async () => {
+    const { orderId } = await emission();
+    const field = orderId.getByRole("combobox");
+    await field.fill("input");
+    await expect.element(orderId.getByRole("combobox")).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: input });');
+    // Saved a moment later: a second write would have come before.
+    await expect.poll(() => saves.at(-1), SOON).toContain("{ order_id: input }");
+    expect(formats).toHaveLength(1);
+    expect(document.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("writes nothing when « Valeur fixe » is chosen and its field left untouched", async () => {
+    const { orderId } = await emission();
+    await orderId.getByRole("button", { name: "Valeur fixe" }).click();
+    await orderId.getByRole("textbox").click();
+    await userEvent.keyboard("{Tab}");
+    // An expression of the same code is not written either.
+    await orderId.getByRole("button", { name: "Expression" }).click();
+    await orderId.getByRole("textbox").click();
+    await userEvent.keyboard("{Tab}");
+    await orderId.getByRole("button", { name: "Valeur fixe" }).click();
+    await orderId.getByRole("textbox").fill("x");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: "x" });');
+    expect(formats).toHaveLength(1);
+  });
+
+  it("keeps the focus in a value the code reads back as another kind", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
+    const drawer = screen.getByRole("complementary", { name: /· Si$/ });
+    const condition = drawer.getByRole("group", { name: "Condition", exact: true });
+    await condition.getByRole("textbox").fill("input.order_id");
+    await userEvent.keyboard("{Enter}");
+    // A name: read back as a reference.
+    await expect
+      .element(condition.getByRole("button", { name: "Référence" }), SOON)
+      .toHaveAttribute("aria-pressed", "true");
+    expect(document.activeElement).toBe(condition.getByRole("combobox").element());
+    expect(formats).toHaveLength(1);
+  });
+
+  it("chooses the type of a fixed value with the keyboard, written when it is left, and yes or no", async () => {
+    const { orderId } = await emission();
+    await orderId.getByRole("button", { name: "Valeur fixe" }).click();
+    const type = orderId.getByRole("combobox", { name: "order_id : son type" });
+    await type.click();
+    await userEvent.keyboard("{Escape}");
+    // The arrows move the choice, at each key on Windows: nothing is written yet.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    await expect.element(type).toHaveValue("null");
+    expect(formatRequests).toBe(0);
+    await userEvent.keyboard("{Tab}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: null });');
+    expect(formats).toHaveLength(1);
+
+    await type.selectOptions("boolean");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: true });');
+    expect(formats).toHaveLength(2);
+    await orderId.getByRole("button", { name: "Non", exact: true }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: false });');
+    expect(formats).toHaveLength(3);
+  });
+
+  it("sets, adds and takes off the fields of what an emission sends, the focus kept", async () => {
+    const { sent, orderId } = await emission();
 
     // A fixed value, written as a string.
     await orderId.getByRole("button", { name: "Valeur fixe" }).click();
@@ -1052,12 +1235,21 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await expect
       .poll(() => formats.at(-1), SOON)
       .toContain('await emit("shipping.failed", { order_id: "x" });');
+    await expect.element(orderId.getByRole("textbox"), SOON).toHaveValue("x");
+    expect(formats).toHaveLength(1);
 
-    // A new field: named, then given its value.
-    await sent.getByRole("button", { name: "Ajouter un champ" }).click();
-    await sent.getByRole("combobox", { name: "Nom du champ" }).fill("reason");
-    // Its list closed, the rest of the drawer is there again.
-    await userEvent.keyboard("{Tab}");
+    // Added, then cancelled: the focus goes to the name, then back to the button.
+    const add = sent.getByRole("button", { name: "Ajouter un champ" });
+    await add.click();
+    const name = sent.getByRole("textbox", { name: "Nom du champ" });
+    expect(document.activeElement).toBe(name.element());
+    await sent.getByRole("button", { name: "Annuler" }).click();
+    expect(document.activeElement).toBe(add.element());
+
+    // A new field: named, then given its value; the event offers no name, so no list hides the
+    // rest of the drawer.
+    await add.click();
+    await name.fill("reason");
     const reason = sent.getByRole("group", { name: "reason", exact: true });
     await reason.getByRole("button", { name: "Valeur fixe" }).click();
     await reason.getByRole("textbox").fill("late");
@@ -1065,18 +1257,41 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await expect
       .poll(() => formats.at(-1), SOON)
       .toContain('await emit("shipping.failed", { order_id: "x", reason: "late" });');
+    await expect
+      .element(sent.getByRole("button", { name: "Retirer le champ reason" }), SOON)
+      .toBeVisible();
+    expect(sent.getByRole("textbox", { name: "Nom du champ" }).query()).toBeNull();
+    expect(formats).toHaveLength(2);
+    // In the field it now is.
+    expect(document.activeElement).toBe(reason.getByRole("textbox").element());
 
     await sent.getByRole("button", { name: "Retirer le champ reason" }).click();
     await expect
       .poll(() => formats.at(-1), SOON)
       .toContain('await emit("shipping.failed", { order_id: "x" });');
+    await expect.element(reason, SOON).not.toBeInTheDocument();
+    expect(formats).toHaveLength(3);
+    // Its row gone, the focus goes to the field before it, none being after.
+    expect(document.activeElement).toBe(
+      sent.getByRole("button", { name: "Retirer le champ order_id" }).element(),
+    );
+  });
+
+  it("refuses to add a field the object already has", async () => {
+    const { sent } = await emission();
+    await sent.getByRole("button", { name: "Ajouter un champ" }).click();
+    await sent.getByRole("textbox", { name: "Nom du champ" }).fill("order_id");
+    const added = sent.getByRole("group", { name: "order_id", exact: true }).last();
+    await added.getByRole("button", { name: "Valeur fixe" }).click();
+    await added.getByRole("textbox").fill("x");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(sent.getByText("Ce champ existe déjà."), SOON).toBeVisible();
+    expect(formatRequests).toBe(0);
+    expect(code()).toContain("{ order_id: input.order_id }");
   });
 
   it("offers the names the code has there, and writes the one picked", async () => {
-    const screen = await open();
-    await screen.getByRole("button", { name: /^Émettre/ }).click();
-    const drawer = screen.getByRole("complementary", { name: "Émettre · Émettre" });
-    const orderId = drawer.getByRole("group", { name: "order_id", exact: true });
+    const { screen, orderId } = await emission();
     const field = orderId.getByRole("combobox");
     await field.fill("in");
     const option = screen.getByRole("option", { name: /^input/ });
@@ -1086,6 +1301,63 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await expect
       .poll(() => formats.at(-1), SOON)
       .toContain('await emit("shipping.failed", { order_id: input });');
+    expect(formats).toHaveLength(1);
+  });
+
+  it("offers the fields of the input when run takes it whole, not of a name taken out of it", async () => {
+    const screen = await open(WATCH_ORDER);
+    await screen.getByRole("button", { name: /Émettre/ }).click();
+    const drawer = screen.getByRole("complementary", { name: /· Émettre$/ });
+    const field = drawer
+      .getByRole("group", { name: "order_id", exact: true })
+      .getByRole("combobox");
+    await field.fill("input.");
+    await expect.element(screen.getByRole("option", { name: "input.order_id" })).toBeVisible();
+  });
+
+  it("offers no field of a name taken out of the input", async () => {
+    watchOrder = WATCH.replace(
+      "run(input: { order_id: string })",
+      "run({ order_id }: { order_id: string })",
+    ).replace("{ order_id: input.order_id }", "{ order_id: order_id }");
+    const screen = await open(WATCH_ORDER);
+    await screen.getByRole("button", { name: /Émettre/ }).click();
+    const drawer = screen.getByRole("complementary", { name: /· Émettre$/ });
+    const field = drawer
+      .getByRole("group", { name: "order_id", exact: true })
+      .getByRole("combobox");
+    await field.fill("order");
+    await expect
+      .element(screen.getByRole("option", { name: "order_id", exact: true }))
+      .toBeVisible();
+    expect(screen.getByRole("option", { name: "order_id.order_id" }).query()).toBeNull();
+  });
+
+  it("shows read only a condition that calls a step", async () => {
+    const screen = await open(WATCH_ORDER);
+    await screen.getByRole("button", { name: /Si/ }).first().click();
+    const drawer = screen.getByRole("complementary", { name: /· Si$/ });
+    await expect.element(drawer.getByText("await this.paid()", { exact: true })).toBeVisible();
+    expect(drawer.getByRole("group", { name: "Condition", exact: true }).query()).toBeNull();
+  });
+
+  it("says a method and options written in code, and leaves them to the Code view", async () => {
+    const screen = await open(WATCH_ORDER);
+    await screen.getByRole("button", { name: /^post Appel HTTP/ }).click();
+    const post = screen.getByRole("complementary", { name: "post · Appel HTTP" });
+    await expect.element(post.getByText(/^Écrit en code : verb/)).toBeVisible();
+    expect(post.getByRole("combobox", { name: "Méthode" }).query()).toBeNull();
+    // The address is still written here.
+    await expect
+      .element(post.getByRole("group", { name: "Adresse", exact: true }).getByRole("textbox"))
+      .toHaveValue("https://carrier.example/a");
+
+    await screen.getByRole("button", { name: /^send Appel HTTP/ }).click();
+    const send = screen.getByRole("complementary", { name: "send · Appel HTTP" });
+    await expect
+      .element(send.getByText(/^Ses options sont écrites en code : options/))
+      .toBeVisible();
+    expect(send.getByRole("group", { name: "Adresse", exact: true }).query()).toBeNull();
   });
 
   it("adds what a wait matches, from the fields of its event", async () => {
@@ -1106,6 +1378,47 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
       .toContain(
         'await waitFor(orderShippedEvent, { key: "shipped", timeout: 60000, match: { order_id: input.order_id } });',
       );
+    expect(formats).toHaveLength(1);
+  });
+
+  it("offers the fields of the event the wait names, not of another event of the same local name", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          truncated: false,
+          problems: [],
+          elements: [
+            {
+              kind: "event",
+              path: "apps/api/src/billing/events/order-archived.event.ts",
+              at: { from: 0, to: 10, line: 1, endLine: 1 },
+              declaredAs: "orderShippedEvent",
+              name: "order.archived",
+              fields: ["archived_at"],
+            },
+            {
+              kind: "event",
+              path: "apps/api/src/orders/events/order-shipped.event.ts",
+              at: { from: 0, to: 10, line: 1, endLine: 1 },
+              declaredAs: "orderShippedEvent",
+              name: "order.shipped",
+              fields: ["order_id"],
+            },
+          ],
+        }),
+      ),
+    );
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^shipped Attendre/ }).click();
+    const match = screen
+      .getByRole("complementary", { name: "shipped · Attendre" })
+      .getByRole("region", { name: "Correspondance" });
+    await match.getByRole("button", { name: "Ajouter un champ" }).click();
+    await expect
+      .element(match.getByRole("combobox", { name: "Nom du champ" }))
+      .toHaveValue("order_id");
   });
 
   it("writes the method, the address and the body of an HTTP step, with the names of its method", async () => {
@@ -1114,6 +1427,7 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
     await drawer.getByRole("combobox", { name: "Méthode" }).selectOptions("PUT");
     await expect.poll(() => formats.at(-1), SOON).toContain('method: "PUT"');
+    expect(formats).toHaveLength(1);
 
     const address = drawer.getByRole("group", { name: "Adresse", exact: true });
     await expect
@@ -1124,25 +1438,102 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await expect
       .poll(() => formats.at(-1), SOON)
       .toContain('url: "https://carrier.example/v2/labels"');
+    // Read again before the next edit.
+    await expect
+      .element(screen.getByRole("button", { name: /^label Appel HTTP PUT .*v2\/labels/ }), SOON)
+      .toBeVisible();
+    expect(formats).toHaveLength(2);
 
     // The method label() takes nothing: run's input is not there.
     await address.getByRole("button", { name: "Référence" }).click();
     await address.getByRole("combobox").fill("input.order_id");
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(drawer.getByText("L'adresse : input n'est pas un nom connu à cet endroit."))
+      .element(drawer.getByText("L'adresse : input n'est pas un nom connu à cet endroit."), SOON)
       .toBeVisible();
+    expect(formats).toHaveLength(2);
 
     const body = drawer.getByRole("region", { name: "Corps" });
     await body.getByRole("button", { name: "Ajouter un champ" }).click();
-    await body.getByRole("combobox", { name: "Nom du champ" }).fill("weight");
-    // Its list closed, the rest of the drawer is there again.
-    await userEvent.keyboard("{Tab}");
+    await body.getByRole("textbox", { name: "Nom du champ" }).fill("weight");
     const weight = body.getByRole("group", { name: "weight", exact: true });
     await weight.getByRole("button", { name: "Valeur fixe" }).click();
     await weight.getByRole("combobox", { name: "weight : son type" }).selectOptions("number");
-    await weight.getByRole("textbox").fill("2.5");
+    // Not a number: said here, before the writer.
+    await weight.getByRole("textbox").fill("2.5kg");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(
+        weight.getByText("Un nombre s'écrit en chiffres, avec une virgule ou un point : 2,5."),
+      )
+      .toBeVisible();
+    await weight.getByRole("textbox").fill("12345678901234567890");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(weight.getByText("Ce nombre est trop grand : écrivez-le en expression."))
+      .toBeVisible();
+    expect(formats).toHaveLength(2);
+    // A comma, as written in French.
+    await weight.getByRole("textbox").fill("2,5");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => formats.at(-1), SOON).toContain("body: { weight: 2.5 }");
+    expect(formats).toHaveLength(3);
+  });
+
+  it("offers the headers a step may send, not those the engine sends", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const headers = screen
+      .getByRole("complementary", { name: "label · Appel HTTP" })
+      .getByRole("region", { name: "En-têtes" });
+    await headers.getByRole("button", { name: "Ajouter un champ" }).click();
+    const name = headers.getByRole("combobox", { name: "Nom du champ" });
+    await expect.element(name).toHaveValue("Accept");
+    await name.fill("t");
+    await expect.element(screen.getByRole("option", { name: "Accept" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "Content-Type" }).query()).toBeNull();
+    expect(screen.getByRole("option", { name: "Idempotency-Key" }).query()).toBeNull();
+  });
+
+  it("chooses a method with the keyboard, written when the list is left", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const method = drawer.getByRole("combobox", { name: "Méthode" });
+    await method.click();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(method).toHaveValue("PATCH");
+    expect(formatRequests).toBe(0);
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => formats.at(-1), SOON).toContain('method: "PATCH"');
+    expect(formats).toHaveLength(1);
+  });
+
+  it("writes two methods chosen in a row in turn, the last one shown", async () => {
+    const release = holdFormat();
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const method = drawer.getByRole("combobox", { name: "Méthode" });
+    await method.selectOptions("PUT");
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    await method.selectOptions("DELETE");
+    await expect.element(method).toHaveValue("DELETE");
+    release();
+    await expect.poll(() => formats.at(-1), SOON).toContain('method: "DELETE"');
+    expect(formats.map((text) => /method: "(\w+)"/.exec(text)?.[1])).toEqual(["PUT", "DELETE"]);
+    await expect
+      .element(screen.getByRole("button", { name: /^label Appel HTTP DELETE / }), SOON)
+      .toBeVisible();
+    await expect.element(method).toHaveValue("DELETE");
+  });
+
+  it("shows a method written outside the list as it is", async () => {
+    shipOrder = TEXT.replace('method: "POST"', 'method: "post"');
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await expect.element(drawer.getByRole("combobox", { name: "Méthode" })).toHaveValue("post");
   });
 });

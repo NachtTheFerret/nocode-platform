@@ -218,11 +218,13 @@ export function StepDrawer({
               {node.emits.join(", ")}
             </Row>
           )}
-          {node.kind === "if" && !(onEdit && values && hasValues(node)) && (
-            <Row term="Condition" mono>
-              {node.condition}
-            </Row>
-          )}
+          {/* Whole, where the drawer does not write it: read only, a long one is cut in a field. */}
+          {node.kind === "if" &&
+            !(onEdit && values && hasValues(node) && readOnly === undefined) && (
+              <Row term="Condition" mono>
+                {node.condition}
+              </Row>
+            )}
           {node.kind === "for" && (
             <Row term="Pour chaque élément de" mono>
               {node.over}

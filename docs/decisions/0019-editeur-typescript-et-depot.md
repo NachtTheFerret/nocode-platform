@@ -249,12 +249,24 @@ accepté de le dire ainsi.
   rien après elle : la vue Code le fait.
 - **Les valeurs** (le lot D, maquette V3-valeur, le 28 novembre 2026) : la condition d'un Si, ce
   qu'un Émettre envoie, ce qu'une attente attend, la méthode, l'adresse, les en-têtes et le corps
-  d'une étape HTTP. Chaque valeur est une référence à un nom que le code a là où elle va (l'entrée,
-  le résultat d'une étape d'avant, l'élément d'une boucle ; pour une étape en méthode, ses
-  paramètres), une valeur fixe ou une expression, choisie dans le tiroir. Le lecteur classe
-  chaque valeur écrite, et donne les noms connus à un endroit ; le rédacteur refuse une référence
-  à un nom qu'il n'y a pas, et une expression qui n'en est pas une. Un objet écrit avec un `...`,
-  une méthode ou une clé calculée reste à la vue Code.
+  d'une étape HTTP. Chaque valeur est une référence à un nom que le code a là où elle va, une
+  valeur fixe ou une expression, choisie dans le tiroir. Ces noms sont ceux que le code déclare et
+  peut lire là : l'entrée, le résultat d'une étape d'avant, l'élément ou le compteur d'une boucle,
+  une variable déclarée avant, une fonction du bloc, puis ce que le fichier importe et déclare à
+  son niveau ; une étape en méthode a ses paramètres et ce que son corps déclare avant, pas ce que
+  `run` déclare. `undefined`, `NaN`, `Infinity` et `globalThis` se lisent en expression, comme une
+  chaîne à un échappement que JSON ne lit pas (`"\x41"`, `"\0"` ; `'it\'s'` reste une valeur
+  fixe), un BigInt ou un nombre trop grand (`1e400`). Le lecteur classe chaque valeur écrite, et
+  donne les noms connus à un endroit ; le rédacteur refuse une référence à un nom que le code n'a
+  pas là (un nom qu'un bloc déclare plus loin cache celui du dehors), une expression qui n'en est
+  pas une, et un en-tête au nom que `fetch` refuserait, qui n'est pas un token d'HTTP
+  (`Content Type`). Une adresse ou une méthode écrite en raccourci (`{ url }`) devient une
+  propriété (`url: …`). Restent à la vue Code : un objet qui n'est pas écrit champ par champ (avec
+  un `...`, une méthode, une clé calculée, ou en raccourci comme `{ headers }` et `{ match }`), un
+  corps donné par une valeur (`body: order`), des options qui ne sont pas un objet
+  (`httpRequest(options)`), une méthode écrite en code (`method: verb`) ; et une condition ou une
+  valeur qui appelle une étape ou le moteur, car la réécrire ôterait cet appel du workflow : le
+  rédacteur la refuse, et le tiroir montre une telle condition entière, en lecture seule.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

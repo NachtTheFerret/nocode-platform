@@ -82,7 +82,10 @@ function settingsOf(node: OutlineNode, omit: readonly string[]) {
     .filter(([name, value]) => value !== undefined && !PLACES_AND_PARTS.has(name))
     .filter(([name]) => !omit.includes(name))
     .toSorted(([a], [b]) => a.localeCompare(b));
-  return JSON.stringify(Object.fromEntries(settings));
+  // A place inside a setting (where an HTTP step's call is) is a place too.
+  return JSON.stringify(Object.fromEntries(settings), (key, value: unknown) =>
+    key === "at" ? undefined : value,
+  );
 }
 
 /**
@@ -548,6 +551,15 @@ describe.each([
               at: NOWHERE,
               does: "http",
               detail: "GET https://example.test/ping",
+              request: {
+                at: NOWHERE,
+                method: "GET",
+                url: {
+                  kind: "fixed",
+                  code: '"https://example.test/ping"',
+                  fixed: "https://example.test/ping",
+                },
+              },
               undo: [],
             }),
           ],

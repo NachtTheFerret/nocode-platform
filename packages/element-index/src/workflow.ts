@@ -13,12 +13,14 @@ import {
 import type {
   AsCode,
   CodeOption,
+  HttpRequest,
   KeyedNode,
   Location,
   OutlineNode,
   Reference,
   Trigger,
 } from "./types";
+import { fieldsOrCode, valueOf } from "./values";
 
 /**
  * What a workflow imports from the engine (ADR 0023). Its code is plain code: the reader knows no
@@ -163,12 +165,13 @@ function workOf(body: SyntaxNode | undefined | null, source: Source) {
   for (const call of calls) {
     const callee = source.path(calleeOf(call));
     if (callee?.length === 1 && callee[0] === "httpRequest") {
-      const request = source.properties(argumentsOf(call)[0]);
-      const method = source.string(request.get("method"));
-      const url = source.pattern(request.get("url"));
+      const options = source.properties(argumentsOf(call)[0]);
+      const method = source.string(options.get("method"));
+      const url = source.pattern(options.get("url"));
       return {
         does: "http" as const,
         detail: [method, url].filter(Boolean).join(" ") || undefined,
+        request: requestOf(source.at(call), options, method, source),
       };
     }
     // A block the generator calls: `sendInvoiceBlock.run(…)`.
@@ -177,6 +180,32 @@ function workOf(body: SyntaxNode | undefined | null, source: Source) {
     }
   }
   return { does: "code" as const };
+}
+
+/** What `httpRequest({ method, url, headers, body })` sends, each value as the editor shows it. */
+function requestOf(
+  at: Location,
+  options: Map<string, SyntaxNode>,
+  method: string | undefined,
+  source: Source,
+): HttpRequest {
+  const url = options.get("url");
+  const headers = options.get("headers");
+  const body = options.get("body");
+  return {
+    at,
+    ...(method === undefined ? {} : { method }),
+    ...(url ? { url: valueOf(url, source) } : {}),
+    ...(headers ? { headers: fieldsOrCode(headers, source) } : {}),
+    ...(body
+      ? {
+          body:
+            body.name === "ObjectExpression"
+              ? fieldsOrCode(body, source)
+              : { value: valueOf(body, source) },
+        }
+      : {}),
+  };
 }
 
 /** What a step's function does, read from the calls in its body. */
@@ -350,7 +379,14 @@ class OutlineReader {
     const [first, second, third] = argumentsOf(node);
     switch (name) {
       case "emit":
-        return [{ kind: "emit", at, ...this.eventOf(first) }];
+        return [
+          {
+            kind: "emit",
+            at,
+            ...this.eventOf(first),
+            ...(second ? { payload: fieldsOrCode(second, this.source) } : {}),
+          },
+        ];
       case "rollback": {
         const scope = this.source.string(this.source.properties(first).get("scope"));
         return [{ kind: "rollback", at, scope: scope === "run" ? "run" : "block" }];
@@ -374,12 +410,14 @@ class OutlineReader {
           this.source.string(options.get("key")) ??
           `wait:${event.event ?? event.reference?.local ?? "?"}`;
         const timeout = this.source.string(options.get("timeout"));
+        const match = options.get("match");
         return [
           {
             ...this.keyed(place, key, at),
             kind: "wait",
             ...event,
             timeout,
+            ...(match ? { match: fieldsOrCode(match, this.source) } : {}),
             ...asCodeOf(this.source, {
               timeout: timeout === undefined ? options.get("timeout") : undefined,
             }),
@@ -538,6 +576,8 @@ class OutlineReader {
 
   private condition(node: SyntaxNode, place: Place): OutlineNode {
     const { test, thenBranch: then, elseBranch: otherwise } = ifBranches(node);
+    // The test is `(…)`: the value is what the parentheses hold.
+    const inner = test?.name === "ParenthesizedExpression" ? children(test)[0] : undefined;
     const checks = test
       ? findAll(test, (candidate) => candidate.name === "CallExpression").flatMap(
           (call) => this.call(call, place) ?? [],
@@ -550,6 +590,7 @@ class OutlineReader {
       kind: "if",
       at: this.source.at(node),
       condition: test ? this.source.of(test).slice(1, -1).trim() : "",
+      ...(inner ? { test: valueOf(inner, this.source) } : {}),
       checks: checks.filter((check) => check.kind !== "code"),
       whenTrue: this.block(then, whenTrue),
       whenFalse: otherwise ? this.block(otherwise, whenFalse) : [],

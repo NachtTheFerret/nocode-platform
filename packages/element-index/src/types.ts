@@ -31,6 +31,50 @@ export type CodeOption = "attempts" | "backoff" | "duration" | "timeout" | "stat
 export type AsCode = Partial<Record<CodeOption, string>>;
 
 /**
+ * A value the code gives, as the editor shows it (V3-valeur): a reference to a name the code
+ * has (`input.order_id`, `label.body.id`), a fixed value (a string, a number, a boolean, `null`),
+ * or any other expression. `code` is its text, as written.
+ */
+export type Value =
+  | { kind: "reference"; code: string }
+  | { kind: "fixed"; code: string; fixed: string | number | boolean | null }
+  | { kind: "expression"; code: string };
+
+/**
+ * A name a value can refer to at a place: the input of `run`, a parameter of the function the
+ * place is in, the result of a step, an event waited for, the item of a loop, or another variable.
+ */
+export interface ScopeName {
+  name: string;
+  origin: "input" | "parameter" | "step" | "wait" | "loop" | "variable";
+  /** Its type, when the code writes it: `Input`, `string`. */
+  type?: string;
+}
+
+/** A property of an object the code writes as it is: `order_id: input.order_id`. */
+export interface ValueField {
+  name: string;
+  value: Value;
+}
+
+/**
+ * The values of an object literal, each read as a {@link Value}; `code` instead, when it is not
+ * written as an object of plain properties (a variable, a spread, a method): the code view
+ * changes it.
+ */
+export type Fields = { fields: ValueField[] } | { code: string };
+
+/** What an HTTP step sends: `httpRequest({ method, url, headers, body })`. */
+export interface HttpRequest {
+  /** Where the call is: its values read the names there ({@link ScopeName}). */
+  at: Location;
+  method?: string;
+  url?: Value;
+  headers?: Fields;
+  body?: Fields | { value: Value };
+}
+
+/**
  * What a workflow does, in the order of its code: its calls to the engine (each with its key),
  * its conditions, loops, failures and answer, and the rest as code. It is written as plain code:
  * steps as methods `@Step`, the rest imported (ADR 0023).
@@ -38,7 +82,14 @@ export type AsCode = Partial<Record<CodeOption, string>>;
 export type OutlineNode =
   | KeyedNode
   /** An event given by its definition is a reference until the project names it. */
-  | { kind: "emit"; at: Location; event?: string; reference?: Reference }
+  | {
+      kind: "emit";
+      at: Location;
+      event?: string;
+      reference?: Reference;
+      /** What it sends: `emit(event, { order_id: input.order_id })`. */
+      payload?: Fields;
+    }
   | { kind: "rollback"; at: Location; scope: "block" | "run" }
   /**
    * An ordinary `try` has no key: the keys of its steps are those of the place it is in, and a
@@ -55,6 +106,8 @@ export type OutlineNode =
       kind: "if";
       at: Location;
       condition: string;
+      /** The condition as a value, for the editor. */
+      test?: Value;
       checks: OutlineNode[];
       whenTrue: OutlineNode[];
       whenFalse: OutlineNode[];
@@ -87,6 +140,8 @@ export type KeyedNode = {
       backoff?: string;
       /** What the run goes on with when the step fails for good, as written: `null`. */
       skipWith?: string;
+      /** What an HTTP step sends. */
+      request?: HttpRequest;
       /** What its function emits, inside it: a transaction's emissions leave with its writes. */
       emits?: string[];
       /** Events it emits given by their definition, until the project names them. */
@@ -96,7 +151,15 @@ export type KeyedNode = {
       undo: OutlineNode[];
     }
   | { kind: "sleep"; duration?: string; asCode?: AsCode }
-  | { kind: "wait"; event?: string; reference?: Reference; timeout?: string; asCode?: AsCode }
+  | {
+      kind: "wait";
+      event?: string;
+      reference?: Reference;
+      timeout?: string;
+      /** What the event must hold to be the one: `match: { order_id: input.order_id }`. */
+      match?: Fields;
+      asCode?: AsCode;
+    }
   /** `group(name, …)`: its name prefixes the keys of what it holds, and bounds `rollback()`. */
   | { kind: "group"; body: OutlineNode[] }
 );

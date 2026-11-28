@@ -1,3 +1,4 @@
+import { namesAt } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
 import {
@@ -29,6 +30,7 @@ import { LoadError, Loading } from "#src/components/load-state";
 import { AddPartDialog, type KnownEvent } from "#src/components/organigram/add-part-dialog";
 import { Organigram } from "#src/components/organigram/organigram";
 import { nodeId, undoesStep } from "#src/components/organigram/outline-words";
+import type { ValuesContext } from "#src/components/organigram/part-values";
 import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { useVisualEdits } from "#src/components/organigram/use-visual-edits";
@@ -219,12 +221,31 @@ export function FilePane({
                 name: element.name,
                 local: element.declaredAs,
                 from: "#src/" + element.path.slice(appSource.length).replace(/\.ts$/, ""),
+                fields: element.fields,
               },
             ]
           : [],
       )
       .toSorted((a, b) => a.name.localeCompare(b.name));
   }, [index.data, path]);
+
+  // What the values of a part can refer to: the names of the file where it is, the fields of the
+  // input and of the event it emits or waits for (V3-valeur).
+  const values = useMemo<ValuesContext | undefined>(() => {
+    if (!outline) return undefined;
+    const fieldsOf = (event?: string, reference?: { local: string }) =>
+      events.find(
+        (known) =>
+          (event !== undefined && known.name === event) ||
+          (reference !== undefined && known.local === reference.local),
+      )?.fields ?? [];
+    return {
+      namesAt: (offset) => namesAt(outline.text, offset),
+      inputFields: triggerFields ?? [],
+      eventFields: (node) =>
+        node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event, node.reference) : [],
+    };
+  }, [outline, events, triggerFields]);
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -590,6 +611,7 @@ export function FilePane({
               busy={visual.editing}
               notice={visual.notice}
               readOnly={readOnly}
+              values={values}
             />
           )}
         </div>

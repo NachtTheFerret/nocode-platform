@@ -1011,3 +1011,138 @@ describe("how an edit made meanwhile moves the offsets of the next", () => {
     expect(moveEdit({ kind: "remove", at: 0 }, map)).toBeUndefined();
   });
 });
+
+describe("the drawer writes the values of a part (V3-valeur)", () => {
+  it("writes the condition of an if, and refuses a name the code does not have there", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
+    const drawer = screen.getByRole("complementary", { name: /· Si$/ });
+    const condition = drawer.getByRole("group", { name: "Condition", exact: true });
+    await expect
+      .element(condition.getByRole("button", { name: "Expression" }))
+      .toHaveAttribute("aria-pressed", "true");
+    const field = condition.getByRole("textbox");
+    await expect.element(field).toHaveValue('input.order_id === ""');
+
+    await field.fill("input.order_id.length === 0");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("if (input.order_id.length === 0) {");
+
+    await condition.getByRole("button", { name: "Référence" }).click();
+    await condition.getByRole("combobox").fill("order.paid");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(drawer.getByText("La condition : order n'est pas un nom connu à cet endroit."))
+      .toBeVisible();
+    expect(formats.at(-1)).not.toContain("order.paid");
+  });
+
+  it("sets, adds and takes off the fields of what an emission sends", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Émettre · Émettre" });
+    const sent = drawer.getByRole("region", { name: "Données envoyées" });
+    const orderId = sent.getByRole("group", { name: "order_id", exact: true });
+    await expect.element(orderId.getByRole("combobox")).toHaveValue("input.order_id");
+
+    // A fixed value, written as a string.
+    await orderId.getByRole("button", { name: "Valeur fixe" }).click();
+    await orderId.getByRole("textbox").fill("x");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: "x" });');
+
+    // A new field: named, then given its value.
+    await sent.getByRole("button", { name: "Ajouter un champ" }).click();
+    await sent.getByRole("combobox", { name: "Nom du champ" }).fill("reason");
+    // Its list closed, the rest of the drawer is there again.
+    await userEvent.keyboard("{Tab}");
+    const reason = sent.getByRole("group", { name: "reason", exact: true });
+    await reason.getByRole("button", { name: "Valeur fixe" }).click();
+    await reason.getByRole("textbox").fill("late");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: "x", reason: "late" });');
+
+    await sent.getByRole("button", { name: "Retirer le champ reason" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: "x" });');
+  });
+
+  it("offers the names the code has there, and writes the one picked", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Émettre · Émettre" });
+    const orderId = drawer.getByRole("group", { name: "order_id", exact: true });
+    const field = orderId.getByRole("combobox");
+    await field.fill("in");
+    const option = screen.getByRole("option", { name: /^input/ });
+    await expect.element(option).toBeVisible();
+    await expect.element(screen.getByText("Entrée", { exact: true })).toBeVisible();
+    await option.click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await emit("shipping.failed", { order_id: input });');
+  });
+
+  it("adds what a wait matches, from the fields of its event", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^shipped Attendre/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "shipped · Attendre" });
+    const match = drawer.getByRole("region", { name: "Correspondance" });
+    await match.getByRole("button", { name: "Ajouter un champ" }).click();
+    // The event's first field is offered.
+    await expect
+      .element(match.getByRole("combobox", { name: "Nom du champ" }))
+      .toHaveValue("order_id");
+    const value = match.getByRole("group", { name: "order_id", exact: true });
+    await value.getByRole("combobox").fill("input.order_id");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'await waitFor(orderShippedEvent, { key: "shipped", timeout: 60000, match: { order_id: input.order_id } });',
+      );
+  });
+
+  it("writes the method, the address and the body of an HTTP step, with the names of its method", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await drawer.getByRole("combobox", { name: "Méthode" }).selectOptions("PUT");
+    await expect.poll(() => formats.at(-1), SOON).toContain('method: "PUT"');
+
+    const address = drawer.getByRole("group", { name: "Adresse", exact: true });
+    await expect
+      .element(address.getByRole("textbox"))
+      .toHaveValue("https://carrier.example/labels");
+    await address.getByRole("textbox").fill("https://carrier.example/v2/labels");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('url: "https://carrier.example/v2/labels"');
+
+    // The method label() takes nothing: run's input is not there.
+    await address.getByRole("button", { name: "Référence" }).click();
+    await address.getByRole("combobox").fill("input.order_id");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(drawer.getByText("L'adresse : input n'est pas un nom connu à cet endroit."))
+      .toBeVisible();
+
+    const body = drawer.getByRole("region", { name: "Corps" });
+    await body.getByRole("button", { name: "Ajouter un champ" }).click();
+    await body.getByRole("combobox", { name: "Nom du champ" }).fill("weight");
+    // Its list closed, the rest of the drawer is there again.
+    await userEvent.keyboard("{Tab}");
+    const weight = body.getByRole("group", { name: "weight", exact: true });
+    await weight.getByRole("button", { name: "Valeur fixe" }).click();
+    await weight.getByRole("combobox", { name: "weight : son type" }).selectOptions("number");
+    await weight.getByRole("textbox").fill("2.5");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("body: { weight: 2.5 }");
+  });
+});

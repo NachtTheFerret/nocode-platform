@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { FormError } from "#src/components/form";
 import { describe, lines } from "#src/components/organigram/outline-words";
 import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
+import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { cn } from "#src/lib/utils";
@@ -77,6 +78,7 @@ export function StepDrawer({
   busy = false,
   notice,
   readOnly,
+  values,
 }: {
   node: OutlineNode;
   /** It is the step that undoes another: it takes no part after it, and goes only in the code. */
@@ -98,6 +100,8 @@ export function StepDrawer({
   notice?: string | undefined;
   /** Why the file is read only here: a protected branch, a generated file. */
   readOnly?: string | undefined;
+  /** What its values can refer to; none: they are only read. */
+  values?: ValuesContext | undefined;
 }) {
   const { icon: Icon, type, title, detail } = describe(node);
   // Supprimer asks first; why it could not be removed.
@@ -168,10 +172,19 @@ export function StepDrawer({
             {notice}
           </p>
         )}
-        {onEdit && SETTINGS.has(node.kind) && (
+        {onEdit && (SETTINGS.has(node.kind) || (values && hasValues(node))) && (
           <section aria-label="Réglages" className="flex flex-col gap-4">
             {readOnly !== undefined && (
               <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
+            )}
+            {values && hasValues(node) && (
+              <PartValues
+                node={node}
+                part={part}
+                context={values}
+                disabled={readOnly !== undefined}
+                onEdit={onEdit}
+              />
             )}
             <PartSettings
               node={node}
@@ -205,7 +218,7 @@ export function StepDrawer({
               {node.emits.join(", ")}
             </Row>
           )}
-          {node.kind === "if" && (
+          {node.kind === "if" && !(onEdit && values && hasValues(node)) && (
             <Row term="Condition" mono>
               {node.condition}
             </Row>

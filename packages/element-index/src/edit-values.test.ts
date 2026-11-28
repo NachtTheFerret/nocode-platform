@@ -402,6 +402,21 @@ describe("the values the writer leaves to the code view", () => {
         (at) => ({ kind: "condition", at, value: { fixed: true } }),
       ),
     ).toEqual({ refused: "Cette condition appelle une étape : modifiez-la dans la vue Code." });
+    // A step with a dynamic key, which the reader reads as code: marked, and refused all the same.
+    const dynamic = text
+      .replace("if (await this.label(input.id))", "if (await step(input.id, async () => 1))")
+      .replace("import { emit, Step,", "import { emit, step, Step,");
+    expect(partsIn(X_PATH, dynamic).find((node) => node.kind === "if")).toMatchObject({
+      checks: [],
+      calls: true,
+    });
+    expect(
+      editIn(
+        dynamic,
+        (node) => node.kind === "if",
+        (at) => ({ kind: "condition", at, value: { fixed: true } }),
+      ),
+    ).toEqual({ refused: "Cette condition appelle une étape : modifiez-la dans la vue Code." });
     const emitted = (node: OutlineNode) => node.kind === "emit";
     const refused = { refused: "Cette valeur appelle une étape : modifiez-la dans la vue Code." };
     expect(editIn(text, emitted, field("label", { fixed: "x" }))).toEqual(refused);
@@ -483,6 +498,32 @@ describe("the values the writer leaves to the code view", () => {
         part: { kind: "step", name: "ping", does: "http", method: "FETCH", url: "https://x" },
       }),
     ).toEqual({ refused: "FETCH n'est pas une méthode HTTP." });
+  });
+
+  it("sets and takes off a header already written whatever its name, and checks one it adds", () => {
+    const text = workflowOf(
+      `    await this.call();`,
+      `
+  @Step()
+  async call() {
+    return httpRequest({ method: "GET", url: "https://x.example", headers: { "Content Type": "a", ok: "b" } });
+  }`,
+    );
+    const call = (node: OutlineNode) => node.kind === "step" && node.key === "call";
+    // Taking the bad header off is the very fix the check is there for.
+    expect(editIn(text, call, field("Content Type", undefined, "headers"))).toContain(
+      'headers: { ok: "b" } });',
+    );
+    expect(editIn(text, call, field("Content Type", { fixed: "c" }, "headers"))).toContain(
+      'headers: { "Content Type": "c", ok: "b" } });',
+    );
+    expect(editIn(text, call, field("Bad Name", { fixed: "c" }, "headers"))).toEqual({
+      refused:
+        "Un en-tête s'écrit avec des lettres, des chiffres et des tirets, comme Content-Type.",
+    });
+    expect(editIn(text, call, field("Accept", { fixed: "c" }, "headers"))).toContain(
+      'headers: { "Content Type": "a", ok: "b", Accept: "c" } });',
+    );
   });
 });
 

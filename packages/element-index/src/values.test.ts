@@ -93,6 +93,7 @@ describe("the values of a workflow", () => {
       big: 10n,
       below: -10n,
       huge: 1e400,
+      undefined,
     });`),
     );
     expect(node).toMatchObject({
@@ -111,6 +112,8 @@ describe("the values of a workflow", () => {
           { name: "big", value: { kind: "expression", code: "10n" } },
           { name: "below", value: { kind: "expression", code: "-10n" } },
           { name: "huge", value: { kind: "expression", code: "1e400" } },
+          // A shorthand reads the global as the colon form does: no name the writer takes.
+          { name: "undefined", value: { kind: "expression", code: "undefined" } },
         ],
       },
     });
@@ -180,6 +183,33 @@ describe("the values of a workflow", () => {
     expect(nodes[2]).toMatchObject({
       kind: "if",
       test: { kind: "reference", code: "input.total" },
+    });
+    // A test that calls nothing of the engine is free to edit.
+    expect(nodes[1]).not.toHaveProperty("calls");
+    expect(nodes[2]).not.toHaveProperty("calls");
+  });
+
+  it("marks the condition of an if that calls a step or the engine, even one read as code", () => {
+    const nodes = outlineOf(
+      workflow(
+        `    if (await step(input.id, async () => 1)) {
+      return;
+    }
+    if ((await this.charge(input.id)).ok) {
+      return;
+    }`,
+        `  @Step()
+  async charge(id: string) {
+    return { ok: id !== "" };
+  }`,
+      ).replace("import { emit, Step,", "import { emit, step, Step,"),
+    );
+    // A step with a dynamic key is read as code: no check, but the test still calls it.
+    expect(nodes[0]).toMatchObject({ kind: "if", checks: [], calls: true });
+    expect(nodes[1]).toMatchObject({
+      kind: "if",
+      checks: [{ kind: "step", key: "charge" }],
+      calls: true,
     });
   });
 
@@ -394,10 +424,25 @@ describe("the names a value can refer to", () => {
     ]);
   });
 
+  it("gives a var that the block declares again later: a var holds its value until then", () => {
+    const text = workflow(`    var v = 1;
+    await emit(paidEvent, { id: "HERE" });
+    var v = 2;
+    const outer = 1;
+    await step("s", async () => {
+      await emit(paidEvent, { id: "INNER" });
+      var outer = 2;
+    });`).replace("import { emit, Step,", "import { emit, step, Step,");
+    expect(own(text, at(text, '"HERE"')).map(({ name }) => name)).toEqual(["input", "v"]);
+    // A var a function declares later hides an outer name: it reads as undefined until then.
+    expect(own(text, at(text, '"INNER"')).map(({ name }) => name)).not.toContain("outer");
+  });
+
   it("gives what the file imports and declares at its top, its types left out", () => {
     const text = `import { emit, Step, type StepOptions } from "@repo/workflow";
 import type { z } from "zod";
 import * as path from "node:path";
+import { type Shape as Renamed, kept } from "#src/x/shapes";
 import { Workflow } from "#src/workflows/workflow.decorator";
 import { paidEvent as paid } from "#src/x/paid.event";
 
@@ -425,6 +470,8 @@ export class XWorkflow {
       "emit",
       "Step",
       "path",
+      // `type Shape as Renamed` imports a type under another name: left out too.
+      "kept",
       "Workflow",
       "paid",
       "SOURCE",

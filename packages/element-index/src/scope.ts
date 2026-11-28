@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { argumentsOf, awaited, children, findAll, Source } from "./syntax";
+import { argumentsOf, awaited, children, Source } from "./syntax";
 import type { ScopeName } from "./types";
 import { calleeOf, pathOf } from "./workflow";
 
@@ -211,10 +211,6 @@ function declaredIn(
     const name = statement.getChild("VariableDefinition");
     if (name) add(source.of(name), "variable", name.from);
   }
-  for (const statement of statements) {
-    if (statement.to <= offset) continue;
-    for (const name of declaredBy(statement)) hide(source.of(name));
-  }
   // The last declaration first: it hides an earlier one of the same name.
   for (const statement of statements.filter((one) => one.to <= offset).toReversed()) {
     if (statement.name === "ClassDeclaration") {
@@ -234,6 +230,12 @@ function declaredIn(
         );
       }
     }
+  }
+  // Then what the block declares after: it hides an outer name, not an earlier one of the block.
+  // A same name declared again in a block can only be a `var`, which holds its value until then.
+  for (const statement of statements) {
+    if (statement.to <= offset) continue;
+    for (const name of declaredBy(statement)) hide(source.of(name));
   }
 }
 
@@ -260,14 +262,9 @@ function moduleNames(source: Source): { name: string; from: number }[] {
         : statement;
     switch (node.name) {
       case "ImportDeclaration":
-        // `import type { … }`, and `type X` in braces, import types.
+        // `import type { … }`, and `type X` or `type X as Y` in braces, import types.
         if (node.getChild("type")) break;
-        found.push(
-          ...findAll(
-            node,
-            (child) => child.name === "VariableDefinition" && child.prevSibling?.name !== "type",
-          ),
-        );
+        found.push(...importedValues(node));
         break;
       case "VariableDeclaration":
         found.push(...declarators(node).flatMap(({ binding }) => bindings(binding)));
@@ -286,6 +283,27 @@ function moduleNames(source: Source): { name: string; from: number }[] {
     }
   }
   return found.map((node) => ({ name: source.of(node), from: node.from }));
+}
+
+/**
+ * The names an import binds that are values: a specifier that starts with `type` binds a type,
+ * up to the next comma or the closing brace (`type A as B` binds the type B).
+ */
+function importedValues(declaration: SyntaxNode): SyntaxNode[] {
+  const found: SyntaxNode[] = [];
+  const walk = (node: SyntaxNode) => {
+    let typeOnly = false;
+    // Every child, the commas and braces too: they end a specifier.
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.name === "type") typeOnly = true;
+      else if (child.name === "," || child.name === "}") typeOnly = false;
+      else if (child.name === "VariableDefinition") {
+        if (!typeOnly) found.push(child);
+      } else walk(child);
+    }
+  };
+  walk(declaration);
+  return found;
 }
 
 /** What a declaration holds: the result of a step, an event waited for, or any value. */

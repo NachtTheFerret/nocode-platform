@@ -422,7 +422,7 @@ class OutlineReader {
         // A shorthand `{ match }`, or options that are not an object, are code.
         const match =
           second && second.name !== "ObjectExpression"
-            ? { code: this.source.of(second).trim() }
+            ? second
             : this.source.options(second).get("match");
         return [
           {
@@ -430,7 +430,7 @@ class OutlineReader {
             kind: "wait",
             ...event,
             timeout,
-            ...(match ? { match: "code" in match ? match : fieldsOrCode(match, this.source) } : {}),
+            ...(match ? { match: fieldsOrCode(match, this.source) } : {}),
             ...asCodeOf(this.source, {
               timeout: timeout === undefined ? options.get("timeout") : undefined,
             }),
@@ -591,11 +591,15 @@ class OutlineReader {
     const { test, thenBranch: then, elseBranch: otherwise } = ifBranches(node);
     // The test is `(…)`: the value is what the parentheses hold.
     const inner = test?.name === "ParenthesizedExpression" ? children(test)[0] : undefined;
-    const checks = test
-      ? findAll(test, (candidate) => candidate.name === "CallExpression").flatMap(
-          (call) => this.call(call, place) ?? [],
-        )
-      : [];
+    const calls = test ? findAll(test, (candidate) => candidate.name === "CallExpression") : [];
+    const checks = calls.flatMap((call) => this.call(call, place) ?? []);
+    // A call of the engine or of a step, even one read as code (a step with a dynamic key): the
+    // writer leaves such a condition to the code view, so the editor shows it read only.
+    const callsAPart = calls.some(
+      (call) =>
+        primitiveCall(call, this.source, this.imports) !== undefined ||
+        stepCall(call, this.source, this.klass) !== undefined,
+    );
     // Each branch counts from where the condition is; after it, from the furthest either went.
     const whenTrue = { ...place, counts: new Map(place.counts) };
     const whenFalse = { ...place, counts: new Map(place.counts) };
@@ -604,6 +608,7 @@ class OutlineReader {
       at: this.source.at(node),
       condition: test ? this.source.of(test).slice(1, -1).trim() : "",
       ...(inner ? { test: valueOf(inner, this.source) } : {}),
+      ...(callsAPart ? { calls: true as const } : {}),
       checks: checks.filter((check) => check.kind !== "code"),
       whenTrue: this.block(then, whenTrue),
       whenFalse: otherwise ? this.block(otherwise, whenFalse) : [],

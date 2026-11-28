@@ -114,6 +114,45 @@ describe("the settings of a workflow", () => {
     ).toEqual({ refused: "Ce workflow n'est pas lancé par un événement." });
   });
 
+  it("puts the new event's import in place of the old one's, alone on its line", () => {
+    // Taken out and put in at the same line, the two imports overlapped: the edit was refused.
+    const text = `import type { z } from "zod";
+
+import { orderPaidEvent } from "#src/orders/events/order-paid.event";
+
+type Input = z.output<typeof orderPaidEvent.schema>;
+
+@Workflow({
+  slug: "pay-order",
+  name: "Payer",
+  version: 1,
+  trigger: { type: "event", event: orderPaidEvent.name },
+  input: orderPaidEvent.schema,
+})
+export class PayOrderWorkflow {
+  async run(input: Input) {}
+}
+`;
+    const path = "apps/api/src/orders/workflows/pay-order.workflow.ts";
+    const shipped = apply(
+      path,
+      {
+        kind: "workflow-event",
+        workflow: 0,
+        event: { local: "orderShippedEvent", from: "#src/orders/events/order-shipped.event" },
+      },
+      text,
+    );
+    expect(shipped).toBe(
+      text
+        .replace(
+          'import { orderPaidEvent } from "#src/orders/events/order-paid.event";',
+          'import { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
+        )
+        .replaceAll("orderPaidEvent", "orderShippedEvent"),
+    );
+  });
+
   it("writes the method and the path of its route, and refuses what is not one", () => {
     expect(apply(CHECKOUT, { kind: "workflow-route", workflow: 0, method: "PUT" })).toContain(
       'route: { method: "PUT", path: "/checkout" },',

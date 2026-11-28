@@ -118,7 +118,7 @@ function writeImport(writer: Writer, declaration: SyntaxNode, specifiers: { text
  * element of the project, from another path to it). An inline `type name` is made a value; a
  * name imported as a type only, from elsewhere, or declared here is refused.
  */
-function importsAlready(writer: Writer, name: string, module: string) {
+export function importsAlready(writer: Writer, name: string, module: string) {
   const { source } = writer;
   for (const declaration of source.top.getChildren("ImportDeclaration")) {
     const local = importedBy(declaration).find((node) => source.of(node) === name);
@@ -200,6 +200,22 @@ export function ensureImport(writer: Writer, name: string, module: string) {
   } else {
     writer.change(0, 0, `${line}\n\n`);
   }
+}
+
+/**
+ * The import of `old`, when it imports only it (`import { old } from "…"`), becomes that of
+ * `name` from `module`, in place: an import taken out and one put in at the same line would
+ * overlap. Says whether it did.
+ */
+export function replaceImport(writer: Writer, old: string, name: string, module: string) {
+  for (const declaration of writer.source.top.getChildren("ImportDeclaration")) {
+    const specifiers = specifiersOf(writer, declaration);
+    if (specifiers?.length !== 1 || specifiers[0]?.local !== old) continue;
+    if (declaration.getChild("VariableDefinition")) return false;
+    writer.change(declaration.from, declaration.to, `import { ${name} } from ${quoted(module)};`);
+    return true;
+  }
+  return false;
 }
 
 /** The names this file imports that nothing reads once `ranges` are gone: they go too. */

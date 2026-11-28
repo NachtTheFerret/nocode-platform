@@ -1,9 +1,9 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { WorkflowEdit } from "./edit";
-import { dropUnusedImports, ensureImport } from "./edit-imports";
+import { dropUnusedImports, ensureImport, importsAlready, replaceImport } from "./edit-imports";
 import { setProperty } from "./edit-options";
-import { checkMethod, quoted, refuse, type Writer } from "./edit-writer";
+import { checkMethod, quoted, readsName, refuse, within, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
 import { argumentsOf, findAll } from "./syntax";
 
@@ -121,6 +121,21 @@ function setEvent(
       writer.change(object.from, object.to, event.local);
       replaced.push({ from: object.from, to: object.to });
     }
+  }
+  // The new event imported already: only the old one may go.
+  if (importsAlready(writer, event.local, event.from)) {
+    dropUnusedImports(writer, replaced);
+    return;
+  }
+  // Nothing else reads the old one: its import becomes the new one's, in place.
+  const imports = source.top.getChildren("ImportDeclaration");
+  const stillRead =
+    old !== undefined &&
+    findAll(source.top, readsName).some(
+      (node) => source.of(node) === old && !within(node, replaced) && !within(node, imports),
+    );
+  if (old !== undefined && !stillRead && replaceImport(writer, old, event.local, event.from)) {
+    return;
   }
   ensureImport(writer, event.local, event.from);
   dropUnusedImports(writer, replaced);

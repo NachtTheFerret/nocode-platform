@@ -247,6 +247,14 @@ accepté de le dire ainsi.
   modification la désigne avec `undo: true`. Ses réglages vont dans son propre `@Step`, et la
   renommer renomme sa méthode et le `undo: "…"` qui la nomme. L'éditeur ne la retire pas et n'ajoute
   rien après elle : la vue Code le fait.
+- **Les valeurs** (le lot D, maquette V3-valeur, le 28 novembre 2026) : la condition d'un Si, ce
+  qu'un Émettre envoie, ce qu'une attente attend, la méthode, l'adresse, les en-têtes et le corps
+  d'une étape HTTP. Chaque valeur est une référence à un nom que le code a là où elle va (l'entrée,
+  le résultat d'une étape d'avant, l'élément d'une boucle ; pour une étape en méthode, ses
+  paramètres), une valeur fixe ou une expression, choisie dans le tiroir. Le lecteur classe
+  chaque valeur écrite, et donne les noms connus à un endroit ; le rédacteur refuse une référence
+  à un nom qu'il n'y a pas, et une expression qui n'en est pas une. Un objet écrit avec un `...`,
+  une méthode ou une clé calculée reste à la vue Code.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

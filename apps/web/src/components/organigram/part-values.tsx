@@ -12,10 +12,10 @@ import { Plus, X } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
+  ChoiceSelect,
   type MakeEdit,
   type PartAt,
   useCommit,
-  usePendingChoice,
   useSelectChoice,
   WRITE_FAILED,
 } from "#src/components/organigram/part-settings";
@@ -73,7 +73,8 @@ const ORIGINS: Record<ScopeName["origin"], string> = {
  */
 const HEADERS = ["Accept", "Authorization"];
 
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+/** The methods an HTTP step or route takes. */
+export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 const NOT_A_NUMBER = "Un nombre s'écrit en chiffres, avec une virgule ou un point : 2,5.";
 const TOO_BIG = "Ce nombre est trop grand : écrivez-le en expression.";
@@ -830,43 +831,15 @@ function MethodChoice({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
-  const id = useId();
-  const { choice, error, choose } = usePendingChoice(method ?? "", (next) =>
-    onEdit({ kind: "request", ...part, method: next }),
-  );
-  // Moved to with the keys, not written yet.
-  const [browsed, setBrowsed] = useState<string>();
-  const select = useSelectChoice((value, written) => {
-    if (!written) {
-      setBrowsed(value);
-      return;
-    }
-    setBrowsed(undefined);
-    if (value !== "") choose(value);
-  });
   return (
-    <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
-      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
-        Méthode
-      </label>
-      <Select
-        id={id}
-        value={browsed ?? choice}
-        disabled={disabled}
-        wrapperClassName="w-32"
-        aria-describedby={error ? `${id}-error` : undefined}
-        {...select}
-      >
-        {method === undefined && <option value="">—</option>}
-        {method !== undefined && !METHODS.includes(method) && <option>{method}</option>}
-        {METHODS.map((one) => (
-          <option key={one}>{one}</option>
-        ))}
-      </Select>
-      <FieldError id={`${id}-error`} className="text-xs">
-        {error}
-      </FieldError>
-    </div>
+    <ChoiceSelect
+      label="Méthode"
+      value={method}
+      options={METHODS}
+      disabled={disabled}
+      className="w-32"
+      onChoose={(next) => onEdit({ kind: "request", ...part, method: next })}
+    />
   );
 }
 

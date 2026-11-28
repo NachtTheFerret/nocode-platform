@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import { namesAt } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
@@ -34,6 +35,11 @@ import type { ValuesContext } from "#src/components/organigram/part-values";
 import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { useVisualEdits } from "#src/components/organigram/use-visual-edits";
+import {
+  type DocumentationTargets,
+  WorkflowDocumentation,
+} from "#src/components/organigram/workflow-documentation";
+import { WorkflowSettings } from "#src/components/organigram/workflow-settings";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -81,6 +87,7 @@ export function FilePane({
   discarded = 0,
   readOnlyBranch,
   languageServer,
+  onOpen,
 }: {
   project: Project;
   branch: string;
@@ -93,6 +100,8 @@ export function FilePane({
   readOnlyBranch?: string | undefined;
   /** The language server of the branch, for a file of code. */
   languageServer?: LanguageServer | undefined;
+  /** Opens another file of the branch: the event that starts a workflow. */
+  onOpen?: ((path: string) => void) | undefined;
 }) {
   const queryClient = useQueryClient();
   const titleId = useId();
@@ -164,6 +173,14 @@ export function FilePane({
     [read, index.data],
   );
   const workflow = elementFile?.elements.find((element) => element.kind === "workflow");
+  // Its edits name a workflow by its place among those of its file.
+  const workflowIndex =
+    elementFile && workflow
+      ? elementFile.elements.filter((element) => element.kind === "workflow").indexOf(workflow)
+      : -1;
+  // A workflow shows its steps, its settings or its documentation (V2-workflow-reglages).
+  const [tab, setTab] = useState<"steps" | "settings" | "documentation">("steps");
+  const away = workflow !== undefined && tab !== "steps";
   const outline = useMemo(
     () =>
       elementFile && workflow ? { text: elementFile.text, nodes: workflow.outline } : undefined,
@@ -197,8 +214,8 @@ export function FilePane({
   // Shown again after the organigramme or the pile, the editor measures its height again: hidden,
   // it kept the lines it drew then, and the code stopped half way down.
   useEffect(() => {
-    if (!codeHidden) requestAnimationFrame(() => handle.current?.measure());
-  }, [codeHidden]);
+    if (!codeHidden && !away) requestAnimationFrame(() => handle.current?.measure());
+  }, [codeHidden, away]);
   const showCode = (line: number) => {
     visual.close();
     setPreferences({ editorView: "code" });
@@ -222,6 +239,7 @@ export function FilePane({
                 local: element.declaredAs,
                 from: "#src/" + element.path.slice(appSource.length).replace(/\.ts$/, ""),
                 fields: element.fields,
+                path: element.path,
               },
             ]
           : [],
@@ -243,6 +261,28 @@ export function FilePane({
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
     };
   }, [outline, events, triggerFields]);
+
+  // What a link of the documentation can name: the workflows, routes and events of the branch.
+  const targets = useMemo<DocumentationTargets>(() => {
+    const elements = index.data?.elements ?? [];
+    const workflows = elements.flatMap((element) =>
+      element.kind === "workflow" && element.slug !== undefined
+        ? [{ slug: element.slug, name: element.name, trigger: element.trigger }]
+        : [],
+    );
+    return {
+      // A workflow in several versions is one slug: linked once.
+      workflows: [...new Map(workflows.map(({ slug, name }) => [slug, { slug, name }])).values()],
+      routes: workflows.flatMap(({ slug, trigger }) =>
+        trigger.type === "http" && trigger.method && trigger.path
+          ? [{ method: trigger.method, path: trigger.path, slug }]
+          : [],
+      ),
+      events: elements.flatMap((element) =>
+        element.kind === "event" && element.name !== undefined ? [element.name] : [],
+      ),
+    };
+  }, [index.data]);
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -394,7 +434,7 @@ export function FilePane({
           <ElementHeading key={`${element.kind}:${element.at.from}`} element={element} />
         ))}
       </div>
-      {workflow !== undefined && (
+      {workflow !== undefined && !away && (
         <Segmented
           label="Vue du workflow"
           size="sm"
@@ -421,7 +461,7 @@ export function FilePane({
           <Undo2 aria-hidden /> Abandonner le brouillon
         </Button>
       )}
-      {shown !== undefined && shown !== null && !codeHidden && (
+      {shown !== undefined && shown !== null && !codeHidden && !away && (
         <IconButton
           label="Chercher dans le fichier"
           title="Chercher (Ctrl F dans le fichier)"
@@ -547,21 +587,9 @@ export function FilePane({
     });
   }
 
-  return (
+  // The steps of a workflow, in its views or its code; the code of any other file.
+  const steps = (
     <>
-      {header}
-      {notices.map((notice) => (
-        <div
-          key={notice.key}
-          className={
-            notice.tone === "warn"
-              ? "border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm"
-              : "border-b bg-muted/50 px-4 py-1.5 text-sm"
-          }
-        >
-          {notice.content}
-        </div>
-      ))}
       {codeHidden && workflow && (
         <div className="relative min-h-0 flex-1">
           {organigram ? (
@@ -650,6 +678,87 @@ export function FilePane({
           readAt={file.data?.commit}
           onReread={() => void file.refetch()}
         />
+      )}
+    </>
+  );
+
+  return (
+    <>
+      {header}
+      {notices.map((notice) => (
+        <div
+          key={notice.key}
+          className={
+            notice.tone === "warn"
+              ? "border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm"
+              : "border-b bg-muted/50 px-4 py-1.5 text-sm"
+          }
+        >
+          {notice.content}
+        </div>
+      ))}
+      {workflow ? (
+        <Tabs.Root
+          value={tab}
+          onValueChange={(next) => setTab(next as typeof tab)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <Tabs.List
+            aria-label="Parties du workflow"
+            className="relative z-0 flex shrink-0 gap-1 overflow-x-auto border-b px-2"
+            data-scroll=""
+          >
+            {(
+              [
+                ["steps", "Étapes"],
+                ["settings", "Réglages"],
+                ["documentation", "Documentation"],
+              ] as const
+            ).map(([value, label]) => (
+              <Tabs.Tab
+                key={value}
+                value={value}
+                className="relative flex shrink-0 items-center px-3 py-2 text-sm whitespace-nowrap text-muted-foreground transition-colors duration-fast ease-move outline-none hover:text-foreground focus-visible:inset-ring-2 focus-visible:inset-ring-ring data-[active]:text-foreground pointer-coarse:min-h-11"
+              >
+                {label}
+              </Tabs.Tab>
+            ))}
+            <Tabs.Indicator className="absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary transition-[translate,width] duration-base ease-move" />
+          </Tabs.List>
+          {/* The steps stay mounted behind the other tabs: the code keeps its caret and history. */}
+          <Tabs.Panel
+            value="steps"
+            keepMounted
+            className="flex min-h-0 flex-1 flex-col outline-none"
+          >
+            {steps}
+          </Tabs.Panel>
+          <Tabs.Panel
+            value="settings"
+            className="min-h-0 flex-1 overflow-auto outline-none"
+            data-scroll=""
+          >
+            <WorkflowSettings
+              workflow={workflow}
+              index={workflowIndex}
+              events={events}
+              readOnly={readOnly}
+              onEdit={visual.edit}
+              onOpen={onOpen}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel value="documentation" className="flex min-h-0 flex-1 flex-col outline-none">
+            <WorkflowDocumentation
+              workflow={workflow}
+              index={workflowIndex}
+              targets={targets}
+              readOnly={readOnly}
+              onEdit={visual.edit}
+            />
+          </Tabs.Panel>
+        </Tabs.Root>
+      ) : (
+        steps
       )}
     </>
   );

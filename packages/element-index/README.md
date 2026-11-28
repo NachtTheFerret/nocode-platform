@@ -37,18 +37,20 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
 - **Les lignes de chaque partie**, pour les cadres des étapes et les points d'arrêt.
 - **Les valeurs des parties** (maquette V3-valeur) : ce qu'un Émettre envoie (`payload`), ce
   qu'une attente attend (`match`), la condition d'un Si (`test`), ce qu'une étape HTTP envoie
-  (`request` : sa méthode, son adresse, ses en-têtes, son corps). Chaque valeur est une
+  (`request` : sa méthode, son adresse, ses en-têtes, son corps). Un Si dont la condition appelle
+  une étape ou le moteur, même par un appel lu en code (une clé dynamique), a `calls` : le
+  rédacteur ne la change pas, et la console la montre en lecture seule. Chaque valeur est une
   référence (`input.order_id`, `label?.body.id`, mais pas `undefined`, `NaN`, `Infinity` ni
-  `globalThis`), une valeur fixe (une chaîne aux seuls échappements de JSON, `\'` au lieu de `\"`
-  entre apostrophes ; un gabarit sans `${}` ni échappement ; un nombre, négatif compris, mais pas
-  un BigInt ni `1e400` ; un booléen ; `null`) ou une expression ; un objet se lit champ par champ,
-  ou reste du code quand il a un `...`, une méthode ou une clé calculée. Un commentaire entre une
-  clé, ses deux-points et sa valeur n'est pas la valeur. En raccourci, l'adresse (`{ url }`) est
-  une référence, et les en-têtes, le corps ou la correspondance sont du code (`{ code }`) ; une
-  méthode écrite autrement qu'en chaîne (`{ method }`, `method: verb`) est donnée telle quelle
-  (`methodCode`) ; des options qui ne sont pas un objet aussi : toute la requête pour
-  `httpRequest(options)` (`request.code`), la correspondance pour `waitFor(event, options)`
-  (`match.code`).
+  `globalThis`, `{ undefined }` en raccourci compris), une valeur fixe (une chaîne aux seuls
+  échappements de JSON, `\'` au lieu de `\"` entre apostrophes ; un gabarit sans `${}` ni
+  échappement ; un nombre, négatif compris, mais pas un BigInt ni `1e400` ; un booléen ; `null`)
+  ou une expression ; un objet se lit champ par champ, ou reste du code quand il a un `...`, une
+  méthode ou une clé calculée. Un commentaire entre une clé, ses deux-points et sa valeur n'est
+  pas la valeur. En raccourci, l'adresse (`{ url }`) est une référence, et les en-têtes, le corps
+  ou la correspondance sont du code (`{ code }`) ; une méthode écrite autrement qu'en chaîne
+  (`{ method }`, `method: verb`) est donnée telle quelle (`methodCode`) ; des options qui ne sont
+  pas un objet aussi : toute la requête pour `httpRequest(options)` (`request.code`), la
+  correspondance pour `waitFor(event, options)` (`match.code`).
 - **Les noms qu'une valeur peut lire** : `namesAt(text, offset)` donne, dans l'ordre du texte,
   l'entrée de `run` ou les noms qu'il en tire (`whole` pour l'entrée entière, pas pour un nom
   tiré d'elle), les paramètres des fonctions où l'on est, et ce que les blocs autour déclarent
@@ -56,11 +58,13 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   boucle, l'erreur d'un `catch`, une autre variable ou une classe, et une fonction déclarée
   n'importe où dans le bloc), avec le type écrit sur le nom d'un paramètre ou d'une variable
   (`total: number`) ; puis ce que le fichier importe et déclare à son niveau (`module`), ses types
-  à part. Un nom qu'un bloc déclare plus loin cache celui du même nom au-dehors, et un nom de la
-  fonction celui du fichier. Le `run` de `defineWorkflow` (une fonction ou une méthode) reçoit
-  d'abord le contexte du moteur, puis l'entrée, et rien de ce qui l'entoure n'est lu, hors le
-  fichier. Une étape en méthode voit ses paramètres et ce que son corps déclare avant cet endroit,
-  pas ce que `run` déclare ; puis le fichier.
+  à part (`import type`, `type X` ou `type X as Y` entre accolades). Un nom qu'un bloc déclare
+  plus loin cache celui du même nom au-dehors, et un nom de la fonction celui du fichier ; un
+  `var` déclaré à nouveau plus loin ne cache pas celui d'avant du même bloc, qui garde sa valeur
+  jusque-là. Le `run` de `defineWorkflow` (une fonction ou une méthode) reçoit d'abord le
+  contexte du moteur, puis l'entrée, et rien de ce qui l'entoure n'est lu, hors le fichier. Une
+  étape en méthode voit ses paramètres et ce que son corps déclare avant cet endroit, pas ce que
+  `run` déclare ; puis le fichier.
 
 Le lecteur est Lezer (`@lezer/javascript`), celui de l'éditeur de code : il lit aussi du code à moitié
 tapé.
@@ -166,7 +170,8 @@ Le rédacteur refuse, avec sa raison :
 - un nombre d'essais qui n'est pas un entier d'au moins 1, une durée que le moteur ne prendrait pas
   (`500ms`, `1.5s`, `10m`, `2h`, `7d`, jusqu'à `36500d`), un code d'échec hors de 100 à 599, un
   Échouer à qui l'on ne donne ni code ni message, une méthode HTTP autre que GET, POST, PUT,
-  PATCH, DELETE, HEAD ou OPTIONS, un en-tête au nom que `fetch` refuserait (`Content Type`) ;
+  PATCH, DELETE, HEAD ou OPTIONS, un en-tête ajouté au nom que `fetch` refuserait
+  (`Content Type`) : un en-tête déjà écrit se pose et se retire, quel que soit son nom ;
 - le réglage d'une autre sorte de partie, ou de l'étape d'une fonction (il est dans son fichier) ;
   une option écrite en raccourci (`{ attempts }`), ou des options qui ne sont pas un objet ;
 - une étape en méthode dans un `defineWorkflow` ; une partie après un return ou un échec, ou

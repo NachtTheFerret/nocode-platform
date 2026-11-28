@@ -76,7 +76,6 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
   // Found as written: the key the reader gives back, spaces and all.
   const { name } = edit;
   if (name.trim() === "" || /[\n\r]/.test(name)) refuse("Un champ a un nom, sur une ligne.");
-  if (edit.in === "headers") checkHeaderName(name);
   const written = IDENTIFIER.test(name) ? name : quoted(name);
   const value = (names: ScopeName[]) =>
     edit.value === undefined ? undefined : codeOf(edit.value, names, `Le champ ${name}`);
@@ -120,7 +119,10 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
     case "headers":
     case "body": {
       const { call, names, workflow } = requestOf(writer, edit.at, edit.undo);
-      nested(writer, workflow, call, 0, edit.in, { name, code: value(names), written });
+      // A header already written can be set and taken off whatever its name: only one added is
+      // checked, so that a header the runtime could not send can still be fixed here.
+      const adds = edit.in === "headers" ? () => checkHeaderName(name) : undefined;
+      nested(writer, workflow, call, 0, edit.in, { name, code: value(names), written, adds });
       return;
     }
   }
@@ -129,7 +131,7 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
 /**
  * A property of an object that is itself an option of a call (`match` of `waitFor`, `body` of
  * `httpRequest`): added with the option when the call has none, and the option goes with its last
- * property.
+ * property. `adds` checks a property before it is added, never one already written.
  */
 function nested(
   writer: Writer,
@@ -137,7 +139,12 @@ function nested(
   call: SyntaxNode,
   index: number,
   option: "match" | "headers" | "body",
-  { name, code, written }: { name: string; code: string | undefined; written: string },
+  {
+    name,
+    code,
+    written,
+    adds,
+  }: { name: string; code: string | undefined; written: string; adds?: () => void },
 ) {
   const options = argumentsOf(call)[index];
   const entry =
@@ -148,11 +155,17 @@ function nested(
           .find((one) => one?.key === option)
       : undefined;
   if (!entry) {
-    if (code !== undefined) setOption(writer, call, index, option, `{ ${written}: ${code} }`);
+    if (code === undefined) return;
+    adds?.();
+    setOption(writer, call, index, option, `{ ${written}: ${code} }`);
     return;
   }
   if (!entry.colon || !entry.value) refuse(NOT_FIELDS[option]);
   const object = objectOf(writer, entry.value, NOT_FIELDS[option]);
+  const exists = object
+    .getChildren("Property")
+    .some((property) => writer.source.entry(property)?.key === name);
+  if (code !== undefined && !exists) adds?.();
   freeOf(writer, workflow, object, name);
   setProperty(writer, object, name, code, () => setOption(writer, call, index, option, undefined), {
     written,

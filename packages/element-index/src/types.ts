@@ -121,6 +121,12 @@ export type OutlineNode =
       condition: string;
       /** The condition as a value, for the editor. */
       test?: Value;
+      /**
+       * Whether the condition calls a step or the engine, even a call read as code (a step with a
+       * dynamic key). The writer refuses to change such a condition, which would take the call
+       * away: the editor shows it read only.
+       */
+      calls?: true;
       checks: OutlineNode[];
       whenTrue: OutlineNode[];
       whenFalse: OutlineNode[];

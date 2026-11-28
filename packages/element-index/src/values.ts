@@ -73,8 +73,13 @@ export function fieldsOf(object: SyntaxNode, source: Source): ValueField[] | und
     if (entry.colon && entry.value) {
       fields.push({ name: entry.key, value: valueOf(entry.value, source) });
     } else if (!entry.colon && !entry.value) {
-      // A shorthand: `{ label }` reads the name `label`.
-      fields.push({ name: entry.key, value: { kind: "reference", code: entry.key } });
+      // A shorthand: `{ label }` reads the name `label`, and `{ undefined }` a global, as the
+      // colon form does.
+      const name = property.getChild("PropertyDefinition");
+      fields.push({
+        name: entry.key,
+        value: name ? valueOf(name, source) : { kind: "reference", code: entry.key },
+      });
     } else {
       return undefined;
     }

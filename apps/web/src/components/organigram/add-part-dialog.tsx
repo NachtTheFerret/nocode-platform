@@ -17,6 +17,8 @@ import { Select } from "#src/components/ui/select";
 /** An event the workflow can wait for or emit: its name, and how the file imports it. */
 export interface KnownEvent extends Imported {
   name: string;
+  /** The fields its schema has, when the index read them. */
+  fields: readonly string[];
 }
 
 const KINDS = [

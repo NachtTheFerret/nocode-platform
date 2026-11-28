@@ -135,14 +135,17 @@ export function setOption(
 
 /**
  * Sets a property of an object literal, or takes it off; `emptied` when none would be left. Its
- * key is read as the reader reads it: a name, or a string.
+ * key is read as the reader reads it: a name, or a string; a new one is written as `written`.
+ * A shorthand `{ key }` is refused as an option written in code, or becomes `key: value` for a
+ * field (`fields`).
  */
-function setProperty(
+export function setProperty(
   writer: Writer,
   object: SyntaxNode,
   key: string,
   value: string | undefined,
   emptied: () => void,
+  { written = key, fields = false }: { written?: string; fields?: boolean } = {},
 ) {
   const { source } = writer;
   const properties = object.getChildren("Property");
@@ -150,13 +153,17 @@ function setProperty(
   if (value !== undefined) {
     if (existing) {
       const entry = source.entry(existing);
+      if (fields && entry && !entry.colon && !entry.value) {
+        writer.change(existing.from, existing.to, `${written}: ${value}`);
+        return;
+      }
       if (!entry?.value || !entry.colon) refuse(`L'option ${key} n'est pas écrite telle quelle.`);
       writer.change(entry.value.from, entry.value.to, value);
       return;
     }
     const last = properties.at(-1);
     if (!last) {
-      writer.change(object.from, object.to, `{ ${key}: ${value} }`);
+      writer.change(object.from, object.to, `{ ${written}: ${value} }`);
       return;
     }
     const multiline = source.of(object).includes("\n");
@@ -167,10 +174,10 @@ function setProperty(
       writer.change(
         at,
         at,
-        `${trailing ? "" : ","}\n${indent}${key}: ${value}${trailing ? "," : ""}`,
+        `${trailing ? "" : ","}\n${indent}${written}: ${value}${trailing ? "," : ""}`,
       );
     } else {
-      writer.change(last.to, last.to, `, ${key}: ${value}`);
+      writer.change(last.to, last.to, `, ${written}: ${value}`);
     }
     return;
   }

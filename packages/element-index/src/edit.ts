@@ -2,6 +2,7 @@ import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
 import { removePart } from "./edit-remove";
 import { renamePart } from "./edit-rename";
+import { editValue } from "./edit-values";
 import { Refusal, Writer } from "./edit-writer";
 import { parseErrors, Source } from "./syntax";
 import type { Reference } from "./types";
@@ -88,10 +89,37 @@ export type Edit =
    * undo with it), or the key of a step written in place, a group, a sleep or a wait.
    */
   | ({ kind: "rename"; name: string } & PartAt)
-  | { kind: "insert"; place: PartPlace; part: NewPart };
+  | { kind: "insert"; place: PartPlace; part: NewPart }
+  | ValueEdit;
+
+/**
+ * A value as the editor gives it (V3-valeur): a reference to a name the code has where the value
+ * goes (`input.order_id`, `label.body.id`), refused when it has none of that name; a fixed value,
+ * written as a literal; or an expression, refused when it is not one.
+ */
+export type ValueInput =
+  | { reference: string }
+  | { fixed: string | number | boolean | null }
+  | { expression: string };
+
+/** What a field belongs to: what an emission sends, what a wait matches, an HTTP request. */
+export type FieldsIn = "payload" | "match" | "headers" | "body";
+
+/** An edit of the values of a part, made in edit-values.ts. */
+export type ValueEdit =
+  /** The condition of an if. */
+  | ({ kind: "condition"; value: ValueInput } & PartAt)
+  /**
+   * A field of what an emission sends, of what a wait matches, of the headers or the body of an
+   * HTTP step: set, added when it is not there (with its object), or taken off (`value`
+   * undefined; the object goes with its last field, but what an emission sends stays `{}`).
+   */
+  | ({ kind: "field"; in: FieldsIn; name: string; value: ValueInput | undefined } & PartAt)
+  /** The method or the address of an HTTP step: only what is given is written. */
+  | ({ kind: "request"; method?: string; url?: ValueInput } & PartAt);
 
 /** An edit of a setting of a part, made in edit-options.ts. */
-export type SettingEdit = Exclude<Edit, { kind: "remove" | "rename" | "insert" }>;
+export type SettingEdit = Exclude<Edit, { kind: "remove" | "rename" | "insert" } | ValueEdit>;
 
 const BREAKS_CODE = "Cette modification casserait le code : faites-la dans la vue Code.";
 
@@ -115,6 +143,11 @@ function make(writer: Writer, edit: Edit) {
       break;
     case "insert":
       insertPart(writer, edit.place, edit.part);
+      break;
+    case "condition":
+    case "field":
+    case "request":
+      editValue(writer, edit);
       break;
     default:
       editSetting(writer, edit);

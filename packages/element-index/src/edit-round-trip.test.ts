@@ -341,6 +341,88 @@ describe.each([
     expect(edits).toBeGreaterThan(10);
   });
 
+  it("writes each value it reads, and nothing else", async () => {
+    let edits = 0;
+    const fixed = { kind: "fixed", code: '"x"', fixed: "x" } as const;
+    for (const file of corpus) {
+      for (const [index, workflow] of workflowsOf(file.path, file.text).entries()) {
+        for (const part of partsOf(workflow.outline)) {
+          let edit: Edit | undefined;
+          let changed: (node: OutlineNode) => OutlineNode | undefined = () => undefined;
+          if (part.kind === "if" && part.test) {
+            edit = { kind: "condition", at: part.at.from, value: { fixed: true } };
+            changed = (node) =>
+              node === part
+                ? {
+                    ...part,
+                    condition: "true",
+                    test: { kind: "fixed", code: "true", fixed: true },
+                    checks: [],
+                  }
+                : undefined;
+          } else if (
+            (part.kind === "emit" && part.payload && "fields" in part.payload) ||
+            (part.kind === "wait" && part.match && "fields" in part.match)
+          ) {
+            const fields = part.kind === "emit" ? part.payload : part.match;
+            const first = fields && "fields" in fields ? fields.fields[0] : undefined;
+            if (!first) continue;
+            const where = part.kind === "emit" ? "payload" : "match";
+            edit = {
+              kind: "field",
+              at: part.at.from,
+              in: where,
+              name: first.name,
+              value: { fixed: "x" },
+            };
+            changed = (node) => {
+              if (node !== part || !fields || !("fields" in fields)) return undefined;
+              const set = {
+                fields: fields.fields.map((field) =>
+                  field === first ? { name: field.name, value: fixed } : field,
+                ),
+              };
+              return { ...part, [where]: set } as OutlineNode;
+            };
+          } else if (part.kind === "step" && part.request && !part.calls) {
+            edit = { kind: "request", at: part.at.from, method: "PATCH" };
+            const same = (node: OutlineNode) =>
+              node.kind === "step" &&
+              (part.method ? node.method?.from === part.method.from : node === part);
+            changed = (node) =>
+              same(node) && node.kind === "step" && node.request
+                ? {
+                    ...node,
+                    detail: node.request.method
+                      ? node.detail?.replace(/^\S+/, "PATCH")
+                      : `PATCH ${node.detail ?? ""}`.trim(),
+                    request: { ...node.request, method: "PATCH" },
+                  }
+                : undefined;
+          }
+          // A return holds its value as text: one that gives the part changes with it.
+          const inReturn = partsOf(workflow.outline).some(
+            (node) =>
+              node.kind === "return" && node.at.from <= part.at.from && part.at.to <= node.at.to,
+          );
+          if (!edit || inReturn) continue;
+          const where = `${file.path} ${JSON.stringify(edit)}`;
+          const result = await apply(file, edit);
+          if (result.refused !== undefined) {
+            // A request written in code, or an option shorthand: the code view changes them.
+            expect(result.refused, where).toMatch(/vue Code|telle quelle/);
+            continue;
+          }
+          const after = workflowsOf(file.path, result.text as string)[index] as IndexedWorkflow;
+          const expected = mapOutline(workflow.outline, (node) => [changed(node) ?? node]);
+          expect(shapeOf(after.outline), where).toEqual(shapeOf(expected));
+          edits += 1;
+        }
+      }
+    }
+    expect(edits).toBeGreaterThan(10);
+  });
+
   it("removes each part it can, and nothing else, every name it leaves still bound", async () => {
     let removed = 0;
     const bound = boundIn;

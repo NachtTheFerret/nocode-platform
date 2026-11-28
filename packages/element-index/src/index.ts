@@ -4,10 +4,13 @@ export {
   type Edit,
   type EditResult,
   editWorkflow,
+  type FieldsIn,
   type Imported,
   type NewPart,
   type PartPlace,
   type TextChange,
+  type ValueEdit,
+  type ValueInput,
 } from "./edit";
 export { combine, indexProject, resolveImport } from "./project";
 export { kindOfPath, readFile } from "./read-file";

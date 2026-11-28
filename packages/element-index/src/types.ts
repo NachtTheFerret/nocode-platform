@@ -183,6 +183,9 @@ export type KeyedNode = {
   | { kind: "group"; body: OutlineNode[] }
 );
 
+/** A setting of a workflow the reader reads as a literal. */
+export type WorkflowCodeSetting = "name" | "description" | "rollbackOnFailure";
+
 export interface IndexedWorkflow {
   kind: "workflow";
   path: string;
@@ -193,7 +196,15 @@ export interface IndexedWorkflow {
   name?: string;
   version: number;
   trigger: Trigger;
+  /** In Markdown: a string, or a template with no `${}` (on several lines). */
   description?: string;
+  /** Whether a run that fails undoes what its steps did; absent, the engine's default: yes. */
+  rollbackOnFailure?: boolean;
+  /**
+   * Its settings written in another form than the literal the reader reads (a constant, a
+   * template with `${}`): their text, as written.
+   */
+  asCode?: Partial<Record<WorkflowCodeSetting, string>>;
   /** What it says it emits and waits for, in its decorator. */
   declared: { emits: string[]; waits: string[] };
   /** What its code emits and waits for. */

@@ -247,6 +247,19 @@ accepté de le dire ainsi.
   modification la désigne avec `undo: true`. Ses réglages vont dans son propre `@Step`, et la
   renommer renomme sa méthode et le `undo: "…"` qui la nomme. L'éditeur ne la retire pas et n'ajoute
   rien après elle : la vue Code le fait.
+- **Les réglages et la documentation du workflow** (le lot E, maquette V2-workflow-reglages, le 29
+  novembre 2026). Un workflow a trois onglets : Étapes (l'organigramme, la pile ou le code),
+  Réglages et Documentation. Les réglages s'écrivent dans `@Workflow({ … })` ou l'objet de
+  `defineWorkflow` : le nom ; l'événement qui le lance, choisi parmi ceux de l'application, avec
+  son entrée (le schéma de l'événement) et son import ; la méthode et le chemin de la route d'un
+  workflow HTTP ; « Défaire ce qui a été fait si le run échoue » (`rollbackOnFailure`, que le code
+  ne dit que pour non). Le slug reste en lecture seule. L'entrée d'un workflow lancé par un
+  événement se lit, et se change dans le fichier de l'événement ; celle d'un workflow HTTP, dans la
+  vue Code pour l'instant. La documentation est la `description` en Markdown, tapée à côté de son
+  aperçu, écrite un moment après la frappe et quand on quitte le champ, en gabarit quand elle a
+  plusieurs lignes. Ses liens peuvent nommer un workflow, une route ou un événement du projet
+  (`workflow:create-order`, `route:POST:/orders`, `event:order.paid`), que l'aperçu dessine comme
+  l'élément.
 - **Les valeurs** (le lot D, maquette V3-valeur, le 28 novembre 2026) : la condition d'un Si, ce
   qu'un Émettre envoie, ce qu'une attente attend, la méthode, l'adresse, les en-têtes et le corps
   d'une étape HTTP. Chaque valeur est une référence à un nom que le code a là où elle va, une

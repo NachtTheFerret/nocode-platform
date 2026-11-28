@@ -21,6 +21,10 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   classes leur module enregistre.
 - **L'identité d'un workflow**, dans son décorateur : slug, nom, version, déclencheur (la route
   d'un workflow HTTP, l'événement d'un autre), description, et ce qu'il déclare émettre et attendre.
+  La description est une chaîne, ou un gabarit sans `${}` sur plusieurs lignes, ses échappements
+  lus (`` \` ``, `\${`, `\n`) ; `rollbackOnFailure` dit si un run qui échoue défait ce que ses
+  étapes ont fait (absent : oui, comme le moteur). Un nom, une description ou un
+  `rollbackOnFailure` écrits autrement (une constante, un échappement inconnu) sont dans `asCode`.
 - **Le plan d'un workflow**, dans l'ordre de son code : chaque appel au contexte (`step`, `sleep`,
   `waitFor`, `emit`, `try`, `rollback`) avec sa clé telle que le journal la garde
   (`shipping.try.label`, `undo:shipping.try.label.cancel_label`, `survey.*.ask` dans une boucle), ce
@@ -119,6 +123,15 @@ Les modifications (`Edit`) :
   `{ after }` après une partie ; `{ first: "run" }` en tête de `run` ; `{ first, branch }` en tête
   d'un bloc d'une partie (`try`, `catch`, `finally`, `then`, `else`), créé s'il manque ;
   `{ last: "run" }` à la fin de `run`, avant le return ou l'échec qui le termine ;
+- les réglages du workflow (`WorkflowEdit`), le workflow désigné par sa place parmi ceux de son
+  fichier, à partir de 0 : `workflow-name` ; `workflow-description`, écrite en chaîne, ou en
+  gabarit sur plusieurs lignes (`` ` ``, `${` et `\` échappés), et retirée vide ;
+  `workflow-rollback`, qui retire l'option pour oui (le défaut du moteur) et écrit `false` pour
+  non ; `workflow-event`, qui fait de `trigger.event` le nom du nouvel événement, et de son
+  schéma l'entrée partout où le fichier lit celui de l'ancien (`input: old.schema`,
+  `z.output<typeof old.schema>`), importe le nouveau (à la place de l'ancien quand plus rien ne lit
+  celui-ci) ; `workflow-route`, la méthode et le chemin de sa route (`route` ajoutée s'il n'en a
+  pas). Le slug ne change pas : les runs en cours et le journal connaissent le workflow par lui ;
 - les valeurs (`ValueEdit`, une `ValueInput` : `{ reference }`, `{ fixed }` ou `{ expression }`) :
   `condition` d'un Si ; `field` de ce qu'un Émettre envoie, de ce qu'une attente attend, des
   en-têtes ou du corps d'une étape HTTP, posé, ajouté (avec son objet s'il manque) ou retiré (avec

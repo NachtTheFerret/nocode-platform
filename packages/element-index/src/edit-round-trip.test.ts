@@ -5,11 +5,19 @@ import type { SyntaxNode } from "@lezer/common";
 import { formatFiles, generate } from "@repo/generator";
 import { describe, expect, it } from "vitest";
 
-import { applyChanges, type Edit, editWorkflow, type NewPart, type PartPlace } from "./edit";
+import {
+  applyChanges,
+  type Edit,
+  editWorkflow,
+  type FieldsIn,
+  type NewPart,
+  type PartPlace,
+  type ValueInput,
+} from "./edit";
 import { kindOfPath, readFile } from "./read-file";
 import { children, findAll, parseErrors, Source } from "./syntax";
 import { demoFiles, generatorDocuments } from "./test-corpus";
-import type { IndexedWorkflow, OutlineNode } from "./types";
+import type { Fields, IndexedWorkflow, OutlineNode, Value, ValueField } from "./types";
 import { walkOutline } from "./workflow";
 
 // The round trip of the writer (ADR 0019, revised 2026-11-25), on every workflow of the demo
@@ -298,6 +306,262 @@ function withFirst(
   }
 }
 
+/** Why the writer leaves a value that calls a step to the code view: the step would go with it. */
+const CALLS_A_STEP = [
+  "Cette condition appelle une étape : modifiez-la dans la vue Code.",
+  "Cette valeur appelle une étape : modifiez-la dans la vue Code.",
+];
+
+/** Why the writer may leave a value to the code view: never a failure of its own. */
+const EXPECTED_REFUSALS = [
+  ...CALLS_A_STEP,
+  "Ces données ne sont pas écrites champ par champ : modifiez-les dans la vue Code.",
+  "Cette correspondance n'est pas écrite champ par champ : modifiez-la dans la vue Code.",
+  "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les dans la vue Code.",
+  "Ce corps n'est pas écrit champ par champ : modifiez-le dans la vue Code.",
+  "Cette requête n'est pas écrite option par option : modifiez-la dans la vue Code.",
+];
+
+/** How the drawer names a part: the step that undoes another by `undo`, at the place of that one. */
+type Address = { at: number; undo?: true };
+
+/** Every part of an outline, at any depth, what undoes a step and the checks of an if included. */
+function valuedParts(outline: OutlineNode[]) {
+  const undoing = new Set<OutlineNode>();
+  const found: { node: OutlineNode; address: Address }[] = [];
+  walkOutline(outline, (node) => {
+    if (node.kind === "step") {
+      for (const one of node.undo) if (one.at.from === node.at.from) undoing.add(one);
+    }
+    const address: Address = undoing.has(node)
+      ? { at: node.at.from, undo: true }
+      : { at: node.at.from };
+    found.push({ node, address });
+  });
+  return found;
+}
+
+/** A value given back to the writer as the reader read it. */
+const inputOf = (value: Value): ValueInput =>
+  value.kind === "reference"
+    ? { reference: value.code }
+    : value.kind === "fixed"
+      ? { fixed: value.fixed }
+      : { expression: value.code };
+
+/** The objects of a part written field by field. */
+function fieldsIn(node: OutlineNode) {
+  const found: { in: FieldsIn; fields: ValueField[] }[] = [];
+  const add = (where: FieldsIn, object: Fields | { value: Value } | undefined) => {
+    if (object && "fields" in object) found.push({ in: where, fields: object.fields });
+  };
+  if (node.kind === "emit") add("payload", node.payload);
+  if (node.kind === "wait") add("match", node.match);
+  if (node.kind === "step" && node.request && !node.calls) {
+    add("headers", node.request.headers);
+    add("body", node.request.body);
+  }
+  return found;
+}
+
+/**
+ * Whether a value of `node` was already written: a step written as a method sends the request of
+ * its method from each of its calls.
+ */
+function firstTime(node: OutlineNode, what: string, done: Set<string>) {
+  const key = `${node.kind === "step" && node.request ? node.request.at.from : node.at.from} ${what}`;
+  if (done.has(key)) return false;
+  done.add(key);
+  return true;
+}
+
+/** Each value of a part, given back as it was read. */
+function identityEdits(node: OutlineNode, address: Address, done: Set<string>) {
+  const edits: { edit: Edit; what: string; value?: Value }[] = [];
+  if (node.kind === "if" && node.test) {
+    edits.push({
+      edit: { kind: "condition", ...address, value: inputOf(node.test) },
+      what: "condition",
+      value: node.test,
+    });
+  }
+  for (const { in: where, fields } of fieldsIn(node)) {
+    for (const field of fields) {
+      if (!firstTime(node, `${where} ${field.name}`, done)) continue;
+      edits.push({
+        edit: {
+          kind: "field",
+          ...address,
+          in: where,
+          name: field.name,
+          value: inputOf(field.value),
+        },
+        what: where,
+        value: field.value,
+      });
+    }
+  }
+  if (node.kind === "step" && node.request && !node.calls) {
+    const { method, url } = node.request;
+    if (url && firstTime(node, "url", done)) {
+      edits.push({
+        edit: { kind: "request", ...address, url: inputOf(url) },
+        what: "url",
+        value: url,
+      });
+    }
+    if (method && firstTime(node, "method", done)) {
+      edits.push({ edit: { kind: "request", ...address, method }, what: "method" });
+    }
+  }
+  return edits;
+}
+
+/** An outline with each fixed value as its value only, as the formatter may write it otherwise. */
+function asWritten(outline: OutlineNode[]): OutlineNode[] {
+  return JSON.parse(
+    JSON.stringify(outline, (_key, value: unknown) => {
+      if (typeof value !== "object" || value === null) return value;
+      if ("kind" in value && value.kind === "fixed" && "fixed" in value) {
+        return { kind: "fixed", fixed: value.fixed };
+      }
+      // The condition of an if is its text: a fixed test is written its own way.
+      if ("kind" in value && value.kind === "if" && "test" in value) {
+        const { test } = value as { test?: Value };
+        if (test?.kind === "fixed") return { ...value, condition: undefined };
+      }
+      return value;
+    }),
+  ) as OutlineNode[];
+}
+
+const ADDRESS = "https://changed.example";
+
+/** Each change of a value of a part, with what the part reads as once it is made. */
+function changeEdits(node: OutlineNode, address: Address, done: Set<string>) {
+  const edits: {
+    edit: Edit;
+    what: string;
+    removes?: true;
+    changed: (one: OutlineNode) => OutlineNode | undefined;
+  }[] = [];
+  // The part, and every other call of its method: the request is that of the method.
+  const same = (one: OutlineNode) =>
+    one === node ||
+    (node.kind === "step" &&
+      node.method !== undefined &&
+      one.kind === "step" &&
+      one.method?.from === node.method.from);
+  if (node.kind === "if" && node.test) {
+    edits.push({
+      edit: { kind: "condition", ...address, value: { fixed: true } },
+      what: "condition",
+      changed: (one) =>
+        one === node
+          ? {
+              ...node,
+              condition: "true",
+              test: { kind: "fixed", code: "true", fixed: true },
+              checks: [],
+            }
+          : undefined,
+    });
+  }
+  for (const { in: where, fields } of fieldsIn(node)) {
+    const first = fields[0];
+    const last = fields.at(-1);
+    /** The part with these fields in place of its own. */
+    const withFields = (list: ValueField[]) => (one: OutlineNode) => {
+      if (!same(one)) return undefined;
+      // What an emission sends stays `{}`; another object goes with its last field.
+      const object = list.length > 0 || where === "payload" ? { fields: list } : undefined;
+      if (one.kind === "emit") return { ...one, payload: object };
+      if (one.kind === "wait") return { ...one, match: object };
+      if (one.kind === "step" && one.request) {
+        return { ...one, request: { ...one.request, [where]: object } };
+      }
+      return undefined;
+    };
+    const field = (name: string, value: ValueInput | undefined): Edit => ({
+      kind: "field",
+      ...address,
+      in: where,
+      name,
+      value,
+    });
+    if (first && firstTime(node, `${where} set`, done)) {
+      const fixed = { kind: "fixed", code: '"x"', fixed: "x" } as const;
+      edits.push({
+        edit: field(first.name, { fixed: "x" }),
+        what: where,
+        changed: withFields(
+          fields.map((one) => (one === first ? { name: one.name, value: fixed } : one)),
+        ),
+      });
+    }
+    if (last && firstTime(node, `${where} remove`, done)) {
+      edits.push({
+        edit: field(last.name, undefined),
+        what: where,
+        removes: true,
+        changed: withFields(fields.filter((one) => one !== last)),
+      });
+    }
+    if (firstTime(node, `${where} add`, done)) {
+      const added = { name: "zz", value: { kind: "fixed", code: "1", fixed: 1 } } as const;
+      edits.push({
+        edit: field("zz", { fixed: 1 }),
+        what: where,
+        changed: withFields([...fields, added]),
+      });
+    }
+  }
+  if (node.kind === "step" && node.request && !node.calls) {
+    if (firstTime(node, "method", done)) {
+      edits.push({
+        edit: { kind: "request", ...address, method: "PATCH" },
+        what: "method",
+        changed: (one) =>
+          same(one) && one.kind === "step" && one.request
+            ? {
+                ...one,
+                detail: one.request.method
+                  ? one.detail?.replace(/^\S+/, "PATCH")
+                  : `PATCH ${one.detail ?? ""}`.trim(),
+                request: { ...one.request, method: "PATCH", methodCode: undefined },
+              }
+            : undefined,
+      });
+    }
+    if (firstTime(node, "url", done)) {
+      edits.push({
+        edit: { kind: "request", ...address, url: { fixed: ADDRESS } },
+        what: "url",
+        changed: (one) =>
+          same(one) && one.kind === "step" && one.request
+            ? {
+                ...one,
+                detail: [one.request.method, ADDRESS].filter(Boolean).join(" "),
+                request: {
+                  ...one.request,
+                  url: { kind: "fixed", code: JSON.stringify(ADDRESS), fixed: ADDRESS },
+                },
+              }
+            : undefined,
+      });
+    }
+  }
+  return edits;
+}
+
+/** The comments of a file, in order. */
+function commentsIn(text: string) {
+  const source = new Source(text);
+  return findAll(source.top, (node) => node.name.endsWith("Comment")).map((node) =>
+    source.of(node),
+  );
+}
+
 describe.each([
   ["the demo written by hand", demo],
   ["what the generator writes", generated],
@@ -341,86 +605,71 @@ describe.each([
     expect(edits).toBeGreaterThan(10);
   });
 
-  it("writes each value it reads, and nothing else", async () => {
-    let edits = 0;
-    const fixed = { kind: "fixed", code: '"x"', fixed: "x" } as const;
+  it("writes each value back as it reads it, and the outline stays as it was", async () => {
+    const counts: Record<string, number> = {};
     for (const file of corpus) {
       for (const [index, workflow] of workflowsOf(file.path, file.text).entries()) {
-        for (const part of partsOf(workflow.outline)) {
-          let edit: Edit | undefined;
-          let changed: (node: OutlineNode) => OutlineNode | undefined = () => undefined;
-          if (part.kind === "if" && part.test) {
-            edit = { kind: "condition", at: part.at.from, value: { fixed: true } };
-            changed = (node) =>
-              node === part
-                ? {
-                    ...part,
-                    condition: "true",
-                    test: { kind: "fixed", code: "true", fixed: true },
-                    checks: [],
-                  }
-                : undefined;
-          } else if (
-            (part.kind === "emit" && part.payload && "fields" in part.payload) ||
-            (part.kind === "wait" && part.match && "fields" in part.match)
-          ) {
-            const fields = part.kind === "emit" ? part.payload : part.match;
-            const first = fields && "fields" in fields ? fields.fields[0] : undefined;
-            if (!first) continue;
-            const where = part.kind === "emit" ? "payload" : "match";
-            edit = {
-              kind: "field",
-              at: part.at.from,
-              in: where,
-              name: first.name,
-              value: { fixed: "x" },
-            };
-            changed = (node) => {
-              if (node !== part || !fields || !("fields" in fields)) return undefined;
-              const set = {
-                fields: fields.fields.map((field) =>
-                  field === first ? { name: field.name, value: fixed } : field,
-                ),
-              };
-              return { ...part, [where]: set } as OutlineNode;
-            };
-          } else if (part.kind === "step" && part.request && !part.calls) {
-            edit = { kind: "request", at: part.at.from, method: "PATCH" };
-            const same = (node: OutlineNode) =>
-              node.kind === "step" &&
-              (part.method ? node.method?.from === part.method.from : node === part);
-            changed = (node) =>
-              same(node) && node.kind === "step" && node.request
-                ? {
-                    ...node,
-                    detail: node.request.method
-                      ? node.detail?.replace(/^\S+/, "PATCH")
-                      : `PATCH ${node.detail ?? ""}`.trim(),
-                    request: { ...node.request, method: "PATCH" },
-                  }
-                : undefined;
+        const done = new Set<string>();
+        for (const { node, address } of valuedParts(workflow.outline)) {
+          for (const { edit, what, value } of identityEdits(node, address, done)) {
+            const where = `${file.path} ${JSON.stringify(edit)}`;
+            const result = await apply(file, edit);
+            if (result.refused !== undefined) {
+              // Only a value that calls a step stays to the code view; a reference never does.
+              expect(value?.kind, where).not.toBe("reference");
+              expect(CALLS_A_STEP, where).toContain(result.refused);
+              continue;
+            }
+            const after = workflowsOf(file.path, result.text as string)[index] as IndexedWorkflow;
+            // A fixed value is written as the formatter writes it: its value is what stays.
+            expect(shapeOf(asWritten(after.outline), ["value"]), where).toEqual(
+              shapeOf(asWritten(workflow.outline), ["value"]),
+            );
+            counts[what] = (counts[what] ?? 0) + 1;
           }
-          // A return holds its value as text: one that gives the part changes with it.
-          const inReturn = partsOf(workflow.outline).some(
-            (node) =>
-              node.kind === "return" && node.at.from <= part.at.from && part.at.to <= node.at.to,
-          );
-          if (!edit || inReturn) continue;
-          const where = `${file.path} ${JSON.stringify(edit)}`;
-          const result = await apply(file, edit);
-          if (result.refused !== undefined) {
-            // A request written in code, or an option shorthand: the code view changes them.
-            expect(result.refused, where).toMatch(/vue Code|telle quelle/);
-            continue;
-          }
-          const after = workflowsOf(file.path, result.text as string)[index] as IndexedWorkflow;
-          const expected = mapOutline(workflow.outline, (node) => [changed(node) ?? node]);
-          expect(shapeOf(after.outline), where).toEqual(shapeOf(expected));
-          edits += 1;
         }
       }
     }
-    expect(edits).toBeGreaterThan(10);
+    for (const what of ["condition", "payload", "match", "method", "url", "body"]) {
+      expect(counts[what] ?? 0, what).toBeGreaterThan(0);
+    }
+  });
+
+  it("changes a value, takes off and adds a field of each part, and nothing else", async () => {
+    const counts: Record<string, number> = {};
+    for (const file of corpus) {
+      const comments = commentsIn(file.text);
+      for (const [index, workflow] of workflowsOf(file.path, file.text).entries()) {
+        const done = new Set<string>();
+        for (const { node, address } of valuedParts(workflow.outline)) {
+          for (const { edit, what, removes, changed } of changeEdits(node, address, done)) {
+            const where = `${file.path} ${JSON.stringify(edit)}`;
+            const result = await apply(file, edit);
+            if (result.refused !== undefined) {
+              // A value that calls a step, an object or options written in code: the code view
+              // changes them. Never a failure of the writer.
+              expect(EXPECTED_REFUSALS, where).toContain(result.refused);
+              if (result.refused.startsWith("Cette condition appelle")) {
+                expect(node.kind === "if" && node.checks.length > 0, where).toBe(true);
+              }
+              continue;
+            }
+            const text = result.text as string;
+            const after = workflowsOf(file.path, text)[index] as IndexedWorkflow;
+            const expected = mapOutline(workflow.outline, (one) => [changed(one) ?? one]);
+            expect(shapeOf(after.outline, ["value"]), where).toEqual(shapeOf(expected, ["value"]));
+            // Every comment stays; a field taken off takes only its own.
+            const left = commentsIn(text);
+            if (removes) expect(comments, where).toEqual(expect.arrayContaining(left));
+            else expect(left, where).toEqual(comments);
+            counts[what] = (counts[what] ?? 0) + 1;
+          }
+        }
+      }
+    }
+    for (const what of ["condition", "payload", "match", "method", "url", "body"]) {
+      expect(counts[what] ?? 0, what).toBeGreaterThan(0);
+    }
   });
 
   it("removes each part it can, and nothing else, every name it leaves still bound", async () => {

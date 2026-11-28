@@ -78,6 +78,63 @@ describe("the values of a workflow", () => {
     });
   });
 
+  it("reads a global, an escape JSON does not know and a BigInt as expressions", () => {
+    const [node] = outlineOf(
+      workflow(String.raw`    await emit(paidEvent, {
+      nan: NaN,
+      infinite: Infinity,
+      global: globalThis.process,
+      hex: "\x41",
+      point: "\u{1F600}",
+      nul: "\0",
+      quote: "it\'s",
+      single: 'a\"b',
+      known: 'it\'s "A"\n',
+      big: 10n,
+      below: -10n,
+      huge: 1e400,
+    });`),
+    );
+    expect(node).toMatchObject({
+      kind: "emit",
+      payload: {
+        fields: [
+          { name: "nan", value: { kind: "expression", code: "NaN" } },
+          { name: "infinite", value: { kind: "expression", code: "Infinity" } },
+          { name: "global", value: { kind: "expression", code: "globalThis.process" } },
+          { name: "hex", value: { kind: "expression", code: String.raw`"\x41"` } },
+          { name: "point", value: { kind: "expression" } },
+          { name: "nul", value: { kind: "expression" } },
+          { name: "quote", value: { kind: "expression" } },
+          { name: "single", value: { kind: "expression" } },
+          { name: "known", value: { kind: "fixed", fixed: 'it\'s "A"\n' } },
+          { name: "big", value: { kind: "expression", code: "10n" } },
+          { name: "below", value: { kind: "expression", code: "-10n" } },
+          { name: "huge", value: { kind: "expression", code: "1e400" } },
+        ],
+      },
+    });
+  });
+
+  it("reads the value after a comment that follows the colon", () => {
+    const [node] = outlineOf(
+      workflow(`    await emit(paidEvent, {
+      id: /* the order */ input.id,
+      total: // how much
+        1,
+    });`),
+    );
+    expect(node).toMatchObject({
+      kind: "emit",
+      payload: {
+        fields: [
+          { name: "id", value: { kind: "reference", code: "input.id" } },
+          { name: "total", value: { kind: "fixed", fixed: 1 } },
+        ],
+      },
+    });
+  });
+
   it("gives an object it cannot read field by field as code, and none when there is none", () => {
     const nodes = outlineOf(
       workflow(`    const extra = { b: 2 };
@@ -177,6 +234,56 @@ describe("the values of a workflow", () => {
     });
   });
 
+  it("reads a request and a match written as shorthands, a variable or code", () => {
+    const nodes = outlineOf(
+      workflow(
+        `    await this.call("PUT", "https://x.example", {});
+    await this.send({ url: "https://x.example" });
+    const verb = "GET";
+    await this.byName(verb);
+    const match = { id: input.id };
+    await waitFor(paidEvent, { match, timeout: "1d" });
+    await waitFor(paidEvent, match);`,
+        `  @Step()
+  async call(method: string, url: string, headers: Record<string, string>) {
+    return httpRequest({ method, url, headers, body: { a: 1 } });
+  }
+
+  @Step()
+  async send(options: { url: string }) {
+    return httpRequest(options);
+  }
+
+  @Step()
+  async byName(verb: string) {
+    const body = { a: 1 };
+    return httpRequest({ method: verb, url: "https://x.example", body });
+  }`,
+      ),
+    );
+    const requests = nodes.flatMap((node) =>
+      node.kind === "step" && node.request ? [node.request] : [],
+    );
+    expect(requests[0]).toMatchObject({
+      methodCode: "method",
+      url: { kind: "reference", code: "url" },
+      headers: { code: "headers" },
+      body: { fields: [{ name: "a" }] },
+    });
+    expect(requests[0]?.method).toBeUndefined();
+    expect(requests[1]).toEqual({ at: expect.any(Object), code: "options" });
+    expect(requests[2]).toMatchObject({
+      methodCode: "verb",
+      url: { kind: "fixed", fixed: "https://x.example" },
+      body: { code: "body" },
+    });
+    const waits = nodes.filter((node) => node.kind === "wait");
+    expect(waits.map((node) => node.kind === "wait" && node.match)).toEqual([
+      { code: "match" },
+      { code: "match" },
+    ]);
+  });
+
   it("reads the values of the demo's fulfill-order", () => {
     const file = demoFiles().find((one) =>
       one.path.endsWith("orders/workflows/fulfill-order.workflow.ts"),
@@ -217,6 +324,9 @@ describe("the values of a workflow", () => {
 
 describe("the names a value can refer to", () => {
   const at = (text: string, marker: string) => text.indexOf(marker);
+  /** The names of the function and its blocks: those of the file aside. */
+  const own = (text: string, offset: number) =>
+    namesAt(text, offset).filter((name) => name.origin !== "module");
 
   it("gives the input, then what the blocks around declare before the place, in order", () => {
     const text = workflow(`    const first = await this.charge(input.id);
@@ -232,8 +342,8 @@ describe("the names a value can refer to", () => {
     }
     const later = 1;
     await emit(paidEvent, { id: "AFTER" });`);
-    expect(namesAt(text, at(text, '"HERE"'))).toEqual([
-      { name: "input", origin: "input", type: "{ id: string; total: number }" },
+    expect(own(text, at(text, '"HERE"'))).toEqual([
+      { name: "input", origin: "input", type: "{ id: string; total: number }", whole: true },
       { name: "first", origin: "step" },
       { name: "paid", origin: "wait" },
       { name: "total", origin: "variable", type: "number" },
@@ -241,11 +351,88 @@ describe("the names a value can refer to", () => {
       { name: "item", origin: "loop" },
       { name: "inner", origin: "variable" },
     ]);
-    expect(namesAt(text, at(text, '"CAUGHT"')).map(({ name }) => name)).toContain("error");
+    expect(own(text, at(text, '"CAUGHT"')).map(({ name }) => name)).toContain("error");
     // Out of the loop, its names are gone; a name declared later is not there yet.
-    const after = namesAt(text, at(text, '"AFTER"')).map(({ name }) => name);
+    const after = own(text, at(text, '"AFTER"')).map(({ name }) => name);
     expect(after).toEqual(["input", "first", "paid", "total", "later"]);
-    expect(namesAt(text, at(text, "match:")).map(({ name }) => name)).toEqual(["input", "first"]);
+    expect(own(text, at(text, "match:")).map(({ name }) => name)).toEqual(["input", "first"]);
+  });
+
+  it("gives the counters of a classic for loop, and the functions a block declares", () => {
+    const text = workflow(`    for (let index = 0, m: number = 1; index < input.total; index++) {
+      await emit(paidEvent, { at: "CLASSIC" });
+      function helper() {
+        return 1;
+      }
+    }
+    await emit(paidEvent, { at: "OUT" });`);
+    expect(own(text, at(text, '"CLASSIC"'))).toEqual([
+      { name: "input", origin: "input", type: "{ id: string; total: number }", whole: true },
+      { name: "index", origin: "loop" },
+      { name: "m", origin: "loop", type: "number" },
+      // A function declared in the block is there from its start.
+      { name: "helper", origin: "variable" },
+    ]);
+    expect(own(text, at(text, '"OUT"')).map(({ name }) => name)).toEqual(["input"]);
+  });
+
+  it("hides an outer name that a block declares again later, and reads each declarator alone", () => {
+    const text = workflow(`    const item = input.id;
+    const a1 = await this.charge(input.id), b1 = 1, c1: string = "x";
+    const { d = (p: number) => p } = { d: undefined };
+    for (const x of [1]) {
+      await emit(paidEvent, { id: "HERE" });
+      const item = 2;
+    }`);
+    expect(own(text, at(text, '"HERE"'))).toEqual([
+      { name: "input", origin: "input", type: "{ id: string; total: number }", whole: true },
+      { name: "a1", origin: "step" },
+      { name: "b1", origin: "variable" },
+      { name: "c1", origin: "variable", type: "string" },
+      { name: "d", origin: "variable" },
+      { name: "x", origin: "loop" },
+    ]);
+  });
+
+  it("gives what the file imports and declares at its top, its types left out", () => {
+    const text = `import { emit, Step, type StepOptions } from "@repo/workflow";
+import type { z } from "zod";
+import * as path from "node:path";
+import { Workflow } from "#src/workflows/workflow.decorator";
+import { paidEvent as paid } from "#src/x/paid.event";
+
+const BASE = "https://x.example";
+export const SOURCE = "web", OTHER = 2;
+type Kind = "a";
+enum Status { Paid }
+function helper() {}
+
+@Workflow({ slug: "x", name: "X", version: 1, trigger: { type: "manual" } })
+export class XWorkflow {
+  async run(input: { id: string }) {
+    const BASE = 1;
+    await emit(paid, { id: "HERE" });
+  }
+}
+`;
+    const names = namesAt(text, at(text, '"HERE"'));
+    expect(names.filter((name) => name.origin !== "module")).toEqual([
+      { name: "input", origin: "input", type: "{ id: string }", whole: true },
+      { name: "BASE", origin: "variable" },
+    ]);
+    // In the order of the text, after the function's own; BASE is the inner one.
+    expect(names.filter((name) => name.origin === "module").map(({ name }) => name)).toEqual([
+      "emit",
+      "Step",
+      "path",
+      "Workflow",
+      "paid",
+      "SOURCE",
+      "OTHER",
+      "Status",
+      "helper",
+      "XWorkflow",
+    ]);
   });
 
   it("gives a step written as a method its own parameters, not what run declares", () => {
@@ -256,28 +443,65 @@ describe("the names a value can refer to", () => {
     return httpRequest({ method: "POST", url: "https://pay.example", body: { id } });
   }`,
     );
-    expect(namesAt(text, at(text, "httpRequest({"))).toEqual([
+    expect(own(text, at(text, "httpRequest({"))).toEqual([
       { name: "id", origin: "parameter", type: "string" },
       { name: "amount", origin: "parameter" },
     ]);
   });
 
-  it("goes into the functions of group and step, and stops at run of defineWorkflow", () => {
-    const text = `import { defineWorkflow, group, step } from "@repo/workflow";
+  it("gives run of defineWorkflow its input after the engine's context, in both its forms", () => {
+    const text = `import { defineWorkflow, group, step, type WorkflowContext } from "@repo/workflow";
 const outside = 1;
 export const xWorkflow = defineWorkflow({
   slug: "x",
-  run: async (input) => {
+  run: async (ctx: WorkflowContext, input: { id: string }) => {
     const before = 1;
     await group("g", async () => {
       await step("s", async () => "HERE");
     });
   },
 });
+export const yWorkflow = defineWorkflow({
+  slug: "y",
+  async run(_ctx, { id }) {
+    await step("s", async () => "THERE");
+  },
+});
+const other = { run: (z: number) => "ELSE" };
 `;
-    expect(namesAt(text, at(text, '"HERE"'))).toEqual([
-      { name: "input", origin: "input" },
+    expect(own(text, at(text, '"HERE"'))).toEqual([
+      { name: "ctx", origin: "parameter", type: "WorkflowContext" },
+      { name: "input", origin: "input", type: "{ id: string }", whole: true },
       { name: "before", origin: "variable" },
+    ]);
+    // A name taken out of the input is not the whole input.
+    expect(own(text, at(text, '"THERE"'))).toEqual([
+      { name: "_ctx", origin: "parameter" },
+      { name: "id", origin: "input" },
+    ]);
+    // The run of anything else is a function like another.
+    expect(own(text, at(text, '"ELSE"'))).toEqual([
+      { name: "z", origin: "parameter", type: "number" },
+    ]);
+    expect(namesAt(text, at(text, '"HERE"')).filter((name) => name.origin === "module")).toEqual([
+      { name: "defineWorkflow", origin: "module" },
+      { name: "group", origin: "module" },
+      { name: "step", origin: "module" },
+      { name: "outside", origin: "module" },
+      { name: "xWorkflow", origin: "module" },
+      { name: "yWorkflow", origin: "module" },
+      { name: "other", origin: "module" },
+    ]);
+  });
+
+  it("gives the input of the demo's legacy-sync, written as a method of defineWorkflow", () => {
+    const file = demoFiles().find((one) =>
+      one.path.endsWith("ops/workflows/legacy-sync.workflow.ts"),
+    );
+    const text = file?.text ?? "";
+    expect(own(text, at(text, "httpRequest({"))).toEqual([
+      { name: "_ctx", origin: "parameter" },
+      { name: "input", origin: "input", whole: true },
     ]);
   });
 });

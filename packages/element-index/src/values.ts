@@ -12,20 +12,23 @@ export function valueOf(node: SyntaxNode, source: Source): Value {
   const code = source.of(node).trim();
   const fixed = fixedOf(node, source);
   if (fixed !== undefined) return { kind: "fixed", code, fixed };
-  if (isReference(node, source)) return { kind: "reference", code };
+  if (referenceOf(node, source)) return { kind: "reference", code };
   return { kind: "expression", code };
 }
 
 /**
- * `a`, `a.b`, `a?.b.c`: a name, then names after dots. `undefined` is not one: the editor would
- * offer it as a name the code has.
+ * Names the code reads that are no name it has: globals of JavaScript the editor would offer as
+ * one, and that the writer would refuse.
  */
-function isReference(node: SyntaxNode, source: Source): boolean {
-  if (node.name === "VariableName") return source.of(node) !== "undefined";
-  if (node.name !== "MemberExpression") return false;
-  const object = node.firstChild;
-  const property = node.lastChild;
-  return !!object && property?.name === "PropertyName" && isReference(object, source);
+const NOT_NAMES = new Set(["undefined", "NaN", "Infinity", "globalThis"]);
+
+/**
+ * `a`, `a.b`, `a?.b.c`: a name, then names after dots, as its path (`["a", "b", "c"]`); and a
+ * shorthand `{ url }`, the name it reads. Undefined for anything else, and for a global.
+ */
+export function referenceOf(node: SyntaxNode, source: Source): string[] | undefined {
+  const path = node.name === "PropertyDefinition" ? [source.of(node)] : source.path(node);
+  return path?.[0] === undefined || NOT_NAMES.has(path[0]) ? undefined : path;
 }
 
 /** A string (a template with no `${}` nor escape too), a number, possibly negative, a boolean, `null`. */
@@ -41,7 +44,19 @@ function fixedOf(node: SyntaxNode, source: Source): string | number | boolean | 
   }
   // A template is a fixed value only when it says what it holds: no `${}`, no escape.
   if (node.name === "TemplateString" && source.of(node).includes("\\")) return undefined;
+  // A string only with the escapes JSON reads (`\x41`, `\0` are read otherwise): what it holds.
+  if (node.name === "String" && !plainEscapes(source.of(node))) return undefined;
   return source.literal(node);
+}
+
+/** Whether each escape of a quoted string is one JSON reads, its own quote for `\"` or `\'`. */
+function plainEscapes(text: string) {
+  const quote = text[0];
+  for (let index = text.indexOf("\\"); index !== -1; index = text.indexOf("\\", index + 2)) {
+    const next = text.slice(index + 1, index + 6);
+    if (next[0] !== quote && !/^(?:[\\/bfnrt]|u[0-9a-fA-F]{4})/.test(next)) return false;
+  }
+  return true;
 }
 
 /**

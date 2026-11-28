@@ -2,29 +2,45 @@ import type { SyntaxNode } from "@lezer/common";
 
 import type { ValueEdit, ValueInput } from "./edit";
 import { setOption, setProperty } from "./edit-options";
-import { checkExpression, quoted, refuse, type Writer } from "./edit-writer";
+import {
+  checkExpression,
+  checkHeaderName,
+  checkMethod,
+  IDENTIFIER,
+  quoted,
+  refuse,
+  type Writer,
+} from "./edit-writer";
+import { importsOf, type WorkflowIn } from "./read-file";
 import { scopeAt } from "./scope";
-import { argumentsOf } from "./syntax";
+import { argumentsOf, children, findAll, parseErrors, Source } from "./syntax";
 import type { ScopeName } from "./types";
-import { fieldsOf } from "./values";
+import { fieldsOf, referenceOf } from "./values";
+import { primitiveCall, stepCall } from "./workflow";
 
 // The values of a part (V3-valeur): the condition of an if, the fields of what an emission sends
 // and of what a wait matches, the method, the address, the headers and the body of an HTTP step.
 // A value is written as the editor gives it: a reference to a name the code has there, a fixed
-// value, or an expression; each checked before it is written.
+// value, or an expression; each checked before it is written. A value that calls a step or the
+// engine stays as it is: the reader reads that call as a part, which would go with it.
 
-/** `input.order_id`, `label?.body.id`: a name, then names after dots. */
-const REFERENCE = /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$/;
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+const CALLS_A_STEP = "Cette valeur appelle une étape : modifiez-la dans la vue Code.";
 
 /** Makes the edit of a value. */
 export function editValue(writer: Writer, edit: ValueEdit) {
   switch (edit.kind) {
     case "condition": {
-      writer.partOfKind(edit.at, edit.undo, "if", "Une condition est celle d'un Si.");
+      const { workflow } = writer.partOfKind(
+        edit.at,
+        edit.undo,
+        "if",
+        "Une condition est celle d'un Si.",
+      );
       const test = writer.syntaxAt(edit.at, "IfStatement").getChild("ParenthesizedExpression");
       if (!test) refuse("Ce Si n'a pas de condition à modifier.");
+      if (callsAPart(writer, workflow, test)) {
+        refuse("Cette condition appelle une étape : modifiez-la dans la vue Code.");
+      }
       const code = codeOf(edit.value, scopeAt(writer.source, edit.at), "La condition");
       writer.change(test.from + 1, test.to - 1, code);
       break;
@@ -33,35 +49,45 @@ export function editValue(writer: Writer, edit: ValueEdit) {
       setField(writer, edit);
       break;
     case "request": {
-      const { options, names } = requestOf(writer, edit.at, edit.undo);
+      const { options, names, workflow } = requestOf(writer, edit.at, edit.undo);
       if (edit.method === undefined && edit.url === undefined) {
         refuse("Donnez à cette requête une méthode, une adresse ou les deux.");
       }
+      // A shorthand `{ method, url }` becomes `method: …`, as a field does.
       if (edit.method !== undefined) {
-        if (!METHODS.has(edit.method)) refuse(`${edit.method} n'est pas une méthode HTTP.`);
-        setProperty(writer, options, "method", quoted(edit.method), emptied);
+        checkMethod(edit.method);
+        setProperty(writer, options, "method", quoted(edit.method), keep, { fields: true });
       }
       if (edit.url !== undefined) {
-        setProperty(writer, options, "url", codeOf(edit.url, names, "L'adresse"), emptied);
+        freeOf(writer, workflow, options, "url");
+        const code = codeOf(edit.url, names, "L'adresse");
+        setProperty(writer, options, "url", code, keep, { fields: true });
       }
       break;
     }
   }
 }
 
-/** An object whose last property goes stays an object: `{}`. */
-const emptied = () => refuse("Cette requête ne peut pas rester sans options.");
+/** The method and the address are only ever set: their object is never left empty. */
+const keep = () => undefined;
 
 /** A field of what an emission sends, of what a wait matches, or of an HTTP step's request. */
 function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
-  const name = edit.name.trim();
-  if (name === "" || /[\n\r]/.test(name)) refuse("Un champ a un nom, sur une ligne.");
+  // Found as written: the key the reader gives back, spaces and all.
+  const { name } = edit;
+  if (name.trim() === "" || /[\n\r]/.test(name)) refuse("Un champ a un nom, sur une ligne.");
+  if (edit.in === "headers") checkHeaderName(name);
   const written = IDENTIFIER.test(name) ? name : quoted(name);
   const value = (names: ScopeName[]) =>
     edit.value === undefined ? undefined : codeOf(edit.value, names, `Le champ ${name}`);
   switch (edit.in) {
     case "payload": {
-      writer.partOfKind(edit.at, edit.undo, "emit", "Ces données sont celles d'un Émettre.");
+      const { workflow } = writer.partOfKind(
+        edit.at,
+        edit.undo,
+        "emit",
+        "Ces données sont celles d'un Émettre.",
+      );
       const call = writer.syntaxAt(edit.at, "CallExpression");
       const [event, payload] = argumentsOf(call);
       const code = value(scopeAt(writer.source, edit.at));
@@ -71,27 +97,30 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
         writer.change(event.to, event.to, `, { ${written}: ${code} }`);
         return;
       }
-      setProperty(
-        writer,
-        objectOf(writer, payload, NOT_FIELDS.payload),
-        name,
-        code,
-        () => writer.change(payload.from, payload.to, "{}"),
-        { written, fields: true },
-      );
+      const object = objectOf(writer, payload, NOT_FIELDS.payload);
+      freeOf(writer, workflow, object, name);
+      setProperty(writer, object, name, code, () => writer.change(payload.from, payload.to, "{}"), {
+        written,
+        fields: true,
+      });
       return;
     }
     case "match": {
-      writer.partOfKind(edit.at, edit.undo, "wait", "Une correspondance est celle d'un Attendre.");
+      const { workflow } = writer.partOfKind(
+        edit.at,
+        edit.undo,
+        "wait",
+        "Une correspondance est celle d'un Attendre.",
+      );
       const call = writer.syntaxAt(edit.at, "CallExpression");
       const code = value(scopeAt(writer.source, edit.at));
-      nested(writer, call, 1, "match", name, code, written);
+      nested(writer, workflow, call, 1, "match", { name, code, written });
       return;
     }
     case "headers":
     case "body": {
-      const { call, names } = requestOf(writer, edit.at, edit.undo);
-      nested(writer, call, 0, edit.in, name, value(names), written);
+      const { call, names, workflow } = requestOf(writer, edit.at, edit.undo);
+      nested(writer, workflow, call, 0, edit.in, { name, code: value(names), written });
       return;
     }
   }
@@ -104,12 +133,11 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
  */
 function nested(
   writer: Writer,
+  workflow: WorkflowIn,
   call: SyntaxNode,
   index: number,
   option: "match" | "headers" | "body",
-  name: string,
-  code: string | undefined,
-  written: string,
+  { name, code, written }: { name: string; code: string | undefined; written: string },
 ) {
   const options = argumentsOf(call)[index];
   const entry =
@@ -124,14 +152,12 @@ function nested(
     return;
   }
   if (!entry.colon || !entry.value) refuse(NOT_FIELDS[option]);
-  setProperty(
-    writer,
-    objectOf(writer, entry.value, NOT_FIELDS[option]),
-    name,
-    code,
-    () => setOption(writer, call, index, option, undefined),
-    { written, fields: true },
-  );
+  const object = objectOf(writer, entry.value, NOT_FIELDS[option]);
+  freeOf(writer, workflow, object, name);
+  setProperty(writer, object, name, code, () => setOption(writer, call, index, option, undefined), {
+    written,
+    fields: true,
+  });
 }
 
 /** Why an object that is not written field by field cannot be edited here. */
@@ -148,26 +174,52 @@ function objectOf(writer: Writer, node: SyntaxNode, refusal: string) {
   return node;
 }
 
+/** Refused when the value of `key` in an object calls a part: a change would take it away. */
+function freeOf(writer: Writer, workflow: WorkflowIn, object: SyntaxNode, key: string) {
+  for (const property of object.getChildren("Property")) {
+    const entry = writer.source.entry(property);
+    if (entry?.key === key && entry.value && callsAPart(writer, workflow, entry.value)) {
+      refuse(CALLS_A_STEP);
+    }
+  }
+}
+
+/** Whether code holds a call the reader reads as a part: a step, or the engine's. */
+function callsAPart(writer: Writer, workflow: WorkflowIn, node: SyntaxNode) {
+  const { source } = writer;
+  const imports = importsOf(source);
+  return findAll(node, (candidate) => candidate.name === "CallExpression").some(
+    (call) =>
+      primitiveCall(call, source, imports) !== undefined ||
+      stepCall(call, source, workflow.klass) !== undefined,
+  );
+}
+
 /** The call `httpRequest(…)` of an HTTP step, its options, and the names its values can read. */
 function requestOf(writer: Writer, at: number, undo: boolean | undefined) {
-  const { node } = writer.partOfKind(at, undo, "step", "Une requête est celle d'une étape HTTP.");
+  const { node, workflow } = writer.partOfKind(
+    at,
+    undo,
+    "step",
+    "Une requête est celle d'une étape HTTP.",
+  );
   if (!node.request) refuse("Cette étape n'est pas un appel HTTP.");
   const call = writer.syntaxAt(node.request.at.from, "CallExpression");
   const options = argumentsOf(call)[0];
   if (options?.name !== "ObjectExpression") {
     refuse("Cette requête n'est pas écrite option par option : modifiez-la dans la vue Code.");
   }
-  return { call, options, names: scopeAt(writer.source, node.request.at.from) };
+  return { call, options, workflow, names: scopeAt(writer.source, node.request.at.from) };
 }
 
 /** The code of a value, checked: a name known there, a value the code can hold, an expression. */
 export function codeOf(value: ValueInput, names: readonly ScopeName[], what: string): string {
   if ("reference" in value) {
     const reference = value.reference.trim();
-    if (!REFERENCE.test(reference)) {
+    const root = referenceRoot(reference);
+    if (root === undefined) {
       refuse(`${what} : une référence est un nom suivi de ses champs, comme input.order_id.`);
     }
-    const root = /^[A-Za-z_$][\w$]*/.exec(reference)?.[0] ?? "";
     if (!names.some((known) => known.name === root)) {
       refuse(`${what} : ${root} n'est pas un nom connu à cet endroit.`);
     }
@@ -185,4 +237,26 @@ export function codeOf(value: ValueInput, names: readonly ScopeName[], what: str
   const code = value.expression.trim();
   checkExpression(code, what);
   return code;
+}
+
+/**
+ * The name a reference starts with, read as the reader reads one (`input.order_id`,
+ * `label?.body.id`); undefined when the code is not a reference.
+ */
+function referenceRoot(code: string) {
+  const wrapped = `(${code});`;
+  const source = new Source(wrapped);
+  const [statement, ...others] = children(source.top);
+  const expression = statement?.name === "ExpressionStatement" ? statement.firstChild : null;
+  if (
+    others.length > 0 ||
+    parseErrors(source) > 0 ||
+    expression?.name !== "ParenthesizedExpression" ||
+    expression.from !== 0 ||
+    expression.to !== wrapped.length - 1
+  ) {
+    return undefined;
+  }
+  const [inner, ...rest] = children(expression);
+  return inner && rest.length === 0 ? referenceOf(inner, source)?.[0] : undefined;
 }

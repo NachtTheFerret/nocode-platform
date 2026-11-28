@@ -165,13 +165,14 @@ function workOf(body: SyntaxNode | undefined | null, source: Source) {
   for (const call of calls) {
     const callee = source.path(calleeOf(call));
     if (callee?.length === 1 && callee[0] === "httpRequest") {
-      const options = source.properties(argumentsOf(call)[0]);
+      const given = argumentsOf(call)[0];
+      const options = source.options(given);
       const method = source.string(options.get("method"));
       const url = source.pattern(options.get("url"));
       return {
         does: "http" as const,
         detail: [method, url].filter(Boolean).join(" ") || undefined,
-        request: requestOf(source.at(call), options, method, source),
+        request: requestOf(source.at(call), given, options, source),
       };
     }
     // A block the generator calls: `sendInvoiceBlock.run(…)`.
@@ -182,25 +183,33 @@ function workOf(body: SyntaxNode | undefined | null, source: Source) {
   return { does: "code" as const };
 }
 
-/** What `httpRequest({ method, url, headers, body })` sends, each value as the editor shows it. */
+/**
+ * What `httpRequest({ method: "POST", url, headers: { … }, body: { … } })` sends, each value as
+ * the editor shows it: a shorthand `url` reads that name, shorthand `headers` or `body` are
+ * code. Options that are not an object of properties (`httpRequest(options)`) are code.
+ */
 function requestOf(
   at: Location,
+  given: SyntaxNode | undefined,
   options: Map<string, SyntaxNode>,
-  method: string | undefined,
   source: Source,
 ): HttpRequest {
+  if (given && given.name !== "ObjectExpression") return { at, code: source.of(given).trim() };
+  const method = options.get("method");
+  const methodName = source.string(method);
   const url = options.get("url");
   const headers = options.get("headers");
   const body = options.get("body");
   return {
     at,
-    ...(method === undefined ? {} : { method }),
+    ...(methodName === undefined ? {} : { method: methodName }),
+    ...(method && methodName === undefined ? { methodCode: source.of(method).trim() } : {}),
     ...(url ? { url: valueOf(url, source) } : {}),
     ...(headers ? { headers: fieldsOrCode(headers, source) } : {}),
     ...(body
       ? {
           body:
-            body.name === "ObjectExpression"
+            body.name === "ObjectExpression" || body.name === "PropertyDefinition"
               ? fieldsOrCode(body, source)
               : { value: valueOf(body, source) },
         }
@@ -410,14 +419,18 @@ class OutlineReader {
           this.source.string(options.get("key")) ??
           `wait:${event.event ?? event.reference?.local ?? "?"}`;
         const timeout = this.source.string(options.get("timeout"));
-        const match = options.get("match");
+        // A shorthand `{ match }`, or options that are not an object, are code.
+        const match =
+          second && second.name !== "ObjectExpression"
+            ? { code: this.source.of(second).trim() }
+            : this.source.options(second).get("match");
         return [
           {
             ...this.keyed(place, key, at),
             kind: "wait",
             ...event,
             timeout,
-            ...(match ? { match: fieldsOrCode(match, this.source) } : {}),
+            ...(match ? { match: "code" in match ? match : fieldsOrCode(match, this.source) } : {}),
             ...asCodeOf(this.source, {
               timeout: timeout === undefined ? options.get("timeout") : undefined,
             }),

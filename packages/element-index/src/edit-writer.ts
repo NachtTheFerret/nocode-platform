@@ -156,7 +156,8 @@ export function readsName(node: SyntaxNode) {
 
 // --- What a person types -------------------------------------------------------------------
 
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+/** A name the writer writes as it is: a key of an object, a variable, a method. */
+export const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 /**
  * What cannot name a variable in a module: the reserved words of JavaScript, those of its strict
  * mode and of TypeScript, and the names a function already has.
@@ -203,6 +204,21 @@ export function checkKey(key: string) {
     refuse(
       "Une clé ne contient pas de point et ne finit pas par un numéro (#2) : le moteur les ajoute lui-même.",
     );
+  }
+}
+
+/** The methods an HTTP step sends with. */
+const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+
+/** The method of an HTTP step, one the runtime sends. */
+export function checkMethod(method: string) {
+  if (!METHODS.has(method)) refuse(`${method} n'est pas une méthode HTTP.`);
+}
+
+/** The name of a header as `fetch` takes it, a token of HTTP: `Content-Type`. */
+export function checkHeaderName(name: string) {
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) {
+    refuse("Un en-tête s'écrit avec des lettres, des chiffres et des tirets, comme Content-Type.");
   }
 }
 
@@ -264,11 +280,12 @@ export function restIsBlank(writer: Writer, offset: number) {
 /**
  * The lines a statement or a member takes, with what belongs to it: the comments just above it,
  * and a `//` comment after it on its last line. None when it shares its lines with other code.
+ * It ends at `end` when what follows it is its own (the comma after a property).
  */
-export function linesOf(writer: Writer, node: SyntaxNode) {
+export function linesOf(writer: Writer, node: SyntaxNode, end = node.to) {
   let { from } = writer.lineAt(node.from);
-  const last = writer.lineAt(node.to);
-  if (writer.text.slice(from, node.from).trim() !== "" || !restIsBlank(writer, node.to)) {
+  const last = writer.lineAt(end);
+  if (writer.text.slice(from, node.from).trim() !== "" || !restIsBlank(writer, end)) {
     return undefined;
   }
   while (from > 0) {

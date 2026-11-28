@@ -49,8 +49,11 @@ export class Source {
         return unquote(text);
       case "TemplateString":
         return node.getChild("Interpolation") ? undefined : text.slice(1, -1);
-      case "Number":
-        return Number(text.replaceAll("_", ""));
+      case "Number": {
+        // A BigInt (`10n`) or a number too large (`1e400`) is no number the editor can hold.
+        const value = Number(text.replaceAll("_", ""));
+        return Number.isFinite(value) ? value : undefined;
+      }
       case "BooleanLiteral":
         return text === "true";
       default:
@@ -82,8 +85,10 @@ export class Source {
     if (!name) return undefined;
     const key = name.name === "PropertyDefinition" ? this.of(name) : this.string(name);
     if (key === undefined) return undefined;
-    const colon = name.nextSibling?.name === ":";
-    const value = colon ? name.nextSibling?.nextSibling : name.nextSibling;
+    // A comment between the key, its colon and its value is none of them.
+    const after = nextCode(name);
+    const colon = after?.name === ":";
+    const value = colon ? nextCode(after) : after;
     return { key, value: value ?? null, colon };
   }
 
@@ -94,6 +99,21 @@ export class Source {
     for (const property of object.getChildren("Property")) {
       const entry = this.entry(property);
       if (entry?.value) found.set(entry.key, entry.value);
+    }
+    return found;
+  }
+
+  /**
+   * The options of an object literal by name, as {@link properties}, but a shorthand `{ url }`
+   * given by its name (a `PropertyDefinition`), which reads the variable of that name.
+   */
+  options(object: SyntaxNode | null | undefined) {
+    const found = this.properties(object);
+    if (object?.name !== "ObjectExpression") return found;
+    for (const property of object.getChildren("Property")) {
+      const entry = this.entry(property);
+      const name = property.getChild("PropertyDefinition");
+      if (entry && !entry.colon && !entry.value && name) found.set(entry.key, name);
     }
     return found;
   }
@@ -134,6 +154,13 @@ function unquote(text: string) {
   } catch {
     return text.slice(1, -1);
   }
+}
+
+/** The sibling after a node, its comments passed over. */
+function nextCode(node: SyntaxNode) {
+  let next = node.nextSibling;
+  while (next?.name.endsWith("Comment")) next = next.nextSibling;
+  return next;
 }
 
 /** The children of a node, its punctuation and its comments left out. */

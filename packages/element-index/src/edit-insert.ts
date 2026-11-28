@@ -7,6 +7,7 @@ import {
   checkDuration,
   checkExpression,
   checkKey,
+  checkMethod,
   checkStatus,
   codeStatement,
   indentOf,
@@ -102,9 +103,7 @@ function checkPart(
     case "step":
       if (workflow.body) checkMethodName(writer, workflow, part.name);
       siblings(part.name);
-      if (part.does === "http" && !/^[A-Z]+$/.test(part.method)) {
-        refuse("Une méthode HTTP s'écrit en capitales : GET, POST…");
-      }
+      if (part.does === "http") checkMethod(part.method);
       break;
     case "sleep":
       checkKey(part.key);

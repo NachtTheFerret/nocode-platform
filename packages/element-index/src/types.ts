@@ -46,9 +46,15 @@ export type Value =
  */
 export interface ScopeName {
   name: string;
-  origin: "input" | "parameter" | "step" | "wait" | "loop" | "variable";
+  /** `module`: a name the file imports or declares at its top level, known to all of it. */
+  origin: "input" | "parameter" | "step" | "wait" | "loop" | "variable" | "module";
   /** Its type, when the code writes it: `Input`, `string`. */
   type?: string;
+  /**
+   * The whole input of `run` (`run(input)`), not a name taken out of it (`run({ order_id })`):
+   * its fields are `input.<field>`.
+   */
+  whole?: true;
 }
 
 /** A property of an object the code writes as it is: `order_id: input.order_id`. */
@@ -68,7 +74,14 @@ export type Fields = { fields: ValueField[] } | { code: string };
 export interface HttpRequest {
   /** Where the call is: its values read the names there ({@link ScopeName}). */
   at: Location;
+  /**
+   * Its options as written, when they are not an object of properties (`httpRequest(options)`):
+   * the code view changes them, and nothing else here is given.
+   */
+  code?: string;
   method?: string;
+  /** The method as written, when it is not a string the reader reads (a variable). */
+  methodCode?: string;
   url?: Value;
   headers?: Fields;
   body?: Fields | { value: Value };

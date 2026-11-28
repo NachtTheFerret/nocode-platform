@@ -95,4 +95,20 @@ describe("the documentation of a project, in Markdown", () => {
       .element(screen.getByRole("link", { name: "mail" }))
       .toHaveAttribute("href", "mailto:a@b.fr");
   });
+
+  it("draws a link to an element of the project as the element, linked nowhere", async () => {
+    const screen = await render(
+      <Markdown
+        source={
+          "Voir [create-order](workflow:create-order), [POST /orders](route:POST:/orders) et [order.paid](event:order.paid)."
+        }
+      />,
+    );
+    await expect
+      .element(screen.getByTitle("Workflow create-order"))
+      .toHaveTextContent("create-order");
+    await expect.element(screen.getByTitle("Route POST /orders")).toHaveTextContent("POST /orders");
+    await expect.element(screen.getByTitle("Événement order.paid")).toHaveTextContent("order.paid");
+    expect(screen.getByRole("link").query()).toBeNull();
+  });
 });

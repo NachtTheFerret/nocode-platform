@@ -19,6 +19,8 @@ export interface KnownEvent extends Imported {
   name: string;
   /** The fields its schema has, when the index read them. */
   fields: readonly string[];
+  /** Its file in the branch. */
+  path?: string;
 }
 
 const KINDS = [

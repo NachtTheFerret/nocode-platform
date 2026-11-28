@@ -147,6 +147,53 @@ let gate: { promise: Promise<void>; release: () => void } | undefined;
 let formatRequests = 0;
 /** The text of SHIP_ORDER the API serves. */
 let shipOrder = TEXT;
+/** A workflow an event of its application starts, its input that event's schema. */
+const PAY_ORDER = "apps/api/src/orders/workflows/pay-order.workflow.ts";
+const PAY = `import { Step } from "@repo/workflow";
+import type { z } from "zod";
+
+import { orderPaidEvent } from "#src/orders/events/order-paid.event";
+
+type Input = z.output<typeof orderPaidEvent.schema>;
+
+@Workflow({
+  slug: "pay-order",
+  name: "Payer une commande",
+  version: 1,
+  trigger: { type: "event", event: orderPaidEvent.name },
+  input: orderPaidEvent.schema,
+})
+export class PayOrderWorkflow {
+  async run(input: Input) {
+    await this.charge();
+  }
+
+  @Step()
+  async charge() {}
+}
+`;
+
+/** A workflow a route calls. */
+const CHARGE_ORDER = "apps/api/src/orders/workflows/charge-order.workflow.ts";
+const CHARGE = `import { Step } from "@repo/workflow";
+
+@Workflow({
+  slug: "charge-order",
+  name: "Débiter une commande",
+  version: 1,
+  trigger: { type: "http" },
+  route: { method: "POST", path: "/charge" },
+})
+export class ChargeOrderWorkflow {
+  async run(input: { order_id: string }) {
+    await this.charge();
+  }
+
+  @Step()
+  async charge() {}
+}
+`;
+
 /** The text of WATCH_ORDER the API serves. */
 let watchOrder = WATCH;
 
@@ -247,6 +294,25 @@ const worker = mockApi(
           name: "invoice.sent",
           fields: [],
         },
+        {
+          kind: "event",
+          path: "apps/api/src/orders/events/order-paid.event.ts",
+          at: { from: 0, to: 10, line: 1, endLine: 1 },
+          declaredAs: "orderPaidEvent",
+          name: "order.paid",
+          fields: ["order_id", "amount"],
+        },
+        {
+          kind: "workflow",
+          path: CHARGE_ORDER,
+          at: { from: 0, to: 10, line: 1, endLine: 1 },
+          slug: "charge-order",
+          name: "Débiter une commande",
+          version: 1,
+          trigger: { type: "http", method: "POST", path: "/charge" },
+          emits: [],
+          waits: [],
+        },
       ],
     }),
   ),
@@ -259,7 +325,16 @@ const worker = mockApi(
   ),
   http.get("*/projects/:projectId/repository/file", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
-    const content = path === REFUND_ORDER ? REFUND : path === WATCH_ORDER ? watchOrder : shipOrder;
+    const content =
+      path === REFUND_ORDER
+        ? REFUND
+        : path === WATCH_ORDER
+          ? watchOrder
+          : path === PAY_ORDER
+            ? PAY
+            : path === CHARGE_ORDER
+              ? CHARGE
+              : shipOrder;
     return HttpResponse.json({
       branch: "main",
       path,
@@ -706,9 +781,10 @@ describe("adding, removing and renaming parts", () => {
     await dialog.getByRole("combobox", { name: "Sorte" }).selectOptions("Émettre un événement");
     // Only the events of its application: one of a shared package is not offered yet.
     await expect
-      .element(dialog.getByRole("combobox", { name: "Événement" }))
-      .toHaveTextContent("order.shipped");
+      .poll(() => dialog.getByRole("combobox", { name: "Événement" }).element().textContent, SOON)
+      .toContain("order.shipped");
     expect(dialog.getByRole("option", { name: "invoice.sent" }).query()).toBeNull();
+    await dialog.getByRole("combobox", { name: "Événement" }).selectOptions("order.shipped");
     await dialog.getByRole("button", { name: "Ajouter" }).click();
 
     await expect.poll(code, SOON).toContain("await emit(orderShippedEvent, {});\n  }");
@@ -1669,5 +1745,127 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
     const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
     await expect.element(drawer.getByRole("combobox", { name: "Méthode" })).toHaveValue("post");
+  });
+});
+
+describe("the settings and the documentation of a workflow (V2-workflow-reglages)", () => {
+  it("starts it with another event of its application: the trigger, its input and its import follow", async () => {
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const event = screen.getByRole("combobox", { name: "Événement" });
+    await expect.element(event).toHaveValue("order.paid");
+    // Its input is the event's: read only here, its fields listed.
+    const fields = screen.getByRole("list", { name: "Champs de l'entrée" });
+    await expect.poll(() => fields.element().textContent, SOON).toBe("order_idamount");
+
+    await event.selectOptions("order.shipped");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('trigger: { type: "event", event: orderShippedEvent.name },');
+    expect(formats.at(-1)).toContain("input: orderShippedEvent.schema,");
+    expect(formats.at(-1)).toContain("type Input = z.output<typeof orderShippedEvent.schema>;");
+    expect(formats.at(-1)).toContain(
+      'import { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
+    );
+    expect(formats.at(-1)).not.toContain("orderPaidEvent");
+  });
+
+  it("writes its name, and says nothing when a run that fails undoes, the default", async () => {
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await expect.element(screen.getByRole("textbox", { name: "Slug" })).toHaveAttribute("readonly");
+    const name = screen.getByRole("textbox", { name: "Nom" });
+    await name.fill("Payer");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain('name: "Payer",');
+
+    const undoes = screen.getByRole("switch", { name: /Défaire ce qui a été fait/ });
+    await expect.element(undoes).toBeChecked();
+    await undoes.click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("rollbackOnFailure: false");
+    await expect.element(undoes).not.toBeChecked();
+  });
+
+  it("writes the method and the path of the route that calls it", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await screen.getByRole("combobox", { name: "Méthode" }).selectOptions("PUT");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('route: { method: "PUT", path: "/charge" },');
+    const path = screen.getByRole("textbox", { name: "Chemin" });
+    await path.fill("charge");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByText("Un chemin commence par / et n'a pas d'espace : /orders/:id."))
+      .toBeVisible();
+    await path.fill("/orders/:id/charge");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('route: { method: "PUT", path: "/orders/:id/charge" },');
+  });
+
+  it("writes its documentation as it is typed, with a link to an element of the project", async () => {
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    const source = screen.getByRole("textbox", { name: "Source" });
+    await source.click();
+    await userEvent.keyboard("# Payer{Enter}{Enter}Voir ");
+    await screen.getByRole("button", { name: "Lien" }).click();
+    await screen.getByRole("menuitem", { name: /order\.shipped/ }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("description: `# Payer\n\nVoir [order.shipped](event:order.shipped)`,");
+    // The preview draws the element, not an address.
+    await expect.element(screen.getByTitle("Événement order.shipped")).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Payer" })).toBeVisible();
+    // A route of the branch is offered too.
+    await screen.getByRole("button", { name: "Lien" }).click();
+    await expect.element(screen.getByRole("menuitem", { name: /POST \/charge/ })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  });
+
+  it("keeps what is typed while what was typed before is written", async () => {
+    const release = holdFormat();
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    const source = screen.getByRole("textbox", { name: "Source" });
+    await source.click();
+    await userEvent.keyboard("Un");
+    // The first write waits for the formatter while more is typed.
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    await userEvent.keyboard(" deux");
+    release();
+    await expect.poll(() => formats.at(-1), SOON).toContain('description: "Un deux",');
+    await expect.element(source).toHaveValue("Un deux");
+  });
+
+  it("is read only on a protected branch", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await expect.element(screen.getByRole("textbox", { name: "Nom" })).toBeDisabled();
+    await expect
+      .element(screen.getByRole("switch", { name: /Défaire ce qui a été fait/ }))
+      .toHaveAttribute("aria-disabled", "true");
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Source" }))
+      .toHaveAttribute("readonly");
+    await expect.element(screen.getByRole("button", { name: "Gras" })).toBeDisabled();
   });
 });

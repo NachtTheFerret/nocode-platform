@@ -177,6 +177,7 @@ export function EditorWorkspace({
             discarded={discards}
             readOnlyBranch={protectedBy ? "branche protégée" : undefined}
             languageServer={languageServer}
+            onOpen={onOpen}
           />
         ) : path ? (
           <div className="p-6">

@@ -4,6 +4,7 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
+import { Select } from "#src/components/ui/select";
 import { cn } from "#src/lib/utils";
 
 // The settings of a part in its drawer (F-tiroirs-controle): what the drawer changes, written in
@@ -252,11 +253,77 @@ export function useSelectChoice(onPick: (value: string, write: boolean) => void)
 }
 
 /**
+ * A choice in a list of the system, written in the code: picked in the list, it is written at
+ * once; the arrow keys of the closed list only move it, written on Entrée or when the list is
+ * left. It shows until the code reads it, and a value written outside the list shows as it is.
+ */
+export function ChoiceSelect({
+  label,
+  value,
+  options,
+  disabled,
+  className,
+  onChoose,
+}: {
+  label: string;
+  /** What the code says; undefined when it says nothing. */
+  value: string | undefined;
+  options: readonly (string | { value: string; label: string })[];
+  disabled: boolean;
+  className?: string;
+  onChoose: (next: string) => Promise<string | undefined>;
+}) {
+  const id = useId();
+  const { choice, error, choose } = usePendingChoice(value ?? "", onChoose);
+  // Moved to with the keys, not written yet.
+  const [browsed, setBrowsed] = useState<string>();
+  const select = useSelectChoice((next, written) => {
+    if (!written) {
+      setBrowsed(next);
+      return;
+    }
+    setBrowsed(undefined);
+    if (next !== "") choose(next);
+  });
+  const listed = options.map((option) =>
+    typeof option === "string" ? { value: option, label: option } : option,
+  );
+  return (
+    <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
+      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+        {label}
+      </label>
+      <Select
+        id={id}
+        value={browsed ?? choice}
+        disabled={disabled}
+        wrapperClassName={className}
+        aria-describedby={error ? `${id}-error` : undefined}
+        {...select}
+      >
+        {value === undefined && <option value="">—</option>}
+        {value !== undefined && !listed.some((option) => option.value === value) && (
+          <option>{value}</option>
+        )}
+        {listed.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+      <FieldError id={`${id}-error`} className="text-xs">
+        {error}
+      </FieldError>
+    </div>
+  );
+}
+
+/**
  * A setting written in a field: it is written in the code when the field is left or on Entrée,
  * and says there why it could not be; Échap puts back what the code says. A new value from the
  * code puts the field back, in the same input, which keeps the focus.
  */
-function SettingField({
+export function SettingField({
   label,
   value,
   asCode,

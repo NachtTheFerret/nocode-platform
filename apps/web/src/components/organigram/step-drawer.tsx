@@ -172,28 +172,31 @@ export function StepDrawer({
             {notice}
           </p>
         )}
-        {onEdit && (SETTINGS.has(node.kind) || (values && hasValues(node))) && (
-          <section aria-label="Réglages" className="flex flex-col gap-4">
-            {readOnly !== undefined && (
-              <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
-            )}
-            {values && hasValues(node) && (
-              <PartValues
+        {onEdit &&
+          // Read only, an if has nothing here: its condition is the « Condition » row below.
+          (SETTINGS.has(node.kind) ||
+            (values && hasValues(node) && !(node.kind === "if" && readOnly !== undefined))) && (
+            <section aria-label="Réglages" className="flex flex-col gap-4">
+              {readOnly !== undefined && (
+                <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
+              )}
+              {values && hasValues(node) && (
+                <PartValues
+                  node={node}
+                  part={part}
+                  context={values}
+                  disabled={readOnly !== undefined}
+                  onEdit={onEdit}
+                />
+              )}
+              <PartSettings
                 node={node}
                 part={part}
-                context={values}
                 disabled={readOnly !== undefined}
                 onEdit={onEdit}
               />
-            )}
-            <PartSettings
-              node={node}
-              part={part}
-              disabled={readOnly !== undefined}
-              onEdit={onEdit}
-            />
-          </section>
-        )}
+            </section>
+          )}
         <dl className="flex flex-col gap-4">
           {"fullKey" in node && (
             <Row term="Clé dans le journal" mono>

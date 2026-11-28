@@ -969,14 +969,36 @@ describe("a protected branch", () => {
     await expect.element(address).toHaveAttribute("readonly");
     await expect.element(address).not.toBeDisabled();
     expect(drawer.getByRole("button", { name: "Ajouter un champ" }).query()).toBeNull();
+    // Échap there closes the drawer: there is nothing to put back.
+    address.element().focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
 
-    // The condition of an if is there whole, as the code writes it.
+    // The condition of an if is there whole, as the code writes it, and once.
     await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
     const test = screen.getByRole("complementary", { name: /· Si$/ });
     await expect.element(test.getByText('input.order_id === ""', { exact: true })).toBeVisible();
-    await expect
-      .element(test.getByRole("group", { name: "Condition", exact: true }).getByRole("textbox"))
-      .toHaveAttribute("readonly");
+    expect(test.getByRole("group", { name: "Condition", exact: true }).query()).toBeNull();
+    expect(test.getByRole("textbox").query()).toBeNull();
+    // Nothing to set there: no section that would only say it is read only.
+    expect(test.getByRole("region", { name: "Réglages" }).query()).toBeNull();
+  });
+});
+
+describe("a value given again as the code says it", () => {
+  it("writes nothing when a fixed value is given again as the same expression", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const address = drawer.getByRole("group", { name: "Adresse", exact: true });
+    await address.getByRole("button", { name: "Expression" }).click();
+    const field = address.getByRole("textbox");
+    await expect.element(field).toHaveValue('"https://carrier.example/labels"');
+    await field.click();
+    await userEvent.keyboard("{Enter}");
+    // Given the time a write would take to be asked.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(formatRequests).toBe(0);
   });
 });
 
@@ -1108,7 +1130,7 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     expect(formats).toHaveLength(1);
   });
 
-  it("puts a value back on Échap, and the drawer stays open", async () => {
+  it("puts a value back on the first Échap, and closes the drawer on the next", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
     const drawer = screen.getByRole("complementary", { name: /· Si$/ });
@@ -1119,11 +1141,66 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(field).toHaveValue('input.order_id === ""');
     await expect.element(drawer).toBeVisible();
-    // Again: the value is as the code says, and the drawer still open.
-    await userEvent.keyboard("{Escape}");
-    await expect.element(drawer).toBeVisible();
     expect(document.activeElement).toBe(field.element());
+    // Again, the value as the code says: as in a field of the settings, it closes the drawer.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
     expect(formatRequests).toBe(0);
+  });
+
+  it("puts back on Échap a kind chosen and not written, then closes the drawer", async () => {
+    const { drawer, orderId } = await emission();
+    await orderId.getByRole("button", { name: "Valeur fixe" }).click();
+    await orderId.getByRole("textbox").click();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(orderId.getByRole("button", { name: "Référence" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(drawer).toBeVisible();
+    orderId.getByRole("combobox").element().focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
+    expect(formatRequests).toBe(0);
+  });
+
+  it("writes yes given back while no is written: the last one given", async () => {
+    const { orderId } = await emission();
+    await orderId.getByRole("button", { name: "Valeur fixe" }).click();
+    await orderId.getByRole("combobox", { name: "order_id : son type" }).selectOptions("boolean");
+    await expect.poll(() => saves.at(-1), SOON).toContain("{ order_id: true }");
+    const release = holdFormat();
+    await orderId.getByRole("button", { name: "Non", exact: true }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(2);
+    await orderId.getByRole("button", { name: "Oui", exact: true }).click();
+    release();
+
+    await expect.poll(() => formats.length, SOON).toBe(3);
+    expect(formats.map((text) => /failed", \{ order_id: (\w+) \}/.exec(text)?.[1])).toEqual([
+      "true",
+      "false",
+      "true",
+    ]);
+    await expect.poll(() => saves.at(-1), SOON).toContain("{ order_id: true }");
+    await expect
+      .element(orderId.getByRole("button", { name: "Oui", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("writes null chosen again while yes or no is written", async () => {
+    const { orderId } = await emission();
+    await orderId.getByRole("button", { name: "Valeur fixe" }).click();
+    const type = orderId.getByRole("combobox", { name: "order_id : son type" });
+    await type.selectOptions("null");
+    await expect.poll(() => saves.at(-1), SOON).toContain("{ order_id: null }");
+    const release = holdFormat();
+    await type.selectOptions("boolean");
+    await expect.poll(() => formatRequests, SOON).toBe(2);
+    await type.selectOptions("null");
+    release();
+
+    await expect.poll(() => formats.length, SOON).toBe(3);
+    expect(formats.at(-1)).toContain("{ order_id: null }");
+    await expect.poll(() => saves.at(-1), SOON).toContain("{ order_id: null }");
   });
 
   it("closes the list of names on Échap, then puts the reference back", async () => {
@@ -1145,6 +1222,9 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(field).toHaveValue("input.order_id");
     await expect.element(drawer).toBeVisible();
+    // The reference as the code says it, the list closed: Échap closes the drawer.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
     expect(formatRequests).toBe(0);
   });
 
@@ -1341,6 +1421,20 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     expect(drawer.getByRole("group", { name: "Condition", exact: true }).query()).toBeNull();
   });
 
+  it("shows read only a condition that calls a step with a key read as code", async () => {
+    watchOrder = WATCH.replace(
+      "if (await this.paid())",
+      "if (await step(input.order_id, async () => true))",
+    ).replace("import { emit, Step }", "import { emit, step, Step }");
+    const screen = await open(WATCH_ORDER);
+    await screen.getByRole("button", { name: /Si/ }).first().click();
+    const drawer = screen.getByRole("complementary", { name: /· Si$/ });
+    await expect
+      .element(drawer.getByText("await step(input.order_id, async () => true)", { exact: true }))
+      .toBeVisible();
+    expect(drawer.getByRole("group", { name: "Condition", exact: true }).query()).toBeNull();
+  });
+
   it("says a method and options written in code, and leaves them to the Code view", async () => {
     const screen = await open(WATCH_ORDER);
     await screen.getByRole("button", { name: /^post Appel HTTP/ }).click();
@@ -1493,6 +1587,46 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await expect.element(screen.getByRole("option", { name: "Accept" })).toBeVisible();
     expect(screen.getByRole("option", { name: "Content-Type" }).query()).toBeNull();
     expect(screen.getByRole("option", { name: "Idempotency-Key" }).query()).toBeNull();
+  });
+
+  it("refuses a header the step sends already, written in other letters", async () => {
+    shipOrder = TEXT.replace(
+      'url: "https://carrier.example/labels" }',
+      'url: "https://carrier.example/labels", headers: { Accept: "application/json" } }',
+    );
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const headers = screen
+      .getByRole("complementary", { name: "label · Appel HTTP" })
+      .getByRole("region", { name: "En-têtes" });
+    await expect.element(headers.getByRole("group", { name: "Accept", exact: true })).toBeVisible();
+    await headers.getByRole("button", { name: "Ajouter un champ" }).click();
+    const name = headers.getByRole("combobox", { name: "Nom du champ" });
+    // The one it sends is not offered, in any letters.
+    await expect.element(name).toHaveValue("Authorization");
+    await name.fill("accept");
+    const added = headers.getByRole("group", { name: "accept", exact: true });
+    await added.getByRole("button", { name: "Valeur fixe" }).click();
+    await added.getByRole("textbox").fill("text/plain");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(headers.getByText("Ce champ existe déjà."), SOON).toBeVisible();
+    expect(formatRequests).toBe(0);
+  });
+
+  it("writes a method picked after a key that moved nothing", async () => {
+    shipOrder = TEXT.replace('method: "POST"', 'method: "OPTIONS"');
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const method = drawer.getByRole("combobox", { name: "Méthode" });
+    await method.click();
+    await userEvent.keyboard("{Escape}");
+    // The last method already: End moves nothing.
+    await userEvent.keyboard("{End}");
+    await expect.element(method).toHaveValue("OPTIONS");
+    await method.selectOptions("GET");
+    await expect.poll(() => formats.at(-1), SOON).toContain('method: "GET"');
+    expect(formats).toHaveLength(1);
   });
 
   it("chooses a method with the keyboard, written when the list is left", async () => {

@@ -96,7 +96,8 @@ export function useCommit<T>({
         }
         const after: Write<T> | undefined = queued.current;
         queued.current = undefined;
-        now = after && after.key !== written && after.key !== current ? after : undefined;
+        // Against what the code holds now: the last written, else what it said before.
+        now = after && after.key !== (written ?? current) ? after : undefined;
         if (now) flying.current = now.key;
       }
     } finally {
@@ -104,14 +105,23 @@ export function useCommit<T>({
       setBusy(false);
     }
   };
-  /** Writes `next`, unless there is nothing to write; after the write on its way, if one is. */
+  /**
+   * Writes `next`, unless there is nothing to write; after the write on its way, if one is. Says
+   * whether it is written, now or then.
+   */
   const commit = (next: T | undefined, key = JSON.stringify(next)) => {
-    if (disabled || next === undefined || key === current || key === sent) return;
+    if (disabled || next === undefined) return false;
+    // Against what the code will hold, not what it held: given back to what the code said while
+    // another is written, it is written after it.
     if (flying.current !== undefined) {
-      queued.current = key === flying.current ? undefined : { next, key, onCommit };
-      return;
+      const again = key === flying.current;
+      queued.current = again ? undefined : { next, key, onCommit };
+      return !again;
     }
+    // Written, and not read again yet: the code holds it.
+    if (key === (sent ?? current)) return false;
     void write({ next, key, onCommit });
+    return true;
   };
   const putBack = () => {
     queued.current = undefined;
@@ -202,7 +212,7 @@ const BROWSING = new Set([
 /**
  * The handlers of a select of the system whose choice is written: a pick in its list writes it
  * at once (`write` true); the keys that move the choice of the closed select only show it,
- * written on Entrée or when the select is left.
+ * written on Entrée or when the select is left. A key that moves nothing changes nothing.
  */
 export function useSelectChoice(onPick: (value: string, write: boolean) => void) {
   const browsing = useRef(false);
@@ -217,6 +227,17 @@ export function useSelectChoice(onPick: (value: string, write: boolean) => void)
       // A letter goes to the option it starts; a space or Alt opens the list.
       browsing.current =
         !event.altKey && (BROWSING.has(event.key) || (event.key.length === 1 && event.key !== " "));
+      // Only the change the key makes itself, at once in its default action: after a key that
+      // moves nothing (the last option, a letter no option starts) or that opens the list (an
+      // arrow on macOS), a pick in the list, or with the mouse, is written.
+      if (browsing.current) {
+        setTimeout(() => {
+          browsing.current = false;
+        });
+      }
+    },
+    onPointerDown: () => {
+      browsing.current = false;
     },
     onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
       const write = !browsing.current;

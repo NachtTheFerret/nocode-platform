@@ -104,13 +104,31 @@ function referenceGroups(names: readonly ScopeName[], inputFields: readonly stri
   return [...groups].map(([value, items]): SuggestionGroup => ({ value, items }));
 }
 
-/** What a value is, as the writer takes it. */
-function inputOf(value: Value | undefined): ValueInput | undefined {
-  if (!value) return undefined;
-  if (value.kind === "reference") return { reference: value.code };
-  if (value.kind === "fixed") return { fixed: value.fixed };
-  return { expression: value.code };
+/**
+ * What a value writes, as a key: a reference and an expression by their code, the same code said
+ * as another kind having nothing to write; a fixed value by itself.
+ */
+function keyOf(value: ValueInput | undefined): string {
+  if (!value) return "";
+  if ("reference" in value) return `code:${value.reference}`;
+  if ("expression" in value) return `code:${value.expression}`;
+  return `code:${fixedCode(value.fixed)}`;
 }
+
+/**
+ * A fixed value as the writer writes it, whatever its quotes in the code: the expression `1` is the
+ * fixed value 1, and `'x'` the fixed value "x".
+ */
+const fixedCode = (fixed: string | number | boolean | null) =>
+  typeof fixed === "string" ? JSON.stringify(fixed) : String(fixed);
+
+/** The key of what the code says. */
+const keyOfValue = (value: Value | undefined) =>
+  value === undefined
+    ? ""
+    : value.kind === "fixed"
+      ? `code:${fixedCode(value.fixed)}`
+      : `code:${value.code}`;
 
 /** The drafts of each mode, from what the code says. */
 function draftsOf(value: Value | undefined) {
@@ -310,8 +328,9 @@ function NamesField({
  * of a type, or an expression. What is typed is written when its field is left or on Entrée, a
  * name when it is picked, yes or no and null when they are chosen; a field left untouched writes
  * nothing. It says there why it could not be. Échap puts the value back as the code says it, and
- * leaves the drawer open; with the list of names open, it closes the list only. Read only, it is
- * still read in full, and reached with the keyboard.
+ * leaves the drawer open; with the list of names open, it closes the list only; with nothing to
+ * put back, it closes the drawer. Read only, it is still read in full, and reached with the
+ * keyboard.
  */
 export function ValueEditor({
   label,
@@ -341,11 +360,22 @@ export function ValueEditor({
   const [drafts, setDrafts] = useState(() => draftsOf(value));
   // Something typed since the value was last put back: only then does leaving the field write.
   const [touched, setTouched] = useState(false);
-  const current = JSON.stringify(inputOf(value)) ?? "";
+  const current = keyOfValue(value);
   const { busy, error, setError, commit, putBack, fieldProps } = useCommit<ValueInput>({
     current,
     disabled,
-    onCommit,
+    // Refused, or failed: the code says nothing new, and a later change from elsewhere takes no
+    // focus. Cleared where the write ends, a second refusal the same as the first included.
+    onCommit: async (next) => {
+      try {
+        const why = await onCommit(next);
+        if (why !== undefined) refocus.current = false;
+        return why;
+      } catch (failure) {
+        refocus.current = false;
+        throw failure;
+      }
+    },
     onSync: () => {
       setMode(value?.kind ?? "reference");
       setDrafts(draftsOf(value));
@@ -362,6 +392,11 @@ export function ValueEditor({
     there?.focus();
   }, [current, id]);
   const groups = useMemo(() => referenceGroups(names, inputFields), [names, inputFields]);
+  // Something to put back: a kind, a draft or a refusal the code does not say.
+  const differs =
+    mode !== (value?.kind ?? "reference") ||
+    JSON.stringify(drafts) !== JSON.stringify(draftsOf(value)) ||
+    error !== undefined;
   const draft = (change: Partial<Drafts>) => {
     setDrafts((now) => ({ ...now, ...change }));
     setTouched(true);
@@ -374,12 +409,10 @@ export function ValueEditor({
       return;
     }
     if (next === undefined) return;
-    // The same code, said as another kind: there is nothing to write.
-    const code =
-      "reference" in next ? next.reference : "expression" in next ? next.expression : undefined;
-    if (code !== undefined && code === value?.code) return;
-    if (group.current?.contains(document.activeElement)) refocus.current = true;
-    commit(next);
+    // Only when it is written: a field the focus left meanwhile is not taken back later.
+    if (commit(next, keyOf(next)) && group.current?.contains(document.activeElement)) {
+      refocus.current = true;
+    }
   };
   const keys = (event: React.KeyboardEvent<HTMLInputElement>, list: ListState = CLOSED) => {
     if (event.key === "Enter") {
@@ -387,7 +420,8 @@ export function ValueEditor({
       if (list.highlighted) return;
       event.preventDefault();
       write();
-    } else if (event.key === "Escape" && !list.open) {
+    } else if (event.key === "Escape" && !list.open && differs) {
+      // The first Échap puts the value back; the next closes the drawer.
       event.preventDefault();
       event.stopPropagation();
       putBack();
@@ -537,7 +571,8 @@ type FocusTo =
 /**
  * The fields of an object the code writes (what an emission sends, what a wait matches, the
  * headers and the body of a request): each a value, taken off with its button; a new one is
- * named, then given its value, and written then. A name the object has is refused. The buttons
+ * named, then given its value, and written then. A name the object has is refused, in any letters
+ * where they are the same name (the headers of a request). The buttons
  * wait while a field is written or taken off, and the focus never falls to the page: it goes to
  * the name of a field to add, back to the button, to the field added, to the next one.
  */
@@ -548,6 +583,7 @@ export function FieldsEditor({
   names,
   inputFields,
   hint,
+  caseInsensitive = false,
   disabled,
   onSet,
 }: {
@@ -555,6 +591,8 @@ export function FieldsEditor({
   fields: Fields | undefined;
   /** The names the fields can take, offered first: those of the event. */
   known: readonly string[];
+  /** Whether two names in other letters are the same: those of headers, which HTTP reads so. */
+  caseInsensitive?: boolean;
   names: readonly ScopeName[];
   inputFields: readonly string[];
   hint?: ReactNode;
@@ -576,7 +614,9 @@ export function FieldsEditor({
   const [removing, setRemoving] = useState<string>();
   const [error, setError] = useState<string>();
   const list = fields && "fields" in fields ? fields.fields : [];
-  const free = known.filter((name) => !list.some((field) => field.name === name));
+  const same = (a: string, b: string) =>
+    caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const free = known.filter((name) => !list.some((field) => same(field.name, name)));
   if (added !== undefined && list.some((field) => field.name === added)) {
     setAdded(undefined);
     setAdding(undefined);
@@ -716,7 +756,7 @@ export function FieldsEditor({
                 onCommit={async (value) => {
                   const name = adding.trim();
                   if (name === "") return "Donnez d'abord un nom au champ.";
-                  if (list.some((field) => field.name === name)) return "Ce champ existe déjà.";
+                  if (list.some((field) => same(field.name, name))) return "Ce champ existe déjà.";
                   setAddBusy(true);
                   try {
                     const why = await onSet(name, value);
@@ -878,6 +918,7 @@ function RequestValues({
         label="En-têtes"
         fields={request.headers}
         known={HEADERS}
+        caseInsensitive
         names={names}
         inputFields={inputFields}
         disabled={disabled}
@@ -909,10 +950,11 @@ const placeOfValues = (node: OutlineNode) =>
 
 /**
  * Whether the drawer writes values for this part. Not the condition of an if that calls a step
- * (`await this.isPaid()`): written over, the step would go with it; the drawer shows it as it is.
+ * (`await this.isPaid()`) or a function: written over, the call would go with it; the drawer
+ * shows it as it is.
  */
 export const hasValues = (node: OutlineNode) =>
-  (node.kind === "if" && node.test !== undefined && node.checks.length === 0) ||
+  (node.kind === "if" && node.test !== undefined && node.checks.length === 0 && !node.calls) ||
   node.kind === "emit" ||
   node.kind === "wait" ||
   (node.kind === "step" && node.request !== undefined && !node.calls);
@@ -938,7 +980,8 @@ export function PartValues({
   if (!hasValues(node)) return null;
   switch (node.kind) {
     case "if":
-      return node.test ? (
+      // Read only, the drawer shows the condition whole, once, as the code writes it.
+      return node.test && !disabled ? (
         <ValueEditor
           label="Condition"
           value={node.test}

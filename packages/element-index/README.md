@@ -38,14 +38,29 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
 - **Les valeurs des parties** (maquette V3-valeur) : ce qu'un Émettre envoie (`payload`), ce
   qu'une attente attend (`match`), la condition d'un Si (`test`), ce qu'une étape HTTP envoie
   (`request` : sa méthode, son adresse, ses en-têtes, son corps). Chaque valeur est une
-  référence (`input.order_id`, `label?.body.id`), une valeur fixe (une chaîne, un gabarit sans
-  `${}` ni échappement, un nombre, un booléen, `null`) ou une expression ; un objet se lit champ
-  par champ, ou reste du code quand il a un `...`, une méthode ou une clé calculée.
+  référence (`input.order_id`, `label?.body.id`, mais pas `undefined`, `NaN`, `Infinity` ni
+  `globalThis`), une valeur fixe (une chaîne aux seuls échappements de JSON, `\'` au lieu de `\"`
+  entre apostrophes ; un gabarit sans `${}` ni échappement ; un nombre, négatif compris, mais pas
+  un BigInt ni `1e400` ; un booléen ; `null`) ou une expression ; un objet se lit champ par champ,
+  ou reste du code quand il a un `...`, une méthode ou une clé calculée. Un commentaire entre une
+  clé, ses deux-points et sa valeur n'est pas la valeur. En raccourci, l'adresse (`{ url }`) est
+  une référence, et les en-têtes, le corps ou la correspondance sont du code (`{ code }`) ; une
+  méthode écrite autrement qu'en chaîne (`{ method }`, `method: verb`) est donnée telle quelle
+  (`methodCode`) ; des options qui ne sont pas un objet aussi : toute la requête pour
+  `httpRequest(options)` (`request.code`), la correspondance pour `waitFor(event, options)`
+  (`match.code`).
 - **Les noms qu'une valeur peut lire** : `namesAt(text, offset)` donne, dans l'ordre du texte,
-  l'entrée de `run`, les paramètres de la fonction où l'on est, et ce que les blocs autour
-  déclarent avant cet endroit (le résultat d'une étape, un événement attendu, l'élément d'une
-  boucle, une autre variable), avec leur type quand le code l'écrit. Une étape en méthode ne voit
-  que ses paramètres.
+  l'entrée de `run` ou les noms qu'il en tire (`whole` pour l'entrée entière, pas pour un nom
+  tiré d'elle), les paramètres des fonctions où l'on est, et ce que les blocs autour déclarent
+  avant cet endroit (le résultat d'une étape, un événement attendu, l'élément ou le compteur d'une
+  boucle, l'erreur d'un `catch`, une autre variable ou une classe, et une fonction déclarée
+  n'importe où dans le bloc), avec le type écrit sur le nom d'un paramètre ou d'une variable
+  (`total: number`) ; puis ce que le fichier importe et déclare à son niveau (`module`), ses types
+  à part. Un nom qu'un bloc déclare plus loin cache celui du même nom au-dehors, et un nom de la
+  fonction celui du fichier. Le `run` de `defineWorkflow` (une fonction ou une méthode) reçoit
+  d'abord le contexte du moteur, puis l'entrée, et rien de ce qui l'entoure n'est lu, hors le
+  fichier. Une étape en méthode voit ses paramètres et ce que son corps déclare avant cet endroit,
+  pas ce que `run` déclare ; puis le fichier.
 
 Le lecteur est Lezer (`@lezer/javascript`), celui de l'éditeur de code : il lit aussi du code à moitié
 tapé.
@@ -105,7 +120,10 @@ Les modifications (`Edit`) :
   en-têtes ou du corps d'une étape HTTP, posé, ajouté (avec son objet s'il manque) ou retiré (avec
   son objet quand c'est le dernier, mais ce qu'un Émettre envoie reste `{}`) ; `request` : la
   méthode et l'adresse d'une étape HTTP. Un champ au nom qui n'est pas un identifiant s'écrit entre
-  guillemets (`"Idempotency-Key"`), un raccourci `{ item }` devient `item: …`.
+  guillemets (`"Idempotency-Key"`), un raccourci `{ item }` devient `item: …`, comme `{ method,
+  url }`. Un champ se trouve par sa clé telle qu'écrite (`" id"`), et sa nouvelle valeur va après
+  le commentaire qui suit ses deux-points. Une propriété seule sur ses lignes, un champ comme une
+  option des réglages, part avec elles et ses propres commentaires ; ceux des autres restent.
 
 Le rédacteur écrit au retrait de la place, et le reste du fichier ne bouge pas. En tête d'un bloc
 dont la ligne d'ouverture finit par un commentaire `//`, il écrit sous elle : le commentaire reste
@@ -116,9 +134,10 @@ Il lit le fichier une fois, avec le lecteur (`workflowsIn` de `read-file.ts`, qu
 chaque workflow sa classe, son `run`, ses méthodes et les réglages de ses `@Step`). `edit.ts` garde
 les types, `applyChanges`, et `editWorkflow`, qui répartit chaque modification puis passe ses
 changements à la garde (`guarded`) : `edit-options.ts` (les réglages), `edit-rename.ts`,
-`edit-remove.ts`, `edit-insert.ts`, `edit-values.ts` (les valeurs), avec `edit-names.ts` (les noms libres) et `edit-imports.ts`
-(les imports). `edit-writer.ts` porte le texte, les changements, les lignes avec leurs
-commentaires, et les vérifications de ce qu'on tape.
+`edit-remove.ts`, `edit-insert.ts`, `edit-values.ts` (les valeurs), avec `edit-names.ts` (les
+noms libres) et `edit-imports.ts` (les imports). `edit-writer.ts` porte le texte, les changements,
+les lignes avec leurs commentaires, et les vérifications de ce qu'on tape. `scope.ts` donne les
+noms d'un endroit : à la console (`namesAt`), et au rédacteur, qui y vérifie chaque référence.
 
 Retirer une partie emporte les commentaires juste au-dessus d'elle et celui qui la suit sur sa
 ligne, les méthodes d'étapes que plus rien n'appelle (avec leur commentaire) et ce qui les défait,
@@ -146,7 +165,8 @@ Le rédacteur refuse, avec sa raison :
   seule expression ;
 - un nombre d'essais qui n'est pas un entier d'au moins 1, une durée que le moteur ne prendrait pas
   (`500ms`, `1.5s`, `10m`, `2h`, `7d`, jusqu'à `36500d`), un code d'échec hors de 100 à 599, un
-  Échouer à qui l'on ne donne ni code ni message, une méthode HTTP qui n'est pas en capitales ;
+  Échouer à qui l'on ne donne ni code ni message, une méthode HTTP autre que GET, POST, PUT,
+  PATCH, DELETE, HEAD ou OPTIONS, un en-tête au nom que `fetch` refuserait (`Content Type`) ;
 - le réglage d'une autre sorte de partie, ou de l'étape d'une fonction (il est dans son fichier) ;
   une option écrite en raccourci (`{ attempts }`), ou des options qui ne sont pas un objet ;
 - une étape en méthode dans un `defineWorkflow` ; une partie après un return ou un échec, ou
@@ -156,9 +176,14 @@ Le rédacteur refuse, avec sa raison :
   défait une autre, ou ajouter après elle ;
 - un nom à importer que le fichier importe déjà d'ailleurs, ou comme type seulement (un `type x`
   dans des accolades devient une valeur), ou qu'il déclare lui-même ;
-- une référence qui n'est pas un nom suivi de ses champs, ou dont le nom n'est pas connu là où va
-  la valeur (déclaré plus loin, dans `run` pour une étape en méthode) ; un nombre qui ne s'écrit
-  pas (`NaN`) ; un champ sans nom ; un objet qui n'est pas écrit champ par champ ;
+- une référence qui n'est pas un nom suivi de ses champs, lue comme le lecteur la lit (`NaN` n'en
+  est pas une), ou dont le nom n'est pas connu là où va la valeur (déclaré plus loin, même par un
+  bloc qui cache ainsi un nom du dehors, ou dans `run` pour une étape en méthode) ; un nombre qui
+  ne s'écrit pas (`NaN`) ; un champ sans nom, ou au nom sur plusieurs lignes ; un objet ou des
+  options qui ne sont pas écrits champ par champ (un raccourci `{ headers }`, `body: order`,
+  `httpRequest(options)`) ; une requête sans méthode ni adresse, ou à une étape qui n'est pas un
+  appel HTTP ; une condition ou une valeur qui appelle une étape ou le moteur (l'appel partirait
+  avec elle) ;
 - enfin, des changements qui se chevauchent, ou qui laisseraient au texte plus d'erreurs de
   lecture qu'il n'en avait.
 
@@ -182,10 +207,23 @@ les essais de chaque étape (hors fonctions), le renommage de chaque partie qui 
 suppression de chaque partie qui n'est pas du code, un Dormir ajouté après chaque partie et en tête
 de chacun de ses blocs, un Dormir en tête et à la fin du `run` du premier workflow du fichier, et
 une étape, une étape HTTP et une attente ajoutées après la première étape en méthode d'un workflow
-écrit en classe. Un refus doit avoir une raison attendue (un nom lu plus loin, l'étape d'une
-fonction…). Sinon, relu après le formateur, le plan a ce changement et rien d'autre (les nœuds
-entiers, leurs places à part). Le texte du rédacteur a autant d'erreurs de lecture qu'avant ; un
-Dormir ajouté, comme les essais dans un décorateur, est déjà écrit comme le formateur l'écrit ; une
-suppression ne laisse aucun nom lu sans son import ou sa déclaration ; un ajout après un return ou
-un échec est refusé. `edit.test.ts` essaie un à un les autres réglages, les autres sortes de
-parties et les refus. Les trois tests du corpus prennent leurs fichiers dans `test-corpus.ts`.
+écrit en classe. Pour les valeurs, sur chaque partie à toute profondeur (l'étape qui en défait
+une autre, désignée par `undo: true` comme le fait la console, les étapes écrites sur place, les
+parties d'une condition et celles d'un `return` comprises) : chaque valeur réécrite telle qu'elle
+est lue (la condition, chaque champ des données, de la correspondance, des en-têtes et du corps,
+l'adresse, la méthode) laisse le plan tel qu'il était, une valeur fixe comparée par ce qu'elle
+vaut ; une référence n'est jamais refusée, une autre valeur seulement parce qu'elle appelle une
+étape. Puis la condition de chaque Si mise à `true`, le premier champ posé, le dernier retiré et
+un champ ajouté de chaque objet écrit champ par champ, la méthode et l'adresse de chaque étape
+HTTP : les commentaires du fichier restent tous, un retrait pouvant seulement en ôter. Dans les
+deux passes, chaque sorte de valeur (hors les en-têtes, que la démo n'a pas) s'écrit au moins une
+fois sur chaque corpus. Un refus doit avoir une raison attendue (un nom lu plus loin, l'étape d'une
+fonction, une valeur qui appelle une étape, un objet ou des options écrits en code…), jamais un
+échec du rédacteur. Sinon, relu après le formateur, le plan a ce changement et rien d'autre (les
+nœuds entiers, leurs places à part). Le texte du rédacteur a autant d'erreurs de lecture qu'avant ;
+un Dormir ajouté, comme les essais dans un décorateur, est déjà écrit comme le formateur l'écrit ;
+une suppression ne laisse aucun nom lu sans son import ou sa déclaration ; un ajout après un return
+ou un échec est refusé. `edit.test.ts` essaie un à un les autres réglages, les autres sortes de
+parties et les refus, `values.test.ts` et `edit-values.test.ts` les valeurs, les noms d'un endroit
+et leurs refus. Les trois tests du corpus, et ceux des valeurs pour la démo, prennent leurs
+fichiers dans `test-corpus.ts`.

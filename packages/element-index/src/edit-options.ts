@@ -6,8 +6,10 @@ import {
   checkExpression,
   checkStatus,
   indentOf,
+  linesOf,
   quoted,
   refuse,
+  removeLines,
   type Writer,
 } from "./edit-writer";
 import { argumentsOf } from "./syntax";
@@ -137,7 +139,8 @@ export function setOption(
  * Sets a property of an object literal, or takes it off; `emptied` when none would be left. Its
  * key is read as the reader reads it: a name, or a string; a new one is written as `written`.
  * A shorthand `{ key }` is refused as an option written in code, or becomes `key: value` for a
- * field (`fields`).
+ * value (`fields`: a field, the method or the address of a request). A property alone on its
+ * lines goes with them, its comments with it; those of the others stay.
  */
 export function setProperty(
   writer: Writer,
@@ -184,6 +187,13 @@ export function setProperty(
   if (!existing) return;
   if (properties.length === 1) {
     emptied();
+    return;
+  }
+  // Alone on its lines, with its comma: it goes with them and its own comments, not the others'.
+  const comma = existing.nextSibling?.name === "," ? existing.nextSibling : null;
+  const lines = linesOf(writer, existing, comma?.to);
+  if (lines) {
+    removeLines(writer, lines.from, lines.to);
     return;
   }
   const index = properties.indexOf(existing);

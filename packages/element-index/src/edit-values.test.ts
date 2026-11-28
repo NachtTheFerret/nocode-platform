@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import type { FieldsIn, ValueInput } from "./edit";
 import { applyChanges, type Edit, editWorkflow, readFile } from "./index";
 import { demoFiles } from "./test-corpus";
 import type { IndexedWorkflow, OutlineNode } from "./types";
+import { walkOutline } from "./workflow";
 
 // What the writer makes of a value given in the drawer (V3-valeur): the condition of an if, the
 // fields of an emission, of a wait's match and of an HTTP request, its method and its address.
@@ -273,5 +275,249 @@ describe("the values the writer writes", () => {
     ).toEqual({
       refused: "Ces données ne sont pas écrites champ par champ : modifiez-les dans la vue Code.",
     });
+  });
+});
+
+/** A workflow written in a class, with `run` and its methods. */
+const X_PATH = "apps/api/src/x/x.workflow.ts";
+const workflowOf = (
+  run: string,
+  methods = "",
+  top = "",
+) => `import { emit, Step, waitFor } from "@repo/workflow";
+import { httpRequest } from "@repo/workflow/runtime";
+import { Workflow } from "#src/workflows/workflow.decorator";
+import { paidEvent } from "#src/x/paid.event";
+${top}
+@Workflow({ slug: "x", name: "X", version: 1, trigger: { type: "manual" } })
+export class XWorkflow {
+  async run(input: { id: string; total: number }) {
+${run}
+  }
+
+  @Step()
+  async label(id: string) {
+    return { id };
+  }
+${methods}
+}
+`;
+
+/** Every part of the first workflow of a file, at any depth. */
+const partsIn = (path: string, text: string) => {
+  const found: OutlineNode[] = [];
+  walkOutline((readFile(path, text).elements[0] as IndexedWorkflow).outline, (node) =>
+    found.push(node),
+  );
+  return found;
+};
+
+/** The text once the edit of the part `match` finds is made, or why it was refused. */
+const editIn = (
+  text: string,
+  match: (node: OutlineNode) => boolean,
+  edit: (at: number) => Edit,
+  path = X_PATH,
+) => {
+  const part = partsIn(path, text).find(match);
+  if (!part) throw new Error("no such part");
+  const result = editWorkflow(path, text, edit(part.at.from));
+  return "refused" in result ? { refused: result.refused } : applyChanges(text, result.changes);
+};
+
+const field =
+  (name: string, value: ValueInput | undefined, where: FieldsIn = "payload") =>
+  (at: number): Edit => ({ kind: "field", at, in: where, name, value });
+
+describe("the names the writer takes as references", () => {
+  it("takes the input of run of defineWorkflow, written as its method (the demo's legacy-sync)", () => {
+    const path = "apps/api/src/ops/workflows/legacy-sync.workflow.ts";
+    const text = demoFiles().find((file) => file.path === path)?.text ?? "";
+    const written = editIn(
+      text,
+      (node) => node.kind === "step" && node.key === "export",
+      (at) => ({ kind: "request", at, url: { reference: "input.since" } }),
+      path,
+    );
+    expect(written).toContain('httpRequest({ method: "GET", url: input.since }),');
+  });
+
+  it("takes the counter of a classic for loop, a function of run, and a name of the file", () => {
+    const text = workflowOf(
+      `    function helper() {
+      return 1;
+    }
+    for (let index = 0; index < input.total; index++) {
+      await emit(paidEvent, { id: "x" });
+    }`,
+      "",
+      `const SOURCE = "web";`,
+    );
+    const emitted = (node: OutlineNode) => node.kind === "emit";
+    expect(editIn(text, emitted, field("id", { reference: "index" }))).toContain(
+      "await emit(paidEvent, { id: index });",
+    );
+    expect(editIn(text, emitted, field("id", { reference: "helper" }))).toContain(
+      "await emit(paidEvent, { id: helper });",
+    );
+    expect(editIn(text, emitted, field("id", { reference: "SOURCE" }))).toContain(
+      "await emit(paidEvent, { id: SOURCE });",
+    );
+    // A name with a letter that is not ASCII, and a reference as the reader reads it, spaced.
+    const accented = text.replace("const SOURCE", "const café");
+    expect(editIn(accented, emitted, field("id", { reference: "café" }))).toContain(
+      "await emit(paidEvent, { id: café });",
+    );
+    expect(editIn(text, emitted, field("id", { reference: "input .id" }))).toContain(
+      "await emit(paidEvent, { id: input .id });",
+    );
+    // A global is no name: it is written as an expression.
+    expect(editIn(text, emitted, field("id", { reference: "NaN" }))).toEqual({
+      refused: "Le champ id : une référence est un nom suivi de ses champs, comme input.order_id.",
+    });
+  });
+
+  it("refuses an outer name that the block declares again after the place", () => {
+    const text = workflowOf(`    const item = input.id;
+    for (const x of [1]) {
+      await emit(paidEvent, { id: x });
+      const item = 2;
+    }`);
+    expect(
+      editIn(text, (node) => node.kind === "emit", field("id", { reference: "item" })),
+    ).toEqual({ refused: "Le champ id : item n'est pas un nom connu à cet endroit." });
+  });
+});
+
+describe("the values the writer leaves to the code view", () => {
+  it("refuses a condition or a value that calls a step, which would go with it", () => {
+    const text = workflowOf(`    if (await this.label(input.id)) {
+      return;
+    }
+    await emit(paidEvent, { id: input.id, label: (await this.label(input.id)).id });`);
+    expect(
+      editIn(
+        text,
+        (node) => node.kind === "if",
+        (at) => ({ kind: "condition", at, value: { fixed: true } }),
+      ),
+    ).toEqual({ refused: "Cette condition appelle une étape : modifiez-la dans la vue Code." });
+    const emitted = (node: OutlineNode) => node.kind === "emit";
+    const refused = { refused: "Cette valeur appelle une étape : modifiez-la dans la vue Code." };
+    expect(editIn(text, emitted, field("label", { fixed: "x" }))).toEqual(refused);
+    expect(editIn(text, emitted, field("label", undefined))).toEqual(refused);
+    // The other fields are free.
+    expect(editIn(text, emitted, field("id", { fixed: "x" }))).toContain('{ id: "x", label:');
+  });
+
+  it("turns a shorthand address or method into a property, and leaves shorthand objects and options to the code", () => {
+    const text = workflowOf(
+      `    await this.call("PUT", "https://x.example", {});
+    await this.send({ url: "https://x.example" });
+    await this.label(input.id);
+    const match = { id: input.id };
+    await waitFor(paidEvent, { match, timeout: "1d" });`,
+      `
+  @Step()
+  async call(method: string, url: string, headers: Record<string, string>) {
+    return httpRequest({ method, url, headers });
+  }
+
+  @Step()
+  async send(options: { url: string }) {
+    return httpRequest(options);
+  }`,
+    );
+    const call = (node: OutlineNode) => node.kind === "step" && node.key === "call";
+    expect(editIn(text, call, (at) => ({ kind: "request", at, method: "PATCH" }))).toContain(
+      'httpRequest({ method: "PATCH", url, headers });',
+    );
+    expect(
+      editIn(text, call, (at) => ({ kind: "request", at, url: { reference: "url" } })),
+    ).toContain("httpRequest({ method, url: url, headers });");
+    expect(editIn(text, call, field("Accept", { fixed: "x" }, "headers"))).toEqual({
+      refused: "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les dans la vue Code.",
+    });
+    expect(
+      editIn(
+        text,
+        (node) => node.kind === "step" && node.key === "send",
+        (at) => ({ kind: "request", at, url: { fixed: "https://y.example" } }),
+      ),
+    ).toEqual({
+      refused: "Cette requête n'est pas écrite option par option : modifiez-la dans la vue Code.",
+    });
+    expect(
+      editIn(text, (node) => node.kind === "wait", field("id", { fixed: "x" }, "match")),
+    ).toEqual({
+      refused:
+        "Cette correspondance n'est pas écrite champ par champ : modifiez-la dans la vue Code.",
+    });
+    expect(editIn(text, call, (at) => ({ kind: "request", at }))).toEqual({
+      refused: "Donnez à cette requête une méthode, une adresse ou les deux.",
+    });
+    expect(
+      editIn(
+        text,
+        (node) => node.kind === "step" && node.key === "label",
+        (at) => ({ kind: "request", at, method: "GET" }),
+      ),
+    ).toEqual({ refused: "Cette étape n'est pas un appel HTTP." });
+  });
+
+  it("refuses a header the runtime could not send, and a method it does not know at insertion too", () => {
+    const at = atOf(FULFILL, reserve);
+    expect(
+      apply({ kind: "field", at, in: "headers", name: "Content Type", value: { fixed: "x" } }),
+    ).toEqual({
+      refused:
+        "Un en-tête s'écrit avec des lettres, des chiffres et des tirets, comme Content-Type.",
+    });
+    expect(
+      apply({ kind: "field", at, in: "headers", name: "Content-Type", value: { fixed: "x" } }),
+    ).toContain('headers: { "Content-Type": "x" },');
+    expect(
+      apply({
+        kind: "insert",
+        place: { after: at },
+        part: { kind: "step", name: "ping", does: "http", method: "FETCH", url: "https://x" },
+      }),
+    ).toEqual({ refused: "FETCH n'est pas une méthode HTTP." });
+  });
+});
+
+describe("the fields the writer takes off, and their comments", () => {
+  const emitted = (node: OutlineNode) => node.kind === "emit";
+
+  it("takes off a field with its own comments, and leaves those of the others", () => {
+    const text = workflowOf(`    await emit(paidEvent, {
+      // what the order is
+      id: input.id,
+      // how much it costs
+      total: input.total,
+    });`);
+    expect(editIn(text, emitted, field("id", undefined))).toContain(
+      "    await emit(paidEvent, {\n      // how much it costs\n      total: input.total,\n    });",
+    );
+    const trailing = workflowOf(`    await emit(paidEvent, {
+      id: input.id, // the order
+      total: input.total, // its price
+    });`);
+    expect(editIn(trailing, emitted, field("total", undefined))).toContain(
+      "    await emit(paidEvent, {\n      id: input.id, // the order\n    });",
+    );
+  });
+
+  it("writes the value after a comment that follows the colon, and finds a key as written", () => {
+    const text = workflowOf(
+      `    await emit(paidEvent, { id: /* the order */ input.id, " id": 1 });`,
+    );
+    expect(editIn(text, emitted, field("id", { fixed: "x" }))).toContain(
+      'await emit(paidEvent, { id: /* the order */ "x", " id": 1 });',
+    );
+    expect(editIn(text, emitted, field(" id", { fixed: 2 }))).toContain('" id": 2 });');
+    expect(editIn(text, emitted, field(" id", undefined))).toContain(
+      "await emit(paidEvent, { id: /* the order */ input.id });",
+    );
   });
 });

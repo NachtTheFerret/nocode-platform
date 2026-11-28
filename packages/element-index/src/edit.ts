@@ -11,8 +11,9 @@ import type { Reference } from "./types";
 // says each part is (ADR 0019, revised 2026-11-25): the rest of the file stays as it is written.
 // The code a change writes is already formatted, with the indentation of the place it goes.
 // The writer (edit-writer.ts) reads the file once; each kind of edit has its file: the settings
-// (edit-options.ts), renaming (edit-rename.ts), removal (edit-remove.ts), insertion
-// (edit-insert.ts), with the names (edit-names.ts) and the imports (edit-imports.ts) they check.
+// (edit-options.ts), the values (edit-values.ts), renaming (edit-rename.ts), removal
+// (edit-remove.ts), insertion (edit-insert.ts), with the names (edit-names.ts) and the imports
+// (edit-imports.ts) they check.
 
 /** A change of the text, as CodeMirror takes it: the range it replaces, in the text as it was. */
 export interface TextChange {

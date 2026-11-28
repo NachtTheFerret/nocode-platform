@@ -28,7 +28,7 @@ export function kindOfPath(path: string): ElementKind | "module" | undefined {
 }
 
 /** The names a file imports: `{ orderCreatedEvent: "#src/orders/order-created.event" }`. */
-function importsOf(source: Source) {
+export function importsOf(source: Source) {
   const imports: Record<string, string> = {};
   for (const declaration of source.top.getChildren("ImportDeclaration")) {
     const from = source.string(declaration.getChild("String"));

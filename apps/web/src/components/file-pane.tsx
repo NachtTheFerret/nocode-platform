@@ -233,22 +233,14 @@ export function FilePane({
   // input and of the event it emits or waits for (V3-valeur).
   const values = useMemo<ValuesContext | undefined>(() => {
     if (!outline) return undefined;
-    // By its name first, as the index resolved it; else by its import, where it comes from too:
-    // two events of the application can be exported under the same name.
-    const fieldsOf = (event?: string, reference?: { local: string; from?: string }) =>
-      (
-        events.find((known) => event !== undefined && known.name === event) ??
-        (reference === undefined
-          ? undefined
-          : events.find(
-              (known) => known.local === reference.local && known.from === reference.from,
-            ))
-      )?.fields ?? [];
+    // By its name, as the index resolved it from its import: two events of the application
+    // exported under the same local name are told apart.
+    const fieldsOf = (event?: string) => events.find((known) => known.name === event)?.fields ?? [];
     return {
       namesAt: (offset) => namesAt(outline.text, offset),
       inputFields: triggerFields ?? [],
       eventFields: (node) =>
-        node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event, node.reference) : [],
+        node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
     };
   }, [outline, events, triggerFields]);
 

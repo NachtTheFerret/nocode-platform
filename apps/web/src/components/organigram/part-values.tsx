@@ -9,9 +9,16 @@ import type {
   ValueInput,
 } from "@repo/element-index";
 import { Plus, X } from "lucide-react";
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { type MakeEdit, type PartAt, WRITE_FAILED } from "#src/components/organigram/part-settings";
+import {
+  type MakeEdit,
+  type PartAt,
+  useCommit,
+  usePendingChoice,
+  useSelectChoice,
+  WRITE_FAILED,
+} from "#src/components/organigram/part-settings";
 import { Button } from "#src/components/ui/button";
 import { FieldDescription, FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -44,6 +51,11 @@ const MODES: { value: Mode; label: string }[] = [
   { value: "expression", label: "Expression" },
 ];
 
+const YES_NO: { value: string; label: string }[] = [
+  { value: "true", label: "Oui" },
+  { value: "false", label: "Non" },
+];
+
 /** Where a name comes from, as its group in the list of references. */
 const ORIGINS: Record<ScopeName["origin"], string> = {
   input: "Entrée",
@@ -52,31 +64,44 @@ const ORIGINS: Record<ScopeName["origin"], string> = {
   wait: "Événements reçus",
   loop: "Boucle",
   variable: "Variables",
+  module: "Ce fichier",
 };
 
-/** The headers an HTTP step often sends. */
-const HEADERS = ["Accept", "Authorization", "Content-Type", "Idempotency-Key"];
+/**
+ * The headers an HTTP step often sends. Not Idempotency-Key nor Content-Type: the engine sends
+ * them itself, the key of the step and the JSON of the body, and one given here would replace it.
+ */
+const HEADERS = ["Accept", "Authorization"];
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+const NOT_A_NUMBER = "Un nombre s'écrit en chiffres, avec une virgule ou un point : 2,5.";
+const TOO_BIG = "Ce nombre est trop grand : écrivez-le en expression.";
 
 interface Suggestion {
   value: string;
   hint?: string | undefined;
 }
 
-/** The names a reference can take, by where they come from; the input with its fields. */
+/** Suggestions under a label; an empty label, a list of one group. */
+interface SuggestionGroup {
+  value: string;
+  items: Suggestion[];
+}
+
+/** The names a reference can take, by where they come from; the whole input with its fields. */
 function referenceGroups(names: readonly ScopeName[], inputFields: readonly string[]) {
   const groups = new Map<string, Suggestion[]>();
   for (const name of names) {
     const group = ORIGINS[name.origin];
     const items = groups.get(group) ?? [];
     items.push({ value: name.name, hint: name.type });
-    if (name.origin === "input") {
+    if (name.origin === "input" && name.whole) {
       for (const field of inputFields) items.push({ value: `${name.name}.${field}` });
     }
     groups.set(group, items);
   }
-  return [...groups].map(([value, items]) => ({ value, items }));
+  return [...groups].map(([value, items]): SuggestionGroup => ({ value, items }));
 }
 
 /** What a value is, as the writer takes it. */
@@ -111,8 +136,20 @@ function draftsOf(value: Value | undefined) {
 
 type Drafts = ReturnType<typeof draftsOf>;
 
-/** What the drafts of a mode give, or nothing yet. */
-function inputFrom(mode: Mode, drafts: Drafts): ValueInput | undefined {
+/**
+ * A number as typed: a decimal one, with a point or a comma, as written in French. Anything else
+ * is said here, before the writer: an exponent, a hexadecimal, a number beyond those JavaScript
+ * holds exactly are written as expressions.
+ */
+function numberFrom(typed: string): ValueInput | string {
+  const decimal = typed.replace(",", ".");
+  if (!/^-?\d+(?:\.\d+)?$/.test(decimal)) return NOT_A_NUMBER;
+  const number = Number(decimal);
+  return Math.abs(number) > Number.MAX_SAFE_INTEGER ? TOO_BIG : { fixed: number };
+}
+
+/** What the drafts of a mode give, why they cannot be written, or nothing yet. */
+function inputFrom(mode: Mode, drafts: Drafts): ValueInput | string | undefined {
   switch (mode) {
     case "reference":
       return drafts.reference.trim() === "" ? undefined : { reference: drafts.reference.trim() };
@@ -123,7 +160,7 @@ function inputFrom(mode: Mode, drafts: Drafts): ValueInput | undefined {
         case "text":
           return { fixed: drafts.text };
         case "number":
-          return drafts.number.trim() === "" ? undefined : { fixed: Number(drafts.number.trim()) };
+          return drafts.number.trim() === "" ? undefined : numberFrom(drafts.number.trim());
         case "boolean":
           return { fixed: drafts.boolean === "true" };
         case "null":
@@ -132,10 +169,149 @@ function inputFrom(mode: Mode, drafts: Drafts): ValueInput | undefined {
   }
 }
 
+/** Whether the list of a field of names is open, and a name in it chosen with the keyboard. */
+interface ListState {
+  open: boolean;
+  highlighted: boolean;
+}
+
+const CLOSED: ListState = { open: false, highlighted: false };
+
+/** A key pressed in a field of names, with Base UI's way to keep its own handler from running. */
+type NamesKeyEvent = React.KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void };
+
+/**
+ * A field that offers names as one types, by group. Its list opens only with a name in it: an
+ * open list hides the rest of the drawer from a screen reader, and one with nothing to show
+ * would hide it for nothing. With no name to offer at all, it is a plain field. Échap closes the
+ * list, and nothing more; with the list closed, it is the field's (`onKeyDown`).
+ */
+function NamesField({
+  groups,
+  value,
+  onChange,
+  onPick,
+  onKeyDown,
+  onBlur,
+  inputRef,
+  ...input
+}: {
+  groups: readonly SuggestionGroup[];
+  value: string;
+  onChange: (value: string) => void;
+  /** A name picked in the list. */
+  onPick?: (value: string) => void;
+  onKeyDown: (event: NamesKeyEvent, list: ListState) => void;
+  onBlur?: () => void;
+  inputRef?: React.Ref<HTMLInputElement>;
+} & Omit<React.ComponentProps<"input">, "value" | "onChange" | "onKeyDown" | "onBlur" | "ref">) {
+  const filter = Autocomplete.useFilter();
+  const [open, setOpen] = useState(false);
+  const highlighted = useRef<Suggestion | undefined>(undefined);
+  const query = value.trim();
+  const shown = useMemo(
+    () =>
+      groups
+        .map((group) => ({
+          ...group,
+          items: group.items.filter((item) => filter.contains(item, query, (one) => one.value)),
+        }))
+        .filter((group) => group.items.length > 0),
+    [groups, query, filter],
+  );
+  if (!groups.some((group) => group.items.length > 0)) {
+    return (
+      <Input
+        ref={inputRef}
+        {...input}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => onKeyDown(event, CLOSED)}
+        onBlur={onBlur}
+      />
+    );
+  }
+  const listOpen = open && shown.length > 0;
+  return (
+    <Autocomplete.Root
+      items={groups}
+      filteredItems={shown}
+      value={value}
+      open={listOpen}
+      onOpenChange={setOpen}
+      readOnly={input.readOnly}
+      itemToStringValue={(item: Suggestion) => item.value}
+      onItemHighlighted={(item) => {
+        highlighted.current = item;
+      }}
+      onValueChange={(next, details) => {
+        onChange(next);
+        if (details.reason === "item-press") onPick?.(next);
+      }}
+    >
+      <Autocomplete.Input
+        ref={inputRef}
+        render={<Input />}
+        {...input}
+        onBlur={onBlur}
+        onKeyDown={(event: NamesKeyEvent) => {
+          if (event.key === "Escape") {
+            // Never Base UI's: with the list closed, it empties the field.
+            event.preventBaseUIHandler?.();
+            if (listOpen) {
+              event.preventDefault();
+              setOpen(false);
+              return;
+            }
+          }
+          onKeyDown(event, { open: listOpen, highlighted: listOpen && !!highlighted.current });
+        }}
+      />
+      <Autocomplete.Portal>
+        <Autocomplete.Positioner className="z-50 outline-hidden" sideOffset={4} align="start">
+          <Autocomplete.Popup className="w-[max(var(--anchor-width),16rem)] max-w-(--available-width) rounded-[10px] border bg-popover py-1 text-popover-foreground shadow-lg">
+            <Autocomplete.List className="max-h-[min(18rem,var(--available-height))] overflow-y-auto overscroll-contain">
+              {(group: SuggestionGroup) => (
+                <Autocomplete.Group key={group.value} items={group.items} className="py-1">
+                  {group.value !== "" && (
+                    <Autocomplete.GroupLabel className="px-3 py-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
+                      {group.value}
+                    </Autocomplete.GroupLabel>
+                  )}
+                  <Autocomplete.Collection>
+                    {(item: Suggestion) => (
+                      <Autocomplete.Item
+                        key={item.value}
+                        value={item}
+                        className={cn(
+                          menuItem,
+                          "mx-1 flex justify-between gap-3 px-2 font-mono text-xs",
+                        )}
+                      >
+                        <span className="truncate">{item.value}</span>
+                        {item.hint && (
+                          <span className="truncate text-muted-foreground">{item.hint}</span>
+                        )}
+                      </Autocomplete.Item>
+                    )}
+                  </Autocomplete.Collection>
+                </Autocomplete.Group>
+              )}
+            </Autocomplete.List>
+          </Autocomplete.Popup>
+        </Autocomplete.Positioner>
+      </Autocomplete.Portal>
+    </Autocomplete.Root>
+  );
+}
+
 /**
  * A value: a reference to a name the code has there (picked in a list, or typed), a fixed value
- * of a type, or an expression. It is written when its field is left, on Entrée, when a name is
- * picked, or when a choice of type or of yes and no changes; it says there why it could not be.
+ * of a type, or an expression. What is typed is written when its field is left or on Entrée, a
+ * name when it is picked, yes or no and null when they are chosen; a field left untouched writes
+ * nothing. It says there why it could not be. Échap puts the value back as the code says it, and
+ * leaves the drawer open; with the list of names open, it closes the list only. Read only, it is
+ * still read in full, and reached with the keyboard.
  */
 export function ValueEditor({
   label,
@@ -152,66 +328,90 @@ export function ValueEditor({
   names: readonly ScopeName[];
   inputFields: readonly string[];
   hint?: ReactNode;
+  /** Read only: nothing is written. */
   disabled: boolean;
   onCommit: (value: ValueInput) => Promise<string | undefined>;
 }) {
   const id = useId();
+  const group = useRef<HTMLDivElement>(null);
+  // Written from inside it: when the code reads the value back as another kind, the input it was
+  // in goes, and the focus goes to the one there now, not to the page.
+  const refocus = useRef(false);
   const [mode, setMode] = useState<Mode>(value?.kind ?? "reference");
   const [drafts, setDrafts] = useState(() => draftsOf(value));
-  const [shown, setShown] = useState(value?.code);
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  // What was written last, until the code is read again with it: not written twice.
-  const [sent, setSent] = useState<string>();
-  if (value?.code !== shown) {
-    setShown(value?.code);
-    setMode(value?.kind ?? "reference");
-    setDrafts(draftsOf(value));
-    setError(undefined);
-    setSent(undefined);
-  }
+  // Something typed since the value was last put back: only then does leaving the field write.
+  const [touched, setTouched] = useState(false);
+  const current = JSON.stringify(inputOf(value)) ?? "";
+  const { busy, error, setError, commit, putBack, fieldProps } = useCommit<ValueInput>({
+    current,
+    disabled,
+    onCommit,
+    onSync: () => {
+      setMode(value?.kind ?? "reference");
+      setDrafts(draftsOf(value));
+      setTouched(false);
+    },
+  });
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const there =
+      document.getElementById(id) ?? group.current?.querySelector<HTMLElement>("select, input");
+    there?.focus();
+  }, [current, id]);
   const groups = useMemo(() => referenceGroups(names, inputFields), [names, inputFields]);
   const draft = (change: Partial<Drafts>) => {
-    setDrafts((current) => ({ ...current, ...change }));
+    setDrafts((now) => ({ ...now, ...change }));
+    setTouched(true);
     setError(undefined);
   };
-  const commit = async (next = inputFrom(mode, drafts)) => {
-    const key = JSON.stringify(next);
-    if (disabled || busy || !next || key === JSON.stringify(inputOf(value)) || key === sent) {
+  /** Writes what is given, or what the drafts of the mode give; says why a draft cannot be. */
+  const write = (next: ValueInput | string | undefined = inputFrom(mode, drafts)) => {
+    if (typeof next === "string") {
+      setError(next);
       return;
     }
-    setBusy(true);
-    try {
-      const why = await onCommit(next);
-      setError(why);
-      if (why === undefined) setSent(key);
-    } catch (failure) {
-      console.error(failure);
-      setError(WRITE_FAILED);
-    } finally {
-      setBusy(false);
-    }
+    if (next === undefined) return;
+    // The same code, said as another kind: there is nothing to write.
+    const code =
+      "reference" in next ? next.reference : "expression" in next ? next.expression : undefined;
+    if (code !== undefined && code === value?.code) return;
+    if (group.current?.contains(document.activeElement)) refocus.current = true;
+    commit(next);
   };
-  const keys = (event: React.KeyboardEvent<HTMLInputElement>) => {
+  const keys = (event: React.KeyboardEvent<HTMLInputElement>, list: ListState = CLOSED) => {
     if (event.key === "Enter") {
+      // A name chosen in the list: picking it writes it, and only it.
+      if (list.highlighted) return;
       event.preventDefault();
-      void commit();
+      write();
+    } else if (event.key === "Escape" && !list.open) {
+      event.preventDefault();
+      event.stopPropagation();
+      putBack();
     }
   };
-  const describedBy = [hint !== undefined && `${id}-hint`, error && `${id}-error`]
-    .filter(Boolean)
-    .join(" ");
+  const leave = () => {
+    if (touched) write();
+  };
+  const typeSelect = useSelectChoice((type, written) => {
+    const next = { ...drafts, type: type as FixedType };
+    setDrafts(next);
+    setError(undefined);
+    // Yes, no and null have nothing more to type.
+    if (written && (type === "boolean" || type === "null")) write(inputFrom("fixed", next));
+  });
   const field = {
     id,
-    disabled,
-    // While it is written: read only, not disabled, so that it keeps the focus.
-    readOnly: busy,
-    "aria-busy": busy || undefined,
-    "aria-invalid": error ? true : undefined,
-    "aria-describedby": describedBy || undefined,
+    "data-value": "",
+    ...fieldProps(id, hint !== undefined),
+    readOnly: disabled || busy,
   };
   return (
     <div
+      ref={group}
       role="group"
       aria-labelledby={`${id}-label`}
       data-invalid={error ? true : undefined}
@@ -233,61 +433,23 @@ export function ValueEditor({
           disabled={disabled}
           onChange={(next) => {
             setMode(next);
+            setTouched(false);
             setError(undefined);
           }}
         />
       </div>
       {mode === "reference" && (
-        <Autocomplete.Root
-          items={groups}
+        <NamesField
+          {...field}
+          groups={groups}
           value={drafts.reference}
-          itemToStringValue={(item: Suggestion) => item.value}
-          onValueChange={(next, details) => {
-            draft({ reference: next });
-            // A name picked in the list is written at once.
-            if (details.reason === "item-press") void commit({ reference: next });
-          }}
-        >
-          <Autocomplete.Input
-            {...field}
-            placeholder="Choisir une valeur"
-            className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/14"
-            onBlur={() => void commit()}
-            onKeyDown={keys}
-          />
-          <Autocomplete.Portal>
-            <Autocomplete.Positioner className="z-50 outline-hidden" sideOffset={4} align="start">
-              <Autocomplete.Popup className="w-[max(var(--anchor-width),16rem)] max-w-(--available-width) rounded-[10px] border bg-popover py-1 text-popover-foreground shadow-lg data-empty:hidden">
-                <Autocomplete.List className="max-h-[min(18rem,var(--available-height))] overflow-y-auto overscroll-contain">
-                  {(group: { value: string; items: Suggestion[] }) => (
-                    <Autocomplete.Group key={group.value} items={group.items} className="py-1">
-                      <Autocomplete.GroupLabel className="px-3 py-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
-                        {group.value}
-                      </Autocomplete.GroupLabel>
-                      <Autocomplete.Collection>
-                        {(item: Suggestion) => (
-                          <Autocomplete.Item
-                            key={item.value}
-                            value={item}
-                            className={cn(
-                              menuItem,
-                              "mx-1 flex justify-between gap-3 px-2 font-mono text-xs",
-                            )}
-                          >
-                            <span className="truncate">{item.value}</span>
-                            {item.hint && (
-                              <span className="truncate text-muted-foreground">{item.hint}</span>
-                            )}
-                          </Autocomplete.Item>
-                        )}
-                      </Autocomplete.Collection>
-                    </Autocomplete.Group>
-                  )}
-                </Autocomplete.List>
-              </Autocomplete.Popup>
-            </Autocomplete.Positioner>
-          </Autocomplete.Portal>
-        </Autocomplete.Root>
+          placeholder="Choisir une valeur"
+          className="font-mono"
+          onChange={(next) => draft({ reference: next })}
+          onPick={(next) => write({ reference: next })}
+          onKeyDown={keys}
+          onBlur={leave}
+        />
       )}
       {mode === "fixed" && (
         <div className="flex gap-2">
@@ -296,14 +458,7 @@ export function ValueEditor({
             value={drafts.type}
             disabled={disabled}
             wrapperClassName="w-28 shrink-0"
-            onChange={(event) => {
-              const type = event.target.value as FixedType;
-              const next = { ...drafts, type };
-              setDrafts(next);
-              setError(undefined);
-              // Yes, no and null have nothing more to type.
-              if (type === "boolean" || type === "null") void commit(inputFrom("fixed", next));
-            }}
+            {...typeSelect}
           >
             <option value="text">Texte</option>
             <option value="number">Nombre</option>
@@ -315,7 +470,7 @@ export function ValueEditor({
               {...field}
               value={drafts.text}
               onChange={(event) => draft({ text: event.target.value })}
-              onBlur={() => void commit()}
+              onBlur={leave}
               onKeyDown={keys}
             />
           )}
@@ -325,24 +480,25 @@ export function ValueEditor({
               value={drafts.number}
               inputMode="decimal"
               onChange={(event) => draft({ number: event.target.value })}
-              onBlur={() => void commit()}
+              onBlur={leave}
               onKeyDown={keys}
             />
           )}
           {drafts.type === "boolean" && (
-            <Select
-              {...field}
+            <Segmented
+              label={`${label} : oui ou non`}
+              size="sm"
               value={drafts.boolean}
-              wrapperClassName="flex-1"
-              onChange={(event) => {
-                const next = { ...drafts, boolean: event.target.value };
+              options={YES_NO}
+              disabled={disabled}
+              aria-describedby={field["aria-describedby"]}
+              className="self-center"
+              onChange={(boolean) => {
+                const next = { ...drafts, boolean };
                 setDrafts(next);
-                void commit(inputFrom("fixed", next));
+                write(inputFrom("fixed", next));
               }}
-            >
-              <option value="true">Oui (true)</option>
-              <option value="false">Non (false)</option>
-            </Select>
+            />
           )}
         </div>
       )}
@@ -353,7 +509,7 @@ export function ValueEditor({
           placeholder="input.amount > 100"
           className="font-mono"
           onChange={(event) => draft({ expression: event.target.value })}
-          onBlur={() => void commit()}
+          onBlur={leave}
           onKeyDown={keys}
         />
       )}
@@ -369,55 +525,21 @@ export function ValueEditor({
   );
 }
 
-/** A name typed or picked among those an event has. */
-function NameInput({
-  value,
-  known,
-  disabled,
-  onChange,
-}: {
-  value: string;
-  known: readonly string[];
-  disabled: boolean;
-  onChange: (name: string) => void;
-}) {
-  return (
-    <Autocomplete.Root
-      items={known as string[]}
-      value={value}
-      onValueChange={(next) => onChange(next)}
-    >
-      <Autocomplete.Input
-        aria-label="Nom du champ"
-        placeholder="Nom du champ"
-        disabled={disabled}
-        className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/14"
-      />
-      <Autocomplete.Portal>
-        <Autocomplete.Positioner className="z-50 outline-hidden" sideOffset={4} align="start">
-          <Autocomplete.Popup className="w-(--anchor-width) rounded-[10px] border bg-popover py-1 text-popover-foreground shadow-lg data-empty:hidden">
-            <Autocomplete.List className="max-h-[min(14rem,var(--available-height))] overflow-y-auto">
-              {(name: string) => (
-                <Autocomplete.Item
-                  key={name}
-                  value={name}
-                  className={cn(menuItem, "mx-1 px-2 font-mono text-xs")}
-                >
-                  {name}
-                </Autocomplete.Item>
-              )}
-            </Autocomplete.List>
-          </Autocomplete.Popup>
-        </Autocomplete.Positioner>
-      </Autocomplete.Portal>
-    </Autocomplete.Root>
-  );
-}
+/** Where the focus of a list of fields goes once what it waits for is drawn. */
+type FocusTo =
+  | { to: "name" }
+  | { to: "add" }
+  /** The field just added, once its row is there. */
+  | { to: "field"; name: string }
+  /** The field taken off, once its row is gone: the next one, or the button that adds one. */
+  | { to: "gone"; name: string; next: string | undefined };
 
 /**
  * The fields of an object the code writes (what an emission sends, what a wait matches, the
  * headers and the body of a request): each a value, taken off with its button; a new one is
- * named, then given its value, and written then.
+ * named, then given its value, and written then. A name the object has is refused. The buttons
+ * wait while a field is written or taken off, and the focus never falls to the page: it goes to
+ * the name of a field to add, back to the button, to the field added, to the next one.
  */
 export function FieldsEditor({
   label,
@@ -436,25 +558,93 @@ export function FieldsEditor({
   names: readonly ScopeName[];
   inputFields: readonly string[];
   hint?: ReactNode;
+  /** Read only: nothing is added, changed or taken off. */
   disabled: boolean;
   /** Sets a field, or takes it off (`value` undefined). */
   onSet: (name: string, value: ValueInput | undefined) => Promise<string | undefined>;
 }) {
   const id = useId();
+  const section = useRef<HTMLElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const focusTo = useRef<FocusTo | undefined>(undefined);
   const [adding, setAdding] = useState<string>();
+  // The field added, until the code is read again with it: its row stays until then.
+  const [added, setAdded] = useState<string>();
+  const [addBusy, setAddBusy] = useState(false);
+  // The field taken off, until its row goes.
+  const [removing, setRemoving] = useState<string>();
   const [error, setError] = useState<string>();
   const list = fields && "fields" in fields ? fields.fields : [];
   const free = known.filter((name) => !list.some((field) => field.name === name));
-  const takeOff = async (name: string) => {
+  if (added !== undefined && list.some((field) => field.name === added)) {
+    setAdded(undefined);
+    setAdding(undefined);
+  }
+  if (removing !== undefined && !list.some((field) => field.name === removing)) {
+    setRemoving(undefined);
+  }
+  useLayoutEffect(() => {
+    const want = focusTo.current;
+    const root = section.current;
+    if (!want || !root) return;
+    const row = (name: string) =>
+      [...root.querySelectorAll<HTMLElement>("[data-field]")].find(
+        (element) => element.dataset.field === name,
+      );
+    // Only when the focus fell to the page: not taken from where it went meanwhile.
+    const lost = () => document.activeElement === null || document.activeElement === document.body;
+    switch (want.to) {
+      case "name":
+      case "add": {
+        const target = want.to === "name" ? nameInput.current : addButton.current;
+        if (!target) return;
+        focusTo.current = undefined;
+        target.focus();
+        return;
+      }
+      case "field": {
+        const there = row(want.name);
+        if (!there) return;
+        focusTo.current = undefined;
+        if (lost()) {
+          (
+            there.querySelector<HTMLElement>("[data-value]") ??
+            there.querySelector<HTMLElement>("input, select")
+          )?.focus();
+        }
+        return;
+      }
+      case "gone": {
+        if (row(want.name)) return;
+        focusTo.current = undefined;
+        if (!lost()) return;
+        const next = want.next === undefined ? undefined : row(want.next);
+        (next?.querySelector<HTMLElement>("[data-take-off]") ?? addButton.current)?.focus();
+      }
+    }
+  });
+  const takeOff = async (name: string, next: string | undefined) => {
+    setRemoving(name);
+    setError(undefined);
     try {
-      setError(await onSet(name, undefined));
+      const why = await onSet(name, undefined);
+      setError(why);
+      if (why === undefined) focusTo.current = { to: "gone", name, next };
+      else setRemoving(undefined);
     } catch (failure) {
       console.error(failure);
       setError(WRITE_FAILED);
+      setRemoving(undefined);
     }
   };
+  const cancel = () => {
+    setAdding(undefined);
+    focusTo.current = { to: "add" };
+  };
+  const waiting = addBusy || added !== undefined || removing !== undefined;
   return (
-    <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
+    <section ref={section} aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
       <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
         {label}
       </h3>
@@ -466,76 +656,177 @@ export function FieldsEditor({
         </p>
       ) : (
         <>
-          {list.map((field) => (
-            <div key={field.name} className="flex items-start gap-1 rounded-md border p-2">
+          {list.map((field, index) => (
+            <div
+              key={field.name}
+              data-field={field.name}
+              className="flex items-start gap-1 rounded-md border p-2"
+            >
               <div className="min-w-0 flex-1">
                 <ValueEditor
                   label={field.name}
                   value={field.value}
                   names={names}
                   inputFields={inputFields}
-                  disabled={disabled}
+                  disabled={disabled || removing === field.name}
                   onCommit={(value) => onSet(field.name, value)}
                 />
               </div>
-              <IconButton
-                label={`Retirer le champ ${field.name}`}
-                disabled={disabled}
-                onClick={() => void takeOff(field.name)}
-              >
-                <X aria-hidden />
-              </IconButton>
+              {!disabled && (
+                <IconButton
+                  label={`Retirer le champ ${field.name}`}
+                  data-take-off=""
+                  disabled={waiting}
+                  onClick={() =>
+                    void takeOff(field.name, (list[index + 1] ?? list[index - 1])?.name)
+                  }
+                >
+                  <X aria-hidden />
+                </IconButton>
+              )}
             </div>
           ))}
           {adding !== undefined ? (
             <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
-              <NameInput
+              <NamesField
+                inputRef={nameInput}
+                groups={[{ value: "", items: free.map((name) => ({ value: name })) }]}
                 value={adding}
-                known={free}
-                disabled={disabled}
+                aria-label="Nom du champ"
+                placeholder="Nom du champ"
+                className="font-mono"
+                readOnly={addBusy || added !== undefined}
                 onChange={(name) => setAdding(name)}
+                onKeyDown={(event, state) => {
+                  if (event.key === "Enter" && !state.highlighted) event.preventDefault();
+                  if (event.key === "Escape" && !waiting) {
+                    // Échap gives up the field, and leaves the drawer open.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancel();
+                  }
+                }}
               />
               <ValueEditor
                 label={adding.trim() || "Valeur"}
                 value={undefined}
                 names={names}
                 inputFields={inputFields}
-                disabled={disabled}
+                disabled={disabled || added !== undefined}
                 onCommit={async (value) => {
                   const name = adding.trim();
                   if (name === "") return "Donnez d'abord un nom au champ.";
-                  const why = await onSet(name, value);
-                  if (why === undefined) setAdding(undefined);
-                  return why;
+                  if (list.some((field) => field.name === name)) return "Ce champ existe déjà.";
+                  setAddBusy(true);
+                  try {
+                    const why = await onSet(name, value);
+                    if (why === undefined) {
+                      setAdded(name);
+                      focusTo.current = { to: "field", name };
+                    }
+                    return why;
+                  } finally {
+                    setAddBusy(false);
+                  }
                 }}
               />
               <Button
                 variant="ghost"
                 size="sm"
                 className="self-start"
-                onClick={() => setAdding(undefined)}
+                disabled={addBusy || added !== undefined}
+                onClick={cancel}
               >
                 Annuler
               </Button>
             </div>
           ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="self-start"
-              disabled={disabled}
-              onClick={() => {
-                setAdding(free[0] ?? "");
-                setError(undefined);
-              }}
-            >
-              <Plus aria-hidden /> Ajouter un champ
-            </Button>
+            !disabled && (
+              <Button
+                ref={addButton}
+                variant="ghost"
+                size="sm"
+                className="self-start"
+                disabled={removing !== undefined}
+                onClick={() => {
+                  setAdding(free[0] ?? "");
+                  setError(undefined);
+                  focusTo.current = { to: "name" };
+                }}
+              >
+                <Plus aria-hidden /> Ajouter un champ
+              </Button>
+            )
           )}
         </>
       )}
       <FieldError className="text-xs">{error}</FieldError>
     </section>
+  );
+}
+
+/** Said of a value of a request written in code, which the drawer leaves to the Code view. */
+function InCode({ code, then }: { code: string; then: string }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      Écrit en code : <code className="font-mono break-all">{code}</code>. {then}
+    </p>
+  );
+}
+
+/**
+ * The method of an HTTP step: picked in the list, it is written at once; the arrow keys of the
+ * closed list only move it, written on Entrée or when the list is left. It shows until the code
+ * reads it, and a method written outside the list shows as it is.
+ */
+function MethodChoice({
+  method,
+  part,
+  disabled,
+  onEdit,
+}: {
+  method: string | undefined;
+  part: PartAt;
+  disabled: boolean;
+  onEdit: MakeEdit;
+}) {
+  const id = useId();
+  const { choice, error, choose } = usePendingChoice(method ?? "", (next) =>
+    onEdit({ kind: "request", ...part, method: next }),
+  );
+  // Moved to with the keys, not written yet.
+  const [browsed, setBrowsed] = useState<string>();
+  const select = useSelectChoice((value, written) => {
+    if (!written) {
+      setBrowsed(value);
+      return;
+    }
+    setBrowsed(undefined);
+    if (value !== "") choose(value);
+  });
+  return (
+    <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
+      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+        Méthode
+      </label>
+      <Select
+        id={id}
+        value={browsed ?? choice}
+        disabled={disabled}
+        wrapperClassName="w-32"
+        aria-describedby={error ? `${id}-error` : undefined}
+        {...select}
+      >
+        {method === undefined && <option value="">—</option>}
+        {method !== undefined && !METHODS.includes(method) && <option>{method}</option>}
+        {METHODS.map((one) => (
+          <option key={one}>{one}</option>
+        ))}
+      </Select>
+      <FieldError id={`${id}-error`} className="text-xs">
+        {error}
+      </FieldError>
+    </div>
   );
 }
 
@@ -555,49 +846,26 @@ function RequestValues({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
-  const id = useId();
-  const [method, setMethod] = useState<string>();
-  const [error, setError] = useState<string>();
+  if (request.code !== undefined) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Ses options sont écrites en code :{" "}
+        <code className="font-mono break-all">{request.code}</code>. Modifiez-les dans la vue Code.
+      </p>
+    );
+  }
   const set = (where: FieldsIn) => (name: string, value: ValueInput | undefined) =>
     onEdit({ kind: "field", ...part, in: where, name, value });
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
-        <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
-          Méthode
-        </label>
-        <Select
-          id={id}
-          value={method ?? request.method ?? ""}
-          disabled={disabled}
-          wrapperClassName="w-32"
-          aria-describedby={error ? `${id}-error` : undefined}
-          onChange={(event) => {
-            const next = event.target.value;
-            setMethod(next);
-            setError(undefined);
-            void onEdit({ kind: "request", ...part, method: next }).then(
-              (why) => {
-                if (why !== undefined) setError(why);
-                setMethod(undefined);
-              },
-              (failure: unknown) => {
-                console.error(failure);
-                setError(WRITE_FAILED);
-                setMethod(undefined);
-              },
-            );
-          }}
-        >
-          {request.method === undefined && <option value="">—</option>}
-          {METHODS.map((one) => (
-            <option key={one}>{one}</option>
-          ))}
-        </Select>
-        <FieldError id={`${id}-error`} className="text-xs">
-          {error}
-        </FieldError>
-      </div>
+      {request.methodCode !== undefined ? (
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">Méthode</span>
+          <InCode code={request.methodCode} then="Modifiez-la dans la vue Code." />
+        </div>
+      ) : (
+        <MethodChoice method={request.method} part={part} disabled={disabled} onEdit={onEdit} />
+      )}
       <ValueEditor
         label="Adresse"
         value={request.url}
@@ -639,9 +907,12 @@ function RequestValues({
 const placeOfValues = (node: OutlineNode) =>
   node.kind === "step" && node.request ? node.request.at.from : node.at.from;
 
-/** Whether the drawer writes values for this part. */
+/**
+ * Whether the drawer writes values for this part. Not the condition of an if that calls a step
+ * (`await this.isPaid()`): written over, the step would go with it; the drawer shows it as it is.
+ */
 export const hasValues = (node: OutlineNode) =>
-  (node.kind === "if" && node.test !== undefined) ||
+  (node.kind === "if" && node.test !== undefined && node.checks.length === 0) ||
   node.kind === "emit" ||
   node.kind === "wait" ||
   (node.kind === "step" && node.request !== undefined && !node.calls);
@@ -657,12 +928,14 @@ export function PartValues({
   node: OutlineNode;
   part: PartAt;
   context: ValuesContext;
+  /** Read only: shown, nothing written. */
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
   const offset = placeOfValues(node);
   const names = useMemo(() => context.namesAt(offset), [context, offset]);
   const { inputFields } = context;
+  if (!hasValues(node)) return null;
   switch (node.kind) {
     case "if":
       return node.test ? (
@@ -702,7 +975,7 @@ export function PartValues({
         />
       );
     case "step":
-      return node.request && !node.calls ? (
+      return node.request ? (
         <RequestValues
           request={node.request}
           part={part}

@@ -1,5 +1,5 @@
 import type { Edit, OutlineNode } from "@repo/element-index";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
@@ -34,6 +34,201 @@ const writtenInCode = (asCode: string) => (
 
 /** Said when an edit failed without a word from the writer: an error of the console. */
 export const WRITE_FAILED = "Cette modification n'a pas pu s'écrire : faites-la dans la vue Code.";
+
+/** A write on its way, or the one given while it is: what is written, and how. */
+interface Write<T> {
+  next: T;
+  key: string;
+  onCommit: (next: T) => Promise<string | undefined>;
+}
+
+/**
+ * How a field of the drawer writes what is typed in it: once at a time, not twice the same, nor
+ * what the code already says. A value given while a write is on its way is written after it, the
+ * last one only. When the code says something new, `onSync` puts the drafts back to it, and the
+ * error goes; `putBack` does the same on Échap.
+ */
+export function useCommit<T>({
+  current,
+  disabled,
+  onCommit,
+  onSync,
+}: {
+  /** What the code says, as a key: `next` is not written when its key is that one. */
+  current: string;
+  disabled: boolean;
+  onCommit: (next: T) => Promise<string | undefined>;
+  /** Puts the drafts back to what the code says. */
+  onSync: () => void;
+}) {
+  const [shown, setShown] = useState(current);
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  // What was written last, until the code is read again with it: not written twice.
+  const [sent, setSent] = useState<string>();
+  // The key of the write on its way, set in the same event: two commits of one key press see each
+  // other, and the value on its way given again meanwhile is not written twice.
+  const flying = useRef<string | undefined>(undefined);
+  const queued = useRef<Write<T> | undefined>(undefined);
+  if (current !== shown) {
+    setShown(current);
+    setError(undefined);
+    setSent(undefined);
+    onSync();
+  }
+  const write = async (first: Write<T>) => {
+    flying.current = first.key;
+    setBusy(true);
+    let now: Write<T> | undefined = first;
+    let written: string | undefined;
+    try {
+      while (now !== undefined) {
+        try {
+          const why = await now.onCommit(now.next);
+          setError(why);
+          if (why === undefined) {
+            setSent(now.key);
+            written = now.key;
+          }
+        } catch (failure) {
+          console.error(failure);
+          setError(WRITE_FAILED);
+        }
+        const after: Write<T> | undefined = queued.current;
+        queued.current = undefined;
+        now = after && after.key !== written && after.key !== current ? after : undefined;
+        if (now) flying.current = now.key;
+      }
+    } finally {
+      flying.current = undefined;
+      setBusy(false);
+    }
+  };
+  /** Writes `next`, unless there is nothing to write; after the write on its way, if one is. */
+  const commit = (next: T | undefined, key = JSON.stringify(next)) => {
+    if (disabled || next === undefined || key === current || key === sent) return;
+    if (flying.current !== undefined) {
+      queued.current = key === flying.current ? undefined : { next, key, onCommit };
+      return;
+    }
+    void write({ next, key, onCommit });
+  };
+  const putBack = () => {
+    queued.current = undefined;
+    setError(undefined);
+    onSync();
+  };
+  /** What says the state of the field to whoever is in it. */
+  const fieldProps = (id: string, hasHint: boolean) => {
+    const describedBy = [hasHint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
+    return {
+      // While it is written: read only, not disabled, so that it keeps the focus.
+      readOnly: busy,
+      "aria-busy": busy || undefined,
+      "aria-invalid": error ? true : undefined,
+      "aria-describedby": describedBy || undefined,
+    };
+  };
+  return { busy, error, setError, commit, putBack, fieldProps };
+}
+
+/**
+ * A choice written in the code when it changes: it shows at once, and until the code reads it.
+ * One chosen while another is written is written after it, the last one only.
+ */
+export function usePendingChoice<Value extends string>(
+  value: Value,
+  onChange: (next: Value) => Promise<string | undefined>,
+) {
+  const [pending, setPending] = useState<Value>();
+  const [writing, setWriting] = useState(false);
+  const [error, setError] = useState<string>();
+  const [shown, setShown] = useState(value);
+  // The choice on its way: chosen again meanwhile, it is not written twice.
+  const flying = useRef<Value | undefined>(undefined);
+  const queued = useRef<Value | undefined>(undefined);
+  // The code reads the choice again: it shows what the code says from then on. Not when the edit
+  // lands, a reading before the code has it, or the choice would flip back for a moment; nor
+  // while another choice is written.
+  if (value !== shown) {
+    setShown(value);
+    setError(undefined);
+    if (!writing) setPending(undefined);
+  }
+  const write = async (first: Value) => {
+    flying.current = first;
+    setWriting(true);
+    let now: Value | undefined = first;
+    while (now !== undefined) {
+      let why: string | undefined;
+      try {
+        why = await onChange(now);
+      } catch (failure) {
+        console.error(failure);
+        why = WRITE_FAILED;
+      }
+      now = queued.current;
+      queued.current = undefined;
+      flying.current = now;
+      if (why !== undefined) {
+        setError(why);
+        if (now === undefined) setPending(undefined);
+      }
+    }
+    setWriting(false);
+  };
+  const choose = (next: Value) => {
+    if (next === (pending ?? value)) return;
+    setPending(next);
+    setError(undefined);
+    if (flying.current === undefined) void write(next);
+    else queued.current = next === flying.current ? undefined : next;
+  };
+  return { choice: pending ?? value, error, choose };
+}
+
+/** The keys that move the choice of a closed select, at each key on Windows. */
+const BROWSING = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+/**
+ * The handlers of a select of the system whose choice is written: a pick in its list writes it
+ * at once (`write` true); the keys that move the choice of the closed select only show it,
+ * written on Entrée or when the select is left.
+ */
+export function useSelectChoice(onPick: (value: string, write: boolean) => void) {
+  const browsing = useRef(false);
+  return {
+    onKeyDown: (event: React.KeyboardEvent<HTMLSelectElement>) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        browsing.current = false;
+        onPick(event.currentTarget.value, true);
+        return;
+      }
+      // A letter goes to the option it starts; a space or Alt opens the list.
+      browsing.current =
+        !event.altKey && (BROWSING.has(event.key) || (event.key.length === 1 && event.key !== " "));
+    },
+    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const write = !browsing.current;
+      browsing.current = false;
+      onPick(event.target.value, write);
+    },
+    onBlur: (event: React.FocusEvent<HTMLSelectElement>) => {
+      browsing.current = false;
+      onPick(event.currentTarget.value, true);
+    },
+  };
+}
 
 /**
  * A setting written in a field: it is written in the code when the field is left or on Entrée,
@@ -72,34 +267,13 @@ function SettingField({
   // A setting written as code starts empty: what is typed is a value of its own.
   const current = value ?? "";
   const [draft, setDraft] = useState(current);
-  const [shown, setShown] = useState(current);
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  // What was written last, until the code is read again with it: not written twice.
-  const [sent, setSent] = useState<string>();
-  if (current !== shown) {
-    setShown(current);
-    setDraft(current);
-    setError(undefined);
-    setSent(undefined);
-  }
-  const commit = async () => {
-    const next = draft.trim();
-    if (disabled || busy || next === current.trim() || next === sent) return;
-    setBusy(true);
-    try {
-      const why = await onCommit(next);
-      setError(why);
-      if (why === undefined) setSent(next);
-    } catch (failure) {
-      console.error(failure);
-      setError(WRITE_FAILED);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { error, setError, commit, putBack, fieldProps } = useCommit<string>({
+    current: current.trim(),
+    disabled,
+    onCommit,
+    onSync: () => setDraft(current),
+  });
   const hasHint = written !== undefined || hint !== undefined;
-  const describedBy = [hasHint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
   return (
     <Field data-invalid={error ? true : undefined} className="gap-1">
       <FieldLabel htmlFor={id} className="text-xs text-muted-foreground">
@@ -111,27 +285,22 @@ function SettingField({
         placeholder={value === undefined && asCode === undefined ? placeholder : undefined}
         inputMode={inputMode}
         disabled={disabled}
-        // While it is written: read only, not disabled, so that it keeps the focus.
-        readOnly={busy}
-        aria-busy={busy || undefined}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy || undefined}
+        {...fieldProps(id, hasHint)}
         className={cn(mono && "font-mono")}
         onChange={(event) => {
           setDraft(event.target.value);
           setError(undefined);
         }}
-        onBlur={() => void commit()}
+        onBlur={() => commit(draft.trim(), draft.trim())}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
-            void commit();
+            commit(draft.trim(), draft.trim());
           } else if (event.key === "Escape" && draft !== current) {
             // The first Échap puts the field back; the next closes the drawer.
             event.preventDefault();
             event.stopPropagation();
-            setDraft(current);
-            setError(undefined);
+            putBack();
           }
         }}
       />
@@ -150,8 +319,8 @@ function SettingField({
 }
 
 /**
- * A choice between two, written in the code when it changes: the choice shows at once, and takes
- * no other until it is written.
+ * A choice between two, written in the code when it changes: the choice shows at once, and until
+ * the code reads it.
  */
 function SettingChoice<Value extends string>({
   label,
@@ -167,20 +336,7 @@ function SettingChoice<Value extends string>({
   onChange: (next: Value) => Promise<string | undefined>;
 }) {
   const id = useId();
-  const [pending, setPending] = useState<Value>();
-  const [error, setError] = useState<string>();
-  const [shown, setShown] = useState(value);
-  // The code reads the choice again: it shows what the code says from then on. Not when the edit
-  // lands, a reading before the code has it, or the choice would flip back for a moment.
-  if (value !== shown) {
-    setShown(value);
-    setError(undefined);
-    setPending(undefined);
-  }
-  const failed = (why: string) => {
-    setError(why);
-    setPending(undefined);
-  };
+  const { choice, error, choose } = usePendingChoice(value, onChange);
   return (
     // Not a Field: it stretches what it holds, and the choice keeps the width of its options.
     <div data-invalid={error ? true : undefined} className="flex flex-col gap-1">
@@ -190,25 +346,12 @@ function SettingChoice<Value extends string>({
       <Segmented
         label={label}
         size="sm"
-        value={pending ?? value}
+        value={choice}
         options={options}
         disabled={disabled}
         aria-describedby={error ? `${id}-error` : undefined}
         className="self-start"
-        onChange={(next) => {
-          if (pending !== undefined || next === value) return;
-          setPending(next);
-          setError(undefined);
-          void onChange(next).then(
-            (why) => {
-              if (why !== undefined) failed(why);
-            },
-            (failure: unknown) => {
-              console.error(failure);
-              failed(WRITE_FAILED);
-            },
-          );
-        }}
+        onChange={choose}
       />
       <FieldError id={`${id}-error`} className="text-xs">
         {error}

@@ -66,6 +66,25 @@ export class Source {
     return typeof value === "string" ? value : undefined;
   }
 
+  /**
+   * The text a string or a template with no `${}` holds, its escapes read (`\n`, `` \` ``,
+   * `\${`): what a description written on several lines says. Undefined for anything else, and
+   * for an escape it does not know (`\u…`, `\x…`).
+   */
+  cooked(node: SyntaxNode | null | undefined): string | undefined {
+    if (node?.name === "String") return this.string(node);
+    if (node?.name !== "TemplateString" || node.getChild("Interpolation")) return undefined;
+    let known = true;
+    const text = this.of(node)
+      .slice(1, -1)
+      .replace(/\\([\s\S])/g, (_, character: string) => {
+        const read = TEMPLATE_ESCAPES[character];
+        if (read === undefined) known = false;
+        return read ?? character;
+      });
+    return known ? text : undefined;
+  }
+
   /** A string, or a template whose `${…}` stay as written: `survey.${index}`. */
   pattern(node: SyntaxNode | null | undefined) {
     if (!node) return undefined;
@@ -138,6 +157,18 @@ export class Source {
     return [...head, this.of(property)];
   }
 }
+
+/** The escapes of a template the reader reads, as what they stand for. */
+const TEMPLATE_ESCAPES: Record<string, string> = {
+  "\\": "\\",
+  "`": "`",
+  $: "$",
+  n: "\n",
+  t: "\t",
+  r: "\r",
+  '"': '"',
+  "'": "'",
+};
 
 /** `"a"` or `'a'`, with its escapes. */
 function unquote(text: string) {

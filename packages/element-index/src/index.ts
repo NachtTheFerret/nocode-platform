@@ -11,6 +11,7 @@ export {
   type TextChange,
   type ValueEdit,
   type ValueInput,
+  type WorkflowEdit,
 } from "./edit";
 export { combine, indexProject, resolveImport } from "./project";
 export { kindOfPath, readFile } from "./read-file";

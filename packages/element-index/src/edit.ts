@@ -3,6 +3,7 @@ import { editSetting } from "./edit-options";
 import { removePart } from "./edit-remove";
 import { renamePart } from "./edit-rename";
 import { editValue } from "./edit-values";
+import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
 import { parseErrors, Source } from "./syntax";
 import type { Reference } from "./types";
@@ -12,8 +13,8 @@ import type { Reference } from "./types";
 // The code a change writes is already formatted, with the indentation of the place it goes.
 // The writer (edit-writer.ts) reads the file once; each kind of edit has its file: the settings
 // (edit-options.ts), the values (edit-values.ts), renaming (edit-rename.ts), removal
-// (edit-remove.ts), insertion (edit-insert.ts), with the names (edit-names.ts) and the imports
-// (edit-imports.ts) they check.
+// (edit-remove.ts), insertion (edit-insert.ts), the settings of the workflow itself
+// (edit-workflow.ts), with the names (edit-names.ts) and the imports (edit-imports.ts) they check.
 
 /** A change of the text, as CodeMirror takes it: the range it replaces, in the text as it was. */
 export interface TextChange {
@@ -91,7 +92,22 @@ export type Edit =
    */
   | ({ kind: "rename"; name: string } & PartAt)
   | { kind: "insert"; place: PartPlace; part: NewPart }
-  | ValueEdit;
+  | ValueEdit
+  | WorkflowEdit;
+
+/**
+ * An edit of the settings of a workflow (V2-workflow-reglages), the workflow named by its place
+ * among those of its file, from 0: its name; its documentation in Markdown (written as a string,
+ * or a template on several lines; empty, it goes); whether a run that fails undoes what its steps
+ * did (yes, the engine's default, says nothing in the code); the event that starts it, with its
+ * input where the file reads the old event's schema; the method and the path of its route.
+ */
+export type WorkflowEdit =
+  | { kind: "workflow-name"; workflow: number; name: string }
+  | { kind: "workflow-description"; workflow: number; description: string }
+  | { kind: "workflow-rollback"; workflow: number; rollbackOnFailure: boolean }
+  | { kind: "workflow-event"; workflow: number; event: Imported }
+  | { kind: "workflow-route"; workflow: number; method?: string; path?: string };
 
 /**
  * A value as the editor gives it (V3-valeur): a reference to a name the code has where the value
@@ -120,7 +136,10 @@ export type ValueEdit =
   | ({ kind: "request"; method?: string; url?: ValueInput } & PartAt);
 
 /** An edit of a setting of a part, made in edit-options.ts. */
-export type SettingEdit = Exclude<Edit, { kind: "remove" | "rename" | "insert" } | ValueEdit>;
+export type SettingEdit = Exclude<
+  Edit,
+  { kind: "remove" | "rename" | "insert" } | ValueEdit | WorkflowEdit
+>;
 
 const BREAKS_CODE = "Cette modification casserait le code : faites-la dans la vue Code.";
 
@@ -149,6 +168,13 @@ function make(writer: Writer, edit: Edit) {
     case "field":
     case "request":
       editValue(writer, edit);
+      break;
+    case "workflow-name":
+    case "workflow-description":
+    case "workflow-rollback":
+    case "workflow-event":
+    case "workflow-route":
+      editWorkflowSetting(writer, edit);
       break;
     default:
       editSetting(writer, edit);

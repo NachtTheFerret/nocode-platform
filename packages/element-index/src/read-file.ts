@@ -205,7 +205,22 @@ function workflowFrom(
     if (node.kind === "wait" && node.event) waits.add(node.event);
   });
   const name = source.string(settings.get("name"));
-  const description = source.string(settings.get("description"));
+  const description = source.cooked(settings.get("description"));
+  const rollback = source.literal(settings.get("rollbackOnFailure"));
+  const rollbackOnFailure = typeof rollback === "boolean" ? rollback : undefined;
+  // What is there, but not as the literal the reader reads.
+  const asCode = Object.fromEntries(
+    (
+      [
+        ["name", name],
+        ["description", description],
+        ["rollbackOnFailure", rollbackOnFailure],
+      ] as const
+    ).flatMap(([setting, read]) => {
+      const node = settings.get(setting);
+      return node && read === undefined ? [[setting, source.of(node).trim()]] : [];
+    }),
+  );
   return {
     kind: "workflow",
     path,
@@ -217,6 +232,8 @@ function workflowFrom(
     version: typeof version === "number" ? version : 1,
     trigger: triggerOf(settings, source, imports),
     ...(description === undefined ? {} : { description }),
+    ...(rollbackOnFailure === undefined ? {} : { rollbackOnFailure }),
+    ...(Object.keys(asCode).length > 0 ? { asCode } : {}),
     declared: {
       emits: source.strings(settings.get("emits")),
       waits: source.strings(settings.get("waits")),

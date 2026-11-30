@@ -342,12 +342,20 @@ accepté de le dire ainsi.
   raison. Sans formateur (l'API ou son formateur ne répond pas), la modification s'écrit de même,
   sans rien dire : elle est déjà au bon retrait.
 - **L'éditeur la prend comme une frappe** : un seul changement dans l'éditeur de code, que Ctrl Z
-  défait ; le brouillon s'enregistre ; les trois vues relisent le fichier. Les modifications
-  s'écrivent une à une. Une modification lue avant qu'une autre n'arrive est reportée sur le
-  nouveau texte, même quand le formateur a changé le fichier au-dessus et au-dessous de sa partie :
-  elle est retrouvée à sa place dans le plan du texte formaté. Une frappe entre-temps la fait
-  refuser, à refaire. Une modification qui arrive quand son fichier n'est plus ouvert s'enregistre
-  dans son brouillon, et la console le dit ; si elle ne peut pas s'écrire, la console le dit aussi.
+  défait ; le brouillon s'enregistre ; les trois vues relisent le fichier. Un texte posé du dehors
+  (le brouillon fusionné, abandonné, le fichier relu) fait repartir l'historique de lui : Ctrl Z ne
+  défait pas une fusion, et ne remet pas un texte que le brouillon ne tient plus. Pendant qu'une
+  fusion du brouillon est en route, rien ne s'écrit dans le fichier, dans aucun de ses volets, même
+  rouvert pendant elle (la vue Code et la documentation en lecture seule ; les réglages et le tiroir
+  désactivés, ce qu'ils tiennent gardé) : une sauvegarde partie après elle, faite sur le texte
+  d'avant, la déferait. Le champ où l'on tape quand elle part est quitté d'abord, et ce qu'il tient
+  est fusionné ; seule la documentation qui attend, le menu « Lien » ouvert, attend la fin de la
+  fusion : le fichier quitté entre-temps la perd, et la console le dit. Les modifications s'écrivent
+  une à une. Une modification lue avant qu'une autre n'arrive est reportée sur le nouveau texte,
+  même quand le formateur a changé le fichier au-dessus et au-dessous de sa partie : elle est
+  retrouvée à sa place dans le plan du texte formaté. Une frappe entre-temps la fait refuser, à
+  refaire. Une modification qui arrive quand son fichier n'est plus ouvert s'enregistre dans son
+  brouillon, et la console le dit ; si elle ne peut pas s'écrire, la console le dit aussi.
 - **Les tests d'aller-retour** deviennent, sur chaque workflow de la démo et des exemples du
   générateur : les essais de chaque étape changent, chaque partie qui a un nom est renommée,
   chaque partie qui n'est pas du code est supprimée, un Dormir s'ajoute après chaque partie, en

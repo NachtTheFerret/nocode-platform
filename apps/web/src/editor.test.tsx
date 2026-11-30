@@ -441,8 +441,16 @@ describe("the drafts of the editor", () => {
     await expect.poll(editorText).toContain("AppModule");
     document.querySelector<HTMLElement>(".cm-content")!.focus();
     await userEvent.keyboard("// essai");
+    // Closing the browser tab while the save waits asks first; once it is saved, no longer.
+    const leaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    await expect.poll(leaving, { timeout: 300 }).toBe(true);
 
     await expect.poll(() => saves.length).toBeGreaterThan(0);
+    await expect.poll(leaving).toBe(false);
     expect(saves.at(-1)).toMatchObject({
       branch: "main",
       path: "apps/api/app.module.ts",
@@ -460,6 +468,32 @@ describe("the drafts of the editor", () => {
     await expect.poll(() => discards).toEqual(["apps/api/app.module.ts"]);
     await expect.poll(editorText).not.toContain("// essai");
     await expect.element(screen.getByRole("treeitem", { name: "app.module.ts" })).toBeVisible();
+    // The text given up starts the history afresh: Ctrl Z, once, brings back nothing, nor saves it.
+    const before = saves.length;
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(editorText()).not.toContain("// essai");
+    expect(saves.length).toBe(before);
+  });
+
+  it("brings back nothing of a file read again with Ctrl Z: its history starts at the new text", async () => {
+    resetDrafts();
+    const path = "apps/api/app.module.ts";
+    const screen = await renderApp(`${editor}?path=${path}`);
+    await expect.poll(editorText).toContain("AppModule");
+    files[path] = `${MODULE}// changé sur la branche\n`;
+    onTestFinished(() => {
+      files[path] = MODULE;
+    });
+    await screen.getByRole("button", { name: "Relire" }).click();
+    await expect.poll(editorText).toContain("// changé sur la branche");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}z{/Control}");
+    // Past the pause before a save.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(editorText()).toContain("// changé sur la branche");
+    expect(saves).toEqual([]);
   });
 
   it("gives the draft up after the save on its way, when the text is back to the file", async () => {

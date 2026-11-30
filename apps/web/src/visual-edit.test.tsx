@@ -4,8 +4,8 @@
 import "./styles.css";
 import * as elementIndex from "@repo/element-index";
 import { HttpResponse, http } from "msw";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { page as browser, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
@@ -489,14 +489,17 @@ const staleDraft = (mergeMs = 200, { path = PAY_ORDER, text = PAY } = {}) => {
       }),
     ),
     http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
-      const body = (await request.json()) as { content: string; base: string };
+      const body = (await request.json()) as { path: string; content: string; base: string };
       saves.push(body.content);
-      draft.bases.push(body.base);
-      draft.stored = body.content;
+      // The save of another file, which a pane of the test before sent as it went: not this draft.
+      if (body.path === path) {
+        draft.bases.push(body.base);
+        draft.stored = body.content;
+      }
       return HttpResponse.json({
         branch: "main",
-        path,
-        content: draft.stored,
+        path: body.path,
+        content: body.content,
         base: body.base,
         ...DRAFTED,
       });
@@ -526,6 +529,16 @@ const staleDraft = (mergeMs = 200, { path = PAY_ORDER, text = PAY } = {}) => {
 /** The text of the editor of code, behind the views. */
 const code = () =>
   [...document.querySelectorAll(".cm-content .cm-line")].map((line) => line.textContent).join("\n");
+
+/** The live region above the tabs of a workflow, which says what the formatter said. */
+const formatStatus = () => {
+  const tabs = document.querySelector('[role="tablist"][aria-label="Parties du workflow"]');
+  const found = [...document.querySelectorAll<HTMLElement>('[role="status"]')].find(
+    (status) => tabs !== null && status.nextElementSibling === tabs.parentElement,
+  );
+  if (!found) throw new Error("No live region above the tabs");
+  return found;
+};
 
 describe("the drawer writes the settings of a part in the code", () => {
   it("writes the attempts of a step in its decorator, reads it again, and saves the draft", async () => {
@@ -627,7 +640,12 @@ describe("the drawer writes the settings of a part in the code", () => {
     await expect.poll(code, SOON).toContain('await sleep("30m", { key: "cool_down" });');
     expect(code()).not.toContain("// formatted");
     // A formatter that cannot be had says nothing.
-    expect(screen.getByRole("complementary").getByRole("status").element().textContent).toBe("");
+    expect(formatStatus().textContent).toBe("");
+    expect(screen.getByRole("complementary").element().textContent).not.toContain(
+      "Écrit sans mise en forme",
+    );
+    // Its save landed: left waiting, the pane gone would send it in the test after.
+    await expect.poll(() => saves.at(-1), SOON).toContain('sleep("30m"');
   });
 
   it("writes the change as written when the file does not format, and says why", async () => {
@@ -635,21 +653,45 @@ describe("the drawer writes the settings of a part in the code", () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
     const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
-    // Where it is said is in the page before it, empty and drawn: a screen reader reads it as it
-    // comes.
-    const region = drawer.getByRole("status").element();
+    // Where it is said is in the page before it, above the tabs, empty and drawn: a screen reader
+    // reads it as it comes. The drawer has no region of its own.
+    const region = formatStatus();
     expect(region.textContent).toBe("");
     expect(getComputedStyle(region).display).not.toBe("none");
+    expect(drawer.getByRole("status").query()).toBeNull();
     await drawer.getByRole("textbox", { name: "Durée" }).fill("30m");
     await userEvent.keyboard("{Enter}");
 
     await expect.poll(code, SOON).toContain('await sleep("30m", { key: "cool_down" });');
     expect(code()).not.toContain("// formatted");
-    await expect
-      .poll(() => region.textContent, SOON)
-      .toBe("Écrit sans mise en forme. Ce code ne se formate pas : Unexpected token.");
-    expect(drawer.getByRole("status").element()).toBe(region);
+    const said = "Écrit sans mise en forme. Ce code ne se formate pas : Unexpected token.";
+    await expect.poll(() => region.textContent, SOON).toBe(said);
+    // Said and shown by the region above the tabs, the drawer open under it; not twice.
+    const shownAbove = () => region.firstElementChild!.getBoundingClientRect().width > 1;
+    expect(shownAbove()).toBe(true);
+    expect(drawer.element().textContent).not.toContain("Écrit sans mise en forme");
     expect(drawer.getByRole("alert").query()).toBeNull();
+    // From one tab or view to another, the region keeps its text and its place: nothing is said
+    // again, and the tabs do not move.
+    const tabs = screen.getByRole("tablist", { name: "Parties du workflow" }).element();
+    const top = tabs.getBoundingClientRect().top;
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(region, { childList: true, characterData: true, subtree: true });
+    for (const name of ["Réglages", "Étapes", "Documentation", "Étapes"]) {
+      const tab = screen.getByRole("tab", { name });
+      await tab.click();
+      await expect.element(tab).toHaveAttribute("aria-selected", "true");
+      expect(shownAbove(), name).toBe(true);
+      expect(tabs.getBoundingClientRect().top, name).toBe(top);
+    }
+    await screen.getByRole("button", { name: "Code", exact: true }).click();
+    await expect.poll(() => document.querySelector(".cm-content")?.checkVisibility()).toBe(true);
+    expect(shownAbove()).toBe(true);
+    expect(tabs.getBoundingClientRect().top).toBe(top);
+    observer.disconnect();
+    expect(changes.map((change) => change.type)).toEqual([]);
+    expect(region.textContent).toBe(said);
     await expect.poll(() => saves.at(-1), SOON).toContain('sleep("30m"');
   });
 
@@ -1973,6 +2015,8 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await event.selectOptions("order.paid");
     await expect.poll(code, SOON).toContain("event: orderPaidEvent.name");
     await expect.poll(() => lost.query(), SOON).toBeNull();
+    // Its save landed: left waiting, the pane gone would send it in the test after.
+    await expect.poll(() => saves.at(-1), SOON).toContain("event: orderPaidEvent.name");
   });
 
   it("says the fields of the event the code was written for that a second new one has not", async () => {
@@ -2011,6 +2055,8 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await event.selectOptions("order.paid");
     await expect.poll(code, SOON).toContain("event: orderPaidEvent.name");
     await expect.poll(() => lost.query(), SOON).toBeNull();
+    // Its save landed: left waiting, the pane gone would send it in the test after.
+    await expect.poll(() => saves.at(-1), SOON).toContain("event: orderPaidEvent.name");
   });
 
   it("says no more of the fields lost once the code is back on the old event, the draft given up", async () => {
@@ -2155,9 +2201,12 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await screen.getByRole("textbox", { name: "Nom" }).fill("Expédier");
     await userEvent.keyboard("{Enter}");
     await expect.poll(code, SOON).toContain('name: "Expédier"');
-    const said = screen.getByText(/^Écrit sans mise en forme/);
+    const region = formatStatus();
+    await expect.poll(() => region.textContent, SOON).toMatch(/^Écrit sans mise en forme/);
+    const said = region.firstElementChild as HTMLElement;
     await expect.element(said).toBeVisible();
-    expect(live).toContain(said.element().closest('[role="status"]'));
+    expect(said.getBoundingClientRect().width).toBeGreaterThan(1);
+    expect(live).toContain(region);
 
     // An Échap typed in another tab is not for the drawer behind it.
     await screen.getByRole("tab", { name: "Documentation" }).click();
@@ -2317,6 +2366,8 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     const draft = staleDraft(1500);
     const screen = await open(PAY_ORDER);
     await screen.getByRole("button", { name: "Code", exact: true }).click();
+    // A save a test before left waiting may land here, on HEAD: only those from the click count.
+    const before = draft.bases.length;
     await screen.getByRole("button", { name: "Fusionner" }).click();
     const content = () => document.querySelector(".cm-content")!;
     // Read only while the server merges, as a screen reader is told; the notice says why.
@@ -2332,12 +2383,79 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     expect(code()).not.toContain("typed during the merge");
     expect(draft.stored).toContain("version: 2");
     // No save of the text of before the merge, on the base of before it.
-    expect(draft.bases).not.toContain(HEAD);
+    expect(draft.bases.slice(before)).not.toContain(HEAD);
     // Merged, the code takes keys again.
     expect(content().getAttribute("aria-readonly")).toBeNull();
     await userEvent.click(content());
     await userEvent.keyboard("{Control>}{End}{/Control}// after");
     await expect.poll(code, SOON).toContain("// after");
+    // Its save landed: left waiting, the pane gone would send it in the test after.
+    await expect.poll(() => draft.stored, SOON).toContain("// after");
+  });
+
+  it("takes no key in the file opened again while « Fusionner » runs: the merge stays, on its own base", async () => {
+    const draft = staleDraft(2500);
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("button", { name: "Code", exact: true }).click();
+    const before = draft.bases.length;
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    // Another file, then this one again, before the server answers: a pane of its own.
+    for (const path of [REFUND_ORDER, PAY_ORDER]) {
+      await screen.router.navigate({
+        to: "/projects/$project/editor",
+        params: { project: "boutique" },
+        search: { path },
+      });
+    }
+    const content = () => document.querySelector(".cm-content")!;
+    await expect.poll(code, SOON).toContain('slug: "pay-order"');
+    // Read only there too, and the notice says why: no second merge is offered.
+    await expect.poll(() => content().getAttribute("aria-readonly")).toBe("true");
+    await expect.element(screen.getByRole("button", { name: "Fusion…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Fusionner" }).query()).toBeNull();
+    await userEvent.click(content());
+    await userEvent.keyboard("{Control>}{End}{/Control}// typed in the pane opened again");
+    await expect.poll(() => draft.merged.length, { timeout: 8000 }).toBe(1);
+    await expect.poll(code, SOON).toContain("version: 2");
+    await pause(1500);
+    expect(code()).not.toContain("typed in the pane opened again");
+    expect(draft.stored).toContain("version: 2");
+    expect(draft.stored).not.toContain("typed in the pane opened again");
+    expect(draft.bases.slice(before)).not.toContain(HEAD);
+    // Merged, it takes keys again, written in the merged code and saved on its base.
+    expect(content().getAttribute("aria-readonly")).toBeNull();
+    await userEvent.click(content());
+    await userEvent.keyboard("{Control>}{End}{/Control}// after");
+    await expect.poll(() => draft.stored, SOON).toContain("// after");
+    expect(draft.stored).toContain("version: 2");
+    expect(draft.bases.at(-1)).toBe("b".repeat(40));
+  });
+
+  it("takes back with Ctrl Z what is typed after « Fusionner », never the merge", async () => {
+    const draft = staleDraft();
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Payer");
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect.poll(code, SOON).toContain("version: 2");
+    expect(code()).toContain('name: "Payer",');
+    await screen.getByRole("tab", { name: "Étapes" }).click();
+    await screen.getByRole("button", { name: "Code", exact: true }).click();
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    await userEvent.click(content);
+    await userEvent.keyboard("{Control>}{End}{/Control}// after");
+    await expect.poll(code, SOON).toContain("// after");
+    // Once for what was typed, once more for nothing: the history starts at the merged text.
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await expect.poll(code, SOON).not.toContain("// after");
+    await userEvent.keyboard("{Control>}z{/Control}");
+    // Past the pause before a save.
+    await pause(1500);
+    expect(code()).toContain("version: 2");
+    expect(code()).toContain('name: "Payer",');
+    expect(draft.stored).toContain("version: 2");
+    expect(draft.stored).toContain('name: "Payer",');
+    expect(draft.stored).not.toContain("// after");
   });
 
   it("takes no setting nor documentation while « Fusionner » runs, then takes them again", async () => {
@@ -2362,6 +2480,202 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     expect(formatRequests).toBe(0);
   });
 
+  it("keeps « Fusion… » in sight while it merges a name written on the way to it", async () => {
+    const draft = staleDraft(1500);
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const name = screen.getByRole("textbox", { name: "Nom" });
+    await name.fill("Payer");
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    // The name lands before the server merges: the notice stays, and says why nothing is written.
+    await expect.poll(code, SOON).toContain('name: "Payer",');
+    expect(code()).not.toContain("version: 2");
+    await expect.element(screen.getByRole("button", { name: "Fusion…" })).toBeDisabled();
+    await expect.element(name).toBeDisabled();
+    await expect.poll(code, SOON).toContain("version: 2");
+    expect(draft.merged[0]).toContain('name: "Payer",');
+  });
+
+  it("offers « Fusionner » again when the merge fails once what was typed is saved", async () => {
+    const draft = staleDraft(300);
+    worker.use(
+      http.post(
+        "*/projects/:projectId/repository/drafts/merge",
+        () =>
+          HttpResponse.json(
+            { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+            { status: 503 },
+          ),
+        { once: true },
+      ),
+    );
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Payer");
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    // The name is in the draft: the merge failed, not the save, and it is offered again.
+    await expect.poll(() => draft.stored, SOON).toContain('name: "Payer",');
+    await expect
+      .element(
+        screen.getByText(
+          "Fusion impossible : Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.getByText(/Brouillon non enregistré/).query()).toBeNull();
+    const again = screen.getByRole("button", { name: "Fusionner" });
+    await expect.element(again).toBeEnabled();
+    await again.click();
+    await expect.poll(code, SOON).toContain("version: 2");
+    expect(code()).toContain('name: "Payer",');
+    expect(draft.merged).toHaveLength(1);
+    expect(draft.merged[0]).toContain('name: "Payer",');
+    expect(screen.getByText(/Fusion impossible/).query()).toBeNull();
+  });
+
+  it("offers no « Fusionner » when what was typed could not be saved: a merge would drop it", async () => {
+    const draft = staleDraft(300);
+    worker.use(
+      http.put(
+        "*/projects/:projectId/repository/drafts",
+        () =>
+          HttpResponse.json(
+            { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+            { status: 503 },
+          ),
+        { once: true },
+      ),
+    );
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Payer");
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect
+      .element(
+        screen.getByText(
+          "Brouillon non enregistré : Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+        ),
+      )
+      .toBeVisible();
+    // The code still holds the name, which no merge took: none is offered to drop it.
+    expect(code()).toContain('name: "Payer",');
+    expect(draft.merged).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Fusionner" }).query()).toBeNull();
+  });
+
+  it("writes the documentation typed as « Fusionner » starts before the server merges: nothing waits under the lock, the file left meanwhile", async () => {
+    const draft = staleDraft(2500);
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    const source = screen.getByRole("textbox", { name: "Source" });
+    await source.click();
+    await userEvent.keyboard("a");
+    // Leaving the source for the button writes « a », held: the merge waits for it.
+    const release = holdFormat();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    // A key typed meanwhile, the source still in focus as the lock comes: the lock leaves it, and
+    // what it holds is written first.
+    await source.click();
+    await userEvent.keyboard("b");
+    await pause(100);
+    release();
+    await expect.element(source).toHaveAttribute("readonly");
+    expect(code()).toContain('description: "ab",');
+    // Another file, while the server merges: nothing of this one waits to be written.
+    await screen.router.navigate({
+      to: "/projects/$project/editor",
+      params: { project: "boutique" },
+      search: { path: REFUND_ORDER },
+    });
+    await expect.poll(() => draft.merged.length, { timeout: 8000 }).toBe(1);
+    expect(draft.merged[0]).toContain('description: "ab",');
+    await expect.poll(() => draft.stored, SOON).toContain("version: 2");
+    expect(draft.stored).toContain('description: "ab",');
+    expect(screen.getByText(/La documentation tapée pendant la fusion/).query()).toBeNull();
+  });
+
+  it("says the documentation that waits under the lock lost when the file is left during the merge", async () => {
+    const draft = staleDraft(2500);
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    const source = screen.getByRole("textbox", { name: "Source" });
+    await source.click();
+    await userEvent.keyboard("a");
+    const release = holdFormat();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    // Typed, then the menu « Lien » opened as the lock comes: what waits is written with the link,
+    // or once the menu closes; the lock holds it.
+    await source.click();
+    await userEvent.keyboard("b");
+    await screen.getByRole("button", { name: "Lien" }).click();
+    await expect
+      .element(screen.getByRole("searchbox", { name: "Chercher un élément du projet" }))
+      .toHaveFocus();
+    release();
+    await expect.element(source).toHaveAttribute("readonly");
+    await screen.router.navigate({
+      to: "/projects/$project/editor",
+      params: { project: "boutique" },
+      search: { path: REFUND_ORDER },
+    });
+    await expect
+      .element(
+        screen.getByText(
+          "La documentation tapée pendant la fusion de pay-order.workflow.ts n'a pas pu s'écrire : tapez-la de nouveau.",
+        ),
+      )
+      .toBeInTheDocument();
+    await expect.poll(() => draft.merged.length, { timeout: 8000 }).toBe(1);
+    expect(draft.merged[0]).toContain('description: "a",');
+  });
+
+  it("writes the name typed as « Fusionner » starts before the server merges: the lock leaves its field", async () => {
+    const draft = staleDraft(1500);
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    await screen.getByRole("textbox", { name: "Source" }).click();
+    await userEvent.keyboard("a");
+    const release = holdFormat();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    // Typed in Nom while « a » is on its way, and not left: the lock would disable it.
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const name = screen.getByRole("textbox", { name: "Nom" });
+    await name.fill("Payer vite");
+    release();
+    await expect.element(name).toBeDisabled();
+    await expect.poll(() => draft.merged.length, SOON).toBe(1);
+    expect(draft.merged[0]).toContain('name: "Payer vite",');
+    expect(draft.merged[0]).toContain('description: "a",');
+    await expect.poll(code, SOON).toContain("version: 2");
+    expect(code()).toContain('name: "Payer vite",');
+    await expect.element(name).toBeEnabled();
+    await expect.element(name).toHaveValue("Payer vite");
+  });
+
+  it("writes a setting of a step typed as « Fusionner » starts before the server merges", async () => {
+    const text = TEXT.replace('slug: "ship-order",', 'slug: "ship-order", version: 1,');
+    const draft = staleDraft(1500, { path: SHIP_ORDER, text });
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await drawer.getByRole("textbox", { name: "Essais" }).fill("5");
+    // Leaving Essais for the button writes it, held: typed in the next field meanwhile.
+    const release = holdFormat();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect.poll(() => formatRequests, SOON).toBe(1);
+    const backoff = drawer.getByRole("textbox", { name: "Délai entre les essais" });
+    await backoff.fill("2s");
+    release();
+    await expect.element(backoff).toBeDisabled();
+    await expect.poll(() => draft.merged.length, SOON).toBe(1);
+    expect(draft.merged[0]).toContain('@Step({ attempts: 5, backoff: "2s" })');
+    await expect.poll(code, SOON).toContain("version: 2");
+    expect(code()).toContain('@Step({ attempts: 5, backoff: "2s" })');
+  });
+
   it("keeps the drawer of a part as it is while « Fusionner » runs: disabled, what is typed in it kept", async () => {
     const text = TEXT.replace('slug: "ship-order",', 'slug: "ship-order", version: 1,');
     staleDraft(1500, { path: SHIP_ORDER, text });
@@ -2382,13 +2696,17 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await expect.element(condition.getByRole("button", { name: "Expression" })).toBeDisabled();
     await expect.element(drawer.getByRole("button", { name: "Supprimer" })).toBeDisabled();
     await expect.element(drawer.getByRole("button", { name: "Ajouter après" })).toBeDisabled();
-    await expect.element(screen.getByRole("button", { name: "Ajouter une partie" })).toBeVisible();
+    // In its place, as the drawer's: no dialog opens to refuse what it adds.
+    const addAtEnd = screen.getByRole("button", { name: "Ajouter une partie" });
+    await expect.element(addAtEnd).toBeVisible();
+    await expect.element(addAtEnd).toBeDisabled();
     await expect.poll(code, SOON).toContain("version: 2");
     // Merged, the condition holds what was typed in it, and why it was refused.
     await expect.element(reference).not.toHaveAttribute("readonly");
     await expect.element(reference).toHaveValue("order.paid");
     await expect.element(refusal).toBeVisible();
     await expect.element(drawer.getByRole("button", { name: "Supprimer" })).toBeEnabled();
+    await expect.element(addAtEnd).toBeEnabled();
     expect(code()).toContain('if (input.order_id === "") {');
     expect(formatRequests).toBe(0);
   });
@@ -2424,6 +2742,68 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
   });
 
+  it("keeps some of a workflow's slug and name in sight at the narrowest editor, whole on hover", async () => {
+    await browser.viewport(1024, 768);
+    onTestFinished(() => browser.viewport(1280, 800));
+    const screen = await open(PAY_ORDER);
+    await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
+    const heading = document.querySelector<HTMLElement>('[data-element="workflow"]')!;
+    const widthOf = (title: string) =>
+      heading.querySelector(`[title="${title}"]`)!.getBoundingClientRect().width;
+    // In the pile, then in the code, whose « Chercher » takes room in the row.
+    for (const view of ["pile", "code"]) {
+      if (view === "code") {
+        await screen.getByRole("button", { name: "Code", exact: true }).click();
+        await expect
+          .element(screen.getByRole("button", { name: "Chercher dans le fichier" }))
+          .toBeVisible();
+      }
+      const room = heading.parentElement!.getBoundingClientRect().right;
+      // Cut, but drawn: a hover gives the rest. The folder gives way first.
+      for (const title of ["pay-order", "Payer une commande"]) {
+        expect(widthOf(title), `${view}: ${title}`).toBeGreaterThanOrEqual(16);
+      }
+      // The event keeps three letters at least, or goes out of sight, its icon left: never a
+      // letter alone, which would read as its name.
+      const chip = heading.querySelector<HTMLElement>('[title^="Lancé par"]')!;
+      const event = chip.lastElementChild!.getBoundingClientRect();
+      if (event.top < chip.getBoundingClientRect().bottom - 2) {
+        expect(event.width, `${view}: order.paid`).toBeGreaterThanOrEqual(16);
+      }
+      // Nothing goes past the room of the names, under « Vue du workflow ».
+      for (const child of heading.children) {
+        expect(
+          child.getBoundingClientRect().right,
+          `${view}: ${child.textContent}`,
+        ).toBeLessThanOrEqual(room + 0.5);
+      }
+    }
+  });
+
+  it("cuts the folder of a workflow's file before its names, all of them whole while it can", async () => {
+    const screen = await open(PAY_ORDER);
+    await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
+    const heading = document.querySelector<HTMLElement>('[data-element="workflow"]')!;
+    const file = screen.getByRole("heading", { level: 1, name: "pay-order.workflow.ts" }).element();
+    const folder = file.nextElementSibling!;
+    expect(folder.textContent).toBe("apps/api/src/orders/workflows");
+    // Its whole path on hover, the folder gone or not.
+    expect(file.getAttribute("title")).toBe(PAY_ORDER);
+    // The row is short of room: the folder gives it, cut and still drawn…
+    expect(folder.scrollWidth).toBeGreaterThan(folder.clientWidth);
+    expect(folder.clientWidth).toBeGreaterThan(0);
+    // …and the name of the file, its slug, its name and its event are whole.
+    const event = heading.querySelector('[title^="Lancé par"] > .truncate')!;
+    for (const whole of [
+      file,
+      heading.querySelector('[title="pay-order"]')!,
+      heading.querySelector('[title="Payer une commande"]')!,
+      event,
+    ]) {
+      expect(whole.scrollWidth, whole.textContent!).toBeLessThanOrEqual(whole.clientWidth);
+    }
+  });
+
   it("writes its name, and says nothing when a run that fails undoes, the default", async () => {
     const screen = await open(PAY_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();
@@ -2442,15 +2822,18 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await expect.element(undoes).not.toBeChecked();
   });
 
-  it("shows the route that calls it read only: the controller of its module serves it", async () => {
+  it("shows the route that calls it read only: the controller of its module serves it, both change in code", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();
     const route = screen.getByRole("textbox", { name: "Route" });
     await expect.element(route).toHaveValue("POST /charge");
     await expect.element(route).toHaveAttribute("readonly");
+    // Changed on one side only, the route the console names would answer 404: both are named.
     await expect
       .element(route)
-      .toHaveAccessibleDescription(/se change dans le contrôleur de son module, dans la vue Code/);
+      .toHaveAccessibleDescription(
+        /se change dans la vue Code, dans ce workflow et dans le contrôleur de son module, qui la sert : changée d'un seul côté, celle que dit la console répondrait 404\./,
+      );
     expect(screen.getByRole("combobox", { name: "Méthode" }).query()).toBeNull();
     expect(screen.getByRole("textbox", { name: "Chemin" }).query()).toBeNull();
   });
@@ -2943,12 +3326,16 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await expect
       .element(screen.getByRole("menuitem", { name: /order\.extra_23/ }))
       .toBeInTheDocument();
-    /** The row drawn at the middle of `row`, a few pixels from its start. */
+    /**
+     * The rows drawn at the top and the bottom edge of `row`, a few pixels from its start: `row`
+     * when it is drawn whole, else what is drawn over one of its edges.
+     */
     const seen = (row: Element) => {
       const at = row.getBoundingClientRect();
-      return document
-        .elementFromPoint(at.x + 10, at.y + at.height / 2)
-        ?.closest('[role="menuitem"]');
+      const [top, bottom] = [at.top + 1, at.bottom - 1].map((y) =>
+        document.elementFromPoint(at.x + 10, y)?.closest('[role="menuitem"]'),
+      );
+      return top === row ? bottom : top;
     };
     const web = screen.getByRole("menuitem", { name: "Adresse web…" }).element();
     expect(seen(web)).toBe(web);

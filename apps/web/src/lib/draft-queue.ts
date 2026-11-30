@@ -28,18 +28,33 @@ class DraftQueue {
   private waiting: Waiting | undefined;
   private running = false;
   private state: DraftSaveState = IDLE;
+  private locked = false;
   private readonly listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
-      // Drained, and nobody shows it: the file opened again starts afresh.
+      // Drained, and nobody shows it: the file opened again starts afresh. A merge on its way
+      // keeps its lock: the file opened again takes no edit either.
       if (this.listeners.size === 0 && !this.running) this.state = IDLE;
     };
   };
 
   readonly read = () => this.state;
+
+  /** A merge is on its way: no pane of the file takes an edit, the one that merges or another. */
+  readonly merging = () => this.locked;
+
+  /**
+   * Locks the draft for a merge, or frees it: whoever merges locks it before it reads what waits,
+   * and frees it once the merged draft is in the cache, whether its pane is still there or not.
+   */
+  lock(on: boolean) {
+    if (this.locked === on) return;
+    this.locked = on;
+    for (const listener of this.listeners) listener();
+  }
 
   /** Saves the latest text with `job`, after the write on its way, in place of the text waiting. */
   save(job: Job) {
@@ -60,8 +75,9 @@ class DraftQueue {
   /**
    * Merges the draft with `job`, after the write on its way and the save waiting, which goes
    * first: the server merges a draft that holds it. A save pushed while the server merges runs
-   * after the merge, and would undo it: whoever merges takes no edit meanwhile. True once it ran,
-   * false when a later write took its place; rejects with its error.
+   * after the merge, and would undo it: whoever merges holds the `lock` meanwhile, and no pane of
+   * the file takes an edit, the one that asked or one opened again. True once it ran, false when a
+   * later write took its place; rejects with its error.
    */
   merge(job: Job) {
     const before = this.waiting?.kind === "save" ? this.waiting.job : undefined;

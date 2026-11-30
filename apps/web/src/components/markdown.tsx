@@ -180,8 +180,9 @@ export const Markdown = memo(function Markdown({
             return (
               <Tag
                 key={key}
-                // A # is larger than the text, at h3 or above only: never larger than the heading of
-                // its section (an h2 of that size), and not under a route's h3 of the text's size.
+                // A # is larger than the text, at h3 or above only: never larger than the visible
+                // h2s of a workflow's page (text-base), and not under a route's h3 of the text's
+                // size. In the editor's preview, it comes under « Aperçu », a smaller label.
                 className={cn("font-semibold", block.level === 1 && rank <= 3 && "text-base")}
               >
                 {inline(block.text, key)}

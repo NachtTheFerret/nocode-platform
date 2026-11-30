@@ -66,6 +66,7 @@ import {
   readOnlyReason,
 } from "#src/lib/files";
 import { countOf, plural, sizeOf } from "#src/lib/format";
+import { useHoldUnload } from "#src/lib/hold-unload";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -103,6 +104,15 @@ const NOT_A_PANEL = { role: undefined, tabIndex: undefined, "aria-labelledby": u
 
 const notOn404 = (count: number, error: Error & { status?: number }) =>
   error.status !== undefined && error.status < 500 ? false : count < 3;
+
+/** A field that writes what is typed in it once it is left: not the code (nor its search). */
+const isField = (
+  node: Element | null,
+): node is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement =>
+  (node instanceof HTMLInputElement ||
+    node instanceof HTMLTextAreaElement ||
+    node instanceof HTMLSelectElement) &&
+  node.closest(".cm-editor") === null;
 
 /**
  * A file of the branch in the editor, and its draft: what is typed is saved as a draft a moment
@@ -161,28 +171,36 @@ export function FilePane({
     },
   );
   const [typed, setTyped] = useState<string>();
-  // Why a merge or a give up failed; a save that failed says it through the queue.
+  // Why a give up failed, or the save a merge makes first; a save that failed says it through the
+  // queue.
   const [failure, setFailure] = useState<string>();
+  // Why the server did not merge, once all that was typed is saved: the merge is offered again.
+  const [mergeFailure, setMergeFailure] = useState<string>();
   const [merging, setMerging] = useState(false);
-  // While the server merges, the code takes no key and no edit: the merge would drop them, or a
-  // save of them after it would undo it.
-  const [mergeLocked, setMergeLocked] = useState(false);
   const [merged, setMerged] = useState<string>();
   /** What is typed waits to be saved. */
   const [queued, setQueued] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
   const [queue] = useState(() => draftQueue(project.id, branch, path));
   const save = useSyncExternalStore(queue.subscribe, queue.read);
+  // While the server merges, the code takes no key and no edit: the merge would drop them, or a
+  // save of them after it would undo it. Held by the file's queue, not by this pane: the file
+  // left and opened again while it merges is locked too.
+  const mergeLocked = useSyncExternalStore(queue.subscribe, queue.merging);
+  // « Fusion… » from the click on, and in a pane opened again while it merges.
+  const mergeShown = merging || mergeLocked;
   const handle = useRef<FileEditorHandle | null>(null);
+  // The steps, the settings and the documentation: where a field the merge leaves can be.
+  const panels = useRef<HTMLDivElement>(null);
   const language = languageOf(path);
   const languageId = LANGUAGE_IDS[language];
   const readOnly = readOnlyBranch ?? readOnlyReason(path);
   /**
-   * Why nothing is written here now: read only, or a merge on its way. The steps take the two
-   * apart: read only, they show less; while a merge runs, their fields stay, disabled, with what
-   * is typed in them.
+   * Nothing is written in the code, the settings or the documentation now: read only, or a merge
+   * on its way. The steps tell the two apart (`readOnly`, `locked`): read only, they show less;
+   * while a merge runs, their fields stay, disabled, with what is typed in them.
    */
-  const locked = readOnly ?? (mergeLocked ? "une fusion est en cours" : undefined);
+  const locked = readOnly !== undefined || mergeLocked;
 
   const fileError = file.error as (Error & { status?: number }) | null;
   const draftError = draft.error as (Error & { status?: number }) | null;
@@ -373,13 +391,7 @@ export function FilePane({
     [queue],
   );
   // Closing the tab while a save waits, or an edit on its way, asks first.
-  const unsaved = queued || save.state === "saving" || visual.editing;
-  useEffect(() => {
-    if (!unsaved) return;
-    const hold = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", hold);
-    return () => window.removeEventListener("beforeunload", hold);
-  }, [unsaved]);
+  useHoldUnload(queued || save.state === "saving" || visual.editing);
 
   // The draft given up in Changements: what is typed, and waits, goes with it.
   const seenDiscards = useRef(discarded);
@@ -400,6 +412,8 @@ export function FilePane({
     setTyped(text);
     setMerged(undefined);
     setFailure(undefined);
+    // A new text, which may fail to save: the merge is no longer offered for what was saved.
+    setMergeFailure(undefined);
     pending.current = text;
     setQueued(true);
     clearTimeout(timer.current);
@@ -421,6 +435,7 @@ export function FilePane({
     // What waits to be saved goes with the draft.
     dropWaiting();
     setFailure(undefined);
+    setMergeFailure(undefined);
     try {
       // An edit asked on the way to the button (a field left writes what is typed in it), and one
       // a field queued behind an edit on its way, land first, and go with the draft: landed after
@@ -445,19 +460,32 @@ export function FilePane({
   const merge = async () => {
     setMerging(true);
     setFailure(undefined);
+    setMergeFailure(undefined);
+    // Everything typed is on the server, the queue's save and the text that waited: a merge that
+    // fails then can be asked again. Not when a save failed: a merge would drop what it held.
+    let saved = false;
     try {
       // An edit asked on the way to the button (a field left writes what is typed in it), and one
       // a field queued behind an edit on its way, land first, and are saved before the server
       // merges: saved after the merge, the text of before it would come back on the merged base,
-      // and the merge would be lost; dropped after it, what was typed would be. Then the code is
-      // locked until the merge ends, in this commit: no key gets in after what is saved here.
-      await visual.settled();
-      flushSync(() => setMergeLocked(true));
+      // and the merge would be lost; dropped after it, what was typed would be. A field typed in
+      // meanwhile is left as the lock would leave it (a field disabled loses the focus), and what
+      // it holds lands too: nothing waits under the lock, to be lost with the pane. Then the file
+      // is locked until the merge ends, in this commit: no key gets in after what is saved here.
+      for (;;) {
+        await visual.settled();
+        const field = document.activeElement;
+        if (!isField(field) || !panels.current?.contains(field)) break;
+        field.blur();
+        if (document.activeElement === field) break;
+      }
+      flushSync(() => queue.lock(true));
       const waiting = pending.current;
       dropWaiting();
       let result: Awaited<ReturnType<typeof mergeDraft>> | undefined;
       const ran = await queue.merge(async () => {
         if (waiting !== undefined) await latest.current.persist(waiting)();
+        saved = true;
         result = await mergeDraft(project.id, { branch, path });
       });
       if (!ran || result === undefined) return;
@@ -476,10 +504,13 @@ export function FilePane({
       );
       refreshList();
     } catch (error) {
-      setFailure(repositoryRefusal(error));
+      if (saved) setMergeFailure(repositoryRefusal(error));
+      else setFailure(repositoryRefusal(error));
     } finally {
       setMerging(false);
-      setMergeLocked(false);
+      // Freed once the merged draft is in the cache: a pane opened again meanwhile shows it as
+      // it takes keys again. Freed too when this pane is gone.
+      queue.lock(false);
     }
   };
 
@@ -489,10 +520,16 @@ export function FilePane({
     <div className="flex items-center gap-2 border-b py-1.5 pr-2 pl-4">
       <FileCode aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
-        <h1 id={titleId} className="truncate text-sm font-semibold">
+        {/* Its whole path on hover, when the folder beside it is gone. */}
+        <h1 id={titleId} className="truncate text-sm font-semibold" title={path}>
           {fileName(path)}
         </h1>
-        <span className="truncate font-mono text-xs text-muted-foreground" title={path}>
+        {/* The folder takes only the room the names leave: it is in the tree. Grown from nothing
+            up to its width, it is cut, then gone, before any name is. */}
+        <span
+          className="max-w-max min-w-0 grow basis-0 truncate font-mono text-xs text-muted-foreground"
+          title={path}
+        >
           {folderOf(path) || "racine du dépôt"}
         </span>
         {elementFile?.elements.map((element) => (
@@ -621,12 +658,16 @@ export function FilePane({
   if (why !== undefined) {
     notices.push({ key: "save", tone: "warn", content: `Brouillon non enregistré : ${why}` });
   }
+  if (mergeFailure !== undefined) {
+    notices.push({ key: "merge", tone: "warn", content: `Fusion impossible : ${mergeFailure}` });
+  }
   // What the list says of a draft given up no longer holds: nothing to merge, no conflicts. While
-  // it merges, « Fusion… » says why nothing is written, an edit on the way to it landed or not.
+  // it merges, « Fusion… » says why nothing is written, an edit on the way to it landed or not;
+  // once it failed, with all that was typed saved, « Fusionner » is offered again.
   if (
     wantsDraft &&
     summary.stale &&
-    (typed === undefined || merging) &&
+    (typed === undefined || mergeShown || mergeFailure !== undefined) &&
     readOnlyBranch === undefined
   ) {
     notices.push({
@@ -636,8 +677,8 @@ export function FilePane({
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           Le code a changé sur la branche depuis votre brouillon : fusionnez-le avant de le
           commiter.
-          <Button size="sm" variant="outline" disabled={merging} onClick={() => void merge()}>
-            <GitMerge aria-hidden /> {merging ? "Fusion…" : "Fusionner"}
+          <Button size="sm" variant="outline" disabled={mergeShown} onClick={() => void merge()}>
+            <GitMerge aria-hidden /> {mergeShown ? "Fusion…" : "Fusionner"}
           </Button>
         </span>
       ),
@@ -651,11 +692,6 @@ export function FilePane({
     });
   }
   if (merged !== undefined) notices.push({ key: "merged", tone: "info", content: merged });
-  // What the formatter said of an edit made with no drawer in sight (from Réglages, from
-  // Documentation): said as it comes, the focus left in the field, far from it. The drawer in
-  // sight says it in its own.
-  const drawerInSight = codeHidden && chosen !== undefined && !stepsHidden;
-  const formatNotice = drawerInSight ? undefined : visual.notice;
   for (const problem of elementFile?.problems ?? []) {
     notices.push({
       key: `element:${problem.code}:${problem.at?.from ?? 0}`,
@@ -690,6 +726,7 @@ export function FilePane({
                 selected={chosen ? nodeId(chosen) : undefined}
                 onSelect={visual.choose}
                 onAddAtEnd={visual.addAtEnd}
+                locked={mergeLocked}
               />
             )}
           </Activity>
@@ -701,7 +738,9 @@ export function FilePane({
               }}
               where={visual.adding.where}
               events={events}
-              waiting={visual.editing}
+              // While it merges, « Ajouter » waits, as for an edit on its way: no part is refused
+              // for it, and no refusal stays once it ends.
+              waiting={visual.editing || mergeLocked}
               onAdd={visual.submitAdd}
             />
           )}
@@ -715,8 +754,6 @@ export function FilePane({
               onEdit={visual.edit}
               onAdd={visual.add}
               busy={visual.editing}
-              // Behind another tab, what the formatter said is said above the tabs.
-              notice={stepsHidden ? undefined : visual.notice}
               hidden={stepsHidden}
               readOnly={readOnly}
               locked={mergeLocked}
@@ -737,7 +774,7 @@ export function FilePane({
           <FileEditor
             text={text}
             language={language}
-            readOnly={locked !== undefined}
+            readOnly={locked}
             labelledBy={titleId}
             languageServer={
               languageId && languageServer?.client
@@ -779,12 +816,16 @@ export function FilePane({
           {notice.content}
         </div>
       ))}
+      {/* What the formatter said of the last edit: said as it comes, the focus left in the field,
+          far from it, and shown in one place, above the tabs, whatever tab or view is in sight. A
+          change of tab or view neither says it again nor moves the tabs. */}
       <Status>
-        {formatNotice !== undefined && <div className={WARN_NOTICE}>{formatNotice}</div>}
+        {visual.notice !== undefined && <div className={WARN_NOTICE}>{visual.notice}</div>}
       </Status>
       {/* The steps keep their place whether the code reads as a workflow or not (typed all
           away, or written from nothing): the editor in them stays, with its caret and history. */}
       <Tabs.Root
+        ref={panels}
         value={workflow ? tab : "steps"}
         onValueChange={(next: WorkflowTab) => {
           // The drawer of a step stays open behind the other tabs: a field left for one writes
@@ -822,7 +863,7 @@ export function FilePane({
                 index={workflowIndex}
                 started={started}
                 events={events}
-                readOnly={locked}
+                disabled={locked}
                 onEdit={visual.edit}
                 onOpen={onOpen}
               />
@@ -840,7 +881,7 @@ export function FilePane({
                 workflow={workflow}
                 index={workflowIndex}
                 targets={targets}
-                readOnly={locked}
+                locked={locked}
                 onEdit={visual.edit}
               />
             </Tabs.Panel>

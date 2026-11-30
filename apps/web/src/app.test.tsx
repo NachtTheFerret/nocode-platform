@@ -24,6 +24,7 @@ import { RunStatusLabel, RunStatusPill } from "#src/components/status";
 import { Button } from "#src/components/ui/button";
 import { Input } from "#src/components/ui/input";
 import { TabList } from "#src/components/ui/page-tabs";
+import { Segmented } from "#src/components/ui/segmented";
 import { Switch } from "#src/components/ui/switch";
 import { KEYMAP, KEYMAP_GROUPS } from "#src/lib/keymap";
 import {
@@ -294,31 +295,54 @@ describe("the shell", () => {
     }
   });
 
-  it("tells a switch on from off, and the chosen tab, in forced colours", async () => {
-    // Windows High Contrast: every background is painted as the page.
+  it("tells a switch on from off, the chosen tab and the chosen option, in forced colours", async () => {
+    // Windows High Contrast: every background is painted as the page, its alpha kept.
     await emulate("forced-colors", "active");
     expect(matchMedia("(forced-colors: active)").matches).toBe(true);
+    for (const theme of ["dark", "light"] as const) {
+      applyPreferences({ ...DEFAULT_PREFERENCES, theme });
+      const switches = await render(
+        <div className="bg-background p-2">
+          <Switch aria-label="Éteint" checked={false} />
+          <Switch aria-label="Allumé" checked />
+        </div>,
+      );
+      // As painted over the page: a track of 34 % of white is the white page there.
+      const drawn = (name: string) => {
+        const track = switches.getByRole("switch", { name }).element();
+        const under = [
+          ...backgrounds(track.parentElement),
+          getComputedStyle(track).backgroundColor,
+        ];
+        const thumb = getComputedStyle(track.firstElementChild!).backgroundColor;
+        return { track: paint(...under).join(), thumb: paint(...under, thumb).join() };
+      };
+      const off = drawn("Éteint");
+      const on = drawn("Allumé");
+      // The thumb shows on its track, and a track on is not one off.
+      expect(off.thumb, theme).not.toBe(off.track);
+      expect(on.thumb, theme).not.toBe(on.track);
+      expect(on.track, theme).not.toBe(off.track);
+      await switches.unmount();
+    }
+    applyPreferences(DEFAULT_PREFERENCES);
     const screen = await render(
       <div className="bg-background p-2">
         <Switch aria-label="Éteint" checked={false} />
         <Switch aria-label="Allumé" checked />
         {PARTS}
+        <Segmented
+          label="Vue"
+          value="pile"
+          options={[
+            { value: "organigram", label: "Organigramme" },
+            { value: "pile", label: "Pile" },
+          ]}
+          onChange={() => {}}
+        />
       </div>,
     );
     const page = getComputedStyle(screen.container.firstElementChild!).backgroundColor;
-    const drawn = (name: string) => {
-      const track = screen.getByRole("switch", { name }).element();
-      return {
-        track: getComputedStyle(track).backgroundColor,
-        thumb: getComputedStyle(track.firstElementChild!).backgroundColor,
-      };
-    };
-    const off = drawn("Éteint");
-    const on = drawn("Allumé");
-    // The thumb shows on its track, and a track on is not one off.
-    expect(off.thumb).not.toBe(off.track);
-    expect(on.thumb).not.toBe(on.track);
-    expect(on.track).not.toBe(off.track);
     // The keyboard on a switch on: its ring, in Highlight as its track is, is drawn outside it.
     (screen.getByRole("switch", { name: "Éteint" }).element() as HTMLElement).focus();
     await userEvent.keyboard("{Tab}");
@@ -332,6 +356,22 @@ describe("the shell", () => {
     const line = screen.getByRole("tablist", { name: "Parties" }).element().lastElementChild!;
     expect(line.getAttribute("role")).not.toBe("tab");
     expect(getComputedStyle(line).backgroundColor).not.toBe(page);
+    // The chosen option of a choice in a row (Organigramme / Pile / Code) is framed: its surface
+    // and its shadow are the page's there.
+    await expect
+      .poll(() => screen.container.querySelector("[data-slot=segmented-thumb]"))
+      .not.toBeNull();
+    const thumb = getComputedStyle(screen.container.querySelector("[data-slot=segmented-thumb]")!);
+    expect(parseFloat(thumb.borderTopWidth)).toBeGreaterThanOrEqual(2);
+    expect(thumb.borderTopStyle).toBe("solid");
+    expect(paint(page, thumb.borderTopColor).join()).not.toBe(paint(page).join());
+    // The keyboard on it: its ring, in Highlight, is not the frame's colour.
+    const chosen = screen.getByRole("button", { name: "Pile" }).element() as HTMLElement;
+    chosen.focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Tab}");
+    expect(document.activeElement).toBe(chosen);
+    expect(getComputedStyle(chosen).outlineStyle).toBe("solid");
+    expect(getComputedStyle(chosen).outlineColor).not.toBe(thumb.borderTopColor);
     await screen.unmount();
   });
 
@@ -348,6 +388,43 @@ describe("the shell", () => {
     await emulate("prefers-reduced-motion", "reduce");
     expect(matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
     expect(await lineOf()).toBe("none");
+  });
+
+  it("moves the thumb of a choice in a row and of a switch at once when the viewer asks for less motion", async () => {
+    /** How the thumb of a segmented control and that of a switch move, once each slides. */
+    const thumbsOf = async () => {
+      const screen = await render(
+        <div>
+          <Segmented
+            label="Vue"
+            value="pile"
+            options={[
+              { value: "organigram", label: "Organigramme" },
+              { value: "pile", label: "Pile" },
+            ]}
+            onChange={() => {}}
+          />
+          <Switch aria-label="Défaire" checked={false} />
+        </div>,
+      );
+      // The first place of the thumb is drawn as it is: it slides from the frame after.
+      await expect
+        .poll(() => screen.container.querySelector("[data-slot=segmented-thumb]")?.className)
+        .toContain("transition-");
+      const thumb = screen.container.querySelector("[data-slot=segmented-thumb]")!;
+      const moves = {
+        segmented: getComputedStyle(thumb).transitionProperty,
+        switch: getComputedStyle(screen.getByRole("switch").element().firstElementChild!)
+          .transitionProperty,
+      };
+      await screen.unmount();
+      return moves;
+    };
+    const sliding = await thumbsOf();
+    expect(sliding.segmented).toContain("translate");
+    expect(sliding.switch).toContain("translate");
+    await emulate("prefers-reduced-motion", "reduce");
+    expect(await thumbsOf()).toEqual({ segmented: "none", switch: "none" });
   });
 
   it("rings a switch the keyboard is on at 3:1 against its card, in both themes", async () => {

@@ -9,7 +9,7 @@ import {
   readFile,
   type TextChange,
 } from "@repo/element-index";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { formatRepositoryFile } from "#src/api/generated/api";
 import type { FileEditorHandle } from "#src/components/file-editor";
@@ -178,7 +178,7 @@ export function useVisualEdits({
   outline,
   editor,
   readOnly,
-  locked = false,
+  locked,
   saveDetached,
 }: {
   projectId: string;
@@ -190,7 +190,7 @@ export function useVisualEdits({
   /** Why the file is read only here; nothing is written then. */
   readOnly: string | undefined;
   /** A merge on its way: nothing is written until it ends, the views kept as they are. */
-  locked?: boolean;
+  locked: boolean;
   /** Saves a text as the draft of the file once the pane is gone. */
   saveDetached: (text: string) => void;
 }) {
@@ -265,6 +265,12 @@ export function useVisualEdits({
   useEffect(() => {
     latest.current = { saveDetached };
   });
+  // The lock as it is when an edit is asked: a late write (a pause, a queued commit) holds the
+  // `edit` of an older render. Set in the commit that locks, before the merge reads what waits.
+  const lockedNow = useRef(locked);
+  useLayoutEffect(() => {
+    lockedNow.current = locked;
+  });
   const [inFlight, setInFlight] = useState(0);
 
   const write = async (asked: Edit, readIn: string | undefined): Promise<string | undefined> => {
@@ -325,7 +331,7 @@ export function useVisualEdits({
   };
 
   const edit: MakeEdit = (asked) => {
-    const reason = readOnly ?? (locked ? "une fusion est en cours" : undefined);
+    const reason = readOnly ?? (lockedNow.current ? "une fusion est en cours" : undefined);
     if (reason !== undefined) return Promise.resolve(`Lecture seule : ${reason}.`);
     // The text its offsets were read in: that of the outline of this render, as its drawer's.
     const readIn = outline?.text;

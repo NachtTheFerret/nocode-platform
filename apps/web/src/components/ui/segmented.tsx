@@ -14,7 +14,9 @@ interface Thumb {
 /**
  * A choice among a few, all in sight, on one line: each option a button that says whether it is
  * the one. A thumb under the chosen one slides to the next choice (at once when the viewer asks
- * for less motion); until it is measured, the chosen option carries its own surface.
+ * for less motion); until it is measured, the chosen option carries its own surface. Forced
+ * colours paint its surface as the page and drop its shadow: a border of the text's colour frames
+ * it then, under the Highlight ring of the keyboard.
  */
 export function Segmented<Value extends string | number | boolean>({
   label,
@@ -98,8 +100,9 @@ export function Segmented<Value extends string | number | boolean>({
           aria-hidden
           data-slot="segmented-thumb"
           className={cn(
-            "absolute top-0 left-0 -z-10 rounded-md bg-background shadow-sm inset-ring-1 inset-ring-input dark:bg-accent",
-            sliding && "transition-[translate,width,height] duration-base ease-move",
+            "absolute top-0 left-0 -z-10 rounded-md bg-background shadow-sm inset-ring-1 inset-ring-input dark:bg-accent forced-colors:border-2",
+            sliding &&
+              "transition-[translate,width,height] duration-base ease-move motion-reduce:transition-none",
           )}
           style={{
             translate: `${thumb.left}px ${thumb.top}px`,
@@ -125,7 +128,7 @@ export function Segmented<Value extends string | number | boolean>({
             // Before the thumb is measured, the chosen one is lifted on its own: a ring of its own
             // (inset, not the one of the focus), white on a white card, read not only by its colour.
             !thumb &&
-              "aria-pressed:bg-background aria-pressed:shadow-sm aria-pressed:inset-ring-1 aria-pressed:inset-ring-input dark:aria-pressed:bg-accent",
+              "aria-pressed:bg-background aria-pressed:shadow-sm aria-pressed:inset-ring-1 aria-pressed:inset-ring-input dark:aria-pressed:bg-accent forced-colors:aria-pressed:border-2",
           )}
         >
           {option.label}

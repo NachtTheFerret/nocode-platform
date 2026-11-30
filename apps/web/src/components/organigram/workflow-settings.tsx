@@ -244,7 +244,7 @@ export function WorkflowSettings({
   index,
   started,
   events,
-  readOnly,
+  disabled,
   onEdit,
   onOpen,
 }: {
@@ -255,13 +255,15 @@ export function WorkflowSettings({
   started: StartedBy | undefined;
   /** The events of its application, with their fields. */
   events: readonly KnownEvent[];
-  /** Why the file is read only here: said above the tabs. */
-  readOnly: string | undefined;
+  /**
+   * Nothing is written here now: the file is read only (said above the tabs), or a merge is on
+   * its way (« Fusion… » above the tabs).
+   */
+  disabled: boolean;
   onEdit: MakeEdit;
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
 }) {
-  const disabled = readOnly !== undefined;
   const { trigger } = workflow;
   // Its input is the schema of the event that starts it: it changes in the file of that event.
   const fromEvent = workflow.inputOf === "event";
@@ -337,7 +339,7 @@ export function WorkflowSettings({
 
 /**
  * The route that calls an HTTP workflow, read only: in a generated app, `route` only says it to
- * the admin API, and the controller of its module serves it.
+ * the admin API, and the controller of its module serves it. Both change together, in code.
  */
 function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
   const whole = trigger.method !== undefined && trigger.path !== undefined;
@@ -349,7 +351,8 @@ function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
         <>
           {!whole &&
             "Elle n'est pas lue en entier dans ses réglages : elle se lit dans la vue Code. "}
-          La route se change dans le contrôleur de son module, dans la vue Code.
+          La route se change dans la vue Code, dans ce workflow et dans le contrôleur de son module,
+          qui la sert : changée d'un seul côté, celle que dit la console répondrait 404.
         </>
       }
     />

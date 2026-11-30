@@ -10,7 +10,7 @@ type Job = () => Promise<unknown>;
 
 interface Waiting {
   job: Job;
-  kind: "save" | "discard";
+  kind: "save" | "discard" | "merge";
   /** Told once the job ran (true), or once a later one took its place before it ran (false). */
   settle?: (ran: boolean) => void;
   fail?: (error: unknown) => void;
@@ -54,6 +54,23 @@ class DraftQueue {
   giveUp(job: Job) {
     return new Promise<boolean>((settle, fail) => {
       this.push({ job, kind: "discard", settle, fail });
+    });
+  }
+
+  /**
+   * Merges the draft with `job`, after the write on its way and the save waiting, which goes
+   * first: the server merges a draft that holds it, and no save of the text of before the merge
+   * comes after it. True once it ran, false when a later write took its place; rejects with its
+   * error.
+   */
+  merge(job: Job) {
+    const before = this.waiting?.kind === "save" ? this.waiting.job : undefined;
+    return new Promise<boolean>((settle, fail) => {
+      const merge = async () => {
+        await before?.();
+        await job();
+      };
+      this.push({ job: merge, kind: "merge", settle, fail });
     });
   }
 

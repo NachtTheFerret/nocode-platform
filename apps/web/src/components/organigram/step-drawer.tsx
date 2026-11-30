@@ -65,8 +65,9 @@ function Row({
 
 /**
  * The drawer of a part of the organigramme or the pile: its settings, which it writes in the code
- * (ADR 0019), what the code says of it, and the way to its line in the Code view. Échap closes it.
- * Its parent draws it afresh for each part chosen: nothing typed for one shows for another.
+ * (ADR 0019), what the code says of it, and the way to its line in the Code view. Échap closes it,
+ * unless it waits behind another tab. Its parent draws it afresh for each part chosen: nothing
+ * typed for one shows for another.
  */
 export function StepDrawer({
   node,
@@ -77,6 +78,7 @@ export function StepDrawer({
   onAdd,
   busy = false,
   notice,
+  hidden = false,
   readOnly,
   values,
 }: {
@@ -98,6 +100,8 @@ export function StepDrawer({
   busy?: boolean;
   /** What the formatter said of the last edit, which went in as written. */
   notice?: string | undefined;
+  /** Behind another tab of its workflow: an Échap typed there is not for it. */
+  hidden?: boolean;
   /** Why the file is read only here: a protected branch, a generated file. */
   readOnly?: string | undefined;
   /** What its values can refer to; none: they are only read. */
@@ -128,13 +132,13 @@ export function StepDrawer({
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       // An Échap a field or a dialog took for itself does not close the drawer.
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || hidden) return;
       if (event.target instanceof Element && event.target.closest("[role=dialog]")) return;
       onClose();
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
+  }, [onClose, hidden]);
   // Nothing runs after a return or a failure, and what undoes a step is placed in the code.
   const addsAfter = !undoing && node.kind !== "return" && node.kind !== "fail";
   const inside = placesIn(node);

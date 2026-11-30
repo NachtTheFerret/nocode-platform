@@ -1,6 +1,6 @@
-import { Route, Workflow, Zap } from "lucide-react";
 import { memo, type ReactNode } from "react";
 
+import { elementOf } from "#src/components/element-links";
 import { cn } from "#src/lib/utils";
 
 // The documentation a project writes, in a Markdown of a few things: headings (#, ##, ###),
@@ -8,7 +8,7 @@ import { cn } from "#src/lib/utils";
 // [links](https://…). Drawn as React nodes, never as HTML: a tag in the text stays text, and a
 // link goes to http(s) or mailto only. A link to an element of the project (`workflow:create-order`,
 // `route:POST:/orders`, `event:order.paid`, written by the editor's documentation) is drawn as the
-// element, with its icon.
+// element, with its icon and its kind (#src/components/element-links).
 
 type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -84,23 +84,6 @@ function safeHref(href: string) {
   return /^(https?:|mailto:)/i.test(href) ? href : undefined;
 }
 
-/** The element of the project a link names, and how it is said. */
-const ELEMENTS = {
-  workflow: { icon: Workflow, word: "Workflow" },
-  route: { icon: Route, word: "Route" },
-  event: { icon: Zap, word: "Événement" },
-} as const;
-
-/** `workflow:create-order` as the element it names; none for another address. */
-function elementOf(href: string) {
-  const match = /^(workflow|route|event):(.+)$/.exec(href);
-  if (!match) return undefined;
-  const kind = match[1] as keyof typeof ELEMENTS;
-  // A route is `METHOD:/path`: said `METHOD /path`.
-  const name = kind === "route" ? match[2]!.replace(":", " ") : match[2]!;
-  return { ...ELEMENTS[kind], name };
-}
-
 /**
  * The marks of a line: `code` first (nothing inside it is a mark), then links, bold, italic. No
  * class holds the mark that opens it, so a try ends at the next mark of its kind and a line of
@@ -120,22 +103,26 @@ export function inline(text: string, key = "i"): ReactNode[] {
       out.push(text.slice(last, match.index));
     }
     const id = `${key}-${count++}`;
+    const element = match[2] !== undefined ? elementOf(match[3]!) : undefined;
     if (match[1] !== undefined) {
       out.push(
         <code key={id} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">
           {match[1]}
         </code>,
       );
-    } else if (match[2] !== undefined && elementOf(match[3]!)) {
-      const { icon: Icon, word, name } = elementOf(match[3]!)!;
+    } else if (element) {
+      const { icon: Icon, word, name } = element;
+      // Its kind said with its name, to a screen reader too; underlined, unlike code. Its name as
+      // it is: no mark in it, an underscore stays one.
       out.push(
         <span
           key={id}
           title={`${word} ${name}`}
-          className="inline-flex items-baseline gap-1 rounded bg-muted px-1 font-mono text-[0.85em] text-primary"
+          className="font-mono text-[0.85em] [overflow-wrap:anywhere] text-primary underline decoration-dotted underline-offset-4"
         >
-          <Icon aria-hidden className="size-3 self-center" />
-          {inline(match[2], id)}
+          <Icon aria-hidden className="mr-1 inline size-3 align-[-0.1em]" />
+          <span className="sr-only">{word} </span>
+          {match[2]}
         </span>,
       );
     } else if (match[2] !== undefined) {

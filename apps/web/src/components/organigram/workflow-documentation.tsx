@@ -1,4 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
+import { Toolbar } from "@base-ui/react/toolbar";
 import type { IndexedWorkflow } from "@repo/element-index";
 import {
   Bold,
@@ -9,38 +10,49 @@ import {
   Link2,
   List,
   ListOrdered,
-  Route,
+  Search,
   SquareCode,
-  Workflow,
-  Zap,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
+import { ELEMENT_LINKS, elementHref, type LinkTargets } from "#src/components/element-links";
 import { Markdown } from "#src/components/markdown";
 import { type MakeEdit, useCommit } from "#src/components/organigram/part-settings";
+import { buttonVariants } from "#src/components/ui/button";
 import { FieldError } from "#src/components/ui/field";
-import { IconButton } from "#src/components/ui/icon-button";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
-import { cn } from "#src/lib/utils";
 
 // The documentation of a workflow (maquette V2-workflow-reglages, onglet Documentation): its
 // description in Markdown, typed beside its preview, written in its `@Workflow({ description })`
-// a moment after the typing stops, and when the field is left. Its links can name the workflows,
-// the routes and the events of the project (`workflow:…`, `route:…`, `event:…`).
-
-/** What a link of the documentation can name in the project. */
-export interface DocumentationTargets {
-  workflows: { slug: string; name?: string | undefined }[];
-  routes: { method: string; path: string; slug?: string | undefined }[];
-  events: string[];
-}
+// a moment after the typing stops, when the field is left, and when the pane goes. A workflow
+// written with `defineWorkflow` takes none: its type has no description. Its links can name the
+// workflows, the routes and the events of the project (#src/components/element-links).
 
 /** How long the typing stops before what is typed is written. */
 const PAUSE_MS = 800;
 
+/** The address a link to the web starts with, chosen for the viewer to type over. */
+const WEB = "https://";
+
+/**
+ * Whether the documentation of a workflow shows its source and its bar: not for `defineWorkflow`,
+ * nor for a description written in code, which it only says.
+ */
+export const showsSource = (workflow: IndexedWorkflow) =>
+  workflow.form !== "define" && workflow.asCode?.description === undefined;
+
 /**
  * The documentation of a workflow: its source with a bar of the marks it knows, and its preview.
- * Read only on a protected branch, or when its description is written in code.
+ * Read only on a protected branch; said, not shown, when its description is written in code, or
+ * when the workflow is written with `defineWorkflow`.
  */
 export function WorkflowDocumentation({
   workflow,
@@ -52,49 +64,98 @@ export function WorkflowDocumentation({
   workflow: IndexedWorkflow;
   /** Its place among the workflows of its file. */
   index: number;
-  targets: DocumentationTargets;
+  /** What a link can name in the project. */
+  targets: LinkTargets;
   readOnly: string | undefined;
   onEdit: MakeEdit;
 }) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const current = workflow.description ?? "";
+  // What the code says as the writer writes it: without the line ends and spaces that end it. A
+  // field left as the code says it writes nothing, whatever ends it there.
+  const said = current.trimEnd();
   const [draft, setDraft] = useState(current);
+  // Each key shows in the source at once; the preview follows when it can.
+  const preview = useDeferredValue(draft);
   // What the field holds now, even before it is drawn again: a blur right after a link put in by
   // the menu writes the link, not the text before it.
   const latest = useRef(current);
-  // What this field wrote, as the code reads it back (without its last line ends): when the code
+  // What this field's writes sent, in the order sent, as the code reads it back: when the code
   // says one of them, it is this field's own writing coming back, maybe an older one while a newer
-  // is on its way, and what is typed stays. Anything else comes from elsewhere (the Code view, a
-  // draft given up) and takes the field.
-  const wrote = useRef(new Set<string>());
+  // is on its way, and what is typed stays; those sent before it can no longer come back. Anything
+  // else comes from elsewhere (the Code view, a draft given up, a merge) and takes the field. A
+  // text queued behind a write on its way, then dropped, was never sent: not here.
+  const wrote = useRef<string[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Something typed waits to be written: the pause runs, or the menu « Lien » is open.
+  const waits = useRef(false);
+  const [waiting, setWaiting] = useState(false);
+  const wait = (now: boolean) => {
+    waits.current = now;
+    setWaiting(now);
+  };
+  // The menu « Lien » is open: what waits is written with the link it puts in, or once it closes.
+  const linking = useRef(false);
   const inCode = workflow.asCode?.description;
-  const disabled = readOnly !== undefined || inCode !== undefined;
+  // The engine's `defineWorkflow` takes no description: the writer refuses one there.
+  const defined = workflow.form === "define";
+  const disabled = readOnly !== undefined || inCode !== undefined || defined;
   const { busy, error, commit } = useCommit<string>({
-    current,
+    current: said,
     disabled,
-    onCommit: (description) =>
-      onEdit({ kind: "workflow-description", workflow: index, description }),
+    // Called as the write goes out: at once, or once the write before it lands.
+    onCommit: (description) => {
+      wrote.current.push(description.trimEnd());
+      return onEdit({ kind: "workflow-description", workflow: index, description });
+    },
     onSync: () => {
-      if (wrote.current.has(current)) return;
+      // Called in a render, twice in StrictMode: the second call finds what the first kept.
+      const at = wrote.current.indexOf(said);
+      if (at !== -1) {
+        wrote.current = wrote.current.slice(at);
+        return;
+      }
       clearTimeout(timer.current);
-      wrote.current.clear();
+      timer.current = undefined;
+      wrote.current = [];
+      wait(false);
       latest.current = current;
       setDraft(current);
     },
   });
   const write = (text = latest.current) => {
     clearTimeout(timer.current);
-    wrote.current.add(text.trimEnd());
+    timer.current = undefined;
+    wait(false);
     commit(text, text.trimEnd());
   };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // The pane goes (another file, Back) with something waiting: written all the same, the edit
+  // lands in the draft of the file, and is said.
+  const flush = useRef(write);
+  useEffect(() => {
+    flush.current = write;
+  });
+  useEffect(
+    () => () => {
+      if (waits.current) flush.current();
+    },
+    [],
+  );
+  // Closing the browser tab while something waits asks first, as the code does.
+  useEffect(() => {
+    if (!waiting) return;
+    const hold = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", hold);
+    return () => window.removeEventListener("beforeunload", hold);
+  }, [waiting]);
   const change = (text: string) => {
     latest.current = text;
     setDraft(text);
+    wait(true);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => write(text), PAUSE_MS);
+    timer.current = setTimeout(() => write(), PAUSE_MS);
   };
 
   /** Puts `text` in place of the selection, as typing would: Ctrl Z takes it back. */
@@ -134,69 +195,102 @@ export function WorkflowDocumentation({
   const link = (label: string, href: string) => {
     const field = area.current;
     if (!field) return;
-    const chosen = field.value.slice(field.selectionStart, field.selectionEnd);
-    insert(`[${chosen || label}](${href})`);
+    const text = field.value.slice(field.selectionStart, field.selectionEnd) || label;
+    // An address of the web is chosen: what is typed next takes its place.
+    const address = text.length + 3;
+    insert(`[${text}](${href})`, href === WEB ? [address, address + WEB.length] : undefined);
+  };
+  const linkMenu = (open: boolean, linked: boolean) => {
+    linking.current = open;
+    if (open) {
+      // The pause waits for the link: it is written with it.
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    } else if (!linked && waits.current) {
+      write();
+    }
   };
 
+  if (defined) {
+    return (
+      <p className="px-4 py-3 text-sm text-muted-foreground">
+        Un workflow écrit avec <code className="font-mono">defineWorkflow(…)</code> ne prend pas de
+        documentation : son type n'a pas de <code className="font-mono">description</code>. Pour le
+        documenter, écrivez-le en classe <code className="font-mono">@Workflow(…)</code> dans la vue
+        Code.
+      </p>
+    );
+  }
+  if (inCode !== undefined) {
+    return (
+      <p className="px-4 py-3 text-sm text-muted-foreground">
+        Écrite en code : <code className="font-mono break-all">{inCode}</code>. L'aperçu ne la
+        montre pas : modifiez-la dans la vue Code.
+      </p>
+    );
+  }
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div
-        role="toolbar"
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      {/* A press in the bar leaves the focus in the source: what it puts in is written once, with
+          what was typed before it. Not in the menu « Lien », in a portal: its search takes the
+          mouse, to place the caret or choose the text. */}
+      <Toolbar.Root
+        ref={bar}
         aria-label="Mise en forme"
         aria-controls={id}
+        disabled={disabled}
         className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1"
+        onMouseDown={(event) => {
+          if (event.currentTarget.contains(event.target as Node)) event.preventDefault();
+        }}
+        onBlur={(event) => {
+          // The field is left through its bar (Maj Tab to the tabs, to « Fusionner », to
+          // « Abandonner le brouillon »): what waits is written, as when the source is left, before
+          // anything there can read the code. Not back to the source, nor within the bar, nor into
+          // the menu « Lien », which writes it once it closes.
+          const into = event.relatedTarget;
+          if (linking.current || into === area.current) return;
+          if (into !== null && event.currentTarget.contains(into)) return;
+          if (waits.current) write();
+        }}
       >
-        <IconButton label="Titre" disabled={disabled} onClick={() => prefixLines(() => "## ")}>
+        <FormatButton label="Titre" onClick={() => prefixLines(() => "## ")}>
           <Heading aria-hidden />
-        </IconButton>
-        <IconButton label="Gras" disabled={disabled} onClick={() => surround("**", "**", "gras")}>
+        </FormatButton>
+        <BarSeparator />
+        <FormatButton label="Gras" onClick={() => surround("**", "**", "gras")}>
           <Bold aria-hidden />
-        </IconButton>
-        <IconButton
-          label="Italique"
-          disabled={disabled}
-          onClick={() => surround("*", "*", "italique")}
-        >
+        </FormatButton>
+        <FormatButton label="Italique" onClick={() => surround("*", "*", "italique")}>
           <Italic aria-hidden />
-        </IconButton>
-        <IconButton label="Code" disabled={disabled} onClick={() => surround("`", "`", "code")}>
+        </FormatButton>
+        <FormatButton label="Code" onClick={() => surround("`", "`", "code")}>
           <Code aria-hidden />
-        </IconButton>
-        <LinkMenu targets={targets} disabled={disabled} onLink={link} />
-        <IconButton label="Liste" disabled={disabled} onClick={() => prefixLines(() => "- ")}>
+        </FormatButton>
+        <LinkMenu targets={targets} field={area} onLink={link} onOpenChange={linkMenu} />
+        <BarSeparator />
+        <FormatButton label="Liste" onClick={() => prefixLines(() => "- ")}>
           <List aria-hidden />
-        </IconButton>
-        <IconButton
+        </FormatButton>
+        <FormatButton
           label="Liste numérotée"
-          disabled={disabled}
           onClick={() => prefixLines((line) => `${line + 1}. `)}
         >
           <ListOrdered aria-hidden />
-        </IconButton>
-        <IconButton
-          label="Bloc de code"
-          disabled={disabled}
-          onClick={() => surround("```\n", "\n```", "code")}
-        >
+        </FormatButton>
+        <BarSeparator />
+        <FormatButton label="Bloc de code" onClick={() => surround("```\n", "\n```", "code")}>
           <SquareCode aria-hidden />
-        </IconButton>
-        <span role="status" className="ml-auto px-2 text-xs text-muted-foreground">
+        </FormatButton>
+        {/* Not a live region: the header of the pane says the draft saved, and an error is said
+            under the source. */}
+        <span className="ml-auto px-2 text-xs text-muted-foreground">
           {busy ? "Écriture…" : "Markdown"}
         </span>
-      </div>
-      {inCode !== undefined && (
-        <p className="border-b px-4 py-2 text-xs text-muted-foreground">
-          Écrite en code : <code className="font-mono break-all">{inCode}</code>. Modifiez-la dans
-          la vue Code.
-        </p>
-      )}
-      {readOnly !== undefined && (
-        <p className="border-b px-4 py-2 text-xs text-muted-foreground">
-          Lecture seule : {readOnly}.
-        </p>
-      )}
-      <div className="grid min-h-0 flex-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1">
-        <div className="flex min-h-0 flex-col border-b md:border-r md:border-b-0">
+      </Toolbar.Root>
+      <div className="grid min-h-0 flex-1 grid-rows-2 @2xl:grid-cols-2 @2xl:grid-rows-1">
+        <div className="flex min-h-0 flex-col border-b has-[textarea:focus-visible]:inset-ring-2 has-[textarea:focus-visible]:inset-ring-ring @2xl:border-r @2xl:border-b-0">
           <label
             htmlFor={id}
             className="px-4 pt-3 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase"
@@ -211,24 +305,40 @@ export function WorkflowDocumentation({
             spellCheck
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? `${id}-error` : undefined}
-            placeholder="# Ce que fait ce workflow"
+            placeholder={disabled ? undefined : "# Ce que fait ce workflow"}
             className="min-h-0 flex-1 resize-none bg-transparent px-4 py-2 font-mono text-sm leading-relaxed outline-none"
             onChange={(event) => change(event.target.value)}
-            onBlur={() => write()}
+            onBlur={(event) => {
+              // Into its bar or its menu of links: what they put in is written with what waits.
+              const into = event.relatedTarget;
+              if (linking.current || (into !== null && bar.current?.contains(into))) return;
+              write();
+            }}
           />
           <FieldError id={`${id}-error`} className="px-4 pb-2 text-xs">
             {error}
           </FieldError>
         </div>
-        <div className="flex min-h-0 flex-col overflow-auto" data-scroll="">
-          <h2 className="px-4 pt-3 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
+        {/* A stop of the keyboard, which scrolls a long documentation: what it shows holds none. */}
+        <div
+          role="region"
+          aria-labelledby={`${id}-preview`}
+          tabIndex={0}
+          className="flex min-h-0 flex-col overflow-auto outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+          data-scroll=""
+        >
+          <h2
+            id={`${id}-preview`}
+            className="px-4 pt-3 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase"
+          >
             Aperçu
           </h2>
           <div className="px-4 py-2">
-            {draft.trim() === "" ? (
+            {preview.trim() === "" ? (
               <p className="text-sm text-muted-foreground">Pas encore de documentation.</p>
             ) : (
-              <Markdown source={draft} level={2} />
+              // Its headings come under « Aperçu ».
+              <Markdown source={preview} level={3} />
             )}
           </div>
         </div>
@@ -237,84 +347,170 @@ export function WorkflowDocumentation({
   );
 }
 
-/** The menu « Lien »: an element of the project, or an address of the web. */
+/** A button of the bar: an icon, named by `label`, for a screen reader and a tooltip. */
+function FormatButton({
+  label,
+  ...props
+}: Omit<Toolbar.Button.Props, "className" | "aria-label" | "title"> & { label: string }) {
+  return (
+    <Toolbar.Button
+      aria-label={label}
+      title={label}
+      className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+      {...props}
+    />
+  );
+}
+
+function BarSeparator() {
+  return <Toolbar.Separator className="mx-1 h-4 w-px bg-border" />;
+}
+
+const GROUP_LABEL =
+  "px-2 pt-2 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase";
+
+/** The row of a link to the web, which the search of elements keeps whatever is typed. */
+const WEB_ROW = "Adresse web…";
+
+/** What the search of « Lien » finds a row of an element by: its name, then what tells it apart. */
+const rowLabel = (name: string, hint: string | undefined) =>
+  hint === undefined ? name : `${name}\n${hint}`;
+
+/**
+ * The menu « Lien »: an element of the project, found in a search at its top by its name or by
+ * what its row says beside it (a workflow's name, a route's workflow), or an address of the web,
+ * in sight under them whatever is typed. What is typed in the search keeps the rows that hold it,
+ * in their name or in what tells them apart, not across the two; the first of them is chosen, or
+ * « Adresse web… » when no element holds it. The arrows move among them, Entrée puts the link of
+ * the one chosen in, Échap closes the menu, Tab leaves it. Closed, it gives the focus back to the
+ * source, the caret after the link put in.
+ */
 function LinkMenu({
   targets,
-  disabled,
+  field,
   onLink,
+  onOpenChange,
 }: {
-  targets: DocumentationTargets;
-  disabled: boolean;
+  targets: LinkTargets;
+  /** Where the focus goes back once the menu closes. */
+  field: RefObject<HTMLTextAreaElement | null>;
   onLink: (label: string, href: string) => void;
+  /** Opened, or closed with a link put in or not. */
+  onOpenChange: (open: boolean, linked: boolean) => void;
 }) {
-  const group = (label: string, children: React.ReactNode) => (
-    <Menu.Group>
-      <Menu.GroupLabel className="px-3 pt-2 pb-1 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
-        {label}
-      </Menu.GroupLabel>
-      {children}
-    </Menu.Group>
+  const headingId = useId();
+  // A link put in. Set before the link goes in, which may close the menu as it takes the focus.
+  const chosen = useRef(false);
+  const pick = (label: string, href: string) => {
+    chosen.current = true;
+    onLink(label, href);
+  };
+  // The search, given back empty as the menu closes.
+  const [query, setQuery] = useState("");
+  // Base UI's own match: case, accents and punctuation aside, a space too. Each part of a row on
+  // its own, so that the end of a slug and the start of its name (« order P… ») never make one.
+  const { contains } = Menu.useFilter();
+  const matches = useCallback(
+    (text: string, search: string) => text.split("\n").some((part) => contains(part, search)),
+    [contains],
   );
-  const item = (
-    key: string,
-    Icon: typeof Zap,
-    label: string,
-    hint: string | undefined,
-    href: string,
-  ) => (
-    <Menu.Item key={key} className={cn(menuItem, "gap-2")} onClick={() => onLink(label, href)}>
-      <Icon aria-hidden className="size-3.5 text-muted-foreground" />
-      <span className="shrink-0 font-mono text-xs">{label}</span>
-      {hint && (
-        <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">{hint}</span>
-      )}
-    </Menu.Item>
+  const filter = useCallback(
+    (text: string, search: string) => text === WEB_ROW || matches(text, search),
+    [matches],
   );
+  const search = query.trim();
+  const none =
+    search !== "" &&
+    !targets.some(({ items }) =>
+      items.some(({ name, hint }) => matches(rowLabel(name, hint), search)),
+    );
   return (
-    <MenuRoot>
-      <Menu.Trigger disabled={disabled} render={<IconButton label="Lien" disabled={disabled} />}>
-        <Link2 aria-hidden />
-      </Menu.Trigger>
-      <MenuPopup className="max-h-96 w-80 overflow-y-auto">
-        {targets.workflows.length > 0 &&
-          group(
-            "Workflows",
-            targets.workflows.map((workflow) =>
-              item(
-                `w:${workflow.slug}`,
-                Workflow,
-                workflow.slug,
-                workflow.name,
-                `workflow:${workflow.slug}`,
-              ),
-            ),
-          )}
-        {targets.routes.length > 0 &&
-          group(
-            "Routes",
-            targets.routes.map((route) =>
-              item(
-                `r:${route.method} ${route.path}`,
-                Route,
-                `${route.method} ${route.path}`,
-                route.slug,
-                `route:${route.method}:${route.path}`,
-              ),
-            ),
-          )}
-        {targets.events.length > 0 &&
-          group(
-            "Événements",
-            targets.events.map((event) =>
-              item(`e:${event}`, Zap, event, undefined, `event:${event}`),
-            ),
-          )}
-        <Menu.Separator className="my-1 h-px bg-border" />
-        <Menu.Item className={cn(menuItem, "gap-2")} onClick={() => onLink("texte", "https://")}>
-          <Globe aria-hidden className="size-3.5 text-muted-foreground" />
-          Adresse web…
-        </Menu.Item>
-      </MenuPopup>
-    </MenuRoot>
+    <Menu.FilterProvider autoHighlight value={query} onValueChange={setQuery} filter={filter}>
+      <MenuRoot
+        onOpenChange={(open, details) => {
+          if (open) chosen.current = false;
+          onOpenChange(open, chosen.current || details.reason === "item-press");
+        }}
+      >
+        <FormatButton label="Lien" render={<Menu.Trigger />}>
+          <Link2 aria-hidden />
+        </FormatButton>
+        <MenuPopup className="flex w-80 flex-col" finalFocus={() => field.current}>
+          <p id={headingId} className={GROUP_LABEL}>
+            Vers un élément du projet
+          </p>
+          <div className="relative mx-1 mb-1">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            />
+            <Menu.Input
+              aria-label="Chercher un élément du projet"
+              aria-describedby={headingId}
+              // Short enough for the field: its label, and the heading above it, say the rest.
+              placeholder="Chercher un élément"
+              className="h-8 w-full rounded-md border border-input bg-transparent pr-2 pl-7 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+            />
+          </div>
+          {/* No element holds what is typed; « Adresse web… » stays. In the menu before its text,
+              out of the flow while it is empty: a screen reader reads what comes in it. */}
+          <div role="status" className="empty:sr-only">
+            {none && (
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                Aucun élément ne correspond.
+              </p>
+            )}
+          </div>
+          {/* The elements scroll; « Adresse web… » stays in sight under them, in the menu still. */}
+          <Menu.List className="flex max-h-80 flex-col">
+            {/* Not a stop of Tab, which leaves the menu: the arrows move among its rows, and
+                scroll the one chosen into sight. */}
+            <div
+              tabIndex={-1}
+              className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain"
+            >
+              {targets.map(({ kind, items }) => {
+                const { icon: Icon, group } = ELEMENT_LINKS[kind];
+                return (
+                  <Menu.Group key={kind}>
+                    <Menu.GroupLabel className={GROUP_LABEL}>{group}</Menu.GroupLabel>
+                    {items.map(({ name, hint }) => {
+                      const href = elementHref(kind, name);
+                      return (
+                        <Menu.Item
+                          key={href}
+                          // Found by what its row says: its name, and what tells it apart.
+                          label={rowLabel(name, hint)}
+                          className={menuItem}
+                          onClick={() => pick(name, href)}
+                        >
+                          <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0 truncate font-mono text-xs" title={name}>
+                            {name}
+                          </span>
+                          {hint && (
+                            // The name keeps its width; the hint takes what is left, a few
+                            // letters of it at least.
+                            <span className="min-w-16 flex-1 truncate text-right text-xs text-muted-foreground">
+                              {hint}
+                            </span>
+                          )}
+                        </Menu.Item>
+                      );
+                    })}
+                  </Menu.Group>
+                );
+              })}
+            </div>
+            <Menu.Group className="mt-1 shrink-0 border-t pt-1">
+              <Menu.Item label={WEB_ROW} className={menuItem} onClick={() => pick("texte", WEB)}>
+                <Globe aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                {WEB_ROW}
+              </Menu.Item>
+            </Menu.Group>
+          </Menu.List>
+        </MenuPopup>
+      </MenuRoot>
+    </Menu.FilterProvider>
   );
 }

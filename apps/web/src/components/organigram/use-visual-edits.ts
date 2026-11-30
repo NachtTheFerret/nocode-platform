@@ -371,6 +371,18 @@ export function useVisualEdits({
     edit,
     /** An edit is on its way. */
     editing: inFlight > 0,
+    /**
+     * Once the edits asked so far have landed, or failed, and those the fields queued behind them:
+     * a field gives what it held behind an edit on its way once that edit lands.
+     */
+    settled: async () => {
+      for (let last: Promise<unknown> | undefined; last !== chain.current;) {
+        last = chain.current;
+        await last;
+        // A field gives what it held in the microtasks after the edit before it lands.
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    },
     /** What the formatter said of the last edit, written without it. */
     notice,
     /** Where the dialog adds a part, kept while it closes. */

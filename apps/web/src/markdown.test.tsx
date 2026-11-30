@@ -104,11 +104,47 @@ describe("the documentation of a project, in Markdown", () => {
         }
       />,
     );
-    await expect
-      .element(screen.getByTitle("Workflow create-order"))
-      .toHaveTextContent("create-order");
-    await expect.element(screen.getByTitle("Route POST /orders")).toHaveTextContent("POST /orders");
-    await expect.element(screen.getByTitle("Événement order.paid")).toHaveTextContent("order.paid");
+    // Each said with its kind.
+    const text = (title: string) => () => screen.getByTitle(title).element().textContent;
+    await expect.poll(text("Workflow create-order")).toBe("Workflow create-order");
+    expect(text("Route POST /orders")()).toBe("Route POST /orders");
+    expect(text("Événement order.paid")()).toBe("Événement order.paid");
     expect(screen.getByRole("link").query()).toBeNull();
+  });
+
+  it("says the kind of an element to all, its name as it is, and draws it unlike code", async () => {
+    const screen = await render(
+      <Markdown
+        source={
+          "Voir [order.refund_failed_notification_sent](event:order.refund_failed_notification_sent), [GET /orders/:order_id/lines/:line_id](route:GET:/orders/:order_id/lines/:line_id) et `code`."
+        }
+      />,
+    );
+    // The kind is read with the name, not only in a tooltip.
+    const event = screen.getByTitle("Événement order.refund_failed_notification_sent");
+    await expect
+      .poll(() => event.element().textContent)
+      .toBe("Événement order.refund_failed_notification_sent");
+    expect(event.element().querySelector(".sr-only")?.textContent).toBe("Événement ");
+    // The name is not Markdown: its underscores stay.
+    expect(event.element().querySelector("em")).toBeNull();
+    const route = screen.getByTitle("Route GET /orders/:order_id/lines/:line_id");
+    expect(route.element().textContent).toBe("Route GET /orders/:order_id/lines/:line_id");
+    // Not the look of code: an element is underlined, on no ground of its own.
+    const chip = getComputedStyle(event.element());
+    const code = getComputedStyle(screen.getByText("code", { exact: true }).element());
+    expect(chip.backgroundColor).not.toBe(code.backgroundColor);
+    expect(chip.textDecorationLine).toContain("underline");
+  });
+
+  it("draws only the element links it knows, and links nothing else", async () => {
+    const screen = await render(
+      <Markdown source="[a](workflow:) [b](Workflow:x) [c](route:GET) [d](javascript:alert(1)) [e](event:order.paid) [f](route:GET:/a/:id)" />,
+    );
+    expect(screen.container.querySelectorAll("[title]")).toHaveLength(3);
+    await expect.element(screen.getByTitle("Route GET", { exact: true })).toBeInTheDocument();
+    await expect.element(screen.getByTitle("Route GET /a/:id")).toBeInTheDocument();
+    await expect.element(screen.getByTitle("Événement order.paid")).toBeInTheDocument();
+    expect(screen.container.querySelector("a")).toBeNull();
   });
 });

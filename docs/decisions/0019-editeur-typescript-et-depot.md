@@ -249,17 +249,68 @@ accepté de le dire ainsi.
   rien après elle : la vue Code le fait.
 - **Les réglages et la documentation du workflow** (le lot E, maquette V2-workflow-reglages, le 29
   novembre 2026). Un workflow a trois onglets : Étapes (l'organigramme, la pile ou le code),
-  Réglages et Documentation. Les réglages s'écrivent dans `@Workflow({ … })` ou l'objet de
-  `defineWorkflow` : le nom ; l'événement qui le lance, choisi parmi ceux de l'application, avec
-  son entrée (le schéma de l'événement) et son import ; la méthode et le chemin de la route d'un
-  workflow HTTP ; « Défaire ce qui a été fait si le run échoue » (`rollbackOnFailure`, que le code
-  ne dit que pour non). Le slug reste en lecture seule. L'entrée d'un workflow lancé par un
-  événement se lit, et se change dans le fichier de l'événement ; celle d'un workflow HTTP, dans la
-  vue Code pour l'instant. La documentation est la `description` en Markdown, tapée à côté de son
-  aperçu, écrite un moment après la frappe et quand on quitte le champ, en gabarit quand elle a
-  plusieurs lignes. Ses liens peuvent nommer un workflow, une route ou un événement du projet
-  (`workflow:create-order`, `route:POST:/orders`, `event:order.paid`), que l'aperçu dessine comme
-  l'élément.
+  Réglages et Documentation. Les deux derniers s'écrivent dans l'objet que reçoit
+  `@Workflow({ … })` ou `defineWorkflow({ … })`, et Réglages dit la forme que suit le fichier.
+  - **Réglages** : le nom ; « Défaire ce qui a été fait si le run échoue » (`rollbackOnFailure`,
+    que le code ne dit que pour non, oui étant le défaut du moteur, sauf quand un `...` écrit avant
+    lui dirait alors non : oui s'écrit `true`) ; l'événement qui le lance, choisi parmi ceux de
+    l'application. L'entrée, qui doit être le schéma de l'ancien événement (`input: old.schema` ;
+    nommé par une chaîne, l'ancien est celui dont l'entrée est le schéma, le lecteur ne connaissant
+    pas le nom des événements des autres fichiers), devient celui du nouveau, comme les types que
+    le fichier bâtit dessus (`type Input = z.output<typeof old.schema>`), et l'import suit ; le
+    code du fichier bâti à son tour sur ces types (des types, des interfaces, des fonctions, des
+    constantes) change de type avec eux. Le `run` d'une classe doit typer son entrée sur ce schéma
+    (sur `Input`, ou `typeof old.schema`) : `@Workflow` prend n'importe quel schéma, et tsc ne dirait
+    rien d'un type écrit à la main que le nouvel événement ne remplit plus. La console nomme ensuite les champs de l'ancien que le nouveau n'a pas, tant que le
+    code a ce nouvel événement : le code qui les lit ne se compilera plus, et il se corrige dans la
+    vue Code. Cette entrée se lit dans l'onglet, ses champs dans un tableau, et se
+    change dans le fichier de l'événement. Une entrée qui n'est pas le schéma de son événement (un
+    schéma à elle, comme celui de legacy-sync dans la démo, ou aucune), ou que `run` type à la
+    main, se change dans la vue Code, et l'événement avec elle : le lecteur le dit (`inputOf`), par
+    le test même du rédacteur, et l'onglet montre l'événement en lecture seule. L'entrée d'un workflow HTTP se change aussi dans
+    la vue Code pour l'instant.
+  - **En lecture seule** : le slug, car les runs en cours et le journal connaissent le workflow par
+    lui ; la route d'un workflow HTTP, car dans une app générée `route` ne fait que la dire à l'API
+    d'admin, et c'est le contrôleur de son module qui la sert. Changée dans les réglages seulement,
+    l'ancienne route lancerait encore le workflow, et la nouvelle répondrait 404 : elle se change
+    dans la vue Code, avec son contrôleur.
+  - **Documentation** : la `description` en Markdown, tapée à côté de son aperçu. Elle s'écrit
+    quand la frappe s'arrête (800 ms), quand on quitte le champ et quand le volet s'en va ; fermer
+    l'onglet du navigateur pendant la pause demande d'abord. Elle s'écrit en chaîne sur une ligne,
+    en gabarit sur plusieurs, et part du code quand elle est vide. Ses liens peuvent nommer un
+    workflow, une route ou un événement du projet (`workflow:create-order`, `route:POST:/orders`,
+    `event:order.paid`), que le menu « Lien » cherche par ce qu'en dit leur ligne (leur nom, le
+    nom d'un workflow, le workflow d'une route), une adresse web restant en vue sous eux, quoi
+    qu'on y cherche.
+    L'aperçu, et la page d'un workflow dans la console, les dessinent comme l'élément. Le type de
+    `defineWorkflow` n'a pas de `description` : l'onglet le dit, sans champ, et un tel workflow se
+    documente une fois écrit en classe `@Workflow`, dans la vue Code.
+  - **Restent à la vue Code**, et la console le dit : un réglage écrit en code (une constante, un
+    raccourci, ce qu'un `...` ou une clé calculée peut donner, un gabarit à `${}`, une chaîne à un
+    échappement que le lecteur ne lit pas, comme `\x41`) ; une autre sorte de départ (planifié,
+    une table…), ou un départ écrit en code (`trigger: TRIGGER`), que la console dit ensemble.
+    Le nom fait exception : écrit en code après ses deux-points (une constante, un
+    gabarit à `${}`, un échappement), il laisse un champ vide qui dit ce qu'écrit le code, et une
+    valeur tapée le remplace, comme un réglage de partie ; en raccourci, ou qu'un `...` ou une clé
+    calculée peut donner (le lecteur les nomme dans `inCodeOnly`), il se dit sans champ, et le
+    rédacteur refuse d'écrire par-dessus.
+  - **Les refus** de ces réglages, en plus de ceux de toute modification : un nom vide ou sur
+    plusieurs lignes ; des réglages qui ne sont pas l'objet écrit tel quel (une constante, un
+    appel) ; un réglage écrit en raccourci, ou qu'un `...` ou une clé calculée peut donner ; une
+    documentation effacée qu'un `...` ou une clé calculée écrits avant elle donneraient alors ; une
+    documentation dans `defineWorkflow` ; pour l'événement, un `trigger.event` qui n'est ni
+    `old.name` ni une chaîne, une entrée qui n'est pas le schéma de l'ancien (un schéma à elle,
+    comme celui de legacy-sync dans la démo, reste tel qu'il est écrit), l'un ou l'autre qu'un
+    `...` ou une clé calculée écrits après lui peuvent donner, une classe dont le `run` type son
+    entrée autrement que sur ce schéma (à la main, ou d'un autre fichier : tsc ne le lierait pas à
+    l'entrée), un ancien événement qu'un autre workflow du fichier, ou du code hors de ce workflow,
+    lit aussi, ou la classe de ce workflow, ou le code du fichier bâti sur son schéma ou sur cette
+    classe (il lirait le mauvais, ou un changement qu'il ne connaît pas), un workflow qui lit
+    encore l'ancien événement lui-même (`waitFor(old)`) et son schéma ailleurs que dans son entrée
+    (`old.schema.parse(…)`, que tsc ne vérifie pas : un type lu dessus suit, tsc le vérifie), et un
+    nouvel événement au nom d'un autre que le fichier importe d'ailleurs, ou d'une variable de ce
+    workflow là où il lit le schéma de l'ancien (elle prendrait cette lecture). Ils sont essayés un
+    à un dans `edit-workflow.test.ts`.
 - **Les valeurs** (le lot D, maquette V3-valeur, le 28 novembre 2026) : la condition d'un Si, ce
   qu'un Émettre envoie, ce qu'une attente attend, la méthode, l'adresse, les en-têtes et le corps
   d'une étape HTTP. Chaque valeur est une référence à un nom que le code a là où elle va, une

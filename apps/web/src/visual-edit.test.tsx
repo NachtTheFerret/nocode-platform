@@ -455,12 +455,13 @@ const keepDrafts = () => {
 };
 
 /**
- * A draft of PAY_ORDER the branch went past, as the fake API keeps it: merged, it takes
- * `version: 2` from the branch, more slowly than a write lands.
+ * A draft of PAY_ORDER (or of `path`, holding `text`) the branch went past, as the fake API keeps
+ * it: merged, it takes `version: 2` from the branch, more slowly than a write lands (`mergeMs`).
+ * The base each save carried is kept.
  */
-const staleDraft = () => {
+const staleDraft = (mergeMs = 200, { path = PAY_ORDER, text = PAY } = {}) => {
   const DRAFTED = { baseSha: "a".repeat(40), updatedAt: "2026-11-25T10:00:00.000Z" };
-  const draft = { stored: PAY, stale: true, merged: [] as string[] };
+  const draft = { stored: text, stale: true, merged: [] as string[], bases: [] as string[] };
   worker.use(
     http.get("*/projects/:projectId/repository/drafts", () =>
       HttpResponse.json({
@@ -468,7 +469,7 @@ const staleDraft = () => {
         head: HEAD,
         drafts: [
           {
-            path: PAY_ORDER,
+            path,
             kind: "modified",
             base: HEAD,
             ...DRAFTED,
@@ -481,7 +482,7 @@ const staleDraft = () => {
     http.get("*/projects/:projectId/repository/drafts/file", () =>
       HttpResponse.json({
         branch: "main",
-        path: PAY_ORDER,
+        path,
         content: draft.stored,
         base: HEAD,
         ...DRAFTED,
@@ -490,10 +491,11 @@ const staleDraft = () => {
     http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
       const body = (await request.json()) as { content: string; base: string };
       saves.push(body.content);
+      draft.bases.push(body.base);
       draft.stored = body.content;
       return HttpResponse.json({
         branch: "main",
-        path: PAY_ORDER,
+        path,
         content: draft.stored,
         base: body.base,
         ...DRAFTED,
@@ -501,7 +503,7 @@ const staleDraft = () => {
     }),
     http.post("*/projects/:projectId/repository/drafts/merge", async () => {
       // Slower than the write a field sends: the draft is merged as the server holds it.
-      await pause(200);
+      await pause(mergeMs);
       draft.merged.push(draft.stored);
       draft.stored = draft.stored.replace("version: 1", "version: 2");
       draft.stale = false;
@@ -510,7 +512,7 @@ const staleDraft = () => {
         deleted: false,
         draft: {
           branch: "main",
-          path: PAY_ORDER,
+          path,
           content: draft.stored,
           base: "b".repeat(40),
           ...DRAFTED,
@@ -625,7 +627,7 @@ describe("the drawer writes the settings of a part in the code", () => {
     await expect.poll(code, SOON).toContain('await sleep("30m", { key: "cool_down" });');
     expect(code()).not.toContain("// formatted");
     // A formatter that cannot be had says nothing.
-    expect(screen.getByRole("complementary").getByRole("status").query()).toBeNull();
+    expect(screen.getByRole("complementary").getByRole("status").element().textContent).toBe("");
   });
 
   it("writes the change as written when the file does not format, and says why", async () => {
@@ -633,14 +635,20 @@ describe("the drawer writes the settings of a part in the code", () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
     const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    // Where it is said is in the page before it, empty and drawn: a screen reader reads it as it
+    // comes.
+    const region = drawer.getByRole("status").element();
+    expect(region.textContent).toBe("");
+    expect(getComputedStyle(region).display).not.toBe("none");
     await drawer.getByRole("textbox", { name: "Durée" }).fill("30m");
     await userEvent.keyboard("{Enter}");
 
     await expect.poll(code, SOON).toContain('await sleep("30m", { key: "cool_down" });');
     expect(code()).not.toContain("// formatted");
     await expect
-      .element(drawer.getByRole("status"), SOON)
-      .toHaveTextContent("Écrit sans mise en forme. Ce code ne se formate pas : Unexpected token.");
+      .poll(() => region.textContent, SOON)
+      .toBe("Écrit sans mise en forme. Ce code ne se formate pas : Unexpected token.");
+    expect(drawer.getByRole("status").element()).toBe(region);
     expect(drawer.getByRole("alert").query()).toBeNull();
     await expect.poll(() => saves.at(-1), SOON).toContain('sleep("30m"');
   });
@@ -1967,6 +1975,44 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await expect.poll(() => lost.query(), SOON).toBeNull();
   });
 
+  it("says the fields of the event the code was written for that a second new one has not", async () => {
+    // An event that lacks amount too.
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            kind: "event",
+            path: "apps/api/src/orders/events/order-cancelled.event.ts",
+            at: AT,
+            declaredAs: "orderCancelledEvent",
+            name: "order.cancelled",
+            fields: ["order_id"],
+          },
+        ]),
+      ),
+    );
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const event = screen.getByRole("combobox", { name: "Événement" });
+    await event.selectOptions("order.shipped");
+    await expect
+      .element(screen.getByText(/^order\.shipped n'a pas le champ amount de order\.paid/), SOON)
+      .toBeVisible();
+    await expect.poll(code, SOON).toContain("event: orderShippedEvent.name");
+
+    // The code still reads amount: what it was written for is said, not what it names now.
+    await event.selectOptions("order.cancelled");
+    await expect.poll(code, SOON).toContain("event: orderCancelledEvent.name");
+    const lost = screen.getByText(/^order\.cancelled n'a pas le champ amount de order\.paid/);
+    await expect.element(lost, SOON).toBeVisible();
+
+    // Back to the event it was written for: nothing to say.
+    await event.selectOptions("order.paid");
+    await expect.poll(code, SOON).toContain("event: orderPaidEvent.name");
+    await expect.poll(() => lost.query(), SOON).toBeNull();
+  });
+
   it("says no more of the fields lost once the code is back on the old event, the draft given up", async () => {
     keepDrafts();
     const screen = await open(PAY_ORDER);
@@ -2267,6 +2313,117 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     }
   });
 
+  it("takes no key in the code while « Fusionner » runs: the merge stays, on its own base", async () => {
+    const draft = staleDraft(1500);
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("button", { name: "Code", exact: true }).click();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    const content = () => document.querySelector(".cm-content")!;
+    // Read only while the server merges, as a screen reader is told; the notice says why.
+    await expect.poll(() => content().getAttribute("aria-readonly")).toBe("true");
+    await expect.element(screen.getByRole("button", { name: "Fusion…" })).toBeDisabled();
+    await userEvent.click(content());
+    await userEvent.keyboard("{Control>}{End}{/Control}// typed during the merge");
+    // Past the pause before a save.
+    await pause(800);
+    await expect.poll(code, SOON).toContain("version: 2");
+    await pause(1500);
+    expect(code()).toContain("version: 2");
+    expect(code()).not.toContain("typed during the merge");
+    expect(draft.stored).toContain("version: 2");
+    // No save of the text of before the merge, on the base of before it.
+    expect(draft.bases).not.toContain(HEAD);
+    // Merged, the code takes keys again.
+    expect(content().getAttribute("aria-readonly")).toBeNull();
+    await userEvent.click(content());
+    await userEvent.keyboard("{Control>}{End}{/Control}// after");
+    await expect.poll(code, SOON).toContain("// after");
+  });
+
+  it("takes no setting nor documentation while « Fusionner » runs, then takes them again", async () => {
+    staleDraft(1500);
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    const name = screen.getByRole("textbox", { name: "Nom" });
+    const undoes = screen.getByRole("switch", { name: /Défaire ce qui a été fait/ });
+    await expect.element(name).toBeDisabled();
+    await expect.element(undoes).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Fusion…" })).toBeDisabled();
+    await screen.getByRole("tab", { name: "Documentation" }).click();
+    const source = screen.getByRole("textbox", { name: "Source" });
+    await expect.element(source).toHaveAttribute("readonly");
+    await expect.poll(code, SOON).toContain("version: 2");
+    await expect.element(source).not.toHaveAttribute("readonly");
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await expect.element(name).toBeEnabled();
+    await expect.element(name).toHaveValue("Payer une commande");
+    await expect.element(undoes).toBeEnabled();
+    expect(formatRequests).toBe(0);
+  });
+
+  it("keeps the drawer of a part as it is while « Fusionner » runs: disabled, what is typed in it kept", async () => {
+    const text = TEXT.replace('slug: "ship-order",', 'slug: "ship-order", version: 1,');
+    staleDraft(1500, { path: SHIP_ORDER, text });
+    const screen = await open();
+    await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
+    const drawer = screen.getByRole("complementary", { name: /· Si$/ });
+    const condition = drawer.getByRole("group", { name: "Condition", exact: true });
+    await condition.getByRole("button", { name: "Référence" }).click();
+    const reference = condition.getByRole("combobox");
+    await reference.fill("order.paid");
+    await userEvent.keyboard("{Enter}");
+    const refusal = drawer.getByText("La condition : order n'est pas un nom connu à cet endroit.");
+    await expect.element(refusal, SOON).toBeVisible();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect.element(screen.getByRole("button", { name: "Fusion…" })).toBeDisabled();
+    // While it merges, the drawer and the pile stay as they are, nothing in them written.
+    await expect.element(reference).toHaveAttribute("readonly");
+    await expect.element(condition.getByRole("button", { name: "Expression" })).toBeDisabled();
+    await expect.element(drawer.getByRole("button", { name: "Supprimer" })).toBeDisabled();
+    await expect.element(drawer.getByRole("button", { name: "Ajouter après" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Ajouter une partie" })).toBeVisible();
+    await expect.poll(code, SOON).toContain("version: 2");
+    // Merged, the condition holds what was typed in it, and why it was refused.
+    await expect.element(reference).not.toHaveAttribute("readonly");
+    await expect.element(reference).toHaveValue("order.paid");
+    await expect.element(refusal).toBeVisible();
+    await expect.element(drawer.getByRole("button", { name: "Supprimer" })).toBeEnabled();
+    expect(code()).toContain('if (input.order_id === "") {');
+    expect(formatRequests).toBe(0);
+  });
+
+  it("keeps the tabs of a workflow in their place from one tab to the next", async () => {
+    const screen = await open(PAY_ORDER);
+    const tabs = screen.getByRole("tablist", { name: "Parties du workflow" });
+    await expect.element(tabs).toBeVisible();
+    // The steps in the pile, its choice of view in the row above the tabs.
+    await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
+    const top = () => tabs.element().getBoundingClientRect().top;
+    const first = top();
+    for (const name of ["Réglages", "Étapes", "Documentation", "Étapes"]) {
+      const tab = screen.getByRole("tab", { name });
+      await tab.click();
+      await expect.element(tab).toHaveAttribute("aria-selected", "true");
+      expect(top(), name).toBe(first);
+    }
+    // Off the steps, the choice of their view is out of sight, and of the keyboard. It keeps the
+    // row's height, not its width: the names beside it are not cut for it.
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await expect
+      .element(screen.getByRole("group", { name: "Vue du workflow" }))
+      .not.toBeInTheDocument();
+    const choice = document.querySelector('[role="group"][aria-label="Vue du workflow"]')!;
+    const { width, right } = choice.getBoundingClientRect();
+    expect(width).toBeLessThanOrEqual(4);
+    const names = screen
+      .getByRole("heading", { name: "pay-order.workflow.ts" })
+      .element().parentElement!;
+    expect(right - names.getBoundingClientRect().right).toBeLessThanOrEqual(8);
+    await screen.getByRole("tab", { name: "Étapes" }).click();
+    await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
+  });
+
   it("writes its name, and says nothing when a run that fails undoes, the default", async () => {
     const screen = await open(PAY_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();
@@ -2547,11 +2704,30 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
 });
 
 describe("the documentation of a workflow, written as it is typed (V2-workflow-reglages)", () => {
-  /** The documentation tab of a workflow, and its source. */
+  /** The documentation tab of a workflow, its source, and what the rows of the menu « Lien » say. */
   const documentation = async (path = PAY_ORDER) => {
     const screen = await open(path);
     await screen.getByRole("tab", { name: "Documentation" }).click();
-    return { screen, source: screen.getByRole("textbox", { name: "Source" }) };
+    const rows = () =>
+      screen
+        .getByRole("menuitem")
+        .elements()
+        .map((item) => item.textContent);
+    return { screen, source: screen.getByRole("textbox", { name: "Source" }), rows };
+  };
+  /** Enough events in the index for the list of « Lien » to scroll. */
+  const longList = () => {
+    const many = Array.from({ length: 24 }, (_, at) => ({
+      kind: "event",
+      path: `apps/api/src/orders/events/extra-${at}.event.ts`,
+      at: AT,
+      declaredAs: `extra${at}Event`,
+      name: `order.extra_${String(at).padStart(2, "0")}`,
+      fields: [],
+    }));
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () => indexOf([...INDEXED, ...many])),
+    );
   };
 
   it("writes once the typing stops, once, and says nothing of it but what goes wrong", async () => {
@@ -2567,6 +2743,14 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     // The header says the draft is saved: the panel announces nothing of its own.
     const panel = screen.getByRole("tabpanel", { name: "Documentation" });
     expect(panel.getByRole("status").query()).toBeNull();
+  });
+
+  it("draws the text that waits in its empty source as its label, a muted text at 4.5:1", async () => {
+    const { source } = await documentation();
+    const field = source.element() as HTMLTextAreaElement;
+    expect(field.placeholder).toBe("# Ce que fait ce workflow");
+    const label = document.querySelector(`label[for="${field.id}"]`)!;
+    expect(getComputedStyle(field, "::placeholder").color).toBe(getComputedStyle(label).color);
   });
 
   it("writes a mark of its bar with what was typed before it, in one write", async () => {
@@ -2624,7 +2808,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
   });
 
   it("finds an element of the project by its name with the keyboard, and links it", async () => {
-    const { screen, source } = await documentation();
+    const { screen, source, rows } = await documentation();
     await source.click();
     await userEvent.keyboard("Voir ");
     const lien = screen.getByRole("button", { name: "Lien" });
@@ -2642,14 +2826,7 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => document.activeElement).toBe(search.element());
     await userEvent.keyboard("order.sh");
-    await expect
-      .poll(() =>
-        screen
-          .getByRole("menuitem")
-          .elements()
-          .map((item) => item.textContent),
-      )
-      .toEqual(["order.shipped", "Adresse web…"]);
+    await expect.poll(rows).toEqual(["order.shipped", "Adresse web…"]);
     // The first row that holds what is typed is the one Entrée puts in.
     await userEvent.keyboard("{Enter}");
     await expect.element(source).toHaveValue("Voir [order.shipped](event:order.shipped)");
@@ -2660,15 +2837,10 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
   });
 
   it("finds an element of the project by what its row says beside its name", async () => {
-    const { screen, source } = await documentation();
+    const { screen, source, rows } = await documentation();
     await source.click();
     const lien = screen.getByRole("button", { name: "Lien" });
     const search = screen.getByRole("searchbox", { name: "Chercher un élément du projet" });
-    const rows = () =>
-      screen
-        .getByRole("menuitem")
-        .elements()
-        .map((item) => item.textContent);
     // The name of a workflow, beside its slug.
     await lien.click();
     await expect.poll(() => document.activeElement).toBe(search.element());
@@ -2706,17 +2878,12 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
         ]),
       ),
     );
-    const { screen, source } = await documentation();
+    const { screen, source, rows } = await documentation();
     await source.click();
     await screen.getByRole("button", { name: "Lien" }).click();
     const search = screen.getByRole("searchbox", { name: "Chercher un élément du projet" });
     await expect.poll(() => document.activeElement).toBe(search.element());
     await userEvent.keyboard("order.p");
-    const rows = () =>
-      screen
-        .getByRole("menuitem")
-        .elements()
-        .map((item) => item.textContent);
     await expect.poll(rows).toEqual(["order.paid", "Adresse web…"]);
     await userEvent.keyboard("{Enter}");
     await expect.element(source).toHaveValue("[order.paid](event:order.paid)");
@@ -2731,17 +2898,12 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
   });
 
   it("keeps « Adresse web… » whatever is searched, the one row Entrée chooses when no element matches", async () => {
-    const { screen, source } = await documentation();
+    const { screen, source, rows } = await documentation();
     await source.click();
     await userEvent.keyboard("Voir ");
     await screen.getByRole("button", { name: "Lien" }).click();
     const search = screen.getByRole("searchbox", { name: "Chercher un élément du projet" });
     await expect.poll(() => document.activeElement).toBe(search.element());
-    const rows = () =>
-      screen
-        .getByRole("menuitem")
-        .elements()
-        .map((item) => item.textContent);
     await userEvent.keyboard("order");
     await expect.poll(() => rows().at(-1)).toBe("Adresse web…");
     expect(rows().length).toBeGreaterThan(1);
@@ -2756,18 +2918,8 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
   });
 
   it("leaves the menu « Lien » with Tab from its search, the focus back in the source", async () => {
-    // Enough events for its list to scroll: a scroller Chromium would make a stop of Tab.
-    const many = Array.from({ length: 24 }, (_, at) => ({
-      kind: "event",
-      path: `apps/api/src/orders/events/extra-${at}.event.ts`,
-      at: AT,
-      declaredAs: `extra${at}Event`,
-      name: `order.extra_${String(at).padStart(2, "0")}`,
-      fields: [],
-    }));
-    worker.use(
-      http.get("*/projects/:projectId/repository/index", () => indexOf([...INDEXED, ...many])),
-    );
+    // A scroller Chromium would make a stop of Tab.
+    longList();
     const { screen, source } = await documentation();
     await source.click();
     await screen.getByRole("button", { name: "Lien" }).click();
@@ -2781,31 +2933,115 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
   });
 
-  it("keeps « Adresse web… » in sight under the elements of a long list", async () => {
-    // Enough events for the list to scroll.
-    const many = Array.from({ length: 24 }, (_, at) => ({
-      kind: "event",
-      path: `apps/api/src/orders/events/extra-${at}.event.ts`,
-      at: AT,
-      declaredAs: `extra${at}Event`,
-      name: `order.extra_${String(at).padStart(2, "0")}`,
-      fields: [],
-    }));
-    worker.use(
-      http.get("*/projects/:projectId/repository/index", () => indexOf([...INDEXED, ...many])),
-    );
+  it("keeps « Adresse web… » in sight under the elements of a long list, and the row the arrows choose above it", async () => {
+    longList();
     const { screen, source } = await documentation();
     await source.click();
     await screen.getByRole("button", { name: "Lien" }).click();
+    const search = screen.getByRole("searchbox", { name: "Chercher un élément du projet" });
+    await expect.poll(() => document.activeElement).toBe(search.element());
     await expect
       .element(screen.getByRole("menuitem", { name: /order\.extra_23/ }))
       .toBeInTheDocument();
+    /** The row drawn at the middle of `row`, a few pixels from its start. */
+    const seen = (row: Element) => {
+      const at = row.getBoundingClientRect();
+      return document
+        .elementFromPoint(at.x + 10, at.y + at.height / 2)
+        ?.closest('[role="menuitem"]');
+    };
     const web = screen.getByRole("menuitem", { name: "Adresse web…" }).element();
-    const at = web.getBoundingClientRect();
-    expect(
-      document.elementFromPoint(at.x + 10, at.y + at.height / 2)?.closest('[role="menuitem"]'),
-    ).toBe(web);
-    expect(web.closest('[role="menu"]')).not.toBeNull();
+    expect(seen(web)).toBe(web);
+    const menu = web.closest('[role="menu"]');
+    expect(menu).not.toBeNull();
+    // A menu holds its groups and its rows, no other stop of the focus (axe:
+    // aria-required-children).
+    expect(menu!.querySelectorAll("[tabindex]:not([role])")).toHaveLength(0);
+    // Each row the arrows choose is drawn whole, never under « Adresse web… ».
+    const rows = screen.getByRole("menuitem").elements();
+    const chosen = () => menu!.querySelector("[data-highlighted]");
+    const visited = new Set<Element>();
+    while (chosen() !== web) {
+      const before = chosen();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.poll(chosen).not.toBe(before);
+      const row = chosen()!;
+      await expect.poll(() => seen(row)).toBe(row);
+      visited.add(row);
+      expect(visited.size).toBeLessThanOrEqual(rows.length);
+    }
+    expect(visited.size).toBeGreaterThanOrEqual(rows.length - 1);
+    await userEvent.keyboard("{Escape}");
+  });
+
+  it("does not scroll the list of « Lien » when the arrows choose « Adresse web… », in sight already", async () => {
+    longList();
+    const { screen, source } = await documentation();
+    await source.click();
+    await screen.getByRole("button", { name: "Lien" }).click();
+    const search = screen.getByRole("searchbox", { name: "Chercher un élément du projet" });
+    await expect.poll(() => document.activeElement).toBe(search.element());
+    const web = screen.getByRole("menuitem", { name: "Adresse web…" }).element();
+    let list = web.parentElement;
+    while (list && getComputedStyle(list).overflowY !== "auto") list = list.parentElement;
+    expect(list).not.toBeNull();
+    const chosen = () => list!.querySelector("[data-highlighted]");
+    const first = screen.getByRole("menuitem").elements()[0];
+    expect(list!.scrollTop).toBe(0);
+    // Up from the search: the last row, « Adresse web… »; down, the first; up again.
+    for (const [key, row] of [
+      ["{ArrowUp}", web],
+      ["{ArrowDown}", first],
+      ["{ArrowUp}", web],
+    ] as const) {
+      await userEvent.keyboard(key);
+      await expect.poll(chosen).toBe(row);
+      await new Promise(requestAnimationFrame);
+      expect(list!.scrollTop, key).toBe(0);
+    }
+    // Back to the first row from down the list, by Home or past « Adresse web… »: the list
+    // scrolls back to its top, the label of the first row's group with it.
+    const down = async () => {
+      const before = chosen();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.poll(chosen).not.toBe(before);
+    };
+    for (const back of ["{Home}", "{ArrowDown}"]) {
+      for (let count = 0; count < 10; count += 1) await down();
+      await expect.poll(() => list!.scrollTop, { message: back }).toBeGreaterThan(0);
+      if (back === "{ArrowDown}") {
+        for (let count = 0; chosen() !== web && count < 40; count += 1) await down();
+      }
+      await userEvent.keyboard(back);
+      await expect.poll(chosen, { message: back }).toBe(first);
+      await expect.poll(() => list!.scrollTop, { message: back }).toBe(0);
+    }
+    // The label of the first group stays in sight.
+    const label = list!.querySelector('[role="group"]')!.firstElementChild!;
+    expect(label.textContent).toBe("Workflows");
+    expect(label.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      list!.getBoundingClientRect().top,
+    );
+    await userEvent.keyboard("{Escape}");
+  });
+
+  it("keeps what the search of « Lien » holds when the focus comes back to it from the menu", async () => {
+    const { screen, source, rows } = await documentation();
+    await source.click();
+    await screen.getByRole("button", { name: "Lien" }).click();
+    const search = screen.getByRole("searchbox", { name: "Chercher un élément du projet" });
+    await expect.poll(() => document.activeElement).toBe(search.element());
+    await userEvent.keyboard("order");
+    // After a press on a group's label, or on the heading, what is typed goes in the search,
+    // after what it holds.
+    await screen.getByText("Événements", { exact: true }).click();
+    await userEvent.keyboard("x");
+    await expect.element(search).toHaveValue("orderx");
+    await expect.poll(rows).toEqual(["Adresse web…"]);
+    await userEvent.keyboard("{Backspace}");
+    await screen.getByText("Vers un élément du projet").click();
+    await userEvent.keyboard(".s");
+    await expect.element(search).toHaveValue("order.s");
     await userEvent.keyboard("{Escape}");
   });
 
@@ -2855,6 +3091,10 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await expect.element(fulfill).toBeVisible();
     const name = fulfill.element().querySelector(".font-mono")!;
     expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+    // Cut, the hint is whole in its tooltip.
+    const hint = fulfill.element().querySelector(".text-right")!;
+    expect(hint.scrollWidth).toBeGreaterThan(hint.clientWidth);
+    expect(hint.getAttribute("title")).toBe("Préparer et expédier une commande payée");
     // Its search says what it looks for in full.
     const search = screen
       .getByRole("searchbox", { name: "Chercher un élément du projet" })

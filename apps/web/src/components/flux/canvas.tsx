@@ -15,6 +15,7 @@ import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { Status } from "#src/components/ui/status";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { handOffFocus } from "#src/lib/focus";
 import { countOf } from "#src/lib/format";
@@ -668,7 +669,7 @@ export function FluxCanvas({
           )}
         </div>
       </div>
-      <div role="status" className="empty:sr-only">
+      <Status>
         {unread && (
           <p className="flex flex-wrap items-center gap-2 text-sm text-status-waiting">
             La disposition des boîtes n'a pas pu être lue : elles sont à la place que le flux leur
@@ -697,7 +698,7 @@ export function FluxCanvas({
             )}
           </p>
         )}
-      </div>
+      </Status>
       <p className="text-xs text-muted-foreground">
         Glissez le fond pour vous déplacer, une boîte par son titre pour la placer, Ctrl et la
         molette pour zoomer. Les flèches vont d'un élément à l'autre ; Maj et les flèches déplacent

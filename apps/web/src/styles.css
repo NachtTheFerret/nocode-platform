@@ -500,6 +500,10 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+  /* A switch on has its track in Highlight: its ring goes outside it, past a gap of the page. */
+  [role="switch"]:focus-visible {
+    outline-offset: 2px;
+  }
 }
 
 @layer base {

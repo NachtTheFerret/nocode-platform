@@ -29,6 +29,7 @@ import { type MakeEdit, useCommit } from "#src/components/organigram/part-settin
 import { buttonVariants } from "#src/components/ui/button";
 import { FieldError } from "#src/components/ui/field";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
+import { Status } from "#src/components/ui/status";
 
 // The documentation of a workflow (maquette V2-workflow-reglages, onglet Documentation): its
 // description in Markdown, typed beside its preview, written in its `@Workflow({ description })`
@@ -118,7 +119,6 @@ export function WorkflowDocumentation({
         return;
       }
       clearTimeout(timer.current);
-      timer.current = undefined;
       wrote.current = [];
       wait(false);
       latest.current = current;
@@ -127,7 +127,6 @@ export function WorkflowDocumentation({
   });
   const write = (text = latest.current) => {
     clearTimeout(timer.current);
-    timer.current = undefined;
     wait(false);
     commit(text, text.trimEnd());
   };
@@ -205,7 +204,6 @@ export function WorkflowDocumentation({
     if (open) {
       // The pause waits for the link: it is written with it.
       clearTimeout(timer.current);
-      timer.current = undefined;
     } else if (!linked && waits.current) {
       write();
     }
@@ -234,7 +232,9 @@ export function WorkflowDocumentation({
     <div className="@container flex min-h-0 flex-1 flex-col">
       {/* A press in the bar leaves the focus in the source: what it puts in is written once, with
           what was typed before it. Not in the menu « Lien », in a portal: its search takes the
-          mouse, to place the caret or choose the text. */}
+          mouse, to place the caret or choose the text, and keeps its caret as the focus comes
+          back to it from the menu, where the bar would choose all of its text, which the next key
+          would replace. */}
       <Toolbar.Root
         ref={bar}
         aria-label="Mise en forme"
@@ -243,6 +243,9 @@ export function WorkflowDocumentation({
         className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1"
         onMouseDown={(event) => {
           if (event.currentTarget.contains(event.target as Node)) event.preventDefault();
+        }}
+        onFocus={(event) => {
+          if (!event.currentTarget.contains(event.target as Node)) event.preventBaseUIHandler();
         }}
         onBlur={(event) => {
           // The field is left through its bar (Maj Tab to the tabs, to « Fusionner », to
@@ -306,7 +309,7 @@ export function WorkflowDocumentation({
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? `${id}-error` : undefined}
             placeholder={disabled ? undefined : "# Ce que fait ce workflow"}
-            className="min-h-0 flex-1 resize-none bg-transparent px-4 py-2 font-mono text-sm leading-relaxed outline-none"
+            className="min-h-0 flex-1 resize-none bg-transparent px-4 py-2 font-mono text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
             onChange={(event) => change(event.target.value)}
             onBlur={(event) => {
               // Into its bar or its menu of links: what they put in is written with what waits.
@@ -399,7 +402,8 @@ function LinkMenu({
   onOpenChange: (open: boolean, linked: boolean) => void;
 }) {
   const headingId = useId();
-  // A link put in. Set before the link goes in, which may close the menu as it takes the focus.
+  // A link put in. Set in the row's click, before Base UI closes the menu (after the row's own
+  // handler) and before the link goes in, which may close it as it takes the focus.
   const chosen = useRef(false);
   const pick = (label: string, href: string) => {
     chosen.current = true;
@@ -427,9 +431,9 @@ function LinkMenu({
   return (
     <Menu.FilterProvider autoHighlight value={query} onValueChange={setQuery} filter={filter}>
       <MenuRoot
-        onOpenChange={(open, details) => {
+        onOpenChange={(open) => {
           if (open) chosen.current = false;
-          onOpenChange(open, chosen.current || details.reason === "item-press");
+          onOpenChange(open, chosen.current);
         }}
       >
         <FormatButton label="Lien" render={<Menu.Trigger />}>
@@ -452,57 +456,58 @@ function LinkMenu({
               className="h-8 w-full rounded-md border border-input bg-transparent pr-2 pl-7 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
             />
           </div>
-          {/* No element holds what is typed; « Adresse web… » stays. In the menu before its text,
-              out of the flow while it is empty: a screen reader reads what comes in it. */}
-          <div role="status" className="empty:sr-only">
+          {/* No element holds what is typed; « Adresse web… » stays. */}
+          <Status>
             {none && (
               <p className="px-2 py-1.5 text-xs text-muted-foreground">
                 Aucun élément ne correspond.
               </p>
             )}
-          </div>
-          {/* The elements scroll; « Adresse web… » stays in sight under them, in the menu still. */}
-          <Menu.List className="flex max-h-80 flex-col">
-            {/* Not a stop of Tab, which leaves the menu: the arrows move among its rows, and
-                scroll the one chosen into sight. */}
-            <div
-              tabIndex={-1}
-              className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain"
-            >
-              {targets.map(({ kind, items }) => {
-                const { icon: Icon, group } = ELEMENT_LINKS[kind];
-                return (
-                  <Menu.Group key={kind}>
-                    <Menu.GroupLabel className={GROUP_LABEL}>{group}</Menu.GroupLabel>
-                    {items.map(({ name, hint }) => {
-                      const href = elementHref(kind, name);
-                      return (
-                        <Menu.Item
-                          key={href}
-                          // Found by what its row says: its name, and what tells it apart.
-                          label={rowLabel(name, hint)}
-                          className={menuItem}
-                          onClick={() => pick(name, href)}
-                        >
-                          <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 truncate font-mono text-xs" title={name}>
-                            {name}
+          </Status>
+          {/* The list scrolls, its groups its own rows (a menu holds no other); « Adresse web… »
+              stays in sight at its bottom. Base UI makes it no stop of Tab, which leaves the menu:
+              the arrows move among its rows, and scroll the one chosen into sight. A row of an
+              element keeps a margin as high as that last row, and comes above it; that last row
+              has none, in sight already, and scrolls nothing. Above it, a row keeps a margin as
+              high as the label of its group: the first row of a group brings its label into sight
+              (Home, or back up to the top). */}
+          <Menu.List className="max-h-80 overflow-x-hidden overflow-y-auto overscroll-contain">
+            {targets.map(({ kind, items }) => {
+              const { icon: Icon, group } = ELEMENT_LINKS[kind];
+              return (
+                <Menu.Group key={kind}>
+                  <Menu.GroupLabel className={GROUP_LABEL}>{group}</Menu.GroupLabel>
+                  {items.map(({ name, hint }) => {
+                    const href = elementHref(kind, name);
+                    return (
+                      <Menu.Item
+                        key={href}
+                        // Found by what its row says: its name, and what tells it apart.
+                        label={rowLabel(name, hint)}
+                        className={`${menuItem} scroll-mt-7 scroll-mb-10 pointer-coarse:scroll-mb-13`}
+                        onClick={() => pick(name, href)}
+                      >
+                        <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 truncate font-mono text-xs" title={name}>
+                          {name}
+                        </span>
+                        {hint && (
+                          // The name keeps its width; the hint takes what is left, a few letters
+                          // of it at least, the rest in its tooltip.
+                          <span
+                            className="min-w-16 flex-1 truncate text-right text-xs text-muted-foreground"
+                            title={hint}
+                          >
+                            {hint}
                           </span>
-                          {hint && (
-                            // The name keeps its width; the hint takes what is left, a few
-                            // letters of it at least.
-                            <span className="min-w-16 flex-1 truncate text-right text-xs text-muted-foreground">
-                              {hint}
-                            </span>
-                          )}
-                        </Menu.Item>
-                      );
-                    })}
-                  </Menu.Group>
-                );
-              })}
-            </div>
-            <Menu.Group className="mt-1 shrink-0 border-t pt-1">
+                        )}
+                      </Menu.Item>
+                    );
+                  })}
+                </Menu.Group>
+              );
+            })}
+            <Menu.Group className="sticky bottom-0 mt-1 border-t bg-popover pt-1">
               <Menu.Item label={WEB_ROW} className={menuItem} onClick={() => pick("texte", WEB)}>
                 <Globe aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 {WEB_ROW}

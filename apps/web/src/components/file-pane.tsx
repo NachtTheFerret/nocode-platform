@@ -15,6 +15,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 
 import {
   discardDraft,
@@ -48,6 +49,7 @@ import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
+import { Status } from "#src/components/ui/status";
 import {
   LANGUAGE_IDS,
   STATUS_TEXT,
@@ -72,6 +74,9 @@ const FileEditor = lazy(() => import("#src/components/file-editor"));
 
 /** How long typing pauses before the draft is saved. */
 const SAVE_DELAY_MS = 600;
+
+/** The look of a notice that warns, above the tabs. */
+const WARN_NOTICE = "border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm";
 
 type LanguageServer = ReturnType<typeof useLanguageServer>;
 
@@ -159,6 +164,9 @@ export function FilePane({
   // Why a merge or a give up failed; a save that failed says it through the queue.
   const [failure, setFailure] = useState<string>();
   const [merging, setMerging] = useState(false);
+  // While the server merges, the code takes no key and no edit: the merge would drop them, or a
+  // save of them after it would undo it.
+  const [mergeLocked, setMergeLocked] = useState(false);
   const [merged, setMerged] = useState<string>();
   /** What is typed waits to be saved. */
   const [queued, setQueued] = useState(false);
@@ -169,6 +177,12 @@ export function FilePane({
   const language = languageOf(path);
   const languageId = LANGUAGE_IDS[language];
   const readOnly = readOnlyBranch ?? readOnlyReason(path);
+  /**
+   * Why nothing is written here now: read only, or a merge on its way. The steps take the two
+   * apart: read only, they show less; while a merge runs, their fields stay, disabled, with what
+   * is typed in them.
+   */
+  const locked = readOnly ?? (mergeLocked ? "une fusion est en cours" : undefined);
 
   const fileError = file.error as (Error & { status?: number }) | null;
   const draftError = draft.error as (Error & { status?: number }) | null;
@@ -232,6 +246,7 @@ export function FilePane({
     outline,
     editor: handle,
     readOnly,
+    locked: mergeLocked,
     saveDetached: (text) => queue.save(latest.current.persist(text)),
   });
   const { chosen } = visual;
@@ -395,13 +410,15 @@ export function FilePane({
     }, SAVE_DELAY_MS);
   };
 
+  /** What waits to be saved is dropped: it goes with the draft, or was typed before a merge. */
+  const dropWaiting = () => {
+    clearTimeout(timer.current);
+    pending.current = undefined;
+    setQueued(false);
+  };
+
   const giveUp = async () => {
     // What waits to be saved goes with the draft.
-    const dropWaiting = () => {
-      clearTimeout(timer.current);
-      pending.current = undefined;
-      setQueued(false);
-    };
     dropWaiting();
     setFailure(undefined);
     try {
@@ -428,17 +445,14 @@ export function FilePane({
   const merge = async () => {
     setMerging(true);
     setFailure(undefined);
-    const dropWaiting = () => {
-      clearTimeout(timer.current);
-      pending.current = undefined;
-      setQueued(false);
-    };
     try {
       // An edit asked on the way to the button (a field left writes what is typed in it), and one
       // a field queued behind an edit on its way, land first, and are saved before the server
       // merges: saved after the merge, the text of before it would come back on the merged base,
-      // and the merge would be lost; dropped after it, what was typed would be.
+      // and the merge would be lost; dropped after it, what was typed would be. Then the code is
+      // locked until the merge ends, in this commit: no key gets in after what is saved here.
       await visual.settled();
+      flushSync(() => setMergeLocked(true));
       const waiting = pending.current;
       dropWaiting();
       let result: Awaited<ReturnType<typeof mergeDraft>> | undefined;
@@ -447,7 +461,8 @@ export function FilePane({
         result = await mergeDraft(project.id, { branch, path });
       });
       if (!ran || result === undefined) return;
-      // What waits now was typed in the text of before the merge.
+      // The code took no key while the server merged: whatever waits all the same was typed in
+      // the text of before the merge.
       dropWaiting();
       queryClient.setQueryData(draftKey, result.draft);
       setGivenUp(false);
@@ -464,6 +479,7 @@ export function FilePane({
       setFailure(repositoryRefusal(error));
     } finally {
       setMerging(false);
+      setMergeLocked(false);
     }
   };
 
@@ -483,8 +499,13 @@ export function FilePane({
           <ElementHeading key={`${element.kind}:${element.at.from}`} element={element} />
         ))}
       </div>
-      {workflow !== undefined && !stepsHidden && (
+      {/*
+        Kept in the row off the steps, hidden and with no width (`-ml-2` takes back the gap): the
+        row keeps its height, so the tabs under it do not move, and the names get its room.
+      */}
+      {workflow !== undefined && (
         <Segmented
+          className={stepsHidden ? "invisible -ml-2 max-w-0 overflow-hidden" : undefined}
           label="Vue du workflow"
           size="sm"
           value={view}
@@ -600,8 +621,14 @@ export function FilePane({
   if (why !== undefined) {
     notices.push({ key: "save", tone: "warn", content: `Brouillon non enregistré : ${why}` });
   }
-  // What the list says of a draft given up no longer holds: nothing to merge, no conflicts.
-  if (wantsDraft && summary.stale && typed === undefined && readOnlyBranch === undefined) {
+  // What the list says of a draft given up no longer holds: nothing to merge, no conflicts. While
+  // it merges, « Fusion… » says why nothing is written, an edit on the way to it landed or not.
+  if (
+    wantsDraft &&
+    summary.stale &&
+    (typed === undefined || merging) &&
+    readOnlyBranch === undefined
+  ) {
     notices.push({
       key: "stale",
       tone: "warn",
@@ -625,11 +652,10 @@ export function FilePane({
   }
   if (merged !== undefined) notices.push({ key: "merged", tone: "info", content: merged });
   // What the formatter said of an edit made with no drawer in sight (from Réglages, from
-  // Documentation): said as it comes, the focus left in the field, far from it.
-  const formatNotice =
-    visual.notice !== undefined && !(codeHidden && chosen && !stepsHidden)
-      ? visual.notice
-      : undefined;
+  // Documentation): said as it comes, the focus left in the field, far from it. The drawer in
+  // sight says it in its own.
+  const drawerInSight = codeHidden && chosen !== undefined && !stepsHidden;
+  const formatNotice = drawerInSight ? undefined : visual.notice;
   for (const problem of elementFile?.problems ?? []) {
     notices.push({
       key: `element:${problem.code}:${problem.at?.from ?? 0}`,
@@ -693,6 +719,7 @@ export function FilePane({
               notice={stepsHidden ? undefined : visual.notice}
               hidden={stepsHidden}
               readOnly={readOnly}
+              locked={mergeLocked}
               values={values}
             />
           )}
@@ -710,7 +737,7 @@ export function FilePane({
           <FileEditor
             text={text}
             language={language}
-            readOnly={readOnly !== undefined}
+            readOnly={locked !== undefined}
             labelledBy={titleId}
             languageServer={
               languageId && languageServer?.client
@@ -746,24 +773,15 @@ export function FilePane({
         <div
           key={notice.key}
           className={
-            notice.tone === "warn"
-              ? "border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm"
-              : "border-b bg-muted/50 px-4 py-1.5 text-sm"
+            notice.tone === "warn" ? WARN_NOTICE : "border-b bg-muted/50 px-4 py-1.5 text-sm"
           }
         >
           {notice.content}
         </div>
       ))}
-      {/* In the page before its text, as a screen reader needs: one live region created with its
-          text is not read. Empty, it is drawn out of the flow, not hidden (`display: none` would
-          take it out of the accessibility tree). The drawer in sight says it in its own. */}
-      <div role="status" className="empty:sr-only">
-        {formatNotice !== undefined && (
-          <div className="border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm">
-            {formatNotice}
-          </div>
-        )}
-      </div>
+      <Status>
+        {formatNotice !== undefined && <div className={WARN_NOTICE}>{formatNotice}</div>}
+      </Status>
       {/* The steps keep their place whether the code reads as a workflow or not (typed all
           away, or written from nothing): the editor in them stays, with its caret and history. */}
       <Tabs.Root
@@ -804,7 +822,7 @@ export function FilePane({
                 index={workflowIndex}
                 started={started}
                 events={events}
-                readOnly={readOnly}
+                readOnly={locked}
                 onEdit={visual.edit}
                 onOpen={onOpen}
               />
@@ -822,7 +840,7 @@ export function FilePane({
                 workflow={workflow}
                 index={workflowIndex}
                 targets={targets}
-                readOnly={readOnly}
+                readOnly={locked}
                 onEdit={visual.edit}
               />
             </Tabs.Panel>

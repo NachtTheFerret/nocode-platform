@@ -178,6 +178,7 @@ export function useVisualEdits({
   outline,
   editor,
   readOnly,
+  locked = false,
   saveDetached,
 }: {
   projectId: string;
@@ -188,6 +189,8 @@ export function useVisualEdits({
   editor: RefObject<FileEditorHandle | null>;
   /** Why the file is read only here; nothing is written then. */
   readOnly: string | undefined;
+  /** A merge on its way: nothing is written until it ends, the views kept as they are. */
+  locked?: boolean;
   /** Saves a text as the draft of the file once the pane is gone. */
   saveDetached: (text: string) => void;
 }) {
@@ -322,7 +325,8 @@ export function useVisualEdits({
   };
 
   const edit: MakeEdit = (asked) => {
-    if (readOnly !== undefined) return Promise.resolve(`Lecture seule : ${readOnly}.`);
+    const reason = readOnly ?? (locked ? "une fusion est en cours" : undefined);
+    if (reason !== undefined) return Promise.resolve(`Lecture seule : ${reason}.`);
     // The text its offsets were read in: that of the outline of this render, as its drawer's.
     const readIn = outline?.text;
     const shownSerial = chosenRef?.serial;

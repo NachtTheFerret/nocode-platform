@@ -59,9 +59,9 @@ class DraftQueue {
 
   /**
    * Merges the draft with `job`, after the write on its way and the save waiting, which goes
-   * first: the server merges a draft that holds it, and no save of the text of before the merge
-   * comes after it. True once it ran, false when a later write took its place; rejects with its
-   * error.
+   * first: the server merges a draft that holds it. A save pushed while the server merges runs
+   * after the merge, and would undo it: whoever merges takes no edit meanwhile. True once it ran,
+   * false when a later write took its place; rejects with its error.
    */
   merge(job: Job) {
     const before = this.waiting?.kind === "save" ? this.waiting.job : undefined;

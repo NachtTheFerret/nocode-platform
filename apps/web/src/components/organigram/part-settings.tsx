@@ -24,22 +24,18 @@ export const DURATION_HINT = "500ms, 5s, 10m, 2h ou 7d.";
 
 /**
  * Said of a setting written in another form than the one the drawer reads: the code is shown, not
- * put in the field, where an edit of it would be written as a value (a template as a text).
+ * put in a field, where an edit of it would be written as a value (a template as a text); `then`
+ * says what changes it.
  */
-const writtenInCode = (asCode: string) => (
+const writtenInCode = (code: string, then: string) => (
   <>
-    Écrit en code : <code className="font-mono break-all">{asCode}</code>. Une valeur ici le
-    remplace.
+    Écrit en code : <code className="font-mono break-all">{code}</code>. {then}
   </>
 );
 
 /** Said of a setting written in code, which the drawer or the tab leaves to the Code view. */
 export function InCode({ code, then }: { code: string; then: string }) {
-  return (
-    <p className="text-xs text-muted-foreground">
-      Écrit en code : <code className="font-mono break-all">{code}</code>. {then}
-    </p>
-  );
+  return <p className="text-xs text-muted-foreground">{writtenInCode(code, then)}</p>;
 }
 
 /** Said when an edit failed without a word from the writer: an error of the console. */
@@ -396,7 +392,7 @@ export function SettingField({
       />
       {hasHint && (
         <FieldDescription id={`${id}-hint`} className="text-xs">
-          {written !== undefined && writtenInCode(written)}
+          {written !== undefined && writtenInCode(written, "Une valeur ici le remplace.")}
           {written !== undefined && hint !== undefined && " "}
           {hint}
         </FieldDescription>

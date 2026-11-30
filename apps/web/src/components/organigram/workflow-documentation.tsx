@@ -19,6 +19,7 @@ import {
   useDeferredValue,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -30,6 +31,9 @@ import { buttonVariants } from "#src/components/ui/button";
 import { FieldError } from "#src/components/ui/field";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { Status } from "#src/components/ui/status";
+import { announce } from "#src/lib/announce";
+import { fileName } from "#src/lib/files";
+import { useHoldUnload } from "#src/lib/hold-unload";
 
 // The documentation of a workflow (maquette V2-workflow-reglages, onglet Documentation): its
 // description in Markdown, typed beside its preview, written in its `@Workflow({ description })`
@@ -59,7 +63,7 @@ export function WorkflowDocumentation({
   workflow,
   index,
   targets,
-  readOnly,
+  locked,
   onEdit,
 }: {
   workflow: IndexedWorkflow;
@@ -67,7 +71,8 @@ export function WorkflowDocumentation({
   index: number;
   /** What a link can name in the project. */
   targets: LinkTargets;
-  readOnly: string | undefined;
+  /** Nothing is written here now: the file is read only, or a merge is on its way. */
+  locked: boolean;
   onEdit: MakeEdit;
 }) {
   const id = useId();
@@ -102,7 +107,7 @@ export function WorkflowDocumentation({
   const inCode = workflow.asCode?.description;
   // The engine's `defineWorkflow` takes no description: the writer refuses one there.
   const defined = workflow.form === "define";
-  const disabled = readOnly !== undefined || inCode !== undefined || defined;
+  const disabled = locked || inCode !== undefined || defined;
   const { busy, error, commit } = useCommit<string>({
     current: said,
     disabled,
@@ -127,34 +132,53 @@ export function WorkflowDocumentation({
   });
   const write = (text = latest.current) => {
     clearTimeout(timer.current);
+    // Locked (a merge on its way): « Fusionner » left the source first, and what it held is in the
+    // merge. What waits all the same (the menu « Lien » open as it locked) is written once the lock
+    // lifts.
+    if (disabled) return;
     wait(false);
     commit(text, text.trimEnd());
   };
   // The pane goes (another file, Back) with something waiting: written all the same, the edit
-  // lands in the draft of the file, and is said.
+  // lands in the draft of the file, and is said; under a merge's lock it cannot be, and its loss
+  // is said. The pause writes by it too: by the latest render, in the code as it is then, never by
+  // the one where the key was typed, before a lock.
   const flush = useRef(write);
+  // The file, to name it once the pane is gone.
+  const named = useRef(workflow.path);
   useEffect(() => {
     flush.current = write;
+    named.current = workflow.path;
   });
+  // Locked (a merge on its way), the pause stops, in the commit that locks: what it would write
+  // would go in the code of before the merge. Once the lock lifts, it starts again.
+  useLayoutEffect(() => {
+    clearTimeout(timer.current);
+    if (!disabled && waits.current && !linking.current) {
+      timer.current = setTimeout(() => flush.current(), PAUSE_MS);
+    }
+  }, [disabled]);
   useEffect(
     () => () => {
-      if (waits.current) flush.current();
+      if (!waits.current) return;
+      flush.current();
+      // Still waiting: locked, it could not be written, and no lift comes once the pane is gone.
+      if (waits.current) {
+        announce(
+          `La documentation tapée pendant la fusion de ${fileName(named.current)} n'a pas pu s'écrire : tapez-la de nouveau.`,
+        );
+      }
     },
     [],
   );
   // Closing the browser tab while something waits asks first, as the code does.
-  useEffect(() => {
-    if (!waiting) return;
-    const hold = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", hold);
-    return () => window.removeEventListener("beforeunload", hold);
-  }, [waiting]);
+  useHoldUnload(waiting);
   const change = (text: string) => {
     latest.current = text;
     setDraft(text);
     wait(true);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => write(), PAUSE_MS);
+    timer.current = setTimeout(() => flush.current(), PAUSE_MS);
   };
 
   /** Puts `text` in place of the selection, as typing would: Ctrl Z takes it back. */

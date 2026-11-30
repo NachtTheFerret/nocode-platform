@@ -133,12 +133,11 @@ export default function CodeViewEditor({
               latest.current.onPath(pathAt(update.state, update.state.selection.main.head));
             }
           }),
-          // Named by its title: every value of a page told apart. aria-readonly says the rest.
-          // Read only, it stays editable for the caret (the path under it) and the selection:
-          // `inputmode` keeps a touch screen from opening its keyboard on a tap.
+          // Named by its title: every value of a page told apart. CodeMirror marks it aria-readonly
+          // from the read only facet. Read only, it stays editable for the caret (the path under it)
+          // and the selection: `inputmode` keeps a touch screen from opening its keyboard on a tap.
           EditorView.contentAttributes.of({
             "aria-labelledby": latest.current.labelledBy,
-            "aria-readonly": "true",
             inputmode: "none",
           }),
         ],

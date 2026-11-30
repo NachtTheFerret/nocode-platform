@@ -61,10 +61,20 @@ function languageOf(language: FileLanguage): Extension {
   }
 }
 
-/** Read only or not: no key changes the text, and a screen reader is told. */
-const lockOf = (readOnly: boolean): Extension => [
+/**
+ * Read only or not: no key changes the text, nor a completion picked. CodeMirror itself sets
+ * aria-readonly from the read only facet, so a screen reader is told. A text set from outside (put
+ * back as read, merged) still lands.
+ */
+export const lockOf = (readOnly: boolean): Extension => [
   EditorState.readOnly.of(readOnly),
-  EditorView.contentAttributes.of(readOnly ? { "aria-readonly": "true" } : {}),
+  // The read only facet stops the commands, not a completion clicked in its list: CodeMirror
+  // applies it on mousedown, without a look at it.
+  readOnly
+    ? EditorState.transactionFilter.of((transaction) =>
+        transaction.docChanged && transaction.isUserEvent("input.complete") ? [] : transaction,
+      )
+    : [],
 ];
 
 /** The editor takes the height of its pane, and scrolls inside it. */
@@ -126,6 +136,8 @@ export default function FileEditor({
   const server = useRef(new Compartment());
   // Read only in a compartment too: a merge on its way locks the code a moment, then frees it.
   const lock = useRef(new Compartment());
+  // The history too: a text set from outside starts it afresh.
+  const past = useRef(new Compartment());
   /** The client and path the compartment holds: the state is made with those of the mount. */
   const configured = useRef<{
     client: LanguageServerClient | undefined;
@@ -169,7 +181,7 @@ export default function FileEditor({
             return marker;
           },
         }),
-        history(),
+        past.current.of(history()),
         drawSelection(),
         indentOnInput(),
         bracketMatching(),
@@ -253,14 +265,19 @@ export default function FileEditor({
     return () => editor.destroy();
   }, []);
 
-  // Its text set from outside (put back as it was read): the editor follows.
+  // Its text set from outside (put back as read, merged): the editor follows, and its history
+  // starts afresh. The steps before it were made in a text the draft no longer holds: Ctrl Z would
+  // bring that text back (the merge taken back), or write it once more over the new one.
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
     const current = editor.state.doc.toString();
-    if (current !== text) {
-      editor.dispatch({ changes: { from: 0, to: current.length, insert: text } });
-    }
+    if (current === text) return;
+    editor.dispatch({
+      changes: { from: 0, to: current.length, insert: text },
+      effects: past.current.reconfigure([]),
+    });
+    editor.dispatch({ effects: past.current.reconfigure(history()) });
   }, [text]);
 
   // Read only from now on, or no longer. In the commit that says it: once the pane locks the code,

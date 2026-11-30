@@ -931,8 +931,7 @@ export function PartValues({
   if (!hasValues(node)) return null;
   switch (node.kind) {
     case "if":
-      // Read only, the drawer shows the condition whole, once, as the code writes it, not here.
-      return node.test && !readOnly ? (
+      return node.test ? (
         <ValueEditor
           label="Condition"
           value={node.test}

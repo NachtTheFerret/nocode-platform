@@ -8,7 +8,6 @@ import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organi
 import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
-import { Status } from "#src/components/ui/status";
 import { cn } from "#src/lib/utils";
 
 /** The parts whose settings the drawer writes. */
@@ -78,7 +77,6 @@ export function StepDrawer({
   onEdit,
   onAdd,
   busy = false,
-  notice,
   hidden = false,
   readOnly,
   locked = false,
@@ -100,8 +98,6 @@ export function StepDrawer({
     | undefined;
   /** An edit is on its way: a removal waits for it. */
   busy?: boolean;
-  /** What the formatter said of the last edit, which went in as written. */
-  notice?: string | undefined;
   /** Behind another tab of its workflow: an Échap typed there is not for it. */
   hidden?: boolean;
   /** Why the file is read only here: a protected branch, a generated file. */
@@ -179,11 +175,6 @@ export function StepDrawer({
         </IconButton>
       </div>
       <div className="flex flex-col gap-5 overflow-auto p-4">
-        <Status>
-          {notice && (
-            <p className="rounded-md bg-status-waiting/10 px-2 py-1.5 text-xs">{notice}</p>
-          )}
-        </Status>
         {onEdit &&
           // Read only, an if has nothing here: its condition is the « Condition » row below.
           (SETTINGS.has(node.kind) ||

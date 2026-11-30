@@ -58,12 +58,20 @@ describe("the documentation of a project, in Markdown", () => {
   it("draws a # larger than its text, no larger than the heading of its section", async () => {
     const size = (element: Element) => Number.parseFloat(getComputedStyle(element).fontSize);
     const source = "# Expédier une commande\n\n## Ce qu'il fait\n\nPrépare le colis.";
-    // Under an h2 of the size of a # (the preview, a workflow's page).
-    const page = await render(<Markdown level={3} source={source} />);
+    // On a workflow's page, at h3 under its h2s (in the editor's preview, under the smaller label
+    // « Aperçu »): larger than its text, no larger than those h2s.
+    const page = await render(
+      <>
+        <h2 className="text-base font-semibold">Activité</h2>
+        <Markdown level={3} source={source} />
+      </>,
+    );
+    const section = page.getByRole("heading", { level: 2 }).element();
     const title = page.getByRole("heading", { level: 3 }).element();
     const part = page.getByRole("heading", { level: 4 }).element();
     const text = page.getByText("Prépare le colis.").element();
     expect(size(title)).toBeGreaterThan(size(part));
+    expect(size(title)).toBeLessThanOrEqual(size(section));
     expect(size(part)).toBe(size(text));
     await page.unmount();
     // Under an h3 of the size of its text (a route's documentation): its # is no larger.

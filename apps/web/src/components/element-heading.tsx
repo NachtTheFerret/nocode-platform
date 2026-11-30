@@ -8,6 +8,8 @@ import {
 import { Zap } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 
+import { cn } from "#src/lib/utils";
+
 /** The kind of an element, as the editor names it. */
 export const KIND_WORDS = {
   workflow: "Workflow",
@@ -82,30 +84,47 @@ type Trigger =
   | { type: "manual" }
   | { type: "unknown" };
 
-/** How a workflow starts: `order.created`, `POST /orders`, by hand. */
-export function TriggerChip({ element }: { element: { kind: string; trigger?: Trigger } }) {
+/**
+ * How a workflow starts: `order.created`, `POST /orders`, by hand. Whole, unless it `shrinks`
+ * with the names beside it when the row is short: cut then, whole on hover. An event keeps three
+ * letters at least, or goes, its icon alone left: never a letter that would read as its name.
+ */
+export function TriggerChip({
+  element,
+  shrinks = false,
+}: {
+  element: { kind: string; trigger?: Trigger };
+  shrinks?: boolean;
+}) {
   const { trigger } = element;
   if (element.kind !== "workflow" || trigger === undefined) return null;
-  const chip = "inline-flex shrink-0 items-center gap-1 rounded border px-1.5 font-mono text-xs";
+  // Shrunk below its icon and three letters, the event goes to a second line, out of sight.
+  const chip = cn(
+    "inline-flex items-center gap-1 rounded border px-1.5 font-mono text-xs",
+    shrinks ? "h-[calc(1rem+2px)] min-w-0 flex-wrap content-start overflow-hidden" : "shrink-0",
+  );
   if (trigger.type === "event") {
     return trigger.event === undefined ? null : (
       <span className={chip} title={`Lancé par l'événement ${trigger.event}`}>
-        <Zap aria-hidden className="size-3 text-muted-foreground" />
-        {trigger.event}
+        {/* As high as a line: alone on it, it stays in the middle of the chip. */}
+        <Zap aria-hidden className="h-4 w-3 shrink-0 text-muted-foreground" />
+        <span className={cn("truncate", shrinks && "min-w-[3ch] flex-[1_1_3ch]")}>
+          {trigger.event}
+        </span>
       </span>
     );
   }
   if (trigger.type === "http") {
     const route = [trigger.method, trigger.path].filter(Boolean).join(" ");
     return (
-      <span className={chip} title="Lancé par une requête HTTP">
-        {route || "HTTP"}
+      <span className={chip} title={`Lancé par une requête HTTP${route ? ` : ${route}` : ""}`}>
+        <span className="truncate">{route || "HTTP"}</span>
       </span>
     );
   }
   return trigger.type === "manual" ? (
     <span className={chip} title="Lancé à la main">
-      manuel
+      <span className="truncate">manuel</span>
     </span>
   ) : null;
 }
@@ -120,18 +139,18 @@ export function ElementHeading({ element }: { element: IndexedElement }) {
       <span className="shrink-0 rounded border bg-muted px-1.5 text-xs font-medium">
         {KIND_WORDS[element.kind]}
       </span>
-      {/* Cut when the row is short: whole on hover. */}
+      {/* Cut when the row is short, a few letters kept to hover: whole on hover. */}
       {identity !== undefined && (
-        <span className="truncate font-mono text-xs" title={identity}>
+        <span className="min-w-[3ch] truncate font-mono text-xs" title={identity}>
           {identity}
         </span>
       )}
       {label !== undefined && (
-        <span className="truncate text-xs text-muted-foreground" title={label}>
+        <span className="min-w-[3ch] truncate text-xs text-muted-foreground" title={label}>
           {label}
         </span>
       )}
-      <TriggerChip element={element} />
+      <TriggerChip element={element} shrinks />
     </span>
   );
 }

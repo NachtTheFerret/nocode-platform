@@ -1,12 +1,14 @@
 import "./styles.css";
+import { autocompletion, startCompletion } from "@codemirror/autocomplete";
 import { EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { HttpResponse, http, ws } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
+import { lockOf } from "#src/components/file-editor";
 import { hoverDom, languageServer, offsetOf, positionOf } from "#src/components/language-server";
 import { LanguageServerClient, ROOT, statusOfClose } from "#src/lib/language-server";
 import { linkedRepository, project } from "#src/test-fixtures";
@@ -340,6 +342,75 @@ describe("the language server in the editor", () => {
     await expect.poll(() => view.state.doc.toString()).toBe(`${TEXT}import "./file-pane`);
   });
 
+  // A completion picked in the locked code, and its save after the merge, are the unit test's
+  // (« writes no completion picked in a locked editor »): the list closes as the focus leaves the
+  // code for « Fusionner ».
+  it("offers no completion while « Fusionner » runs; the merge lands", async () => {
+    // A draft the branch went past, whose merge waits for the test.
+    const DRAFTED = { base: HEAD, baseSha: "a".repeat(40), updatedAt: "2026-11-25T10:00:00.000Z" };
+    const draft = { stored: `${TEXT}// brouillon\n`, stale: true };
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(() => release());
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts", () =>
+        HttpResponse.json({
+          branch: "main",
+          head: HEAD,
+          drafts: [
+            { path: PATH, kind: "modified", ...DRAFTED, stale: draft.stale, conflicted: false },
+          ],
+        }),
+      ),
+      http.get("*/projects/:projectId/repository/drafts/file", () =>
+        HttpResponse.json({ branch: "main", path: PATH, content: draft.stored, ...DRAFTED }),
+      ),
+      http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+        const body = (await request.json()) as { content: string };
+        // What a test before this one typed, and its pane saved as it went, is not this draft.
+        if (body.content.includes("// brouillon")) draft.stored = body.content;
+        return HttpResponse.json({ branch: "main", path: PATH, content: body.content, ...DRAFTED });
+      }),
+      http.post("*/projects/:projectId/repository/drafts/merge", async () => {
+        await held;
+        draft.stored = `${draft.stored}// merged\n`;
+        draft.stale = false;
+        return HttpResponse.json({
+          conflicts: 0,
+          deleted: false,
+          draft: {
+            branch: "main",
+            path: PATH,
+            content: draft.stored,
+            ...DRAFTED,
+            base: "b".repeat(40),
+          },
+        });
+      }),
+    );
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    await expect.poll(() => content.getAttribute("aria-readonly")).toBe("true");
+
+    // Back in the code, Ctrl+Space: no list whose pick would write in the locked code.
+    received.length = 0;
+    await typeAtEnd("{Control>} {/Control}");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(shown()).toEqual([]);
+    expect(lastCompletion()).toBeUndefined();
+
+    release();
+    await expect
+      .element(screen.getByText("Fusionné sans conflit avec le code de la branche."))
+      .toBeVisible();
+    expect(draft.stored).toBe(`${TEXT}// brouillon\n// merged\n`);
+    await expect.poll(() => content.textContent).toContain("// merged");
+  });
+
   it("says when the branch is not installed yet, and offers to connect again", async () => {
     closeWith = 4409;
     const screen = await renderApp(page);
@@ -401,6 +472,29 @@ describe("the pieces of the language server", () => {
     await client.ready;
     await Promise.resolve();
     expect(notified).toEqual([]);
+  });
+
+  it("writes no completion picked in a locked editor; a text set from outside still lands", async () => {
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: "co",
+        selection: { anchor: 2 },
+        extensions: [
+          lockOf(true),
+          autocompletion({ override: [() => ({ from: 0, options: [{ label: "count" }] })] }),
+        ],
+      }),
+    });
+    view.focus();
+    // Ctrl+Space opens a list whatever the lock: a click on its option is applied on mousedown.
+    startCompletion(view);
+    await expect.poll(shown).toEqual(["count"]);
+    await userEvent.click(document.querySelector(".cm-tooltip-autocomplete li")!);
+    expect(view.state.doc.toString()).toBe("co");
+    view.dispatch({ changes: { from: 2, insert: "unt" } });
+    expect(view.state.doc.toString()).toBe("count");
+    view.destroy();
   });
 
   it("tells the closes of the executor apart", () => {

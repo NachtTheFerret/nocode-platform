@@ -212,6 +212,8 @@ export function languageServer(
   };
 
   const complete = async (context: CompletionContext): Promise<CompletionResult | null> => {
+    // Read only (a protected branch, a merge on its way): no list whose pick it would refuse.
+    if (context.state.readOnly) return null;
     const word = context.matchBefore(/[\w$]*/)?.from ?? context.pos;
     const before = context.state.sliceDoc(context.pos - 1, context.pos);
     const triggered = !context.explicit && TRIGGER.test(before);

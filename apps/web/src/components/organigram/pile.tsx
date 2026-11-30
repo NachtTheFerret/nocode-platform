@@ -588,6 +588,7 @@ export function Pile({
   selected,
   onSelect,
   onAddAtEnd,
+  locked = false,
 }: {
   workflow: IndexedWorkflow;
   /** The text of the file, for the first line of each block of code. */
@@ -600,6 +601,8 @@ export function Pile({
   onSelect: (node: OutlineNode) => void;
   /** Opens the dialog that adds a part at the end; none where the file is read only. */
   onAddAtEnd?: (() => void) | undefined;
+  /** A merge on its way: « Ajouter une partie » stays in its place, disabled, as the drawer's. */
+  locked?: boolean;
 }) {
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const context: Context = {
@@ -643,6 +646,7 @@ export function Pile({
               size="sm"
               className="ml-auto"
               title="Ajouter une partie à la fin du workflow, avant ce qu'il rend"
+              disabled={locked}
               onClick={onAddAtEnd}
             >
               <Plus aria-hidden /> Ajouter une partie

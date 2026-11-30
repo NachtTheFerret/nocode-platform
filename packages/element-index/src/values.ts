@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { plainEscapes, type Source } from "./syntax";
+import type { Source } from "./syntax";
 import type { Fields, Value, ValueField } from "./types";
 
 // The values the code gives to the parts of a workflow (V3-valeur): what an emission sends, what
@@ -45,7 +45,7 @@ function fixedOf(node: SyntaxNode, source: Source): string | number | boolean | 
   // A template is a fixed value only when it says what it holds: no `${}`, no escape.
   if (node.name === "TemplateString" && source.of(node).includes("\\")) return undefined;
   // A string only with the escapes JSON reads (`\x41`, `\0` are read otherwise): what it holds.
-  if (node.name === "String" && !plainEscapes(source.of(node))) return undefined;
+  if (node.name === "String") return source.cooked(node);
   return source.literal(node);
 }
 

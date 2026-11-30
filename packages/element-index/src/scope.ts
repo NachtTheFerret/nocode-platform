@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { argumentsOf, awaited, children, Source } from "./syntax";
+import { argumentsOf, awaited, BINDS, bindings, children, Source } from "./syntax";
 import type { ScopeName } from "./types";
 import { calleeOf, pathOf } from "./workflow";
 
@@ -121,9 +121,6 @@ function isDefinedRun(fn: SyntaxNode, source: Source) {
   );
 }
 
-/** Whether a node binds names: a name, or a pattern of names. */
-const BINDS = new Set(["VariableDefinition", "ObjectPattern", "ArrayPattern"]);
-
 /** The parameters of a function; the one at `input` is the input of `run` (-1: none). */
 function parameters(fn: SyntaxNode, source: Source, add: Add, input: number) {
   const list = fn.getChild("ParamList");
@@ -153,28 +150,6 @@ function parameters(fn: SyntaxNode, source: Source, add: Add, input: number) {
       add(source.of(definition), origin, definition.from);
     }
   }
-}
-
-/**
- * The names a binding or a pattern binds: `[x, { y, z: [w] }]` binds x, y and w. What follows an
- * `=` in it is a default value: names there are not bound.
- */
-function bindings(node: SyntaxNode): SyntaxNode[] {
-  if (node.name === "VariableDefinition") return [node];
-  const found: SyntaxNode[] = [];
-  let value = false;
-  for (const child of children(node)) {
-    if (child.name === "Equals") {
-      value = true;
-      continue;
-    }
-    if (value) {
-      value = false;
-      continue;
-    }
-    if (BINDS.has(child.name) || child.name === "PatternProperty") found.push(...bindings(child));
-  }
-  return found;
 }
 
 /** Each declarator of a declaration, as written: what it binds, its type, the value it gives. */

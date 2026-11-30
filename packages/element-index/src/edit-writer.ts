@@ -6,9 +6,6 @@ import { children, parseErrors, Source } from "./syntax";
 import type { Location, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
 
-// Shared with the reader, which reads with them what an edit of the event would change.
-export { readsName, within } from "./syntax";
-
 // What every edit of the writer works with (ADR 0019, revised 2026-11-25): the file read once, its
 // workflows as the reader read them, the changes made so far, and the checks of what a person
 // types. The edits themselves are free functions that take the writer first, in edit-*.ts.

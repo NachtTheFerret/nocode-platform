@@ -12,7 +12,7 @@ import {
   removeLines,
   type Writer,
 } from "./edit-writer";
-import { argumentsOf } from "./syntax";
+import { argumentsOf, nextCode } from "./syntax";
 
 // The settings of a part: a property of the options its call or its `@Step` takes, the duration
 // of a sleep, the status and the message of a failure. What a person gives is checked first.
@@ -171,8 +171,7 @@ export function setProperty(
       return;
     }
     const multiline = source.of(object).includes("\n");
-    let after = last.nextSibling;
-    while (after?.name.endsWith("Comment")) after = after.nextSibling;
+    const after = nextCode(last);
     const trailing = after?.name === "," ? after : null;
     if (multiline) {
       const indent = indentOf(writer.lineAt(last.from).text);

@@ -2,17 +2,9 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { dropUnusedImports } from "./edit-imports";
 import { declaredBy } from "./edit-names";
-import {
-  linesOf,
-  readsName,
-  refuse,
-  removeLines,
-  statementOf,
-  within,
-  type Writer,
-} from "./edit-writer";
+import { linesOf, refuse, removeLines, statementOf, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
-import { findAll, returnedValue } from "./syntax";
+import { findAll, readsName, returnedValue, within } from "./syntax";
 import { calleeOf, thisMember, walkOutline } from "./workflow";
 
 // Removing a part: its statement with its comments, the methods of the steps nothing calls any

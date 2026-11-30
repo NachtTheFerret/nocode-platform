@@ -4,11 +4,11 @@ import type { WorkflowEdit } from "./edit";
 import { swapImport } from "./edit-imports";
 import { localNames } from "./edit-names";
 import { setProperty } from "./edit-options";
-import { quoted, readsName, refuse, within, type Writer } from "./edit-writer";
-import { builtOn, runFollows, schemaOf, typesOn } from "./event-schema";
+import { quoted, refuse, type Writer } from "./edit-writer";
+import { builtOn, schemaOf, typesOn } from "./event-schema";
 import { resolveImport } from "./places";
 import { givenBefore, importsOf, settingOf, startingEvent, type WorkflowIn } from "./read-file";
-import { findAll } from "./syntax";
+import { findAll, readsName, within } from "./syntax";
 import type { WorkflowCodeSetting } from "./types";
 
 // The settings of a workflow (maquette V2-workflow-reglages), in its `@Workflow({ … })` or the
@@ -19,6 +19,8 @@ import type { WorkflowCodeSetting } from "./types";
 
 const OTHER_WORKFLOW =
   "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.";
+const OTHER_BUILT =
+  "Un autre workflow de ce fichier lit ce workflow, ou un type ou du code tirés du schéma de cet événement : changez l'événement dans la vue Code.";
 const OTHER_CODE =
   "Du code de ce fichier hors de ce workflow lit aussi cet événement : changez-le dans la vue Code.";
 const OWN_EVENT =
@@ -64,7 +66,7 @@ export function editWorkflowSetting(writer: Writer, edit: WorkflowEdit) {
       );
       return;
     case "workflow-event":
-      setEvent(writer, edit.workflow, settings, edit.event);
+      setEvent(writer, workflow, settings, edit.event);
       return;
   }
 }
@@ -88,12 +90,9 @@ function setSetting(
 ) {
   const { source } = writer;
   if (settingOf(source, settings, key)?.name === "Property") refuse(IN_CODE);
-  let written = value;
-  if (written === undefined && givenBefore(source, settings, key)) {
-    if (kept === undefined) refuse(GIVEN_BEFORE);
-    written = kept;
-  }
-  setProperty(writer, settings, key, written, keep);
+  const given =
+    value ?? (givenBefore(source, settings, key) ? (kept ?? refuse(GIVEN_BEFORE)) : undefined);
+  setProperty(writer, settings, key, given, keep);
 }
 
 /**
@@ -132,12 +131,11 @@ function settingsOf(workflow: WorkflowIn): SyntaxNode {
  */
 function setEvent(
   writer: Writer,
-  index: number,
+  workflow: WorkflowIn,
   settings: SyntaxNode,
   event: { local: string; from: string },
 ) {
   const { source } = writer;
-  const workflow = writer.workflows[index] as WorkflowIn;
   if (workflow.indexed.trigger.type !== "event")
     refuse("Ce workflow n'est pas lancé par un événement.");
   // `old.name`, or the name of the event as a string: the reader's test (`inputOf`).
@@ -150,14 +148,14 @@ function setEvent(
   if (old === undefined) {
     refuse("L'entrée de ce workflow ne vient pas de son événement : changez-la dans la vue Code.");
   }
-  // The reader's test too: `defineWorkflow` types its run on its input, which tsc checks.
-  if (workflow.indexed.form === "decorator" && !runFollows(source, workflow.run, old)) {
-    refuse(TYPED_APART);
-  }
+  // The reader's test (`inputOf`): a class's run takes its input typed on that schema;
+  // `defineWorkflow` types its run on its input, which tsc checks.
+  if (workflow.indexed.inputOf !== "event") refuse(TYPED_APART);
   checkNameOf(writer, workflow, event);
   if (named === event.local) return;
-  const reads = old === event.local ? [] : schemaReads(writer, index, old);
-  // `startingEvent` read the input after its colon: a value of its own.
+  const reads = old === event.local ? [] : schemaReads(writer, workflow, old);
+  // `startingEvent` read the input after its colon, a value of its own: it is there (`?? current`
+  // is for tsc only).
   checkOwnReads(writer, workflow, old, reads, [
     current,
     settingOf(source, settings, "input") ?? current,
@@ -171,13 +169,9 @@ function setEvent(
       );
     }
   }
-  const replaced = [{ from: current.from, to: current.to }];
   writer.change(current.from, current.to, `${event.local}.name`);
-  for (const name of reads) {
-    writer.change(name.from, name.to, event.local);
-    replaced.push({ from: name.from, to: name.to });
-  }
-  swapImport(writer, old, event.local, event.from, replaced);
+  for (const name of reads) writer.change(name.from, name.to, event.local);
+  swapImport(writer, old, event.local, event.from, [current, ...reads]);
 }
 
 /** The new event's name, when the file imports one by it already: refused from another file. */
@@ -233,12 +227,12 @@ function inType(node: SyntaxNode) {
  * of the file built on them, or when other code of the file reads the old event: it would read
  * the wrong one, or a change it does not know of.
  */
-function schemaReads(writer: Writer, index: number, old: string): SyntaxNode[] {
+function schemaReads(writer: Writer, workflowIn: WorkflowIn, old: string): SyntaxNode[] {
   const { source } = writer;
-  const workflow = (writer.workflows[index] as WorkflowIn).indexed;
+  const workflow = workflowIn.indexed;
   const own = [workflow.at];
   const others = writer.workflows
-    .filter((_, other) => other !== index)
+    .filter((other) => other !== workflowIn)
     .map((other) => other.indexed.at);
   const types = typesOn(source, old);
   // Its input is the old event's schema (`setEvent` checked it): the type of its class, or of
@@ -251,7 +245,9 @@ function schemaReads(writer: Writer, index: number, old: string): SyntaxNode[] {
     if (within(node, own) || within(node, imports)) continue;
     const name = source.of(node);
     if (within(node, others)) {
-      if (name === old || built.has(name)) refuse(OTHER_WORKFLOW);
+      // The first read the file gives says which: either one refuses.
+      if (name === old) refuse(OTHER_WORKFLOW);
+      if (built.has(name)) refuse(OTHER_BUILT);
     } else if (name === old && (!schemaOf(source, node, old) || !within(node, types.ranges))) {
       refuse(OTHER_CODE);
     }

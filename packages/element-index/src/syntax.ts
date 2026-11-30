@@ -175,7 +175,7 @@ const TEMPLATE_ESCAPES: Record<string, string> = {
 };
 
 /** Whether each escape of a quoted string is one JSON reads, its own quote for `\"` or `\'`. */
-export function plainEscapes(text: string) {
+function plainEscapes(text: string) {
   const quote = text[0];
   for (let index = text.indexOf("\\"); index !== -1; index = text.indexOf("\\", index + 2)) {
     const next = text.slice(index + 1, index + 6);
@@ -212,23 +212,15 @@ function unquoteStrictly(text: string) {
 
 /** `"a"` or `'a'`, with its escapes: as written between its quotes when JSON does not read them. */
 function unquote(text: string) {
-  if (text.startsWith('"')) {
-    try {
-      return JSON.parse(text) as string;
-    } catch {
-      return text.slice(1, -1);
-    }
-  }
-  const inner = text.slice(1, -1).replaceAll(/\\'/g, "'").replaceAll(/"/g, '\\"');
   try {
-    return JSON.parse(`"${inner}"`) as string;
+    return unquoteStrictly(text);
   } catch {
     return text.slice(1, -1);
   }
 }
 
 /** The sibling after a node, its comments passed over. */
-function nextCode(node: SyntaxNode) {
+export function nextCode(node: SyntaxNode) {
   let next = node.nextSibling;
   while (next?.name.endsWith("Comment")) next = next.nextSibling;
   return next;
@@ -241,6 +233,74 @@ export function children(node: SyntaxNode) {
     if (!/^[[\](){},;.:]$|^⚠$|Comment$/.test(child.name)) found.push(child);
   }
   return found;
+}
+
+/** What binds names in a declaration or a parameter: a name, or a pattern of them. */
+export const BINDS = new Set(["VariableDefinition", "ObjectPattern", "ArrayPattern"]);
+
+/**
+ * The names a binding or a pattern binds: `[x, { y, z: [w] }]` binds x, y and w. What follows an
+ * `=` in it is a default value: names there are not bound.
+ */
+export function bindings(node: SyntaxNode): SyntaxNode[] {
+  if (node.name === "VariableDefinition") return [node];
+  const found: SyntaxNode[] = [];
+  let value = false;
+  for (const child of children(node)) {
+    if (child.name === "Equals") {
+      value = true;
+      continue;
+    }
+    if (value) {
+      value = false;
+      continue;
+    }
+    if (BINDS.has(child.name) || child.name === "PatternProperty") found.push(...bindings(child));
+  }
+  return found;
+}
+
+/** What declares a type at the top of a file, with its name in a `TypeDefinition`. */
+export const TYPE_DECLARATIONS = new Set(["TypeAliasDeclaration", "InterfaceDeclaration"]);
+
+/** What declares a value at the top of a file, with its name in a `VariableDefinition`. */
+export const VALUE_DECLARATIONS = new Set([
+  "FunctionDeclaration",
+  "ClassDeclaration",
+  "VariableDeclaration",
+]);
+
+/** The declarations at the top of a file, exported or not, with the names each gives. */
+export function topDeclarations(source: Source) {
+  const declares = (node: SyntaxNode) =>
+    VALUE_DECLARATIONS.has(node.name) || TYPE_DECLARATIONS.has(node.name);
+  return children(source.top).flatMap((node) => {
+    const declared = node.name === "ExportDeclaration" ? children(node).find(declares) : node;
+    return declared && declares(declared)
+      ? [{ declared, names: topNamesOf(source, declared) }]
+      : [];
+  });
+}
+
+/**
+ * The names a declaration at the top of a file gives: a type's, a function's, a class's, each
+ * of a `const` (`const a = …, { b, c: d } = …`), not those of the functions in it (their
+ * parameters, a default value's, a method's).
+ */
+function topNamesOf(source: Source, declaration: SyntaxNode) {
+  if (TYPE_DECLARATIONS.has(declaration.name)) {
+    const definition = declaration.getChild("TypeDefinition");
+    return definition ? [source.of(definition)] : [];
+  }
+  return children(declaration).flatMap((child) =>
+    child.name === "VariableDefinition"
+      ? [source.of(child)]
+      : // A pattern destructured: the names it defines.
+        declaration.name === "VariableDeclaration" &&
+          (child.name === "ObjectPattern" || child.name === "ArrayPattern")
+        ? bindings(child).map((node) => source.of(node))
+        : [],
+  );
 }
 
 /** Whether a node lies in one of `ranges`. */

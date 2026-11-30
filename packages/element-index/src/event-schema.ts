@@ -1,6 +1,13 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { children, findAll, readsName, type Source, within } from "./syntax";
+import {
+  findAll,
+  readsName,
+  type Source,
+  TYPE_DECLARATIONS,
+  topDeclarations,
+  within,
+} from "./syntax";
 
 // What a workflow file builds on the schema of the event that starts a workflow (`old.schema`):
 // the types it declares on it, the code built on those in turn, and whether `run` takes its input
@@ -18,41 +25,24 @@ export function schemaOf(source: Source, node: SyntaxNode, old: string) {
   );
 }
 
-/** What declares a type at the top of a file, with its name in a `TypeDefinition`. */
-const TYPE_DECLARATIONS = new Set(["TypeAliasDeclaration", "InterfaceDeclaration"]);
-
 /**
  * The types the file declares at its top, aliases or interfaces, exported or not, on the old
  * event (`type Input = z.output<typeof old.schema>`): their names, and their places, where
  * `old.schema` follows the new event. Those built on them in turn are {@link builtOn}'s.
  */
 export function typesOn(source: Source, old: string) {
-  const names = new Set<string>();
-  const ranges: { from: number; to: number }[] = [];
-  for (const node of children(source.top)) {
-    const declared =
-      node.name === "ExportDeclaration"
-        ? (node.getChild("TypeAliasDeclaration") ?? node.getChild("InterfaceDeclaration"))
-        : node;
-    const definition = declared?.getChild("TypeDefinition");
-    if (!declared || !TYPE_DECLARATIONS.has(declared.name) || !definition) continue;
-    const reads = findAll(
-      declared,
-      (read) => read.name === "VariableName" && source.of(read) === old,
-    );
-    if (reads.length === 0) continue;
-    names.add(source.of(definition));
-    ranges.push({ from: declared.from, to: declared.to });
-  }
-  return { names, ranges };
+  const readsOld = (node: SyntaxNode) => node.name === "VariableName" && source.of(node) === old;
+  const types = topDeclarations(source).filter(
+    ({ declared, names }) =>
+      TYPE_DECLARATIONS.has(declared.name) &&
+      names.length > 0 &&
+      findAll(declared, readsOld).length > 0,
+  );
+  return {
+    names: new Set(types.flatMap(({ names }) => names)),
+    ranges: types.map(({ declared }) => ({ from: declared.from, to: declared.to })),
+  };
 }
-
-/** What declares a value at the top of a file, with its name in a `VariableDefinition`. */
-const VALUE_DECLARATIONS = new Set([
-  "FunctionDeclaration",
-  "ClassDeclaration",
-  "VariableDeclaration",
-]);
 
 /**
  * The names declared at the top of the file, out of `workflows`, built on `names` (the types the
@@ -67,19 +57,9 @@ export function builtOn(
   names: ReadonlySet<string>,
   workflows: readonly { from: number; to: number }[],
 ) {
-  const declarations = children(source.top).flatMap((node) => {
-    const declared =
-      node.name === "ExportDeclaration"
-        ? children(node).find(
-            (child) => VALUE_DECLARATIONS.has(child.name) || TYPE_DECLARATIONS.has(child.name),
-          )
-        : node;
-    return declared &&
-      (VALUE_DECLARATIONS.has(declared.name) || TYPE_DECLARATIONS.has(declared.name)) &&
-      !within(declared, workflows)
-      ? [{ declared, names: declaredBy(source, declared) }]
-      : [];
-  });
+  const declarations = topDeclarations(source).filter(
+    ({ declared }) => !within(declared, workflows),
+  );
   const built = new Set(names);
   for (let grown = true; grown;) {
     grown = false;
@@ -95,28 +75,6 @@ export function builtOn(
     }
   }
   return built;
-}
-
-/**
- * The names a declaration at the top of a file gives: a type's, a function's, a class's, each
- * of a `const` (`const a = …, { b, c: d } = …`), not those of the parameters in it.
- */
-function declaredBy(source: Source, declaration: SyntaxNode) {
-  if (TYPE_DECLARATIONS.has(declaration.name)) {
-    const definition = declaration.getChild("TypeDefinition");
-    return definition ? [source.of(definition)] : [];
-  }
-  return children(declaration).flatMap((child) =>
-    child.name === "VariableDefinition"
-      ? [source.of(child)]
-      : // A pattern destructured: the names it defines.
-        declaration.name === "VariableDeclaration" &&
-          (child.name === "ObjectPattern" || child.name === "ArrayPattern")
-        ? findAll(child, (node) => node.name === "VariableDefinition").map((node) =>
-            source.of(node),
-          )
-        : [],
-  );
 }
 
 /** The type the first parameter of a function is written with: `input: Input`, `{ a }: Input`. */

@@ -494,13 +494,16 @@ export class PayOrderV1Workflow {
       refused:
         "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
     });
+    // It reads only what is built on the old event, or this workflow: the refusal says so, the
+    // event being nowhere in it.
+    const otherBuilt = {
+      refused:
+        "Un autre workflow de ce fichier lit ce workflow, ou un type ou du code tirés du schéma de cet événement : changez l'événement dans la vue Code.",
+    };
     // The other reads the type of the old event's schema.
     const typed =
       payOrder(PAID_SETTINGS) + second('  slug: "other",\n  trigger: { type: "manual" },');
-    expect(apply(PAY, toShipped, typed)).toEqual({
-      refused:
-        "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
-    });
+    expect(apply(PAY, toShipped, typed)).toEqual(otherBuilt);
     // The other reads an interface built on that type, exported or not.
     for (const declared of ["interface", "export interface"]) {
       const built =
@@ -512,15 +515,8 @@ export class PayOrderV1Workflow {
           '  slug: "other",\n  trigger: { type: "manual" },',
           "async run(context: Context) {}",
         );
-      expect(apply(PAY, toShipped, built), declared).toEqual({
-        refused:
-          "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
-      });
+      expect(apply(PAY, toShipped, built), declared).toEqual(otherBuilt);
     }
-    const otherWorkflow = {
-      refused:
-        "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
-    };
     // Declared before the type it reads, in turn, or as an alias; and the type itself exported.
     for (const declared of [
       "interface Context {\n  input: Input;\n}",
@@ -533,12 +529,12 @@ export class PayOrderV1Workflow {
           '  slug: "other",\n  trigger: { type: "manual" },',
           "async run(context: Context) {}",
         );
-      expect(apply(PAY, toShipped, above), declared).toEqual(otherWorkflow);
+      expect(apply(PAY, toShipped, above), declared).toEqual(otherBuilt);
     }
     const exported = payOrder(PAID_SETTINGS).replace("type Input =", "export type Input =");
     expect(
       apply(PAY, toShipped, exported + second('  slug: "other",\n  trigger: { type: "manual" },')),
-    ).toEqual(otherWorkflow);
+    ).toEqual(otherBuilt);
     expect(apply(PAY, toShipped, exported)).toContain(
       "export type Input = z.output<typeof orderShippedEvent.schema>;",
     );
@@ -579,7 +575,7 @@ export class PayOrderV1Workflow {
       const read =
         payOrder(PAID_SETTINGS).replace("\n@Workflow", `\n${helper}\n\n@Workflow`) +
         second('  slug: "refund",\n  trigger: { type: "manual" },', run);
-      expect(apply(PAY, toShipped, read), helper).toEqual(otherWorkflow);
+      expect(apply(PAY, toShipped, read), helper).toEqual(otherBuilt);
     }
     // The other reads this workflow's class itself: its run takes the input, whose type changes.
     for (const run of [
@@ -589,7 +585,7 @@ export class PayOrderV1Workflow {
     ]) {
       const calls =
         payOrder(PAID_SETTINGS) + second('  slug: "b",\n  trigger: { type: "manual" },', run);
-      expect(apply(PAY, toShipped, calls), run).toEqual(otherWorkflow);
+      expect(apply(PAY, toShipped, calls), run).toEqual(otherBuilt);
     }
     // Read by this workflow alone, that code (a type built in turn on the input, a function)
     // follows the type, as it is written.
@@ -612,6 +608,15 @@ export class PayOrderV1Workflow {
       refused:
         "Du code de ce fichier hors de ce workflow lit aussi cet événement : changez-le dans la vue Code.",
     });
+    // A method of a constant of the file takes a parameter named like the new event: the file
+    // declares the constant only, and the new event is imported.
+    const handlers = payOrder(PAID_SETTINGS).replace(
+      "\n@Workflow",
+      "\nconst handlers = {\n  on(orderShippedEvent: unknown) {\n    return orderShippedEvent;\n  },\n};\n\n@Workflow",
+    );
+    const imported = apply(PAY, toShipped, handlers) as string;
+    expect(imported).toContain(SHIPPED_IMPORT);
+    expect(imported).toContain("input: orderShippedEvent.schema,");
     // The other reads nothing of it: only this workflow and the type it alone reads change.
     const apart =
       payOrder(PAID_SETTINGS) +

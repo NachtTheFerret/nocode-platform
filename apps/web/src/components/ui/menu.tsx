@@ -180,13 +180,24 @@ interface Placement {
 /** Under a popup, over the page: what a click outside the popup lands on. */
 const BACKDROP = "fixed inset-0 z-50";
 
-/** The popup of a `MenuRoot`, after its trigger. */
-export function MenuPopup({ align = "start", sideOffset = 6, className, children }: Placement) {
+/**
+ * The popup of a `MenuRoot`, after its trigger. Closed, it gives the focus back to its trigger,
+ * or to what `finalFocus` says: the field an item wrote in, say.
+ */
+export function MenuPopup({
+  align = "start",
+  sideOffset = 6,
+  className,
+  finalFocus,
+  children,
+}: Placement & { finalFocus?: Menu.Popup.Props["finalFocus"] }) {
   return (
     <Menu.Portal>
       <Menu.Backdrop className={BACKDROP} />
       <Menu.Positioner sideOffset={sideOffset} align={align} collisionPadding={8} className="z-50">
-        <Menu.Popup className={cn(SURFACE, "p-1", className)}>{children}</Menu.Popup>
+        <Menu.Popup finalFocus={finalFocus} className={cn(SURFACE, "p-1", className)}>
+          {children}
+        </Menu.Popup>
       </Menu.Positioner>
     </Menu.Portal>
   );

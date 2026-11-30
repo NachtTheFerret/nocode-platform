@@ -1,8 +1,10 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { namesAt } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "@tanstack/react-router";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
 import {
+  Activity,
   lazy,
   type ReactNode,
   Suspense,
@@ -26,6 +28,7 @@ import {
 } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
+import { linkTargets } from "#src/components/element-links";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
 import { AddPartDialog, type KnownEvent } from "#src/components/organigram/add-part-dialog";
@@ -36,13 +39,14 @@ import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { useVisualEdits } from "#src/components/organigram/use-visual-edits";
 import {
-  type DocumentationTargets,
+  showsSource,
   WorkflowDocumentation,
 } from "#src/components/organigram/workflow-documentation";
 import { WorkflowSettings } from "#src/components/organigram/workflow-settings";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { TabList } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
 import {
   LANGUAGE_IDS,
@@ -70,6 +74,27 @@ const FileEditor = lazy(() => import("#src/components/file-editor"));
 const SAVE_DELAY_MS = 600;
 
 type LanguageServer = ReturnType<typeof useLanguageServer>;
+
+/** What a workflow shows: its steps, its settings or its documentation (V2-workflow-reglages). */
+type WorkflowTab = "steps" | "settings" | "documentation";
+const WORKFLOW_TABS = [
+  { value: "steps", label: "Étapes" },
+  { value: "settings", label: "Réglages" },
+  { value: "documentation", label: "Documentation" },
+] as const satisfies readonly { value: WorkflowTab; label: string }[];
+
+/**
+ * The tab of its workflow each entry of the history left: Back, after « Modifier … » (the event
+ * that starts it) in its settings, lands on them again. For the life of the page, as the entries
+ * it follows.
+ */
+const tabsLeft = new Map<string, WorkflowTab>();
+
+/**
+ * The panel of the steps, for a file that is no workflow: the code alone, not a panel of tabs
+ * there are none of. Its props, and none for a workflow.
+ */
+const NOT_A_PANEL = { role: undefined, tabIndex: undefined, "aria-labelledby": undefined };
 
 const notOn404 = (count: number, error: Error & { status?: number }) =>
   error.status !== undefined && error.status < 500 ? false : count < 3;
@@ -178,9 +203,16 @@ export function FilePane({
     elementFile && workflow
       ? elementFile.elements.filter((element) => element.kind === "workflow").indexOf(workflow)
       : -1;
-  // A workflow shows its steps, its settings or its documentation (V2-workflow-reglages).
-  const [tab, setTab] = useState<"steps" | "settings" | "documentation">("steps");
-  const away = workflow !== undefined && tab !== "steps";
+  // A workflow shows its steps, its settings or its documentation (V2-workflow-reglages): those
+  // its entry of the history left, the steps at first.
+  const entry = useLocation({ select: (location) => location.state.__TSR_key });
+  const [tab, setTab] = useState<WorkflowTab>(
+    () => (entry === undefined ? undefined : tabsLeft.get(entry)) ?? "steps",
+  );
+  // A file read without its workflow (all of it taken out, say) shows its code: the workflow
+  // written again opens on its steps, not on a tab left before.
+  if (elementFile && !workflow && tab !== "steps") setTab("steps");
+  const stepsHidden = workflow !== undefined && tab !== "steps";
   const outline = useMemo(
     () =>
       elementFile && workflow ? { text: elementFile.text, nodes: workflow.outline } : undefined,
@@ -203,19 +235,28 @@ export function FilePane({
     saveDetached: (text) => queue.save(latest.current.persist(text)),
   });
   const { chosen } = visual;
-  // The fields of the event that starts it, for the trigger node: the index of the branch knows them.
-  const startedBy = index.data?.elements.find(
-    (element) =>
-      element.kind === "event" &&
-      workflow?.trigger.type === "event" &&
-      element.name === workflow.trigger.event,
-  );
-  const triggerFields = startedBy?.kind === "event" ? startedBy.fields : undefined;
-  // Shown again after the organigramme or the pile, the editor measures its height again: hidden,
-  // it kept the lines it drew then, and the code stopped half way down.
+  // Where the code of its application is: `apps/api/src/`.
+  const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
+  // The event that starts it, as the index of the branch knows it: the one of its application
+  // when two declare its name, else the one of a package. Its fields for the trigger node, and
+  // for its settings.
+  const started = useMemo(() => {
+    const name = workflow?.trigger.type === "event" ? workflow.trigger.event : undefined;
+    if (name === undefined) return undefined;
+    const named = (index.data?.elements ?? []).flatMap((element) =>
+      element.kind === "event" && element.name === name
+        ? [{ name, path: element.path, fields: element.fields }]
+        : [],
+    );
+    return named.find((event) => appSource && event.path.startsWith(appSource)) ?? named[0];
+  }, [workflow, index.data, appSource]);
+  const triggerFields = started?.fields;
+  // Shown again after the organigramme, the pile or another tab of the workflow (its settings, its
+  // documentation), the editor measures its height again: hidden, it kept the lines it drew then,
+  // and the code stopped half way down.
   useEffect(() => {
-    if (!codeHidden && !away) requestAnimationFrame(() => handle.current?.measure());
-  }, [codeHidden, away]);
+    if (!codeHidden && !stepsHidden) requestAnimationFrame(() => handle.current?.measure());
+  }, [codeHidden, stepsHidden]);
   const showCode = (line: number) => {
     visual.close();
     setPreferences({ editorView: "code" });
@@ -225,7 +266,6 @@ export function FilePane({
   // The events of its application it can wait for or emit, as the file would import them: once
   // per index, not at each keystroke.
   const events = useMemo(() => {
-    const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
     return (index.data?.elements ?? [])
       .flatMap((element): KnownEvent[] =>
         element.kind === "event" &&
@@ -239,13 +279,12 @@ export function FilePane({
                 local: element.declaredAs,
                 from: "#src/" + element.path.slice(appSource.length).replace(/\.ts$/, ""),
                 fields: element.fields,
-                path: element.path,
               },
             ]
           : [],
       )
       .toSorted((a, b) => a.name.localeCompare(b.name));
-  }, [index.data, path]);
+  }, [index.data, appSource]);
 
   // What the values of a part can refer to: the names of the file where it is, the fields of the
   // input and of the event it emits or waits for (V3-valeur).
@@ -263,26 +302,7 @@ export function FilePane({
   }, [outline, events, triggerFields]);
 
   // What a link of the documentation can name: the workflows, routes and events of the branch.
-  const targets = useMemo<DocumentationTargets>(() => {
-    const elements = index.data?.elements ?? [];
-    const workflows = elements.flatMap((element) =>
-      element.kind === "workflow" && element.slug !== undefined
-        ? [{ slug: element.slug, name: element.name, trigger: element.trigger }]
-        : [],
-    );
-    return {
-      // A workflow in several versions is one slug: linked once.
-      workflows: [...new Map(workflows.map(({ slug, name }) => [slug, { slug, name }])).values()],
-      routes: workflows.flatMap(({ slug, trigger }) =>
-        trigger.type === "http" && trigger.method && trigger.path
-          ? [{ method: trigger.method, path: trigger.path, slug }]
-          : [],
-      ),
-      events: elements.flatMap((element) =>
-        element.kind === "event" && element.name !== undefined ? [element.name] : [],
-      ),
-    };
-  }, [index.data]);
+  const targets = useMemo(() => linkTargets(index.data?.elements ?? []), [index.data]);
 
   const refreshList = () =>
     void queryClient.invalidateQueries({ queryKey: getListDraftsQueryKey(project.id, { branch }) });
@@ -376,17 +396,27 @@ export function FilePane({
   };
 
   const giveUp = async () => {
-    clearTimeout(timer.current);
-    pending.current = undefined;
-    setQueued(false);
+    // What waits to be saved goes with the draft.
+    const dropWaiting = () => {
+      clearTimeout(timer.current);
+      pending.current = undefined;
+      setQueued(false);
+    };
+    dropWaiting();
     setFailure(undefined);
     try {
+      // An edit asked on the way to the button (a field left writes what is typed in it), and one
+      // a field queued behind an edit on its way, land first, and go with the draft: landed after
+      // the discard, their save would bring it back.
+      await visual.settled();
+      dropWaiting();
       const ran = await queue.giveUp(async () => {
         await discardDraft(project.id, { branch, path });
         dropDraft();
         refreshList();
       });
       if (ran) {
+        dropWaiting();
         setTyped(undefined);
         setMerged(undefined);
       }
@@ -398,8 +428,27 @@ export function FilePane({
   const merge = async () => {
     setMerging(true);
     setFailure(undefined);
+    const dropWaiting = () => {
+      clearTimeout(timer.current);
+      pending.current = undefined;
+      setQueued(false);
+    };
     try {
-      const result = await mergeDraft(project.id, { branch, path });
+      // An edit asked on the way to the button (a field left writes what is typed in it), and one
+      // a field queued behind an edit on its way, land first, and are saved before the server
+      // merges: saved after the merge, the text of before it would come back on the merged base,
+      // and the merge would be lost; dropped after it, what was typed would be.
+      await visual.settled();
+      const waiting = pending.current;
+      dropWaiting();
+      let result: Awaited<ReturnType<typeof mergeDraft>> | undefined;
+      const ran = await queue.merge(async () => {
+        if (waiting !== undefined) await latest.current.persist(waiting)();
+        result = await mergeDraft(project.id, { branch, path });
+      });
+      if (!ran || result === undefined) return;
+      // What waits now was typed in the text of before the merge.
+      dropWaiting();
       queryClient.setQueryData(draftKey, result.draft);
       setGivenUp(false);
       setTyped(undefined);
@@ -434,7 +483,7 @@ export function FilePane({
           <ElementHeading key={`${element.kind}:${element.at.from}`} element={element} />
         ))}
       </div>
-      {workflow !== undefined && !away && (
+      {workflow !== undefined && !stepsHidden && (
         <Segmented
           label="Vue du workflow"
           size="sm"
@@ -461,7 +510,7 @@ export function FilePane({
           <Undo2 aria-hidden /> Abandonner le brouillon
         </Button>
       )}
-      {shown !== undefined && shown !== null && !codeHidden && !away && (
+      {shown !== undefined && shown !== null && !codeHidden && !stepsHidden && (
         <IconButton
           label="Chercher dans le fichier"
           title="Chercher (Ctrl F dans le fichier)"
@@ -575,10 +624,12 @@ export function FilePane({
     });
   }
   if (merged !== undefined) notices.push({ key: "merged", tone: "info", content: merged });
-  // What the formatter said of an edit made with no drawer open: an addition at the end.
-  if (visual.notice !== undefined && !(codeHidden && chosen)) {
-    notices.push({ key: "format", tone: "warn", content: visual.notice });
-  }
+  // What the formatter said of an edit made with no drawer in sight (from Réglages, from
+  // Documentation): said as it comes, the focus left in the field, far from it.
+  const formatNotice =
+    visual.notice !== undefined && !(codeHidden && chosen && !stepsHidden)
+      ? visual.notice
+      : undefined;
   for (const problem of elementFile?.problems ?? []) {
     notices.push({
       key: `element:${problem.code}:${problem.at?.from ?? 0}`,
@@ -592,26 +643,30 @@ export function FilePane({
     <>
       {codeHidden && workflow && (
         <div className="relative min-h-0 flex-1">
-          {organigram ? (
-            <Organigram
-              workflow={workflow}
-              text={outline?.text}
-              inputFields={triggerFields}
-              drawerOpen={chosen !== undefined}
-              selected={chosen ? nodeId(chosen) : undefined}
-              onSelect={visual.choose}
-            />
-          ) : (
-            <Pile
-              workflow={workflow}
-              text={outline?.text}
-              inputFields={triggerFields}
-              drawerOpen={chosen !== undefined}
-              selected={chosen ? nodeId(chosen) : undefined}
-              onSelect={visual.choose}
-              onAddAtEnd={visual.addAtEnd}
-            />
-          )}
+          {/* Behind another tab, the chart waits: each write of a setting or of the documentation
+              moves the whole outline, which it would draw again for nobody to see. */}
+          <Activity mode={stepsHidden ? "hidden" : "visible"}>
+            {organigram ? (
+              <Organigram
+                workflow={workflow}
+                text={outline?.text}
+                inputFields={triggerFields}
+                drawerOpen={chosen !== undefined}
+                selected={chosen ? nodeId(chosen) : undefined}
+                onSelect={visual.choose}
+              />
+            ) : (
+              <Pile
+                workflow={workflow}
+                text={outline?.text}
+                inputFields={triggerFields}
+                drawerOpen={chosen !== undefined}
+                selected={chosen ? nodeId(chosen) : undefined}
+                onSelect={visual.choose}
+                onAddAtEnd={visual.addAtEnd}
+              />
+            )}
+          </Activity>
           {visual.adding && (
             <AddPartDialog
               open={visual.adding.open}
@@ -634,7 +689,9 @@ export function FilePane({
               onEdit={visual.edit}
               onAdd={visual.add}
               busy={visual.editing}
-              notice={visual.notice}
+              // Behind another tab, what the formatter said is said above the tabs.
+              notice={stepsHidden ? undefined : visual.notice}
+              hidden={stepsHidden}
               readOnly={readOnly}
               values={values}
             />
@@ -697,69 +754,81 @@ export function FilePane({
           {notice.content}
         </div>
       ))}
-      {workflow ? (
-        <Tabs.Root
-          value={tab}
-          onValueChange={(next) => setTab(next as typeof tab)}
-          className="flex min-h-0 flex-1 flex-col"
+      {/* In the page before its text, as a screen reader needs: one live region created with its
+          text is not read. Empty, it is drawn out of the flow, not hidden (`display: none` would
+          take it out of the accessibility tree). The drawer in sight says it in its own. */}
+      <div role="status" className="empty:sr-only">
+        {formatNotice !== undefined && (
+          <div className="border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm">
+            {formatNotice}
+          </div>
+        )}
+      </div>
+      {/* The steps keep their place whether the code reads as a workflow or not (typed all
+          away, or written from nothing): the editor in them stays, with its caret and history. */}
+      <Tabs.Root
+        value={workflow ? tab : "steps"}
+        onValueChange={(next: WorkflowTab) => {
+          // The drawer of a step stays open behind the other tabs: a field left for one writes
+          // what is typed in it, and says there why it could not be, back on the steps.
+          setTab(next);
+          if (entry !== undefined) tabsLeft.set(entry, next);
+        }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {workflow && (
+          <TabList label="Parties du workflow" tabs={WORKFLOW_TABS} className="shrink-0 px-2" />
+        )}
+        {/* Mounted behind the other tabs. Not a stop of the keyboard: what it holds is. */}
+        <Tabs.Panel
+          value="steps"
+          keepMounted
+          tabIndex={-1}
+          className="flex min-h-0 flex-1 flex-col outline-none"
+          {...(workflow ? {} : NOT_A_PANEL)}
         >
-          <Tabs.List
-            aria-label="Parties du workflow"
-            className="relative z-0 flex shrink-0 gap-1 overflow-x-auto border-b px-2"
-            data-scroll=""
-          >
-            {(
-              [
-                ["steps", "Étapes"],
-                ["settings", "Réglages"],
-                ["documentation", "Documentation"],
-              ] as const
-            ).map(([value, label]) => (
-              <Tabs.Tab
-                key={value}
-                value={value}
-                className="relative flex shrink-0 items-center px-3 py-2 text-sm whitespace-nowrap text-muted-foreground transition-colors duration-fast ease-move outline-none hover:text-foreground focus-visible:inset-ring-2 focus-visible:inset-ring-ring data-[active]:text-foreground pointer-coarse:min-h-11"
-              >
-                {label}
-              </Tabs.Tab>
-            ))}
-            <Tabs.Indicator className="absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary transition-[translate,width] duration-base ease-move" />
-          </Tabs.List>
-          {/* The steps stay mounted behind the other tabs: the code keeps its caret and history. */}
-          <Tabs.Panel
-            value="steps"
-            keepMounted
-            className="flex min-h-0 flex-1 flex-col outline-none"
-          >
-            {steps}
-          </Tabs.Panel>
-          <Tabs.Panel
-            value="settings"
-            className="min-h-0 flex-1 overflow-auto outline-none"
-            data-scroll=""
-          >
-            <WorkflowSettings
-              workflow={workflow}
-              index={workflowIndex}
-              events={events}
-              readOnly={readOnly}
-              onEdit={visual.edit}
-              onOpen={onOpen}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="documentation" className="flex min-h-0 flex-1 flex-col outline-none">
-            <WorkflowDocumentation
-              workflow={workflow}
-              index={workflowIndex}
-              targets={targets}
-              readOnly={readOnly}
-              onEdit={visual.edit}
-            />
-          </Tabs.Panel>
-        </Tabs.Root>
-      ) : (
-        steps
-      )}
+          {steps}
+        </Tabs.Panel>
+        {workflow && (
+          <>
+            {/* Mounted behind the other tabs: what is typed, why it was refused on the way out,
+                and a write on its way, stay. */}
+            <Tabs.Panel
+              value="settings"
+              keepMounted
+              className="min-h-0 flex-1 overflow-auto outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+              data-scroll=""
+            >
+              <WorkflowSettings
+                workflow={workflow}
+                index={workflowIndex}
+                started={started}
+                events={events}
+                readOnly={readOnly}
+                onEdit={visual.edit}
+                onOpen={onOpen}
+              />
+            </Tabs.Panel>
+            {/* Mounted behind the other tabs: what is typed, and waits to be written, stays. Not
+                a stop of the keyboard when its source and bar are; one when it only says why
+                there are none. */}
+            <Tabs.Panel
+              value="documentation"
+              keepMounted
+              tabIndex={showsSource(workflow) ? -1 : 0}
+              className="flex min-h-0 flex-1 flex-col outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+            >
+              <WorkflowDocumentation
+                workflow={workflow}
+                index={workflowIndex}
+                targets={targets}
+                readOnly={readOnly}
+                onEdit={visual.edit}
+              />
+            </Tabs.Panel>
+          </>
+        )}
+      </Tabs.Root>
     </>
   );
 }

@@ -13,6 +13,7 @@ import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } fro
 
 import {
   ChoiceSelect,
+  InCode,
   type MakeEdit,
   type PartAt,
   useCommit,
@@ -73,8 +74,7 @@ const ORIGINS: Record<ScopeName["origin"], string> = {
  */
 const HEADERS = ["Accept", "Authorization"];
 
-/** The methods an HTTP step or route takes. */
-export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 const NOT_A_NUMBER = "Un nombre s'écrit en chiffres, avec une virgule ou un point : 2,5.";
 const TOO_BIG = "Ce nombre est trop grand : écrivez-le en expression.";
@@ -806,43 +806,6 @@ export function FieldsEditor({
   );
 }
 
-/** Said of a value of a request written in code, which the drawer leaves to the Code view. */
-function InCode({ code, then }: { code: string; then: string }) {
-  return (
-    <p className="text-xs text-muted-foreground">
-      Écrit en code : <code className="font-mono break-all">{code}</code>. {then}
-    </p>
-  );
-}
-
-/**
- * The method of an HTTP step: picked in the list, it is written at once; the arrow keys of the
- * closed list only move it, written on Entrée or when the list is left. It shows until the code
- * reads it, and a method written outside the list shows as it is.
- */
-function MethodChoice({
-  method,
-  part,
-  disabled,
-  onEdit,
-}: {
-  method: string | undefined;
-  part: PartAt;
-  disabled: boolean;
-  onEdit: MakeEdit;
-}) {
-  return (
-    <ChoiceSelect
-      label="Méthode"
-      value={method}
-      options={METHODS}
-      disabled={disabled}
-      className="w-32"
-      onChoose={(next) => onEdit({ kind: "request", ...part, method: next })}
-    />
-  );
-}
-
 /** The method, the address, the headers and the body of an HTTP step. */
 function RequestValues({
   request,
@@ -877,7 +840,15 @@ function RequestValues({
           <InCode code={request.methodCode} then="Modifiez-la dans la vue Code." />
         </div>
       ) : (
-        <MethodChoice method={request.method} part={part} disabled={disabled} onEdit={onEdit} />
+        // Picked in the list, written at once; a method written outside it shows as it is.
+        <ChoiceSelect
+          label="Méthode"
+          value={request.method}
+          options={METHODS}
+          disabled={disabled}
+          className="w-32"
+          onChoose={(method) => onEdit({ kind: "request", ...part, method })}
+        />
       )}
       <ValueEditor
         label="Adresse"

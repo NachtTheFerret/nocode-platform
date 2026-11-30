@@ -17,10 +17,12 @@ import {
   getReadEnvironmentStepMockHandler,
 } from "#src/api/generated/api.msw";
 import { JsonPreview } from "#src/components/json-preview";
+import { Markdown } from "#src/components/markdown";
 import { RunTimeline } from "#src/components/run-timeline";
 import { RunStatusLabel, RunStatusPill } from "#src/components/status";
 import { Button } from "#src/components/ui/button";
 import { Input } from "#src/components/ui/input";
+import { Switch } from "#src/components/ui/switch";
 import { KEYMAP, KEYMAP_GROUPS } from "#src/lib/keymap";
 import {
   applyPreferences,
@@ -175,6 +177,8 @@ function Swatches() {
           ))}
           <span className="text-muted-foreground">v1</span>
           <JsonPreview value={{ order: [1, "o-1", true, null] }} />
+          {/* An element of the project a documentation names, beside code. */}
+          <Markdown source="Voir [order.paid](event:order.paid) et `order_id`." />
           <Input aria-label={`a field on ${surface}`} />
           <Button variant="destructive">Retirer Production</Button>
         </div>
@@ -240,6 +244,66 @@ describe("the shell", () => {
         .toBe(theme === "dark");
       await settled();
       expect(unreadable(document.body), theme).toEqual([]);
+    }
+  });
+
+  it("draws a switch that is off at 3:1 against its surface, in both themes", async () => {
+    for (const theme of ["dark", "light"] as const) {
+      applyPreferences({ ...DEFAULT_PREFERENCES, theme });
+      const screen = await render(
+        <div>
+          {["bg-background", "bg-card"].map((surface) => (
+            <div key={surface} className={`${surface} p-2`}>
+              <Switch aria-label={`off on ${surface}`} checked={false} />
+            </div>
+          ))}
+        </div>,
+      );
+      for (const track of screen.container.querySelectorAll("[role=switch]")) {
+        const around = backgrounds(track.parentElement);
+        const off = paint(...around, getComputedStyle(track).backgroundColor);
+        expect(
+          contrast(off, paint(...around)),
+          `${theme}, ${track.getAttribute("aria-label")}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      await screen.unmount();
+    }
+  });
+
+  it("rings a switch the keyboard is on at 3:1 against its card, in both themes", async () => {
+    // The shadows of a `box-shadow`, and the colour each starts with.
+    const colours = (shadow: string) =>
+      shadow
+        .split(/,(?![^(]*\))/)
+        .map((one) => /^\s*([a-z-]+\([^)]*\)|#[0-9a-f]+)/i.exec(one)?.[1])
+        .filter((colour): colour is string => colour !== undefined);
+    for (const theme of ["dark", "light"] as const) {
+      applyPreferences({ ...DEFAULT_PREFERENCES, theme });
+      const screen = await render(
+        <div className="bg-card p-2">
+          <Button>Avant</Button>
+          <Switch aria-label="Défaire" checked={false} />
+        </div>,
+      );
+      const track = screen.getByRole("switch").element() as HTMLElement;
+      const idle = getComputedStyle(track).boxShadow;
+      (screen.getByRole("button", { name: "Avant" }).element() as HTMLElement).focus();
+      await userEvent.keyboard("{Tab}");
+      expect(document.activeElement, theme).toBe(track);
+      expect(track.matches(":focus-visible"), theme).toBe(true);
+      const ring = getComputedStyle(track).boxShadow;
+      expect(ring, theme).not.toBe(idle);
+      const around = backgrounds(track.parentElement);
+      const seen = colours(ring).filter((colour) => paint(colour)[3]! > 0);
+      expect(seen.length, theme).toBeGreaterThan(0);
+      for (const colour of seen) {
+        expect(
+          contrast(paint(...around, colour), paint(...around)),
+          `${theme}: ${colour}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+      await screen.unmount();
     }
   });
 

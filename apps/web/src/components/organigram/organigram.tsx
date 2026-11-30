@@ -743,11 +743,17 @@ export function Organigram({
 }) {
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
-  // A chart wider than the pane opens on its middle, where its trigger is, not on its left side.
+  // A chart wider than the pane opens on its middle, where its trigger is, not on its left side:
+  // once for each workflow shown, not each time its tab shows it again (the Activity around it
+  // runs its effects again then, and the place it was scrolled to stays). First drawn behind
+  // another tab, it waits to be shown: its sizes are known then.
   const shown = `${workflow.path}#${workflow.declaredAs ?? ""}`;
+  const centered = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element) element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
+    if (!element || centered.current === shown) return;
+    centered.current = shown;
+    element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
   }, [shown]);
   const selection = { selected, onSelect, text };
   const answers = workflow.trigger.type === "http";

@@ -1,15 +1,15 @@
 import type { IndexedWorkflow } from "@repo/element-index";
-import { Code, ExternalLink, Fingerprint, LogIn, Undo2, Zap } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
 
 import type { KnownEvent } from "#src/components/organigram/add-part-dialog";
 import {
   ChoiceSelect,
+  InCode,
   type MakeEdit,
   SettingField,
   usePendingChoice,
 } from "#src/components/organigram/part-settings";
-import { METHODS } from "#src/components/organigram/part-values";
 import { Button } from "#src/components/ui/button";
 import { FieldError } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
@@ -17,7 +17,17 @@ import { Switch } from "#src/components/ui/switch";
 
 // The settings of a workflow (maquette V2-workflow-reglages), written in its `@Workflow({ … })`
 // or the object `defineWorkflow` is given, as the settings of a part are: the writer changes the
-// text where they are, the API formats the file, the editor takes it as typing.
+// text where they are, the API formats the file, the editor takes it as typing. Its slug and its
+// route are read only: the runs know it by its slug, and the controller of its module serves its
+// route.
+
+/** The event that starts a workflow, as the index of the branch knows it. */
+export interface StartedBy {
+  name: string;
+  /** Its file in the branch. */
+  path: string;
+  fields: readonly string[];
+}
 
 /** A card of the settings: its title with its icon, then what it holds. */
 function Card({
@@ -34,7 +44,7 @@ function Card({
   const id = useId();
   return (
     <section aria-labelledby={id} className="rounded-xl border bg-card">
-      <div className="flex items-center gap-2 border-b px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <Icon aria-hidden className="size-4 text-muted-foreground" />
         <h2 id={id} className="text-sm font-semibold">
           {title}
@@ -46,21 +56,25 @@ function Card({
   );
 }
 
-/** Said of a setting written in code: the code view changes it. */
-function InCode({ code }: { code: string }) {
+/** Said beside what the console shows and does not change: a lock, « Lecture seule ». */
+function ReadOnlyBadge({ id }: { id?: string }) {
   return (
-    <p className="text-xs text-muted-foreground">
-      Écrit en code : <code className="font-mono break-all">{code}</code>. Modifiez-le dans la vue
-      Code.
-    </p>
+    <span id={id} className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+      <Lock aria-hidden className="size-3" />
+      Lecture seule
+    </span>
   );
 }
 
+/**
+ * How each kind of start is said. A kind the console does not write (cron, a table…), or a start
+ * written in code that it does not read (`trigger: TRIGGER`), is « another ».
+ */
 const TRIGGERS = {
   event: "Un événement",
   http: "Une requête HTTP",
   manual: "À la main",
-  unknown: "Écrit en code",
+  unknown: "Une autre sorte de départ",
 } as const;
 
 /** Whether a run that fails undoes what its steps did: a switch, shown until the code reads it. */
@@ -76,22 +90,23 @@ function RollbackSwitch({
   onEdit: MakeEdit;
 }) {
   const id = useId();
-  const undoes = workflow.rollbackOnFailure ?? true;
-  const { choice, error, choose } = usePendingChoice<"yes" | "no">(undoes ? "yes" : "no", (next) =>
-    onEdit({ kind: "workflow-rollback", workflow: index, rollbackOnFailure: next === "yes" }),
+  const { choice, error, choose } = usePendingChoice(
+    workflow.rollbackOnFailure ?? true,
+    (rollbackOnFailure) =>
+      onEdit({ kind: "workflow-rollback", workflow: index, rollbackOnFailure }),
   );
   if (workflow.asCode?.rollbackOnFailure !== undefined) {
-    return <InCode code={workflow.asCode.rollbackOnFailure} />;
+    return <InCode code={workflow.asCode.rollbackOnFailure} then="Modifiez-le dans la vue Code." />;
   }
   return (
     <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
       <div className="flex items-start gap-3">
         <Switch
           id={id}
-          checked={choice === "yes"}
+          checked={choice}
           disabled={disabled}
           aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
-          onCheckedChange={(checked) => choose(checked ? "yes" : "no")}
+          onCheckedChange={(checked) => choose(checked)}
         />
         <div className="flex flex-col gap-0.5">
           <label htmlFor={id} className="text-sm font-medium">
@@ -109,13 +124,127 @@ function RollbackSwitch({
   );
 }
 
+/** A setting the console shows and does not change: a field read only, its lock beside it. */
+function ReadOnlyField({ label, value, hint }: { label: string; value: string; hint: ReactNode }) {
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+        {label}
+      </label>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Input
+          id={id}
+          value={value}
+          readOnly
+          aria-describedby={`${id}-badge ${id}-hint`}
+          className="max-w-80 font-mono"
+        />
+        <ReadOnlyBadge id={`${id}-badge`} />
+      </div>
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        {hint}
+      </p>
+    </div>
+  );
+}
+
+/** The fields of `old` that `next` has not, in the order of `old`. */
+const lacking = (old: StartedBy | undefined, next: KnownEvent) =>
+  old ? old.fields.filter((field) => !next.fields.includes(field)) : [];
+
 /**
- * The settings of a workflow: what starts it (the event, or the method and the path of its route),
+ * The event that starts it, picked among those of its application. Changed, it says which fields
+ * of the old event the new one has not: the code of the workflow that reads them no longer
+ * compiles, and only the Code view changes it. Read only when the reader does not read its input
+ * as that event's (`inputOf`): a schema of its own, none, a `...` or a computed key after them
+ * that may give them, a run whose input is typed by hand. The writer would refuse any.
+ */
+function EventChoice({
+  workflow,
+  index,
+  started,
+  events,
+  disabled,
+  onEdit,
+}: {
+  workflow: IndexedWorkflow;
+  index: number;
+  started: StartedBy | undefined;
+  events: readonly KnownEvent[];
+  disabled: boolean;
+  onEdit: MakeEdit;
+}) {
+  const { trigger } = workflow;
+  // What the last choice that landed lacks: said while the code has that event, not once it is
+  // back on another (a draft given up, Ctrl Z in the Code view), and again if it comes back.
+  const [lost, setLost] = useState<{ event: string; from: string; fields: string[] }>();
+  if (trigger.type !== "event") return null;
+  if (workflow.inputOf !== "event") {
+    return (
+      <ReadOnlyField
+        label="Événement"
+        value={trigger.event ?? trigger.reference?.local ?? ""}
+        // True of each reason the reader has, which it does not say.
+        hint="Cet événement se change dans la vue Code, avec l'entrée du workflow : l'outil ne la lit pas comme tirée de lui."
+      />
+    );
+  }
+  // The event as the index names it, which the choice names too.
+  const shown = lost !== undefined && trigger.event === lost.event ? lost : undefined;
+  const several = (shown?.fields.length ?? 0) > 1;
+  return (
+    <div className="flex flex-col gap-2">
+      <ChoiceSelect
+        label="Événement"
+        value={trigger.event ?? trigger.reference?.local}
+        options={events.map((event) => event.name)}
+        disabled={disabled}
+        className="w-80 max-w-full font-mono"
+        onChoose={async (name) => {
+          const event = events.find((known) => known.name === name);
+          if (!event) return "Cet événement n'est pas dans l'application.";
+          const from = started;
+          const fields = lacking(from, event);
+          const why = await onEdit({
+            kind: "workflow-event",
+            workflow: index,
+            event: { local: event.local, from: event.from },
+          });
+          // A choice refused leaves the code, and what is said of it, as they were.
+          if (why === undefined) {
+            setLost(
+              from && fields.length > 0 ? { event: name, from: from.name, fields } : undefined,
+            );
+          }
+          return why;
+        }}
+      />
+      {/* Said as it comes: the change it asks for is in the code. Empty, it is drawn out of the
+          flow, not hidden: a screen reader has it before its text, and reads that text. */}
+      <div role="status" className="empty:sr-only">
+        {shown && (
+          <p className="rounded-md border border-status-waiting/40 bg-status-waiting/10 px-3 py-2 text-xs">
+            <span className="font-mono">{shown.event}</span> n'a pas{" "}
+            {several ? "les champs" : "le champ"}{" "}
+            <span className="font-mono">{shown.fields.join(", ")}</span> de{" "}
+            <span className="font-mono">{shown.from}</span> : le code de ce workflow qui{" "}
+            {several ? "les" : "le"} lit ne se compilera plus. Corrigez-le dans la vue Code.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The settings of a workflow: what starts it (the event, or the route that calls it, read only),
  * its input, whether a run that fails undoes, its identity. Read only on a protected branch.
  */
 export function WorkflowSettings({
   workflow,
   index,
+  started,
   events,
   readOnly,
   onEdit,
@@ -124,9 +253,11 @@ export function WorkflowSettings({
   workflow: IndexedWorkflow;
   /** Its place among the workflows of its file, which its edits name it by. */
   index: number;
-  /** The events of its application, with their fields and their files. */
+  /** The event that starts it, as the index of the branch knows it. */
+  started: StartedBy | undefined;
+  /** The events of its application, with their fields. */
   events: readonly KnownEvent[];
-  /** Why the file is read only here. */
+  /** Why the file is read only here: said above the tabs. */
   readOnly: string | undefined;
   onEdit: MakeEdit;
   /** Opens a file of the branch in the editor. */
@@ -134,118 +265,63 @@ export function WorkflowSettings({
 }) {
   const disabled = readOnly !== undefined;
   const { trigger } = workflow;
-  const started =
-    trigger.type === "event"
-      ? events.find(
-          (event) =>
-            (trigger.event !== undefined && event.name === trigger.event) ||
-            (trigger.reference !== undefined &&
-              event.local === trigger.reference.local &&
-              (trigger.reference.from === undefined || event.from === trigger.reference.from)),
-        )
-      : undefined;
+  // Its input is the schema of the event that starts it: it changes in the file of that event.
+  const fromEvent = trigger.type === "event" && workflow.inputOf === "event";
+  const file = workflow.path.slice(workflow.path.lastIndexOf("/") + 1);
   return (
     <div className="flex max-w-3xl flex-col gap-4 p-4">
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Code aria-hidden className="size-3.5" />
-        Ces réglages s'écrivent dans <code className="font-mono">@Workflow(…)</code> ou{" "}
-        <code className="font-mono">defineWorkflow(…)</code>.
+      <p className="text-xs text-muted-foreground">
+        <Code aria-hidden className="mr-1.5 inline size-3.5 align-[-2px]" />
+        Ces réglages s'écrivent dans{" "}
+        <code className="font-mono">
+          {workflow.form === "define" ? "defineWorkflow(…)" : "@Workflow(…)"}
+        </code>
+        , la forme que suit <code className="font-mono">{file}</code>.
       </p>
-      {readOnly !== undefined && (
-        <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
-      )}
       <Card icon={Zap} title="Déclencheur">
         <p className="text-sm">
           <span className="text-xs font-medium text-muted-foreground">Lancé par</span>
           <br />
           {TRIGGERS[trigger.type]}{" "}
           <span className="text-xs text-muted-foreground">
-            (une autre sorte de départ s'écrit dans la vue Code)
+            {trigger.type === "unknown"
+              ? "(planifié, une table…, ou écrit en code : il se lit dans la vue Code)"
+              : "(une autre sorte de départ s'écrit dans la vue Code)"}
           </span>
         </p>
-        {trigger.type === "event" && (
-          <ChoiceSelect
-            label="Événement"
-            value={started?.name ?? trigger.event ?? trigger.reference?.local}
-            options={events.map((event) => event.name)}
-            disabled={disabled}
-            className="w-80 max-w-full font-mono"
-            onChoose={(name) => {
-              const event = events.find((known) => known.name === name);
-              if (!event) return Promise.resolve("Cet événement n'est pas dans l'application.");
-              return onEdit({
-                kind: "workflow-event",
-                workflow: index,
-                event: { local: event.local, from: event.from },
-              });
-            }}
-          />
-        )}
-        {trigger.type === "http" && (
-          <div className="flex flex-wrap items-start gap-3">
-            <ChoiceSelect
-              label="Méthode"
-              value={trigger.method}
-              options={METHODS}
-              disabled={disabled}
-              className="w-32"
-              onChoose={(method) => onEdit({ kind: "workflow-route", workflow: index, method })}
-            />
-            <div className="min-w-60 flex-1">
-              <SettingField
-                label="Chemin"
-                value={trigger.path}
-                placeholder="/orders"
-                mono
-                hint="Il commence par / : /orders/:id."
-                disabled={disabled}
-                onCommit={(path) => onEdit({ kind: "workflow-route", workflow: index, path })}
-              />
-            </div>
-          </div>
-        )}
+        <EventChoice
+          workflow={workflow}
+          index={index}
+          started={started}
+          events={events}
+          disabled={disabled}
+          onEdit={onEdit}
+        />
+        {trigger.type === "http" && <RouteOf trigger={trigger} />}
       </Card>
       <Card
         icon={LogIn}
         title="Entrée"
         aside={
-          started?.path !== undefined && onOpen ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={() => onOpen(started.path as string)}
-            >
-              <ExternalLink aria-hidden /> Ouvrir <span className="font-mono">{started.name}</span>
-            </Button>
+          fromEvent ? (
+            <>
+              <ReadOnlyBadge />
+              {started && onOpen && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto"
+                  onClick={() => onOpen(started.path)}
+                >
+                  <Pencil aria-hidden /> Modifier <span className="font-mono">{started.name}</span>
+                </Button>
+              )}
+            </>
           ) : undefined
         }
       >
-        {trigger.type === "event" ? (
-          started ? (
-            <>
-              <p className="text-xs text-muted-foreground">
-                Lecture seule : l'entrée vient de l'événement{" "}
-                <span className="font-mono">{started.name}</span> ; ses champs se changent dans son
-                fichier.
-              </p>
-              {started.fields.length > 0 ? (
-                <ul aria-label="Champs de l'entrée" className="flex flex-wrap gap-1.5">
-                  {started.fields.map((field) => (
-                    <li key={field} className="rounded border bg-muted px-1.5 font-mono text-xs">
-                      {field}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-xs text-muted-foreground">Ses champs ne sont pas lus.</p>
-              )}
-            </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              L'événement qui le lance n'est pas dans l'index de la branche.
-            </p>
-          )
+        {fromEvent ? (
+          <EventInput started={started} />
         ) : (
           <p className="text-xs text-muted-foreground">
             Son entrée se modifie dans la vue Code pour l'instant.
@@ -262,7 +338,75 @@ export function WorkflowSettings({
   );
 }
 
-/** Its slug, read only (the runs and the journal know the workflow by it), and its name. */
+/**
+ * The route that calls an HTTP workflow, read only: in a generated app, `route` only says it to
+ * the admin API, and the controller of its module serves it.
+ */
+function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
+  const whole = trigger.method !== undefined && trigger.path !== undefined;
+  return (
+    <ReadOnlyField
+      label="Route"
+      value={[trigger.method, trigger.path].filter(Boolean).join(" ")}
+      hint={
+        <>
+          {!whole &&
+            "Elle n'est pas lue en entier dans ses réglages : elle se lit dans la vue Code. "}
+          La route se change dans le contrôleur de son module, dans la vue Code.
+        </>
+      }
+    />
+  );
+}
+
+/** The input of a workflow an event starts: the fields of the event, read only. */
+function EventInput({ started }: { started: StartedBy | undefined }) {
+  if (!started) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        L'événement qui le lance n'est pas dans l'index de la branche.
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">
+        L'entrée vient de l'événement <span className="font-mono">{started.name}</span> : ses champs
+        se changent dans son fichier.
+      </p>
+      {started.fields.length > 0 ? (
+        <div className="overflow-hidden rounded-lg border">
+          <table aria-label="Champs de l'entrée" className="w-full text-sm">
+            <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-3 py-1.5 font-medium">
+                  Champ
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {started.fields.map((field) => (
+                <tr key={field} className="border-t">
+                  <td className="px-3 py-1.5 font-mono text-xs">{field}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Aucun champ lu dans son schéma : ouvrez son fichier pour le voir.
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * Its slug, read only (the runs and the journal know the workflow by it), and its name: a value
+ * typed replaces a constant after its colon, as for a part; a name the code gives as a whole (a
+ * shorthand, a spread, a computed key) is said, and left to the Code view.
+ */
 function Identity({
   workflow,
   index,
@@ -274,31 +418,36 @@ function Identity({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
-  const id = useId();
   return (
     <>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
-          Slug
-        </label>
-        <Input
-          id={id}
-          value={workflow.slug ?? ""}
-          readOnly
-          aria-describedby={`${id}-hint`}
-          className="max-w-80 font-mono"
+      {workflow.slug !== undefined ? (
+        <ReadOnlyField
+          label="Slug"
+          value={workflow.slug}
+          hint="Les runs en cours et le journal connaissent le workflow par lui."
         />
-        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-          Lecture seule : les runs en cours et le journal connaissent le workflow par lui.
-        </p>
-      </div>
-      <SettingField
-        label="Nom"
-        value={workflow.name}
-        asCode={workflow.asCode?.name}
-        disabled={disabled}
-        onCommit={(name) => onEdit({ kind: "workflow-name", workflow: index, name })}
-      />
+      ) : (
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">Slug</span>
+          <p className="text-xs text-muted-foreground">
+            Écrit en code : il se lit dans la vue Code.
+          </p>
+        </div>
+      )}
+      {workflow.asCode?.name !== undefined && workflow.inCodeOnly?.includes("name") ? (
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">Nom</span>
+          <InCode code={workflow.asCode.name} then="Modifiez-le dans la vue Code." />
+        </div>
+      ) : (
+        <SettingField
+          label="Nom"
+          value={workflow.name}
+          asCode={workflow.asCode?.name}
+          disabled={disabled}
+          onCommit={(name) => onEdit({ kind: "workflow-name", workflow: index, name })}
+        />
+      )}
     </>
   );
 }

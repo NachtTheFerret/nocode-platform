@@ -33,6 +33,15 @@ const writtenInCode = (asCode: string) => (
   </>
 );
 
+/** Said of a setting written in code, which the drawer or the tab leaves to the Code view. */
+export function InCode({ code, then }: { code: string; then: string }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      Écrit en code : <code className="font-mono break-all">{code}</code>. {then}
+    </p>
+  );
+}
+
 /** Said when an edit failed without a word from the writer: an error of the console. */
 export const WRITE_FAILED = "Cette modification n'a pas pu s'écrire : faites-la dans la vue Code.";
 
@@ -147,7 +156,7 @@ export function useCommit<T>({
  * A choice written in the code when it changes: it shows at once, and until the code reads it.
  * One chosen while another is written is written after it, the last one only.
  */
-export function usePendingChoice<Value extends string>(
+export function usePendingChoice<Value extends string | boolean>(
   value: Value,
   onChange: (next: Value) => Promise<string | undefined>,
 ) {
@@ -268,7 +277,7 @@ export function ChoiceSelect({
   label: string;
   /** What the code says; undefined when it says nothing. */
   value: string | undefined;
-  options: readonly (string | { value: string; label: string })[];
+  options: readonly string[];
   disabled: boolean;
   className?: string;
   onChoose: (next: string) => Promise<string | undefined>;
@@ -285,9 +294,6 @@ export function ChoiceSelect({
     setBrowsed(undefined);
     if (next !== "") choose(next);
   });
-  const listed = options.map((option) =>
-    typeof option === "string" ? { value: option, label: option } : option,
-  );
   return (
     <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
       <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
@@ -302,13 +308,9 @@ export function ChoiceSelect({
         {...select}
       >
         {value === undefined && <option value="">—</option>}
-        {value !== undefined && !listed.some((option) => option.value === value) && (
-          <option>{value}</option>
-        )}
-        {listed.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
+        {value !== undefined && !options.includes(value) && <option>{value}</option>}
+        {options.map((option) => (
+          <option key={option}>{option}</option>
         ))}
       </Select>
       <FieldError id={`${id}-error`} className="text-xs">

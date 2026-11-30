@@ -6,6 +6,9 @@ import { cn } from "#src/lib/utils";
 /**
  * A setting on or off, its label around it or named by `aria-labelledby`. A form frozen while it
  * sends passes `disabled`: Base UI draws a `span`, which a disabled `<fieldset>` does not reach.
+ * Off, its track has the colour of the borders of the fields: 3:1 against the page and the cards,
+ * in both themes (WCAG 1.4.11), the thumb clear on it. The keyboard on it draws an opaque ring, at
+ * 3:1 on them too.
  */
 export function Switch({
   className,
@@ -17,7 +20,7 @@ export function Switch({
     <SwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        "hit-area inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border bg-muted transition-colors data-[checked]:bg-primary data-[disabled]:cursor-not-allowed data-[disabled]:opacity-60",
+        "hit-area inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border bg-input transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-[checked]:bg-primary data-[disabled]:cursor-not-allowed data-[disabled]:opacity-60",
         className,
       )}
       {...props}

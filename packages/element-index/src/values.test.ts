@@ -90,6 +90,7 @@ describe("the values of a workflow", () => {
       quote: "it\'s",
       single: 'a\"b',
       known: 'it\'s "A"\n',
+      tab: "a${"\t"}b\n",
       big: 10n,
       below: -10n,
       huge: 1e400,
@@ -109,6 +110,8 @@ describe("the values of a workflow", () => {
           { name: "quote", value: { kind: "expression" } },
           { name: "single", value: { kind: "expression" } },
           { name: "known", value: { kind: "fixed", fixed: 'it\'s "A"\n' } },
+          // A tab typed in it, beside an escape: both read as JavaScript reads them.
+          { name: "tab", value: { kind: "fixed", fixed: "a\tb\n" } },
           { name: "big", value: { kind: "expression", code: "10n" } },
           { name: "below", value: { kind: "expression", code: "-10n" } },
           { name: "huge", value: { kind: "expression", code: "1e400" } },

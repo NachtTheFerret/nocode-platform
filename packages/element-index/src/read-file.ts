@@ -118,8 +118,9 @@ function decoratorSettings(decorators: SyntaxNode[], name: string, source: Sourc
 
 /**
  * Where an object of settings says one: the value after its `:`; or its whole property when the
- * reader cannot read it there (a shorthand `{ name }`, a method), or when a spread or a computed
- * key after it may give it (`...defaults`, `[key]: …`). Undefined when the object does not say it.
+ * reader cannot read it there (a shorthand `{ name }`, a method), or the last spread or computed
+ * key that may give it (`...defaults`, `[key]: …`): one written after it, or any when the object
+ * does not write it. Undefined when the object neither writes it nor has a spread or a computed key.
  */
 export function settingOf(source: Source, object: SyntaxNode | null | undefined, key: string) {
   if (object?.name !== "ObjectExpression") return undefined;
@@ -233,7 +234,6 @@ function runMethod(body: SyntaxNode | null, source: Source) {
 function workflowFrom(
   found: {
     form: IndexedWorkflow["form"];
-    settings: Map<string, SyntaxNode>;
     /** The object of its settings, as written. */
     object: SyntaxNode | undefined;
     at: SyntaxNode;
@@ -247,7 +247,7 @@ function workflowFrom(
   imports: Record<string, string>,
   problems: Problem[],
 ): IndexedWorkflow {
-  const { settings } = found;
+  const settings = source.properties(found.object);
   const slug = source.string(settings.get("slug"));
   if (slug === undefined) {
     problems.push({
@@ -268,25 +268,22 @@ function workflowFrom(
     if (node.kind === "step") for (const event of node.emits ?? []) emits.add(event);
     if (node.kind === "wait" && node.event) waits.add(node.event);
   });
-  const nameAt = settingOf(source, found.object, "name");
-  const descriptionAt = settingOf(source, found.object, "description");
-  const rollbackAt = settingOf(source, found.object, "rollbackOnFailure");
-  const name = source.cooked(nameAt);
-  const description = source.cooked(descriptionAt);
-  const rollback = source.literal(rollbackAt);
-  const rollbackOnFailure = typeof rollback === "boolean" ? rollback : undefined;
-  const settingNodes: Record<WorkflowCodeSetting, SyntaxNode | undefined> = {
-    name: nameAt,
-    description: descriptionAt,
-    rollbackOnFailure: rollbackAt,
+  const nodes: Record<WorkflowCodeSetting, SyntaxNode | undefined> = {
+    name: settingOf(source, found.object, "name"),
+    description: settingOf(source, found.object, "description"),
+    rollbackOnFailure: settingOf(source, found.object, "rollbackOnFailure"),
   };
+  const name = source.cooked(nodes.name);
+  const description = source.cooked(nodes.description);
+  const rollback = source.literal(nodes.rollbackOnFailure);
+  const rollbackOnFailure = typeof rollback === "boolean" ? rollback : undefined;
   // A whole property: neither the reader nor the writer reads it after a colon.
-  const inCodeOnly = (Object.keys(settingNodes) as WorkflowCodeSetting[]).filter(
-    (key) => settingNodes[key]?.name === "Property",
+  const inCodeOnly = (Object.keys(nodes) as WorkflowCodeSetting[]).filter(
+    (key) => nodes[key]?.name === "Property",
   );
   const trigger = triggerOf(settings, source, imports);
-  // The writer's test (`setEvent`): the input is the schema of the event, and a class's run takes
-  // it typed on that schema; `defineWorkflow` types its run on its input itself.
+  // The writer's test (`setEvent` refuses without it): the input is the schema of the event, and a
+  // class's run takes it typed on that schema; `defineWorkflow` types its run on its input itself.
   const input = trigger.type === "event" ? startingEvent(source, found.object)?.input : undefined;
   const inputOf =
     input !== undefined && (found.form === "define" || runFollows(source, found.run, input));
@@ -305,9 +302,9 @@ function workflowFrom(
     ...(rollbackOnFailure === undefined ? {} : { rollbackOnFailure }),
     // What is there, but not as the literal the reader reads.
     ...asCodeOf<WorkflowCodeSetting>(source, {
-      name: name === undefined ? nameAt : undefined,
-      description: description === undefined ? descriptionAt : undefined,
-      rollbackOnFailure: rollbackOnFailure === undefined ? rollbackAt : undefined,
+      name: name === undefined ? nodes.name : undefined,
+      description: description === undefined ? nodes.description : undefined,
+      rollbackOnFailure: rollbackOnFailure === undefined ? nodes.rollbackOnFailure : undefined,
     }),
     ...(inCodeOnly.length > 0 ? { inCodeOnly } : {}),
     ...(inputOf ? { inputOf: "event" as const } : {}),
@@ -371,7 +368,6 @@ export function workflowsIn(
     const indexed = workflowFrom(
       {
         form: "decorator",
-        settings: decorator.settings,
         object: decorator.object,
         at: declared.node,
         settingsAt: decorator.node,
@@ -410,7 +406,6 @@ export function workflowsIn(
     const indexed = workflowFrom(
       {
         form: "define",
-        settings,
         object,
         at: node,
         settingsAt: object ?? value,

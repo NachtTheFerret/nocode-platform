@@ -1078,6 +1078,26 @@ describe("what a new part may be called and hold", () => {
     );
   });
 
+  it("takes a name only a method of a constant of the file has: the file declares the constant", () => {
+    const text = SHIP_ORDER.replace(
+      "\n@Workflow",
+      "\nconst helpers = { line(item: string) { const each = item; return each; } };\n\n@Workflow",
+    );
+    for (const item of ["item", "each"]) {
+      expect(
+        edited(text, {
+          kind: "insert",
+          place: { first: "run" },
+          part: { kind: "for", item, over: "input.items" },
+        }),
+        item,
+      ).toContain(`    for (const ${item} of input.items) {\n    }\n`);
+    }
+    expect(add(text, { kind: "for", item: "helpers", over: "input.items" })).toBe(
+      "helpers est déjà un nom du fichier.",
+    );
+  });
+
   it("refuses a step named as a field the class injects", () => {
     const text = SHIP_ORDER.replace(
       "  async run(input: Input) {\n",

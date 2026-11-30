@@ -207,10 +207,9 @@ export interface IndexedWorkflow {
   rollbackOnFailure?: boolean;
   /**
    * Its settings written in another form than the literal the reader reads (a constant, a
-   * template with `${}`, an escape it does not read): their text, as written. Written as a
-   * shorthand (`{ rollbackOnFailure }`), or absent or written before a spread or a computed key
-   * that may give it (`...defaults`), a setting is that whole property here: the writer refuses
-   * to write over it.
+   * template with `${}`, an escape it does not read): their text, as written. One the code gives
+   * as a whole property (see `inCodeOnly`) is that property's text (`rollbackOnFailure`,
+   * `...defaults`, `[key]: false`).
    */
   asCode?: Partial<Record<WorkflowCodeSetting, string>>;
   /**

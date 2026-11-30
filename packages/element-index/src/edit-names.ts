@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkIdentifier, refuse, same, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
-import { children, findAll } from "./syntax";
+import { children, findAll, topDeclarations, VALUE_DECLARATIONS } from "./syntax";
 import type { KeyedNode } from "./types";
 import { walkOutline } from "./workflow";
 
@@ -26,20 +26,11 @@ export function declaredBy(writer: Writer, declaration: SyntaxNode) {
 
 /** The names the file declares at its top: its variables, classes and functions. */
 export function declaredNames(writer: Writer) {
-  const names = new Set<string>();
-  for (const statement of children(writer.source.top)) {
-    const node =
-      statement.name === "ExportDeclaration"
-        ? (children(statement).find((child) => child.name.endsWith("Declaration")) ?? statement)
-        : statement;
-    if (node.name === "VariableDeclaration") {
-      for (const name of declaredBy(writer, node)) names.add(name);
-    } else if (node.name === "ClassDeclaration" || node.name === "FunctionDeclaration") {
-      const name = node.getChild("VariableDefinition");
-      if (name) names.add(writer.source.of(name));
-    }
-  }
-  return names;
+  return new Set(
+    topDeclarations(writer.source)
+      .filter(({ declared }) => VALUE_DECLARATIONS.has(declared.name))
+      .flatMap(({ names }) => names),
+  );
 }
 
 /** The names an import binds: those of its braces, its default one, its namespace. */

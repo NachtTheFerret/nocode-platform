@@ -2,8 +2,8 @@ import type { SyntaxNode } from "@lezer/common";
 
 import type { NewPart } from "./edit";
 import { declaredNames, importedBy } from "./edit-names";
-import { quoted, readsName, refuse, within, type Writer } from "./edit-writer";
-import { findAll } from "./syntax";
+import { quoted, refuse, type Writer } from "./edit-writer";
+import { findAll, readsName, within } from "./syntax";
 import { ENGINE_MODULE } from "./workflow";
 
 // The imports of a workflow file, as an edit changes them: a new part imports what it uses, and a
@@ -131,13 +131,13 @@ function writeImport(writer: Writer, declaration: SyntaxNode, specifiers: { text
  * element of the project, from another path to it). An inline `type name` is made a value; a
  * name imported as a type only, from elsewhere, or declared here is refused.
  */
-export function importsAlready(writer: Writer, name: string, module: string) {
+function importsAlready(writer: Writer, name: string, module: string) {
   const { source } = writer;
   for (const declaration of source.top.getChildren("ImportDeclaration")) {
     const local = importedBy(declaration).find((node) => source.of(node) === name);
     if (!local) continue;
     if (declaration.getChild("type")) refuse(`Ce fichier importe déjà ${name} comme type.`);
-    const from = source.string(declaration.getChild("String")) ?? "";
+    const from = moduleOf(writer, declaration) ?? "";
     if (from !== module && !(fromProject(from) && fromProject(module))) {
       refuse(`Ce fichier a déjà un nom ${name}, importé d'ailleurs.`);
     }
@@ -216,7 +216,7 @@ export function swapImport(
   old: string,
   name: string,
   module: string,
-  replaced: { from: number; to: number }[],
+  replaced: readonly { from: number; to: number }[],
 ) {
   if (importsAlready(writer, name, module)) {
     dropUnusedImports(writer, replaced);
@@ -270,7 +270,7 @@ function namesRead(writer: Writer, ranges: readonly { from: number; to: number }
 }
 
 /** The names this file imports that nothing reads once `ranges` are gone: they go too. */
-export function dropUnusedImports(writer: Writer, ranges: { from: number; to: number }[]) {
+export function dropUnusedImports(writer: Writer, ranges: readonly { from: number; to: number }[]) {
   const { source } = writer;
   const declarations = source.top.getChildren("ImportDeclaration");
   // What the code left reads, out of the imports themselves; what the code that goes read.

@@ -19,31 +19,37 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   `@Workflow`, ou `defineWorkflow`), `.function.ts` (`@WorkflowFunction`), `.event.ts`
   (`defineEvent`), `.table.ts` (`snakeCase.table` ou `pgTable`). Les `*.module.ts` disent quelles
   classes leur module enregistre.
-- **L'identité d'un workflow**, dans son décorateur (ou l'objet que reçoit `defineWorkflow`) :
-  slug, nom, version, déclencheur (la route d'un workflow HTTP, l'événement d'un autre),
-  description, et ce qu'il déclare émettre et attendre ; et sa forme (`form` : `decorator` pour
-  une classe `@Workflow`, `define` pour `defineWorkflow`, dont le type ne prend pas de
-  description). Le nom et la description sont une chaîne, ou un gabarit sans `${}` (sur une ou
-  plusieurs lignes), leurs échappements lus comme JavaScript les lit : ceux de JSON dans une
-  chaîne (`\n`, `\u0041`, son propre guillemet), `\n`, `\t`, `\r`, `\\`, `` \` ``, `\$` et les
-  guillemets dans un gabarit, où une fin de ligne tapée (CRLF, CR) se lit `\n`.
-  `rollbackOnFailure` dit si un run qui échoue défait ce que ses étapes ont fait (absent : oui,
-  comme le moteur). Un nom, une description ou un `rollbackOnFailure` écrits autrement (une
-  constante, un autre échappement comme `\x41`, `\0` ou une ligne continuée) sont dans `asCode`,
-  tels qu'écrits. Quand ils sont écrits en raccourci (`{ rollbackOnFailure }`), ou qu'un
-  `...defaults` ou une clé calculée écrits après eux, ou sans eux, peuvent les donner, `asCode` en
-  garde la propriété entière (`...defaults`) et `inCodeOnly` les nomme : le rédacteur n'écrit pas
-  par-dessus ceux-là. Une valeur tapée remplace en revanche une constante écrite après les
-  deux-points. Pour un workflow qu'un événement lance, `inputOf` vaut `event` quand son entrée est
-  le schéma de cet événement (`input: orderPaidEvent.schema`, son `trigger.event` le nommant, ou
-  une chaîne : l'événement est alors pris pour celui dont l'entrée est le schéma, le lecteur ne
-  connaissant pas le nom des événements des autres fichiers), et, pour une classe, quand le type
-  que `run` donne à son entrée en est tiré : aucun, `unknown`, un type qui lit
-  `typeof orderPaidEvent.schema`, ou un type que le fichier bâtit dessus (`Input`, `Context`). Un
-  type écrit à la main (`interface Input { … }`, `{ order_id: string }`, `any`) ou importé d'un
-  autre fichier ne l'est pas : tsc ne le lie pas à l'entrée. `defineWorkflow` type son `run` sur
-  son entrée, et tsc le vérifie. C'est le test du rédacteur pour changer l'événement
-  (`startingEvent` et `runFollows` de `event-schema.ts`, qu'ils partagent).
+- **L'identité d'un workflow**, dans son décorateur (ou l'objet que reçoit `defineWorkflow`) : slug,
+  nom, version, déclencheur (la route d'un workflow HTTP, l'événement d'un autre), description, et
+  ce qu'il déclare émettre et attendre ; et sa forme (`form` : `decorator` pour une classe
+  `@Workflow`, `define` pour `defineWorkflow`, dont le type ne prend pas de description).
+  - Le nom et la description sont une chaîne, ou un gabarit sans `${}` (sur une ou plusieurs
+    lignes), leurs échappements lus comme JavaScript les lit. Dans une chaîne, ce sont ceux de JSON
+    (`\n`, `\u0041`) avec son propre guillemet (`'it\'s'`), pas l'autre (`'a\"b'` est du code). Dans
+    un gabarit, ce sont `\n`, `\t`, `\r`, `\\`, `` \` ``, `\$` et les guillemets, et une fin de
+    ligne tapée (CRLF, CR) s'y lit `\n`.
+  - `rollbackOnFailure` dit si un run qui échoue défait ce que ses étapes ont fait (absent : oui,
+    comme le moteur).
+  - Un nom, une description ou un `rollbackOnFailure` écrits autrement (une constante, un autre
+    échappement comme `\x41`, `\0` ou une ligne continuée) sont dans `asCode`, tels qu'écrits. Le
+    rédacteur écrit par-dessus : une valeur tapée les remplace.
+  - Écrits en raccourci (`{ rollbackOnFailure }`) ou en méthode, ou quand un `...defaults` ou une
+    clé calculée écrits après eux, ou sans eux, peuvent les donner, ils sont aussi dans `asCode`,
+    avec leur propriété entière (`...defaults`), et `inCodeOnly` les nomme : le rédacteur n'écrit
+    pas par-dessus ceux-là.
+  - `inputOf` vaut `event` pour un workflow qu'un événement lance, quand son entrée est le schéma de
+    cet événement (`input: orderPaidEvent.schema`) et que son `trigger.event` le nomme
+    (`orderPaidEvent.name`). Quand `trigger.event` est une chaîne, l'événement est pris pour celui
+    dont l'entrée est le schéma : le lecteur ne connaît pas le nom des événements des autres
+    fichiers. Un `...` ou une clé calculée écrits après `trigger`, `event` ou `input`, qui peuvent
+    les donner, ôtent `inputOf`.
+  - Pour une classe, `inputOf` demande aussi que le type que `run` donne à son entrée soit tiré de
+    ce schéma : aucun, `unknown`, un type qui lit `typeof orderPaidEvent.schema`, ou un type que le
+    fichier bâtit dessus (`Input`, `Context`). Un type écrit à la main (`interface Input { … }`,
+    `{ order_id: string }`, `any`) ou importé d'un autre fichier ne l'est pas : tsc ne le lie pas à
+    l'entrée. `defineWorkflow` type son `run` sur son entrée, et tsc le vérifie.
+  - `inputOf` est le test du rédacteur pour changer l'événement (`startingEvent` de `read-file.ts`,
+    `runFollows` de `event-schema.ts`).
 - **Le plan d'un workflow**, dans l'ordre de son code : chaque appel au contexte (`step`, `sleep`,
   `waitFor`, `emit`, `try`, `rollback`) avec sa clé telle que le journal la garde
   (`shipping.try.label`, `undo:shipping.try.label.cancel_label`, `survey.*.ask` dans une boucle), ce
@@ -143,25 +149,31 @@ Les modifications (`Edit`) :
   d'un bloc d'une partie (`try`, `catch`, `finally`, `then`, `else`), créé s'il manque ;
   `{ last: "run" }` à la fin de `run`, avant le return ou l'échec qui le termine ;
 - les réglages du workflow (`WorkflowEdit`), le workflow désigné par sa place parmi ceux de son
-  fichier, à partir de 0 : `workflow-name` ; `workflow-description`, écrite en chaîne, ou en
-  gabarit sur plusieurs lignes (`` ` ``, `${` et `\` échappés), et retirée vide ;
-  `workflow-rollback`, qui retire l'option pour oui (le défaut du moteur), ou l'écrit `true` quand
-  un `...` ou une clé calculée écrits avant elle la donneraient une fois retirée, et écrit `false`
-  pour non ; `workflow-event`, qui fait de `trigger.event` le nom du nouvel événement
-  (`newEvent.name`, au lieu de `old.name` ou du nom écrit en chaîne), et de son schéma l'entrée,
-  qui doit être celui de l'ancien (`input: old.schema` ; nommé par une chaîne, l'ancien est celui
-  dont l'entrée est le schéma) : là, partout où ce workflow lit `old.schema`, et dans les types
-  que le fichier bâtit dessus (`type Input = z.output<typeof old.schema>`, exportés ou non) ; le
-  code du fichier bâti à son tour sur ces types (des types, des interfaces, des fonctions, des
-  constantes, des classes qui lisent `Input`, dans n'importe quel ordre) change de type avec eux,
-  comme la classe du workflow et ce qui la lit. Il importe le
-  nouveau à la place de l'ancien quand plus rien ne lit celui-ci : dans ses accolades quand elles
-  importent du module du nouveau, ou sur sa ligne quand il y était seul et qu'aucun autre import
-  de ce module n'a d'accolades. Sinon le nouveau s'ajoute, dans les accolades qui importent déjà
-  de son module s'il y en a, et l'ancien part quand plus rien ne le lit. Le slug ne change pas :
-  les runs en cours et le journal connaissent le workflow par lui. La route non plus : dans une
-  app générée, `route` ne fait que la dire à l'API d'admin, et c'est le contrôleur de son module
-  qui la sert ;
+  fichier, à partir de 0. Le slug ne change pas : les runs en cours et le journal connaissent le
+  workflow par lui. La route non plus : dans une app générée, `route` ne fait que la dire à l'API
+  d'admin, et c'est le contrôleur de son module qui la sert.
+  - `workflow-name`, écrit en chaîne, sans les espaces qui l'entourent ;
+  - `workflow-description`, sans les fins de ligne et les espaces qui la finissent : en chaîne sur
+    une ligne, en gabarit sur plusieurs (`` ` ``, `${` et `\` échappés), retirée vide ;
+  - `workflow-rollback`, qui retire l'option pour oui (le défaut du moteur), ou l'écrit `true` quand
+    un `...` ou une clé calculée écrits avant elle la donneraient une fois retirée, et écrit `false`
+    pour non ;
+  - `workflow-event`, le nouvel événement qui lance le workflow. L'entrée doit être le schéma de
+    l'ancien (`input: old.schema`) ; quand `trigger.event` est une chaîne, l'ancien est celui dont
+    l'entrée est le schéma. `trigger.event` devient `newEvent.name`, au lieu de `old.name` ou du nom
+    écrit en chaîne. `old.schema` devient `newEvent.schema` partout où ce workflow le lit, et dans
+    les types que le fichier déclare dessus à son niveau, exportés ou non
+    (`type Input = z.output<typeof old.schema>`, une interface). Le code du fichier bâti à son tour
+    sur ces types (des types, des interfaces, des fonctions, des constantes, des classes qui lisent
+    `Input`, dans n'importe quel ordre) change de type avec eux, tel qu'il est écrit, comme la
+    classe du workflow et ce qui la lit. Quand l'entrée est déjà le schéma du nouveau, seul
+    `trigger.event` change ; quand celui-ci nomme déjà le nouveau (`newEvent.name`, même importé par
+    un autre chemin), rien ne change ;
+  - l'import de `workflow-event` : quand plus rien ne lit l'ancien événement, le nouveau prend sa
+    place, dans ses accolades quand elles importent du module du nouveau, ou sur sa ligne quand il y
+    était seul et qu'aucun autre import de ce module n'a d'accolades. Sinon le nouveau s'ajoute,
+    dans les accolades qui importent déjà de son module s'il y en a, et l'ancien part quand plus
+    rien ne le lit ;
 - les valeurs (`ValueEdit`, une `ValueInput` : `{ reference }`, `{ fixed }` ou `{ expression }`) :
   `condition` d'un Si ; `field` de ce qu'un Émettre envoie, de ce qu'une attente attend, des
   en-têtes ou du corps d'une étape HTTP, posé, ajouté (avec son objet s'il manque) ou retiré (avec
@@ -170,9 +182,9 @@ Les modifications (`Edit`) :
   guillemets (`"Idempotency-Key"`), un raccourci `{ item }` devient `item: …`, comme `{ method,
   url }`. Un champ se trouve par sa clé telle qu'écrite (`" id"`), et sa nouvelle valeur va après
   le commentaire qui suit ses deux-points. Une propriété seule sur ses lignes, un champ comme une
-  option des réglages, part avec elles et ses propres commentaires ; ceux des autres restent. Une
-  propriété ajoutée après la dernière va sous les commentaires qui finissent la ligne de
-  celle-ci, qui restent avec elle.
+  option des réglages, part avec elles et ses propres commentaires ; ceux des autres restent. Dans
+  un objet sur plusieurs lignes, une propriété ajoutée après la dernière va sous les commentaires
+  qui finissent la ligne de celle-ci, qui restent avec elle.
 
 Le rédacteur écrit au retrait de la place, et le reste du fichier ne bouge pas. En tête d'un bloc
 dont la ligne d'ouverture finit par un commentaire `//`, il écrit sous elle : le commentaire reste
@@ -183,12 +195,12 @@ Il lit le fichier une fois, avec le lecteur (`workflowsIn` de `read-file.ts`, qu
 chaque workflow sa classe, son `run`, ses méthodes et les réglages de ses `@Step`). `edit.ts` garde
 les types, `applyChanges`, et `editWorkflow`, qui répartit chaque modification puis passe ses
 changements à la garde (`guarded`) : `edit-options.ts` (les réglages), `edit-rename.ts`,
-`edit-remove.ts`, `edit-insert.ts`, `edit-values.ts` (les valeurs), `edit-workflow.ts` (les
-réglages du workflow lui-même, avec `event-schema.ts`, qu'il partage avec le lecteur : ce que le
-fichier bâtit sur le schéma d'un événement), avec `edit-names.ts` (les noms libres) et
-`edit-imports.ts` (les imports). `edit-writer.ts` porte le texte, les changements,
-les lignes avec leurs commentaires, et les vérifications de ce qu'on tape. `scope.ts` donne les
-noms d'un endroit : à la console (`namesAt`), et au rédacteur, qui y vérifie chaque référence.
+`edit-remove.ts`, `edit-insert.ts`, `edit-values.ts` (les valeurs), `edit-workflow.ts` (les réglages
+du workflow lui-même, avec `event-schema.ts`, qu'il partage avec le lecteur : ce que le fichier
+bâtit sur le schéma d'un événement), avec `edit-names.ts` (les noms libres) et `edit-imports.ts`
+(les imports). `edit-writer.ts` porte le texte, les changements, les lignes avec leurs commentaires,
+et les vérifications de ce qu'on tape. `scope.ts` donne les noms d'un endroit : à la console
+(`namesAt`), et au rédacteur, qui y vérifie chaque référence.
 
 Retirer une partie emporte les commentaires juste au-dessus d'elle et celui qui la suit sur sa
 ligne, les méthodes d'étapes que plus rien n'appelle (avec leur commentaire) et ce qui les défait,
@@ -203,8 +215,9 @@ Le rédacteur refuse, avec sa raison :
 - un nom qui n'est pas un identifiant ou qui est un mot réservé ; pour une méthode, un nom qu'un
   membre de la classe a déjà (une méthode, un champ, un champ que le constructeur injecte,
   `constructor`) ; pour une variable (la clé d'une attente, l'élément d'un Pour chaque), un nom
-  que le fichier importe ou déclare, que la partie importe, ou qu'une variable visible à cet
-  endroit a déjà ;
+  que le fichier importe ou déclare à son niveau (pas ce que déclarent les fonctions de ses
+  constantes, méthodes ou fonctions fléchées : leurs paramètres, leurs variables), que la partie
+  importe, ou qu'une variable visible à cet endroit a déjà ;
 - une clé vide, avec des guillemets ou une barre oblique inverse, avec un point ou qui finit par un
   numéro (`#2`), que le moteur ajoute lui-même et qui la ferait prendre la clé complète d'une
   autre partie ; à l'ajout (un Dormir, un groupe, une attente, une étape en méthode) comme au
@@ -236,28 +249,36 @@ Le rédacteur refuse, avec sa raison :
   `httpRequest(options)`) ; une requête sans méthode ni adresse, ou à une étape qui n'est pas un
   appel HTTP ; une condition ou une valeur qui appelle une étape ou le moteur (l'appel partirait
   avec elle) ;
-- pour les réglages d'un workflow : un workflow qui n'est plus dans le fichier ; des réglages qui
-  ne sont pas l'objet que lit le lecteur (une constante, un appel) ; un nom vide ou sur plusieurs
-  lignes ; un réglage écrit en raccourci, ou qu'un `...` ou une clé calculée peut donner ; une
-  documentation effacée qu'un `...` ou une clé calculée écrits avant elle donneraient alors ; une
-  documentation dans `defineWorkflow`, dont le type n'en prend pas ; un événement pour un
-  workflow qui n'est pas lancé par un événement, ou dont le `trigger.event` n'est ni `old.name` ni
-  une chaîne (une constante, un espace de noms), ou que, comme son `trigger`, un `...` ou une clé
-  calculée écrits après lui peuvent donner ; une entrée qui n'est pas le schéma de l'ancien
-  événement (un schéma à lui reste tel qu'il est écrit), ou qu'un `...` ou une clé calculée
-  écrits après elle peuvent donner ; une classe dont le `run` type son entrée autrement que sur ce
-  schéma (« Le type que run donne à son entrée n'est pas tiré du schéma de son événement : … »),
-  à la main ou d'un autre fichier, que tsc ne lie pas à l'entrée ; un nouvel événement au nom d'un
-  autre que le fichier importe d'ailleurs, ou d'une variable de ce workflow (une constante, un
-  paramètre, d'une étape aussi) là où il lit le schéma de l'ancien, qui prendrait cette lecture ;
-  un ancien événement qu'un autre workflow du fichier lit aussi, ou la classe de ce workflow, ou
-  le code du fichier (types, interfaces, fonctions, constantes, même déstructurées, classes) bâti
-  sur son schéma ou sur cette classe, ou que du code du fichier hors de ce workflow lit ; un
-  workflow qui lit encore l'ancien événement lui-même
-  (`waitFor(old)`, `emit(old, …)`) et son schéma en valeur ailleurs que dans son entrée
-  (`old.schema.parse(…)`) : ce schéma peut y être celui de l'ancien, que tsc ne vérifie pas
-  (« Ce workflow lit aussi l'ancien événement et son schéma : changez-le dans la vue Code. ») ;
-  un type lu dessus (`typeof old.schema`) suit, tsc dit alors ce qui ne va plus ;
+- pour les réglages d'un workflow :
+  - un workflow qui n'est plus dans le fichier ; des réglages qui ne sont pas l'objet que lit le
+    lecteur (une constante, un appel) ;
+  - un nom vide ou sur plusieurs lignes ; une documentation dans `defineWorkflow`, dont le type n'en
+    prend pas ;
+  - un réglage écrit en raccourci ou en méthode, ou qu'un `...` ou une clé calculée peut donner ;
+    une documentation effacée qu'un `...` ou une clé calculée écrits avant elle donneraient alors ;
+  - un événement pour un workflow qu'un événement ne lance pas ; un `trigger.event` qui n'est ni
+    `old.name` ni une chaîne (une constante, un espace de noms, un raccourci), ou que, comme son
+    `trigger`, un `...` ou une clé calculée écrits après lui peuvent donner ;
+  - une entrée qui n'est pas le schéma de l'ancien événement (un schéma à elle, qui reste tel qu'il
+    est écrit, celui d'un autre événement, aucune), ou qu'un `...` ou une clé calculée écrits après
+    elle peuvent donner ;
+  - le `run` d'une classe qui type son entrée autrement que sur ce schéma, à la main ou d'un autre
+    fichier, que tsc ne lie pas à l'entrée (« Le type que run donne à son entrée n'est pas tiré du
+    schéma de son événement : … ») ;
+  - un autre workflow du fichier qui lit l'ancien événement, la classe de ce workflow, ou le code du
+    fichier bâti sur le schéma de l'ancien ou sur cette classe (types, interfaces, fonctions,
+    constantes, même déstructurées, classes) : il lirait le mauvais événement, ou un type qui change
+    sous lui, et le refus dit s'il lit l'événement ou seulement ce qui est bâti dessus ;
+  - du code du fichier hors des workflows qui lit l'ancien événement, autrement que par `old.schema`
+    dans un type que le fichier bâtit dessus ;
+  - un workflow qui lit encore l'ancien événement lui-même (`waitFor(old)`, `emit(old, …)`) et son
+    schéma en valeur ailleurs que dans son entrée (`old.schema.parse(…)`) : ce schéma peut y être
+    celui de l'ancien, et tsc ne le vérifie pas (« Ce workflow lit aussi l'ancien événement et son
+    schéma : changez-le dans la vue Code. »). Un type lu dessus (`typeof old.schema`) suit : tsc dit
+    alors ce qui ne va plus ;
+  - un nouvel événement au nom d'un autre que le fichier importe d'ailleurs, ou d'une variable de ce
+    workflow (une constante, un paramètre, d'une étape aussi) là où il lit le schéma de l'ancien,
+    qui prendrait cette lecture ;
 - enfin, des changements qui se chevauchent, ou qui laisseraient au texte plus d'erreurs de
   lecture qu'il n'en avait.
 
@@ -300,5 +321,5 @@ une suppression ne laisse aucun nom lu sans son import ou sa déclaration ; un a
 ou un échec est refusé. `edit.test.ts` essaie un à un les autres réglages, les autres sortes de
 parties et les refus, `values.test.ts` et `edit-values.test.ts` les valeurs, les noms d'un endroit
 et leurs refus, `edit-workflow.test.ts` les réglages d'un workflow, ce que le lecteur en lit, et
-leurs refus. Les trois tests du corpus, et ceux des valeurs pour la démo, prennent leurs
-fichiers dans `test-corpus.ts`.
+leurs refus. Les trois tests du corpus, et ceux des valeurs pour la démo, prennent leurs fichiers
+dans `test-corpus.ts`.

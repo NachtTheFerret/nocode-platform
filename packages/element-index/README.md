@@ -87,13 +87,14 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   boucle, l'erreur d'un `catch`, une autre variable ou une classe, et une fonction déclarée
   n'importe où dans le bloc), avec le type écrit sur le nom d'un paramètre ou d'une variable
   (`total: number`) ; puis ce que le fichier importe et déclare à son niveau (`module`), ses types
-  à part (`import type`, `type X` ou `type X as Y` entre accolades). Un nom qu'un bloc déclare
-  plus loin cache celui du même nom au-dehors, et un nom de la fonction celui du fichier ; un
-  `var` déclaré à nouveau plus loin ne cache pas celui d'avant du même bloc, qui garde sa valeur
-  jusque-là. Le `run` de `defineWorkflow` (une fonction ou une méthode) reçoit d'abord le
-  contexte du moteur, puis l'entrée, et rien de ce qui l'entoure n'est lu, hors le fichier. Une
-  étape en méthode voit ses paramètres et ce que son corps déclare avant cet endroit, pas ce que
-  `run` déclare ; puis le fichier.
+  à part (`import type`, `type X` ou `type X as Y` entre accolades), lu comme le rédacteur le lit :
+  un nom donné là, il le refuse pour une variable nouvelle. Un nom qu'un bloc déclare plus loin
+  cache celui du même nom au-dehors, et un nom de la fonction celui du fichier ; un `var` déclaré à
+  nouveau plus loin ne cache pas celui d'avant du même bloc, qui garde sa valeur jusque-là. Le `run`
+  de `defineWorkflow` (une fonction ou une méthode) reçoit d'abord le contexte du moteur, puis
+  l'entrée, et rien de ce qui l'entoure n'est lu, hors le fichier. Une étape en méthode voit ses
+  paramètres et ce que son corps déclare avant cet endroit, pas ce que `run` déclare ; puis le
+  fichier.
 
 Le lecteur est Lezer (`@lezer/javascript`), celui de l'éditeur de code : il lit aussi du code à moitié
 tapé.
@@ -214,10 +215,12 @@ Le rédacteur refuse, avec sa raison :
   autre expression ; retirer ce qui déclare un nom que le code lit plus loin, même en raccourci ;
 - un nom qui n'est pas un identifiant ou qui est un mot réservé ; pour une méthode, un nom qu'un
   membre de la classe a déjà (une méthode, un champ, un champ que le constructeur injecte,
-  `constructor`) ; pour une variable (la clé d'une attente, l'élément d'un Pour chaque), un nom
-  que le fichier importe ou déclare à son niveau (pas ce que déclarent les fonctions de ses
-  constantes, méthodes ou fonctions fléchées : leurs paramètres, leurs variables), que la partie
-  importe, ou qu'une variable visible à cet endroit a déjà ;
+  `constructor`) ; pour une variable (la clé d'une attente, l'élément d'un Pour chaque), un nom que
+  le fichier importe ou déclare à son niveau, une énumération aussi (pas ce que déclarent les
+  fonctions de ses constantes, méthodes ou fonctions fléchées : leurs paramètres, leurs variables),
+  que la partie importe, ou qu'une variable visible à cet endroit a déjà (pas le paramètre d'une
+  fonction de `run` qui ne l'entoure pas : d'une méthode d'une constante, d'un rappel dans la liste
+  d'une boucle) ;
 - une clé vide, avec des guillemets ou une barre oblique inverse, avec un point ou qui finit par un
   numéro (`#2`), que le moteur ajoute lui-même et qui la ferait prendre la clé complète d'une
   autre partie ; à l'ajout (un Dormir, un groupe, une attente, une étape en méthode) comme au

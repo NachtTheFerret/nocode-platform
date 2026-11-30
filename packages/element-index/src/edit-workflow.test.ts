@@ -376,21 +376,11 @@ export class PayOrder {
       reference: { local: "orderDeliveredEvent", from: "#src/orders/events/order-delivered.event" },
     });
     // A new event is imported.
-    const shipped = apply(FULFILL, {
-      kind: "workflow-event",
-      workflow: 0,
-      event: { local: "orderShippedEvent", from: "#src/orders/events/order-shipped.event" },
-    }) as string;
-    expect(shipped).toContain(
-      'import { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
-    );
-    expect(
-      apply(CHECKOUT, {
-        kind: "workflow-event",
-        workflow: 0,
-        event: { local: "orderShippedEvent", from: "#src/orders/events/order-shipped.event" },
-      }),
-    ).toEqual({ refused: "Ce workflow n'est pas lancé par un événement." });
+    const shipped = apply(FULFILL, toShipped) as string;
+    expect(shipped).toContain(SHIPPED_IMPORT);
+    expect(apply(CHECKOUT, toShipped)).toEqual({
+      refused: "Ce workflow n'est pas lancé par un événement.",
+    });
   });
 
   it("puts the new event's import in place of the old one's, alone on its line", () => {
@@ -412,23 +402,8 @@ export class PayOrderWorkflow {
   async run(input: Input) {}
 }
 `;
-    const path = "apps/api/src/orders/workflows/pay-order.workflow.ts";
-    const shipped = apply(
-      path,
-      {
-        kind: "workflow-event",
-        workflow: 0,
-        event: { local: "orderShippedEvent", from: "#src/orders/events/order-shipped.event" },
-      },
-      text,
-    );
-    expect(shipped).toBe(
-      text
-        .replace(
-          'import { orderPaidEvent } from "#src/orders/events/order-paid.event";',
-          'import { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
-        )
-        .replaceAll("orderPaidEvent", "orderShippedEvent"),
+    expect(apply(PAY, toShipped, text)).toBe(
+      text.replace(PAID_IMPORT, SHIPPED_IMPORT).replaceAll("orderPaidEvent", "orderShippedEvent"),
     );
   });
 
@@ -504,6 +479,17 @@ export class PayOrderV1Workflow {
     const typed =
       payOrder(PAID_SETTINGS) + second('  slug: "other",\n  trigger: { type: "manual" },');
     expect(apply(PAY, toShipped, typed)).toEqual(otherBuilt);
+    // It reads both, the type first: it is told it reads the event.
+    const both =
+      payOrder(PAID_SETTINGS) +
+      second(
+        '  slug: "remind",\n  trigger: { type: "manual" },',
+        "async run(input: Input) {\n    return waitFor(orderPaidEvent, {});\n  }",
+      );
+    expect(apply(PAY, toShipped, both)).toEqual({
+      refused:
+        "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.",
+    });
     // The other reads an interface built on that type, exported or not.
     for (const declared of ["interface", "export interface"]) {
       const built =
@@ -759,6 +745,14 @@ export const payOrder = defineWorkflow({
     ) as string;
     expect(apart).toContain("return orderShippedEvent.schema.parse(input);");
     expect(apart).toContain("const orderShippedEvent = 1;");
+    // The parameter of a callback in a loop's list, or of a method of a constant: no code at the
+    // read sees it.
+    for (const run of [
+      "async run(input: Input) {\n    for (const line of input.lines.filter((orderShippedEvent) => orderShippedEvent.paid)) {\n      orderPaidEvent.schema.parse(line);\n    }\n  }",
+      "async run(input: Input) {\n    const fmt = { on(orderShippedEvent: unknown) { return orderShippedEvent; } };\n    return orderPaidEvent.schema.parse(fmt.on(input));\n  }",
+    ]) {
+      expect(apply(PAY, toShipped, ran(run)), run).toContain("orderShippedEvent.schema.parse(");
+    }
   });
 
   it("refuses an input that is not the old event's schema: a schema of its own stays", () => {

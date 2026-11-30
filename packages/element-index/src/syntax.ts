@@ -40,13 +40,16 @@ export class Source {
     return { from, to: node.to, line: this.line(from), endLine: this.line(node.to) };
   }
 
-  /** The value of a literal: a string, a template with no `${}`, a number, a boolean. */
+  /**
+   * The value of a literal: a string, a template with no `${}`, a number, a boolean. A string's
+   * escapes are read as {@link cooked} reads them, and kept as written when it does not.
+   */
   literal(node: SyntaxNode | null | undefined): string | number | boolean | undefined {
     if (!node) return undefined;
     const text = this.of(node);
     switch (node.name) {
       case "String":
-        return unquote(text);
+        return plainString(text) ?? text.slice(1, -1);
       case "TemplateString":
         return node.getChild("Interpolation") ? undefined : text.slice(1, -1);
       case "Number": {
@@ -210,15 +213,6 @@ function unquoteStrictly(text: string) {
   return JSON.parse(`"${inner}"`) as string;
 }
 
-/** `"a"` or `'a'`, with its escapes: as written between its quotes when JSON does not read them. */
-function unquote(text: string) {
-  try {
-    return unquoteStrictly(text);
-  } catch {
-    return text.slice(1, -1);
-  }
-}
-
 /** The sibling after a node, its comments passed over. */
 export function nextCode(node: SyntaxNode) {
   let next = node.nextSibling;
@@ -260,47 +254,56 @@ export function bindings(node: SyntaxNode): SyntaxNode[] {
   return found;
 }
 
+/**
+ * What a declaration, a parameter list, a loop's spec or a catch binds: each of a `const` (`const
+ * a = …, { b, c: d } = …`), a function's or a class's name, not what a value or a default holds
+ * (the parameters of a function in it, a method's, a callback's in a loop's list).
+ */
+export const boundBy = (node: SyntaxNode | null | undefined) =>
+  node
+    ? children(node)
+        .filter((child) => BINDS.has(child.name))
+        .flatMap(bindings)
+    : [];
+
 /** What declares a type at the top of a file, with its name in a `TypeDefinition`. */
 export const TYPE_DECLARATIONS = new Set(["TypeAliasDeclaration", "InterfaceDeclaration"]);
 
-/** What declares a value at the top of a file, with its name in a `VariableDefinition`. */
+/**
+ * What declares a value at the top of a file, with its name in a `VariableDefinition`; an enum's
+ * is in a `TypeDefinition`, as a type's.
+ */
 export const VALUE_DECLARATIONS = new Set([
   "FunctionDeclaration",
   "ClassDeclaration",
   "VariableDeclaration",
+  "EnumDeclaration",
 ]);
 
-/** The declarations at the top of a file, exported or not, with the names each gives. */
+/**
+ * The declarations at the top of a file, exported or not, with what each binds (`bound`, in the
+ * order of the text) and their names: the one reading of the file's top, which the scope of a
+ * value, the names the writer gives and the event's schema share.
+ */
 export function topDeclarations(source: Source) {
   const declares = (node: SyntaxNode) =>
     VALUE_DECLARATIONS.has(node.name) || TYPE_DECLARATIONS.has(node.name);
   return children(source.top).flatMap((node) => {
     const declared = node.name === "ExportDeclaration" ? children(node).find(declares) : node;
-    return declared && declares(declared)
-      ? [{ declared, names: topNamesOf(source, declared) }]
-      : [];
+    if (!declared || !declares(declared)) return [];
+    const bound = topBound(declared);
+    return [{ declared, bound, names: bound.map((name) => source.of(name)) }];
   });
 }
 
 /**
- * The names a declaration at the top of a file gives: a type's, a function's, a class's, each
- * of a `const` (`const a = …, { b, c: d } = …`), not those of the functions in it (their
- * parameters, a default value's, a method's).
+ * What a declaration at the top of a file binds: a type's or an enum's name, else what
+ * {@link boundBy} gives.
  */
-function topNamesOf(source: Source, declaration: SyntaxNode) {
-  if (TYPE_DECLARATIONS.has(declaration.name)) {
-    const definition = declaration.getChild("TypeDefinition");
-    return definition ? [source.of(definition)] : [];
-  }
-  return children(declaration).flatMap((child) =>
-    child.name === "VariableDefinition"
-      ? [source.of(child)]
-      : // A pattern destructured: the names it defines.
-        declaration.name === "VariableDeclaration" &&
-          (child.name === "ObjectPattern" || child.name === "ArrayPattern")
-        ? bindings(child).map((node) => source.of(node))
-        : [],
-  );
+function topBound(declaration: SyntaxNode) {
+  return TYPE_DECLARATIONS.has(declaration.name) || declaration.name === "EnumDeclaration"
+    ? declaration.getChildren("TypeDefinition")
+    : boundBy(declaration);
 }
 
 /** Whether a node lies in one of `ranges`. */

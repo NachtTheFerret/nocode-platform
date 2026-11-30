@@ -9,6 +9,7 @@ import {
   type PartPlace,
 } from "./edit";
 import { readFile } from "./read-file";
+import { namesAt } from "./scope";
 import type { IndexedWorkflow, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
 
@@ -1076,6 +1077,55 @@ describe("what a new part may be called and hold", () => {
     expect(add(SHIP_ORDER, { kind: "for", item: "ShipOrderWorkflow", over: "input.items" })).toBe(
       "ShipOrderWorkflow est déjà un nom du fichier.",
     );
+    // An enum is a value of the file too: run would read the variable in its place.
+    for (const declared of ["enum", "export enum", "const enum"]) {
+      const text = SHIP_ORDER.replace(
+        "\n@Workflow",
+        `\n${declared} Carrier {\n  Ups = "ups",\n}\n\n@Workflow`,
+      );
+      expect(add(text, { kind: "wait", key: "Carrier", event }), declared).toBe(
+        "Carrier est déjà un nom du fichier.",
+      );
+      expect(add(text, { kind: "for", item: "Carrier", over: "input.items" }), declared).toBe(
+        "Carrier est déjà un nom du fichier.",
+      );
+    }
+  });
+
+  it("refuses each name « Référence » gives as the file's: the two read its top alike", () => {
+    const top = [
+      'import Carrier from "#src/carrier";',
+      'import * as carriers from "#src/carriers";',
+      'import { type Label, labelOf } from "#src/labels";',
+      'import type { Box } from "#src/boxes";',
+      "",
+      "const { width, size: [height] } = dimensions();",
+      "let depth = 1, weight;",
+      "export function pack() {}",
+      "export default class Parcel {}",
+      "enum Zone { North }",
+      "export const enum Speed { Fast }",
+      "type Route = string;",
+      "interface Stop {}",
+    ].join("\n");
+    const text = SHIP_ORDER.replace("\n@Workflow", `\n${top}\n\n@Workflow`);
+    const offered = namesAt(text, text.indexOf("await group"))
+      .filter(({ origin }) => origin === "module")
+      .map(({ name }) => name);
+    expect(offered).toEqual(
+      expect.arrayContaining(["Carrier", "carriers", "labelOf", "width", "height", "depth"]),
+    );
+    expect(offered).toEqual(
+      expect.arrayContaining(["weight", "pack", "Parcel", "Zone", "Speed", "ShipOrderWorkflow"]),
+    );
+    for (const type of ["Label", "Box", "size", "Route", "Stop"]) {
+      expect(offered).not.toContain(type);
+    }
+    for (const name of offered) {
+      expect(add(text, { kind: "wait", key: name, event }), name).toBe(
+        `${name} est déjà un nom du fichier.`,
+      );
+    }
   });
 
   it("takes a name only a method of a constant of the file has: the file declares the constant", () => {
@@ -1136,6 +1186,69 @@ describe("what a new part may be called and hold", () => {
         { after: at(SHIP_ORDER, "cool_down") },
       ),
     ).toBe("run a déjà une variable label.");
+  });
+
+  it("takes a name only a function in run binds: a method's parameter, a callback's in a loop's list", () => {
+    const text = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      [
+        '    await step("report", () => ({ done: true }));',
+        "    const fmt = { line(item: string) { const each = item; return each; } };",
+        "    for (const order of input.orders.filter((line) => line.paid)) {",
+        '      await sleep("1h", { key: "pause" });',
+        "    }",
+        "",
+      ].join("\n"),
+    );
+    const inLoop = { after: at(text, "pause") };
+    for (const item of ["line", "item", "each"]) {
+      expect(
+        edited(text, {
+          kind: "insert",
+          place: inLoop,
+          part: { kind: "for", item, over: "order.lines" },
+        }),
+        item,
+      ).toContain(`for (const ${item} of order.lines) {`);
+    }
+    // What run's block, the loop and run itself bind is seen there.
+    for (const item of ["fmt", "order", "input", "delivered"]) {
+      expect(add(text, { kind: "for", item, over: "order.lines" }, inLoop), item).toBe(
+        `run a déjà une variable ${item}.`,
+      );
+    }
+    // A plain loop declares as a statement does: each name, not the parameter of its value.
+    const counted = SHIP_ORDER.replace(
+      '    await step("report", () => ({ done: true }));\n',
+      [
+        '    await step("report", () => ({ done: true }));',
+        "    const { a, b: [c] } = input;",
+        "    for (let i = 0, j = (k: number) => k; i < 2; i++) {",
+        '      await sleep("1h", { key: "pause" });',
+        "    }",
+        "",
+      ].join("\n"),
+    );
+    const inCounted = { after: at(counted, "pause") };
+    for (const item of ["a", "c", "i", "j"]) {
+      expect(add(counted, { kind: "for", item, over: "input.lines" }, inCounted), item).toBe(
+        `run a déjà une variable ${item}.`,
+      );
+    }
+    for (const item of ["b", "k"]) {
+      expect(add(counted, { kind: "for", item, over: "input.lines" }, inCounted), item).toBe(
+        undefined,
+      );
+    }
+    // A catch binds its error, destructured too.
+    const caught = SHIP_ORDER.replace("      } catch {\n", "      } catch ({ message }) {\n");
+    expect(
+      add(
+        caught,
+        { kind: "wait", key: "message", event },
+        { first: at(caught, "try"), branch: "catch" },
+      ),
+    ).toBe("run a déjà une variable message.");
   });
 
   it("refuses the key or the step another part of its block has, first in it or after a part", () => {

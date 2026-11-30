@@ -241,17 +241,19 @@ function schemaReads(writer: Writer, workflowIn: WorkflowIn, old: string): Synta
   if (workflow.declaredAs !== undefined) changing.add(workflow.declaredAs);
   const built = builtOn(source, changing, [...own, ...others]);
   const imports = source.top.getChildren("ImportDeclaration");
+  let readsBuilt = false;
   for (const node of findAll(source.top, (node) => readsName(node) || node.name === "TypeName")) {
     if (within(node, own) || within(node, imports)) continue;
     const name = source.of(node);
     if (within(node, others)) {
-      // The first read the file gives says which: either one refuses.
+      // A read of the old event says so, wherever it is; else one of what is built on it.
       if (name === old) refuse(OTHER_WORKFLOW);
-      if (built.has(name)) refuse(OTHER_BUILT);
+      readsBuilt ||= built.has(name);
     } else if (name === old && (!schemaOf(source, node, old) || !within(node, types.ranges))) {
       refuse(OTHER_CODE);
     }
   }
+  if (readsBuilt) refuse(OTHER_BUILT);
   return findAll(source.top, (node) => node.name === "VariableName").filter(
     (node) => schemaOf(source, node, old) && within(node, [...own, ...types.ranges]),
   );

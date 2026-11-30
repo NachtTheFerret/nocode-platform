@@ -98,6 +98,15 @@ function visibleNames(writer: Writer, scope: SyntaxNode, run: SyntaxNode) {
   return names;
 }
 
+/**
+ * The variables code at `scope` sees in the functions and blocks around it, the file's own aside:
+ * those of each block, wherever in it (one declared after `scope` hides the file's too), the
+ * parameters of each function, a loop's own, a catch's error.
+ */
+export function localNames(writer: Writer, scope: SyntaxNode) {
+  return visibleNames(writer, scope, writer.source.top);
+}
+
 /** A variable a new part declares: free in the file and where it goes. */
 export function checkVariable(
   writer: Writer,

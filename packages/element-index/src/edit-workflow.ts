@@ -1,16 +1,33 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { WorkflowEdit } from "./edit";
-import { dropUnusedImports, ensureImport, importsAlready, replaceImport } from "./edit-imports";
+import { swapImport } from "./edit-imports";
+import { localNames } from "./edit-names";
 import { setProperty } from "./edit-options";
-import { checkMethod, quoted, readsName, refuse, within, type Writer } from "./edit-writer";
-import type { WorkflowIn } from "./read-file";
-import { argumentsOf, findAll } from "./syntax";
+import { quoted, readsName, refuse, within, type Writer } from "./edit-writer";
+import { builtOn, runFollows, schemaOf, typesOn } from "./event-schema";
+import { resolveImport } from "./places";
+import { givenBefore, importsOf, settingOf, startingEvent, type WorkflowIn } from "./read-file";
+import { findAll } from "./syntax";
+import type { WorkflowCodeSetting } from "./types";
 
 // The settings of a workflow (maquette V2-workflow-reglages), in its `@Workflow({ … })` or the
 // object `defineWorkflow` is given: its name, its documentation, whether a run that fails undoes
-// what its steps did, the event that starts it, the route that calls it. Its slug stays: the
-// runs under way and the journal know the workflow by it.
+// what its steps did, the event that starts it. Its slug stays: the runs under way and the
+// journal know the workflow by it. Its route too: in a generated app, the controller of its
+// module serves it, and `route` only says it to the admin API.
+
+const OTHER_WORKFLOW =
+  "Un autre workflow de ce fichier lit aussi cet événement : changez-le dans la vue Code.";
+const OTHER_CODE =
+  "Du code de ce fichier hors de ce workflow lit aussi cet événement : changez-le dans la vue Code.";
+const OWN_EVENT =
+  "Ce workflow lit aussi l'ancien événement et son schéma : changez-le dans la vue Code.";
+const TYPED_APART =
+  "Le type que run donne à son entrée n'est pas tiré du schéma de son événement : changez l'événement dans la vue Code.";
+const IN_CODE = "Ce réglage est écrit en code : changez-le dans la vue Code.";
+const GIVEN_BEFORE =
+  "Effacé, ce réglage viendrait de ce que le code écrit avant lui : changez-le dans la vue Code.";
 
 /** Makes the edit of a setting of a workflow. */
 export function editWorkflowSetting(writer: Writer, edit: WorkflowEdit) {
@@ -21,35 +38,63 @@ export function editWorkflowSetting(writer: Writer, edit: WorkflowEdit) {
     case "workflow-name": {
       const name = edit.name.trim();
       if (name === "" || /[\n\r]/.test(name)) refuse("Un workflow a un nom, sur une ligne.");
-      setProperty(writer, settings, "name", quoted(name), keep);
+      setSetting(writer, settings, "name", quoted(name));
       return;
     }
     case "workflow-description": {
+      // The engine's `defineWorkflow` takes no description: tsc would refuse the object.
+      if (workflow.indexed.form === "define") {
+        refuse(
+          "Un workflow écrit avec defineWorkflow ne prend pas de documentation : écrivez-le en classe @Workflow dans la vue Code.",
+        );
+      }
       const text = edit.description.replace(/\r\n?/g, "\n").trimEnd();
-      setProperty(writer, settings, "description", text === "" ? undefined : written(text), keep);
+      setSetting(writer, settings, "description", text === "" ? undefined : written(text));
       return;
     }
     case "workflow-rollback":
-      // Undoing is what the engine does unless told otherwise: then the code says nothing.
-      setProperty(
+      // Undoing is what the engine does unless told otherwise: then the code says nothing, unless
+      // what it writes before would then say no.
+      setSetting(
         writer,
         settings,
         "rollbackOnFailure",
         edit.rollbackOnFailure ? undefined : "false",
-        keep,
+        "true",
       );
       return;
     case "workflow-event":
-      setEvent(writer, workflow, settings, edit.event);
-      return;
-    case "workflow-route":
-      setRoute(writer, workflow, settings, edit.method, edit.path);
+      setEvent(writer, edit.workflow, settings, edit.event);
       return;
   }
 }
 
 /** Its settings always keep their slug: they never go with their last property. */
 const keep = () => {};
+
+/**
+ * A setting written as a literal, or taken off. Refused when the code gives it otherwise than
+ * as a value of its own (a shorthand, a spread or a computed key that may give it): the reader
+ * has it in `inCodeOnly`, and the console shows it read only. Taken off, it would come from a
+ * spread or a computed key written before it: `kept` is written instead, and without one, the
+ * edit is refused.
+ */
+function setSetting(
+  writer: Writer,
+  settings: SyntaxNode,
+  key: WorkflowCodeSetting,
+  value: string | undefined,
+  kept?: string,
+) {
+  const { source } = writer;
+  if (settingOf(source, settings, key)?.name === "Property") refuse(IN_CODE);
+  let written = value;
+  if (written === undefined && givenBefore(source, settings, key)) {
+    if (kept === undefined) refuse(GIVEN_BEFORE);
+    written = kept;
+  }
+  setProperty(writer, settings, key, written, keep);
+}
 
 /**
  * A text as the formatter writes it: a string on one line, a template on several (its lines as
@@ -60,15 +105,12 @@ function written(text: string) {
   return `\`${text.replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")}\``;
 }
 
-/** The object of a workflow's settings: the argument of its decorator, or of `defineWorkflow`. */
+/**
+ * The object of a workflow's settings: the one its decorator, or `defineWorkflow`, is given, as
+ * the reader read it.
+ */
 function settingsOf(workflow: WorkflowIn): SyntaxNode {
-  const node = workflow.settingsAt;
-  const object =
-    node.name === "ObjectExpression"
-      ? node
-      : argumentsOf(
-          findAll(node, (candidate) => candidate.name === "CallExpression")[0] ?? node,
-        )[0];
+  const { object } = workflow;
   if (object?.name !== "ObjectExpression") {
     refuse(
       "Les réglages de ce workflow ne sont pas écrits tels quels : modifiez-les dans la vue Code.",
@@ -77,101 +119,144 @@ function settingsOf(workflow: WorkflowIn): SyntaxNode {
   return object;
 }
 
-/** The value of a property of an object, written `key: value`. */
-function valueOf(writer: Writer, object: SyntaxNode, key: string) {
-  for (const property of object.getChildren("Property")) {
-    const entry = writer.source.entry(property);
-    if (entry?.key === key) return entry.colon ? entry.value : undefined;
-  }
-  return undefined;
-}
-
 /**
- * The event that starts it: `trigger.event` names the new one (`newEvent.name`), and its input
- * the new one's schema wherever the file says the old one's (`input: old.schema`, the type
- * `z.output<typeof old.schema>`). The new event is imported; the old one goes when nothing reads
- * it any more.
+ * The event that starts it: `trigger.event` names the new one (`newEvent.name`), and its input,
+ * the old one's schema (`input: old.schema`), becomes the new one's, there and wherever this
+ * workflow reads it, with the types of the file built on it (`z.output<typeof old.schema>`). An
+ * input that is not the schema of the event is refused, and so is a `run` whose input is typed
+ * otherwise than on it (a type written by hand, or of another file: tsc would not say it no
+ * longer fits), and the change when another workflow of the file, or other code of it, reads the
+ * old event, what the file builds on it or this workflow's class, when this workflow reads the old
+ * event itself beside its schema, or when a variable of it named like the new event would take a
+ * read of the schema. The new event is imported; the old one goes when nothing reads it any more.
  */
 function setEvent(
   writer: Writer,
-  workflow: WorkflowIn,
+  index: number,
   settings: SyntaxNode,
   event: { local: string; from: string },
 ) {
   const { source } = writer;
+  const workflow = writer.workflows[index] as WorkflowIn;
   if (workflow.indexed.trigger.type !== "event")
     refuse("Ce workflow n'est pas lancé par un événement.");
-  const trigger = valueOf(writer, settings, "trigger");
-  const current =
-    trigger?.name === "ObjectExpression" ? valueOf(writer, trigger, "event") : undefined;
-  if (!current)
+  // `old.name`, or the name of the event as a string: the reader's test (`inputOf`).
+  const starting = startingEvent(source, settings);
+  if (!starting) {
     refuse("L'événement de ce workflow n'est pas écrit tel quel : modifiez-le dans la vue Code.");
-  const path = source.path(current);
-  const old = path?.length === 2 && path[1] === "name" ? path[0] : undefined;
-  if (old === event.local) return;
-  const replaced: { from: number; to: number }[] = [{ from: current.from, to: current.to }];
-  writer.change(current.from, current.to, `${event.local}.name`);
-  if (old !== undefined) {
-    // What its input is: the old event's schema, wherever the file reads it.
-    for (const member of findAll(source.top, (node) => node.name === "MemberExpression")) {
-      const read = source.path(member);
-      const object = member.firstChild;
-      if (read?.length !== 2 || read[0] !== old || read[1] !== "schema" || !object) continue;
-      if (member.from >= current.from && member.to <= current.to) continue;
-      writer.change(object.from, object.to, event.local);
-      replaced.push({ from: object.from, to: object.to });
+  }
+  // Its input is the schema of the event that starts it: a schema of its own stays as written.
+  const { node: current, named, input: old } = starting;
+  if (old === undefined) {
+    refuse("L'entrée de ce workflow ne vient pas de son événement : changez-la dans la vue Code.");
+  }
+  // The reader's test too: `defineWorkflow` types its run on its input, which tsc checks.
+  if (workflow.indexed.form === "decorator" && !runFollows(source, workflow.run, old)) {
+    refuse(TYPED_APART);
+  }
+  checkNameOf(writer, workflow, event);
+  if (named === event.local) return;
+  const reads = old === event.local ? [] : schemaReads(writer, index, old);
+  // `startingEvent` read the input after its colon: a value of its own.
+  checkOwnReads(writer, workflow, old, reads, [
+    current,
+    settingOf(source, settings, "input") ?? current,
+  ]);
+  // A variable of this workflow named like the new event, around a read of the old one's schema,
+  // would take that read once it is written `new.schema`. The types of the file see its top only.
+  for (const name of reads) {
+    if (within(name, [workflow.indexed.at]) && localNames(writer, name).has(event.local)) {
+      refuse(
+        `Ce workflow a déjà une variable ${event.local} : changez l'événement dans la vue Code.`,
+      );
     }
   }
-  // The new event imported already: only the old one may go.
-  if (importsAlready(writer, event.local, event.from)) {
-    dropUnusedImports(writer, replaced);
-    return;
+  const replaced = [{ from: current.from, to: current.to }];
+  writer.change(current.from, current.to, `${event.local}.name`);
+  for (const name of reads) {
+    writer.change(name.from, name.to, event.local);
+    replaced.push({ from: name.from, to: name.to });
   }
-  // Nothing else reads the old one: its import becomes the new one's, in place.
-  const imports = source.top.getChildren("ImportDeclaration");
-  const stillRead =
-    old !== undefined &&
-    findAll(source.top, readsName).some(
-      (node) => source.of(node) === old && !within(node, replaced) && !within(node, imports),
+  swapImport(writer, old, event.local, event.from, replaced);
+}
+
+/** The new event's name, when the file imports one by it already: refused from another file. */
+function checkNameOf(writer: Writer, workflow: WorkflowIn, event: { local: string; from: string }) {
+  const imported = importsOf(writer.source)[event.local];
+  if (imported === undefined) return;
+  const file = (module: string) => resolveImport(workflow.indexed.path, module) ?? module;
+  if (file(imported) !== file(event.from)) {
+    refuse(
+      `Un autre événement porte déjà le nom ${event.local} dans ce fichier : changez-le dans la vue Code.`,
     );
-  if (old !== undefined && !stillRead && replaceImport(writer, old, event.local, event.from)) {
-    return;
   }
-  ensureImport(writer, event.local, event.from);
-  dropUnusedImports(writer, replaced);
 }
 
 /**
- * The route that calls an HTTP workflow: `route: { method, path }`, added when it has none. A path
- * starts with `/` and has no space; a method is one of HTTP's.
+ * Refused when this workflow still reads the old event itself (`waitFor(old)`, `emit(old, …)`)
+ * and reads its schema as a value besides its input (`old.schema.parse(…)`): that schema may be
+ * the old event's there, which the new one's would parse wrongly, and tsc would not say (`parse`
+ * takes anything). A type read on it (`typeof old.schema`) follows: tsc says what no longer fits.
+ * `kept`: where the settings read the old event as they change, its trigger and its input.
  */
-function setRoute(
+function checkOwnReads(
   writer: Writer,
   workflow: WorkflowIn,
-  settings: SyntaxNode,
-  method: string | undefined,
-  path: string | undefined,
+  old: string,
+  reads: SyntaxNode[],
+  kept: SyntaxNode[],
 ) {
-  if (workflow.indexed.trigger.type !== "http")
-    refuse("Ce workflow n'est pas lancé par une requête HTTP.");
-  if (method === undefined && path === undefined)
-    refuse("Donnez à cette route une méthode, un chemin ou les deux.");
-  if (method !== undefined) checkMethod(method);
-  if (path !== undefined && !/^\/\S*$/.test(path)) {
-    refuse("Un chemin commence par / et n'a pas d'espace : /orders/:id.");
+  const { source } = writer;
+  const own = [workflow.indexed.at];
+  // In this workflow, out of the settings that change with the event.
+  const inCode = (node: SyntaxNode) => within(node, own) && !within(node, kept);
+  const asValue = reads.some((node) => inCode(node) && !inType(node));
+  if (!asValue) return;
+  const asEvent = findAll(
+    source.top,
+    (node) =>
+      readsName(node) && source.of(node) === old && inCode(node) && !schemaOf(source, node, old),
+  );
+  if (asEvent.length > 0) refuse(OWN_EVENT);
+}
+
+/** Whether a node is in a type: `typeof old.schema`. */
+function inType(node: SyntaxNode) {
+  for (let up = node.parent; up; up = up.parent) if (up.name === "TypeofType") return true;
+  return false;
+}
+
+/**
+ * The names `old` of the old event's schema (`old.schema`) that become the new event's: in the
+ * workflow, and in the types the file builds on it. Refused when another workflow of the file
+ * reads the old event, those types, this workflow's class (its run takes the input) or the code
+ * of the file built on them, or when other code of the file reads the old event: it would read
+ * the wrong one, or a change it does not know of.
+ */
+function schemaReads(writer: Writer, index: number, old: string): SyntaxNode[] {
+  const { source } = writer;
+  const workflow = (writer.workflows[index] as WorkflowIn).indexed;
+  const own = [workflow.at];
+  const others = writer.workflows
+    .filter((_, other) => other !== index)
+    .map((other) => other.indexed.at);
+  const types = typesOn(source, old);
+  // Its input is the old event's schema (`setEvent` checked it): the type of its class, or of
+  // its `defineWorkflow`, changes with the event, and so does the code that reads it.
+  const changing = new Set(types.names);
+  if (workflow.declaredAs !== undefined) changing.add(workflow.declaredAs);
+  const built = builtOn(source, changing, [...own, ...others]);
+  const imports = source.top.getChildren("ImportDeclaration");
+  for (const node of findAll(source.top, (node) => readsName(node) || node.name === "TypeName")) {
+    if (within(node, own) || within(node, imports)) continue;
+    const name = source.of(node);
+    if (within(node, others)) {
+      if (name === old || built.has(name)) refuse(OTHER_WORKFLOW);
+    } else if (name === old && (!schemaOf(source, node, old) || !within(node, types.ranges))) {
+      refuse(OTHER_CODE);
+    }
   }
-  const route = valueOf(writer, settings, "route");
-  if (!route) {
-    const given = [
-      ...(method === undefined ? [] : [`method: ${quoted(method)}`]),
-      ...(path === undefined ? [] : [`path: ${quoted(path)}`]),
-    ];
-    setProperty(writer, settings, "route", `{ ${given.join(", ")} }`, keep);
-    return;
-  }
-  if (route.name !== "ObjectExpression") {
-    refuse("La route de ce workflow n'est pas écrite telle quelle : modifiez-la dans la vue Code.");
-  }
-  if (method !== undefined) setProperty(writer, route, "method", quoted(method), keep);
-  if (path !== undefined) setProperty(writer, route, "path", quoted(path), keep);
+  return findAll(source.top, (node) => node.name === "VariableName").filter(
+    (node) => schemaOf(source, node, old) && within(node, [...own, ...types.ranges]),
+  );
 }

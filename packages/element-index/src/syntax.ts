@@ -67,16 +67,20 @@ export class Source {
   }
 
   /**
-   * The text a string or a template with no `${}` holds, its escapes read (`\n`, `` \` ``,
-   * `\${`): what a description written on several lines says. Undefined for anything else, and
-   * for an escape it does not know (`\u…`, `\x…`).
+   * The text a string or a template with no `${}` holds, its escapes read as JavaScript reads
+   * them: a string's those of JSON (`\n`, `\u0041`, its own quote), a template's `\n`, `\t`,
+   * `\r`, `\\`, `` \` ``, `\$` and the quotes, and a line end typed in it (CRLF, CR) as `\n`.
+   * Undefined for anything else, and for another escape (`\x41`, `\0`, `\u{…}`, a line
+   * continued): its text would not say what the code holds.
    */
   cooked(node: SyntaxNode | null | undefined): string | undefined {
-    if (node?.name === "String") return this.string(node);
+    if (node?.name === "String") return plainString(this.of(node));
     if (node?.name !== "TemplateString" || node.getChild("Interpolation")) return undefined;
     let known = true;
     const text = this.of(node)
       .slice(1, -1)
+      // As JavaScript reads a template: an escaped `\r` is no line end, and stays.
+      .replace(/\r\n?/g, "\n")
       .replace(/\\([\s\S])/g, (_, character: string) => {
         const read = TEMPLATE_ESCAPES[character];
         if (read === undefined) known = false;
@@ -170,7 +174,43 @@ const TEMPLATE_ESCAPES: Record<string, string> = {
   "'": "'",
 };
 
-/** `"a"` or `'a'`, with its escapes. */
+/** Whether each escape of a quoted string is one JSON reads, its own quote for `\"` or `\'`. */
+export function plainEscapes(text: string) {
+  const quote = text[0];
+  for (let index = text.indexOf("\\"); index !== -1; index = text.indexOf("\\", index + 2)) {
+    const next = text.slice(index + 1, index + 6);
+    if (next[0] !== quote && !/^(?:[\\/bfnrt]|u[0-9a-fA-F]{4})/.test(next)) return false;
+  }
+  return true;
+}
+
+/**
+ * What a quoted string holds when its escapes are all {@link plainEscapes}: JSON reads it then
+ * as JavaScript does, once the characters JavaScript takes as they are and JSON does not (a tab)
+ * are escaped. Undefined otherwise.
+ */
+function plainString(text: string) {
+  if (!plainEscapes(text)) return undefined;
+  let escaped = "";
+  for (const character of text) {
+    const code = character.charCodeAt(0);
+    escaped += code < 0x20 ? `\\u${code.toString(16).padStart(4, "0")}` : character;
+  }
+  try {
+    return unquoteStrictly(escaped);
+  } catch {
+    return undefined;
+  }
+}
+
+/** `"a"` or `'a'` read by JSON: it throws when JSON does not read it. */
+function unquoteStrictly(text: string) {
+  if (text.startsWith('"')) return JSON.parse(text) as string;
+  const inner = text.slice(1, -1).replaceAll(/\\'/g, "'").replaceAll(/"/g, '\\"');
+  return JSON.parse(`"${inner}"`) as string;
+}
+
+/** `"a"` or `'a'`, with its escapes: as written between its quotes when JSON does not read them. */
 function unquote(text: string) {
   if (text.startsWith('"')) {
     try {
@@ -201,6 +241,22 @@ export function children(node: SyntaxNode) {
     if (!/^[[\](){},;.:]$|^⚠$|Comment$/.test(child.name)) found.push(child);
   }
   return found;
+}
+
+/** Whether a node lies in one of `ranges`. */
+export const within = (node: SyntaxNode, ranges: readonly { from: number; to: number }[]) =>
+  ranges.some((range) => node.from >= range.from && node.to <= range.to);
+
+/** Whether a node reads a name: `x`, or the shorthand property `{ x }`. */
+export function readsName(node: SyntaxNode) {
+  if (node.name === "VariableName") return true;
+  const property = node.parent;
+  return (
+    node.name === "PropertyDefinition" &&
+    property?.name === "Property" &&
+    property.parent?.name === "ObjectExpression" &&
+    children(property).length === 1
+  );
 }
 
 /** How many nodes of a file the parser could not read: an edit must not add any. */

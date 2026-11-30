@@ -74,6 +74,19 @@ function specifiersOf(writer: Writer, declaration: SyntaxNode) {
   return specifiers;
 }
 
+/** The module an import declaration names. */
+const moduleOf = (writer: Writer, declaration: SyntaxNode) =>
+  writer.source.string(declaration.getChild("String"));
+
+/** The names of an import with `name` among them: before the first it sorts before, case aside. */
+function withName(specifiers: { text: string }[], name: string) {
+  const index = specifiers.findIndex(
+    (specifier) => sortKey(name).localeCompare(sortKey(specifier.text)) < 0,
+  );
+  const at = index === -1 ? specifiers.length : index;
+  return [...specifiers.slice(0, at), { text: name }, ...specifiers.slice(at)];
+}
+
 /**
  * Writes the names of an import again, in the order given. None left: its braces go when it
  * has a default name too, else the whole declaration.
@@ -148,35 +161,23 @@ export function importsAlready(writer: Writer, name: string, module: string) {
 /** Makes sure the file imports `name` from `module`: in its import of it, or a new one. */
 export function ensureImport(writer: Writer, name: string, module: string) {
   if (importsAlready(writer, name, module)) return;
-  const { source } = writer;
-  const declarations = source.top.getChildren("ImportDeclaration");
-  const moduleOf = (declaration: SyntaxNode) => source.string(declaration.getChild("String"));
+  const declarations = writer.source.top.getChildren("ImportDeclaration");
   const existing = declarations.find(
     (declaration) =>
-      moduleOf(declaration) === module && specifiersOf(writer, declaration) !== undefined,
+      moduleOf(writer, declaration) === module && specifiersOf(writer, declaration) !== undefined,
   );
   if (existing) {
-    const specifiers = specifiersOf(writer, existing) ?? [];
-    // Before the first name it sorts before, case aside: the others keep their order.
-    const index = specifiers.findIndex(
-      (specifier) => sortKey(name).localeCompare(sortKey(specifier.text)) < 0,
-    );
-    const at = index === -1 ? specifiers.length : index;
-    writeImport(writer, existing, [
-      ...specifiers.slice(0, at),
-      { text: name },
-      ...specifiers.slice(at),
-    ]);
+    writeImport(writer, existing, withName(specifiersOf(writer, existing) ?? [], name));
     return;
   }
   const line = `import { ${name} } from ${quoted(module)};`;
   // Among the imports of its kind (packages, then the project's), in the order of their modules.
   const sameKind = declarations.filter((declaration) => {
-    const from = moduleOf(declaration);
+    const from = moduleOf(writer, declaration);
     return from !== undefined && fromProject(from) === fromProject(module);
   });
   const next = sameKind.find(
-    (declaration) => (moduleOf(declaration) ?? "").localeCompare(module) > 0,
+    (declaration) => (moduleOf(writer, declaration) ?? "").localeCompare(module) > 0,
   );
   if (next) {
     const at = writer.lineAt(next.from).from;
@@ -203,19 +204,69 @@ export function ensureImport(writer: Writer, name: string, module: string) {
 }
 
 /**
- * The import of `old`, when it imports only it (`import { old } from "…"`), becomes that of
- * `name` from `module`, in place: an import taken out and one put in at the same line would
- * overlap. Says whether it did.
+ * `name` imported from `module` in place of `old`, which the code in `replaced` read (an edit
+ * that changes which element it names). When nothing else reads `old`, the new name takes its
+ * place in one change: in the braces of `old` when they import from `module`, or as its whole
+ * line when it was alone there and no other import of `module` has braces. Otherwise `name` is
+ * added, and `old` goes when nothing reads it any more. Taken out and put in at the same line,
+ * the two would overlap.
  */
-export function replaceImport(writer: Writer, old: string, name: string, module: string) {
-  for (const declaration of writer.source.top.getChildren("ImportDeclaration")) {
+export function swapImport(
+  writer: Writer,
+  old: string,
+  name: string,
+  module: string,
+  replaced: { from: number; to: number }[],
+) {
+  if (importsAlready(writer, name, module)) {
+    dropUnusedImports(writer, replaced);
+    return;
+  }
+  if (!namesRead(writer, replaced).used.has(old) && importInPlace(writer, old, name, module)) {
+    return;
+  }
+  ensureImport(writer, name, module);
+  dropUnusedImports(writer, replaced);
+}
+
+/** The import of `old` made that of `name` from `module`, in one change: says whether it was. */
+function importInPlace(writer: Writer, old: string, name: string, module: string) {
+  const declarations = writer.source.top.getChildren("ImportDeclaration");
+  for (const declaration of declarations) {
     const specifiers = specifiersOf(writer, declaration);
-    if (specifiers?.length !== 1 || specifiers[0]?.local !== old) continue;
-    if (declaration.getChild("VariableDefinition")) return false;
+    if (!specifiers?.some((specifier) => specifier.local === old)) continue;
+    const others = specifiers.filter((specifier) => specifier.local !== old);
+    if (moduleOf(writer, declaration) === module) {
+      writeImport(writer, declaration, withName(others, name));
+      return true;
+    }
+    const braces = declarations.some(
+      (other) =>
+        other.from !== declaration.from &&
+        moduleOf(writer, other) === module &&
+        specifiersOf(writer, other) !== undefined,
+    );
+    if (others.length > 0 || declaration.getChild("VariableDefinition") || braces) return false;
     writer.change(declaration.from, declaration.to, `import { ${name} } from ${quoted(module)};`);
     return true;
   }
   return false;
+}
+
+/**
+ * The names the code reads out of `ranges`, the imports themselves aside (`used`), and those the
+ * code in `ranges` reads (`inRanges`).
+ */
+function namesRead(writer: Writer, ranges: readonly { from: number; to: number }[]) {
+  const { source } = writer;
+  const declarations = source.top.getChildren("ImportDeclaration");
+  const used = new Set<string>();
+  const inRanges = new Set<string>();
+  for (const node of findAll(source.top, (node) => readsName(node) || node.name === "TypeName")) {
+    if (within(node, ranges)) inRanges.add(source.of(node));
+    else if (!within(node, declarations)) used.add(source.of(node));
+  }
+  return { used, inRanges };
 }
 
 /** The names this file imports that nothing reads once `ranges` are gone: they go too. */
@@ -223,12 +274,7 @@ export function dropUnusedImports(writer: Writer, ranges: { from: number; to: nu
   const { source } = writer;
   const declarations = source.top.getChildren("ImportDeclaration");
   // What the code left reads, out of the imports themselves; what the code that goes read.
-  const used = new Set<string>();
-  const removedNames = new Set<string>();
-  for (const node of findAll(source.top, (node) => readsName(node) || node.name === "TypeName")) {
-    if (within(node, ranges)) removedNames.add(source.of(node));
-    else if (!within(node, declarations)) used.add(source.of(node));
-  }
+  const { used, inRanges: removedNames } = namesRead(writer, ranges);
   for (const declaration of declarations) {
     const specifiers = specifiersOf(writer, declaration);
     if (!specifiers) continue;

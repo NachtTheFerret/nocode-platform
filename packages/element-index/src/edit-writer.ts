@@ -6,6 +6,9 @@ import { children, parseErrors, Source } from "./syntax";
 import type { Location, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
 
+// Shared with the reader, which reads with them what an edit of the event would change.
+export { readsName, within } from "./syntax";
+
 // What every edit of the writer works with (ADR 0019, revised 2026-11-25): the file read once, its
 // workflows as the reader read them, the changes made so far, and the checks of what a person
 // types. The edits themselves are free functions that take the writer first, in edit-*.ts.
@@ -137,22 +140,6 @@ export const quoted = (value: string) => JSON.stringify(value);
 /** Whether two nodes are the same node of the tree: the tree makes them again at each access. */
 export const same = (a: SyntaxNode, b: SyntaxNode) =>
   a.from === b.from && a.to === b.to && a.name === b.name;
-
-/** Whether a node lies in one of `ranges`. */
-export const within = (node: SyntaxNode, ranges: readonly { from: number; to: number }[]) =>
-  ranges.some((range) => node.from >= range.from && node.to <= range.to);
-
-/** Whether a node reads a name: `x`, or the shorthand property `{ x }`. */
-export function readsName(node: SyntaxNode) {
-  if (node.name === "VariableName") return true;
-  const property = node.parent;
-  return (
-    node.name === "PropertyDefinition" &&
-    property?.name === "Property" &&
-    property.parent?.name === "ObjectExpression" &&
-    children(property).length === 1
-  );
-}
 
 // --- What a person types -------------------------------------------------------------------
 

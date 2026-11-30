@@ -140,7 +140,8 @@ export function setOption(
  * key is read as the reader reads it: a name, or a string; a new one is written as `written`.
  * A shorthand `{ key }` is refused as an option written in code, or becomes `key: value` for a
  * value (`fields`: a field, the method or the address of a request). A property alone on its
- * lines goes with them, its comments with it; those of the others stay.
+ * lines goes with them, its comments with it; those of the others stay. A new one goes after
+ * the last, under the comments that end its line, which stay with it.
  */
 export function setProperty(
   writer: Writer,
@@ -170,15 +171,21 @@ export function setProperty(
       return;
     }
     const multiline = source.of(object).includes("\n");
-    const trailing = last.nextSibling?.name === "," ? last.nextSibling : null;
+    let after = last.nextSibling;
+    while (after?.name.endsWith("Comment")) after = after.nextSibling;
+    const trailing = after?.name === "," ? after : null;
     if (multiline) {
       const indent = indentOf(writer.lineAt(last.from).text);
+      const line = `\n${indent}${written}: ${value}${trailing ? "," : ""}`;
       const at = trailing ? trailing.to : last.to;
-      writer.change(
-        at,
-        at,
-        `${trailing ? "" : ","}\n${indent}${written}: ${value}${trailing ? "," : ""}`,
-      );
+      // The comments after the last property on its line stay with it: the new one goes under.
+      const end = commentsEnd(writer, at);
+      if (end === undefined) {
+        writer.change(at, at, `${trailing ? "" : ","}${line}`);
+      } else {
+        if (!trailing) writer.change(last.to, last.to, ",");
+        writer.change(end, end, line);
+      }
     } else {
       writer.change(last.to, last.to, `, ${written}: ${value}`);
     }
@@ -201,6 +208,25 @@ export function setProperty(
   const previous = properties[index - 1];
   if (next) writer.change(existing.from, next.from, "");
   else if (previous) writer.change(previous.to, existing.to, "");
+}
+
+/**
+ * Where the comments that end the line after `offset` end, when only comments are left on it (a
+ * block comment, a `//` comment, or both); undefined when nothing is left, or some code.
+ */
+function commentsEnd(writer: Writer, offset: number) {
+  const line = writer.lineAt(offset);
+  let at = offset;
+  for (;;) {
+    const rest = writer.text.slice(at, line.to);
+    const start = at + rest.length - rest.trimStart().length;
+    if (start >= line.to) return at === offset ? undefined : at;
+    const comment = writer.source.top.resolveInner(start, 1);
+    if (!comment.name.endsWith("Comment") || comment.from !== start || comment.to > line.to) {
+      return undefined;
+    }
+    at = comment.to;
+  }
 }
 
 /** The options of a step: those of its `@Step(…)`, or the third argument of `step(…)`. */

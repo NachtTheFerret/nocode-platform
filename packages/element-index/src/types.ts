@@ -190,6 +190,11 @@ export interface IndexedWorkflow {
   kind: "workflow";
   path: string;
   at: Location;
+  /**
+   * How it is written: a class `@Workflow({ … })` (`decorator`), or `defineWorkflow({ … })`
+   * (`define`), whose type takes no description: the writer refuses one there.
+   */
+  form: "decorator" | "define";
   /** The class, or the variable of `defineWorkflow`. */
   declaredAs?: string;
   slug?: string;
@@ -202,9 +207,27 @@ export interface IndexedWorkflow {
   rollbackOnFailure?: boolean;
   /**
    * Its settings written in another form than the literal the reader reads (a constant, a
-   * template with `${}`): their text, as written.
+   * template with `${}`, an escape it does not read): their text, as written. Written as a
+   * shorthand (`{ rollbackOnFailure }`), or absent or written before a spread or a computed key
+   * that may give it (`...defaults`), a setting is that whole property here: the writer refuses
+   * to write over it.
    */
   asCode?: Partial<Record<WorkflowCodeSetting, string>>;
+  /**
+   * Of `asCode`, the settings the code gives as a whole property (a shorthand, a method, what a
+   * spread or a computed key may give): the writer refuses to write over them, where a typed
+   * value replaces a constant after its colon.
+   */
+  inCodeOnly?: WorkflowCodeSetting[];
+  /**
+   * For a workflow an event starts, `event` when its input is the schema of that event
+   * (`input: orderPaidEvent.schema`; named by a string, the event is taken for the one whose
+   * schema the input is) and, for a class, when its `run` takes that input typed on it: the
+   * writer changes the event, and the input follows. A schema of its own, none, a spread or a
+   * computed key after them that may give them, or a run typed by hand (an interface, `any`, a
+   * type of another file), is left to the Code view, with its event.
+   */
+  inputOf?: "event";
   /** What it says it emits and waits for, in its decorator. */
   declared: { emits: string[]; waits: string[] };
   /** What its code emits and waits for. */

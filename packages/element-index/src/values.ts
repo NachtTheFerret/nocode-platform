@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { type Source } from "./syntax";
+import { plainEscapes, type Source } from "./syntax";
 import type { Fields, Value, ValueField } from "./types";
 
 // The values the code gives to the parts of a workflow (V3-valeur): what an emission sends, what
@@ -47,16 +47,6 @@ function fixedOf(node: SyntaxNode, source: Source): string | number | boolean | 
   // A string only with the escapes JSON reads (`\x41`, `\0` are read otherwise): what it holds.
   if (node.name === "String" && !plainEscapes(source.of(node))) return undefined;
   return source.literal(node);
-}
-
-/** Whether each escape of a quoted string is one JSON reads, its own quote for `\"` or `\'`. */
-function plainEscapes(text: string) {
-  const quote = text[0];
-  for (let index = text.indexOf("\\"); index !== -1; index = text.indexOf("\\", index + 2)) {
-    const next = text.slice(index + 1, index + 6);
-    if (next[0] !== quote && !/^(?:[\\/bfnrt]|u[0-9a-fA-F]{4})/.test(next)) return false;
-  }
-  return true;
 }
 
 /**

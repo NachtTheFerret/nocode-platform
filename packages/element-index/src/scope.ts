@@ -1,6 +1,16 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { argumentsOf, awaited, BINDS, bindings, children, Source } from "./syntax";
+import {
+  argumentsOf,
+  awaited,
+  BINDS,
+  bindings,
+  boundBy,
+  children,
+  Source,
+  topDeclarations,
+  VALUE_DECLARATIONS,
+} from "./syntax";
 import type { ScopeName } from "./types";
 import { calleeOf, pathOf } from "./workflow";
 
@@ -210,54 +220,33 @@ function declaredIn(
   // A same name declared again in a block can only be a `var`, which holds its value until then.
   for (const statement of statements) {
     if (statement.to <= offset) continue;
-    for (const name of declaredBy(statement)) hide(source.of(name));
+    for (const name of hiddenBy(statement)) hide(source.of(name));
   }
 }
 
-/** The names a statement of a block declares: a variable declaration, a class. */
-function declaredBy(statement: SyntaxNode): SyntaxNode[] {
-  if (statement.name === "ClassDeclaration") {
-    const name = statement.getChild("VariableDefinition");
-    return name ? [name] : [];
-  }
-  if (statement.name !== "VariableDeclaration") return [];
-  return declarators(statement).flatMap(({ binding }) => bindings(binding));
-}
+/** The names a later statement of a block hides: those a variable declaration or a class binds. */
+const hiddenBy = (statement: SyntaxNode) =>
+  statement.name === "VariableDeclaration" || statement.name === "ClassDeclaration"
+    ? boundBy(statement)
+    : [];
 
 /**
  * What a file imports and declares at its top, in the order of the text: known to all of it,
- * initialised before a run starts. Its types are left out: no value reads them.
+ * initialised before a run starts. Its types are left out: no value reads them. Its declarations
+ * are read as the writer reads them (`topDeclarations`): a name offered here is one it refuses.
  */
 function moduleNames(source: Source): { name: string; from: number }[] {
-  const found: SyntaxNode[] = [];
-  for (const statement of children(source.top)) {
-    const node =
-      statement.name === "ExportDeclaration"
-        ? (children(statement).find((child) => child.name.endsWith("Declaration")) ?? statement)
-        : statement;
-    switch (node.name) {
-      case "ImportDeclaration":
-        // `import type { … }`, and `type X` or `type X as Y` in braces, import types.
-        if (node.getChild("type")) break;
-        found.push(...importedValues(node));
-        break;
-      case "VariableDeclaration":
-        found.push(...declarators(node).flatMap(({ binding }) => bindings(binding)));
-        break;
-      case "FunctionDeclaration":
-      case "ClassDeclaration": {
-        const name = node.getChild("VariableDefinition");
-        if (name) found.push(name);
-        break;
-      }
-      case "EnumDeclaration": {
-        const name = node.getChild("TypeDefinition");
-        if (name) found.push(name);
-        break;
-      }
-    }
-  }
-  return found.map((node) => ({ name: source.of(node), from: node.from }));
+  const imported = source.top
+    .getChildren("ImportDeclaration")
+    // `import type { … }`, and `type X` or `type X as Y` in braces, import types.
+    .filter((node) => !node.getChild("type"))
+    .flatMap(importedValues);
+  const declared = topDeclarations(source)
+    .filter(({ declared }) => VALUE_DECLARATIONS.has(declared.name))
+    .flatMap(({ bound }) => bound);
+  return [...imported, ...declared]
+    .toSorted((a, b) => a.from - b.from)
+    .map((node) => ({ name: source.of(node), from: node.from }));
 }
 
 /**

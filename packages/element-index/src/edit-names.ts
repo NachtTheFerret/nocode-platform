@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkIdentifier, refuse, same, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
-import { children, findAll, topDeclarations, VALUE_DECLARATIONS } from "./syntax";
+import { boundBy, children, topDeclarations, VALUE_DECLARATIONS } from "./syntax";
 import type { KeyedNode } from "./types";
 import { walkOutline } from "./workflow";
 
@@ -11,20 +11,10 @@ import { walkOutline } from "./workflow";
 
 /** The names a declaration declares, those of the functions in its value aside. */
 export function declaredBy(writer: Writer, declaration: SyntaxNode) {
-  const inValue = (node: SyntaxNode) => {
-    for (let parent = node.parent; parent && !same(parent, declaration); parent = parent.parent) {
-      if (["ArrowFunction", "FunctionExpression", "ClassExpression"].includes(parent.name)) {
-        return true;
-      }
-    }
-    return false;
-  };
-  return findAll(declaration, (node) => node.name === "VariableDefinition" && !inValue(node)).map(
-    (node) => writer.source.of(node),
-  );
+  return boundBy(declaration).map((node) => writer.source.of(node));
 }
 
-/** The names the file declares at its top: its variables, classes and functions. */
+/** The names the file declares at its top: its variables, classes, functions and enums. */
 export function declaredNames(writer: Writer) {
   return new Set(
     topDeclarations(writer.source)
@@ -60,14 +50,11 @@ function visibleNames(writer: Writer, scope: SyntaxNode, run: SyntaxNode) {
   const add = (nodes: SyntaxNode[]) => {
     for (const node of nodes) names.add(writer.source.of(node));
   };
-  const definitions = (node: SyntaxNode | null) =>
-    node ? findAll(node, (child) => child.name === "VariableDefinition") : [];
   for (let node: SyntaxNode | null = scope; node; node = node.parent) {
     if (node.name === "Block") {
       for (const statement of children(node)) {
-        if (statement.name === "VariableDeclaration") {
-          for (const name of declaredBy(writer, statement)) names.add(name);
-        } else if (
+        if (statement.name === "VariableDeclaration") add(boundBy(statement));
+        else if (
           statement.name === "FunctionDeclaration" ||
           statement.name === "ClassDeclaration"
         ) {
@@ -76,14 +63,13 @@ function visibleNames(writer: Writer, scope: SyntaxNode, run: SyntaxNode) {
       }
     }
     if (node.name === "ForStatement") {
-      add(
-        definitions(
-          node.getChild("ForOfSpec") ?? node.getChild("ForInSpec") ?? node.getChild("ForSpec"),
-        ),
-      );
+      // `for (let i = 0, j = 1; …)` declares as a statement does; `for (const x of …)` its item.
+      const spec =
+        node.getChild("ForOfSpec") ?? node.getChild("ForInSpec") ?? node.getChild("ForSpec");
+      add(boundBy(spec?.getChild("VariableDeclaration") ?? spec));
     }
-    if (node.name === "CatchClause") add(node.getChildren("VariableDefinition"));
-    add(definitions(node.getChild("ParamList")));
+    if (node.name === "CatchClause") add(boundBy(node));
+    add(boundBy(node.getChild("ParamList")));
     if (same(node, run)) break;
   }
   return names;

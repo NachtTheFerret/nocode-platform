@@ -127,6 +127,16 @@ describe("readFile", () => {
     expect(workflow.at.line).toBe(6);
   });
 
+  it("reads the escapes of a string as JavaScript does, a tab typed beside them", () => {
+    // A tab as typed, then `\n` written: JSON refuses the first, and must still read the second.
+    const text = `@Workflow({ slug: "pay\torder\\n", trigger: { type: "manual" } })
+export class PayOrderWorkflow {
+  async run() {}
+}
+`;
+    expect(workflowOf("apps/api/src/orders/pay-order.workflow.ts", text).slug).toBe("pay\torder\n");
+  });
+
   it("outlines the calls to the engine with their keys as the journal has them", () => {
     const workflow = workflowOf("apps/api/src/orders/ship-order.workflow.ts", SHIP_ORDER);
 

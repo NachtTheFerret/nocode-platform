@@ -98,16 +98,19 @@ export type Edit =
 /**
  * An edit of the settings of a workflow (V2-workflow-reglages), the workflow named by its place
  * among those of its file, from 0: its name; its documentation in Markdown (written as a string,
- * or a template on several lines; empty, it goes); whether a run that fails undoes what its steps
- * did (yes, the engine's default, says nothing in the code); the event that starts it, with its
- * input where the file reads the old event's schema; the method and the path of its route.
+ * or a template on several lines; empty, it goes; refused in `defineWorkflow`, whose type takes
+ * none); whether a run that fails undoes what its steps did (yes, the engine's default, says
+ * nothing in the code); the event that starts it, with its input, which must be the old event's
+ * schema, there and in the types of the file built on it (refused when another workflow of the
+ * file, or other code of it, reads the old event or what the file builds on it, or when this
+ * workflow reads the old event beside its schema). Not its route: in a generated app, `route`
+ * only describes the workflow to the admin API, and the controller of its module serves it.
  */
 export type WorkflowEdit =
   | { kind: "workflow-name"; workflow: number; name: string }
   | { kind: "workflow-description"; workflow: number; description: string }
   | { kind: "workflow-rollback"; workflow: number; rollbackOnFailure: boolean }
-  | { kind: "workflow-event"; workflow: number; event: Imported }
-  | { kind: "workflow-route"; workflow: number; method?: string; path?: string };
+  | { kind: "workflow-event"; workflow: number; event: Imported };
 
 /**
  * A value as the editor gives it (V3-valeur): a reference to a name the code has where the value
@@ -173,7 +176,6 @@ function make(writer: Writer, edit: Edit) {
     case "workflow-description":
     case "workflow-rollback":
     case "workflow-event":
-    case "workflow-route":
       editWorkflowSetting(writer, edit);
       break;
     default:

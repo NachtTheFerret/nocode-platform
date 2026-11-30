@@ -11,7 +11,6 @@ import {
   type Source,
 } from "./syntax";
 import type {
-  AsCode,
   CodeOption,
   HttpRequest,
   KeyedNode,
@@ -232,14 +231,15 @@ function skipOf(failure: Map<string, SyntaxNode>, source: Source) {
 
 /**
  * The options given in another form than the literal the reader reads: their text, as written.
- * Each option is given here only when the reader could not read it.
+ * Each option is given here only when the reader could not read it. Those of a part
+ * ({@link CodeOption}), or the settings of a workflow.
  */
-function asCodeOf(
+export function asCodeOf<Option extends string = CodeOption>(
   source: Source,
-  options: Partial<Record<CodeOption, SyntaxNode | null | undefined>>,
-): { asCode?: AsCode } {
-  const asCode: AsCode = {};
-  for (const [option, node] of Object.entries(options) as [CodeOption, SyntaxNode | undefined][]) {
+  options: Partial<Record<Option, SyntaxNode | null | undefined>>,
+): { asCode?: Partial<Record<Option, string>> } {
+  const asCode: Partial<Record<Option, string>> = {};
+  for (const [option, node] of Object.entries(options) as [Option, SyntaxNode | undefined][]) {
     if (node) asCode[option] = source.of(node);
   }
   return Object.keys(asCode).length > 0 ? { asCode } : {};

@@ -1,5 +1,6 @@
 // The styles of the app: some tests check what a viewer sees of the focus, and the contrast.
 import "./styles.css";
+import { Tabs } from "@base-ui/react/tabs";
 import { focusManager } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -22,6 +23,7 @@ import { RunTimeline } from "#src/components/run-timeline";
 import { RunStatusLabel, RunStatusPill } from "#src/components/status";
 import { Button } from "#src/components/ui/button";
 import { Input } from "#src/components/ui/input";
+import { TabList } from "#src/components/ui/page-tabs";
 import { Switch } from "#src/components/ui/switch";
 import { KEYMAP, KEYMAP_GROUPS } from "#src/lib/keymap";
 import {
@@ -77,6 +79,27 @@ const environmentPages = () => [
 
 const ctrlK = (target: EventTarget = document.body) =>
   target.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+
+/** Emulates a feature of the media until the test ends. */
+const emulate = async (name: string, value: string) => {
+  await cdp().send("Emulation.setEmulatedMedia", { features: [{ name, value }] });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setEmulatedMedia", { features: [] });
+  });
+};
+
+/** Two tabs, the second chosen. */
+const PARTS = (
+  <Tabs.Root defaultValue="settings">
+    <TabList
+      label="Parties"
+      tabs={[
+        { value: "steps", label: "Étapes" },
+        { value: "settings", label: "Réglages" },
+      ]}
+    />
+  </Tabs.Root>
+);
 
 const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
 
@@ -269,6 +292,62 @@ describe("the shell", () => {
       }
       await screen.unmount();
     }
+  });
+
+  it("tells a switch on from off, and the chosen tab, in forced colours", async () => {
+    // Windows High Contrast: every background is painted as the page.
+    await emulate("forced-colors", "active");
+    expect(matchMedia("(forced-colors: active)").matches).toBe(true);
+    const screen = await render(
+      <div className="bg-background p-2">
+        <Switch aria-label="Éteint" checked={false} />
+        <Switch aria-label="Allumé" checked />
+        {PARTS}
+      </div>,
+    );
+    const page = getComputedStyle(screen.container.firstElementChild!).backgroundColor;
+    const drawn = (name: string) => {
+      const track = screen.getByRole("switch", { name }).element();
+      return {
+        track: getComputedStyle(track).backgroundColor,
+        thumb: getComputedStyle(track.firstElementChild!).backgroundColor,
+      };
+    };
+    const off = drawn("Éteint");
+    const on = drawn("Allumé");
+    // The thumb shows on its track, and a track on is not one off.
+    expect(off.thumb).not.toBe(off.track);
+    expect(on.thumb).not.toBe(on.track);
+    expect(on.track).not.toBe(off.track);
+    // The keyboard on a switch on: its ring, in Highlight as its track is, is drawn outside it.
+    (screen.getByRole("switch", { name: "Éteint" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Tab}");
+    const focused = screen.getByRole("switch", { name: "Allumé" }).element();
+    expect(document.activeElement).toBe(focused);
+    const ring = getComputedStyle(focused);
+    expect(ring.outlineStyle).toBe("solid");
+    expect(ring.outlineColor).toBe(ring.backgroundColor);
+    expect(parseFloat(ring.outlineOffset)).toBeGreaterThan(0);
+    // The line under the chosen tab shows on the page.
+    const line = screen.getByRole("tablist", { name: "Parties" }).element().lastElementChild!;
+    expect(line.getAttribute("role")).not.toBe("tab");
+    expect(getComputedStyle(line).backgroundColor).not.toBe(page);
+    await screen.unmount();
+  });
+
+  it("moves the line under the chosen tab at once when the viewer asks for less motion", async () => {
+    const lineOf = async () => {
+      const screen = await render(PARTS);
+      const line = screen.getByRole("tablist", { name: "Parties" }).element().lastElementChild!;
+      const moves = getComputedStyle(line).transitionProperty;
+      await screen.unmount();
+      return moves;
+    };
+    // It slides to the tab chosen.
+    expect(await lineOf()).toContain("translate");
+    await emulate("prefers-reduced-motion", "reduce");
+    expect(matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
+    expect(await lineOf()).toBe("none");
   });
 
   it("rings a switch the keyboard is on at 3:1 against its card, in both themes", async () => {
@@ -669,13 +748,7 @@ describe("the shell", () => {
   });
 
   it("follows the theme of the system while « Système » is chosen, and only then", async () => {
-    const media = (scheme: "light" | "dark") =>
-      cdp().send("Emulation.setEmulatedMedia", {
-        features: [{ name: "prefers-color-scheme", value: scheme }],
-      });
-    onTestFinished(async () => {
-      await cdp().send("Emulation.setEmulatedMedia", { features: [] });
-    });
+    const media = (scheme: "light" | "dark") => emulate("prefers-color-scheme", scheme);
     await renderApp("/");
     await media("light");
     setPreferences({ theme: "system" });

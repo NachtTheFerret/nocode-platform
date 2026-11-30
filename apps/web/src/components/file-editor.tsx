@@ -61,6 +61,12 @@ function languageOf(language: FileLanguage): Extension {
   }
 }
 
+/** Read only or not: no key changes the text, and a screen reader is told. */
+const lockOf = (readOnly: boolean): Extension => [
+  EditorState.readOnly.of(readOnly),
+  EditorView.contentAttributes.of(readOnly ? { "aria-readonly": "true" } : {}),
+];
+
 /** The editor takes the height of its pane, and scrolls inside it. */
 const filling = EditorView.theme({
   "&": { height: "100%", maxHeight: "none" },
@@ -118,6 +124,8 @@ export default function FileEditor({
   // The language server goes in a compartment: another client (a reconnection) takes its place
   // without losing the history of the file.
   const server = useRef(new Compartment());
+  // Read only in a compartment too: a merge on its way locks the code a moment, then frees it.
+  const lock = useRef(new Compartment());
   /** The client and path the compartment holds: the state is made with those of the mount. */
   const configured = useRef<{
     client: LanguageServerClient | undefined;
@@ -151,7 +159,7 @@ export default function FileEditor({
     return EditorState.create({
       doc,
       extensions: [
-        EditorState.readOnly.of(options.readOnly),
+        lock.current.of(lockOf(options.readOnly)),
         FRENCH,
         lineNumbers(),
         foldGutter({
@@ -187,10 +195,7 @@ export default function FileEditor({
             latest.current.onCursor({ line: line.number, column: head - line.from + 1 });
           }
         }),
-        EditorView.contentAttributes.of({
-          "aria-labelledby": options.labelledBy,
-          ...(options.readOnly ? { "aria-readonly": "true" } : {}),
-        }),
+        EditorView.contentAttributes.of({ "aria-labelledby": options.labelledBy }),
       ],
     });
   };
@@ -257,6 +262,14 @@ export default function FileEditor({
       editor.dispatch({ changes: { from: 0, to: current.length, insert: text } });
     }
   }, [text]);
+
+  // Read only from now on, or no longer. In the commit that says it: once the pane locks the code,
+  // no key gets in before the lock. A text set from outside still lands.
+  useLayoutEffect(() => {
+    const editor = view.current;
+    if (!editor || editor.state.readOnly === readOnly) return;
+    editor.dispatch({ effects: lock.current.reconfigure(lockOf(readOnly)) });
+  }, [readOnly]);
 
   // The outline read again from the text: after the text, so that it is read in the one it shows.
   useEffect(() => {

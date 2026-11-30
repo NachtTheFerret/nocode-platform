@@ -157,8 +157,9 @@ export function inline(text: string, key = "i"): ReactNode[] {
 
 /**
  * The documentation written for a workflow or a route. Its headings sit under the one of its
- * section: # is a heading of level `level`, ## the next, ### the one after. Drawn again only when
- * its text changes, not at each read of the page that holds it.
+ * section: # is a heading of level `level`, ## the next, ### the one after; a # at h3 or above is
+ * larger than the text, the others are its size, in bold. Drawn again only when its text changes,
+ * not at each read of the page that holds it.
  */
 export const Markdown = memo(function Markdown({
   source,
@@ -174,9 +175,15 @@ export const Markdown = memo(function Markdown({
         const key = `b${index}`;
         switch (block.kind) {
           case "heading": {
-            const Tag = `h${Math.min(6, level + block.level - 1)}` as "h3";
+            const rank = Math.min(6, level + block.level - 1);
+            const Tag = `h${rank}` as "h3";
             return (
-              <Tag key={key} className="font-semibold">
+              <Tag
+                key={key}
+                // A # is larger than the text, at h3 or above only: never larger than the heading of
+                // its section (an h2 of that size), and not under a route's h3 of the text's size.
+                className={cn("font-semibold", block.level === 1 && rank <= 3 && "text-base")}
+              >
                 {inline(block.text, key)}
               </Tag>
             );

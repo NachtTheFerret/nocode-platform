@@ -585,6 +585,7 @@ export function FieldsEditor({
   inputFields,
   hint,
   caseInsensitive = false,
+  readOnly,
   disabled,
   onSet,
 }: {
@@ -597,7 +598,9 @@ export function FieldsEditor({
   names: readonly ScopeName[];
   inputFields: readonly string[];
   hint?: ReactNode;
-  /** Read only: nothing is added, changed or taken off. */
+  /** Read only: no field is added nor taken off, and the buttons that would are not shown. */
+  readOnly: boolean;
+  /** Nothing is added, changed or taken off: read only, or a merge on its way. */
   disabled: boolean;
   /** Sets a field, or takes it off (`value` undefined). */
   onSet: (name: string, value: ValueInput | undefined) => Promise<string | undefined>;
@@ -691,10 +694,7 @@ export function FieldsEditor({
       </h3>
       {hint !== undefined && <p className="-mt-1 text-xs text-muted-foreground">{hint}</p>}
       {fields && "code" in fields ? (
-        <p className="text-xs text-muted-foreground">
-          Écrit en code : <code className="font-mono break-all">{fields.code}</code>. Modifiez-le
-          dans la vue Code.
-        </p>
+        <InCode code={fields.code} then="Modifiez-le dans la vue Code." />
       ) : (
         <>
           {list.map((field, index) => (
@@ -713,11 +713,11 @@ export function FieldsEditor({
                   onCommit={(value) => onSet(field.name, value)}
                 />
               </div>
-              {!disabled && (
+              {!readOnly && (
                 <IconButton
                   label={`Retirer le champ ${field.name}`}
                   data-take-off=""
-                  disabled={waiting}
+                  disabled={waiting || disabled}
                   onClick={() =>
                     void takeOff(field.name, (list[index + 1] ?? list[index - 1])?.name)
                   }
@@ -782,13 +782,13 @@ export function FieldsEditor({
               </Button>
             </div>
           ) : (
-            !disabled && (
+            !readOnly && (
               <Button
                 ref={addButton}
                 variant="ghost"
                 size="sm"
                 className="self-start"
-                disabled={removing !== undefined}
+                disabled={removing !== undefined || disabled}
                 onClick={() => {
                   setAdding(free[0] ?? "");
                   setError(undefined);
@@ -812,6 +812,7 @@ function RequestValues({
   part,
   names,
   inputFields,
+  readOnly,
   disabled,
   onEdit,
 }: {
@@ -819,6 +820,7 @@ function RequestValues({
   part: PartAt;
   names: readonly ScopeName[];
   inputFields: readonly string[];
+  readOnly: boolean;
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
@@ -865,6 +867,7 @@ function RequestValues({
         caseInsensitive
         names={names}
         inputFields={inputFields}
+        readOnly={readOnly}
         disabled={disabled}
         onSet={set("headers")}
       />
@@ -880,6 +883,7 @@ function RequestValues({
           known={[]}
           names={names}
           inputFields={inputFields}
+          readOnly={readOnly}
           disabled={disabled}
           onSet={set("body")}
         />
@@ -908,13 +912,16 @@ export function PartValues({
   node,
   part,
   context,
+  readOnly,
   disabled,
   onEdit,
 }: {
   node: OutlineNode;
   part: PartAt;
   context: ValuesContext;
-  /** Read only: shown, nothing written. */
+  /** Read only: shown, no field added nor taken off, nothing written. */
+  readOnly: boolean;
+  /** Nothing written: read only, or a merge on its way, which keeps what is typed. */
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
@@ -924,8 +931,8 @@ export function PartValues({
   if (!hasValues(node)) return null;
   switch (node.kind) {
     case "if":
-      // Read only, the drawer shows the condition whole, once, as the code writes it.
-      return node.test && !disabled ? (
+      // Read only, the drawer shows the condition whole, once, as the code writes it, not here.
+      return node.test && !readOnly ? (
         <ValueEditor
           label="Condition"
           value={node.test}
@@ -944,6 +951,7 @@ export function PartValues({
           known={context.eventFields(node)}
           names={names}
           inputFields={inputFields}
+          readOnly={readOnly}
           disabled={disabled}
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "payload", name, value })}
         />
@@ -957,6 +965,7 @@ export function PartValues({
           names={names}
           inputFields={inputFields}
           hint="Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient."
+          readOnly={readOnly}
           disabled={disabled}
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "match", name, value })}
         />
@@ -968,6 +977,7 @@ export function PartValues({
           part={part}
           names={names}
           inputFields={inputFields}
+          readOnly={readOnly}
           disabled={disabled}
           onEdit={onEdit}
         />

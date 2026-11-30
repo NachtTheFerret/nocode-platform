@@ -14,7 +14,8 @@ export interface PageTab<Value extends string> {
 /**
  * The row of tabs of a `Tabs.Root`, under the heading of what it divides: the arrows go from one
  * tab to the next, and a line under the chosen tab slides to the next one (at once when the viewer
- * asks for less motion). Its root and its panels are its caller's.
+ * asks for less motion), drawn in Highlight in forced colours, where the text of the tabs is all
+ * one colour. Its root and its panels are its caller's.
  */
 export function TabList<Value extends string>({
   label,
@@ -49,7 +50,7 @@ export function TabList<Value extends string>({
           )}
         </Tabs.Tab>
       ))}
-      <Tabs.Indicator className="absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary transition-[translate,width] duration-base ease-move" />
+      <Tabs.Indicator className="absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary transition-[translate,width] duration-base ease-move motion-reduce:transition-none forced-colors:bg-[Highlight]" />
     </Tabs.List>
   );
 }

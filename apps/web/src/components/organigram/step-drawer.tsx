@@ -8,6 +8,7 @@ import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organi
 import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { Status } from "#src/components/ui/status";
 import { cn } from "#src/lib/utils";
 
 /** The parts whose settings the drawer writes. */
@@ -80,6 +81,7 @@ export function StepDrawer({
   notice,
   hidden = false,
   readOnly,
+  locked = false,
   values,
 }: {
   node: OutlineNode;
@@ -104,6 +106,11 @@ export function StepDrawer({
   hidden?: boolean;
   /** Why the file is read only here: a protected branch, a generated file. */
   readOnly?: string | undefined;
+  /**
+   * A merge on its way: the drawer stays as it is, its fields disabled, what is typed in them
+   * kept, and nothing is written.
+   */
+  locked?: boolean;
   /** What its values can refer to; none: they are only read. */
   values?: ValuesContext | undefined;
 }) {
@@ -142,6 +149,7 @@ export function StepDrawer({
   // Nothing runs after a return or a failure, and what undoes a step is placed in the code.
   const addsAfter = !undoing && node.kind !== "return" && node.kind !== "fail";
   const inside = placesIn(node);
+  const disabled = readOnly !== undefined || locked;
   const remove = async () => {
     if (!onEdit) return;
     setRemoving(true);
@@ -171,11 +179,11 @@ export function StepDrawer({
         </IconButton>
       </div>
       <div className="flex flex-col gap-5 overflow-auto p-4">
-        {notice && (
-          <p role="status" className="rounded-md bg-status-waiting/10 px-2 py-1.5 text-xs">
-            {notice}
-          </p>
-        )}
+        <Status>
+          {notice && (
+            <p className="rounded-md bg-status-waiting/10 px-2 py-1.5 text-xs">{notice}</p>
+          )}
+        </Status>
         {onEdit &&
           // Read only, an if has nothing here: its condition is the « Condition » row below.
           (SETTINGS.has(node.kind) ||
@@ -189,16 +197,12 @@ export function StepDrawer({
                   node={node}
                   part={part}
                   context={values}
-                  disabled={readOnly !== undefined}
+                  readOnly={readOnly !== undefined}
+                  disabled={disabled}
                   onEdit={onEdit}
                 />
               )}
-              <PartSettings
-                node={node}
-                part={part}
-                disabled={readOnly !== undefined}
-                onEdit={onEdit}
-              />
+              <PartSettings node={node} part={part} disabled={disabled} onEdit={onEdit} />
             </section>
           )}
         <dl className="flex flex-col gap-4">
@@ -255,6 +259,7 @@ export function StepDrawer({
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={locked}
                     onClick={() =>
                       onAdd(node, (found) => ({ after: found.at.from }), `Après ${title}.`)
                     }
@@ -267,6 +272,7 @@ export function StepDrawer({
                     key={label}
                     variant="outline"
                     size="sm"
+                    disabled={locked}
                     onClick={() =>
                       onAdd(
                         node,
@@ -300,7 +306,7 @@ export function StepDrawer({
                   <Button
                     variant="destructive"
                     size="sm"
-                    disabled={busy || removing}
+                    disabled={busy || removing || locked}
                     onClick={() => void remove()}
                   >
                     <Trash2 aria-hidden /> Oui, supprimer
@@ -322,6 +328,7 @@ export function StepDrawer({
                 variant="ghost"
                 size="sm"
                 className="self-start text-destructive hover:text-destructive"
+                disabled={locked}
                 onClick={() => {
                   setRemoval(undefined);
                   setConfirming(true);

@@ -120,9 +120,16 @@ export function ElementHeading({ element }: { element: IndexedElement }) {
       <span className="shrink-0 rounded border bg-muted px-1.5 text-xs font-medium">
         {KIND_WORDS[element.kind]}
       </span>
-      {identity !== undefined && <span className="truncate font-mono text-xs">{identity}</span>}
+      {/* Cut when the row is short: whole on hover. */}
+      {identity !== undefined && (
+        <span className="truncate font-mono text-xs" title={identity}>
+          {identity}
+        </span>
+      )}
       {label !== undefined && (
-        <span className="truncate text-xs text-muted-foreground">{label}</span>
+        <span className="truncate text-xs text-muted-foreground" title={label}>
+          {label}
+        </span>
       )}
       <TriggerChip element={element} />
     </span>

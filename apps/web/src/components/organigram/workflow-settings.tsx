@@ -13,7 +13,9 @@ import {
 import { Button } from "#src/components/ui/button";
 import { FieldError } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
+import { Status } from "#src/components/ui/status";
 import { Switch } from "#src/components/ui/switch";
+import { fileName } from "#src/lib/files";
 
 // The settings of a workflow (maquette V2-workflow-reglages), written in its `@Workflow({ … })`
 // or the object `defineWorkflow` is given, as the settings of a part are: the writer changes the
@@ -149,16 +151,12 @@ function ReadOnlyField({ label, value, hint }: { label: string; value: string; h
   );
 }
 
-/** The fields of `old` that `next` has not, in the order of `old`. */
-const lacking = (old: StartedBy | undefined, next: KnownEvent) =>
-  old ? old.fields.filter((field) => !next.fields.includes(field)) : [];
-
 /**
  * The event that starts it, picked among those of its application. Changed, it says which fields
- * of the old event the new one has not: the code of the workflow that reads them no longer
- * compiles, and only the Code view changes it. Read only when the reader does not read its input
- * as that event's (`inputOf`): a schema of its own, none, a `...` or a computed key after them
- * that may give them, a run whose input is typed by hand. The writer would refuse any.
+ * of the event the code was written for the new one has not, after one change or several: the
+ * code of the workflow that reads them no longer compiles, and only the Code view changes it.
+ * Read only when the reader does not read its input as that event's schema (`inputOf` says
+ * why): the writer would refuse any change.
  */
 function EventChoice({
   workflow,
@@ -176,9 +174,10 @@ function EventChoice({
   onEdit: MakeEdit;
 }) {
   const { trigger } = workflow;
-  // What the last choice that landed lacks: said while the code has that event, not once it is
-  // back on another (a draft given up, Ctrl Z in the Code view), and again if it comes back.
-  const [lost, setLost] = useState<{ event: string; from: string; fields: string[] }>();
+  // What the last choice that landed lacks of the event the code was written for: said while the
+  // code has that choice, not once it is back on another (a draft given up, Ctrl Z in the Code
+  // view), and again if it comes back.
+  const [lost, setLost] = useState<{ event: string; from: StartedBy; fields: string[] }>();
   if (trigger.type !== "event") return null;
   if (workflow.inputOf !== "event") {
     return (
@@ -204,8 +203,10 @@ function EventChoice({
         onChoose={async (name) => {
           const event = events.find((known) => known.name === name);
           if (!event) return "Cet événement n'est pas dans l'application.";
-          const from = started;
-          const fields = lacking(from, event);
+          // While what a choice lacks is said, the code still reads the event it was written for,
+          // not the one it names now: a new choice is weighed against that one.
+          const from = shown?.from ?? started;
+          const fields = from?.fields.filter((field) => !event.fields.includes(field)) ?? [];
           const why = await onEdit({
             kind: "workflow-event",
             workflow: index,
@@ -213,26 +214,23 @@ function EventChoice({
           });
           // A choice refused leaves the code, and what is said of it, as they were.
           if (why === undefined) {
-            setLost(
-              from && fields.length > 0 ? { event: name, from: from.name, fields } : undefined,
-            );
+            setLost(from && fields.length > 0 ? { event: name, from, fields } : undefined);
           }
           return why;
         }}
       />
-      {/* Said as it comes: the change it asks for is in the code. Empty, it is drawn out of the
-          flow, not hidden: a screen reader has it before its text, and reads that text. */}
-      <div role="status" className="empty:sr-only">
+      {/* Said as it comes: the change it asks for is in the code. */}
+      <Status>
         {shown && (
           <p className="rounded-md border border-status-waiting/40 bg-status-waiting/10 px-3 py-2 text-xs">
             <span className="font-mono">{shown.event}</span> n'a pas{" "}
             {several ? "les champs" : "le champ"}{" "}
             <span className="font-mono">{shown.fields.join(", ")}</span> de{" "}
-            <span className="font-mono">{shown.from}</span> : le code de ce workflow qui{" "}
+            <span className="font-mono">{shown.from.name}</span> : le code de ce workflow qui{" "}
             {several ? "les" : "le"} lit ne se compilera plus. Corrigez-le dans la vue Code.
           </p>
         )}
-      </div>
+      </Status>
     </div>
   );
 }
@@ -266,8 +264,7 @@ export function WorkflowSettings({
   const disabled = readOnly !== undefined;
   const { trigger } = workflow;
   // Its input is the schema of the event that starts it: it changes in the file of that event.
-  const fromEvent = trigger.type === "event" && workflow.inputOf === "event";
-  const file = workflow.path.slice(workflow.path.lastIndexOf("/") + 1);
+  const fromEvent = workflow.inputOf === "event";
   return (
     <div className="flex max-w-3xl flex-col gap-4 p-4">
       <p className="text-xs text-muted-foreground">
@@ -276,7 +273,7 @@ export function WorkflowSettings({
         <code className="font-mono">
           {workflow.form === "define" ? "defineWorkflow(…)" : "@Workflow(…)"}
         </code>
-        , la forme que suit <code className="font-mono">{file}</code>.
+        , la forme que suit <code className="font-mono">{fileName(workflow.path)}</code>.
       </p>
       <Card icon={Zap} title="Déclencheur">
         <p className="text-sm">

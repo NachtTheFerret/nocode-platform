@@ -77,7 +77,8 @@ class DraftQueue {
    * first: the server merges a draft that holds it. A save pushed while the server merges runs
    * after the merge, and would undo it: whoever merges holds the `lock` meanwhile, and no pane of
    * the file takes an edit, the one that asked or one opened again. True once it ran, false when a
-   * later write took its place; rejects with its error.
+   * later write took its place; rejects with its error, or with that of the save on its way when
+   * it fails: the server would merge a draft without the text it held.
    */
   merge(job: Job) {
     const before = this.waiting?.kind === "save" ? this.waiting.job : undefined;
@@ -103,6 +104,11 @@ class DraftQueue {
     while (this.waiting !== undefined) {
       const { job, kind, settle, fail } = this.waiting;
       this.waiting = undefined;
+      // A merge after a save that failed would drop the text it held: refused with its error.
+      if (kind === "merge" && outcome.state === "failed") {
+        fail?.(outcome.error);
+        continue;
+      }
       try {
         await job();
         // A draft given up is no draft saved: nothing to say of it.

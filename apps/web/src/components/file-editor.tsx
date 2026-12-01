@@ -28,6 +28,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
 import { languageServer as languageServerOf } from "#src/components/language-server";
 import { type FramedOutline, setOutline, stepFrames } from "#src/components/step-frames";
+import { changeBetween } from "#src/lib/change-between";
 import type { FileLanguage } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
 
@@ -227,24 +228,8 @@ export default function FileEditor({
       replace: (next) => {
         const current = editor.state.doc.toString();
         if (current === next) return;
-        let start = 0;
-        while (start < current.length && start < next.length && current[start] === next[start]) {
-          start += 1;
-        }
-        let end = 0;
-        while (
-          end < current.length - start &&
-          end < next.length - start &&
-          current[current.length - 1 - end] === next[next.length - 1 - end]
-        ) {
-          end += 1;
-        }
         editor.dispatch({
-          changes: {
-            from: start,
-            to: current.length - end,
-            insert: next.slice(start, next.length - end),
-          },
+          changes: changeBetween(current, next),
           // A step of its own in the history: Ctrl Z takes back the edit, not the typing before.
           annotations: isolateHistory.of("full"),
           userEvent: "input.visual",
@@ -265,16 +250,19 @@ export default function FileEditor({
     return () => editor.destroy();
   }, []);
 
-  // Its text set from outside (put back as read, merged): the editor follows, and its history
-  // starts afresh. The steps before it were made in a text the draft no longer holds: Ctrl Z would
-  // bring that text back (the merge taken back), or write it once more over the new one.
+  // Its text set from outside (put back as read, merged): the editor takes what differs, the caret
+  // and the folds out of it kept, and its history starts afresh. The steps before it were made in
+  // a text the draft no longer holds: Ctrl Z would bring that text back (the merge taken back), or
+  // write it once more over the new one. Compared as the editor holds it, its lines ended by \n: a
+  // file written with \r\n is the text it shows, not one to save again.
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
     const current = editor.state.doc.toString();
-    if (current === text) return;
+    const next = editor.state.toText(text).toString();
+    if (current === next) return;
     editor.dispatch({
-      changes: { from: 0, to: current.length, insert: text },
+      changes: changeBetween(current, next),
       effects: past.current.reconfigure([]),
     });
     editor.dispatch({ effects: past.current.reconfigure(history()) });

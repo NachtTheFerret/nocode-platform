@@ -496,6 +496,105 @@ describe("the drafts of the editor", () => {
     expect(saves).toEqual([]);
   });
 
+  it("keeps the caret on its line when a text set from outside changes another one", async () => {
+    resetDrafts();
+    const path = "apps/api/app.module.ts";
+    serverDrafts.set(path, { content: MODULE.replace("@nestjs/common", "@nestjs/core") });
+    const screen = await renderApp(`${editor}?path=${path}`);
+    await expect.poll(editorText).toContain("@nestjs/core");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    // On the line of the class: the draft differs on the first.
+    await userEvent.keyboard("{Control>}{End}{/Control}{ArrowUp}");
+    await expect.element(screen.getByText("Ln 4, Col 1")).toBeVisible();
+    await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+    await expect.poll(editorText).toContain("@nestjs/common");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect.element(screen.getByText("Ln 4, Col 1")).toBeVisible();
+  });
+
+  it("opens a file written with CRLF without saving it as a draft", async () => {
+    resetDrafts();
+    files["notes.txt"] = "première\r\nseconde\r\n";
+    onTestFinished(() => {
+      delete files["notes.txt"];
+    });
+    const screen = await renderApp(`${editor}?path=notes.txt`);
+    await expect.poll(editorText).toContain("seconde");
+    await expect.element(screen.getByText("UTF-8 · CRLF")).toBeVisible();
+    // Past the pause before a save.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(saves).toEqual([]);
+  });
+
+  it("reads the file again once what is typed is the file as read: given up, or committed", async () => {
+    const path = "apps/api/app.module.ts";
+    for (const way of ["given up", "committed"]) {
+      resetDrafts();
+      // The file on the branch: ours once committed, then a teammate's.
+      let read = { content: MODULE, sha: SHA, commit: HEAD };
+      worker.use(
+        http.get("*/projects/:projectId/repository/file", ({ request }) =>
+          new URL(request.url).searchParams.get("path") === path
+            ? HttpResponse.json({
+                branch: "main",
+                path,
+                ...read,
+                size: read.content.length,
+                encoding: "utf-8",
+              })
+            : undefined,
+        ),
+        http.post("*/projects/:projectId/repository/commits", () => {
+          read = {
+            content: serverDrafts.get(path)!.content!,
+            sha: "c".repeat(40),
+            commit: "d".repeat(40),
+          };
+          serverDrafts.delete(path);
+          return HttpResponse.json(
+            { branch: "main", commit: read.commit, parent: HEAD, pushed: true, committed: [path] },
+            { status: 201 },
+          );
+        }),
+      );
+      const screen = await renderApp(`${editor}?path=${path}`);
+      await expect.poll(editorText).toContain("AppModule");
+      document.querySelector<HTMLElement>(".cm-content")!.focus();
+      await userEvent.keyboard("// essai");
+      await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+      if (way === "given up") {
+        await userEvent.keyboard("{Backspace}".repeat(8));
+        await expect.poll(() => discards).toEqual([path]);
+      } else {
+        await screen.getByRole("button", { name: "Changements · 1" }).click();
+        const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+        await dialog.getByRole("textbox", { name: "Message du commit" }).fill("chore: essai");
+        await dialog.getByRole("textbox", { name: "Auteur" }).fill("Ada");
+        await dialog.getByRole("textbox", { name: "E-mail de l'auteur" }).fill("ada@example.com");
+        await dialog.getByRole("button", { name: "Commiter 1 fichier" }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+      }
+      await expect.element(screen.getByRole("treeitem", { name: "app.module.ts" })).toBeVisible();
+
+      // A teammate commits to the file: read again, it is in the code, and what is typed then is
+      // saved on it, not on the file of before.
+      read = {
+        content: `// collègue\n${read.content}`,
+        sha: "e".repeat(40),
+        commit: "f".repeat(40),
+      };
+      await screen.getByRole("button", { name: "Relire" }).click();
+      await expect.poll(editorText, { message: way }).toContain("// collègue");
+      const before = saves.length;
+      document.querySelector<HTMLElement>(".cm-content")!.focus();
+      await userEvent.keyboard("z");
+      await expect.poll(() => saves.length, { message: way }).toBeGreaterThan(before);
+      expect(saves.at(-1), way).toMatchObject({ base: "f".repeat(40), baseSha: "e".repeat(40) });
+      expect((saves.at(-1) as { content: string }).content, way).toContain("// collègue");
+      await screen.unmount();
+    }
+  });
+
   it("gives the draft up after the save on its way, when the text is back to the file", async () => {
     resetDrafts();
     holdSaves = true;
@@ -691,6 +790,35 @@ describe("the drafts of the editor", () => {
     await expect.element(screen.getByRole("treeitem", { name: "package.json" })).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 900));
     expect(serverDrafts.size).toBe(0);
+  });
+
+  it("says nothing more of a merge that failed once its draft is given up in Changements", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n', stale: true });
+    worker.use(
+      http.post(
+        "*/projects/:projectId/repository/drafts/merge",
+        () =>
+          HttpResponse.json(
+            { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+            { status: 503 },
+          ),
+        { once: true },
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=package.json`);
+    await expect.poll(editorText).toContain('"name": "brouillon"');
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    await expect.element(screen.getByText(/^Fusion impossible/)).toBeVisible();
+
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await dialog.getByRole("button", { name: "Abandonner ce changement" }).click();
+    await expect.poll(() => discards).toEqual(["package.json"]);
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+    await expect.poll(editorText).toContain('"name": "boutique"');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(screen.getByText(/Fusion impossible/).query()).toBeNull();
   });
 
   it("says in Changements a file the branch deleted, and a binary file", async () => {

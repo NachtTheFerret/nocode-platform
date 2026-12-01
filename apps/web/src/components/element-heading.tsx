@@ -6,7 +6,7 @@ import {
   resolveWorkflow,
 } from "@repo/element-index";
 import { Zap } from "lucide-react";
-import { useDeferredValue, useMemo } from "react";
+import { type ReactNode, useDeferredValue, useMemo } from "react";
 
 import { cn } from "#src/lib/utils";
 
@@ -86,8 +86,10 @@ type Trigger =
 
 /**
  * How a workflow starts: `order.created`, `POST /orders`, by hand. Whole, unless it `shrinks`
- * with the names beside it when the row is short: cut then, whole on hover. An event keeps three
- * letters at least, or goes, its icon alone left: never a letter that would read as its name.
+ * with the names beside it when the row is short: cut then, whole on hover, down to its icon or
+ * three letters, under which it goes out of sight, all of it. An event keeps three letters at
+ * least, or goes, its icon alone left: never a letter that would read as its name, nor a sliver
+ * of a chip.
  */
 export function TriggerChip({
   element,
@@ -98,35 +100,57 @@ export function TriggerChip({
 }) {
   const { trigger } = element;
   if (element.kind !== "workflow" || trigger === undefined) return null;
-  // Shrunk below its icon and three letters, the event goes to a second line, out of sight.
+  // Shrunk below its icon and three letters, the event goes to a second line of the chip, out of
+  // sight.
   const chip = cn(
     "inline-flex items-center gap-1 rounded border px-1.5 font-mono text-xs",
-    shrinks ? "h-[calc(1rem+2px)] min-w-0 flex-wrap content-start overflow-hidden" : "shrink-0",
+    shrinks ? "h-[calc(1rem+2px)] max-w-max flex-wrap content-start overflow-hidden" : "shrink-0",
   );
-  if (trigger.type === "event") {
-    return trigger.event === undefined ? null : (
-      <span className={chip} title={`Lancé par l'événement ${trigger.event}`}>
-        {/* As high as a line: alone on it, it stays in the middle of the chip. */}
-        <Zap aria-hidden className="h-4 w-3 shrink-0 text-muted-foreground" />
-        <span className={cn("truncate", shrinks && "min-w-[3ch] flex-[1_1_3ch]")}>
-          {trigger.event}
-        </span>
+  // Below its floor, its flex basis, the chip goes whole to a second line, out of sight.
+  const fits = (shown: ReactNode) =>
+    shrinks ? (
+      <span className="flex h-[calc(1rem+2px)] min-w-0 flex-wrap content-start overflow-hidden">
+        {/* As high as the line: alone on it, it keeps the second out of sight. */}
+        <span aria-hidden className="h-full" />
+        {shown}
       </span>
+    ) : (
+      shown
     );
+  if (trigger.type === "event") {
+    return trigger.event === undefined
+      ? null
+      : fits(
+          <span
+            // Its floor: its icon, its padding and its border.
+            className={cn(chip, shrinks && "flex-[1_1_calc(0.75rem+14px)]")}
+            title={`Lancé par l'événement ${trigger.event}`}
+          >
+            {/* As high as a line: alone on it, it stays in the middle of the chip. */}
+            <Zap aria-hidden className="h-4 w-3 shrink-0 text-muted-foreground" />
+            <span className={cn("truncate", shrinks && "min-w-[3ch] flex-[1_1_3ch]")}>
+              {trigger.event}
+            </span>
+          </span>,
+        );
   }
+  // Its floor: three letters, its padding and its border.
+  const words = cn(chip, shrinks && "flex-[1_1_calc(3ch+14px)]");
   if (trigger.type === "http") {
     const route = [trigger.method, trigger.path].filter(Boolean).join(" ");
-    return (
-      <span className={chip} title={`Lancé par une requête HTTP${route ? ` : ${route}` : ""}`}>
+    return fits(
+      <span className={words} title={`Lancé par une requête HTTP${route ? ` : ${route}` : ""}`}>
         <span className="truncate">{route || "HTTP"}</span>
-      </span>
+      </span>,
     );
   }
-  return trigger.type === "manual" ? (
-    <span className={chip} title="Lancé à la main">
-      <span className="truncate">manuel</span>
-    </span>
-  ) : null;
+  return trigger.type === "manual"
+    ? fits(
+        <span className={words} title="Lancé à la main">
+          <span className="truncate">manuel</span>
+        </span>,
+      )
+    : null;
 }
 
 /** In the header of an element file: its kind, its identity, its name and, for a workflow, its trigger. */

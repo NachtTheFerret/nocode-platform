@@ -2512,16 +2512,16 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     const screen = await open(PAY_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();
     await screen.getByRole("textbox", { name: "Nom" }).fill("Payer");
+    const regions = new Set(document.querySelectorAll('[role="status"]'));
     await screen.getByRole("button", { name: "Fusionner" }).click();
     // The name is in the draft: the merge failed, not the save, and it is offered again.
     await expect.poll(() => draft.stored, SOON).toContain('name: "Payer",');
-    await expect
-      .element(
-        screen.getByText(
-          "Fusion impossible : Le serveur d'exécution ne répond pas : réessayez dans un instant.",
-        ),
-      )
-      .toBeVisible();
+    const failed = screen.getByText(
+      "Fusion impossible : Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+    );
+    await expect.element(failed).toBeVisible();
+    // Said as it comes: in a live region that was there before it.
+    expect(regions.has(failed.element().closest('[role="status"]')!)).toBe(true);
     expect(screen.getByText(/Brouillon non enregistré/).query()).toBeNull();
     const again = screen.getByRole("button", { name: "Fusionner" });
     await expect.element(again).toBeEnabled();
@@ -2563,6 +2563,96 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     expect(screen.getByRole("button", { name: "Fusionner" }).query()).toBeNull();
   });
 
+  it("says how « Fusionner » went, and leaves the focus in the pane once its notice goes", async () => {
+    staleDraft();
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const regions = new Set(document.querySelectorAll('[role="status"]'));
+    const merge = screen.getByRole("button", { name: "Fusionner" });
+    await merge.click();
+    const said = screen.getByText("Fusionné sans conflit avec le code de la branche.");
+    await expect.element(said, SOON).toBeVisible();
+    expect(regions.has(said.element().closest('[role="status"]')!)).toBe(true);
+    // The notice of the stale draft goes, its button with the focus: the tab in sight takes it,
+    // not the page.
+    await expect.element(screen.getByRole("button", { name: /^Fusion/ })).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Réglages" }).element());
+  });
+
+  it("keeps « Fusionner » offered once what is typed in a stale draft is saved, and merges it", async () => {
+    const draft = staleDraft();
+    // A name written in Réglages, or a key in the code: saved, the draft still behind the branch.
+    for (const way of ["name", "code"]) {
+      draft.stored = PAY;
+      draft.stale = true;
+      draft.merged.length = 0;
+      const screen = await open(PAY_ORDER);
+      const typed = way === "name" ? 'name: "Payer",' : "// typed";
+      if (way === "name") {
+        await screen.getByRole("tab", { name: "Réglages" }).click();
+        await screen.getByRole("textbox", { name: "Nom" }).fill("Payer");
+        await userEvent.keyboard("{Enter}");
+      } else {
+        await screen.getByRole("button", { name: "Code", exact: true }).click();
+        await userEvent.click(document.querySelector(".cm-content")!);
+        await userEvent.keyboard(`{Control>}{End}{/Control}${typed}`);
+      }
+      await expect.poll(() => draft.stored, SOON).toContain(typed);
+      const merge = screen.getByRole("button", { name: "Fusionner" });
+      await expect.element(merge, SOON).toBeEnabled();
+      await merge.click();
+      await expect.poll(code, SOON).toContain("version: 2");
+      expect(code(), way).toContain(typed);
+      expect(draft.merged, way).toHaveLength(1);
+      expect(draft.merged[0], way).toContain(typed);
+      await screen.unmount();
+    }
+  });
+
+  it("merges nothing after a save on its way as « Fusionner » is clicked fails: the merge would drop it", async () => {
+    const draft = staleDraft(300);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(() => release());
+    let sent = false;
+    worker.use(
+      http.put(
+        "*/projects/:projectId/repository/drafts",
+        async () => {
+          sent = true;
+          await held;
+          return HttpResponse.json(
+            { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+            { status: 503 },
+          );
+        },
+        { once: true },
+      ),
+    );
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("button", { name: "Code", exact: true }).click();
+    await userEvent.click(document.querySelector(".cm-content")!);
+    await userEvent.keyboard("{Control>}{End}{/Control}// typed");
+    // Its save is on its way, nothing more waits: « Fusionner » is offered, and waits for it.
+    await expect.poll(() => sent, SOON).toBe(true);
+    await screen.getByRole("button", { name: "Fusionner" }).click();
+    release();
+    await expect
+      .element(
+        screen.getByText(
+          "Brouillon non enregistré : Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+        ),
+      )
+      .toBeVisible();
+    await pause(600);
+    expect(draft.merged).toHaveLength(0);
+    expect(code()).toContain("// typed");
+    expect(screen.getByRole("button", { name: "Fusionner" }).query()).toBeNull();
+  });
+
   it("writes the documentation typed as « Fusionner » starts before the server merges: nothing waits under the lock, the file left meanwhile", async () => {
     const draft = staleDraft(2500);
     const screen = await open(PAY_ORDER);
@@ -2582,7 +2672,16 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     release();
     await expect.element(source).toHaveAttribute("readonly");
     expect(code()).toContain('description: "ab",');
-    // Another file, while the server merges: nothing of this one waits to be written.
+    // Another file, while the server merges: nothing of this one waits to be written, and no loss
+    // is said, not even for the moment a notice shows.
+    let lossSaid = false;
+    const watch = new MutationObserver(() => {
+      if (document.body.textContent?.includes("La documentation tapée pendant la fusion")) {
+        lossSaid = true;
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    onTestFinished(() => watch.disconnect());
     await screen.router.navigate({
       to: "/projects/$project/editor",
       params: { project: "boutique" },
@@ -2592,7 +2691,7 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     expect(draft.merged[0]).toContain('description: "ab",');
     await expect.poll(() => draft.stored, SOON).toContain("version: 2");
     expect(draft.stored).toContain('description: "ab",');
-    expect(screen.getByText(/La documentation tapée pendant la fusion/).query()).toBeNull();
+    expect(lossSaid).toBe(false);
   });
 
   it("says the documentation that waits under the lock lost when the file is left during the merge", async () => {
@@ -2745,63 +2844,140 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
   it("keeps some of a workflow's slug and name in sight at the narrowest editor, whole on hover", async () => {
     await browser.viewport(1024, 768);
     onTestFinished(() => browser.viewport(1280, 800));
-    const screen = await open(PAY_ORDER);
-    await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
-    const heading = document.querySelector<HTMLElement>('[data-element="workflow"]')!;
-    const widthOf = (title: string) =>
-      heading.querySelector(`[title="${title}"]`)!.getBoundingClientRect().width;
-    // In the pile, then in the code, whose « Chercher » takes room in the row.
-    for (const view of ["pile", "code"]) {
-      if (view === "code") {
-        await screen.getByRole("button", { name: "Code", exact: true }).click();
-        await expect
-          .element(screen.getByRole("button", { name: "Chercher dans le fichier" }))
-          .toBeVisible();
-      }
-      const room = heading.parentElement!.getBoundingClientRect().right;
-      // Cut, but drawn: a hover gives the rest. The folder gives way first.
-      for (const title of ["pay-order", "Payer une commande"]) {
-        expect(widthOf(title), `${view}: ${title}`).toBeGreaterThanOrEqual(16);
-      }
-      // The event keeps three letters at least, or goes out of sight, its icon left: never a
-      // letter alone, which would read as its name.
-      const chip = heading.querySelector<HTMLElement>('[title^="Lancé par"]')!;
-      const event = chip.lastElementChild!.getBoundingClientRect();
-      if (event.top < chip.getBoundingClientRect().bottom - 2) {
-        expect(event.width, `${view}: order.paid`).toBeGreaterThanOrEqual(16);
-      }
-      // Nothing goes past the room of the names, under « Vue du workflow ».
-      for (const child of heading.children) {
-        expect(
-          child.getBoundingClientRect().right,
-          `${view}: ${child.textContent}`,
-        ).toBeLessThanOrEqual(room + 0.5);
+    const { drafts } = keepDrafts();
+    // Started by an event, then by a route.
+    for (const [path, text, names] of [
+      [PAY_ORDER, PAY, ["pay-order", "Payer une commande"]],
+      [CHARGE_ORDER, CHARGE, ["charge-order", "Débiter une commande"]],
+    ] as const) {
+      // Without a draft, then with one, whose controls take room in the row.
+      for (const drafted of [false, true]) {
+        if (drafted) drafts.set(path, text);
+        const screen = await open(path);
+        await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
+        if (drafted) {
+          await expect
+            .element(screen.getByRole("button", { name: "Abandonner le brouillon" }))
+            .toBeVisible();
+        }
+        const heading = document.querySelector<HTMLElement>('[data-element="workflow"]')!;
+        const row = heading.parentElement!;
+        // What has no room is cut there, never drawn under « Vue du workflow » or « Brouillon ».
+        expect(getComputedStyle(row).overflowX).toBe("hidden");
+        /** How wide `element` is in sight, through every box that clips it in the row. */
+        const seen = (element: Element) => {
+          let { left, right, top, bottom } = element.getBoundingClientRect();
+          for (let box = element.parentElement; box && box !== row.parentElement;) {
+            const style = getComputedStyle(box);
+            if (style.overflowX !== "visible") {
+              const clip = box.getBoundingClientRect();
+              left = Math.max(left, clip.left + parseFloat(style.borderLeftWidth));
+              right = Math.min(right, clip.right - parseFloat(style.borderRightWidth));
+              top = Math.max(top, clip.top + parseFloat(style.borderTopWidth));
+              bottom = Math.min(bottom, clip.bottom - parseFloat(style.borderBottomWidth));
+            }
+            box = box.parentElement;
+          }
+          return bottom > top ? Math.max(0, right - left) : 0;
+        };
+        // In the pile, then in the code, whose « Chercher » takes room in the row.
+        for (const view of ["pile", "code"]) {
+          if (view === "code") {
+            await screen.getByRole("button", { name: "Code", exact: true }).click();
+            await expect
+              .element(screen.getByRole("button", { name: "Chercher dans le fichier" }))
+              .toBeVisible();
+          }
+          // The narrowest editor, then a little wider: the room the row leaves the chip grows.
+          for (let width = 1024; width <= 1120; width += 8) {
+            await browser.viewport(width, 768);
+            const at = `${names[0]}, ${drafted ? "draft" : "no draft"}, ${view}, ${width} px`;
+            // Cut, but drawn: a hover gives the rest. The folder gives way first.
+            expect(seen(row.firstElementChild!), `${at}: the file`).toBeGreaterThanOrEqual(32);
+            for (const title of names) {
+              const name = heading.querySelector(`[title="${title}"]`)!;
+              expect(seen(name), `${at}: ${title}`).toBeGreaterThanOrEqual(16);
+            }
+            // The chip is whole, or out of sight: never a sliver of it. Its event keeps three
+            // letters at least, or goes, its icon left; its route is never under three letters.
+            const chip = heading.querySelector<HTMLElement>('[title^="Lancé par"]')!;
+            const { width: whole } = chip.getBoundingClientRect();
+            const shown = seen(chip);
+            expect(shown < 0.5 || shown > whole - 0.5, `${at}: ${shown} of the chip`).toBe(true);
+            if (shown > 0.5) {
+              // Its icon, its padding and its border.
+              const icon = chip.querySelector("svg");
+              if (icon) {
+                expect(whole, `${at}: the chip`).toBeGreaterThanOrEqual(
+                  icon.getBoundingClientRect().width + 14 - 0.5,
+                );
+              }
+              const words = seen(chip.lastElementChild!);
+              if (!icon || words > 0) {
+                expect(words, `${at}: ${chip.textContent}`).toBeGreaterThanOrEqual(16);
+              }
+            }
+            // Without a draft, at the narrowest editor, all of it has room.
+            if (!drafted && width === 1024) {
+              for (const child of heading.children) {
+                expect(seen(child), `${at}: ${child.textContent}`).toBeGreaterThanOrEqual(
+                  child.getBoundingClientRect().width - 0.5,
+                );
+              }
+            }
+          }
+          await browser.viewport(1024, 768);
+        }
+        await screen.unmount();
       }
     }
   });
 
   it("cuts the folder of a workflow's file before its names, all of them whole while it can", async () => {
+    onTestFinished(() => browser.viewport(1280, 800));
     const screen = await open(PAY_ORDER);
     await expect.element(screen.getByRole("group", { name: "Vue du workflow" })).toBeVisible();
     const heading = document.querySelector<HTMLElement>('[data-element="workflow"]')!;
     const file = screen.getByRole("heading", { level: 1, name: "pay-order.workflow.ts" }).element();
-    const folder = file.nextElementSibling!;
-    expect(folder.textContent).toBe("apps/api/src/orders/workflows");
+    // The folder, in a box of one line that hides what goes to a second.
+    const box = file.nextElementSibling!;
+    const folder = box.lastElementChild!;
+    expect(box.textContent).toBe("apps/api/src/orders/workflows");
     // Its whole path on hover, the folder gone or not.
     expect(file.getAttribute("title")).toBe(PAY_ORDER);
-    // The row is short of room: the folder gives it, cut and still drawn…
-    expect(folder.scrollWidth).toBeGreaterThan(folder.clientWidth);
-    expect(folder.clientWidth).toBeGreaterThan(0);
-    // …and the name of the file, its slug, its name and its event are whole.
+    const letters = (3 * folder.scrollWidth) / folder.textContent!.length;
     const event = heading.querySelector('[title^="Lancé par"] > .truncate')!;
-    for (const whole of [
+    const names = [
       file,
       heading.querySelector('[title="pay-order"]')!,
       heading.querySelector('[title="Payer une commande"]')!,
       event,
-    ]) {
-      expect(whole.scrollWidth, whole.textContent!).toBeLessThanOrEqual(whole.clientWidth);
+    ];
+    const { top } = file.getBoundingClientRect();
+    const states = new Set<string>();
+    // From a row with no room for it to one with all it needs.
+    for (let width = 1180; width <= 1460; width += 4) {
+      await browser.viewport(width, 800);
+      const at = `${width} px`;
+      // The names keep their line, the folder there or not.
+      expect(file.getBoundingClientRect().top, at).toBe(top);
+      const shown = folder.getBoundingClientRect();
+      if (shown.width < 0.5 || shown.top >= box.getBoundingClientRect().bottom - 0.5) {
+        states.add("gone");
+        continue;
+      }
+      // In sight, three letters at least: never one alone, which would read as a word.
+      expect(shown.width, at).toBeGreaterThanOrEqual(letters - 0.5);
+      states.add(folder.scrollWidth > folder.clientWidth ? "cut" : "whole");
+      // The folder gives way first: the name of the file, its slug, its name and its event are
+      // whole while it is there.
+      for (const whole of names) {
+        expect(whole.scrollWidth, `${at}: ${whole.textContent}`).toBeLessThanOrEqual(
+          whole.clientWidth,
+        );
+      }
     }
+    expect([...states]).toEqual(["gone", "cut", "whole"]);
   });
 
   it("writes its name, and says nothing when a run that fails undoes, the default", async () => {
@@ -3682,25 +3858,33 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
 
   it("merges a draft with what its source holds, « Fusionner » reached with the keyboard before the pause ends", async () => {
     const draft = staleDraft();
-    const { screen, source } = await documentation();
-    await source.click();
-    // The write the field sends as it is left waits for the formatter: the notice and its button
-    // stay until it lands.
-    const release = holdFormat();
-    await userEvent.keyboard("x{Shift>}{Tab}{Tab}{Tab}{/Shift}");
-    expect(document.activeElement?.textContent).toContain("Fusionner");
-    await userEvent.keyboard("{Enter}");
-    await pause(400);
-    release();
-    await expect.poll(code, SOON).toContain("version: 2");
-    await pause(1500);
-    expect(code()).toContain('description: "x",');
-    expect(draft.stored).toContain("version: 2");
-    expect(draft.stored).toContain('description: "x",');
-    expect(draft.merged).toHaveLength(1);
-    expect(draft.merged[0]).toContain('description: "x",');
-    await expect.element(source).toHaveValue("x");
-    expect(screen.getByText(/Le code change encore/).query()).toBeNull();
+    // The write the field sends as it is left lands on the way to the button, or waits for the
+    // formatter: the button stays either way, and the merge waits for the write.
+    for (const held of [false, true]) {
+      draft.stored = PAY;
+      draft.stale = true;
+      draft.merged.length = 0;
+      const { screen, source } = await documentation();
+      await source.click();
+      const release = held ? holdFormat() : undefined;
+      await userEvent.keyboard("x{Shift>}{Tab}{Tab}{Tab}{/Shift}");
+      expect(document.activeElement?.textContent, `held: ${held}`).toContain("Fusionner");
+      await userEvent.keyboard("{Enter}");
+      if (release) {
+        await pause(400);
+        release();
+      }
+      await expect.poll(code, SOON).toContain("version: 2");
+      await pause(1500);
+      expect(code(), `held: ${held}`).toContain('description: "x",');
+      expect(draft.stored, `held: ${held}`).toContain("version: 2");
+      expect(draft.stored, `held: ${held}`).toContain('description: "x",');
+      expect(draft.merged, `held: ${held}`).toHaveLength(1);
+      expect(draft.merged[0], `held: ${held}`).toContain('description: "x",');
+      await expect.element(source).toHaveValue("x");
+      expect(screen.getByText(/Le code change encore/).query()).toBeNull();
+      await screen.unmount();
+    }
   });
 
   it("merges a draft with what its source queued behind a write on its way to « Fusionner »", async () => {

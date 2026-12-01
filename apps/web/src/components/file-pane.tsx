@@ -8,6 +8,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -65,6 +66,7 @@ import {
   lineEndings,
   readOnlyReason,
 } from "#src/lib/files";
+import { handOffFocus } from "#src/lib/focus";
 import { countOf, plural, sizeOf } from "#src/lib/format";
 import { useHoldUnload } from "#src/lib/hold-unload";
 import { setPreferences, usePreference } from "#src/lib/preferences";
@@ -76,8 +78,9 @@ const FileEditor = lazy(() => import("#src/components/file-editor"));
 /** How long typing pauses before the draft is saved. */
 const SAVE_DELAY_MS = 600;
 
-/** The look of a notice that warns, above the tabs. */
+/** The look of a notice that warns, above the tabs, and of one that informs. */
 const WARN_NOTICE = "border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm";
+const INFO_NOTICE = "border-b bg-muted/50 px-4 py-1.5 text-sm";
 
 type LanguageServer = ReturnType<typeof useLanguageServer>;
 
@@ -174,7 +177,8 @@ export function FilePane({
   // Why a give up failed, or the save a merge makes first; a save that failed says it through the
   // queue.
   const [failure, setFailure] = useState<string>();
-  // Why the server did not merge, once all that was typed is saved: the merge is offered again.
+  // Why the server did not merge, all that was typed being saved: said until it merges again, or
+  // the draft is given up.
   const [mergeFailure, setMergeFailure] = useState<string>();
   const [merging, setMerging] = useState(false);
   const [merged, setMerged] = useState<string>();
@@ -192,6 +196,20 @@ export function FilePane({
   const handle = useRef<FileEditorHandle | null>(null);
   // The steps, the settings and the documentation: where a field the merge leaves can be.
   const panels = useRef<HTMLDivElement>(null);
+  // The notice of a stale draft goes (merged, or a save failed), maybe with the focus on its button:
+  // the tab in sight takes it, or the code of a file that is no workflow.
+  const handBack = useCallback(
+    (element: HTMLElement | null) => () => {
+      if (element) {
+        handOffFocus(element, () =>
+          panels.current?.querySelector<HTMLElement>(
+            '[role="tab"][aria-selected="true"], .cm-content',
+          ),
+        );
+      }
+    },
+    [],
+  );
   const language = languageOf(path);
   const languageId = LANGUAGE_IDS[language];
   const readOnly = readOnlyBranch ?? readOnlyReason(path);
@@ -214,6 +232,18 @@ export function FilePane({
         ? { base: file.data.commit, baseSha: file.data.sha }
         : undefined;
   const original = file.data?.encoding === "utf-8" ? (file.data.content ?? "") : undefined;
+  // What is typed is the file as read, with no draft and nothing on its way (typed back to it, or
+  // committed): the pane shows the file again, the same text in the editor, its history kept, so
+  // that the file read again reaches the code.
+  if (
+    typed !== undefined &&
+    !wantsDraft &&
+    !queued &&
+    save.state !== "saving" &&
+    typed === original
+  ) {
+    setTyped(undefined);
+  }
   const drafted = draftData === undefined ? undefined : draftData.content;
   const shown = typed ?? (drafted !== undefined ? drafted : original);
   // An element file says what it declares, read again from what it shows (ADR 0020); the index of
@@ -393,7 +423,8 @@ export function FilePane({
   // Closing the tab while a save waits, or an edit on its way, asks first.
   useHoldUnload(queued || save.state === "saving" || visual.editing);
 
-  // The draft given up in Changements: what is typed, and waits, goes with it.
+  // The draft given up in Changements: what is typed, and waits, goes with it, and what was said of
+  // its saves and its merge.
   const seenDiscards = useRef(discarded);
   useEffect(() => {
     if (seenDiscards.current === discarded) return;
@@ -403,6 +434,8 @@ export function FilePane({
     setQueued(false);
     setTyped(undefined);
     setMerged(undefined);
+    setFailure(undefined);
+    setMergeFailure(undefined);
     setGivenUp(true);
     queryClient.removeQueries({ queryKey: draftKey });
   }, [discarded, queryClient, draftKey]);
@@ -412,8 +445,6 @@ export function FilePane({
     setTyped(text);
     setMerged(undefined);
     setFailure(undefined);
-    // A new text, which may fail to save: the merge is no longer offered for what was saved.
-    setMergeFailure(undefined);
     pending.current = text;
     setQueued(true);
     clearTimeout(timer.current);
@@ -517,20 +548,25 @@ export function FilePane({
   // A draft the server has, or one on its way to it: not what a commit already took.
   const hasDraft = wantsDraft || queued || save.state === "saving";
   const header = (
-    <div className="flex items-center gap-2 border-b py-1.5 pr-2 pl-4">
+    <div className="@container flex items-center gap-2 border-b py-1.5 pr-2 pl-4">
       <FileCode aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <div className="flex min-w-0 flex-1 items-baseline gap-2">
+      {/* What does not fit is cut here, never drawn under the controls beside it. */}
+      <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
         {/* Its whole path on hover, when the folder beside it is gone. */}
         <h1 id={titleId} className="truncate text-sm font-semibold" title={path}>
           {fileName(path)}
         </h1>
         {/* The folder takes only the room the names leave: it is in the tree. Grown from nothing
-            up to its width, it is cut, then gone, before any name is. */}
+            up to its width, it is cut, then gone, before any name is. Under three letters it goes
+            to a second line, out of sight: never a letter alone, which would read as a word. Its
+            first line holds a zero-width space, the baseline of the row once the folder is gone. */}
         <span
-          className="max-w-max min-w-0 grow basis-0 truncate font-mono text-xs text-muted-foreground"
+          className="flex h-4 max-w-max min-w-0 grow basis-0 flex-wrap overflow-hidden font-mono text-xs text-muted-foreground before:content-['\200b']"
           title={path}
         >
-          {folderOf(path) || "racine du dépôt"}
+          <span className="min-w-[3ch] flex-[1_1_3ch] truncate">
+            {folderOf(path) || "racine du dépôt"}
+          </span>
         </span>
         {elementFile?.elements.map((element) => (
           <ElementHeading key={`${element.kind}:${element.at.from}`} element={element} />
@@ -564,8 +600,15 @@ export function FilePane({
             : ""}
       </p>
       {hasDraft && !readOnly && (
-        <Button variant="ghost" size="sm" onClick={() => void giveUp()}>
-          <Undo2 aria-hidden /> Abandonner le brouillon
+        // Its icon alone in a narrow pane, its name kept for a screen reader and on hover: the
+        // names beside it get the room.
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Abandonner le brouillon"
+          onClick={() => void giveUp()}
+        >
+          <Undo2 aria-hidden /> <span className="@max-3xl:sr-only">Abandonner le brouillon</span>
         </Button>
       )}
       {shown !== undefined && shown !== null && !codeHidden && !stepsHidden && (
@@ -658,23 +701,20 @@ export function FilePane({
   if (why !== undefined) {
     notices.push({ key: "save", tone: "warn", content: `Brouillon non enregistré : ${why}` });
   }
-  if (mergeFailure !== undefined) {
-    notices.push({ key: "merge", tone: "warn", content: `Fusion impossible : ${mergeFailure}` });
-  }
-  // What the list says of a draft given up no longer holds: nothing to merge, no conflicts. While
-  // it merges, « Fusion… » says why nothing is written, an edit on the way to it landed or not;
-  // once it failed, with all that was typed saved, « Fusionner » is offered again.
+  // What the list says of a draft given up no longer holds: nothing to merge, no conflicts. A
+  // merge saves what is typed before the server merges: it is offered unless a save failed, which
+  // it would drop. While it merges, « Fusion… » says why nothing is written.
   if (
     wantsDraft &&
     summary.stale &&
-    (typed === undefined || mergeShown || mergeFailure !== undefined) &&
+    (why === undefined || mergeShown) &&
     readOnlyBranch === undefined
   ) {
     notices.push({
       key: "stale",
       tone: "warn",
       content: (
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span ref={handBack} className="flex flex-wrap items-center gap-x-3 gap-y-1">
           Le code a changé sur la branche depuis votre brouillon : fusionnez-le avant de le
           commiter.
           <Button size="sm" variant="outline" disabled={mergeShown} onClick={() => void merge()}>
@@ -691,7 +731,6 @@ export function FilePane({
         "Conflits à résoudre : gardez une version entre les marques <<<<<<< et >>>>>>>, puis effacez les marques.",
     });
   }
-  if (merged !== undefined) notices.push({ key: "merged", tone: "info", content: merged });
   for (const problem of elementFile?.problems ?? []) {
     notices.push({
       key: `element:${problem.code}:${problem.at?.from ?? 0}`,
@@ -807,15 +846,17 @@ export function FilePane({
     <>
       {header}
       {notices.map((notice) => (
-        <div
-          key={notice.key}
-          className={
-            notice.tone === "warn" ? WARN_NOTICE : "border-b bg-muted/50 px-4 py-1.5 text-sm"
-          }
-        >
+        <div key={notice.key} className={notice.tone === "warn" ? WARN_NOTICE : INFO_NOTICE}>
           {notice.content}
         </div>
       ))}
+      {/* How « Fusionner » went: said as it comes, wherever the focus is. */}
+      <Status>
+        {mergeFailure !== undefined && (
+          <div className={WARN_NOTICE}>{`Fusion impossible : ${mergeFailure}`}</div>
+        )}
+        {merged !== undefined && <div className={INFO_NOTICE}>{merged}</div>}
+      </Status>
       {/* What the formatter said of the last edit: said as it comes, the focus left in the field,
           far from it, and shown in one place, above the tabs, whatever tab or view is in sight. A
           change of tab or view neither says it again nor moves the tabs. */}

@@ -19,6 +19,7 @@ import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirro
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
+import { changeBetween } from "#src/lib/change-between";
 
 // CodeMirror 6, read only: loaded with the page of a run, never with the lists.
 
@@ -55,27 +56,6 @@ export interface EditorHandle {
   search: () => void;
   foldAll: () => void;
   unfoldAll: () => void;
-}
-
-/**
- * The one change that turns `before` into `after`: what lies between their common start and their
- * common end. A value read again mostly differs in a few characters (the clock of a run), and
- * what the change does not touch keeps its folds and its selection.
- */
-function changeBetween(before: string, after: string) {
-  const shortest = Math.min(before.length, after.length);
-  let start = 0;
-  while (start < shortest && before.charCodeAt(start) === after.charCodeAt(start)) {
-    start += 1;
-  }
-  let end = 0;
-  while (
-    end < shortest - start &&
-    before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)
-  ) {
-    end += 1;
-  }
-  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
 
 export default function CodeViewEditor({

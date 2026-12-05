@@ -486,10 +486,11 @@ function Branches({
         .map((column) => column.offsetLeft + column.offsetWidth / 2);
       const points = [width / 2, ...middles];
       // In hundredths of the width: the zoom of the chart changes neither.
-      setJoin({
-        left: (Math.min(...points) / width) * 100,
-        right: 100 - (Math.max(...points) / width) * 100,
-      });
+      const left = (Math.min(...points) / width) * 100;
+      const right = 100 - (Math.max(...points) / width) * 100;
+      // Measured again each time the steps are shown: an equal bar keeps the state, or the Si and
+      // all it holds would render again for nothing.
+      setJoin((was) => (was?.left === left && was.right === right ? was : { left, right }));
     };
     measure();
     const observer = new ResizeObserver(measure);

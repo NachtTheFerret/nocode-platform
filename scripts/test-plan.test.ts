@@ -1,0 +1,105 @@
+// docs/plan-de-tests.md against the tests themselves (AGENTS.md: a new use case or test goes
+// there): each row says how it is checked, each test it cites exists, and each test is cited.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+const root = join(import.meta.dirname, "..");
+const planPath = "docs/plan-de-tests.md";
+const plan = readFileSync(join(root, planPath), "utf8").split("\n");
+const CONDITIONS = "NBIPXCES";
+const TEST_FILE = /\.(test|spec)\.tsx?$/;
+
+interface Row {
+  line: number;
+  cells: string[];
+}
+
+/** The rows of the tables of use cases: a condition, what is expected, its status and its tests. */
+const rows: Row[] = plan.flatMap((text, index) => {
+  if (!new RegExp(`^\\| [${CONDITIONS}] +\\|`).test(text)) return [];
+  // A cell may hold an escaped pipe (`\|`).
+  const cells = text
+    .split(/(?<!\\)\|/)
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  return [{ line: index + 1, cells }];
+});
+// The table of the conditions themselves has the same first column.
+const useCases = rows.filter((row) => !plan[row.line - 1]!.includes("| Code |"));
+
+/**
+ * The file a citation names. The plan writes paths from apps/, packages/ or tooling/, without
+ * the src/ that follows the workspace; scripts/ from the root; the base of the generator in full.
+ */
+function resolve(cited: string) {
+  const [workspace, ...rest] = cited.split("/");
+  const candidates = cited.startsWith("scripts/") ? [cited] : [];
+  for (const top of ["apps", "packages", "tooling"]) {
+    candidates.push(`${top}/${workspace}/src/${rest.join("/")}`, `${top}/${cited}`);
+  }
+  return candidates.find((candidate) => existsSync(join(root, candidate)));
+}
+
+const citations = useCases.flatMap((row) =>
+  [...(row.cells[2] ?? "").matchAll(/`([^`\s]+)`/g)]
+    .map((match) => match[1]!)
+    .filter((path) => TEST_FILE.test(path))
+    .map((path) => ({ line: row.line, path, file: resolve(path) })),
+);
+
+const testFiles = execFileSync(
+  "git",
+  [
+    "ls-files",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "--",
+    "apps",
+    "packages",
+    "tooling",
+    "scripts",
+  ],
+  { cwd: root, encoding: "utf8" },
+)
+  .split("\n")
+  .filter((path) => TEST_FILE.test(path) && existsSync(join(root, path)));
+
+describe("docs/plan-de-tests.md", () => {
+  it("has rows of use cases", () => {
+    expect(useCases.length).toBeGreaterThan(100);
+  });
+
+  it("says, on each row, how the case is checked", () => {
+    const silent = useCases
+      .filter((row) => row.cells.length !== 3 || row.cells[2] === "")
+      .map((row) => `line ${row.line}: ${row.cells[1]?.slice(0, 80)}`);
+    expect(silent).toEqual([]);
+  });
+
+  it("cites only tests that exist", () => {
+    const missing = citations
+      .filter((citation) => citation.file === undefined)
+      .map((citation) => `line ${citation.line}: ${citation.path}`);
+    expect(missing).toEqual([]);
+  });
+
+  it("cites every test", () => {
+    const cited = new Set(citations.flatMap((citation) => citation.file ?? []));
+    // The base of the generator copies some tests of the platform as they are: a copy is
+    // covered by the row that cites its original.
+    const originals = new Set([...cited].map((file) => readFileSync(join(root, file), "utf8")));
+    const uncited = testFiles.filter(
+      (file) =>
+        !cited.has(file) &&
+        !(
+          file.startsWith("packages/generator/base/") &&
+          originals.has(readFileSync(join(root, file), "utf8"))
+        ),
+    );
+    expect(uncited).toEqual([]);
+  });
+});

@@ -21,7 +21,8 @@ export default defineConfig({
     // A branch per case of a table of cases, which these tests are written as.
     "vitest/no-conditional-expect": "off",
     "vitest/require-mock-type-parameters": "off",
-    "vitest/require-to-throw-message": "off",
+    // A bare toThrow() passes on any error, a TypeError of a bug included: each names its own.
+    "vitest/require-to-throw-message": "error",
     // no-floating-promises refuses an expect.poll left alone; this one also refuses a helper that
     // returns it from an arrow, which its callers await.
     "vitest/require-awaited-expect-poll": "off",

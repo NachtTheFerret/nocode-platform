@@ -1434,6 +1434,7 @@ Ce qui fait tenir les règles d'AGENTS.md sans compter sur qui écrit le code.
 | I     | Une migration qui supprime, change un type ou impose `NOT NULL` à des lignes qui existent échoue tant qu'elle n'est pas listée avec ce qui garde les données                                                          | couvert : `db/migrations.test.ts` ; essayé une fois en retirant `remove_shop` de la liste                                      |
 | I     | Un test focalisé (`.only`) ou désactivé (`.skip`, `.todo`), ou sans assertion, fait échouer le lint ; un `.only` fait aussi échouer Vitest                                                                            | manuel : un `.only` mis pour l'essai dans `db/roles.test.ts` (« Unexpected .only modifier ») ; les règles : `oxlint.config.ts` |
 | N     | Chaque ligne du plan dit comment elle se vérifie, chaque test cité existe, chaque test est cité                                                                                                                       | couvert : `scripts/test-plan.test.ts`                                                                                          |
+| P     | Sans `DEV_DATABASE_URL` ni `DEV_VALKEY_URL`, les tests de Dev échouent en disant quoi faire, au lieu d'être sautés                                                                                                    | manuel : lancés une fois sans ces variables                                                                                    |
 
 ## Ordre proposé pour combler les trous
 

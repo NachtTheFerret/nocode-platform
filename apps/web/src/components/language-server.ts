@@ -10,13 +10,18 @@ import { type Diagnostic, forceLinting, linter } from "@codemirror/lint";
 import { type Extension, StateEffect, type Text } from "@codemirror/state";
 import { type EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
+import {
+  type CompletionAnswer,
+  type CompletionItem,
+  completionItemsOf,
+  inServerOrder,
+  type Position,
+  type Range,
+} from "#src/lib/completion-items";
 import { type LanguageServerClient, ROOT } from "#src/lib/language-server";
 
 // The language server in CodeMirror (ADR 0019): the file sent before each question, completion, the
 // errors of TypeScript as the project's own `tsc` finds them, and what a name is on hover.
-
-type Position = { line: number; character: number };
-type Range = { start: Position; end: Position };
 
 /** A position of the language server: a line, and a character in UTF-16, as CodeMirror counts. */
 export function positionOf(doc: Text, offset: number): Position {
@@ -48,15 +53,6 @@ const KINDS: Record<number, string> = {
   21: "constant",
   22: "class",
   25: "type",
-};
-
-type CompletionItem = {
-  label: string;
-  kind?: number;
-  detail?: string;
-  sortText?: string;
-  insertText?: string;
-  textEdit?: { newText: string; range?: Range; insert?: Range };
 };
 
 type Hover = { contents: string | { value: string } | (string | { value: string })[] };
@@ -94,7 +90,8 @@ function applyOf(
   pos: number,
 ): Completion["apply"] {
   const edit = item.textEdit;
-  const range = edit?.range ?? edit?.insert;
+  // An insert-replace edit is written over its insert range, as a plain edit over its range.
+  const range = edit && ("range" in edit ? edit.range : edit.insert);
   if (!edit || !range) return edit?.newText ?? item.insertText ?? item.label;
   const start = offsetOf(asked, range.start);
   const end = offsetOf(asked, range.end);
@@ -221,18 +218,12 @@ export function languageServer(
     const view = context.view;
     if (!view) return null;
     const asked = context.state.doc;
-    const answer = await ask<CompletionItem[] | { items: CompletionItem[] } | null>(
-      view,
-      "textDocument/completion",
-      {
-        position: positionOf(asked, context.pos),
-        context: triggered ? { triggerKind: 2, triggerCharacter: before } : { triggerKind: 1 },
-      },
-    );
+    const answer = await ask<CompletionAnswer>(view, "textDocument/completion", {
+      position: positionOf(asked, context.pos),
+      context: triggered ? { triggerKind: 2, triggerCharacter: before } : { triggerKind: 1 },
+    });
     if (answer === undefined) return null;
-    const items = (Array.isArray(answer) ? answer : (answer?.items ?? [])).toSorted((a, b) =>
-      (a.sortText ?? a.label).localeCompare(b.sortText ?? b.label),
-    );
+    const items = inServerOrder(completionItemsOf(answer));
     const options: Completion[] = items.map((item, index) => ({
       label: item.label,
       ...(item.detail ? { detail: item.detail } : {}),

@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { type AddressInfo, connect as connectSocket } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 
 import type { INestApplication } from "@nestjs/common";
@@ -214,6 +214,39 @@ describe("rewriter", () => {
       `{"uri":"${VIRTUAL_ROOT}src/a.ts"}`,
     );
   });
+
+  /** An error of TypeScript 7, as the text of an answer. */
+  const error = (message: string) => JSON.stringify({ items: [{ code: 2306, message }] });
+
+  it("names the folder by the root of the editor in a bare path too, as an error of TypeScript does", () => {
+    const names = rewriter("/data/workspaces/p/work/main");
+    expect(
+      names.toClient(error("File '/data/workspaces/p/work/main/src/script.ts' is not a module.")),
+    ).toBe(error("File '/projet/src/script.ts' is not a module."));
+    // The folder itself, with nothing after it: as a path and as an address.
+    expect(names.toClient('{"path":"/data/workspaces/p/work/main"}')).toBe('{"path":"/projet"}');
+    expect(names.toClient('{"uri":"file:///data/workspaces/p/work/main"}')).toBe(
+      '{"uri":"file:///projet"}',
+    );
+    // A folder whose name only starts like it: a wrong name, never a path of this machine.
+    expect(names.toClient('{"path":"/data/workspaces/p/work/main-2/a.ts"}')).toBe(
+      '{"path":"/projet-2/a.ts"}',
+    );
+  });
+
+  it("takes a path on Windows by either separator and in any case, as its file system does", () => {
+    const names = rewriter("C:\\Work\\Main");
+    // As TypeScript 7 on Windows writes it: the drive in lower case, the rest as it is.
+    expect(names.toClient(error("File 'c:/Work/Main/src/script.ts' is not a module."))).toBe(
+      error("File '/projet/src/script.ts' is not a module."),
+    );
+    expect(names.toClient(error("File 'C:\\WORK\\main\\src\\script.ts' is not a module."))).toBe(
+      error("File '/projet\\src\\script.ts' is not a module."),
+    );
+    expect(names.toClient('{"uri":"file:///c%3a/WORK/main/src/a.ts"}')).toBe(
+      `{"uri":"${VIRTUAL_ROOT}src/a.ts"}`,
+    );
+  });
 });
 
 describe("the language server of a branch", { timeout: 60_000 }, () => {
@@ -347,7 +380,33 @@ describe("the language server of a branch", { timeout: 60_000 }, () => {
       position: { line: 2, character: 1 },
     });
     expect(JSON.stringify(definition.result)).toContain(`${VIRTUAL_ROOT}src/total.ts`);
-    expect(JSON.stringify(session.received)).not.toContain(root.replaceAll("\\", "/"));
+    // An error that names a file by its bare path, on any system: an import of a script.
+    session.notify("textDocument/didOpen", {
+      textDocument: {
+        uri: `${VIRTUAL_ROOT}src/script.ts`,
+        languageId: "typescript",
+        version: 1,
+        text: "const hidden = 1;\n",
+      },
+    });
+    session.notify("textDocument/didChange", {
+      textDocument: { uri, version: 2 },
+      contentChanges: [
+        {
+          range: { start: { line: 3, character: 0 }, end: { line: 3, character: 0 } },
+          text: 'import { hidden } from "./script";\n',
+        },
+      ],
+    });
+    const errors = await session.call("textDocument/diagnostic", { textDocument: { uri } });
+    expect(JSON.stringify(errors.result)).toContain(
+      "File '/projet/src/script.ts' is not a module.",
+    );
+    // Nothing of this machine, however a server writes it (separators, case, an encoded colon),
+    // in its results or what it logs: neither the folder of the workspaces, nor the project's id.
+    const sent = JSON.stringify(session.received).toLowerCase();
+    expect(sent).not.toContain(basename(root).toLowerCase());
+    expect(sent).not.toContain(id);
     session.socket.close();
     await session.closed;
   });

@@ -22,7 +22,31 @@ const EVENT = "apps/api/src/orders/order-created.event.ts";
 /** Written as plain code (ADR 0023): steps as methods, the engine imported. */
 const QUOTE = "apps/api/src/orders/workflows/quote.workflow.ts";
 const DELIVERED = "apps/api/src/orders/events/order-delivered.event.ts";
+/** A Si whose two branches go on, one wider than the other. */
+const ROUTE = "apps/api/src/orders/workflows/route-order.workflow.ts";
 const files: Record<string, string> = {
+  [ROUTE]: `import { Step } from "@repo/workflow";
+
+@Workflow({ slug: "route-order", trigger: { type: "manual" }, input: schema })
+export class RouteOrderWorkflow {
+  async run(input: { express: boolean }) {
+    if (input.express) {
+      await this.fly();
+    }
+    await this.notify();
+  }
+
+  @Step()
+  async fly() {
+    return 1;
+  }
+
+  @Step()
+  async notify() {
+    return 2;
+  }
+}
+`,
   [QUOTE]: `import { group, rollback, Step, waitFor } from "@repo/workflow";
 
 import { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";
@@ -243,6 +267,31 @@ describe("the organigramme of a workflow", () => {
     await expect.element(drawer.getByText("Sa méthode")).toBeVisible();
     await screen.getByRole("button", { name: "Voir dans le code" }).click();
     await expect.element(screen.getByText("Ln 19, Col 1")).toBeVisible();
+  });
+
+  it("joins the middles of a Si's branches that go on, the same bar once its steps are shown again", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(ROUTE);
+    const branches = screen.getByRole("group", { name: /^Branches de/ });
+    await expect.element(branches).toBeVisible();
+    const bar = () => branches.element().querySelector<HTMLElement>(":scope > span");
+    const middle = (side: "left" | "right") => {
+      const column = branches.element().querySelector(`[data-branch="${side}"]`)!;
+      const { left, width } = column.getBoundingClientRect();
+      return left + width / 2;
+    };
+    // « Alors » is wider than « Sinon : rien »: the bar is measured, not halves of the Si.
+    await expect.poll(() => bar()?.style.left).toMatch(/%$/);
+    expect(bar()!.style.right).toMatch(/%$/);
+    const { left, right } = bar()!.getBoundingClientRect();
+    expect(left).toBeCloseTo(middle("left"), 0);
+    expect(right).toBeCloseTo(middle("right"), 0);
+    const drawn = bar()!.getAttribute("style");
+
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    await screen.getByRole("tab", { name: "Étapes" }).click();
+    await expect.element(branches).toBeVisible();
+    expect(bar()!.getAttribute("style")).toBe(drawn);
   });
 
   it("has no organigramme for a file that is not a workflow", async () => {

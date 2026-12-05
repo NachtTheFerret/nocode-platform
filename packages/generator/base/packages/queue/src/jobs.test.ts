@@ -22,14 +22,20 @@ afterAll(async () => {
 
 describe("a job", () => {
   it("rejects data that does not match its schema", async () => {
-    await expect(greets.add({ name: "   " })).rejects.toThrow();
+    await expect(greets.add({ name: "   " })).rejects.toThrow(z.ZodError);
   });
 
   it("checks the data as Valkey keeps it: a schema that JSON cannot carry is refused at once", async () => {
     const at = defineJob(`tests-at-${crypto.randomUUID()}`, z.object({ at: z.date() }));
     const ats = at.createQueue(connection);
     try {
-      await expect(ats.add({ at: new Date() })).rejects.toThrow();
+      // The Date comes back from JSON as a string, which z.date() refuses.
+      await expect(ats.add({ at: new Date() })).rejects.toThrow(
+        expect.objectContaining({
+          name: "ZodError",
+          issues: [expect.objectContaining({ path: ["at"], expected: "date" })],
+        }),
+      );
     } finally {
       await ats.queue.obliterate({ force: true });
       await ats.queue.close();
@@ -38,13 +44,19 @@ describe("a job", () => {
 
   // The worker parses what Valkey keeps: it would fail, or count the cents of cents.
   it.each([
-    ["to another type", z.string().transform(Number), "42"],
-    ["of the value", z.number().transform((euros) => Math.round(euros * 100)), 12.5],
-  ])("refuses at once a transform %s", async (_kind, schema, data) => {
+    // Parsed again, 42 is no string: its own schema refuses it.
+    ["to another type", z.string().transform(Number), "42", z.ZodError],
+    [
+      "of the value",
+      z.number().transform((euros) => Math.round(euros * 100)),
+      12.5,
+      "changes its own output: the worker would too",
+    ],
+  ])("refuses at once a transform %s", async (_kind, schema, data, refusal) => {
     const job = defineJob(`tests-transform-${crypto.randomUUID()}`, schema as z.ZodType);
     const jobs = job.createQueue(connection);
     try {
-      await expect(jobs.add(data)).rejects.toThrow();
+      await expect(jobs.add(data)).rejects.toThrow(refusal);
     } finally {
       await jobs.queue.obliterate({ force: true });
       await jobs.queue.close();
@@ -158,7 +170,9 @@ describe("the prefix of the keys", () => {
   it("refuses a prefix that is not a plain name", async () => {
     vi.stubEnv("VALKEY_PREFIX", "a b:*");
     try {
-      expect(() => defineJob("tests-bad-prefix", greetSchema).createQueue(connection)).toThrow();
+      expect(() => defineJob("tests-bad-prefix", greetSchema).createQueue(connection)).toThrow(
+        "Invalid environment variables",
+      );
     } finally {
       vi.unstubAllEnvs();
     }

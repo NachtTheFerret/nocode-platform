@@ -3821,10 +3821,12 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     expect(screen.getByText(/Le code a changé pendant la modification/).query()).toBeNull();
   };
 
+  // oxlint-disable-next-line vitest/expect-expect -- giveUpQueued asserts
   it("gives up the draft once what its source queued behind a write on its way has landed, the discard slow", async () => {
     await giveUpQueued(true);
   });
 
+  // oxlint-disable-next-line vitest/expect-expect -- giveUpQueued asserts
   it("gives up the draft once what its source queued behind a write on its way has landed, the discard quick", async () => {
     await giveUpQueued(false);
   });

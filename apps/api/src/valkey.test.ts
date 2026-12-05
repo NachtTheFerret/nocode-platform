@@ -22,6 +22,7 @@ describe("with Valkey down", () => {
   });
 
   // Last: a deployment waits for the old process to stop.
+  // oxlint-disable-next-line vitest/expect-expect -- its timeout of 2 s is the assertion
   it("stops without waiting for it", async () => {
     await app.close();
   }, 2000);

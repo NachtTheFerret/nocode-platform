@@ -28,7 +28,17 @@
       "persistent": true
     },
     "//#lint": {},
-    "//#test": {},
+    "//#test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "apps/*/package.json",
+        "packages/*/package.json",
+        "tooling/*/package.json",
+        "apps/**/*.{test,spec}.{ts,tsx}",
+        "packages/**/*.{test,spec}.{ts,tsx}",
+        "tooling/**/*.{test,spec}.{ts,tsx}"
+      ]
+    },
     "//#typecheck": {}
   }
 }

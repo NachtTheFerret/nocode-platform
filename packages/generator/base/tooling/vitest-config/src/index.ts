@@ -16,6 +16,8 @@ export function defineNodeConfig(dir: string) {
         env[key] = testDatabaseUrl(value);
       }
     }
-    return { test: { env } };
+    // Vitest allows .only outside CI: a stray .only would run its file alone, green. The lint
+    // refuses it too; this is for a run without the lint.
+    return { test: { env, allowOnly: false } };
   });
 }

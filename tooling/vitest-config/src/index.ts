@@ -18,6 +18,14 @@ export function defineNodeConfig(dir: string) {
     }
     // What a build writes is no test: the API ships the base of the generator, tests included.
     // Nor are the projects a local executor checks out in its workspaces, tests included.
-    return { test: { env, exclude: [...configDefaults.exclude, "dist/**", ".workspaces/**"] } };
+    return {
+      test: {
+        env,
+        exclude: [...configDefaults.exclude, "dist/**", ".workspaces/**"],
+        // Vitest allows .only outside CI, and the full check runs here: a stray .only would run
+        // its file alone, green. The lint refuses it too; this is for a run without the lint.
+        allowOnly: false,
+      },
+    };
   });
 }

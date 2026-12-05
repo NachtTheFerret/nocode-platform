@@ -54,7 +54,7 @@ describe("a workflow run in the request", () => {
       },
     });
 
-    await expect(engine.runSync(workflow, { n: "x" })).rejects.toThrow();
+    await expect(engine.runSync(workflow, { n: "x" })).rejects.toThrow(z.ZodError);
 
     expect(ran).toBe(false);
   });

@@ -94,7 +94,7 @@ describe("Framing", () => {
     expect(new Framing().push(Buffer.from(`Content-Length: ${MAX_MESSAGE}\r\n\r\n`))).toEqual([]);
     expect(() =>
       new Framing().push(Buffer.from(`Content-Length: ${MAX_MESSAGE + 1}\r\n\r\n`)),
-    ).toThrow();
+    ).toThrow(`A message of ${MAX_MESSAGE + 1} bytes, above ${MAX_MESSAGE}`);
   });
 
   it("refuses a header that does not end within MAX_HEADER bytes", () => {
@@ -105,11 +105,15 @@ describe("Framing", () => {
 
     const framing = new Framing();
     expect(framing.push(Buffer.from(start))).toEqual([]);
-    expect(() => framing.push(Buffer.alloc(MAX_HEADER - start.length, "a"))).toThrow();
+    expect(() => framing.push(Buffer.alloc(MAX_HEADER - start.length, "a"))).toThrow(
+      `No header within ${MAX_HEADER} bytes`,
+    );
   });
 
   it("refuses a header without Content-Length", () => {
-    expect(() => new Framing().push(Buffer.from('Content-Type: x\r\n\r\n{"id":1}'))).toThrow();
+    expect(() => new Framing().push(Buffer.from('Content-Type: x\r\n\r\n{"id":1}'))).toThrow(
+      "A header without Content-Length",
+    );
   });
 });
 

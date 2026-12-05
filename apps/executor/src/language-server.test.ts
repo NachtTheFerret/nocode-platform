@@ -163,6 +163,33 @@ describe("link", () => {
       vi.useRealTimers();
     }
   });
+
+  it("sends the editor nothing the server logs, where TypeScript on Linux names every folder up to /", async () => {
+    const server = fakeServer();
+    const sent: string[] = [];
+    const channel: Channel = {
+      send: (text) => sent.push(text),
+      close: () => {},
+      onMessage: () => {},
+      onClose: () => {},
+    };
+    link(server as unknown as ChildProcess, channel, resolve("/data/workspaces/p/work/main"));
+    const logs = [
+      { method: "window/logMessage", params: { type: 3, message: "Added directory: /data" } },
+      { method: "$/logTrace", params: { message: "Added directory: /data/workspaces" } },
+    ].map((log) => JSON.stringify({ jsonrpc: "2.0", ...log }));
+    // An answer that only mentions a log, as a text of the project may, is sent.
+    const answer = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { label: "window/logMessage" },
+    });
+    server.stdout.write(Buffer.concat([...logs, answer].map((text) => Framing.frame(text))));
+    await new Promise((done) => setImmediate(done));
+    expect(sent).toEqual([answer]);
+    // Its idle timer stops with it.
+    server.emit("exit", 0);
+  });
 });
 
 describe("rewriter", () => {

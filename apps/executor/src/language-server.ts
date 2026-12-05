@@ -125,6 +125,24 @@ export function rewriter(folder: string) {
   };
 }
 
+/**
+ * What the server logs is its own business, as its error output is: the editor reads none of
+ * it. TypeScript on Linux logs every folder from the branch's up to `/`, the workspace and the
+ * project's id among them, which no renaming of the branch's folder would hide.
+ */
+const LOGS = ["window/logMessage", "$/logTrace"];
+
+function isLog(message: string) {
+  // Only a message that names a log is read: an answer may be megabytes long.
+  if (!LOGS.some((method) => message.includes(`"${method}"`))) return false;
+  try {
+    const method = (JSON.parse(message) as { method?: unknown } | null)?.method;
+    return typeof method === "string" && LOGS.includes(method);
+  } catch {
+    return false;
+  }
+}
+
 /** Why a session cannot start: its close code, and the reason the editor reads. */
 export class LanguageServerRefusal extends Error {
   constructor(
@@ -145,9 +163,9 @@ export interface Channel {
 
 /**
  * A language server in the folder of a branch, linked to an editor: its messages go to the
- * server's standard input and come back from its output, the names of files turned on the way.
- * It stops with the channel, and the channel closes when it stops, says nothing for IDLE_MS or
- * writes what Framing cannot read.
+ * server's standard input and come back from its output, the names of files turned on the way
+ * and its logs kept. It stops with the channel, and the channel closes when it stops, says
+ * nothing for IDLE_MS or writes what Framing cannot read.
  */
 export function link(server: ChildProcess, channel: Channel, folder: string, idleMs = IDLE_MS) {
   const names = rewriter(folder);
@@ -186,7 +204,9 @@ export function link(server: ChildProcess, channel: Channel, folder: string, idl
       close(CLOSE.failed, "unreadable");
       return;
     }
-    for (const message of messages) channel.send(names.toClient(message));
+    for (const message of messages) {
+      if (!isLog(message)) channel.send(names.toClient(message));
+    }
   });
   // What it says on its error output is its own business: never sent to the editor.
   server.stderr?.resume();

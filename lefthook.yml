@@ -1,9 +1,18 @@
 pre-commit:
   piped: true
   jobs:
+    # Secrets stay out of git (AGENTS.md): a staged .env file stops the commit before anything else.
+    - name: env files
+      run: pnpm exec node scripts/hooks.ts env {staged_files}
     - name: format
       run: pnpm exec oxfmt --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     - name: lint
       glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"
       run: pnpm exec oxlint --no-error-on-unmatched-pattern {staged_files}
+
+# Conventional Commits scoped by workspace, the subject line at 72 characters (AGENTS.md).
+commit-msg:
+  jobs:
+    - name: conventional commit
+      run: pnpm exec node scripts/hooks.ts commit-msg {1}

@@ -290,7 +290,7 @@ describe("Local, read by this browser", () => {
     const controller = new AbortController();
     const dropped = localAnswer(health, { signal: controller.signal });
     controller.abort();
-    await expect(dropped).rejects.toThrow();
+    await expect(dropped).rejects.toBe(controller.signal.reason);
 
     await renderApp(page);
     const answer = await early;

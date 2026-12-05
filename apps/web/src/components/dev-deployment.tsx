@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { deployDev, getReadDevQueryKey, useReadDev } from "#src/api/generated/api";
 import type { DevStateApplicationsItem as DevApplication } from "#src/api/generated/api.schemas";
 import { JobDialog, running, STEP_NAMES } from "#src/components/checks-status";
-import { LoadError, Loading } from "#src/components/load-state";
+import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
@@ -141,12 +141,18 @@ export function DevDeployment({
         </Button>
       </div>
 
-      {dev.isError ? (
-        <LoadError onRetry={dev.refetch}>{repositoryRefusal(dev.error)}</LoadError>
-      ) : !state ? (
-        <Loading>Lecture de Dev…</Loading>
+      {/* The data first: a read again that fails keeps what Dev ran, said stale. */}
+      {!state ? (
+        dev.isError ? (
+          <LoadError onRetry={dev.refetch}>{repositoryRefusal(dev.error)}</LoadError>
+        ) : (
+          <Loading>Lecture de Dev…</Loading>
+        )
       ) : (
         <>
+          <StaleNotice query={dev} why={dev.isError ? repositoryRefusal(dev.error) : undefined}>
+            Dev n'a pas pu être relu : il est montré tel qu'il était.
+          </StaleNotice>
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <code className="font-mono">{state.branch}</code>
             {state.commit === null ? (

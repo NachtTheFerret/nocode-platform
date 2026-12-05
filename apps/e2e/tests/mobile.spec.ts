@@ -3,10 +3,21 @@ import { type Locator, type Page } from "@playwright/test";
 import { RUN, STEP } from "#fixtures/data";
 import { expect, pressWhereItIs, settled, still, test, widthOf } from "#tests/fixtures";
 import { expectLayout } from "#tests/layout-checks";
+import { where } from "#tests/projects";
 
 // The console as a phone and a tablet use it, through the built app: the navigation in a drawer
 // below 1024 px, the runs as cards below 768, the pane of a run over the list from 768 to 1279 and
 // beside it from 1280, the page of a run on a phone. Each test runs where its layout applies.
+
+// Where a describe applies, by the width and the touch of the project (tests/projects.ts).
+const PHONE = where(({ width }) => width < 768);
+const FROM_768 = where(({ width }) => width >= 768);
+const BELOW_1024 = where(({ width }) => width < 1024);
+const TABLET = where(({ width }) => width >= 768 && width < 1280);
+const BELOW_1280 = where(({ width }) => width < 1280);
+const FROM_1280 = where(({ width }) => width >= 1280);
+const TOUCH = where(({ hasTouch }) => hasTouch);
+const TOUCH_BELOW_1280 = where(({ width, hasTouch }) => hasTouch && width < 1280);
 
 /** The box of an element in the viewport. */
 const box = (locator: Locator) =>
@@ -21,12 +32,8 @@ const holdsFocus = (locator: Locator) =>
 const focusedIsHeading = (page: Page) =>
   page.evaluate(() => document.activeElement === document.querySelector("main h1"));
 
-test.describe("the navigation, below 1024 px", () => {
-  test.skip(
-    ({ viewport }) => viewport!.width >= 1024,
-    "from 1024 px, the sidebar stays beside the page",
-  );
-
+// From 1024 px, the sidebar stays beside the page.
+test.describe("the navigation, below 1024 px", BELOW_1024, () => {
   test("is a drawer opened from the header: modal, in the screen, it takes the focus and keeps Tab inside", async ({
     page,
     paths,
@@ -136,12 +143,8 @@ test.describe("the navigation, below 1024 px", () => {
     );
   });
 
-  test.describe(() => {
-    test.skip(
-      ({ viewport }) => viewport!.width < 768,
-      "a phone turned sideways stays under 1024 px",
-    );
-
+  // A phone turned sideways stays under 1024 px.
+  test.describe("", FROM_768, () => {
     test("gives way to the sidebar when the screen turns wide enough, and comes back as a button", async ({
       page,
       paths,
@@ -162,9 +165,8 @@ test.describe("the navigation, below 1024 px", () => {
   });
 });
 
-test.describe("the runs on a phone", () => {
-  test.skip(({ viewport }) => viewport!.width >= 768, "from 768 px, the runs are a table");
-
+// From 768 px, the runs are a table.
+test.describe("the runs on a phone", PHONE, () => {
   test("are cards, each a link to its run, and back from a run the list is where it was", async ({
     page,
     paths,
@@ -239,12 +241,8 @@ test.describe("the runs on a phone", () => {
   });
 });
 
-test.describe("the pane of a run, on a tablet", () => {
-  test.skip(
-    ({ viewport }) => viewport!.width < 768 || viewport!.width >= 1280,
-    "the pane is over the list from 768 to 1279 px",
-  );
-
+// The pane is over the list from 768 to 1279 px.
+test.describe("the pane of a run, on a tablet", TABLET, () => {
   test("opens over the list at its right edge, from under the header to the bottom; moves to the next run; closes back on its row", async ({
     page,
     paths,
@@ -346,9 +344,8 @@ test.describe("the pane of a run, on a tablet", () => {
   });
 });
 
-test.describe("the pane of a run, from 1280 px", () => {
-  test.skip(({ viewport }) => viewport!.width < 1280, "below 1280 px, the pane is over the list");
-
+// Below 1280 px, the pane is over the list.
+test.describe("the pane of a run, from 1280 px", FROM_1280, () => {
   test("sits beside the list under the header, as tall as the screen, with long names and the large text", async ({
     page,
     paths,
@@ -405,9 +402,8 @@ test.describe("the pane of a run, from 1280 px", () => {
 });
 
 test.describe("the crumbs on a touch screen", () => {
-  test.describe(() => {
-    test.skip(({ viewport }) => viewport!.width >= 1280, "a touch screen");
-
+  // A touch screen.
+  test.describe("", BELOW_1280, () => {
     test("sit at the width of their names, the same gap on each side of every chevron, each link a tap area of 44 × 44 around its name", async ({
       page,
       paths,
@@ -483,9 +479,8 @@ test.describe("the crumbs on a touch screen", () => {
     });
   });
 
-  test.describe("at 320 px", () => {
+  test.describe("at 320 px", TOUCH, () => {
     test.use({ viewport: { width: 320, height: 640 } });
-    test.skip(({ hasTouch }) => !hasTouch, "a touch screen");
 
     test("leave the whole button of the navigation to a finger, beside a long name cut short", async ({
       page,
@@ -541,12 +536,7 @@ test.describe("the menu of a filter", () => {
   });
 });
 
-test.describe("the sidebar on a touch screen", () => {
-  test.skip(
-    ({ viewport, hasTouch }) => !hasTouch || viewport!.width >= 1280,
-    "the sidebar of a touch screen",
-  );
-
+test.describe("the sidebar on a touch screen", TOUCH_BELOW_1280, () => {
   test("says why the application of an environment does not answer in a few words under its name, whole, beside the page or in the drawer", async ({
     page,
     paths,
@@ -603,9 +593,7 @@ test.describe("the sidebar on a touch screen", () => {
   });
 });
 
-test.describe("the header on a touch screen", () => {
-  test.skip(({ hasTouch }) => !hasTouch, "a touch screen");
-
+test.describe("the header on a touch screen", TOUCH, () => {
   test("keeps its link buttons clear of its edges, a finger's 44 px around each", async ({
     page,
     paths,
@@ -665,9 +653,7 @@ test.describe("the header on a touch screen", () => {
   });
 });
 
-test.describe("the page of a run on a phone", () => {
-  test.skip(({ viewport }) => viewport!.width >= 768, "a phone");
-
+test.describe("the page of a run on a phone", PHONE, () => {
   test("opens the failed step from the timeline, its error in sight, its values wrapped, the page within the screen", async ({
     page,
     paths,

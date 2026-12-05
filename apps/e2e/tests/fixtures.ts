@@ -168,9 +168,8 @@ interface Fixtures {
 
 interface WorkerFixtures {
   /**
-   * The name of the Playwright project. A test that is not for a project skips by it in its
-   * describe, `test.skip(({ projectName }) => …)`, before its context and its page are made: a
-   * skip in the body comes after them (up to 0.9 s a test on the iPad).
+   * The name of the Playwright project. A test that is not for a project is not scheduled there
+   * (`where`, tests/projects.ts).
    */
   projectName: string;
 }

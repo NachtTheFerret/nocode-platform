@@ -3,6 +3,7 @@ import { type Page } from "@playwright/test";
 import { expectAccessible } from "#tests/accessibility";
 import { expect, type Paths, still, test } from "#tests/fixtures";
 import { type PageName, PAGES } from "#tests/pages";
+import { where } from "#tests/projects";
 
 // The automatic accessibility checks of axe-core (WCAG 2.0 to 2.2, A and AA) over the pages the
 // layout checks visit and the popups the viewer opens on them, in both themes, at the width of
@@ -63,6 +64,10 @@ interface Opened {
   /** Opens it, and waits until it is there. */
   open: (page: Page) => Promise<void>;
 }
+
+/** The details of a describe for the widths where `applies` holds, every one without it. */
+const whereItApplies = (applies?: (width: number) => boolean) =>
+  where(({ width }) => applies?.(width) ?? true);
 
 const OPENED: Opened[] = [
   {
@@ -163,12 +168,7 @@ for (const theme of ["dark", "light"] as const) {
     }
 
     for (const { name, path, applies, open } of OPENED) {
-      test.describe(() => {
-        test.skip(
-          ({ viewport }) => applies !== undefined && !applies(viewport!.width),
-          "not at this width",
-        );
-
+      test.describe("", whereItApplies(applies), () => {
         test(`${name}, open, passes the checks of axe`, async ({ page, paths, openConsole }) => {
           await openConsole(path(paths), { preferences: { theme } });
           await open(page);

@@ -9,10 +9,7 @@ import { expect, test } from "#tests/fixtures";
 // The console, the platform API and an admin API together: what the console shows is what the
 // project gave, through the platform; what the console asks reaches the project as it should.
 
-test.skip(
-  ({ viewport }) => viewport!.width < 1280,
-  "once, on a desktop: the layouts are the other specs'",
-);
+// Once, on a desktop: the layouts are the other specs' (the projects of tests/projects.ts).
 
 /** What the fake admin API was asked under `prefix` (every test of the run shares it). */
 async function journal(prefix: string) {

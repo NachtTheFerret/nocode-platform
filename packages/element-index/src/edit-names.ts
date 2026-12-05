@@ -2,17 +2,12 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkIdentifier, refuse, same, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
-import { boundBy, children, topDeclarations, VALUE_DECLARATIONS } from "./syntax";
+import { boundBy, children, importedBy, topDeclarations, VALUE_DECLARATIONS } from "./syntax";
 import type { KeyedNode } from "./types";
 import { walkOutline } from "./workflow";
 
 // The names the writer gives: a method, a variable, a key. Each must be free where it goes, or the
 // file would not compile, or the engine would number a key again.
-
-/** The names a declaration declares, those of the functions in its value aside. */
-export function declaredBy(writer: Writer, declaration: SyntaxNode) {
-  return boundBy(declaration).map((node) => writer.source.of(node));
-}
 
 /** The names the file declares at its top: its variables, classes, functions and enums. */
 export function declaredNames(writer: Writer) {
@@ -21,15 +16,6 @@ export function declaredNames(writer: Writer) {
       .filter(({ declared }) => VALUE_DECLARATIONS.has(declared.name))
       .flatMap(({ names }) => names),
   );
-}
-
-/** The names an import binds: those of its braces, its default one, its namespace. */
-export function importedBy(declaration: SyntaxNode) {
-  const group = declaration.getChild("ImportGroup");
-  return [
-    ...(group ? group.getChildren("VariableDefinition") : []),
-    ...declaration.getChildren("VariableDefinition"),
-  ];
 }
 
 /** Every name the file binds at its top: what it imports, and what it declares. */
@@ -43,9 +29,11 @@ function moduleNames(writer: Writer) {
 
 /**
  * The variables code at `scope` sees, up to `run` and its parameters: those declared in each
- * block around it, wherever in the block, a loop's own, a catch's error.
+ * block around it, wherever in the block, a loop's own, a catch's error. Without `run`, those of
+ * every function and block around it, the file's own aside: one declared after `scope` hides the
+ * file's too.
  */
-function visibleNames(writer: Writer, scope: SyntaxNode, run: SyntaxNode) {
+export function visibleNames(writer: Writer, scope: SyntaxNode, run = writer.source.top) {
   const names = new Set<string>();
   const add = (nodes: SyntaxNode[]) => {
     for (const node of nodes) names.add(writer.source.of(node));
@@ -53,13 +41,7 @@ function visibleNames(writer: Writer, scope: SyntaxNode, run: SyntaxNode) {
   for (let node: SyntaxNode | null = scope; node; node = node.parent) {
     if (node.name === "Block") {
       for (const statement of children(node)) {
-        if (statement.name === "VariableDeclaration") add(boundBy(statement));
-        else if (
-          statement.name === "FunctionDeclaration" ||
-          statement.name === "ClassDeclaration"
-        ) {
-          add(statement.getChildren("VariableDefinition"));
-        }
+        if (VALUE_DECLARATIONS.has(statement.name)) add(boundBy(statement));
       }
     }
     if (node.name === "ForStatement") {
@@ -73,15 +55,6 @@ function visibleNames(writer: Writer, scope: SyntaxNode, run: SyntaxNode) {
     if (same(node, run)) break;
   }
   return names;
-}
-
-/**
- * The variables code at `scope` sees in the functions and blocks around it, the file's own aside:
- * those of each block, wherever in it (one declared after `scope` hides the file's too), the
- * parameters of each function, a loop's own, a catch's error.
- */
-export function localNames(writer: Writer, scope: SyntaxNode) {
-  return visibleNames(writer, scope, writer.source.top);
 }
 
 /** A variable a new part declares: free in the file and where it goes. */

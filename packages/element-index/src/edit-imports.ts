@@ -1,9 +1,9 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { NewPart } from "./edit";
-import { declaredNames, importedBy } from "./edit-names";
+import { declaredNames } from "./edit-names";
 import { quoted, refuse, type Writer } from "./edit-writer";
-import { findAll, readsName, within } from "./syntax";
+import { findAll, importedBy, inlineType, readsName, within } from "./syntax";
 import { ENGINE_MODULE } from "./workflow";
 
 // The imports of a workflow file, as an edit changes them: a new part imports what it uses, and a
@@ -141,15 +141,8 @@ function importsAlready(writer: Writer, name: string, module: string) {
     if (from !== module && !(fromProject(from) && fromProject(module))) {
       refuse(`Ce fichier a déjà un nom ${name}, importé d'ailleurs.`);
     }
-    for (
-      let sibling = local.prevSibling;
-      sibling && sibling.name !== "," && sibling.name !== "{";
-      sibling = sibling.prevSibling
-    ) {
-      if (sibling.name === "type") {
-        writer.change(sibling.from, sibling.nextSibling?.from ?? sibling.to, "");
-      }
-    }
+    const type = inlineType(local);
+    if (type) writer.change(type.from, type.nextSibling?.from ?? type.to, "");
     return true;
   }
   if (declaredNames(writer).has(name)) {

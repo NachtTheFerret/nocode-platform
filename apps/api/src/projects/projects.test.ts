@@ -1733,7 +1733,7 @@ describe("the projects of the platform and their environments", () => {
       ).toBe(KEY);
       expect(() =>
         app.get(KeyVault).open(moved!.adminKey!, { deploymentId: moved!.id, url: adminUrl }),
-      ).toThrow();
+      ).toThrow(`The key of deployment ${moved!.id} does not open for ${adminUrl}:`);
       await api()
         .put(`/projects/${created.id}/environments/${randomUUID()}`)
         .send({
@@ -2508,7 +2508,10 @@ describe("the repository of a project", () => {
     const vault = app.get(KeyVault);
     expect(vault.open(row!.token!, repositoryBinding(id, REMOTE))).toBe(TOKEN);
     // Bound to its project: copied to another, it does not open.
-    expect(() => vault.open(row!.token!, repositoryBinding(randomUUID(), REMOTE))).toThrow();
+    const other = randomUUID();
+    expect(() => vault.open(row!.token!, repositoryBinding(other, REMOTE))).toThrow(
+      `The key of deployment repository/${other} does not open for ${REMOTE}:`,
+    );
   });
 
   it("leaves nothing behind when the remote is not empty, or refuses the token", async () => {

@@ -11,7 +11,8 @@ import {
   LinkMenu,
   WEB,
 } from "#src/components/organigram/documentation-bar";
-import { type MakeEdit, useCommit } from "#src/components/organigram/part-settings";
+import { useCommit } from "#src/components/organigram/part-settings";
+import type { MakeWorkflowEdit } from "#src/components/organigram/workflow-settings";
 import { FieldError } from "#src/components/ui/field";
 import { announce } from "#src/lib/announce";
 import { fileName } from "#src/lib/files";
@@ -40,19 +41,16 @@ export const showsSource = (workflow: IndexedWorkflow) =>
  */
 export function WorkflowDocumentation({
   workflow,
-  index,
   targets,
   locked,
   onEdit,
 }: {
   workflow: IndexedWorkflow;
-  /** Its place among the workflows of its file. */
-  index: number;
   /** What a link can name in the project. */
   targets: LinkTargets;
   /** Nothing is written here now: the file is read only, or a merge is on its way. */
   locked: boolean;
-  onEdit: MakeEdit;
+  onEdit: MakeWorkflowEdit;
 }) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
@@ -84,16 +82,15 @@ export function WorkflowDocumentation({
   // The menu « Lien » is open: what waits is written with the link it puts in, or once it closes.
   const linking = useRef(false);
   const inCode = workflow.asCode?.description;
-  // The engine's `defineWorkflow` takes no description: the writer refuses one there.
   const defined = workflow.form === "define";
-  const disabled = locked || inCode !== undefined || defined;
+  const disabled = locked || !showsSource(workflow);
   const { busy, error, commit } = useCommit<string>({
     current: said,
     disabled,
     // Called as the write goes out: at once, or once the write before it lands.
     onCommit: (description) => {
       wrote.current.push(description.trimEnd());
-      return onEdit({ kind: "workflow-description", workflow: index, description });
+      return onEdit({ kind: "workflow-description", description });
     },
     onSync: () => {
       // Called in a render, twice in StrictMode: the second call finds what the first kept.
@@ -109,14 +106,14 @@ export function WorkflowDocumentation({
       setDraft(current);
     },
   });
-  const write = (text = latest.current) => {
+  const write = () => {
     clearTimeout(timer.current);
     // Locked (a merge on its way): « Fusionner » left the source first, and what it held is in the
     // merge. What waits all the same (the menu « Lien » open as it locked) is written once the lock
     // lifts.
     if (disabled) return;
     wait(false);
-    commit(text, text.trimEnd());
+    commit(latest.current, latest.current.trimEnd());
   };
   // The pane goes (another file, Back) with something waiting: written all the same, the edit
   // lands in the draft of the file, and is said; under a merge's lock it cannot be, and its loss

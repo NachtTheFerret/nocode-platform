@@ -58,6 +58,12 @@ async function freePort() {
   return port;
 }
 
+/** What fetch throws for a port that nothing listens on: the connection is refused. */
+const REFUSED = expect.objectContaining({
+  message: "fetch failed",
+  cause: expect.objectContaining({ code: "ECONNREFUSED" }),
+});
+
 describe("allocatePorts", () => {
   const range = { first: 4100, last: 4103 };
 
@@ -329,7 +335,14 @@ describe("the bases of Dev", () => {
         /password authentication failed/,
       );
       const client = valkey(backends.valkeyUrlFor(name, passwords.valkey));
-      await expect(client.connect()).rejects.toThrow();
+      // ioredis rejects the connection as closed, as it would a Valkey that is down: why is in
+      // an error event.
+      const refusals: Error[] = [];
+      client.on("error", (error: Error) => refusals.push(error));
+      await expect(client.connect()).rejects.toThrow("Connection is closed.");
+      expect(refusals).toContainEqual(
+        expect.objectContaining({ message: expect.stringMatching(/^WRONGPASS /) }),
+      );
       client.disconnect();
     } finally {
       await backends.ensure(name, passwords);
@@ -341,7 +354,8 @@ describe("the bases of Dev", () => {
     const down = new DevBackends(executor.url, `redis://127.0.0.1:${port}`);
     const gone = projectUser(randomUUID());
     try {
-      await expect(down.ensure(gone, passwords)).rejects.toThrow();
+      // ioredis gives up at once: the connection closes, never ready.
+      await expect(down.ensure(gone, passwords)).rejects.toThrow("Connection is closed.");
       // A client that kept trying would now reach a server there.
       let attempts = 0;
       const server = createServer((socket) => {
@@ -368,7 +382,10 @@ describe("the bases of Dev", () => {
     await client.set(`${gone}:left`, "x");
     client.disconnect();
     await backends.drop(gone);
-    await expect(connect(backends.databaseUrlFor(gone, passwords.database))).rejects.toThrow();
+    // Its own password no longer opens anything: the role is gone.
+    await expect(connect(backends.databaseUrlFor(gone, passwords.database))).rejects.toThrow(
+      /password authentication failed/,
+    );
     const admin = valkey(VALKEY_URL ?? "");
     try {
       await admin.connect();
@@ -602,14 +619,28 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       { timeout: 10_000, interval: 200 },
     );
     await call("delete", `/v1/projects/${id}/dev`).expect(204);
-    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow(REFUSED);
     await call("get", `/v1/projects/${id}/dev`).expect(404);
-    // Its database went with it.
-    const backends = new DevBackends(DATABASE_URL, VALKEY_URL);
-    const client = new pg.Client({
-      connectionString: backends.databaseUrlFor(projectUser(id), "x".repeat(48)),
-    });
-    await expect(client.connect()).rejects.toThrow();
+    // Its database and its role go with it, after the job that may still use them (none here),
+    // as the catalogs say: a connection with a password the test cannot know would be refused
+    // whether they went or not.
+    const admin = new pg.Client({ connectionString: DATABASE_URL });
+    await admin.connect();
+    try {
+      await vi.waitFor(
+        async () => {
+          const { rows } = await admin.query(
+            `SELECT (SELECT count(*) FROM pg_database WHERE datname = $1)::int AS databases,
+                    (SELECT count(*) FROM pg_roles WHERE rolname = $1)::int AS roles`,
+            [projectUser(id)],
+          );
+          expect(rows).toEqual([{ databases: 0, roles: 0 }]);
+        },
+        { timeout: 10_000, interval: 200 },
+      );
+    } finally {
+      await admin.end();
+    }
   });
 
   it("refuses an application that is not a folder name, or twice the same", async () => {
@@ -718,7 +749,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       expect(job.steps[2].output).toBe("No application to build\n");
       const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
       expect(dev).toMatchObject({ commit: head, apps: [] });
-      await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+      await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow(REFUSED);
     } finally {
       await call("delete", `/v1/projects/${id}/dev`).expect(204);
     }
@@ -773,7 +804,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     expect(job.steps[2]?.output).toContain("Stopped: The command was asked to stop");
     expect(existsSync(join(root, "dev", ".dev", `${id}.json`))).toBe(false);
     expect(existsSync(join(root, "dev", id))).toBe(false);
-    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
+    await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow(REFUSED);
   });
 });
 

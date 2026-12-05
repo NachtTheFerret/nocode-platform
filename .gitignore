@@ -1,8 +1,10 @@
 node_modules/
 .turbo/
 dist/
-.env
-.env.prod
+# Every .env file holds secrets, .env.local and .env.test too; the examples hold none.
+.env*
+!.env.example
+!.env.example.hbs
 .vitest/
 .tanstack/
 .workspaces/

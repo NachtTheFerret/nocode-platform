@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 
+import { hasConsole } from "#src/windows-console";
+
 /**
  * The null device as git names it, on Linux and in Git for Windows alike (which refuses `\.
 ul`).
@@ -177,7 +179,12 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
       cwd: options.cwd,
       env: { ...baseEnv(options.cwd), ...options.env },
       stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
+      // On Windows, a command shares the executor's console when it has one: a hidden console
+      // made for each command costs ~10 ms a process. Without one (started detached, as a
+      // service), Windows would open a window for each command: it gets a hidden console of its
+      // own instead, which what it starts inherits. `detached` is no way out: a command without
+      // any console opens a window for each program it starts as is (cmd, pnpm).
+      windowsHide: !hasConsole(),
       detached: group,
       ...(options.account ? { uid: options.account.uid, gid: options.account.gid } : {}),
     });

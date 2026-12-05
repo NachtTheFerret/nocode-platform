@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { type SpawnOptions, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -11,12 +12,19 @@ import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
 import { Locks } from "#src/locks";
 import { branchName, InvalidRequest, objectId, projectId, repoPath } from "#src/names";
 import { alive } from "#src/test-processes";
+import { hasConsole } from "#src/windows-console";
 
 // The processes the code starts, counted: on Windows, a stop starts taskkill.
 vi.mock(import("node:child_process"), async (importOriginal) => {
   const actual = await importOriginal();
   // A mock of spawn's overloads is not one of them: typed as spawn, read back with vi.mocked.
   return { ...actual, spawn: vi.fn(actual.spawn) as unknown as typeof actual.spawn };
+});
+
+// The console of the executor, which a test cannot take away from its own process: given instead.
+vi.mock(import("#src/windows-console"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, hasConsole: vi.fn(actual.hasConsole) };
 });
 
 let cwd: string;
@@ -226,6 +234,78 @@ describe("runCommand", () => {
       process.platform === "win32" ? (process.env.PATHEXT ?? null) : null,
     );
   });
+});
+
+/** Whether a Node process started with these options has a console, as the executor asks. */
+function consoleOf(options: SpawnOptions) {
+  const source = pathToFileURL(join(import.meta.dirname, "windows-console.ts")).href;
+  return new Promise<boolean>((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { hasConsole } = await import(${JSON.stringify(source)}); console.log(hasConsole());`,
+      ],
+      { ...options, cwd, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let out = "";
+    let err = "";
+    child.stdout?.on("data", (chunk: Buffer) => (out += chunk.toString()));
+    child.stderr?.on("data", (chunk: Buffer) => (err += chunk.toString()));
+    child.on("error", reject);
+    child.on("close", (code) =>
+      code === 0 ? resolve(JSON.parse(out) as boolean) : reject(new Error(`${code}: ${err}`)),
+    );
+  });
+}
+
+/**
+ * The console a command gets, seen from inside: how many processes share it, and whether a window
+ * of it shows. PowerShell asks the console API, which Node does not reach.
+ */
+async function consoleOfCommand() {
+  const api =
+    '[DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] list, uint count); ' +
+    '[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow(); ' +
+    '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);';
+  const script = [
+    `$api = Add-Type -Namespace ExecutorTest -Name Console -PassThru -MemberDefinition '${api}'`,
+    "$processes = $api::GetConsoleProcessList((New-Object 'uint32[]' 64), 64)",
+    "ConvertTo-Json -Compress @{ processes = $processes; shown = $api::IsWindowVisible($api::GetConsoleWindow()) }",
+  ].join("; ");
+  const { stdout } = await runCommand(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    // Add-Type compiles in the temporary folder, which the base environment does not name.
+    { cwd, env: { TEMP: tmpdir(), TMP: tmpdir() }, timeoutMs: 30_000 },
+  );
+  return JSON.parse(stdout.toString()) as { processes: number; shown: boolean };
+}
+
+describe.runIf(process.platform === "win32")("the console of the executor, on Windows", () => {
+  it("is none when the executor was started without one: detached, as a service", async () => {
+    expect(await consoleOf({ detached: true, windowsHide: true })).toBe(false);
+  });
+
+  it("is one when it has a console, a hidden one too", async () => {
+    expect(await consoleOf({ windowsHide: true })).toBe(true);
+  });
+
+  // Tests started from a terminal, or by turbo, have one; started detached, nothing is shared.
+  it.runIf(hasConsole())(
+    "is shared with a command, which then costs no console of its own",
+    async () => {
+      expect((await consoleOfCommand()).processes).toBeGreaterThan(1);
+    },
+    30_000,
+  );
+
+  it("gives way to a hidden console of the command's own when there is none: no window shows", async () => {
+    // Without a console, a command started as is would get a new one, in a window of its own.
+    vi.mocked(hasConsole).mockReturnValueOnce(false);
+    expect(await consoleOfCommand()).toEqual({ processes: 1, shown: false });
+  }, 30_000);
 });
 
 describe("names", () => {

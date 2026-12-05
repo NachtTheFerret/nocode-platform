@@ -108,6 +108,8 @@ export function runFollows(source: Source, run: SyntaxNode | undefined, old: str
     source.of(node),
   );
   if (named.length === 0) return false;
-  const built = builtOn(source, typesOn(source, old).names, []);
+  const types = typesOn(source, old).names;
+  if (named.some((name) => types.has(name))) return true;
+  const built = builtOn(source, types, []);
   return named.some((name) => built.has(name));
 }

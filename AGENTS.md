@@ -81,6 +81,9 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
   points the `DATABASE_URL*` at it), migrated by `@repo/db#db:migrate:test`. If a service
   cannot start (no Docker, a port taken), say which tests did not run; a check with skipped
   tests is not green.
+- Some tests of the executor and the supervisor run only on Linux (file modes, process groups,
+  links). On Windows or macOS, `pnpm test:linux` runs both apps' tests in a container, against
+  `pnpm infra:up`: run it when a change touches either app.
 - Browser tests need Chromium: `pnpm --filter @repo/web exec playwright install chromium`.
 - New workspace: `pnpm turbo gen package|nest-app|vite-app`.
 - Schema change: a table per file in `packages/db/src/tables/`, exported by `schema.ts`, then

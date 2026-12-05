@@ -454,6 +454,7 @@ describe("sourceOf", () => {
     const offset = SHIP_ORDER.indexOf("console.log(invoice)");
     sourceOf("");
     const alone = parsed(() => namesAt(SHIP_ORDER, offset));
+    sourceOf("");
     readFile(path, SHIP_ORDER);
 
     expect(alone.parses).toBe(1);

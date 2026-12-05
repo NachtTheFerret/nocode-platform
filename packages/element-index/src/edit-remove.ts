@@ -1,10 +1,9 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { dropUnusedImports } from "./edit-imports";
-import { declaredBy } from "./edit-names";
 import { linesOf, refuse, removeLines, statementOf, type Writer } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
-import { findAll, readsName, returnedValue, within } from "./syntax";
+import { boundBy, findAll, readsName, returnedValue, within } from "./syntax";
 import { calleeOf, thisMember, walkOutline } from "./workflow";
 
 // Removing a part: its statement with its comments, the methods of the steps nothing calls any
@@ -21,7 +20,7 @@ export function removePart(writer: Writer, at: number, undo: boolean | undefined
   // A name it declares that the code still reads: the code would not compile.
   if (statement.name === "VariableDeclaration") {
     const scope = statement.parent;
-    for (const name of declaredBy(writer, statement)) {
+    for (const name of boundBy(statement).map((node) => writer.source.of(node))) {
       const read = scope
         ? findAll(
             scope,

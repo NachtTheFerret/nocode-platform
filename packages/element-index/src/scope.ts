@@ -7,6 +7,8 @@ import {
   bindings,
   boundBy,
   children,
+  importedBy,
+  inlineType,
   type Source,
   sourceOf,
   topDeclarations,
@@ -241,34 +243,13 @@ function moduleNames(source: Source): { name: string; from: number }[] {
     .getChildren("ImportDeclaration")
     // `import type { … }`, and `type X` or `type X as Y` in braces, import types.
     .filter((node) => !node.getChild("type"))
-    .flatMap(importedValues);
+    .flatMap((node) => importedBy(node).filter((name) => !inlineType(name)));
   const declared = topDeclarations(source)
     .filter(({ declared }) => VALUE_DECLARATIONS.has(declared.name))
     .flatMap(({ bound }) => bound);
   return [...imported, ...declared]
     .toSorted((a, b) => a.from - b.from)
     .map((node) => ({ name: source.of(node), from: node.from }));
-}
-
-/**
- * The names an import binds that are values: a specifier that starts with `type` binds a type,
- * up to the next comma or the closing brace (`type A as B` binds the type B).
- */
-function importedValues(declaration: SyntaxNode): SyntaxNode[] {
-  const found: SyntaxNode[] = [];
-  const walk = (node: SyntaxNode) => {
-    let typeOnly = false;
-    // Every child, the commas and braces too: they end a specifier.
-    for (let child = node.firstChild; child; child = child.nextSibling) {
-      if (child.name === "type") typeOnly = true;
-      else if (child.name === "," || child.name === "}") typeOnly = false;
-      else if (child.name === "VariableDefinition") {
-        if (!typeOnly) found.push(child);
-      } else walk(child);
-    }
-  };
-  walk(declaration);
-  return found;
 }
 
 /** What a declaration holds: the result of a step, an event waited for, or any value. */

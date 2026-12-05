@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import type { WorkflowEdit } from "./edit";
 import { swapImport } from "./edit-imports";
-import { localNames } from "./edit-names";
+import { visibleNames } from "./edit-names";
 import { setProperty } from "./edit-options";
 import { quoted, refuse, type Writer } from "./edit-writer";
 import { builtOn, schemaOf, typesOn } from "./event-schema";
@@ -163,7 +163,7 @@ function setEvent(
   // A variable of this workflow named like the new event, around a read of the old one's schema,
   // would take that read once it is written `new.schema`. The types of the file see its top only.
   for (const name of reads) {
-    if (within(name, [workflow.indexed.at]) && localNames(writer, name).has(event.local)) {
+    if (within(name, [workflow.indexed.at]) && visibleNames(writer, name).has(event.local)) {
       refuse(
         `Ce workflow a déjà une variable ${event.local} : changez l'événement dans la vue Code.`,
       );

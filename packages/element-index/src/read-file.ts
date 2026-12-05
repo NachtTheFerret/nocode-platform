@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkClass, checkDefinedRun } from "./checks";
 import { runFollows } from "./event-schema";
-import { argumentsOf, children, initializerOf, type Source, sourceOf } from "./syntax";
+import { argumentsOf, children, importedBy, initializerOf, type Source, sourceOf } from "./syntax";
 import type {
   ElementKind,
   IndexedElement,
@@ -36,12 +36,7 @@ export function importsOf(source: Source) {
   for (const declaration of source.top.getChildren("ImportDeclaration")) {
     const from = source.string(declaration.getChild("String"));
     if (from === undefined) continue;
-    const group = declaration.getChild("ImportGroup");
-    const names = [
-      ...(group ? group.getChildren("VariableDefinition") : []),
-      ...declaration.getChildren("VariableDefinition"),
-    ];
-    for (const name of names) imports[source.of(name)] = from;
+    for (const name of importedBy(declaration)) imports[source.of(name)] = from;
   }
   return imports;
 }

@@ -279,6 +279,30 @@ export const boundBy = (node: SyntaxNode | null | undefined) =>
         .flatMap(bindings)
     : [];
 
+/** The names an import binds: those of its braces, its default one, its namespace. */
+export function importedBy(declaration: SyntaxNode) {
+  const group = declaration.getChild("ImportGroup");
+  return [
+    ...(group ? group.getChildren("VariableDefinition") : []),
+    ...declaration.getChildren("VariableDefinition"),
+  ];
+}
+
+/**
+ * The `type` a name of import braces is imported with (`type A`, `type A as B`), if any: the
+ * braces are flat, each name read back to the `,` or the `{` before it.
+ */
+export function inlineType(name: SyntaxNode) {
+  for (
+    let node = name.prevSibling;
+    node && node.name !== "," && node.name !== "{";
+    node = node.prevSibling
+  ) {
+    if (node.name === "type") return node;
+  }
+  return undefined;
+}
+
 /** What declares a type at the top of a file, with its name in a `TypeDefinition`. */
 export const TYPE_DECLARATIONS = new Set(["TypeAliasDeclaration", "InterfaceDeclaration"]);
 

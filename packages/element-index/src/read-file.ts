@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkClass, checkDefinedRun } from "./checks";
 import { runFollows } from "./event-schema";
-import { argumentsOf, children, initializerOf, Source } from "./syntax";
+import { argumentsOf, children, initializerOf, type Source, sourceOf } from "./syntax";
 import type {
   ElementKind,
   IndexedElement,
@@ -602,7 +602,7 @@ export function readFile(path: string, text: string): IndexedFile {
   const kind = kindOfPath(path);
   const problems: Problem[] = [];
   if (kind === undefined) return { path, elements: [], modules: [], imports: {}, problems };
-  const source = new Source(text);
+  const source = sourceOf(text);
   const imports = importsOf(source);
   let elements: IndexedElement[] = [];
   switch (kind) {

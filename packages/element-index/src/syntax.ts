@@ -165,6 +165,19 @@ export class Source {
   }
 }
 
+let last: Source | undefined;
+
+/**
+ * A whole file read, the last one kept: the reader, the names of a value and the writer read the
+ * same text in turn, and the reader the text an edit gave. A Source and its tree never change once
+ * built, so they can share it. A snippet (a condition, code typed in a field) is read with `new
+ * Source`, and never takes the file's place.
+ */
+export function sourceOf(text: string) {
+  if (last?.text !== text) last = new Source(text);
+  return last;
+}
+
 /** The escapes of a template the reader reads, as what they stand for. */
 const TEMPLATE_ESCAPES: Record<string, string> = {
   "\\": "\\",

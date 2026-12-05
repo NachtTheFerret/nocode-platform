@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import type { TextChange } from "./edit";
 import { kindOfPath, type WorkflowIn, workflowsIn } from "./read-file";
-import { children, parseErrors, Source } from "./syntax";
+import { children, parseErrors, Source, sourceOf } from "./syntax";
 import type { Location, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
 
@@ -31,7 +31,7 @@ export class Writer {
     path: string,
     readonly text: string,
   ) {
-    this.source = new Source(text);
+    this.source = sourceOf(text);
     this.workflows = kindOfPath(path) === "workflow" ? workflowsIn(path, this.source) : [];
     this.unit = this.unitOfFile();
   }

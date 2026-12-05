@@ -5,7 +5,7 @@ import { renamePart } from "./edit-rename";
 import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
-import { parseErrors, Source } from "./syntax";
+import { parseErrors, sourceOf } from "./syntax";
 import type { Reference } from "./types";
 
 // What the editor changes in a workflow, written as small changes of its text where the index
@@ -207,10 +207,10 @@ export function editWorkflow(path: string, text: string, edit: Edit): EditResult
 export function guarded(
   text: string,
   changes: readonly TextChange[],
-  source = new Source(text),
+  source = sourceOf(text),
 ): EditResult {
   const merged = mergeAt(changes);
-  if (!merged || parseErrors(new Source(applyChanges(text, merged))) > parseErrors(source)) {
+  if (!merged || parseErrors(sourceOf(applyChanges(text, merged))) > parseErrors(source)) {
     return { refused: BREAKS_CODE };
   }
   return { changes: merged };

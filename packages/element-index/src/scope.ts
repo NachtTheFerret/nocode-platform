@@ -7,7 +7,8 @@ import {
   bindings,
   boundBy,
   children,
-  Source,
+  type Source,
+  sourceOf,
   topDeclarations,
   VALUE_DECLARATIONS,
 } from "./syntax";
@@ -25,7 +26,7 @@ import { calleeOf, pathOf } from "./workflow";
  * imports and declares at its top (`module`), in the order of the text too.
  */
 export function namesAt(text: string, offset: number): ScopeName[] {
-  return scopeAt(new Source(text), offset);
+  return scopeAt(sourceOf(text), offset);
 }
 
 /** Where a part may read the names of: the blocks, loops and functions around it, the file. */

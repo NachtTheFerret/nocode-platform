@@ -1,6 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { Parser } from "@lezer/common";
+import { describe, expect, it, vi } from "vitest";
 
-import { combine, indexProject, kindOfPath, readFile } from "./index";
+import {
+  applyChanges,
+  combine,
+  editWorkflow,
+  indexProject,
+  kindOfPath,
+  namesAt,
+  readFile,
+  walkOutline,
+} from "./index";
+import { sourceOf } from "./syntax";
 import type { IndexedWorkflow, OutlineNode } from "./types";
 
 // What the reader makes of code written as the generator writes it, and as a person might.
@@ -413,5 +424,58 @@ export class PayWorkflow {
 
     expect(combine(read).elements[1]).toMatchObject({ trigger: { event: "order.created" } });
     expect(read[1]?.elements[0]).not.toHaveProperty("trigger.event");
+  });
+});
+
+describe("sourceOf", () => {
+  const path = "apps/api/src/orders/ship-order.workflow.ts";
+
+  /** What `read` gives, and how many texts the parser read for it. */
+  function parsed<T>(read: () => T) {
+    const parse = vi.spyOn(Parser.prototype, "parse");
+    try {
+      return { value: read(), parses: parse.mock.calls.length };
+    } finally {
+      parse.mockRestore();
+    }
+  }
+
+  it("keeps the last text it read, and reads another one again", () => {
+    const source = sourceOf(SHIP_ORDER);
+    const other = SHIP_ORDER.replace("version: 2", "version: 3");
+
+    expect(sourceOf(SHIP_ORDER)).toBe(source);
+    expect(sourceOf(other)).not.toBe(source);
+    expect(sourceOf(other).text).toBe(other);
+    expect(sourceOf(SHIP_ORDER)).not.toBe(source);
+  });
+
+  it("gives namesAt the reader's tree of the same text, and the names it gives alone", () => {
+    const offset = SHIP_ORDER.indexOf("console.log(invoice)");
+    sourceOf("");
+    const alone = parsed(() => namesAt(SHIP_ORDER, offset));
+    readFile(path, SHIP_ORDER);
+
+    expect(alone.parses).toBe(1);
+    expect(parsed(() => namesAt(SHIP_ORDER, offset))).toEqual({ ...alone, parses: 0 });
+  });
+
+  it("gives an edit the reader's tree of the same text, and the reader the edited text's", () => {
+    let at = -1;
+    walkOutline(workflowOf(path, SHIP_ORDER).outline, (node) => {
+      if (node.kind === "sleep") at = node.at.from;
+    });
+    const edit = { kind: "duration", at, duration: "2h" } as const;
+    sourceOf("");
+    const alone = parsed(() => editWorkflow(path, SHIP_ORDER, edit));
+    readFile(path, SHIP_ORDER);
+    const shared = parsed(() => editWorkflow(path, SHIP_ORDER, edit));
+
+    expect(alone.parses).toBe(2);
+    expect(shared).toEqual({ ...alone, parses: 1 });
+    if (!("changes" in shared.value)) throw new Error("Refused");
+    const edited = applyChanges(SHIP_ORDER, shared.value.changes);
+    expect(edited).toContain('await sleep("2h", { key: "cool_down" });');
+    expect(parsed(() => readFile(path, edited)).parses).toBe(0);
   });
 });

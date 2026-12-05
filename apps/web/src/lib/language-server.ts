@@ -146,7 +146,13 @@ export class LanguageServerClient {
     return true;
   }
 
-  request<T>(method: string, params: unknown): Promise<T> {
+  /**
+   * Asks the server. An abort of `signal` gives the question up: rejected at once with the
+   * signal's reason, and the server told to stop working on it.
+   */
+  request<T>(method: string, params: unknown, signal?: AbortSignal): Promise<T> {
+    // Given up before it was asked: the server never hears of it.
+    if (signal?.aborted) return Promise.reject(signal.reason);
     this.next += 1;
     const id = this.next;
     return new Promise<T>((resolve, reject) => {
@@ -154,11 +160,31 @@ export class LanguageServerClient {
         reject(new Error("The language server is not connected"));
         return;
       }
+      const onAbort = () => {
+        // Already answered, timed out or closed: nothing left to give up.
+        if (!this.pending.delete(id)) return;
+        window.clearTimeout(timer);
+        // Its late answer, a -32800 or a result that crossed this, finds nothing pending.
+        this.notify("$/cancelRequest", { id });
+        reject(signal?.reason);
+      };
+      // However the question ends (answered, timed out, closed), its signal no longer reaches it.
+      const call = {
+        resolve: (value: unknown) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(value as T);
+        },
+        reject: (error: Error) => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      };
       const timer = window.setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`No answer to ${method}`));
+        call.reject(new Error(`No answer to ${method}`));
       }, TIMEOUT_MS);
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
+      this.pending.set(id, { ...call, timer });
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 

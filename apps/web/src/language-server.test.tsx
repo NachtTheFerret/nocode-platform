@@ -530,4 +530,64 @@ describe("the pieces of the language server", () => {
     void client;
     void worker;
   });
+
+  it("cancels a question no longer needed: the server is told, its late answer is dropped", async () => {
+    const sent: Message[] = [];
+    const fake = new EventTarget() as EventTarget & {
+      readyState: number;
+      send(text: string): void;
+      close(): void;
+    };
+    fake.readyState = WebSocket.OPEN;
+    fake.send = (text) => sent.push(JSON.parse(text) as Message);
+    fake.close = () => {};
+    const client = new LanguageServerClient("ws://x", () => fake as unknown as WebSocket);
+    const answer = (message: object) =>
+      fake.dispatchEvent(
+        new MessageEvent("message", { data: JSON.stringify({ jsonrpc: "2.0", ...message }) }),
+      );
+    // Where a question stands once what is already due has run: answered, rejected, or waiting.
+    const now = (question: Promise<unknown>) =>
+      Promise.race([
+        question.then(
+          (result) => ({ result }),
+          (error: unknown) => ({ error }),
+        ),
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 0)),
+      ]);
+    const params = { textDocument: { uri: `${ROOT}${PATH}` }, position: { line: 1, character: 8 } };
+
+    const controller = new AbortController();
+    const question = client.request("textDocument/completion", params, controller.signal);
+    const id = sent[0]?.id;
+    expect(id).toEqual(expect.any(Number));
+    controller.abort();
+    // Rejected at once: it waits neither for an answer nor for the timeout.
+    const given = await now(question);
+    expect(given).toEqual({ error: expect.any(DOMException) });
+    expect(given).toHaveProperty("error.name", "AbortError");
+    expect(sent.slice(1)).toEqual([{ jsonrpc: "2.0", method: "$/cancelRequest", params: { id } }]);
+
+    // Its late answers, while another question waits: TypeScript 7 answers a cancelled question
+    // with -32800, and a result may have crossed the cancellation.
+    const hover = client.request("textDocument/hover", params);
+    const other = sent.at(-1)?.id;
+    const thrown: unknown[] = [];
+    const onError = (event: ErrorEvent) => thrown.push(event.error);
+    window.addEventListener("error", onError);
+    onTestFinished(() => window.removeEventListener("error", onError));
+    answer({ id, error: { code: -32800, message: "Request cancelled" } });
+    answer({ id, result: { isIncomplete: false, items: [{ label: "length" }] } });
+    expect(thrown).toEqual([]);
+    expect(await now(hover)).toBe("waiting");
+    answer({ id: other, result: { contents: "const list: number[]" } });
+    expect(await now(hover)).toEqual({ result: { contents: "const list: number[]" } });
+
+    // A question given up before it is asked is not sent.
+    const count = sent.length;
+    const late = await now(client.request("textDocument/completion", params, AbortSignal.abort()));
+    expect(late).toEqual({ error: expect.any(DOMException) });
+    expect(late).toHaveProperty("error.name", "AbortError");
+    expect(sent).toHaveLength(count);
+  });
 });

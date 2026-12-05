@@ -381,7 +381,11 @@ describe("a dependency that fails", () => {
       connection: createConnection("redis://localhost:1"),
     });
 
+    // As the API that holds it (apps/api, "stops without waiting for it"): within 2 s. The 30 s
+    // of a test would let a stop that waits for Valkey pass.
+    const started = performance.now();
     await engine.stop();
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it("says once that Valkey is down, not at each attempt to reconnect", async () => {

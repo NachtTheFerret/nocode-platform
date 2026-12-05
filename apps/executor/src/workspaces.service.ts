@@ -231,6 +231,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         ...(options.input !== undefined ? { input: options.input } : {}),
         ...(options.maxOutput !== undefined ? { maxOutput: options.maxOutput } : {}),
         ...(options.accept ? { accept: options.accept } : {}),
+        ...(options.converse ? { converse: options.converse } : {}),
       }),
     );
     return { repository, home, account };

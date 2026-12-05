@@ -186,6 +186,11 @@ ensuite passe après.
 - `pnpm turbo run dev --filter=@repo/executor` : `pnpm bootstrap` écrit d'abord son `.env`, avec
   le même `EXECUTOR_SECRET` que celui de `apps/api`.
 - Port 3200 par défaut (`PORT`), sur `127.0.0.1` (`HOST`).
+- Git 2.36 ou plus : `GET file` lit un fichier en un seul processus, `git cat-file
+  --batch-command`, questionné une ligne après l'autre (la tête de la branche, puis le chemin
+  dans ce commit et sa taille, puis le contenu d'un blob qui n'est pas trop gros). Sous Windows,
+  chaque processus git coûte environ 30 ms à l'exécuteur lancé d'un terminal : les cinq d'avant
+  faisaient attendre 170 ms chaque ouverture de fichier et chaque formatage de l'éditeur.
 - Les tests lancent le vrai git, sur des dossiers temporaires, avec des dépôts distants locaux
   (`ALLOW_FILE_REMOTES`, réservé aux tests). Ceux de Dev ont besoin de `pnpm infra:up` : ils
   font de vraies bases dans le Postgres et le Valkey de développement.

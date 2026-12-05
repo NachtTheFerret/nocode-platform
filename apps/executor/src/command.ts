@@ -22,7 +22,82 @@ export type CommandOptions = {
   accept?: (exitCode: number) => boolean;
   /** Stops the command, and what it started, when it aborts: a project being deleted. */
   signal?: AbortSignal;
+  /**
+   * Talks with the command instead of giving it `input`: asks, reads the answer, asks again.
+   * Its input closes once the conversation ends. The command fails with the conversation's
+   * error, unless it failed or was stopped itself; its `stdout` is what was left unread.
+   */
+  converse?: (command: Conversation) => Promise<void>;
 };
+
+/** What a conversation tells a command, and reads of its answers as they come. */
+export type Conversation = {
+  /** Writes to the command's standard input. */
+  write(text: string): void;
+  /** The next line the command writes, without its line feed. */
+  line(): Promise<string>;
+  /** The next `size` bytes the command writes. */
+  bytes(size: number): Promise<Buffer>;
+};
+
+/** The standard output of a command: kept whole, or read by a conversation as it comes. */
+class Output {
+  private readonly chunks: Buffer[] = [];
+  private size = 0;
+  private ended = false;
+  private waiting: (() => void)[] = [];
+
+  push(chunk: Buffer) {
+    this.chunks.push(chunk);
+    this.size += chunk.length;
+    this.wake();
+  }
+
+  /** The command is gone: a read waiting for more fails. */
+  end() {
+    this.ended = true;
+    this.wake();
+  }
+
+  /** What was not read. */
+  rest() {
+    return Buffer.concat(this.chunks);
+  }
+
+  async line() {
+    for (;;) {
+      let offset = 0;
+      for (const chunk of this.chunks) {
+        const at = chunk.indexOf(10);
+        if (at !== -1) return this.take(offset + at + 1).toString("utf8", 0, offset + at);
+        offset += chunk.length;
+      }
+      await this.more();
+    }
+  }
+
+  async bytes(size: number) {
+    while (this.size < size) await this.more();
+    return this.take(size);
+  }
+
+  private take(size: number) {
+    const all = this.chunks.length === 1 ? this.chunks[0]! : Buffer.concat(this.chunks);
+    this.chunks.length = 0;
+    this.size = all.length - size;
+    if (this.size > 0) this.chunks.push(all.subarray(size));
+    return all.subarray(0, size);
+  }
+
+  private async more() {
+    if (this.ended) throw new Error("The command ended before answering");
+    await new Promise<void>((resolve) => this.waiting.push(resolve));
+  }
+
+  private wake() {
+    for (const resolve of this.waiting.splice(0)) resolve();
+  }
+}
 
 export type CommandResult = { stdout: Buffer; stderr: string; exitCode: number };
 
@@ -106,8 +181,10 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
       detached: group,
       ...(options.account ? { uid: options.account.uid, gid: options.account.gid } : {}),
     });
-    const out: Buffer[] = [];
+    const out = new Output();
     let outSize = 0;
+    /** How the conversation ended: its error if it failed. It never rejects. */
+    let conversation: Promise<{ error: unknown } | undefined> | undefined;
     let err = "";
     let stopped: StopReason | undefined;
     let settled = false;
@@ -159,11 +236,13 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
       clearTimeout(timer);
       clearTimeout(grace);
       options.signal?.removeEventListener("abort", onAbort);
+      // Nothing more will come: a conversation waiting for an answer ends.
+      out.end();
       end();
     };
     const finish = (code: number | null) =>
       settle(() => {
-        const stdout = Buffer.concat(out);
+        const stdout = out.rest();
         if (stopped) {
           reject(
             new CommandError(stopped, null, err, {
@@ -173,6 +252,11 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
           );
         } else if (code !== 0 && !(code !== null && options.accept?.(code))) {
           reject(new CommandError("exit", code, err, { stdout: stdout.toString("utf8") }));
+        } else if (conversation) {
+          void conversation.then((failed) => {
+            if (failed) reject(failed.error);
+            else resolve({ stdout: out.rest(), stderr: err, exitCode: code ?? 0 });
+          });
         } else resolve({ stdout, stderr: err, exitCode: code ?? 0 });
       });
 
@@ -207,6 +291,20 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
     });
     if (options.signal?.aborted) stop("aborted");
     else options.signal?.addEventListener("abort", onAbort, { once: true });
-    child.stdin.end(options.input ?? "");
+    const { converse } = options;
+    if (converse) {
+      const command: Conversation = {
+        write: (text) => void child.stdin.write(text),
+        line: () => out.line(),
+        bytes: (size) => out.bytes(size),
+      };
+      conversation = Promise.resolve()
+        .then(() => converse(command))
+        .then(
+          () => undefined,
+          (error: unknown) => ({ error }),
+        )
+        .finally(() => child.stdin.end());
+    } else child.stdin.end(options.input ?? "");
   });
 }

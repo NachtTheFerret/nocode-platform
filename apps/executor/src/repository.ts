@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { kindOfPath } from "@repo/element-index";
 
-import { CommandError, type CommandResult, GIT_DEV_NULL } from "#src/command";
+import { CommandError, type CommandResult, type Conversation, GIT_DEV_NULL } from "#src/command";
 import { branchName, InvalidRequest, objectId, repoPath } from "#src/names";
 
 /** What the API asked for does not exist: a 404, `no_workspace` when the project has none. */
@@ -53,6 +53,7 @@ export type GitOptions = {
   env?: Record<string, string>;
   maxOutput?: number;
   accept?: (exitCode: number) => boolean;
+  converse?: (command: Conversation) => Promise<void>;
 };
 
 /** Runs git on the repository: the arguments go after `git --git-dir=<repo>`. */
@@ -278,21 +279,53 @@ export class Repository {
     return { head, files, truncated: truncated || files.length < kept.length };
   }
 
-  /** A file on a branch, as text when it is UTF-8 without a NUL byte. */
+  /**
+   * A file on a branch, as text when it is UTF-8 without a NUL byte in its first 8,000 bytes.
+   *
+   * One git process, which a file open and each format of the editor wait for: on Windows a
+   * process costs ~30 ms to an executor started from a terminal, and five made ~165 ms. It is
+   * `git cat-file --batch-command`, asked one question at a time: the head of the branch; what
+   * the path names in that commit, and its size; then the bytes of a blob no larger than
+   * `maxBytes`, so a larger one is never read. Each question names what the one before
+   * answered, so the three answers come from one commit even if the branch moves meanwhile. The
+   * executor itself never moves it then: its every action on a project, a commit or a fetch as
+   * a read, waits for the one before it (`Locks`). The project's own code could, its user owning
+   * the repository in the image; the answers hold all the same.
+   */
   async readFile(branch: string, path: string, maxBytes: number) {
     const file = repoPath(path);
-    const head = await this.requireHead(branch);
-    const type = await this.typeOf(head, file);
-    if (type === null) throw new NotFound(`No file ${file} on ${branch}`);
-    if (type !== "blob") throw new InvalidRequest(`${file} is not a file`);
-    const sha = (await this.git(["rev-parse", `${head}:${file}`])).stdout.toString().trim();
-    const size = Number((await this.git(["cat-file", "-s", sha])).stdout.toString().trim());
-    if (size > maxBytes) throw new TooLarge(`${file} is ${size} bytes, over ${maxBytes}`);
-    const { stdout } = await this.git(["cat-file", "blob", sha], { maxOutput: maxBytes });
+    const ref = `refs/heads/${branchName(branch)}^{commit}`;
+    let read: { head: string; sha: string; size: number; bytes: Buffer } | undefined;
+    // The bytes of the file, and three lines of an object id, a type and a size around them.
+    await this.git(["cat-file", "--batch-command"], {
+      maxOutput: maxBytes + 1024,
+      converse: async (git) => {
+        const head = await objectInfo(git, ref);
+        if (head === null) throw new NotFound(`No branch ${branch}`);
+        const entry = await objectInfo(git, `${head.sha}:${file}`);
+        // A path that names nothing, or a submodule's commit, which the repository lacks.
+        if (entry === null) throw new NotFound(`No file ${file} on ${branch}`);
+        if (entry.type !== "blob") throw new InvalidRequest(`${file} is not a file`);
+        if (entry.size > maxBytes) {
+          throw new TooLarge(`${file} is ${entry.size} bytes, over ${maxBytes}`);
+        }
+        git.write(`contents ${entry.sha}\n`);
+        const header = await git.line();
+        if (header !== `${entry.sha} blob ${entry.size}`) {
+          throw new Error(`git cat-file answered ${JSON.stringify(header)} for ${entry.sha}`);
+        }
+        const bytes = await git.bytes(entry.size);
+        // The line feed that ends the contents.
+        await git.bytes(1);
+        read = { head: head.sha, sha: entry.sha, size: entry.size, bytes };
+      },
+    });
+    if (read === undefined) throw new Error(`git cat-file did not read ${file}`);
+    const { head, sha, size, bytes } = read;
     let content: string | null = null;
-    if (!stdout.subarray(0, 8000).includes(0)) {
+    if (!bytes.subarray(0, 8000).includes(0)) {
       try {
-        content = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       } catch {
         content = null;
       }
@@ -702,6 +735,22 @@ export class Repository {
       remoteFailure(error);
     }
   }
+}
+
+/** What `git cat-file --batch-command` says of an object: `info <object>` and its answer. */
+const OBJECT_INFO = /^([0-9a-f]{40}) (\S+) (\d+)$/;
+
+/**
+ * Asks `git cat-file --batch-command` the id, type and size of an object; null when the repository
+ * has none by that name. The name holds no line break: `repoPath` and `branchName` refuse them.
+ */
+async function objectInfo(git: Conversation, name: string) {
+  git.write(`info ${name}\n`);
+  const answer = await git.line();
+  const match = OBJECT_INFO.exec(answer);
+  if (match) return { sha: match[1]!, type: match[2]!, size: Number(match[3]) };
+  if (answer.endsWith(" missing")) return null;
+  throw new Error(`git cat-file answered ${JSON.stringify(answer)} for ${name}`);
 }
 
 /** The options every git command of a repository gets: no hook, ever. */

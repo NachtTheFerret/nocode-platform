@@ -39,6 +39,69 @@ describe("runCommand", () => {
     expect(stdout.toString()).toBe("bonjour");
   });
 
+  describe("a conversation", () => {
+    /** Answers each line it reads with the line in capitals, then the line's bytes. */
+    const echo =
+      'require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => process.stdout.write(`${line.toUpperCase()}\\n${line}\\n`));';
+
+    it("reads what the command answers as it answers, then closes its input", async () => {
+      const heard: string[] = [];
+      const { stdout, exitCode } = await node(echo, {
+        converse: async (command) => {
+          command.write("abc\n");
+          heard.push(await command.line());
+          heard.push((await command.bytes(4)).toString());
+          // Asked after the answer before: it writes nothing unasked.
+          command.write("é\n");
+          heard.push(await command.line());
+          heard.push((await command.bytes(0)).toString());
+        },
+      });
+      expect(heard).toEqual(["ABC", "abc\n", "É", ""]);
+      // What the conversation left unread.
+      expect(stdout.toString()).toBe("é\n");
+      expect(exitCode).toBe(0);
+    });
+
+    it("fails with its own error, once the command has ended", async () => {
+      const refusal = new Error("refused");
+      const error = await node(echo, {
+        converse: async (command) => {
+          command.write("abc\n");
+          await command.line();
+          throw refusal;
+        },
+      }).catch((caught) => caught);
+      expect(error).toBe(refusal);
+    });
+
+    it("fails when the command ends before answering, with its exit code if it failed", async () => {
+      const ended = await node("process.stdout.write('abc')", {
+        converse: async (command) => void (await command.line()),
+      }).catch((caught) => caught);
+      expect(ended.message).toBe("The command ended before answering");
+      await expect(
+        node("process.exit(3)", { converse: async (command) => void (await command.bytes(1)) }),
+      ).rejects.toMatchObject({ reason: "exit", exitCode: 3 });
+    });
+
+    it("is stopped by the command's limit, waiting for an answer that never comes", async () => {
+      const error = await node("setTimeout(() => {}, 60_000)", {
+        timeoutMs: 1_000,
+        converse: async (command) => void (await command.line()),
+      }).catch((caught) => caught);
+      expect(error).toMatchObject({ reason: "timeout", limitMs: 1_000 });
+    });
+
+    it("counts what the command answers against its output's limit", async () => {
+      const error = await node("process.stdout.write('x'.repeat(100_000))", {
+        maxOutput: 1000,
+        converse: async (command) => void (await command.bytes(100_000)),
+      }).catch((caught) => caught);
+      expect(error).toMatchObject({ reason: "output" });
+    });
+  });
+
   it("fails with the exit code and the end of the error output", async () => {
     const error = await node("console.error('boom'); process.exit(3)").catch((caught) => caught);
     expect(error).toBeInstanceOf(CommandError);

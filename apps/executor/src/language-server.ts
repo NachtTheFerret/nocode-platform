@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /**
@@ -98,30 +99,49 @@ export class Framing {
   }
 }
 
+/** The root of the editor, without its last slash: as an address, and as a path (`/projet`). */
+const ROOT = {
+  address: VIRTUAL_ROOT.slice(0, -1),
+  path: new URL(VIRTUAL_ROOT).pathname.slice(0, -1),
+};
+
+/** A text as a regular expression that matches it alone. */
+const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
 /**
- * The names of the folder of a branch, as the editor and the server write them. A server on
- * Windows may write a drive in lower case, its colon encoded.
+ * The names of the folder of a branch, as the editor and the server write them. The server
+ * names it by its address, and by its bare path in some texts (`File '/…/src/a.ts' is not a
+ * module.`): either one becomes the root of the editor, as an address (`file:///projet`) or as a
+ * path (`/projet`). A path that only starts like it (`…/work/main-2` beside `…/work/main`)
+ * becomes `/projet-2`: a wrong name, but never a path of this machine.
+ *
+ * A folder that names a drive is one of Windows wherever this runs, so that the forms of both
+ * systems are computed, and tested, on any machine. A server on Windows may write a drive in
+ * lower case, its colon encoded, and a path with either separator and in any case: its file
+ * system ignores case.
  */
 export function rewriter(folder: string) {
-  const real = `${pathToFileURL(folder).href.replace(/\/$/, "")}/`;
-  const forms = new Set([real]);
-  const drive = /^file:\/\/\/([A-Za-z]):\//.exec(real);
-  if (drive) {
-    const rest = real.slice("file:///C:/".length);
-    for (const letter of [drive[1]!.toLowerCase(), drive[1]!.toUpperCase()]) {
-      forms.add(`file:///${letter}:/${rest}`);
-      forms.add(`file:///${letter}%3A/${rest}`);
-      forms.add(`file:///${letter}%3a/${rest}`);
-    }
-  }
+  const windows = !folder.startsWith("/") && win32.isAbsolute(folder);
+  const address = pathToFileURL(folder, { windows }).href.replace(/\/$/, "");
+  const real = `${address}/`;
+  // Both as the text of a JSON string, which is what the rewriter reads.
+  const inJson = (text: string) => literal(JSON.stringify(text).slice(1, -1));
+  const forms = windows
+    ? {
+        address: inJson(address).replace(/^(file:\/\/\/[A-Za-z]):/, "$1(?::|%3A)"),
+        path: folder
+          .split(/[\\/]/)
+          .map(inJson)
+          .join(String.raw`(?:/|\\\\)`),
+      }
+    : { address: inJson(address), path: inJson(folder) };
+  // The address first: on Linux, the path is a part of it.
+  const names = new RegExp(`(${forms.address})|${forms.path}`, windows ? "gi" : "g");
   return {
     real,
     toServer: (text: string) => text.replaceAll(VIRTUAL_ROOT, real),
-    toClient: (text: string) => {
-      let out = text;
-      for (const form of forms) out = out.replaceAll(form, VIRTUAL_ROOT);
-      return out;
-    },
+    toClient: (text: string) =>
+      text.replace(names, (_, byAddress?: string) => (byAddress ? ROOT.address : ROOT.path)),
   };
 }
 

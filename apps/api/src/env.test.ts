@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { RuntimeEnv } from "@repo/env";
+import { describe, expect, it, vi } from "vitest";
 
 import { apiEnv } from "#src/env";
 
@@ -8,6 +9,21 @@ const needed = {
   DATABASE_URL: "postgres://app_rw:app_rw@localhost:5432/app",
   VALKEY_URL: "redis://localhost:6379/0",
 };
+
+/**
+ * The variables apiEnv refuses, each with its message: t3-env throws one error for them all, and
+ * prints which ones and why before.
+ */
+function refused(runtimeEnv: RuntimeEnv) {
+  const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() => apiEnv(runtimeEnv)).toThrow("Invalid environment variables");
+    const [, issues] = printed.mock.calls[0] as [string, { path: string[]; message: string }[]];
+    return Object.fromEntries(issues.map(({ path, message }) => [path.join("."), message]));
+  } finally {
+    printed.mockRestore();
+  }
+}
 
 describe("the environment of the API", () => {
   it("listens on this machine only, unless told otherwise", () => {
@@ -30,12 +46,17 @@ describe("the environment of the API", () => {
     expect(apiEnv({ ...needed, ENVIRONMENT_ADDRESSES: "public" }).ENVIRONMENT_ADDRESSES).toBe(
       "public",
     );
-    expect(() => apiEnv({ ...needed, ENVIRONMENT_ADDRESSES: "private" })).toThrow();
+    expect(refused({ ...needed, ENVIRONMENT_ADDRESSES: "private" })).toEqual({
+      ENVIRONMENT_ADDRESSES: expect.any(String),
+    });
   });
 
   it("needs the secret of the keys in production, where a missing one would answer 500", () => {
     const executor = { EXECUTOR_SECRET: SECRET };
-    expect(() => apiEnv({ ...needed, ...executor, NODE_ENV: "production" })).toThrow();
+    expect(refused({ ...needed, ...executor, NODE_ENV: "production" })).toEqual({
+      ENVIRONMENT_KEYS_SECRET:
+        "Required in production: openssl rand -hex 32, kept apart from the database",
+    });
     expect(
       apiEnv({ ...needed, ...executor, NODE_ENV: "production", ENVIRONMENT_KEYS_SECRET: SECRET })
         .ENVIRONMENT_KEYS_SECRET,
@@ -45,12 +66,17 @@ describe("the environment of the API", () => {
 
   it("needs the secret of the executor in production, where the repositories would answer 503", () => {
     const keys = { ENVIRONMENT_KEYS_SECRET: SECRET };
-    expect(() => apiEnv({ ...needed, ...keys, NODE_ENV: "production" })).toThrow();
+    expect(refused({ ...needed, ...keys, NODE_ENV: "production" })).toEqual({
+      EXECUTOR_SECRET:
+        "Required in production: the secret shared with the executor (pnpm bootstrap)",
+    });
     expect(
       apiEnv({ ...needed, ...keys, NODE_ENV: "production", EXECUTOR_SECRET: SECRET })
         .EXECUTOR_SECRET,
     ).toBe(SECRET);
-    expect(() => apiEnv({ ...needed, EXECUTOR_SECRET: "short" })).toThrow();
+    expect(refused({ ...needed, EXECUTOR_SECRET: "short" })).toEqual({
+      EXECUTOR_SECRET: "32 bytes in hex: run pnpm bootstrap",
+    });
     expect(apiEnv(needed).EXECUTOR_URL).toBe("http://127.0.0.1:3200");
   });
 });

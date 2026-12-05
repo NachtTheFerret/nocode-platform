@@ -1,6 +1,6 @@
 import { createCipheriv, randomBytes } from "node:crypto";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { apiEnv } from "#src/env";
 import { KeyVault } from "#src/projects/key-vault";
@@ -30,23 +30,26 @@ describe("the key vault", () => {
     const [version, nonce, tag, data] = sealed.split(".");
     const changed = [version, nonce, tag, `${data!.slice(0, -2)}AA`].join(".");
 
-    expect(() => vault(SECRET).open(changed, LOCAL)).toThrow();
-    expect(() => vault("cd".repeat(32)).open(sealed, LOCAL)).toThrow();
+    const refused = `The key of deployment ${LOCAL.deploymentId} does not open for ${LOCAL.url}:`;
+    expect(() => vault(SECRET).open(changed, LOCAL)).toThrow(refused);
+    expect(() => vault("cd".repeat(32)).open(sealed, LOCAL)).toThrow(refused);
     expect(() => vault(SECRET).open("not.sealed", LOCAL)).toThrow("give it again");
   });
 
   it("opens a key for the deployment and the address it was sealed for only", () => {
     const sealed = vault(SECRET).seal(KEY, LOCAL);
 
-    expect(() =>
-      vault(SECRET).open(sealed, { ...LOCAL, url: "https://attacker.example" }),
-    ).toThrow();
+    expect(() => vault(SECRET).open(sealed, { ...LOCAL, url: "https://attacker.example" })).toThrow(
+      `The key of deployment ${LOCAL.deploymentId} does not open for https://attacker.example:`,
+    );
     expect(() =>
       vault(SECRET).open(sealed, {
         ...LOCAL,
         deploymentId: "0198f0b2-0000-7000-8000-000000000000",
       }),
-    ).toThrow();
+    ).toThrow(
+      `The key of deployment 0198f0b2-0000-7000-8000-000000000000 does not open for ${LOCAL.url}:`,
+    );
   });
 
   it("refuses a key sealed before keys were bound, which is given again", () => {
@@ -66,6 +69,18 @@ describe("the key vault", () => {
   });
 
   it("refuses a secret that is not 32 bytes in hex", () => {
-    expect(() => vault("too-short")).toThrow();
+    // t3-env throws one error for every variable it refuses, and prints which ones and why before.
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() => vault("too-short")).toThrow("Invalid environment variables");
+      expect(printed).toHaveBeenCalledWith(expect.any(String), [
+        expect.objectContaining({
+          path: ["ENVIRONMENT_KEYS_SECRET"],
+          message: "32 bytes in hex: run pnpm bootstrap",
+        }),
+      ]);
+    } finally {
+      printed.mockRestore();
+    }
   });
 });

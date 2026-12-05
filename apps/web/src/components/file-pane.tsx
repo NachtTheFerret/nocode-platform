@@ -34,6 +34,10 @@ import { linkTargets } from "#src/components/element-links";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading } from "#src/components/load-state";
 import { AddPartDialog, type KnownEvent } from "#src/components/organigram/add-part-dialog";
+import {
+  completerIn,
+  useExpressionDocument,
+} from "#src/components/organigram/expression-completion";
 import { Organigram } from "#src/components/organigram/organigram";
 import { nodeId, undoesStep } from "#src/components/organigram/outline-words";
 import type { ValuesContext } from "#src/components/organigram/part-values";
@@ -299,6 +303,14 @@ export function FilePane({
     saveDetached: (text) => queue.save(latest.current.persist(text)),
   });
   const { chosen } = visual;
+  // The copy of the file the drawer asks TypeScript about as an expression is typed (ADR 0019):
+  // closed with the drawer, on another part, and on the Code view.
+  const expressions = useExpressionDocument(
+    languageServer?.client,
+    path,
+    languageId,
+    codeHidden && chosen ? visual.serial : undefined,
+  );
   // The pane shows the first workflow of its file: its edits name it by that place.
   const onWorkflowEdit: MakeWorkflowEdit = (edit) => visual.edit({ ...edit, workflow: 0 });
   // Where the code of its application is: `apps/api/src/`.
@@ -353,7 +365,8 @@ export function FilePane({
   }, [index.data, appSource]);
 
   // What the values of a part can refer to: the names of the file where it is, the fields of the
-  // input and of the event it emits or waits for (V3-valeur).
+  // input and of the event it emits or waits for (V3-valeur); what TypeScript proposes in an
+  // expression, for the text the outline was read in.
   const values = useMemo<ValuesContext | undefined>(() => {
     if (!outline) return undefined;
     // By its name, as the index resolved it from its import: two events of the application
@@ -364,8 +377,9 @@ export function FilePane({
       inputFields: triggerFields ?? [],
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
+      completeAt: expressions ? completerIn(expressions, path, outline.text) : undefined,
     };
-  }, [outline, events, triggerFields]);
+  }, [outline, events, triggerFields, expressions, path]);
 
   // What a link of the documentation can name: the workflows, routes and events of the branch.
   const targets = useMemo(() => linkTargets(index.data?.elements ?? []), [index.data]);

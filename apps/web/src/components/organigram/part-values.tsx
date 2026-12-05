@@ -12,6 +12,12 @@ import { Plus, X } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
+  ANY_FIELD,
+  type Complete,
+  type CompleteAt,
+} from "#src/components/organigram/expression-completion";
+import { ExpressionField } from "#src/components/organigram/expression-field";
+import {
   ChoiceSelect,
   InCode,
   type MakeEdit,
@@ -41,6 +47,8 @@ export interface ValuesContext {
   inputFields: readonly string[];
   /** The fields of the event a part emits or waits for, when the index knows them. */
   eventFields: (node: OutlineNode) => readonly string[];
+  /** What TypeScript proposes in an expression, at the first of its places the writer takes. */
+  completeAt?: CompleteAt | undefined;
 }
 
 type Mode = Value["kind"];
@@ -340,6 +348,7 @@ export function ValueEditor({
   inputFields,
   hint,
   disabled,
+  complete,
   onCommit,
 }: {
   label: string;
@@ -350,6 +359,8 @@ export function ValueEditor({
   hint?: ReactNode;
   /** Read only: nothing is written. */
   disabled: boolean;
+  /** What TypeScript proposes as an expression is typed; none: nothing is proposed. */
+  complete?: Complete | undefined;
   onCommit: (value: ValueInput) => Promise<string | undefined>;
 }) {
   const id = useId();
@@ -538,14 +549,16 @@ export function ValueEditor({
         </div>
       )}
       {mode === "expression" && (
-        <Input
+        <ExpressionField
           {...field}
+          label={label}
+          complete={complete}
           value={drafts.expression}
           placeholder="input.amount > 100"
           className="font-mono"
-          onChange={(event) => draft({ expression: event.target.value })}
+          onValue={(expression) => draft({ expression })}
           onBlur={leave}
-          onKeyDown={keys}
+          onKeyDown={(event) => keys(event)}
         />
       )}
       {hint !== undefined && (
@@ -587,6 +600,7 @@ export function FieldsEditor({
   caseInsensitive = false,
   readOnly,
   disabled,
+  completeFor,
   onSet,
 }: {
   label: string;
@@ -602,6 +616,8 @@ export function FieldsEditor({
   readOnly: boolean;
   /** Nothing is added, changed or taken off: read only, or a merge on its way. */
   disabled: boolean;
+  /** What TypeScript proposes in the expression of a field, by its name. */
+  completeFor?: ((name: string) => Complete) | undefined;
   /** Sets a field, or takes it off (`value` undefined). */
   onSet: (name: string, value: ValueInput | undefined) => Promise<string | undefined>;
 }) {
@@ -710,6 +726,7 @@ export function FieldsEditor({
                   names={names}
                   inputFields={inputFields}
                   disabled={disabled || removing === field.name}
+                  complete={completeFor?.(field.name)}
                   onCommit={(value) => onSet(field.name, value)}
                 />
               </div>
@@ -754,6 +771,7 @@ export function FieldsEditor({
                 names={names}
                 inputFields={inputFields}
                 disabled={disabled || added !== undefined}
+                complete={completeFor?.(adding.trim())}
                 onCommit={async (value) => {
                   const name = adding.trim();
                   if (name === "") return "Donnez d'abord un nom au champ.";
@@ -806,6 +824,19 @@ export function FieldsEditor({
   );
 }
 
+/**
+ * What TypeScript proposes in the expression of a field, by its name: where the writer would
+ * write the field under that name, or under a placeholder when it has none yet or one the writer
+ * refuses (a header name HTTP would not take), so that its value is still completed.
+ */
+const fieldsComplete = (completeAt: CompleteAt | undefined, part: PartAt, where: FieldsIn) =>
+  completeAt &&
+  ((name: string) =>
+    completeAt(
+      (value) => ({ kind: "field", ...part, in: where, name: name || ANY_FIELD, value }),
+      (value) => ({ kind: "field", ...part, in: where, name: ANY_FIELD, value }),
+    ));
+
 /** The method, the address, the headers and the body of an HTTP step. */
 function RequestValues({
   request,
@@ -814,6 +845,7 @@ function RequestValues({
   inputFields,
   readOnly,
   disabled,
+  completeAt,
   onEdit,
 }: {
   request: HttpRequest;
@@ -822,6 +854,7 @@ function RequestValues({
   inputFields: readonly string[];
   readOnly: boolean;
   disabled: boolean;
+  completeAt?: CompleteAt | undefined;
   onEdit: MakeEdit;
 }) {
   if (request.code !== undefined) {
@@ -858,6 +891,7 @@ function RequestValues({
         names={names}
         inputFields={inputFields}
         disabled={disabled}
+        complete={completeAt?.((url) => ({ kind: "request", ...part, url }))}
         onCommit={(url) => onEdit({ kind: "request", ...part, url })}
       />
       <FieldsEditor
@@ -869,6 +903,7 @@ function RequestValues({
         inputFields={inputFields}
         readOnly={readOnly}
         disabled={disabled}
+        completeFor={fieldsComplete(completeAt, part, "headers")}
         onSet={set("headers")}
       />
       {request.body && "value" in request.body ? (
@@ -885,6 +920,7 @@ function RequestValues({
           inputFields={inputFields}
           readOnly={readOnly}
           disabled={disabled}
+          completeFor={fieldsComplete(completeAt, part, "body")}
           onSet={set("body")}
         />
       )}
@@ -927,7 +963,7 @@ export function PartValues({
 }) {
   const offset = placeOfValues(node);
   const names = useMemo(() => context.namesAt(offset), [context, offset]);
-  const { inputFields } = context;
+  const { inputFields, completeAt } = context;
   if (!hasValues(node)) return null;
   switch (node.kind) {
     case "if":
@@ -939,6 +975,7 @@ export function PartValues({
           inputFields={inputFields}
           hint="Vraie : Alors ; fausse : Sinon."
           disabled={disabled}
+          complete={completeAt?.((value) => ({ kind: "condition", ...part, value }))}
           onCommit={(value) => onEdit({ kind: "condition", ...part, value })}
         />
       ) : null;
@@ -952,6 +989,7 @@ export function PartValues({
           inputFields={inputFields}
           readOnly={readOnly}
           disabled={disabled}
+          completeFor={fieldsComplete(completeAt, part, "payload")}
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "payload", name, value })}
         />
       );
@@ -966,6 +1004,7 @@ export function PartValues({
           hint="Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient."
           readOnly={readOnly}
           disabled={disabled}
+          completeFor={fieldsComplete(completeAt, part, "match")}
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "match", name, value })}
         />
       );
@@ -978,6 +1017,7 @@ export function PartValues({
           inputFields={inputFields}
           readOnly={readOnly}
           disabled={disabled}
+          completeAt={completeAt}
           onEdit={onEdit}
         />
       ) : null;

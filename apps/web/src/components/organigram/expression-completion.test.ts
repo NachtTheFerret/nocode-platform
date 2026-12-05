@@ -295,7 +295,7 @@ describe("asking TypeScript about an expression of the drawer", () => {
     );
   });
 
-  it("keeps what TypeScript offers in its order, and drops what the drawer would not write (snippets, auto-imports, this./super. inserts, the this keyword, names declared further down, ranges outside the field)", async () => {
+  it("keeps what TypeScript offers and drops what the drawer would not write (snippets, auto-imports, this./super. inserts, the this keyword, names declared further down, ranges outside the field)", async () => {
     const typed = "lab";
     const server = fakeServer((_text, at) => {
       const word = { start: { ...at, character: at.character - 3 }, end: at };

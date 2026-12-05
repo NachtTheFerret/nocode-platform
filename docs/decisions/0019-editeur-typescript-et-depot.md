@@ -295,6 +295,44 @@ accepté de le dire ainsi.
   (`httpRequest(options)`), une méthode écrite en code (`method: verb`) ; et une condition ou une
   valeur qui appelle une étape ou le moteur, car la réécrire ôterait cet appel du workflow : le
   rédacteur la refuse, et le tiroir montre une telle condition entière, en lecture seule.
+- **La complétion d'une expression** : dans le mode Expression d'une valeur (la condition d'un Si,
+  un champ des données, de la correspondance, des en-têtes ou du corps, l'adresse ; la méthode reste
+  un choix), le tiroir propose au fil de la frappe ce que le TypeScript de la branche propose à cet
+  endroit. Il passe par le client du serveur de langage que l'éditeur a déjà ouvert : aucune
+  connexion de plus, et aucune des trois places d'un projet. La question porte sur une copie du
+  fichier à côté de lui (`<nom>.__expr__.ts`, dans le même dossier, pour que ses imports et sa
+  portée soient les siens). Cette copie contient le texte que le plan a lu, avec la valeur tapée là
+  où le rédacteur l'écrirait. Le fichier lui-même ne reçoit rien de ce qui est tapé et reste à la
+  vue Code.
+  - TypeScript 7 ne propose ni les littéraux d'une union ni les clés d'un objet dans une chaîne
+    ouverte. Une chaîne ouverte avant le curseur, que la valeur ne ferme pas plus loin, est donc
+    fermée au curseur dans la copie, avec son crochet après un `[` (`input[""]`). Le curseur dans
+    une chaîne que la valeur ferme déjà, la copie est la valeur telle quelle, et une proposition
+    remplace le littéral entier. Dire si un guillemet plus loin ferme la chaîne du curseur ou en
+    ouvre une autre est une heuristique, décrite dans le code : se tromper dans un sens laisserait
+    une proposition effacer le code jusqu'à ce guillemet, aussi la règle penche de l'autre, où
+    TypeScript ne propose rien (un littéral plus loin qui commence par une ponctuation,
+    `"/refunds"`).
+  - La copie s'ouvre à la première question d'un tiroir et se ferme avec lui : une autre partie,
+    la vue Code ou un autre fichier la ferment. Elle ne reçoit jamais de `didChange` avant son
+    ouverture ni après sa fermeture, ni de `completionItem/resolve` : chacun arrête TypeScript 7.
+    Une question que la frappe a dépassée est annulée (`$/cancelRequest`).
+  - Le tiroir ne propose pas ce qu'il ne doit pas écrire : ce qui part de `this` ou de `super` (un
+    appel d'étape ; rien n'est demandé après `this.`), une variable ou une classe déclarée plus
+    loin, un import à ajouter, un modèle à trous. Lire là un nom déclaré plus loin échouerait à
+    l'exécution, et le rédacteur ne vérifie que la syntaxe d'une expression, pas les noms qu'elle
+    lit : la liste seule l'écarte. Un nom que l'expression lie elle-même avant le mot est proposé :
+    le paramètre d'une de ses fonctions (fléchée, `function` ou méthode), ce que déclare un `const`,
+    un `let`, un `var`, un `for…of` ou un `catch`, déstructuration comprise, le nom d'une fonction
+    ou d'une classe. La portée de chacune de ses fonctions n'est pas lue : le paramètre d'une
+    fonction voisine compte aussi, et un nom déclaré plus loin passe quand il le porte (accepté :
+    `f((label) => label) && la` propose `label`). Les noms du moteur importés par le fichier
+    (`emit`, `sleep`…) restent proposés, comme dans la liste des références.
+  - Une proposition prise remplace le mot sans rien écrire. Entrée écrit ensuite, comme pour toute
+    valeur. Échap ferme d'abord la liste, puis remet la valeur, puis ferme le tiroir. Tab ne prend
+    jamais une proposition.
+  - Si TypeScript n'est pas prêt, aucune liste ne s'ouvre, et Ctrl Espace dit pourquoi. L'état du
+    serveur et « Reconnecter » restent dans la barre de la vue Code.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

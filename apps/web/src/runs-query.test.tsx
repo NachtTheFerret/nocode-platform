@@ -3,7 +3,10 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { userEvent } from "vitest/browser";
 
-import { getReadEnvironmentHealthQueryKey } from "#src/api/generated/api";
+import {
+  getListSavedViewsQueryKey,
+  getReadEnvironmentHealthQueryKey,
+} from "#src/api/generated/api";
 import {
   getListEnvironmentRunsMockHandler,
   getListEnvironmentWorkflowsMockHandler,
@@ -281,6 +284,41 @@ describe("the views of the runs", () => {
     await expect
       .element(list.getByRole("button", { name: /^Supprimer la vue/ }))
       .not.toBeInTheDocument();
+  });
+
+  it("keeps the views in the menu when they cannot be read again, and says so", async () => {
+    let down = false;
+    worker.use(
+      http.get("*/projects/:projectId/views", () =>
+        down
+          ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
+          : HttpResponse.json({
+              views: [
+                {
+                  id: "0198f0b2-0000-7000-8000-000000000101",
+                  name: "Échecs",
+                  query: { status: "failed" },
+                  createdAt: "2026-11-12T10:00:00.000Z",
+                },
+              ],
+            }),
+      ),
+    );
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Vues" }).click();
+    const menu = screen.getByRole("menu");
+    await expect.element(menu.getByRole("menuitem", { name: "Échecs" })).toBeVisible();
+
+    // As a save elsewhere, or the window that takes the focus again, has them read again.
+    down = true;
+    await screen.queryClient.refetchQueries({ queryKey: getListSavedViewsQueryKey(PROJECT) });
+
+    await expect
+      .element(menu.getByRole("status"))
+      .toHaveTextContent(
+        "Les vues n'ont pas pu être relues : elles sont montrées telles qu'elles étaient. Le serveur de l'outil a renvoyé une erreur, ou n'a pas répondu.",
+      );
+    await expect.element(menu.getByRole("menuitem", { name: "Échecs" })).toBeVisible();
   });
 
   it("says beside its field what the new name of a view needs, and sends none that is empty", async () => {

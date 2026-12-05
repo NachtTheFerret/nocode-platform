@@ -1,4 +1,5 @@
 import "./styles.css";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,8 +12,9 @@ import {
 } from "#src/api/generated/api.msw";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { databaseLink } from "#src/lib/links";
+import { POLL_MS } from "#src/lib/polling";
 import { engine, health, LOCAL, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
-import { mockApi, renderApp } from "#src/testing";
+import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const SHIPPING = "0198f0b2-0000-7000-8000-0000000000e1";
 const SITE = "0198f0b2-0000-7000-8000-0000000000e2";
@@ -216,6 +218,34 @@ describe("the dashboard of an environment", () => {
       .element(engineRegion.getByText("la plus vieille il y a 20 secondes"))
       .toBeVisible();
     expect(engineRegion.getByText("en retard", { exact: true }).elements()).toEqual([]);
+  });
+
+  it("keeps the dashboard when the environment could not be checked again, and says so", async () => {
+    let down = false;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", () =>
+        down
+          ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
+          : HttpResponse.json(local),
+      ),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const band = screen.getByRole("region", { name: "Santé" });
+    await expect.element(band.getByText("1 sur 2 répondent")).toBeVisible();
+
+    down = true;
+    const notice = screen
+      .getByRole("status")
+      .filter({ hasText: "L'état de l'environnement n'a pas pu être relu" });
+    await clock.until(() => notice.query(), POLL_MS.environment);
+
+    // Shown as it was: its health, its runs; not the panel of a dashboard that never loaded.
+    await expect.element(band.getByText("1 sur 2 répondent")).toBeVisible();
+    await expect.element(screen.getByRole("region", { name: "Runs" })).toBeVisible();
+    expect(
+      screen.getByRole("alert").filter({ hasText: "L'outil n'a pas pu vérifier" }).elements(),
+    ).toEqual([]);
   });
 
   it("says nothing of runs where no API is deployed", async () => {

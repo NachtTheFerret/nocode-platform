@@ -219,6 +219,42 @@ describe("the code Dev runs", () => {
       .toBeVisible();
   });
 
+  it("keeps what Dev runs when it cannot be read again, and says why", async () => {
+    let down = false;
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/dev", () =>
+        down
+          ? HttpResponse.json(
+              {
+                statusCode: 503,
+                problem: "executor_unavailable",
+                message: "The executor does not answer",
+              },
+              { status: 503 },
+            )
+          : HttpResponse.json(failed),
+      ),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Code déployé" });
+    await expect.element(card.getByText("aaaaaaa")).toBeVisible();
+
+    down = true;
+    const notice = card.getByRole("status").filter({ hasText: "Dev n'a pas pu être relu" });
+    // Read again every 15 s while no deploy runs.
+    await clock.until(() => notice.query(), 15_000);
+
+    await expect
+      .element(notice)
+      .toHaveTextContent(
+        "Dev n'a pas pu être relu : il est montré tel qu'il était. Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+      );
+    await expect.element(card.getByText("aaaaaaa")).toBeVisible();
+    await expect.element(card.getByRole("button", { name: "Redéployer" })).toBeEnabled();
+    expect(card.getByRole("alert").elements()).toEqual([]);
+  });
+
   it("shows nothing of it in an environment the tool does not deploy", async () => {
     const screen = await renderApp("/projects/boutique/environments/local");
     await expect.element(screen.getByRole("region", { name: "Santé" })).toBeVisible();

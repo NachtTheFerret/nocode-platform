@@ -14,6 +14,7 @@ import {
 } from "#src/api/generated/api";
 import type { SavedView } from "#src/api/generated/api.schemas";
 import { errorMessage, FormError } from "#src/components/form";
+import { StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -82,13 +83,13 @@ export function ViewsMenu({
           <ChevronDown aria-hidden className="text-muted-foreground" />
         </Menu.Trigger>
         <MenuPopup className="max-h-(--available-height) min-w-60 overflow-y-auto overscroll-contain">
-          {views.isError ? (
+          {/* The data first: a read again that fails keeps the views, said stale. */}
+          <StaleNotice query={views} why={TOOL_FAILED} className="px-2 py-1.5 text-xs">
+            Les vues n'ont pas pu être relues : elles sont montrées telles qu'elles étaient.
+          </StaleNotice>
+          {!views.data ? (
             <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">
-              Les vues n'ont pas pu se charger.
-            </p>
-          ) : !views.data ? (
-            <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">
-              Chargement…
+              {views.isError ? "Les vues n'ont pas pu se charger." : "Chargement…"}
             </p>
           ) : views.data.views.length === 0 ? (
             <p className="px-2 py-1.5 text-xs text-muted-foreground">

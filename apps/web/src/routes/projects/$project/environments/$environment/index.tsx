@@ -3,7 +3,7 @@ import { Settings } from "lucide-react";
 
 import { DevDeployment } from "#src/components/dev-deployment";
 import { usePlace } from "#src/components/environment-state";
-import { LoadError, Loading, MissingEnvironment } from "#src/components/load-state";
+import { LoadError, Loading, MissingEnvironment, StaleNotice } from "#src/components/load-state";
 import { LocalLink, useLocalKey } from "#src/components/local-link";
 import {
   ApplicationCards,
@@ -19,7 +19,7 @@ import { PageHeading } from "#src/components/page-heading";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
-import { UNVERIFIED } from "#src/lib/environment";
+import { lastUpOf, STALE_HEALTH, UNVERIFIED } from "#src/lib/environment";
 import { environmentSettingsLink, type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { lastLocalHealth } from "#src/lib/local/relay";
 import { PROBLEM } from "#src/lib/runs";
@@ -72,12 +72,11 @@ function EnvironmentPage() {
   // when nothing was ever read.
   const hidden = (local && key === null) || (asleep && last === null);
   const data = last ?? health.data;
-  const up = !health.isError && data?.environment.state === "up" ? data.environment : undefined;
+  // From the last check that answered: one that fails after it keeps the page, said stale.
+  const up = lastUpOf(data);
   // Every API that answered nothing: what the first one says, and the key or address to mend.
   const unread =
-    !health.isError && !asleep && data?.environment.state === "unread"
-      ? data.environment.message
-      : undefined;
+    !asleep && data?.environment.state === "unread" ? data.environment.message : undefined;
   const first =
     unread === undefined
       ? undefined
@@ -134,12 +133,14 @@ function EnvironmentPage() {
           />
         )}
 
-        {hidden ? null : health.isError ? (
-          <LoadError onRetry={health.refetch} actions={toSettings}>
-            {UNVERIFIED}.
-          </LoadError>
-        ) : !data ? (
-          <Loading>Vérification de l'environnement…</Loading>
+        {hidden ? null : !data ? (
+          health.isError ? (
+            <LoadError onRetry={health.refetch} actions={toSettings}>
+              {UNVERIFIED}.
+            </LoadError>
+          ) : (
+            <Loading>Vérification de l'environnement…</Loading>
+          )
         ) : (
           <div
             className={asleep ? "flex flex-col gap-6 opacity-50 grayscale" : "contents"}
@@ -147,6 +148,12 @@ function EnvironmentPage() {
             aria-label={asleep ? "Dernières valeurs lues de votre projet local" : undefined}
             role={asleep ? "group" : undefined}
           >
+            {/* Asleep, Local says already that these are its last values. */}
+            {!asleep && (
+              <StaleNotice query={health} why={UNVERIFIED}>
+                {STALE_HEALTH}
+              </StaleNotice>
+            )}
             {asleep && (
               <p className="text-sm text-muted-foreground">
                 Dernières valeurs lues <Time value={last!.checkedAt} />.

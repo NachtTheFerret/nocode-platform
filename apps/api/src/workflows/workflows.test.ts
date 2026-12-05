@@ -69,6 +69,7 @@ describe("the workflow engine of the API", () => {
 });
 
 describe("the workflow engine of the API, with Valkey down", () => {
+  // oxlint-disable-next-line vitest/expect-expect -- its timeout of 2 s is the assertion
   it("does not keep the API from stopping", async () => {
     const app = await startApp({
       override: (builder) =>

@@ -1,10 +1,18 @@
 import "../../styles.css";
-import type { Value } from "@repo/element-index";
-import { describe, expect, it, vi } from "vitest";
+import type { Value, ValueInput } from "@repo/element-index";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 
+import {
+  type Answer,
+  type Complete,
+  type ExpressionItem,
+  type Question,
+  wordStart,
+} from "#src/components/organigram/expression-completion";
 import { ValueEditor } from "#src/components/organigram/part-values";
+import type { LanguageServerStatus } from "#src/lib/language-server";
 
 const fixed = (text: string): Value => ({ kind: "fixed", fixed: text, code: JSON.stringify(text) });
 
@@ -52,5 +60,626 @@ describe("a value of the drawer", () => {
     await screen.rerender(editor(fixed("early"), onCommit));
     await expect.element(field).toHaveValue("early");
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+const expression = (code: string): Value => ({ kind: "expression", code });
+
+/** A question of the field, and what answers it. */
+interface Asked {
+  question: Question;
+  signal: AbortSignal;
+  resolve: (answer: Answer) => void;
+}
+
+/**
+ * TypeScript as the field sees it: each question waits until the test answers it, with the
+ * labels given, over the word at its caret.
+ */
+function typescript() {
+  const asked: Asked[] = [];
+  const complete: Complete = (question, signal) =>
+    new Promise<Answer>((resolve) => {
+      asked.push({ question, signal, resolve });
+    });
+  const answer = (
+    labels: readonly string[],
+    {
+      to = asked.at(-1),
+      status = "ready",
+    }: { to?: Asked | undefined; status?: LanguageServerStatus } = {},
+  ) => {
+    if (!to) throw new Error("No question to answer");
+    const { typed, caret } = to.question;
+    const start = wordStart(typed, caret);
+    to.resolve({
+      status,
+      start,
+      items: labels.map((label) => ({
+        label,
+        insert: label,
+        from: start,
+        to: caret,
+        filter: label,
+      })),
+      incomplete: false,
+    });
+  };
+  /** Answers the last question with these propositions, their ranges as given. */
+  const offer = (items: readonly ExpressionItem[]) => {
+    const to = asked.at(-1);
+    if (!to) throw new Error("No question to answer");
+    const { typed, caret } = to.question;
+    to.resolve({
+      status: "ready",
+      start: wordStart(typed, caret),
+      items: [...items],
+      incomplete: false,
+    });
+  };
+  return { complete, asked, answer, offer };
+}
+
+type Write = (value: ValueInput) => Promise<string | undefined>;
+
+const completing = (
+  value: Value,
+  complete: Complete | undefined,
+  onCommit: Write = async () => undefined,
+  disabled = false,
+) => (
+  <ValueEditor
+    label="Condition"
+    value={value}
+    names={[]}
+    inputFields={[]}
+    disabled={disabled}
+    onCommit={onCommit}
+    complete={complete}
+  />
+);
+
+/** The labels of the propositions shown, in their order. */
+const options = () =>
+  [...document.querySelectorAll('[role="listbox"] [role="option"]')].map(
+    (option) => option.textContent,
+  );
+
+/** The proposition the field says is chosen. */
+const chosen = (field: Element) => {
+  const id = field.getAttribute("aria-activedescendant");
+  const option = id === null ? null : document.getElementById(id);
+  return option?.getAttribute("aria-selected") === "true" ? option.textContent : undefined;
+};
+
+/** What the console's live region says. */
+const announced = () =>
+  document.querySelector('body > [role="status"][aria-live="polite"]')?.textContent;
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("the completion of an expression", () => {
+  it("offers what TypeScript proposes as the expression is typed, the focus kept in the field", async () => {
+    const ts = typescript();
+    const screen = await render(completing(expression(""), ts.complete));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    expect(ts.asked[0]!.question).toEqual({ typed: "inp", caret: 3 });
+    ts.answer(["input", "inputFields"]);
+
+    const list = screen.getByRole("listbox", { name: "Condition : propositions" });
+    await expect.element(list).toBeVisible();
+    expect(options()).toEqual(["input", "inputFields"]);
+    // Nothing chosen: Entrée would write what is typed.
+    expect(field.element().getAttribute("aria-activedescendant")).toBeNull();
+    expect(list.element().querySelector('[aria-selected="true"]')).toBeNull();
+    // Said as CodeMirror says it of its own field, which keeps its role.
+    await expect.element(field).toHaveAttribute("aria-autocomplete", "list");
+    await expect.element(field).toHaveAttribute("aria-haspopup", "listbox");
+    await expect.element(field).toHaveAttribute("aria-controls", list.element().id);
+    expect(document.activeElement).toBe(field.element());
+  });
+
+  it("inserts the option chosen with the arrows and Entrée without writing it; the next Entrée writes once", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(completing(expression(""), ts.complete, onCommit));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["input", "inputFields", "inputs"]);
+    await expect.poll(options).toEqual(["input", "inputFields", "inputs"]);
+
+    // In a loop, both ways.
+    const steps: (string | null | undefined)[] = [];
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp"]) {
+      await userEvent.keyboard(`{${key}}`);
+      steps.push(chosen(field.element()));
+    }
+    expect(steps).toEqual(["input", "inputFields", "inputs", "input", "inputs", "inputFields"]);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue("inputFields");
+    expect(options()).toEqual([]);
+    expect(document.activeElement).toBe(field.element());
+    expect(onCommit).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => onCommit.mock.calls).toEqual([[{ expression: "inputFields" }]]);
+    await pause(200);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(ts.asked).toHaveLength(1);
+  });
+
+  it("inserts the option clicked, the focus kept, nothing written", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(completing(expression(""), ts.complete, onCommit));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["input", "inputFields"]);
+    await screen.getByRole("option", { name: "inputFields" }).click();
+
+    await expect.element(field).toHaveValue("inputFields");
+    expect(document.activeElement).toBe(field.element());
+    expect(options()).toEqual([]);
+    await pause(200);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(ts.asked).toHaveLength(1);
+  });
+
+  it("takes back an inserted option with Ctrl Z", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(completing(expression(""), ts.complete, onCommit));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["input"]);
+    await expect.poll(options).toEqual(["input"]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(field).toHaveValue("input");
+
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await expect.element(field).toHaveValue("inp");
+    await pause(200);
+    expect(options()).toEqual([]);
+    expect(ts.asked).toHaveLength(1);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("closes the list on Échap, puts the value back on the next, and leaves the third to the drawer", async () => {
+    // As the drawer listens: an Échap that is not prevented closes it.
+    const reached: boolean[] = [];
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") reached.push(event.defaultPrevented);
+    };
+    window.addEventListener("keydown", onKey);
+    onTestFinished(() => window.removeEventListener("keydown", onKey));
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(
+      completing(expression('input.order_id === ""'), ts.complete, onCommit),
+    );
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["input"]);
+    await expect.poll(options).toEqual(["input"]);
+
+    await userEvent.keyboard("{Escape}");
+    expect(options()).toEqual([]);
+    await expect.element(field).toHaveValue("inp");
+    expect(reached).toEqual([true]);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue('input.order_id === ""');
+    expect(reached).toEqual([true]);
+    await userEvent.keyboard("{Escape}");
+    expect(reached).toEqual([true, false]);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("never picks on Tab: the field is left, and writes what is typed", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(
+      <>
+        {completing(expression(""), ts.complete, onCommit)}
+        <button type="button">Après</button>
+      </>,
+    );
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["input"]);
+    await expect.poll(options).toEqual(["input"]);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(chosen(field.element())).toBe("input");
+
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Après" }).element());
+    await expect.element(field).toHaveValue("inp");
+    expect(options()).toEqual([]);
+    await expect.poll(() => onCommit.mock.calls).toEqual([[{ expression: "inp" }]]);
+  });
+
+  it("opens no list when TypeScript offers nothing", async () => {
+    const ts = typescript();
+    const screen = await render(completing(expression(""), ts.complete));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("zz");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer([]);
+    await pause(200);
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(field.element().getAttribute("aria-haspopup")).toBeNull();
+
+    // Nothing that the word matches either.
+    await userEvent.keyboard(" y");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    ts.answer(["input"]);
+    await pause(200);
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.activeElement).toBe(field.element());
+  });
+
+  it("filters as the word goes on without asking again, and asks again after a dot", async () => {
+    const ts = typescript();
+    const screen = await render(completing(expression(""), ts.complete));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("i");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["input", "items", "Math", "parseInt", "isFinite"]);
+    // Those that start with the word first, then those that hold it, each in TypeScript's order.
+    await expect.poll(options).toEqual(["input", "items", "isFinite", "parseInt"]);
+    await userEvent.keyboard("n");
+    await expect.poll(options).toEqual(["input", "parseInt", "isFinite"]);
+    await userEvent.keyboard("p");
+    await expect.poll(options).toEqual(["input"]);
+    await pause(300);
+    expect(ts.asked).toHaveLength(1);
+
+    await userEvent.keyboard(".");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    expect(ts.asked[1]!.question).toEqual({ typed: "inp.", caret: 4, trigger: "." });
+    expect(options()).toEqual([]);
+    // A hundred at most.
+    ts.answer(Array.from({ length: 150 }, (_, index) => `field${index}`));
+    await expect.poll(() => options().length).toBe(100);
+    expect(options()[0]).toBe("field0");
+  });
+
+  it("shows no list for an answer typed past, or arriving after the field is left", async () => {
+    const ts = typescript();
+    const screen = await render(
+      <>
+        {completing(expression(""), ts.complete)}
+        <button type="button">Après</button>
+      </>,
+    );
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    // A dot: the question of the word is given up.
+    await userEvent.keyboard(".");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    expect(ts.asked[0]!.signal.aborted).toBe(true);
+    ts.answer(["input"], { to: ts.asked[0] });
+    await pause(200);
+    expect(options()).toEqual([]);
+
+    // The caret moved off the place asked about.
+    await userEvent.keyboard("{ArrowLeft}");
+    ts.answer(["order_id"], { to: ts.asked[1] });
+    await pause(200);
+    expect(options()).toEqual([]);
+
+    // The field left before the answer.
+    await userEvent.keyboard("{End}x");
+    await expect.poll(() => ts.asked.length).toBe(3);
+    await userEvent.keyboard("{Tab}");
+    ts.answer(["xs"], { to: ts.asked[2] });
+    await pause(200);
+    expect(options()).toEqual([]);
+    await field.click();
+    await pause(200);
+    expect(options()).toEqual([]);
+  });
+
+  it("asks nothing in a field read only, nor while it writes", async () => {
+    const ts = typescript();
+    const screen = await render(completing(expression("input"), ts.complete, undefined, true));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.click();
+    await userEvent.keyboard("{End}.");
+    await userEvent.keyboard("{Control>} {/Control}");
+    await pause(300);
+    expect(ts.asked).toEqual([]);
+    expect(field.element().getAttribute("aria-autocomplete")).toBeNull();
+
+    // A question on its way as the field turns read only (a merge starts): no list.
+    await screen.rerender(completing(expression("input"), ts.complete));
+    await field.fill("inp");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    await screen.rerender(completing(expression("input"), ts.complete, undefined, true));
+    await expect.element(field).toHaveAttribute("readonly");
+    ts.answer(["input"]);
+    await pause(200);
+    expect(options()).toEqual([]);
+
+    // While what is typed is written, read only: the list goes, and nothing is asked.
+    let finish = (_why: string | undefined) => {};
+    const onCommit = vi.fn<Write>(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    onTestFinished(() => finish(undefined));
+    await screen.rerender(completing(expression("input"), ts.complete, onCommit));
+    await field.fill("x");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    ts.answer(["xs"]);
+    await expect.poll(options).toEqual(["xs"]);
+    await userEvent.keyboard("{Enter}");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    await expect.element(field).toHaveAttribute("readonly");
+    expect(options()).toEqual([]);
+    await userEvent.keyboard("{Control>} {/Control}");
+    await pause(300);
+    expect(ts.asked).toHaveLength(2);
+  });
+
+  it("says on Ctrl Espace why nothing is offered", async () => {
+    const ts = typescript();
+    const screen = await render(completing(expression("input."), ts.complete));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.click();
+    await userEvent.keyboard("{End}{Control>} {/Control}");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    // Invoked: the dot before the caret is not sent as typed.
+    expect(ts.asked[0]!.question).toEqual({ typed: "input.", caret: 6 });
+    expect(ts.asked[0]!.question.trigger).toBeUndefined();
+    ts.answer([], { status: "not-installed" });
+    await expect
+      .poll(announced)
+      .toBe("TypeScript attend l'installation de la branche : lancez ses vérifications.");
+    expect(options()).toEqual([]);
+
+    await userEvent.keyboard("{Control>} {/Control}");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    ts.answer([]);
+    await expect.poll(announced).toBe("Aucune proposition ici.");
+    expect(options()).toEqual([]);
+    expect(document.activeElement).toBe(field.element());
+  });
+
+  it("writes on Entrée during a question, without waiting for it", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(completing(expression(""), ts.complete, onCommit));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("input.amount");
+    await expect.poll(() => ts.asked.length).toBe(1);
+
+    await userEvent.keyboard("{Enter}");
+    expect(onCommit.mock.calls).toEqual([[{ expression: "input.amount" }]]);
+    expect(ts.asked[0]!.signal.aborted).toBe(true);
+    ts.answer(["amount"]);
+    await pause(200);
+    expect(options()).toEqual([]);
+  });
+
+  it("opens the list above the field when the room below is short", async () => {
+    // The field at the top of an area that scrolls, then at its bottom.
+    const room = (top: number, complete: Complete) => (
+      <div data-testid="area" style={{ height: 320, overflowY: "auto" }}>
+        <div style={{ height: top }} />
+        {completing(expression(""), complete)}
+      </div>
+    );
+    const opened = async (top: number) => {
+      const ts = typescript();
+      const screen = await render(room(top, ts.complete));
+      const field = screen.getByRole("textbox", { name: "Condition" });
+      await field.fill("i");
+      await expect.poll(() => ts.asked.length).toBe(1);
+      ts.answer(Array.from({ length: 30 }, (_, index) => `item${index}`));
+      await expect.poll(() => options().length).toBe(30);
+      const list = screen.getByRole("listbox").element().getBoundingClientRect();
+      const box = field.element().getBoundingClientRect();
+      const area = screen.getByTestId("area").element().getBoundingClientRect();
+      await screen.unmount();
+      return { list, box, area };
+    };
+
+    const below = await opened(0);
+    expect(below.list.top).toBeGreaterThanOrEqual(below.box.bottom);
+    const above = await opened(240);
+    expect(above.list.bottom).toBeLessThanOrEqual(above.box.top);
+    // Within the area: never cut by its top.
+    expect(above.list.top).toBeGreaterThanOrEqual(above.area.top);
+  });
+
+  it("replaces with the option taken a selection that starts at the caret, by Entrée as by a click", async () => {
+    const ts = typescript();
+    const screen = await render(completing(expression("input.amount"), ts.complete));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.click();
+    // `amount` selected, as a double click selects it, to swap it for another member.
+    (field.element() as HTMLInputElement).setSelectionRange(6, 12);
+    await userEvent.keyboard("{Control>} {/Control}");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    expect(ts.asked[0]!.question).toEqual({ typed: "input.amount", caret: 6 });
+    ts.answer(["amount", "order_id"]);
+    await expect.poll(options).toEqual(["amount", "order_id"]);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await expect.element(field).toHaveValue("input.order_id");
+
+    (field.element() as HTMLInputElement).setSelectionRange(6, 14);
+    await userEvent.keyboard("{Control>} {/Control}");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    ts.answer(["amount", "order_id"]);
+    await screen.getByRole("option", { name: "amount" }).click();
+    await expect.element(field).toHaveValue("input.amount");
+    expect(document.activeElement).toBe(field.element());
+  });
+
+  it("replaces the range TypeScript gives, or up to the end of a selection when that is further: what follows a selected word stays, when the range already covers the word or a part of it is selected, as after a template literal", async () => {
+    const ts = typescript();
+    /** Selects `from`-`to` of a condition, asks, and takes the proposition named with ↓ Entrée. */
+    const swap = async (
+      code: string,
+      [from, to]: [number, number],
+      items: ExpressionItem[],
+      label: string,
+    ) => {
+      const screen = await render(completing(expression(code), ts.complete));
+      const field = screen.getByRole("textbox", { name: "Condition" });
+      await field.click();
+      (field.element() as HTMLInputElement).setSelectionRange(from, to);
+      const count = ts.asked.length;
+      await userEvent.keyboard("{Control>} {/Control}");
+      await expect.poll(() => ts.asked.length).toBe(count + 1);
+      expect(ts.asked.at(-1)!.question).toEqual({ typed: code, caret: from });
+      ts.offer(items);
+      const labels = items.map((item) => item.label);
+      await expect.poll(options).toEqual(labels);
+      await userEvent.keyboard(`${"{ArrowDown}".repeat(labels.indexOf(label) + 1)}{Enter}`);
+      await expect.poll(options).toEqual([]);
+      const value = (field.element() as HTMLInputElement).value;
+      await screen.unmount();
+      return value;
+    };
+
+    // As TypeScript 7 answers after the dot of a name that may be null: the range of the name
+    // the word starts is stretched over the word, that of another stops at the dot.
+    const delivered = 'delivered.delivered_at === "x"';
+    const optional: ExpressionItem[] = [
+      { label: "delivered_at", insert: "?.delivered_at", from: 9, to: 22, filter: ".delivered_at" },
+      { label: "order_id", insert: "?.order_id", from: 9, to: 10, filter: ".order_id" },
+    ];
+    expect(await swap(delivered, [10, 22], optional, "delivered_at")).toBe(
+      'delivered?.delivered_at === "x"',
+    );
+    // `deliv` selected.
+    expect(await swap(delivered, [10, 15], optional, "delivered_at")).toBe(
+      'delivered?.delivered_at === "x"',
+    );
+    expect(await swap(delivered, [10, 22], optional, "order_id")).toBe(
+      'delivered?.order_id === "x"',
+    );
+    // The literals of a union, over all the template literal holds: its closing backtick stays.
+    const literals = ["paid", "pending"].map((label) => ({
+      label,
+      insert: label,
+      from: 18,
+      to: 25,
+      filter: label,
+    }));
+    expect(await swap("order.status === `pending`", [18, 25], literals, "paid")).toBe(
+      "order.status === `paid`",
+    );
+  });
+
+  it("closes the list when the caret or the selection moves by a means the list does not take", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(completing(expression(""), ts.complete, onCommit));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("input.am");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["amount"]);
+    await expect.poll(options).toEqual(["amount"]);
+    // The caret moved by no key the field sees, as Select all from the context menu moves it; a
+    // Mac's Ctrl A puts it at the start (Ctrl E, B, F move it too).
+    (field.element() as HTMLInputElement).setSelectionRange(0, 0);
+    await expect.poll(options).toEqual([]);
+
+    await userEvent.keyboard("{End}o");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    ts.answer(["amount"]);
+    await expect.poll(options).toEqual(["amount"]);
+    // Ctrl A with a proposition chosen: the next Entrée writes what is typed, and takes nothing.
+    await userEvent.keyboard("{ArrowDown}{Control>}a{/Control}");
+    await expect.poll(options).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => onCommit.mock.calls).toEqual([[{ expression: "input.amo" }]]);
+  });
+
+  it("opens the list on Ctrl Espace in a value the formatter wrapped, as the field holds it on one line, and writes nothing for it", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(
+      <>
+        {completing(expression("input.a &&\n  input.bo"), ts.complete, onCommit)}
+        <button type="button">Après</button>
+      </>,
+    );
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    // A text field drops the line breaks of its value.
+    await expect.element(field).toHaveValue("input.a &&  input.bo");
+    await field.click();
+    await userEvent.keyboard("{End}{Control>} {/Control}");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    expect(ts.asked[0]!.question).toEqual({ typed: "input.a &&  input.bo", caret: 20 });
+    ts.answer(["box", "boyz"]);
+    await expect.poll(options).toEqual(["box", "boyz"]);
+
+    // Untouched, the field left writes nothing: the value is not changed for being shown.
+    await userEvent.keyboard("{Escape}{Tab}");
+    await pause(200);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // Taken, a proposition goes in what the field holds.
+    await field.click();
+    await userEvent.keyboard("{End}{Control>} {/Control}");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    ts.answer(["box", "boyz"]);
+    await expect.poll(options).toEqual(["box", "boyz"]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(field).toHaveValue("input.a &&  input.box");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => onCommit.mock.calls)
+      .toEqual([[{ expression: "input.a &&  input.box" }]]);
+  });
+
+  it("asks on Alt ` and Alt i on a Mac, where Ctrl Espace changes the input source, and not elsewhere", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    onTestFinished(() => platform.mockRestore());
+    const ts = typescript();
+    const screen = await render(completing(expression("input."), ts.complete));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.click();
+    await userEvent.keyboard("{End}{Alt>}`{/Alt}");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    // Invoked: the dot before the caret is not sent as typed.
+    expect(ts.asked[0]!.question).toEqual({ typed: "input.", caret: 6 });
+    ts.answer(["amount"]);
+    await expect.poll(options).toEqual(["amount"]);
+    await userEvent.keyboard("{Escape}{Alt>}i{/Alt}");
+    await expect.poll(() => ts.asked.length).toBe(2);
+    expect(ts.asked[1]!.question).toEqual({ typed: "input.", caret: 6 });
+
+    // Elsewhere, Alt and a key are the browser's.
+    platform.mockReturnValue("Win32");
+    await userEvent.keyboard("{Alt>}i{/Alt}{Alt>}`{/Alt}");
+    await pause(300);
+    expect(ts.asked).toHaveLength(2);
+    await expect.element(field).toHaveValue("input.");
+  });
+
+  it("asks with a single quote typed as its trigger", async () => {
+    const ts = typescript();
+    const screen = await render(completing(expression(""), ts.complete));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.fill("input[");
+    await userEvent.keyboard("'");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    expect(ts.asked[0]!.question).toEqual({ typed: "input['", caret: 7, trigger: "'" });
+    ts.answer(["order_id"]);
+    await expect.poll(options).toEqual(["order_id"]);
   });
 });

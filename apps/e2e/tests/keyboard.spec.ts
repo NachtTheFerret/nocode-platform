@@ -8,7 +8,7 @@ import { type PageName, PAGES } from "#tests/pages";
 // The console with the keyboard only, on a desktop: a whole task from the home page to the error
 // of a step, the focus always shown (in forced colours too) and never under the sticky header.
 
-test.skip(({ viewport }) => viewport!.width < 1280, "the keyboard of a desktop");
+// The keyboard of a desktop: the projects of tests/projects.ts below 1280 px leave this file out.
 
 /** What has the focus, in words a failure can be read by. */
 const focused = (page: Page) =>

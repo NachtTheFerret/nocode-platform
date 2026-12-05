@@ -3,10 +3,15 @@ import { type Page } from "@playwright/test";
 import { NOW, RUN } from "#fixtures/data";
 import { cleaning, request } from "#fixtures/platform";
 import { expect, type Paths, pressWhereItIs, still, test, widthOf } from "#tests/fixtures";
+import { where } from "#tests/projects";
 
 // What moves in the console, measured in the built app: a popup, a pane or a drawer comes in by
 // a short fade with a hint of movement, never longer than its budget (motion.md, E); with the
 // motion reduced, nothing moves at all; nothing loops at rest; nothing shifts as the pages load.
+
+// Where a describe applies, by the width of the project (tests/projects.ts).
+const BELOW_1024 = where(({ width }) => width < 1024);
+const AT_1440_AND_768 = where(({ width }) => [1440, 768].includes(width));
 
 interface Frame {
   at: number;
@@ -144,12 +149,8 @@ const OPENERS: Opener[] = [
   },
 ];
 
-/** Skips the tests of the describe it is called in where `opener` does not apply. */
-const onlyWhereItApplies = ({ applies }: Opener) =>
-  test.skip(
-    ({ viewport }) => applies !== undefined && !applies(viewport!.width),
-    "not at this width",
-  );
+/** The details of a describe whose tests are for where `opener` applies (tests/projects.ts). */
+const whereItApplies = ({ applies }: Opener) => where(({ width }) => applies?.(width) ?? true);
 
 /** Opens `opener` on the page drawn, and how its box and its opacity went as it came in. */
 async function entrance(page: Page, opener: Opener) {
@@ -159,9 +160,7 @@ async function entrance(page: Page, opener: Opener) {
 }
 
 for (const opener of OPENERS) {
-  test.describe(() => {
-    onlyWhereItApplies(opener);
-
+  test.describe("", whereItApplies(opener), () => {
     test(`brings ${opener.name} in with a short fade and a hint of movement, within its budget`, async ({
       page,
       paths,
@@ -284,9 +283,8 @@ interface Flick {
   gone: number;
 }
 
-test.describe(() => {
-  test.skip(({ viewport }) => viewport!.width >= 1024, "the sidebar at this width");
-
+// The drawer: the sidebar stays beside the page from 1024 px.
+test.describe("", BELOW_1024, () => {
   test("lets the drawer follow the finger, its backdrop too, and carries it on after a flick, its backdrop fading", async ({
     page,
     paths,
@@ -392,9 +390,7 @@ test.describe("with the motion reduced", () => {
   test.use({ reducedMotion: "reduce" });
 
   for (const opener of OPENERS) {
-    test.describe(() => {
-      onlyWhereItApplies(opener);
-
+    test.describe("", whereItApplies(opener), () => {
       test(`moves nothing as ${opener.name} comes in: a fade at most`, async ({
         page,
         paths,
@@ -509,9 +505,8 @@ for (const [name, path] of LOADS) {
   });
 }
 
-test.describe(() => {
-  test.skip(({ viewport }) => ![1440, 768].includes(viewport!.width), "at 1440 and 768 px");
-
+// At 1440 and 768 px.
+test.describe("", AT_1440_AND_768, () => {
   test("shifts a failed run less than a twentieth on a cold load, its values drawn as text until their editor comes", async ({
     page,
     paths,

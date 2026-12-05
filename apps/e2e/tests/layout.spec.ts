@@ -5,6 +5,7 @@ import { measureContrast } from "#tests/contrast";
 import { expect, type Paths, settled, still, test } from "#tests/fixtures";
 import { expectLayout } from "#tests/layout-checks";
 import { PAGE_NAMES, type PageName, PAGES } from "#tests/pages";
+import { where } from "#tests/projects";
 
 // Every page of the console, over the fixed data, at the width of each project (phone, tablets,
 // the iPad of WebKit, desktop, and the desktop of Firefox), and at the widths around them: no page wider than its screen, no word broken between
@@ -17,12 +18,10 @@ const DESKTOPS = ["desktop", "desktop-firefox"];
 const is = (owner: string, project: string) =>
   owner === "desktop" ? DESKTOPS.includes(project) : project === owner;
 
-/**
- * Skips the tests of the describe it is called in unless the project is one of `owners`, before
- * their page is made: a skip in their body comes after it.
- */
-const only = (reason: string, ...owners: string[]) =>
-  test.skip(({ projectName }) => !owners.some((owner) => is(owner, projectName)), reason);
+/** The details of a describe whose tests are for `owners` alone (`where`, tests/projects.ts). */
+const owners = (...names: string[]) => where(({ name }) => names.some((owner) => is(owner, name)));
+/** The projects named, without the desktop of Firefox along. */
+const exactly = (projects: string[]) => where(({ name }) => projects.includes(name));
 
 for (const name of PAGE_NAMES) {
   const path = PAGES[name];
@@ -31,9 +30,7 @@ for (const name of PAGE_NAMES) {
     await expectLayout(page);
   });
 
-  test.describe(() => {
-    only("on a phone and a desktop", "phone", "desktop");
-
+  test.describe("", owners("phone", "desktop"), () => {
     // The largest text the settings give, on the smallest screen and on a desktop.
     test(`${name} fits the screen in the large text`, async ({ page, paths, openConsole }) => {
       await openConsole(path(paths), { preferences: { textSize: "large" } });
@@ -59,9 +56,8 @@ const WIDTHS = [
 ];
 
 for (const { project: owner, width, height } of WIDTHS) {
-  test.describe(`at ${width} px`, () => {
+  test.describe(`at ${width} px`, owners(owner), () => {
     test.use({ viewport: { width, height } });
-    only(`with the ${owner}`, owner);
     for (const name of PAGE_NAMES) {
       test(`${name} fits the screen`, async ({ page, paths, openConsole }) => {
         await openConsole(PAGES[name](paths));
@@ -118,9 +114,8 @@ async function homeFrame(page: Page, key: string, openHome: () => Promise<void>)
 }
 
 for (const width of [1920, 1440]) {
-  test.describe(`at ${width} px, the frame of a page`, () => {
+  test.describe(`at ${width} px, the frame of a page`, owners("desktop"), () => {
     test.use({ viewport: { width, height: 1080 } });
-    only("with the desktop", "desktop");
     for (const name of PAGE_NAMES) {
       const narrow = NARROW.includes(name);
       test(
@@ -161,8 +156,7 @@ for (const width of [1920, 1440]) {
 
 // The pane of a chosen run is a block of the column: where the column is narrower than the page,
 // it ends short of the right edge, and closes its own side there.
-test.describe(() => {
-  only("with the desktop", "desktop");
+test.describe("", owners("desktop"), () => {
   for (const sidebar of ["open", "closed"] as const) {
     test(`closes the pane of a run on its right at 1920 px, the sidebar ${sidebar}: against the right edge of the page, or with a border`, async ({
       page,
@@ -189,8 +183,8 @@ test.describe(() => {
   }
 });
 
-test.describe(() => {
-  only("at 1440 px", "desktop");
+// At 1440 px.
+test.describe("", owners("desktop"), () => {
   test("sets the cards of the projects two to a row on the home page of a desktop", async ({
     page,
     paths,
@@ -209,9 +203,8 @@ test.describe(() => {
 /** The pages whose palette is read at 320 px. */
 const PALETTE_PAGES: PageName[] = ["home", "overview", "runs", "failed run"];
 
-test.describe("at 320 px, the field of the palette", () => {
+test.describe("at 320 px, the field of the palette", owners("phone"), () => {
   test.use({ viewport: { width: 320, height: 640 } });
-  only("with the phone", "phone");
   for (const name of PALETTE_PAGES) {
     test(`shows its whole placeholder on the ${name} page`, async ({
       page,
@@ -354,10 +347,8 @@ async function expectWithin(page: Page, what: string) {
 }
 
 for (const turned of [false, true]) {
-  test.describe(() => {
-    if (turned) {
-      only("a phone held sideways", "phone");
-    }
+  // Turned: a phone held sideways.
+  test.describe("", turned ? owners("phone") : {}, () => {
     test(`opens its dialogs and popups within the screen${turned ? ", the screen turned" : ""}`, async ({
       page,
       paths,
@@ -508,12 +499,9 @@ const SCROLLS: {
 // off the screen with its trigger, open behind its clear backdrop, and the next click, on a row say,
 // only closed it. The page that moves by itself leaves it open (`web/runs-list.test.tsx`). A phone
 // has no wheel, and the touch that starts a swipe closes it.
-test.describe("a menu or a popover open as the page scrolls", () => {
-  only("on a desktop and the iPad", "desktop", "ipad");
-
-  for (const { by, on, why, scroll } of SCROLLS) {
-    test.describe(`by ${by}`, () => {
-      test.skip(({ projectName }) => !on.includes(projectName), why);
+test.describe("a menu or a popover open as the page scrolls", owners("desktop", "ipad"), () => {
+  for (const { by, on, scroll } of SCROLLS) {
+    test.describe(`by ${by}`, exactly(on), () => {
       (by === "the scroll bar" ? withScrollBars : test)(
         `closes when ${by} scrolls the page, and the next click acts`,
         async ({ page, paths, openConsole }) => {

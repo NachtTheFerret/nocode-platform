@@ -1,4 +1,4 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 
 import { apiDatabaseUrl } from "#fixtures/database";
 import {
@@ -9,12 +9,10 @@ import {
   WEB_ORIGIN,
   WEB_PORT,
 } from "#fixtures/servers";
+import { leftOut, PROJECTS } from "#tests/projects";
 
-const chrome = devices["Desktop Chrome"];
-
-// Serves the built apps; run through the `e2e` task, which builds them first. Chromium at four
-// widths; WebKit (Safari, every browser of an iPad) and Firefox where their engines differ: the
-// layouts of touch, the keyboard, the checks of a desktop (README).
+// Serves the built apps; run through the `e2e` task, which builds them first, in the projects of
+// tests/projects.ts.
 export default defineConfig({
   testDir: "tests",
   globalSetup: "./global-setup.ts",
@@ -27,45 +25,8 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
-  projects: [
-    {
-      name: "phone",
-      testIgnore: "**/smoke.spec.ts",
-      use: {
-        ...chrome,
-        userAgent: devices["Pixel 7"].userAgent,
-        viewport: { width: 390, height: 844 },
-        deviceScaleFactor: 2,
-        isMobile: true,
-        hasTouch: true,
-      },
-    },
-    {
-      name: "tablet-portrait",
-      testIgnore: "**/smoke.spec.ts",
-      use: { ...chrome, viewport: { width: 768, height: 1024 }, hasTouch: true },
-    },
-    {
-      name: "tablet-landscape",
-      testIgnore: "**/smoke.spec.ts",
-      use: { ...chrome, viewport: { width: 1024, height: 768 }, hasTouch: true },
-    },
-    { name: "desktop", use: { ...chrome, viewport: { width: 1440, height: 900 } } },
-    {
-      // An iPad as Playwright measured it: WebKit, touch, its own viewport (834 × 1194), the
-      // tablet layout of the console (a drawer, the runs as a table, the pane over them). The
-      // specs of what the console draws and of touch; motion.spec measures with Chromium alone.
-      name: "ipad",
-      testMatch: ["**/layout.spec.ts", "**/mobile.spec.ts", "**/a11y.spec.ts"],
-      use: { ...devices["iPad Pro 11"] },
-    },
-    {
-      // Firefox at the width of the desktop: the keyboard, and the checks of a desktop.
-      name: "desktop-firefox",
-      testMatch: ["**/keyboard.spec.ts", "**/layout.spec.ts", "**/a11y.spec.ts"],
-      use: { ...devices["Desktop Firefox"], viewport: { width: 1440, height: 900 } },
-    },
-  ],
+  // Each leaves out the tests that are not for it (`where`, tests/projects.ts).
+  projects: PROJECTS.map((project) => ({ ...project, grepInvert: leftOut(project.name) })),
   // Never one already running: the dev servers have other settings and other data.
   webServer: [
     {

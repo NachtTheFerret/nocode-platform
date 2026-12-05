@@ -93,9 +93,10 @@ la fausse API et l'environnement qui y pointe dans `fixtures/environments.ts`.
 
 ## Les tests
 
-Six projets. Quatre en Chromium, qui prennent tous les specs : `phone` (390 × 844, mobile,
+Six projets, dans `tests/projects.ts`. Quatre en Chromium : `phone` (390 × 844, mobile,
 tactile), `tablet-portrait` (768 × 1024, tactile), `tablet-landscape` (1024 × 768, tactile) et
-`desktop` (1440 × 900). Deux dans les autres moteurs, là où ils diffèrent :
+`desktop` (1440 × 900) ; les trois premiers laissent `smoke.spec.ts`, `console.spec.ts` et
+`keyboard.spec.ts` au bureau. Deux dans les autres moteurs, là où ils diffèrent :
 
 - `ipad` : WebKit (Safari, et tous les navigateurs d'un iPad), l'« iPad Pro 11 » des appareils de
   Playwright tel quel (834 × 1194, mobile, tactile), donc la mise en page d'une tablette (le
@@ -172,11 +173,14 @@ Les specs :
   (polices, titre, aucun environnement en vérification, rien en chargement ni en transition) ;
   `still(page)` attend la fin des transitions ; `widthOf(page)` donne la largeur de la fenêtre du
   test ; `pressWhereItIs(page, locator)` appuie au milieu de l'élément, là où il est dessiné, du
-  doigt sur un projet tactile (`hasTouch`), à la souris sinon. Un test qui ne vaut pas pour un
-  projet se saute dans son `describe`, par `test.skip(({ projectName }) => …)` ou
-  `test.skip(({ viewport, hasTouch }) => …, raison)`, avant que son contexte et sa page ne soient
-  créés : sauté dans son corps, il les paie (près d'une seconde sur l'iPad). Un `test.describe`
-  sans titre regroupe les tests d'un même saut, sous une seule raison.
+  doigt sur un projet tactile (`hasTouch`), à la souris sinon.
+- `projects.ts` : les projets, et `where(condition)`, les détails d'un `describe` dont les tests ne
+  valent que pour les projets où la condition tient (leur nom, leur largeur, `hasTouch`) : un tag
+  `@not-<projet>` pour chacun des autres, qui l'écarte (`grepInvert`). Playwright ne les y
+  planifie pas, plutôt que de les lancer pour les sauter : un passage des specs ne saute rien,
+  sauf ce qu'une page a mesuré. Les tags s'ajoutent d'un `describe` à ceux qu'il contient : leurs
+  conditions tiennent ensemble. Un `test.describe("", where(…), …)` sans titre regroupe les tests
+  d'une même condition.
 - `layout-checks.ts` : les mesures, faites dans la page (`measureLayout`), et `expectLayout`, qui
   en attend le vide et joint le rapport `layout.json` au test. Une zone qui défile se déclare par
   `data-scroll` dans la console ; un identifiant, une clé ou une adresse qui peut se couper

@@ -1,0 +1,286 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { runCommand } from "#src/command";
+import { InvalidRequest } from "#src/names";
+import { type Git, gitPrefix, NotFound, Repository, TooLarge } from "#src/repository";
+
+let root: string;
+let dir: string;
+
+/** git as the executor runs it on the repository of a project. */
+const git: Git = (args, options = {}) =>
+  runCommand("git", [...gitPrefix(dir), ...args], { cwd: root, timeoutMs: 30_000, ...options });
+
+const text = async (args: string[], options: Parameters<Git>[1] = {}) =>
+  (await git(args, options)).stdout.toString().trim();
+
+type Entry = { path: string; mode?: string; content?: string | Buffer; sha?: string };
+
+const TYPES: Record<string, string> = { "100644": "blob", "120000": "blob", "160000": "commit" };
+
+/**
+ * The tree of entries, made by `git mktree` rather than through an index: Git for Windows leaves
+ * out of an index a name Windows cannot hold (`a:b`, `a `), which a push from Linux brings.
+ */
+async function treeOf(entries: Entry[]): Promise<string> {
+  const lines: string[] = [];
+  const folders = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    const [name, ...rest] = entry.path.split("/");
+    if (rest.length > 0) {
+      folders.set(name!, [...(folders.get(name!) ?? []), { ...entry, path: rest.join("/") }]);
+      continue;
+    }
+    const mode = entry.mode ?? "100644";
+    const sha =
+      entry.sha ?? (await text(["hash-object", "-w", "--stdin"], { input: entry.content ?? "" }));
+    lines.push(`${mode} ${TYPES[mode]} ${sha}\t${name}`);
+  }
+  for (const [name, below] of folders) lines.push(`040000 tree ${await treeOf(below)}\t${name}`);
+  // A submodule's commit is not in the repository.
+  return text(["mktree", "-z", "--missing"], { input: `${lines.join("\0")}\0` });
+}
+
+/**
+ * Commits entries on a branch as a push would leave them, links and submodules included: what
+ * the executor's own commits cannot write. The commit holds these entries alone.
+ */
+async function commitEntries(branch: string, entries: Entry[]) {
+  const tree = await treeOf(entries);
+  const parent = await new Repository(dir, git).head(branch);
+  const commit = await text(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", "x"], {
+    env: {
+      GIT_AUTHOR_NAME: "Grace",
+      GIT_AUTHOR_EMAIL: "grace@example.com",
+      GIT_COMMITTER_NAME: "Grace",
+      GIT_COMMITTER_EMAIL: "grace@example.com",
+    },
+  });
+  await git(["update-ref", `refs/heads/${branch}`, commit]);
+  return commit;
+}
+
+/**
+ * The repository, read through a git that counts its processes and the bytes they wrote, and may
+ * do something once git first answers. A conversation's bytes count as they are read.
+ */
+function watched(afterFirstAnswer?: () => Promise<void>) {
+  const seen = { processes: 0, bytes: 0 };
+  let answered = false;
+  const firstAnswer = async () => {
+    if (answered) return;
+    answered = true;
+    await afterFirstAnswer?.();
+  };
+  const counting: Git = async (args, options = {}) => {
+    seen.processes += 1;
+    const { converse } = options;
+    const result = await git(args, {
+      ...options,
+      ...(converse && {
+        converse: (conversation) =>
+          converse({
+            write: (input) => conversation.write(input),
+            line: async () => {
+              const line = await conversation.line();
+              seen.bytes += Buffer.byteLength(line) + 1;
+              await firstAnswer();
+              return line;
+            },
+            bytes: async (size) => {
+              const bytes = await conversation.bytes(size);
+              seen.bytes += bytes.length;
+              return bytes;
+            },
+          }),
+      }),
+    });
+    seen.bytes += result.stdout.length;
+    await firstAnswer();
+    return result;
+  };
+  return { repository: new Repository(dir, counting), seen };
+}
+
+const MAX = 2 * 1024 * 1024;
+const files = {
+  "src/a.ts": "export const a = 1;\n",
+  "empty.txt": "",
+  "exact.txt": "a".repeat(MAX),
+  "over.txt": "a".repeat(MAX + 1),
+  "logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]),
+  "latin1.txt": Buffer.from([0x63, 0x61, 0x66, 0xe9]),
+  // Valid UTF-8 whose NUL comes after the 8,000 bytes looked at.
+  "late-nul.txt": `${"a".repeat(8000)}\u0000b`,
+  "nul-at-7999.txt": `${"a".repeat(7999)}\u0000`,
+} satisfies Record<string, string | Buffer>;
+
+let head: string;
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "executor-repository-"));
+  dir = join(root, "repo.git");
+  await runCommand("git", ["init", "--bare", "--initial-branch=main", dir], {
+    cwd: root,
+    timeoutMs: 30_000,
+  });
+  const first = await commitEntries("main", [{ path: "README.md", content: "# Projet\n" }]);
+  head = await commitEntries("main", [
+    ...Object.entries(files).map(([path, content]) => ({ path, content })),
+    { path: "link", mode: "120000", content: "src/a.ts" },
+    // A submodule whose commit the repository does not hold, as with any real one.
+    { path: "vendor/lib", mode: "160000", sha: "1234567890abcdef1234567890abcdef12345678" },
+    // One whose commit it holds: the repository's own first commit.
+    { path: "self", mode: "160000", sha: first },
+  ]);
+});
+
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("a file of a branch", () => {
+  it("reads with its blob, its size and the head's commit, in one git process", async () => {
+    const { repository, seen } = watched();
+    const file = await repository.readFile("main", "src/a.ts", MAX);
+    expect(file).toEqual({
+      path: "src/a.ts",
+      sha: await text(["rev-parse", "main:src/a.ts"]),
+      size: 20,
+      commit: head,
+      encoding: "utf-8",
+      content: "export const a = 1;\n",
+    });
+    // Each process costs ~31 ms in the executor on Windows: five made a file 170 ms long.
+    expect(seen.processes).toBe(1);
+  });
+
+  it("reads an empty file, and one of exactly the limit", async () => {
+    const { repository } = watched();
+    expect(await repository.readFile("main", "empty.txt", MAX)).toMatchObject({
+      size: 0,
+      encoding: "utf-8",
+      content: "",
+    });
+    const exact = await repository.readFile("main", "exact.txt", MAX);
+    expect(exact).toMatchObject({ size: MAX, encoding: "utf-8" });
+    expect(exact.content).toHaveLength(MAX);
+  });
+
+  it("refuses a file one byte over the limit without reading it", async () => {
+    const { repository, seen } = watched();
+    const error = await repository.readFile("main", "over.txt", MAX).catch((caught) => caught);
+    expect(error).toBeInstanceOf(TooLarge);
+    expect(error.message).toBe(`over.txt is ${MAX + 1} bytes, over ${MAX}`);
+    // Its size was asked, never its bytes.
+    expect(seen.bytes).toBeLessThan(1024);
+  });
+
+  it("says when the branch or the file is not there", async () => {
+    const { repository } = watched();
+    await expect(repository.readFile("nope", "src/a.ts", MAX)).rejects.toThrow(
+      new NotFound("No branch nope"),
+    );
+    // README.md is in the first commit of main, not in its head.
+    for (const path of ["missing.ts", "src/missing.ts", "src/a.ts/b", "README.md"]) {
+      const error = await repository.readFile("main", path, MAX).catch((caught) => caught);
+      expect(error).toBeInstanceOf(NotFound);
+      expect(error.message).toBe(`No file ${path} on main`);
+    }
+  });
+
+  it("refuses a folder, and a submodule whose commit the repository holds", async () => {
+    const { repository } = watched();
+    for (const path of ["src", "self"]) {
+      const error = await repository.readFile("main", path, MAX).catch((caught) => caught);
+      expect(error).toBeInstanceOf(InvalidRequest);
+      expect(error.message).toBe(`${path} is not a file`);
+    }
+    // A real submodule names a commit of another repository: git finds no object, no file.
+    await expect(repository.readFile("main", "vendor/lib", MAX)).rejects.toThrow(
+      new NotFound("No file vendor/lib on main"),
+    );
+  });
+
+  it("reads a link as the path it leads to", async () => {
+    const { repository } = watched();
+    expect(await repository.readFile("main", "link", MAX)).toMatchObject({
+      sha: await text(["rev-parse", "main:link"]),
+      size: 8,
+      encoding: "utf-8",
+      content: "src/a.ts",
+    });
+  });
+
+  it("reads as binary a NUL byte in the first 8,000 bytes, or bytes that are not UTF-8", async () => {
+    const { repository } = watched();
+    for (const path of ["logo.png", "latin1.txt", "nul-at-7999.txt"]) {
+      expect(await repository.readFile("main", path, MAX)).toMatchObject({
+        encoding: "binary",
+        content: null,
+      });
+    }
+    const late = await repository.readFile("main", "late-nul.txt", MAX);
+    expect(late).toMatchObject({ size: 8002, encoding: "utf-8" });
+    expect(late.content?.endsWith("\u0000b")).toBe(true);
+  });
+
+  it("reads names with spaces, quotes and what git could read otherwise as names", async () => {
+    const names = [
+      "a b.txt",
+      ` lead.txt`,
+      `trail.txt `,
+      `l'été "cité".txt`,
+      "#hash.ts",
+      "a:b.ts",
+      "main@{1}.ts",
+      "[a].ts",
+      "x^{tree}",
+    ];
+    const commit = await commitEntries(
+      "names",
+      names.map((path) => ({ path, content: `<${path}>` })),
+    );
+    const { repository } = watched();
+    for (const path of names) {
+      expect(await repository.readFile("names", path, MAX)).toMatchObject({
+        path,
+        commit,
+        content: `<${path}>`,
+      });
+    }
+  });
+
+  it("refuses, before git, a path with a line break or another control character", async () => {
+    const { repository, seen } = watched();
+    for (const path of ["a\nb", "a\rb", "a\tb", "a\u0000b", "../a", ".git/config", ""]) {
+      await expect(repository.readFile("main", path, MAX)).rejects.toBeInstanceOf(InvalidRequest);
+    }
+    await expect(repository.readFile("a b", "src/a.ts", MAX)).rejects.toBeInstanceOf(
+      InvalidRequest,
+    );
+    expect(seen.processes).toBe(0);
+  });
+
+  it("answers from one commit, though the branch moves once git has named its head", async () => {
+    const before = await commitEntries("moving", [{ path: "a.ts", content: "before" }]);
+    const after = await commitEntries("moving", [{ path: "a.ts", content: "after, longer" }]);
+    await git(["update-ref", "refs/heads/moving", before]);
+    // As the code of a project could, its user owning the repository: the lock of the executor
+    // holds back the executor alone.
+    const { repository } = watched(async () => {
+      await git(["update-ref", "refs/heads/moving", after]);
+    });
+    expect(await repository.readFile("moving", "a.ts", MAX)).toMatchObject({
+      commit: before,
+      sha: await text(["rev-parse", `${before}:a.ts`]),
+      size: 6,
+      content: "before",
+    });
+    expect(await new Repository(dir, git).head("moving")).toBe(after);
+  });
+});

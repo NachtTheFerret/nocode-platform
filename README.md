@@ -8,7 +8,8 @@ décisions prises pendant la construction dans les ADR suivants.
 
 ## Démarrage
 
-Prérequis : Git, Docker (avec Compose), pnpm 12. Node 26 n'a pas besoin d'être installé :
+Prérequis : Git 2.36 ou plus (l'exécuteur lit les fichiers par `git cat-file --batch-command`),
+Docker (avec Compose), pnpm 12. Node 26 n'a pas besoin d'être installé :
 pnpm le télécharge (`devEngines.runtime`). Corepack n'étant plus livré avec Node, pnpm
 s'installe à part (installeur autonome ou `npm install --global pnpm@12`).
 

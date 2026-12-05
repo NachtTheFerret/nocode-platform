@@ -66,9 +66,9 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
 
 ## Commands
 
-- Full check, as in CI: `pnpm format:check` and `pnpm turbo run lint typecheck test build`.
-  Run it before finishing; a task is not done while it fails. If you think a failure is
-  unrelated, show that it fails without your change too.
+- Full check, as in CI: `pnpm check` (`pnpm format:check`, then
+  `pnpm turbo run lint typecheck test build`). Run it before finishing; a task is not done while
+  it fails. If you think a failure is unrelated, show that it fails without your change too.
 - The full check leaves out e2e and the generator check. Run `pnpm turbo run e2e` when a change
   touches the API contract, routing or the app shell, and `check-project` when it touches
   `packages/generator`; say in the pull request which ones ran.

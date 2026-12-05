@@ -26,8 +26,6 @@ jobs:
 
       - uses: ./.github/actions/setup-pnpm
 
-      - run: pnpm format:check
-
       # As pnpm bootstrap does, with the values of the examples, which agree with each other:
       # the API writes with app_rw, the bot reads with app_ro.
       - name: Create the .env files
@@ -72,10 +70,11 @@ jobs:
         name: Install Chromium
         run: pnpm --filter @repo/web exec playwright install --with-deps chromium
 
-      # Every task, not --affected: that one goes by package, and would skip the checks of the
-      # root (the markers of every file) and the tasks that read a file of another folder.
-      - name: Lint, typecheck, test and build
-        run: pnpm turbo run lint typecheck test build
+      # The full check of AGENTS.md, as it runs on a machine: the format, then every task, not
+      # --affected: that one goes by package, and would skip the checks of the root (the markers
+      # of every file) and the tasks that read a file of another folder.
+      - name: Full check (format, lint, typecheck, test and build)
+        run: pnpm check
 
       - name: End-to-end tests
         run: pnpm turbo run e2e

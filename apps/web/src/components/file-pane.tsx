@@ -44,7 +44,10 @@ import {
   showsSource,
   WorkflowDocumentation,
 } from "#src/components/organigram/workflow-documentation";
-import { WorkflowSettings } from "#src/components/organigram/workflow-settings";
+import {
+  type MakeWorkflowEdit,
+  WorkflowSettings,
+} from "#src/components/organigram/workflow-settings";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -78,9 +81,19 @@ const FileEditor = lazy(() => import("#src/components/file-editor"));
 /** How long typing pauses before the draft is saved. */
 const SAVE_DELAY_MS = 600;
 
-/** The look of a notice that warns, above the tabs, and of one that informs. */
-const WARN_NOTICE = "border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-1.5 text-sm";
-const INFO_NOTICE = "border-b bg-muted/50 px-4 py-1.5 text-sm";
+/** A notice above the tabs: one that warns, or one that informs. */
+function Notice({ info = false, children }: { info?: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "border-b px-4 py-1.5 text-sm",
+        info ? "bg-muted/50" : "border-status-waiting/40 bg-status-waiting/10",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
 
 type LanguageServer = ReturnType<typeof useLanguageServer>;
 
@@ -185,8 +198,11 @@ export function FilePane({
   /** What is typed waits to be saved. */
   const [queued, setQueued] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
-  const [queue] = useState(() => draftQueue(project.id, branch, path));
+  const queue = draftQueue(project.id, branch, path);
   const save = useSyncExternalStore(queue.subscribe, queue.read);
+  const unsaved = queued || save.state === "saving";
+  // A draft the server has, or one on its way to it: not what a commit already took.
+  const hasDraft = wantsDraft || unsaved;
   // While the server merges, the code takes no key and no edit: the merge would drop them, or a
   // save of them after it would undo it. Held by the file's queue, not by this pane: the file
   // left and opened again while it merges is locked too.
@@ -222,7 +238,6 @@ export function FilePane({
 
   const fileError = file.error as (Error & { status?: number }) | null;
   const draftError = draft.error as (Error & { status?: number }) | null;
-  const added = summary?.kind === "added";
   const draftData = wantsDraft ? draft.data : undefined;
   // Where the draft starts from: the draft's own base, or the file as read.
   const base =
@@ -235,17 +250,8 @@ export function FilePane({
   // What is typed is the file as read, with no draft and nothing on its way (typed back to it, or
   // committed): the pane shows the file again, the same text in the editor, its history kept, so
   // that the file read again reaches the code.
-  if (
-    typed !== undefined &&
-    !wantsDraft &&
-    !queued &&
-    save.state !== "saving" &&
-    typed === original
-  ) {
-    setTyped(undefined);
-  }
-  const drafted = draftData === undefined ? undefined : draftData.content;
-  const shown = typed ?? (drafted !== undefined ? drafted : original);
+  if (typed !== undefined && !hasDraft && typed === original) setTyped(undefined);
+  const shown = typed ?? (draftData ? draftData.content : original);
   // An element file says what it declares, read again from what it shows (ADR 0020); the index of
   // the branch names the event a trigger imports.
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
@@ -260,11 +266,6 @@ export function FilePane({
     [read, index.data],
   );
   const workflow = elementFile?.elements.find((element) => element.kind === "workflow");
-  // Its edits name a workflow by its place among those of its file.
-  const workflowIndex =
-    elementFile && workflow
-      ? elementFile.elements.filter((element) => element.kind === "workflow").indexOf(workflow)
-      : -1;
   // A workflow shows its steps, its settings or its documentation (V2-workflow-reglages): those
   // its entry of the history left, the steps at first.
   const entry = useLocation({ select: (location) => location.state.__TSR_key });
@@ -298,6 +299,8 @@ export function FilePane({
     saveDetached: (text) => queue.save(latest.current.persist(text)),
   });
   const { chosen } = visual;
+  // The pane shows the first workflow of its file: its edits name it by that place.
+  const onWorkflowEdit: MakeWorkflowEdit = (edit) => visual.edit({ ...edit, workflow: 0 });
   // Where the code of its application is: `apps/api/src/`.
   const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
   // The event that starts it, as the index of the branch knows it: the one of its application
@@ -421,7 +424,7 @@ export function FilePane({
     [queue],
   );
   // Closing the tab while a save waits, or an edit on its way, asks first.
-  useHoldUnload(queued || save.state === "saving" || visual.editing);
+  useHoldUnload(unsaved || visual.editing);
 
   // The draft given up in Changements: what is typed, and waits, goes with it, and what was said of
   // its saves and its merge.
@@ -545,8 +548,6 @@ export function FilePane({
     }
   };
 
-  // A draft the server has, or one on its way to it: not what a commit already took.
-  const hasDraft = wantsDraft || queued || save.state === "saving";
   const header = (
     <div className="@container flex items-center gap-2 border-b py-1.5 pr-2 pl-4">
       <FileCode aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -623,150 +624,83 @@ export function FilePane({
     </div>
   );
 
-  const waiting = file.isPending || (wantsDraft && draft.isPending);
-  if (waiting) {
-    return (
-      <>
-        {header}
-        <div className="p-6">
-          <Loading>Lecture du fichier…</Loading>
-        </div>
-      </>
-    );
-  }
-  // A draft the list has but that could not be read: never the file in its place, which a save
-  // would write over the draft. A 404 is a draft gone meanwhile: the file as read is right.
-  if (wantsDraft && draft.data === undefined && draftError?.status !== 404) {
-    return (
-      <>
-        {header}
-        <div className="p-6">
-          <LoadError onRetry={() => draft.refetch()}>
-            Le brouillon n'a pas pu se lire. {repositoryRefusal(draftError)}
-          </LoadError>
-        </div>
-      </>
-    );
-  }
   // A draft opens without its file when the branch does not have it: added, or deleted since.
-  const draftOnly = draftData !== undefined && (added || fileError?.status === 404);
-  if (!file.data && !draftOnly) {
-    return (
-      <>
-        {header}
-        <div className="p-6">
-          {fileError?.status === 404 ? (
-            <p>Ce fichier n'existe pas sur la branche {branch}, ou plus.</p>
-          ) : fileError?.status === 413 ? (
-            <p>Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.</p>
-          ) : (
-            <LoadError onRetry={() => void file.refetch()}>
-              {repositoryRefusal(fileError)}
-            </LoadError>
-          )}
-        </div>
-      </>
+  const draftOnly =
+    draftData !== undefined && (summary?.kind === "added" || fileError?.status === 404);
+  let instead: ReactNode;
+  if (file.isPending || (wantsDraft && draft.isPending)) {
+    instead = <Loading>Lecture du fichier…</Loading>;
+  } else if (wantsDraft && draft.data === undefined && draftError?.status !== 404) {
+    // A draft the list has but that could not be read: never the file in its place, which a save
+    // would write over the draft. A 404 is a draft gone meanwhile: the file as read is right.
+    instead = (
+      <LoadError onRetry={() => draft.refetch()}>
+        Le brouillon n'a pas pu se lire. {repositoryRefusal(draftError)}
+      </LoadError>
+    );
+  } else if (!file.data && !draftOnly) {
+    instead =
+      fileError?.status === 404 ? (
+        <p>Ce fichier n'existe pas sur la branche {branch}, ou plus.</p>
+      ) : fileError?.status === 413 ? (
+        <p>Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.</p>
+      ) : (
+        <LoadError onRetry={() => void file.refetch()}>{repositoryRefusal(fileError)}</LoadError>
+      );
+  } else if (file.data?.encoding === "binary") {
+    instead = <p>Fichier binaire ({sizeOf(file.data.size)}) : il ne s'ouvre pas dans l'éditeur.</p>;
+  } else if (shown === null) {
+    instead = (
+      <div className="flex flex-col items-start gap-3">
+        <p>Ce fichier sera supprimé au prochain commit.</p>
+        <Button variant="outline" size="sm" onClick={() => void giveUp()}>
+          <Undo2 aria-hidden /> Garder le fichier
+        </Button>
+      </div>
     );
   }
-  if (file.data?.encoding === "binary") {
+  if (instead !== undefined) {
     return (
       <>
         {header}
-        <p className="p-6">
-          Fichier binaire ({sizeOf(file.data.size)}) : il ne s'ouvre pas dans l'éditeur.
-        </p>
-      </>
-    );
-  }
-  if (shown === null) {
-    return (
-      <>
-        {header}
-        <div className="flex flex-col items-start gap-3 p-6">
-          <p>Ce fichier sera supprimé au prochain commit.</p>
-          <Button variant="outline" size="sm" onClick={() => void giveUp()}>
-            <Undo2 aria-hidden /> Garder le fichier
-          </Button>
-        </div>
+        <div className="p-6">{instead}</div>
       </>
     );
   }
 
   const text = shown ?? "";
-  const notices: { key: string; tone: "info" | "warn"; content: ReactNode }[] = [];
-  if (readOnly !== undefined) {
-    notices.push({ key: "readonly", tone: "info", content: `Lecture seule : ${readOnly}.` });
-  }
   const why = save.state === "failed" ? repositoryRefusal(save.error) : failure;
-  if (why !== undefined) {
-    notices.push({ key: "save", tone: "warn", content: `Brouillon non enregistré : ${why}` });
-  }
   // What the list says of a draft given up no longer holds: nothing to merge, no conflicts. A
   // merge saves what is typed before the server merges: it is offered unless a save failed, which
   // it would drop. While it merges, « Fusion… » says why nothing is written.
-  if (
+  const offerMerge =
     wantsDraft &&
     summary.stale &&
     (why === undefined || mergeShown) &&
-    readOnlyBranch === undefined
-  ) {
-    notices.push({
-      key: "stale",
-      tone: "warn",
-      content: (
-        <span ref={handBack} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          Le code a changé sur la branche depuis votre brouillon : fusionnez-le avant de le
-          commiter.
-          <Button size="sm" variant="outline" disabled={mergeShown} onClick={() => void merge()}>
-            <GitMerge aria-hidden /> {mergeShown ? "Fusion…" : "Fusionner"}
-          </Button>
-        </span>
-      ),
-    });
-  } else if (wantsDraft && summary.conflicted && typed === undefined && merged === undefined) {
-    notices.push({
-      key: "conflicts",
-      tone: "warn",
-      content:
-        "Conflits à résoudre : gardez une version entre les marques <<<<<<< et >>>>>>>, puis effacez les marques.",
-    });
-  }
-  for (const problem of elementFile?.problems ?? []) {
-    notices.push({
-      key: `element:${problem.code}:${problem.at?.from ?? 0}`,
-      tone: "warn",
-      content: problem.message,
-    });
-  }
+    readOnlyBranch === undefined;
+  const conflicted =
+    wantsDraft && summary.conflicted && typed === undefined && merged === undefined;
+  const chart = workflow && {
+    workflow,
+    text: outline?.text,
+    inputFields: triggerFields,
+    drawerOpen: chosen !== undefined,
+    selected: chosen ? nodeId(chosen) : undefined,
+    onSelect: visual.choose,
+  };
 
   // The steps of a workflow, in its views or its code; the code of any other file.
   const steps = (
     <>
-      {codeHidden && workflow && (
+      {codeHidden && chart && (
         <div className="relative min-h-0 flex-1">
           {/* Behind another tab, the chart waits: each write of a setting or of the documentation
               moves the whole outline, which it would draw again for nobody to see. */}
           <Activity mode={stepsHidden ? "hidden" : "visible"}>
             {organigram ? (
-              <Organigram
-                workflow={workflow}
-                text={outline?.text}
-                inputFields={triggerFields}
-                drawerOpen={chosen !== undefined}
-                selected={chosen ? nodeId(chosen) : undefined}
-                onSelect={visual.choose}
-              />
+              <Organigram {...chart} />
             ) : (
-              <Pile
-                workflow={workflow}
-                text={outline?.text}
-                inputFields={triggerFields}
-                drawerOpen={chosen !== undefined}
-                selected={chosen ? nodeId(chosen) : undefined}
-                onSelect={visual.choose}
-                onAddAtEnd={visual.addAtEnd}
-                locked={mergeLocked}
-              />
+              <Pile {...chart} onAddAtEnd={visual.addAtEnd} locked={mergeLocked} />
             )}
           </Activity>
           {visual.adding && (
@@ -845,24 +779,39 @@ export function FilePane({
   return (
     <>
       {header}
-      {notices.map((notice) => (
-        <div key={notice.key} className={notice.tone === "warn" ? WARN_NOTICE : INFO_NOTICE}>
-          {notice.content}
-        </div>
+      {readOnly !== undefined && <Notice info>{`Lecture seule : ${readOnly}.`}</Notice>}
+      {why !== undefined && <Notice>{`Brouillon non enregistré : ${why}`}</Notice>}
+      {offerMerge ? (
+        <Notice key="stale">
+          <span ref={handBack} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            Le code a changé sur la branche depuis votre brouillon : fusionnez-le avant de le
+            commiter.
+            <Button size="sm" variant="outline" disabled={mergeShown} onClick={() => void merge()}>
+              <GitMerge aria-hidden /> {mergeShown ? "Fusion…" : "Fusionner"}
+            </Button>
+          </span>
+        </Notice>
+      ) : (
+        conflicted && (
+          <Notice key="conflicts">
+            {
+              "Conflits à résoudre : gardez une version entre les marques <<<<<<< et >>>>>>>, puis effacez les marques."
+            }
+          </Notice>
+        )
+      )}
+      {elementFile?.problems.map((problem) => (
+        <Notice key={`${problem.code}:${problem.at?.from ?? 0}`}>{problem.message}</Notice>
       ))}
       {/* How « Fusionner » went: said as it comes, wherever the focus is. */}
       <Status>
-        {mergeFailure !== undefined && (
-          <div className={WARN_NOTICE}>{`Fusion impossible : ${mergeFailure}`}</div>
-        )}
-        {merged !== undefined && <div className={INFO_NOTICE}>{merged}</div>}
+        {mergeFailure !== undefined && <Notice>{`Fusion impossible : ${mergeFailure}`}</Notice>}
+        {merged !== undefined && <Notice info>{merged}</Notice>}
       </Status>
       {/* What the formatter said of the last edit: said as it comes, the focus left in the field,
           far from it, and shown in one place, above the tabs, whatever tab or view is in sight. A
           change of tab or view neither says it again nor moves the tabs. */}
-      <Status>
-        {visual.notice !== undefined && <div className={WARN_NOTICE}>{visual.notice}</div>}
-      </Status>
+      <Status>{visual.notice !== undefined && <Notice>{visual.notice}</Notice>}</Status>
       {/* The steps keep their place whether the code reads as a workflow or not (typed all
           away, or written from nothing): the editor in them stays, with its caret and history. */}
       <Tabs.Root
@@ -901,11 +850,10 @@ export function FilePane({
             >
               <WorkflowSettings
                 workflow={workflow}
-                index={workflowIndex}
                 started={started}
                 events={events}
-                disabled={locked}
-                onEdit={visual.edit}
+                locked={locked}
+                onEdit={onWorkflowEdit}
                 onOpen={onOpen}
               />
             </Tabs.Panel>
@@ -920,10 +868,9 @@ export function FilePane({
             >
               <WorkflowDocumentation
                 workflow={workflow}
-                index={workflowIndex}
                 targets={targets}
                 locked={locked}
-                onEdit={visual.edit}
+                onEdit={onWorkflowEdit}
               />
             </Tabs.Panel>
           </>

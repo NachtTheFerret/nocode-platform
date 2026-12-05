@@ -1,4 +1,4 @@
-import type { IndexedWorkflow } from "@repo/element-index";
+import type { IndexedWorkflow, WorkflowEdit } from "@repo/element-index";
 import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
@@ -6,7 +6,6 @@ import type { KnownEvent } from "#src/components/organigram/add-part-dialog";
 import {
   ChoiceSelect,
   InCode,
-  type MakeEdit,
   SettingField,
   usePendingChoice,
 } from "#src/components/organigram/part-settings";
@@ -30,6 +29,11 @@ export interface StartedBy {
   path: string;
   fields: readonly string[];
 }
+
+/** A workflow edit without its place in the file, which the pane gives. */
+type Unplaced<Each> = Each extends unknown ? Omit<Each, "workflow"> : never;
+/** Makes an edit of the workflow the tabs show; gives why it could not be made, or nothing. */
+export type MakeWorkflowEdit = (edit: Unplaced<WorkflowEdit>) => Promise<string | undefined>;
 
 /** A card of the settings: its title with its icon, then what it holds. */
 function Card({
@@ -82,20 +86,17 @@ const TRIGGERS = {
 /** Whether a run that fails undoes what its steps did: a switch, shown until the code reads it. */
 function RollbackSwitch({
   workflow,
-  index,
   disabled,
   onEdit,
 }: {
   workflow: IndexedWorkflow;
-  index: number;
   disabled: boolean;
-  onEdit: MakeEdit;
+  onEdit: MakeWorkflowEdit;
 }) {
   const id = useId();
   const { choice, error, choose } = usePendingChoice(
     workflow.rollbackOnFailure ?? true,
-    (rollbackOnFailure) =>
-      onEdit({ kind: "workflow-rollback", workflow: index, rollbackOnFailure }),
+    (rollbackOnFailure) => onEdit({ kind: "workflow-rollback", rollbackOnFailure }),
   );
   if (workflow.asCode?.rollbackOnFailure !== undefined) {
     return <InCode code={workflow.asCode.rollbackOnFailure} then="Modifiez-le dans la vue Code." />;
@@ -160,18 +161,16 @@ function ReadOnlyField({ label, value, hint }: { label: string; value: string; h
  */
 function EventChoice({
   workflow,
-  index,
   started,
   events,
   disabled,
   onEdit,
 }: {
   workflow: IndexedWorkflow;
-  index: number;
   started: StartedBy | undefined;
   events: readonly KnownEvent[];
   disabled: boolean;
-  onEdit: MakeEdit;
+  onEdit: MakeWorkflowEdit;
 }) {
   const { trigger } = workflow;
   // What the last choice that landed lacks of the event the code was written for: said while the
@@ -209,7 +208,6 @@ function EventChoice({
           const fields = from?.fields.filter((field) => !event.fields.includes(field)) ?? [];
           const why = await onEdit({
             kind: "workflow-event",
-            workflow: index,
             event: { local: event.local, from: event.from },
           });
           // A choice refused leaves the code, and what is said of it, as they were.
@@ -241,26 +239,20 @@ function EventChoice({
  */
 export function WorkflowSettings({
   workflow,
-  index,
   started,
   events,
-  disabled,
+  locked,
   onEdit,
   onOpen,
 }: {
   workflow: IndexedWorkflow;
-  /** Its place among the workflows of its file, which its edits name it by. */
-  index: number;
   /** The event that starts it, as the index of the branch knows it. */
   started: StartedBy | undefined;
   /** The events of its application, with their fields. */
   events: readonly KnownEvent[];
-  /**
-   * Nothing is written here now: the file is read only (said above the tabs), or a merge is on
-   * its way (« Fusion… » above the tabs).
-   */
-  disabled: boolean;
-  onEdit: MakeEdit;
+  /** Nothing is written here now: the file is read only, or a merge is on its way. */
+  locked: boolean;
+  onEdit: MakeWorkflowEdit;
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
 }) {
@@ -290,10 +282,9 @@ export function WorkflowSettings({
         </p>
         <EventChoice
           workflow={workflow}
-          index={index}
           started={started}
           events={events}
-          disabled={disabled}
+          disabled={locked}
           onEdit={onEdit}
         />
         {trigger.type === "http" && <RouteOf trigger={trigger} />}
@@ -328,10 +319,10 @@ export function WorkflowSettings({
         )}
       </Card>
       <Card icon={Undo2} title="Si le run échoue">
-        <RollbackSwitch workflow={workflow} index={index} disabled={disabled} onEdit={onEdit} />
+        <RollbackSwitch workflow={workflow} disabled={locked} onEdit={onEdit} />
       </Card>
       <Card icon={Fingerprint} title="Identité">
-        <Identity workflow={workflow} index={index} disabled={disabled} onEdit={onEdit} />
+        <Identity workflow={workflow} disabled={locked} onEdit={onEdit} />
       </Card>
     </div>
   );
@@ -409,14 +400,12 @@ function EventInput({ started }: { started: StartedBy | undefined }) {
  */
 function Identity({
   workflow,
-  index,
   disabled,
   onEdit,
 }: {
   workflow: IndexedWorkflow;
-  index: number;
   disabled: boolean;
-  onEdit: MakeEdit;
+  onEdit: MakeWorkflowEdit;
 }) {
   return (
     <>
@@ -445,7 +434,7 @@ function Identity({
           value={workflow.name}
           asCode={workflow.asCode?.name}
           disabled={disabled}
-          onCommit={(name) => onEdit({ kind: "workflow-name", workflow: index, name })}
+          onCommit={(name) => onEdit({ kind: "workflow-name", name })}
         />
       )}
     </>

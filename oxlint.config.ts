@@ -26,8 +26,8 @@ export default defineConfig({
     // A branch per case of a table of cases, which these tests are written as.
     "vitest/no-conditional-expect": "off",
     "vitest/require-mock-type-parameters": "off",
-    // 27 bare toThrow() would need their error named first: a change of tests of its own.
-    "vitest/require-to-throw-message": "off",
+    // A bare toThrow() passes on any error, a TypeError of a bug included: each names its own.
+    "vitest/require-to-throw-message": "error",
   },
   options: {
     typeAware: true,

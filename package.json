@@ -16,6 +16,7 @@
     "lint": "oxlint oxlint.config.ts scripts",
     "prepare": "lefthook install",
     "test": "vitest run --dir scripts",
+    "test:linux": "node scripts/test-linux.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

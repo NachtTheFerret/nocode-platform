@@ -87,7 +87,8 @@ declared in `definitions.ts`, `engine.runSync` runs one in a request.
   `pnpm --filter @repo/db db:generate`. When drizzle-kit asks whether a column or table is
   renamed or dropped and created, do not answer: stop and ask. Read the generated SQL before
   finishing: a `DROP`, a type change, or a new `NOT NULL` column without a default on a table
-  that has rows is flagged in the pull request, with how existing data is kept.
+  that has rows is flagged in the pull request, with how existing data is kept;
+  `packages/db/src/migrations.test.ts` fails until the migration is listed there with that reason.
 - Features: `pnpm features list | add <name> | delete <name> | update [version]`. They change
   files, then run `pnpm install`, `db:generate` and (`add`, `update`) `pnpm bootstrap`; they
   commit nothing. Review the diff, run the full check, then commit.

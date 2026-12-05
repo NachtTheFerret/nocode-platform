@@ -27,8 +27,17 @@ const SECRET = "cd".repeat(32);
 const author = { name: "Ada", email: "ada@example.com" };
 const DATABASE_URL = process.env.DEV_DATABASE_URL;
 const VALKEY_URL = process.env.DEV_VALKEY_URL;
-/** Postgres and Valkey of docker/compose.yaml, which pnpm bootstrap names in .env. */
-const services = Boolean(DATABASE_URL && VALKEY_URL);
+/**
+ * Postgres and Valkey of docker/compose.yaml, which pnpm bootstrap names in .env. Without them
+ * the tests of Dev fail, saying why: skipped, they would leave green a check that ran none of them.
+ */
+function needServices() {
+  if (!DATABASE_URL || !VALKEY_URL) {
+    throw new Error(
+      "The tests of Dev need DEV_DATABASE_URL and DEV_VALKEY_URL: run pnpm bootstrap, which names them in apps/executor/.env",
+    );
+  }
+}
 
 let root: string;
 
@@ -224,7 +233,7 @@ async function dropRole(role: string) {
   }
 }
 
-describe.skipIf(!services)("the bases of Dev", () => {
+describe("the bases of Dev", () => {
   let backends: DevBackends;
   let executor: { role: string; url: string };
   const name = projectUser(randomUUID());
@@ -249,6 +258,7 @@ describe.skipIf(!services)("the bases of Dev", () => {
   }
 
   beforeAll(async () => {
+    needServices();
     executor = await executorRole();
     backends = new DevBackends(executor.url, VALKEY_URL);
     await backends.ensure(name, passwords);
@@ -370,7 +380,7 @@ describe.skipIf(!services)("the bases of Dev", () => {
   });
 });
 
-describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
+describe("the Dev of a project", { timeout: 60_000 }, () => {
   let app: INestApplication;
   const call = (method: "get" | "put" | "delete", path: string) =>
     request(app.getHttpServer())[method](path).set("Authorization", `Bearer ${SECRET}`);
@@ -474,6 +484,7 @@ describe.skipIf(!services)("the Dev of a project", { timeout: 60_000 }, () => {
   }
 
   beforeAll(async () => {
+    needServices();
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(ENV)
       .useValue(

@@ -20,6 +20,7 @@ import { ProductionMark } from "#src/components/page-header";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { RunStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
 import { UNVERIFIED } from "#src/lib/environment";
@@ -238,7 +239,7 @@ export function ProjectMatrix({ project }: { project: Project }) {
           </h2>
           <Link
             {...projectSettingsLink(project.slug, "applications")}
-            className="hit-area text-sm underline underline-offset-4"
+            className={cn("hit-area text-sm", sentenceLink)}
           >
             Modifier les applications
           </Link>
@@ -359,7 +360,7 @@ function EnvironmentHead({
       <Link
         {...overviewLink(place)}
         aria-label={`Tableau de bord de ${environment.name}`}
-        className="hit-area self-start text-xs underline-offset-4 hover:underline"
+        className={cn("hit-area self-start text-xs", textLink)}
       >
         Tableau de bord ›
       </Link>
@@ -387,7 +388,7 @@ function Cell({
         <Link
           {...environmentSettingsLink(place)}
           hash={application.slug}
-          className="hit-area self-start underline underline-offset-4"
+          className={cn("hit-area self-start", sentenceLink)}
           aria-label={`Ajouter l'adresse de ${application.name} dans ${environment.name}`}
         >
           Ajouter son adresse
@@ -429,7 +430,7 @@ function Cell({
           <Link
             {...environmentSettingsLink(place)}
             hash={application.slug}
-            className="hit-area text-foreground underline underline-offset-4"
+            className={cn("hit-area", sentenceLink)}
           >
             Remplacer la clé
             <span className="sr-only">

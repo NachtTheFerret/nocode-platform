@@ -5,6 +5,7 @@ import { useId, useState, useSyncExternalStore } from "react";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
+import { InlineCode } from "#src/components/ui/inline-code";
 import { Input } from "#src/components/ui/input";
 import { forgetLocalKey, keepLocalKey, localKey, onLocalKeys } from "#src/lib/local/key";
 
@@ -137,8 +138,9 @@ export function LocalLink({
                 <Button onClick={link}>Relier</Button>
               </div>
               <FieldDescription id={`${id}-key-description`}>
-                ADMIN_API_KEY, dans le .env de vos applications. Elle reste dans ce navigateur : le
-                serveur de l'outil ne la voit jamais.
+                <InlineCode>ADMIN_API_KEY</InlineCode>, dans le <InlineCode>.env</InlineCode> de vos
+                applications. Elle reste dans ce navigateur : le serveur de l'outil ne la voit
+                jamais.
               </FieldDescription>
               {error !== undefined && <FieldError errors={[{ message: error }]} />}
             </Field>

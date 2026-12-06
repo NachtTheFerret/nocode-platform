@@ -55,6 +55,24 @@ describe("the documentation of a project, in Markdown", () => {
       .toHaveAttribute("href", "https://exemple.fr");
   });
 
+  it("draws a link of a sentence in the blue of a chosen row, underlined, unlike the words around it", async () => {
+    const screen = await render(
+      <Markdown source="Encaisse le paiement. [Voir](https://exemple.fr)" />,
+    );
+    const link = screen.getByRole("link", { name: "Voir" });
+    await expect.element(link).toBeVisible();
+    const probe = document.createElement("span");
+    probe.style.color = "var(--selected-border)";
+    document.body.append(probe);
+    const blue = getComputedStyle(probe).color;
+    probe.remove();
+
+    const style = getComputedStyle(link.element());
+    expect(style.color).toBe(blue);
+    expect(style.color).not.toBe(getComputedStyle(link.element().parentElement!).color);
+    expect(style.textDecorationLine).toContain("underline");
+  });
+
   it("draws a # larger than its text, no larger than the heading of its section", async () => {
     const size = (element: Element) => Number.parseFloat(getComputedStyle(element).fontSize);
     const source = "# Expédier une commande\n\n## Ce qu'il fait\n\nPrépare le colis.";
@@ -139,7 +157,7 @@ describe("the documentation of a project, in Markdown", () => {
     expect(screen.getByRole("link").query()).toBeNull();
   });
 
-  it("says the kind of an element to all, its name as it is, and draws it unlike code", async () => {
+  it("says the kind of an element to all, its name as it is, and draws it as code: it leads nowhere", async () => {
     const screen = await render(
       <Markdown
         source={
@@ -157,11 +175,12 @@ describe("the documentation of a project, in Markdown", () => {
     expect(event.element().querySelector("em")).toBeNull();
     const route = screen.getByTitle("Route GET /orders/:order_id/lines/:line_id");
     expect(route.element().textContent).toBe("Route GET /orders/:order_id/lines/:line_id");
-    // Not the look of code: an element is underlined, on no ground of its own.
+    // Not the look of a link, which it is not: the ground of code, never underlined.
     const chip = getComputedStyle(event.element());
     const code = getComputedStyle(screen.getByText("code", { exact: true }).element());
-    expect(chip.backgroundColor).not.toBe(code.backgroundColor);
-    expect(chip.textDecorationLine).toContain("underline");
+    expect(chip.backgroundColor).toBe(code.backgroundColor);
+    expect(chip.textDecorationLine).not.toContain("underline");
+    expect(event.element().querySelector("svg")).not.toBeNull();
   });
 
   it("draws only the element links it knows, and links nothing else", async () => {

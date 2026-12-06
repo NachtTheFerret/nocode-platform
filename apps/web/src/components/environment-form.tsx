@@ -35,6 +35,7 @@ import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Switch } from "#src/components/ui/switch";
+import { textLink } from "#src/components/ui/text-link";
 import { isProduction } from "#src/lib/environment";
 import { fieldErrors } from "#src/lib/field-errors";
 import { countOf } from "#src/lib/format";
@@ -606,7 +607,7 @@ export function EnvironmentForm({
                       <Link
                         to="."
                         hash={application.slug}
-                        className="hit-area font-medium underline-offset-4 hover:underline"
+                        className={cn("hit-area font-medium", textLink)}
                       >
                         {application.name}
                       </Link>

@@ -27,8 +27,10 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { textLink } from "#src/components/ui/text-link";
 import { fieldErrors } from "#src/lib/field-errors";
 import { environmentSettingsLink } from "#src/lib/links";
+import { cn } from "#src/lib/utils";
 
 /** Why the server refused an action on the repository, in the words of the page. */
 export function repositoryRefusal(error: unknown) {
@@ -347,7 +349,7 @@ function EnvironmentBranches({ project }: { project: Project }) {
                     project: project.slug,
                     environment: environment.slug,
                   })}
-                  className="hit-area underline-offset-4 hover:underline"
+                  className={cn("hit-area", textLink)}
                 >
                   Modifier<span className="sr-only"> {environment.name}</span>
                 </Link>

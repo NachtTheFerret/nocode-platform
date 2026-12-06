@@ -19,10 +19,12 @@ import { PageHeading } from "#src/components/page-heading";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { lastUpOf, STALE_HEALTH, UNVERIFIED } from "#src/lib/environment";
 import { environmentSettingsLink, type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { lastLocalHealth } from "#src/lib/local/relay";
 import { PROBLEM } from "#src/lib/runs";
+import { cn } from "#src/lib/utils";
 
 // In `$environment/index.tsx` and not `$environment.tsx`: a route file whose name starts with
 // `$` reloads the page of a browser test as it renders.
@@ -180,10 +182,7 @@ function EnvironmentPage() {
                       Un run est une exécution d'un workflow.
                     </p>
                   </div>
-                  <Link
-                    {...runsLink(ids)}
-                    className="hit-area text-sm underline underline-offset-4"
-                  >
+                  <Link {...runsLink(ids)} className={cn("hit-area text-sm", sentenceLink)}>
                     Tous les runs
                   </Link>
                 </div>

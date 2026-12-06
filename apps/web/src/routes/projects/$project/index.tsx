@@ -8,6 +8,8 @@ import { HeaderAction, PageHeader, projectCrumb } from "#src/components/page-hea
 import { PageHeading } from "#src/components/page-heading";
 import { ProjectMark } from "#src/components/place-mark";
 import { ProjectMatrix } from "#src/components/project-matrix";
+import { InlineCode } from "#src/components/ui/inline-code";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { countOf } from "#src/lib/format";
 import { homeLink, newEnvironmentLink, projectSettingsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
@@ -85,10 +87,11 @@ function ProjectPage() {
         {project.environments.length === 0 && (
           <p>
             Ce projet n'a pas encore d'environnement.{" "}
-            <Link {...newEnvironmentLink(project.slug)} className="underline underline-offset-4">
+            <Link {...newEnvironmentLink(project.slug)} className={sentenceLink}>
               Ajoutez celui où il tourne
             </Link>{" "}
-            : l'adresse de chaque application, et la clé ADMIN_API_KEY de chaque API.
+            : l'adresse de chaque application, et la clé <InlineCode>ADMIN_API_KEY</InlineCode> de
+            chaque API.
           </p>
         )}
         <ProjectMatrix project={project} />

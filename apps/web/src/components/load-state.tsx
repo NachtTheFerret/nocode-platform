@@ -6,6 +6,7 @@ import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { Button, buttonVariants } from "#src/components/ui/button";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { handOffFocus } from "#src/lib/focus";
 import { homeLink } from "#src/lib/links";
 import { failureOf } from "#src/lib/runs";
@@ -191,7 +192,7 @@ export function MissingEnvironment({
       {() => (
         <p>
           Cet environnement n'existe pas, ou plus.{" "}
-          <Link {...homeLink()} className="underline underline-offset-4">
+          <Link {...homeLink()} className={sentenceLink}>
             Revenir aux projets
           </Link>
         </p>

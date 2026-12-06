@@ -10,6 +10,7 @@ import { HeaderAction, PageHeader, ProductionMark } from "#src/components/page-h
 import { PageHeading } from "#src/components/page-heading";
 import { ProjectMark } from "#src/components/place-mark";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { newProjectLink, overviewLink, placeOf, projectLink, runsLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
@@ -48,7 +49,7 @@ function ProjectsPage() {
               data.projects.length === 0 ? (
                 <p className="text-muted-foreground">
                   Aucun projet pour l'instant :{" "}
-                  <Link {...newProjectLink()} className="underline underline-offset-4">
+                  <Link {...newProjectLink()} className={sentenceLink}>
                     créez le premier
                   </Link>
                   .
@@ -81,7 +82,7 @@ function ProjectCard({ project }: { project: Project }) {
     <li className="min-w-0 rounded-xl border bg-card p-4">
       <h2 className="flex items-center gap-2 text-base font-semibold">
         <ProjectMark project={project} />
-        <Link {...projectLink(project.slug)} className={cn(lineLink, "min-w-0")}>
+        <Link {...projectLink(project.slug)} className={cn(lineLink, textLink, "min-w-0")}>
           <span className="truncate" title={project.name}>
             {project.name}
           </span>
@@ -120,7 +121,7 @@ function EnvironmentLine({
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 px-3 py-1.5 @md:grid-cols-[auto_minmax(0,1fr)_auto]">
       <span className="col-start-1 row-start-1 inline-flex min-w-0 items-baseline gap-1.5">
-        <Link {...overviewLink(ids)} className={cn(lineLink, "min-w-0 font-medium")}>
+        <Link {...overviewLink(ids)} className={cn(lineLink, textLink, "min-w-0 font-medium")}>
           <span className="truncate" title={environment.name}>
             {environment.name}
           </span>

@@ -9,6 +9,7 @@ import { fluxGraph } from "#src/components/flux/graph";
 import type { UpState } from "#src/components/overview/tiles";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { isOutboxLate } from "#src/lib/engine";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import {
@@ -121,13 +122,13 @@ function FailuresCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefi
           <span className="flex flex-wrap gap-x-3 gap-y-2">
             <Link
               {...workflowsLink(ids, { show: "failing" })}
-              className="hit-area text-xs underline underline-offset-4"
+              className={cn("hit-area text-xs", sentenceLink)}
             >
               Les workflows en échec
             </Link>
             <Link
               {...runsLink(ids, { status: "failed" })}
-              className="hit-area text-xs underline underline-offset-4"
+              className={cn("hit-area text-xs", sentenceLink)}
             >
               Tous les échecs
             </Link>
@@ -170,7 +171,7 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
         link={
           <Link
             {...workflowsLink(ids, { show: "late" })}
-            className="hit-area self-start text-xs underline underline-offset-4"
+            className={cn("hit-area self-start text-xs", sentenceLink)}
           >
             Les workflows en retard
           </Link>
@@ -199,10 +200,7 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
         value={`${countOf(outbox.pending, "événement")} en attente`}
         tone="text-status-waiting"
         link={
-          <Link
-            {...databaseLink(ids)}
-            className="hit-area self-start text-xs underline underline-offset-4"
-          >
+          <Link {...databaseLink(ids)} className={cn("hit-area self-start text-xs", sentenceLink)}>
             La base de données
           </Link>
         }
@@ -332,7 +330,7 @@ export function ApplicationCards({
                 <h3 className="flex min-w-0 font-medium" title={application.name}>
                   <Link
                     {...applicationLink(ids, application.slug)}
-                    className="hit-area flex min-w-0 underline-offset-4 hover:underline"
+                    className={cn("hit-area flex min-w-0", textLink)}
                   >
                     <span className="truncate">{application.name}</span>
                   </Link>
@@ -347,7 +345,7 @@ export function ApplicationCards({
                   <Link
                     {...environmentSettingsLink(ids)}
                     hash={application.slug}
-                    className="hit-area self-start text-sm underline underline-offset-4"
+                    className={cn("hit-area self-start text-sm", sentenceLink)}
                   >
                     Ajouter son adresse
                   </Link>
@@ -372,7 +370,7 @@ export function ApplicationCards({
                         <Link
                           {...environmentSettingsLink(ids)}
                           hash={application.slug}
-                          className="hit-area self-start underline underline-offset-4"
+                          className={cn("hit-area self-start", sentenceLink)}
                         >
                           Remplacer la clé {ofName(application.name)}
                         </Link>
@@ -463,7 +461,7 @@ export function FluxAndResources({
           <h2 id="flux" className="text-base font-semibold">
             Flux
           </h2>
-          <Link {...fluxLink(ids)} className="hit-area text-sm underline underline-offset-4">
+          <Link {...fluxLink(ids)} className={cn("hit-area text-sm", sentenceLink)}>
             Ouvrir le flux
           </Link>
         </div>

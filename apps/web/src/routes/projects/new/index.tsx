@@ -44,6 +44,7 @@ import { Button, buttonVariants } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { fieldErrors } from "#src/lib/field-errors";
 import { countOf } from "#src/lib/format";
 import { homeLink, overviewLink, projectLink, projectSettingsLink } from "#src/lib/links";
@@ -326,7 +327,7 @@ function NewProjectPage() {
                     type="button"
                     disabled={sending}
                     onClick={() => setStep(index)}
-                    className="underline-offset-4 hover:underline"
+                    className={textLink}
                   >
                     {label}
                     <span className="sr-only">
@@ -621,7 +622,7 @@ function NewProjectPage() {
           {created && (
             <p className="text-sm">
               Réessayez, ou{" "}
-              <Link {...projectSettingsLink(created.slug, "depot")} className="underline">
+              <Link {...projectSettingsLink(created.slug, "depot")} className={sentenceLink}>
                 créez le dépôt plus tard dans les réglages du projet
               </Link>
               .

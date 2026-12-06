@@ -23,7 +23,7 @@ export function RunsEmpty({
           <Button
             variant="link"
             onClick={onClear}
-            className="hit-area h-auto p-0 align-baseline underline hover:text-primary/80 pointer-coarse:h-auto"
+            className="hit-area h-auto p-0 align-baseline underline hover:decoration-2 pointer-coarse:h-auto"
           >
             Retirer les filtres
           </Button>

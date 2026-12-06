@@ -95,6 +95,24 @@ describe("the page of a run on a phone", () => {
     expect(value.getBoundingClientRect().left).toBeGreaterThan(label.getBoundingClientRect().right);
   });
 
+  it("keeps a long key on one line, cut with « … », whole in its tooltip and its copy", async () => {
+    await screenOf(390, 844);
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("Clé d'idempotence")).toBeVisible();
+    const value = factOf("Clé d'idempotence");
+    const code = value.querySelector("code")!;
+
+    expect(code.getAttribute("title")).toBe(wide.idempotencyKey);
+    expect(getComputedStyle(code).textOverflow).toBe("ellipsis");
+    expect(code.scrollWidth).toBeGreaterThan(code.clientWidth);
+    // One line: no taller than its button.
+    const button = screen.getByRole("button", { name: "Copier la clé d'idempotence" });
+    await expect.element(button).toBeVisible();
+    expect(value.getBoundingClientRect().height).toBeLessThanOrEqual(
+      button.element().getBoundingClientRect().height + 1,
+    );
+  });
+
   it("lays each step on two lines, its bar alone across the second", async () => {
     await screenOf(390, 844);
     const screen = await renderApp(page);

@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { AdminRun, AdminRunStepsItem, AdminStep } from "#src/api/generated/api.schemas";
 import { CodeView } from "#src/components/code-view";
 import { CopyButton } from "#src/components/copy-button";
+import { LongValue } from "#src/components/copy-button";
 import { ErrorPanel } from "#src/components/error-panel";
 import { Loading, QueryState } from "#src/components/load-state";
 import { StepRoleIcon, StepStatusIcon } from "#src/components/status";
@@ -190,7 +191,12 @@ function StepBlocks({ data, file }: { data: AdminStep; file: string }) {
               {/* An ended wait keeps its deadline, which is no longer one. */}
               <dt className="text-muted-foreground">Émission reçue</dt>
               {data.matchedOccurrenceId ? (
-                <dd className="font-mono wrap-anywhere">{data.matchedOccurrenceId}</dd>
+                <dd className="min-w-0">
+                  <LongValue
+                    value={data.matchedOccurrenceId}
+                    label="Copier l'identifiant de l'émission reçue"
+                  />
+                </dd>
               ) : (
                 <dd>{data.status === "completed" ? "aucune : délai dépassé" : "aucune"}</dd>
               )}

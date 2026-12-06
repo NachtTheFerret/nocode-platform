@@ -163,7 +163,13 @@ export function ensureImport(writer: Writer, name: string, module: string) {
     writeImport(writer, existing, withName(specifiersOf(writer, existing) ?? [], name));
     return;
   }
-  const line = `import { ${name} } from ${quoted(module)};`;
+  addImportLine(writer, [name], module);
+}
+
+/** A new import of `names` from `module`, among the imports of its kind, in the order of modules. */
+function addImportLine(writer: Writer, names: readonly string[], module: string) {
+  const declarations = writer.source.top.getChildren("ImportDeclaration");
+  const line = `import { ${names.join(", ")} } from ${quoted(module)};`;
   // Among the imports of its kind (packages, then the project's), in the order of their modules.
   const sameKind = declarations.filter((declaration) => {
     const from = moduleOf(writer, declaration);

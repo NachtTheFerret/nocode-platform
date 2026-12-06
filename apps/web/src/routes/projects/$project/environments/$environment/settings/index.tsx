@@ -31,7 +31,7 @@ function EnvironmentSettingsPage() {
     return (
       <>
         <PageTitle parts={[title, project?.name]} />
-        <PageHeader width="form" crumbs={crumbs} />
+        <PageHeader crumbs={crumbs} />
         <PageBody width="form">
           <PageHeading>{title}</PageHeading>
           <MissingEnvironment query={projects} />
@@ -43,7 +43,7 @@ function EnvironmentSettingsPage() {
   return (
     <>
       <PageTitle parts={["Réglages", environment.name, project.name]} />
-      <PageHeader width="form" crumbs={crumbs} environment={environment} />
+      <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody width="form" className="gap-6">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-2">

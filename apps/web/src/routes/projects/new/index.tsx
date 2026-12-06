@@ -295,10 +295,7 @@ function NewProjectPage() {
   return (
     <>
       <PageTitle parts={["Nouveau projet"]} />
-      <PageHeader
-        width="form"
-        crumbs={[{ label: "Projets", link: homeLink() }, { label: "Nouveau projet" }]}
-      />
+      <PageHeader crumbs={[{ label: "Projets", link: homeLink() }, { label: "Nouveau projet" }]} />
       <PageBody width="form" className="gap-6">
         <div className="flex flex-col gap-1">
           <PageHeading>Nouveau projet</PageHeading>

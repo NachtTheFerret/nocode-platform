@@ -19,10 +19,7 @@ function NewEnvironmentPage() {
   return (
     <>
       <PageTitle parts={[title, project?.name]} />
-      <PageHeader
-        width="form"
-        crumbs={[projectCrumb(params.project, { project, missing }), { label: title }]}
-      />
+      <PageHeader crumbs={[projectCrumb(params.project, { project, missing }), { label: title }]} />
       <PageBody width="form" className="gap-6">
         <div className="flex flex-col gap-1">
           <PageHeading>{title}</PageHeading>

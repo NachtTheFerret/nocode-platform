@@ -247,7 +247,7 @@ export function RouteError() {
   return (
     <>
       <PageTitle parts={["Erreur"]} />
-      <PageHeader width="narrow" crumbs={[{ label: "Erreur" }]} />
+      <PageHeader crumbs={[{ label: "Erreur" }]} />
       <PageBody width="narrow">
         <PageHeading>Erreur</PageHeading>
         <LoadError onRetry={() => router.invalidate()}>Cette page n'a pas pu se charger.</LoadError>
@@ -261,7 +261,7 @@ export function NotFound() {
   return (
     <>
       <PageTitle parts={["Page introuvable"]} />
-      <PageHeader width="narrow" crumbs={[{ label: "Page introuvable" }]} />
+      <PageHeader crumbs={[{ label: "Page introuvable" }]} />
       <PageBody width="narrow">
         <PageHeading>Page introuvable</PageHeading>
         <p>Il n'y a pas de page ici : le lien est peut-être ancien, ou l'adresse mal recopiée.</p>

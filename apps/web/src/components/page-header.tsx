@@ -5,7 +5,6 @@ import { ChevronRight, Menu } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { EnvironmentSwitch } from "#src/components/environment-switch";
-import { pageColumn, type PageWidth } from "#src/components/page-frame";
 import { buttonVariants } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { accentOf } from "#src/lib/appearance";
@@ -87,22 +86,20 @@ export function ProductionMark({ name }: { name: string }) {
  * The bar at the top of a page, on one line at every width, the height every sticky offset reads
  * (`--header-h`): below `lg`, the button of the navigation; where the page is, as links, cut to
  * the parent and the page on a phone; the environment of the page, a production one standing out;
- * what acts on it. The bar spans the page; its line takes the column of the body (`width`, the
- * same as the body's: every page of the console has one), whose gutters it has: from `lg`, the
- * crumbs start over the heading.
+ * what acts on it. Its line spans the page, however wide the screen: the crumbs at its left, what
+ * acts at its right. A page alone, with no crumb above it, shows no crumb: its heading names it.
  */
 export function PageHeader({
   crumbs,
   environment,
   actions,
-  width = "wide",
 }: {
   crumbs: Crumb[];
   /** The environment of the page: its colour is the accent of the header. */
   environment?: { name: string; color?: PlaceColor | null | undefined } | undefined;
   actions?: ReactNode;
-  width?: PageWidth;
 }) {
+  const trail = crumbs.length > 1;
   return (
     // Opaque: a blur would be computed again on every frame of a scroll, for a shade hardly seen.
     // What it holds is always in sight: the scroll padding of the page, which keeps what the
@@ -115,12 +112,7 @@ export function PageHeader({
         environment && accentOf(environment)?.stripe,
       )}
     >
-      <div
-        className={cn(
-          "flex h-full items-center gap-2 pr-4 pl-2 md:gap-3 md:pr-6 lg:pl-6",
-          pageColumn[width],
-        )}
-      >
+      <div className="flex h-full items-center gap-2 pr-4 pl-2 md:gap-3 md:pr-6 lg:pl-6">
         <Drawer.Trigger
           handle={navigation}
           data-navigation-trigger=""
@@ -135,82 +127,85 @@ export function PageHeader({
         >
           <Menu aria-hidden />
         </Drawer.Trigger>
+        {!trail && <div className="flex-1" />}
         {/* On a touch screen, where `calc-size()` is not known, a name cut to 24 px has a target
             that sticks out 10 px on each side: on a phone, past the gap of 8 px, it would take the
             last pixels of the button before it. */}
-        <nav
-          aria-label="Fil d'Ariane"
-          className="min-w-0 flex-1 max-md:pointer-coarse:not-supports-[width:calc-size(auto,size)]:ml-[calc(11px-0.5rem)]"
-        >
-          <ol className="flex min-w-0 items-center gap-1 text-sm">
-            {crumbs.map((crumb, index) => {
-              const last = index === crumbs.length - 1;
-              // On a phone, the parent and the page: the drawer has the rest.
-              const parent = index === crumbs.length - 2;
-              // Cut with an ellipsis when the bar is short of room: whole in its tooltip.
-              const title = typeof crumb.label === "string" ? crumb.label : undefined;
-              return (
-                <li
-                  key={index}
-                  className={cn(
-                    "flex items-center gap-1",
-                    last && "min-w-0",
-                    // Each crumb as wide as its name. Those before the page give way four times as
-                    // fast as it does, down to a width of their own: a shrink factor under 1 would
-                    // leave the page sticking out of the screen once the others are at their
-                    // minimum (flexbox takes only that share of the space missing). On a touch
-                    // screen, a name keeps 44 px of it, or all of it when it is shorter (where
-                    // `calc-size()` is not known, the 24 px of a mouse): never wider than itself,
-                    // which would leave a gap after it.
-                    // The switch keeps its segments whole: the page gives way first.
-                    crumb.switch && !last && "shrink-0",
-                    !last &&
-                      !crumb.switch &&
-                      (index === 0
-                        ? "max-w-[12rem] min-w-[max(1.5rem,24px)] shrink-[4] pointer-coarse:min-w-[calc-size(max-content,min(size,2.75rem))]"
-                        : // With its chevron, which the parent drops on a phone.
-                          "max-w-[12rem] min-w-[max(1.5rem,24px)] shrink-[4] md:min-w-[calc(max(1.5rem,24px)+1.125rem)] pointer-coarse:min-w-[calc-size(max-content,min(size,2.75rem))] md:pointer-coarse:min-w-[calc-size(max-content,min(size,3.875rem))]"),
-                    !last && !parent && "max-md:hidden",
-                  )}
-                >
-                  {index > 0 && (
-                    <ChevronRight
-                      aria-hidden
-                      className={cn(
-                        "size-3.5 shrink-0 text-muted-foreground",
-                        parent && "max-md:hidden",
-                      )}
-                    />
-                  )}
-                  {crumb.switch && !last ? (
-                    <EnvironmentSwitch place={crumb.switch} />
-                  ) : crumb.link && !last ? (
-                    <Link
-                      {...crumb.link}
-                      title={title}
-                      // As wide as its name, the same gap on each side of a chevron; its target
-                      // (24 px with a mouse, 44 px on a touch screen) is drawn around it, in the
-                      // middle, and takes no room: a short name has no blank beside it. Its name is
-                      // cut with an ellipsis inside it, which would cut the target too. Pressed, it
-                      // shows it at once (a tap has no hover).
-                      className="hit-area block min-w-0 leading-[max(1.5rem,24px)] text-muted-foreground transition-colors hover:text-foreground active:text-foreground active:transition-none"
-                    >
-                      <span className="block truncate">{crumb.label}</span>
-                    </Link>
-                  ) : (
-                    <span
-                      aria-current={last ? "page" : undefined}
-                      title={title}
-                      className={cn("truncate", last && "font-medium")}
-                    >
-                      {crumb.label}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </nav>
+        {trail && (
+          <nav
+            aria-label="Fil d'Ariane"
+            className="min-w-0 flex-1 max-md:pointer-coarse:not-supports-[width:calc-size(auto,size)]:ml-[calc(11px-0.5rem)]"
+          >
+            <ol className="flex min-w-0 items-center gap-1 text-sm">
+              {crumbs.map((crumb, index) => {
+                const last = index === crumbs.length - 1;
+                // On a phone, the parent and the page: the drawer has the rest.
+                const parent = index === crumbs.length - 2;
+                // Cut with an ellipsis when the bar is short of room: whole in its tooltip.
+                const title = typeof crumb.label === "string" ? crumb.label : undefined;
+                return (
+                  <li
+                    key={index}
+                    className={cn(
+                      "flex items-center gap-1",
+                      last && "min-w-0",
+                      // Each crumb as wide as its name. Those before the page give way four times as
+                      // fast as it does, down to a width of their own: a shrink factor under 1 would
+                      // leave the page sticking out of the screen once the others are at their
+                      // minimum (flexbox takes only that share of the space missing). On a touch
+                      // screen, a name keeps 44 px of it, or all of it when it is shorter (where
+                      // `calc-size()` is not known, the 24 px of a mouse): never wider than itself,
+                      // which would leave a gap after it.
+                      // The switch keeps its segments whole: the page gives way first.
+                      crumb.switch && !last && "shrink-0",
+                      !last &&
+                        !crumb.switch &&
+                        (index === 0
+                          ? "max-w-[12rem] min-w-[max(1.5rem,24px)] shrink-[4] pointer-coarse:min-w-[calc-size(max-content,min(size,2.75rem))]"
+                          : // With its chevron, which the parent drops on a phone.
+                            "max-w-[12rem] min-w-[max(1.5rem,24px)] shrink-[4] md:min-w-[calc(max(1.5rem,24px)+1.125rem)] pointer-coarse:min-w-[calc-size(max-content,min(size,2.75rem))] md:pointer-coarse:min-w-[calc-size(max-content,min(size,3.875rem))]"),
+                      !last && !parent && "max-md:hidden",
+                    )}
+                  >
+                    {index > 0 && (
+                      <ChevronRight
+                        aria-hidden
+                        className={cn(
+                          "size-3.5 shrink-0 text-muted-foreground",
+                          parent && "max-md:hidden",
+                        )}
+                      />
+                    )}
+                    {crumb.switch && !last ? (
+                      <EnvironmentSwitch place={crumb.switch} />
+                    ) : crumb.link && !last ? (
+                      <Link
+                        {...crumb.link}
+                        title={title}
+                        // As wide as its name, the same gap on each side of a chevron; its target
+                        // (24 px with a mouse, 44 px on a touch screen) is drawn around it, in the
+                        // middle, and takes no room: a short name has no blank beside it. Its name is
+                        // cut with an ellipsis inside it, which would cut the target too. Pressed, it
+                        // shows it at once (a tap has no hover).
+                        className="hit-area block min-w-0 leading-[max(1.5rem,24px)] text-muted-foreground transition-colors hover:text-foreground active:text-foreground active:transition-none"
+                      >
+                        <span className="block truncate">{crumb.label}</span>
+                      </Link>
+                    ) : (
+                      <span
+                        aria-current={last ? "page" : undefined}
+                        title={title}
+                        className={cn("truncate", last && "font-medium")}
+                      >
+                        {crumb.label}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        )}
         {/* Production stands out on every page of it; another environment is named by the switch. */}
         {environment && isProduction(environment.name) && (
           <span

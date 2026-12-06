@@ -19,7 +19,6 @@ function ProjectSettingsPage() {
     <>
       <PageTitle parts={["Réglages", project?.name]} />
       <PageHeader
-        width="form"
         crumbs={[projectCrumb(params.project, { project, missing }), { label: "Réglages" }]}
       />
       <PageBody width="form" className="gap-6">

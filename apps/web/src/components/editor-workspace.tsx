@@ -188,7 +188,8 @@ export function EditorWorkspace({
             </QueryState>
           </div>
         ) : (
-          <div className="flex flex-col gap-4 p-6">
+          // A page to read, in a column in the middle of the pane.
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-6">
             <PageHeading>Éditeur</PageHeading>
             <p className="text-sm text-muted-foreground">
               Aucun fichier ouvert : choisissez-en un dans l'explorateur.

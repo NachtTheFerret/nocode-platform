@@ -1,5 +1,6 @@
 import {
   applyChanges,
+  type DatabaseEdit,
   editWorkflow,
   namesAt,
   type ScopeName,
@@ -36,8 +37,10 @@ export const ANY_FIELD = "__field__";
  */
 export const TRIGGERS = [".", '"', "'"] as const;
 
+/** An edit of the writer that writes a value: of a part, or a condition of a database step. */
+export type ValueWrite = ValueEdit | Extract<DatabaseEdit, { kind: "where" }>;
 /** A value of a part, as an edit of the writer: where a value typed in a field goes. */
-export type Place = (value: ValueInput) => ValueEdit;
+export type Place = (value: ValueInput) => ValueWrite;
 /** A question of the field: its value, the caret, and the trigger character typed, if any. */
 export interface Question {
   typed: string;
@@ -126,7 +129,7 @@ export function copyUriOf(path: string) {
  * place. The names are those the code has there, which leave out the names declared further
  * down. They are read on the text with the sentinel: a half-typed value may hide some.
  */
-export function slotOf(path: string, text: string, edit: ValueEdit): Slot | undefined {
+export function slotOf(path: string, text: string, edit: ValueWrite): Slot | undefined {
   const result = editWorkflow(path, text, edit);
   if ("refused" in result) return undefined;
   const { changes } = result;

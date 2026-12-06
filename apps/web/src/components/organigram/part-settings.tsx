@@ -408,7 +408,7 @@ export function SettingField({
  * A choice between two, written in the code when it changes: the choice shows at once, and until
  * the code reads it.
  */
-function SettingChoice<Value extends string>({
+export function SettingChoice<Value extends string>({
   label,
   value,
   options,
@@ -447,7 +447,7 @@ function SettingChoice<Value extends string>({
 }
 
 /** A number as typed: digits only, or NaN, which the writer refuses with its reason. */
-const integer = (text: string) => (/^\d+$/.test(text) ? Number(text) : Number.NaN);
+export const integer = (text: string) => (/^\d+$/.test(text) ? Number(text) : Number.NaN);
 
 /**
  * The settings a part has, as fields of its drawer; none for a part whose settings are not

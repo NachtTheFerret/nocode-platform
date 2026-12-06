@@ -1,5 +1,7 @@
 import {
   conditionInWords,
+  type DbOperation,
+  type DbOperator,
   type KeyedNode,
   type Location,
   type OutlineNode,
@@ -8,6 +10,7 @@ import {
 import {
   Code,
   CornerDownLeft,
+  Database,
   Globe,
   Group,
   Hourglass,
@@ -141,6 +144,46 @@ export function undoesStep(outline: OutlineNode[], target: OutlineNode): boolean
   return found;
 }
 
+/** What a database step does, in the editor's words (F-tiroirs-donnees). */
+export const DB_OPERATIONS: Record<DbOperation["operation"], string> = {
+  read: "Lire une ligne",
+  insert: "Insérer une ligne",
+  update: "Mettre à jour",
+};
+
+/** A comparison of a `where` as it reads: `gte` is `≥`. */
+export const DB_SYMBOLS: Record<DbOperator, string> = {
+  eq: "=",
+  ne: "≠",
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+};
+
+/** The table a database step names: its name in the database, or its variable. */
+export const tableOfStep = (database: DbOperation) => database.tableName ?? database.table.local;
+
+/**
+ * What a database step says on its card: its table, then what a row must hold (`où id =
+ * orderId`) or how many columns an insert writes.
+ */
+function databaseDetail(database: DbOperation) {
+  const { where, values } = database;
+  const conditions =
+    where && "conditions" in where && where.conditions.length > 0
+      ? `où ${where.conditions
+          .map(({ column, operator, value }) => `${column} ${DB_SYMBOLS[operator]} ${value.code}`)
+          .join(" et ")}`
+      : undefined;
+  const count = values && "fields" in values ? values.fields.length : undefined;
+  const written =
+    database.operation === "insert" && count !== undefined
+      ? `${count} ${count === 1 ? "valeur" : "valeurs"}`
+      : undefined;
+  return [tableOfStep(database), conditions ?? written].filter(Boolean).join(" · ");
+}
+
 /** « ligne 12 », « lignes 12–18 ». */
 export const lines = (at: Location) =>
   at.line === at.endLine ? `ligne ${at.line}` : `lignes ${at.line}–${at.endLine}`;
@@ -154,6 +197,15 @@ export function describe(node: OutlineNode): {
 } {
   switch (node.kind) {
     case "step": {
+      if (node.database) {
+        const detail = databaseDetail(node.database);
+        return {
+          icon: Database,
+          type: DB_OPERATIONS[node.database.operation],
+          title: node.key,
+          detail,
+        };
+      }
       const [icon, type] =
         node.does === "http"
           ? [Globe, "Appel HTTP"]

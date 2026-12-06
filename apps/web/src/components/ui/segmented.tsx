@@ -32,7 +32,10 @@ export function Segmented<Value extends string | number | boolean>({
   value: Value;
   options: { value: Value; label: string }[];
   onChange: (value: Value) => void;
-  /** `sm`: 28 px, as tall as the chips and the fields of a toolbar; its options 24 px. */
+  /**
+   * The default is 32 px, as tall as a field beside it, its options stretched to it; `sm`, 28 px,
+   * as tall as the chips of a toolbar, its options 24 px.
+   */
   size?: "default" | "sm";
   className?: string;
   /**
@@ -90,7 +93,7 @@ export function Segmented<Value extends string | number | boolean>({
       aria-describedby={describedBy}
       className={cn(
         "relative isolate inline-flex max-w-full rounded-lg border bg-muted/40",
-        size === "sm" ? "p-px text-xs" : "p-0.5 text-sm",
+        size === "sm" ? "p-px text-xs" : "min-h-8 p-0.5 text-sm",
         disabled && "opacity-50",
         className,
       )}
@@ -123,7 +126,7 @@ export function Segmented<Value extends string | number | boolean>({
           }}
           className={cn(
             pressable,
-            size === "sm" ? "px-2" : "px-2.5 py-1",
+            size === "sm" ? "px-2" : "px-2.5",
             "rounded-md whitespace-nowrap text-muted-foreground aria-pressed:text-foreground",
             // Before the thumb is measured, the chosen one is lifted on its own: a ring of its own
             // (inset, not the one of the focus), white on a white card, read not only by its colour.

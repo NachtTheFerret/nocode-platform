@@ -75,7 +75,7 @@ export function ViewsMenu({
     <>
       <MenuRoot>
         <Menu.Trigger
-          render={<Button variant="outline" size="sm" />}
+          render={<Button variant="outline" />}
           aria-label={current ? `Vues : ${current.name}` : "Vues"}
         >
           <Bookmark aria-hidden />

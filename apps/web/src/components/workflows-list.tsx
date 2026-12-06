@@ -254,7 +254,6 @@ export function WorkflowsList({
         )}
         <Segmented
           label="Quels workflows"
-          size="sm"
           value={filter}
           options={FILTERS.map((option) => ({
             value: option.value,

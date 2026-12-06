@@ -1,6 +1,7 @@
 import { type ReactNode, useMemo } from "react";
 
 import type { AdminRun } from "#src/api/generated/api.schemas";
+import { LongValue } from "#src/components/copy-button";
 import { Time } from "#src/components/time";
 import { formatCount } from "#src/lib/format";
 import { usePreference } from "#src/lib/preferences";
@@ -82,18 +83,23 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
           <Time value={run.wakeAt} className="whitespace-normal" />
         </Fact>
         <Fact label="Déclenché par">
-          {run.trigger ? (
+          {run.trigger?.event ? (
             <span title={[run.trigger.event, run.trigger.occurrenceId].filter(Boolean).join(" · ")}>
-              {run.trigger.event ?? run.trigger.occurrenceId}
+              {run.trigger.event}
             </span>
+          ) : run.trigger?.occurrenceId ? (
+            <LongValue
+              value={run.trigger.occurrenceId}
+              label="Copier l'identifiant de l'émission"
+            />
           ) : (
             muted("un appel")
           )}
         </Fact>
         <Fact label="Clé d'idempotence">
-          {/* A key, as long as its project made it: it breaks anywhere rather than widen the page. */}
+          {/* A key, as long as its project made it: on its line, cut rather than widen the band. */}
           {run.idempotencyKey ? (
-            <span className="wrap-anywhere">{run.idempotencyKey}</span>
+            <LongValue value={run.idempotencyKey} label="Copier la clé d'idempotence" />
           ) : (
             muted("—")
           )}
@@ -101,7 +107,7 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
         <Fact label="Worker · bail">
           {run.leaseOwner ? (
             <>
-              <span className="wrap-anywhere">{run.leaseOwner}</span> ·{" "}
+              <LongValue value={run.leaseOwner} label="Copier le worker" /> ·{" "}
               <Time value={run.leaseUntil} className="whitespace-normal" />
             </>
           ) : (

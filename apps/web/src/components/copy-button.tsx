@@ -68,6 +68,32 @@ export function CopyButton({
 }
 
 /** An id in mono, cut to its ends, whole in its tooltip, with its copy button. */
+/**
+ * A long value on one line (a key, an id): cut with « … » where it runs out of room, whole in its
+ * tooltip and in what its button copies, which reads it on a touch screen too.
+ */
+export function LongValue({
+  value,
+  label,
+  className,
+}: {
+  value: string;
+  /** What is copied, for a screen reader: « Copier la clé d'idempotence ». */
+  label: string;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn("inline-flex max-w-full min-w-0 items-center gap-0.5 align-middle", className)}
+    >
+      <code title={value} className="min-w-0 truncate font-mono">
+        {value}
+      </code>
+      <CopyButton value={value} label={label} className="shrink-0" />
+    </span>
+  );
+}
+
 export function ShortId({ id, label = "Copier l'identifiant" }: { id: string; label?: string }) {
   return (
     <span className="inline-flex items-center gap-0.5">

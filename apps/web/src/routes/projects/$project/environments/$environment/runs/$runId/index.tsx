@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, List } from "lucide-react";
 import { z } from "zod";
 
-import { CopyButton } from "#src/components/copy-button";
+import { LongValue } from "#src/components/copy-button";
 import { usePlace } from "#src/components/environment-state";
 import { MissingEnvironment, QueryState, StaleNotice } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
@@ -196,13 +196,12 @@ function RunView({
               {data.workflow} <span className="text-muted-foreground">· v{data.version}</span>
             </PageHeading>
             <RunStatusPill key={data.id} status={data.status} live={!isFinal(data.status)} />
-            {/* The id and its button stay together: they go to a line of their own. */}
-            <span className="inline-flex min-w-0 items-center gap-0.5">
-              <code className="font-mono text-xs wrap-anywhere text-muted-foreground">
-                {data.id}
-              </code>
-              <CopyButton value={data.id} label="Copier l'identifiant du run" />
-            </span>
+            {/* The id and its button stay together, on one line, the id cut if need be. */}
+            <LongValue
+              value={data.id}
+              label="Copier l'identifiant du run"
+              className="text-xs text-muted-foreground"
+            />
           </div>
           <StaleNotice query={run}>{STALE_RUN}</StaleNotice>
           <RunFacts run={data} now={now} />

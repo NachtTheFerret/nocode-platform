@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, Maximize2, X } from "lucide-react";
 
-import { ShortId } from "#src/components/copy-button";
+import { LongValue, ShortId } from "#src/components/copy-button";
 import { JsonPreview } from "#src/components/json-preview";
 import { QueryState, StaleNotice } from "#src/components/load-state";
 import { Diagnosis } from "#src/components/run/diagnosis";
@@ -120,8 +120,13 @@ export function RunPeek({
                   {data.trigger && (
                     <>
                       <dt className="text-muted-foreground">Déclenché par</dt>
-                      <dd className="font-mono break-all">
-                        {data.trigger.event ?? data.trigger.occurrenceId}
+                      <dd className="min-w-0 font-mono">
+                        {data.trigger.event ?? (
+                          <LongValue
+                            value={data.trigger.occurrenceId}
+                            label="Copier l'identifiant de l'émission"
+                          />
+                        )}
                       </dd>
                     </>
                   )}

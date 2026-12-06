@@ -867,6 +867,38 @@ describe("the drafts of the editor", () => {
     await expect.element(dialog.getByText('"name": "brouillon"')).toBeVisible();
   });
 
+  it("colours the code of a diff in Changements as the editor does", async () => {
+    resetDrafts();
+    serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Changements · 1" }).click();
+    const table = screen.getByRole("table", { name: "Différences de package.json" });
+    await expect.element(table).toBeVisible();
+
+    /** The piece of the diff with this text, once coloured. */
+    const token = (text: string) =>
+      [...table.element().querySelectorAll("span")].find((span) => span.textContent === text);
+    const colour = (value: string) => {
+      const probe = document.createElement("div");
+      probe.style.color = value;
+      document.body.append(probe);
+      const computed = getComputedStyle(probe).color;
+      probe.remove();
+      return computed;
+    };
+    // The line added, from the draft, and the line removed, from the branch: each coloured.
+    await expect.poll(() => token('"brouillon"')).toBeTruthy();
+    expect(getComputedStyle(token('"brouillon"')!).color).toBe(colour("var(--code-string)"));
+    expect(getComputedStyle(token('"boutique"')!).color).toBe(colour("var(--code-string)"));
+    const keys = [...table.element().querySelectorAll("span")].filter(
+      (span) => span.textContent === '"name"',
+    );
+    expect(keys).toHaveLength(2);
+    for (const key of keys) {
+      expect(getComputedStyle(key).color).toBe(colour("var(--code-key)"));
+    }
+  });
+
   it("opens a file with its draft", async () => {
     resetDrafts();
     serverDrafts.set("package.json", { content: '{\n  "name": "brouillon"\n}\n' });

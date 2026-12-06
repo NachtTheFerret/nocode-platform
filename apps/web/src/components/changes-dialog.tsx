@@ -3,7 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { commitDraftsSchema } from "@repo/schemas";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import {
   commitDrafts,
@@ -20,11 +20,13 @@ import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { announce } from "#src/lib/announce";
+import { styleOf } from "#src/lib/code-tokens";
 import { countChanges, type DiffLine, diffLines } from "#src/lib/diff";
 import { draftQueue } from "#src/lib/draft-queue";
 import { fieldErrors } from "#src/lib/field-errors";
-import { fileName, folderOf } from "#src/lib/files";
+import { fileName, folderOf, languageOf } from "#src/lib/files";
 import { countOf, sizeOf } from "#src/lib/format";
+import type { Token } from "#src/lib/highlight-code";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -34,6 +36,7 @@ const WORDS = { added: "Ajouté", modified: "Modifié", deleted: "Supprimé" } a
 /** A draft's text against the one it was compared with: its lines, null when too many differ. */
 interface Compared {
   before: string;
+  after: string;
   lines: DiffLine[] | null;
   counts: { added: number; removed: number } | undefined;
 }
@@ -49,10 +52,107 @@ function compare(draft: Draft, before: string, make: boolean) {
   const kept = compared.get(draft);
   if (kept?.before === before) return kept;
   if (!make) return undefined;
-  const lines = diffLines(before, draft.content ?? "");
-  const made: Compared = { before, lines, counts: lines ? countChanges(lines) : undefined };
+  const after = draft.content ?? "";
+  const lines = diffLines(before, after);
+  const made: Compared = { before, after, lines, counts: lines ? countChanges(lines) : undefined };
   compared.set(draft, made);
   return made;
+}
+
+type Highlighter = typeof import("#src/lib/highlight-code");
+
+/**
+ * The highlighter of code, loaded with the dialog's first diff (the parsers of the editor's
+ * languages): undefined until then, or if it fails to load, and the text shows plain.
+ */
+function useHighlighter() {
+  const [highlighter, setHighlighter] = useState<Highlighter>();
+  useEffect(() => {
+    let live = true;
+    void import("#src/lib/highlight-code").then(
+      (loaded) => {
+        if (live) setHighlighter(loaded);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return highlighter;
+}
+
+/** A line of the diff in the colours of its code, or plain while the highlighter loads. */
+function DiffText({ text, tokens }: { text: string; tokens: Token[] | undefined }) {
+  // Tokens of another text (it changed under the dialog) would show what is not there.
+  if (!tokens || tokens.map((token) => token.text).join("") !== text) return text;
+  return tokens.map((token, at) => (
+    <span key={at} style={styleOf(token.classes)}>
+      {token.text}
+    </span>
+  ));
+}
+
+/** The lines of a diff, each from the text it is in, coloured as the whole of that text. */
+function DiffTable({
+  path,
+  compared,
+  lines,
+}: {
+  path: string;
+  compared: Compared;
+  lines: DiffLine[];
+}) {
+  const highlighter = useHighlighter();
+  const colored = useMemo(() => {
+    if (!highlighter) return undefined;
+    const language = languageOf(path);
+    return {
+      before: highlighter.highlightLines(compared.before, language),
+      after: highlighter.highlightLines(compared.after, language),
+    };
+  }, [highlighter, path, compared.before, compared.after]);
+  return (
+    <table className="w-full border-collapse">
+      <caption className="sr-only">Différences de {path}</caption>
+      <tbody>
+        {lines.map((line, at) => (
+          <tr
+            key={at}
+            className={cn(
+              line.kind === "added" && "bg-status-completed/15",
+              line.kind === "removed" && "bg-destructive/15",
+            )}
+          >
+            <td className="w-10 pr-2 text-right text-muted-foreground select-none">
+              {line.before ?? ""}
+            </td>
+            <td className="w-10 pr-2 text-right text-muted-foreground select-none">
+              {line.after ?? ""}
+            </td>
+            <td className="w-4 select-none">
+              <span aria-hidden>
+                {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
+              </span>
+              <span className="sr-only">
+                {line.kind === "added" ? "ajoutée" : line.kind === "removed" ? "retirée" : ""}
+              </span>
+            </td>
+            <td className="pr-3 whitespace-pre-wrap">
+              <DiffText
+                text={line.text}
+                tokens={
+                  line.after !== null
+                    ? colored?.after[line.after - 1]
+                    : colored?.before[(line.before ?? 0) - 1]
+                }
+              />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 /** What the dialog shows of a draft: never « reading » for what will not come. */
@@ -342,40 +442,7 @@ export function ChangesDialog({
             ) : diff.lines === null ? (
               <p className="p-3 font-sans text-sm">Trop de changements pour les montrer ici.</p>
             ) : (
-              <table className="w-full border-collapse">
-                <caption className="sr-only">Différences de {shown.path}</caption>
-                <tbody>
-                  {diff.lines.map((line, at) => (
-                    <tr
-                      key={at}
-                      className={cn(
-                        line.kind === "added" && "bg-status-completed/15",
-                        line.kind === "removed" && "bg-destructive/15",
-                      )}
-                    >
-                      <td className="w-10 pr-2 text-right text-muted-foreground select-none">
-                        {line.before ?? ""}
-                      </td>
-                      <td className="w-10 pr-2 text-right text-muted-foreground select-none">
-                        {line.after ?? ""}
-                      </td>
-                      <td className="w-4 select-none">
-                        <span aria-hidden>
-                          {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
-                        </span>
-                        <span className="sr-only">
-                          {line.kind === "added"
-                            ? "ajoutée"
-                            : line.kind === "removed"
-                              ? "retirée"
-                              : ""}
-                        </span>
-                      </td>
-                      <td className="pr-3 whitespace-pre-wrap">{line.text}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <DiffTable path={shown.path} compared={diff} lines={diff.lines} />
             )}
           </div>
         </section>

@@ -2283,6 +2283,59 @@ export class ChargeOrderWorkflow {
       .not.toBeInTheDocument();
     expect(formats).toHaveLength(6);
   });
+
+  it("compares with « est vide », « contient » and « est dans », the value kept across", async () => {
+    const screen = await open(CHARGE_ORDER);
+    const card = screen.getByRole("button", { name: /^order Lire une ligne/ });
+    await card.click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    const where = drawer.getByRole("region", { name: "Où" });
+
+    // « Est vide » has no value to give: the condition is written as it is.
+    await where.getByRole("button", { name: "Ajouter une condition" }).click();
+    await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions("status");
+    await where.getByRole("combobox", { name: "Comparaison" }).last().selectOptions("est vide");
+    expect(where.getByRole("group", { name: "status est vide", exact: true }).query()).toBeNull();
+    await where.getByRole("button", { name: "Ajouter la condition" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".where(and(eq(ordersTable.id, orderId), isNull(ordersTable.status)))");
+    expect(formats.at(-1)).toContain('import { and, eq, isNull } from "drizzle-orm";');
+
+    // Given a comparison with a value, it waits for it: nothing is written before.
+    const comparison = where.getByRole("combobox", { name: "Comparaison" }).last();
+    await expect.element(comparison, SOON).toHaveValue("est vide");
+    await comparison.selectOptions("contient");
+    const contains = where.getByRole("group", { name: "status contient", exact: true });
+    await expect.element(contains.getByText("Sans tenir compte des majuscules.")).toBeVisible();
+    expect(formats).toHaveLength(1);
+    await contains.getByRole("button", { name: "Valeur fixe" }).click();
+    await contains.getByRole("textbox").fill("pa%d");
+    await userEvent.keyboard("{Enter}");
+    // Its `%` is a character like the others, not « any text ».
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        '.where(and(eq(ordersTable.id, orderId), ilike(ordersTable.status, "%pa\\\\%d%")))',
+      );
+    expect(formats.at(-1)).toContain('import { and, eq, ilike } from "drizzle-orm";');
+
+    // « Est dans » a list: the value goes in one, and out of it again.
+    await comparison.selectOptions("est dans");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('inArray(ordersTable.status, ["pa%d"])');
+    expect(formats.at(-1)).toContain('import { and, eq, inArray } from "drizzle-orm";');
+    await expect
+      .poll(() => card.element().textContent, SOON)
+      .toMatch(/orders · où id = orderId et status est dans \["pa%d"\]$/);
+    await comparison.selectOptions("=");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('.where(and(eq(ordersTable.id, orderId), eq(ordersTable.status, "pa%d")))');
+    expect(formats.at(-1)).toContain('import { and, eq } from "drizzle-orm";');
+    expect(formats).toHaveLength(4);
+  });
 });
 
 describe("the settings and the documentation of a workflow (V2-workflow-reglages)", () => {

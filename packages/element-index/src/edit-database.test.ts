@@ -219,6 +219,119 @@ describe("the conditions the writer writes", () => {
   });
 });
 
+describe("the comparisons « contient », « est dans » and « est vide » the writer writes", () => {
+  it("writes « contient » a text between `%`, its own escaped, or a name in a template", () => {
+    const text = applied(
+      "order",
+      where(0, { column: "customer_email", operator: "ilike", value: { fixed: "50%_off\\" } }),
+    );
+    expect(lineWith(text, ".where(")).toBe(
+      '.where(ilike(ordersTable.customer_email, "%50\\\\%\\\\_off\\\\\\\\%"))',
+    );
+    // `eq` is still read by the update.
+    expect(lineWith(text, "drizzle-orm")).toBe('import { eq, ilike } from "drizzle-orm";');
+    expect(databaseOf(text, "order")?.where).toEqual({
+      connective: "and",
+      conditions: [
+        {
+          column: "customer_email",
+          operator: "ilike",
+          value: { kind: "fixed", code: '"50%_off\\\\"', fixed: "50%_off\\" },
+        },
+      ],
+    });
+    const named = applied(
+      "order",
+      where(0, { column: "customer_email", operator: "ilike", value: { reference: "orderId" } }),
+    );
+    expect(lineWith(named, ".where(")).toBe(
+      ".where(ilike(ordersTable.customer_email, `%${orderId}%`))",
+    );
+    expect(databaseOf(named, "order")?.where).toEqual({
+      connective: "and",
+      conditions: [
+        {
+          column: "customer_email",
+          operator: "ilike",
+          value: { kind: "reference", code: "orderId" },
+        },
+      ],
+    });
+  });
+
+  it("writes « est dans » a list, « est vide » and its contrary with no value, importing each", () => {
+    const listed = applied(
+      "order",
+      where(1, {
+        column: "status",
+        operator: "inArray",
+        value: { expression: '["paid", "shipped"]' },
+      }),
+    );
+    expect(lineWith(listed, ".where(")).toBe(
+      '.where(and(eq(ordersTable.id, orderId), inArray(ordersTable.status, ["paid", "shipped"])))',
+    );
+    expect(lineWith(listed, "drizzle-orm")).toBe('import { and, eq, inArray } from "drizzle-orm";');
+    // The same condition, now « est vide »: `inArray` goes, nothing reads it any more.
+    const empty = applied("order", where(1, { column: "shipped_at", operator: "isNull" }), listed);
+    expect(lineWith(empty, ".where(")).toBe(
+      ".where(and(eq(ordersTable.id, orderId), isNull(ordersTable.shipped_at)))",
+    );
+    expect(lineWith(empty, "drizzle-orm")).toBe('import { and, eq, isNull } from "drizzle-orm";');
+    expect(databaseOf(empty, "order")?.where).toEqual({
+      connective: "and",
+      conditions: [
+        { column: "id", operator: "eq", value: { kind: "reference", code: "orderId" } },
+        { column: "shipped_at", operator: "isNull" },
+      ],
+    });
+    // « N'est pas vide », then back to a value: `isNull`, then `isNotNull`, go.
+    const filled = applied(
+      "order",
+      where(1, { column: "shipped_at", operator: "isNotNull" }),
+      empty,
+    );
+    expect(lineWith(filled, ".where(")).toBe(
+      ".where(and(eq(ordersTable.id, orderId), isNotNull(ordersTable.shipped_at)))",
+    );
+    expect(lineWith(filled, "drizzle-orm")).toBe(
+      'import { and, eq, isNotNull } from "drizzle-orm";',
+    );
+    const back = applied(
+      "order",
+      where(1, { column: "shipped_at", operator: "eq", value: { reference: "orderId" } }),
+      filled,
+    );
+    expect(lineWith(back, "drizzle-orm")).toBe('import { and, eq } from "drizzle-orm";');
+  });
+
+  it("refuses a value « est vide » does not take, one missing, and one of the wrong kind", () => {
+    expect(
+      apply(
+        "order",
+        where(0, { column: "shipped_at", operator: "isNull", value: { reference: "orderId" } }),
+      ),
+    ).toEqual({ refused: "« Est vide » et « n'est pas vide » n'ont pas de valeur." });
+    expect(apply("order", where(0, { column: "id", operator: "eq" }))).toEqual({
+      refused: "La condition sur id attend sa valeur.",
+    });
+    expect(
+      apply("order", where(0, { column: "total_cents", operator: "ilike", value: { fixed: 5 } })),
+    ).toEqual({
+      refused: "« Contient » cherche un texte : écrivez-le, ou donnez un nom qui en tient un.",
+    });
+    expect(
+      apply("order", where(0, { column: "status", operator: "inArray", value: { fixed: "paid" } })),
+    ).toEqual({
+      refused:
+        '« Est dans » cherche parmi une liste : ["paid", "shipped"], ou un nom qui en tient une.',
+    });
+    expect(
+      apply("order", where(0, { column: "status", operator: "like" as "eq", value: { fixed: 1 } })),
+    ).toEqual({ refused: "like n'est pas une comparaison de l'éditeur." });
+  });
+});
+
 describe("the groups of conditions the writer writes", () => {
   const paid = { column: "status", operator: "eq", value: { fixed: "paid" } } as const;
   const few = { column: "total_cents", operator: "lt", value: { fixed: 3 } } as const;

@@ -8,6 +8,7 @@ import type {
   DbOperation,
   DbOperator,
   Reference,
+  Value,
 } from "./types";
 import { fieldsOrCode, valueOf } from "./values";
 import { asCodeOf, type ClassInfo, calleeOf, primitiveCall, thisMember } from "./workflow";
@@ -21,7 +22,21 @@ import { asCodeOf, type ClassInfo, calleeOf, primitiveCall, thisMember } from ".
 
 /** Where the operators of a `where` come from. */
 export const DRIZZLE_MODULE = "drizzle-orm";
-const OPERATORS = new Set<string>(["eq", "ne", "gt", "gte", "lt", "lte"]);
+/** The comparisons the editor reads and writes, as Drizzle names them. */
+export const DB_OPERATORS = new Set<string>([
+  "eq",
+  "ne",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "ilike",
+  "inArray",
+  "isNull",
+  "isNotNull",
+]);
+/** The comparisons with no value: `isNull(ordersTable.shipped_at)`. */
+export const NO_VALUE = new Set<string>(["isNull", "isNotNull"]);
 const CONNECTIVES = new Set<string>(["and", "or"]);
 /** The type of the database the generator injects: `private readonly db: Db`. */
 const DATABASE_TYPE = "Db";
@@ -248,7 +263,65 @@ export function dbSyntaxOf(
   };
 }
 
-/** `eq(ordersTable.id, orderId)`: an operator of Drizzle, a column of the table, a value. */
+/**
+ * `%`, `_` and `\` in a pattern of `ilike`: any text, any one character, and what makes either
+ * a character like the others (Postgres's default escape).
+ */
+export const likeEscaped = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+
+/**
+ * The text a pattern `%…%` looks for, its escapes read (`\%` is `%`). Undefined for another
+ * pattern: one with a `%` or a `_` inside that matches anything, which « contient » cannot say.
+ */
+function containedIn(pattern: string) {
+  if (pattern.length < 2 || !pattern.startsWith("%") || !pattern.endsWith("%")) return undefined;
+  const inner = pattern.slice(1, -1);
+  let text = "";
+  for (let at = 0; at < inner.length; at += 1) {
+    const character = inner[at] as string;
+    if (character === "%" || character === "_") return undefined;
+    if (character === "\\") {
+      at += 1;
+      // The last `%` escaped: the pattern ends with a `%` of the text, not with any text.
+      if (at === inner.length) return undefined;
+    }
+    text += inner[at];
+  }
+  return text;
+}
+
+/**
+ * What `ilike` looks for as « contient » reads it: a text between `%` (`"%paid%"`), or a name or
+ * an expression between them in a template (`` `%${input.name}%` ``), whose `%` and `_` are not
+ * escaped. Undefined for any other pattern.
+ */
+function containedValue(node: SyntaxNode, source: Source): Value | undefined {
+  const parts = node.name === "TemplateString" ? node.getChildren("Interpolation") : [];
+  if (parts.length > 0) {
+    const [part] = parts as [SyntaxNode];
+    const expression = part.firstChild?.nextSibling;
+    const text = source.of(node);
+    const held =
+      parts.length === 1 &&
+      !node.getChild("Escape") &&
+      text.slice(0, part.from - node.from) === "`%" &&
+      text.slice(part.to - node.from) === "%`" &&
+      expression?.nextSibling?.name === "InterpolationEnd";
+    const value = held ? valueOf(expression, source) : undefined;
+    return value?.kind === "fixed" ? undefined : value;
+  }
+  const pattern = source.cooked(node);
+  const text = pattern === undefined ? undefined : containedIn(pattern);
+  return text === undefined
+    ? undefined
+    : { kind: "fixed", code: JSON.stringify(text), fixed: text };
+}
+
+/**
+ * `eq(ordersTable.id, orderId)`: an operator of Drizzle, a column of the table, a value; none for
+ * `isNull` and `isNotNull`. `ilike` is read as « contient » only, `inArray` only with a list or a
+ * name.
+ */
 function conditionOf(
   node: SyntaxNode,
   table: string,
@@ -258,18 +331,27 @@ function conditionOf(
   if (node.name !== "CallExpression") return undefined;
   const callee = calleeOf(node);
   const operator = callee?.name === "VariableName" ? source.of(callee) : undefined;
-  if (operator === undefined || !OPERATORS.has(operator) || imports[operator] !== DRIZZLE_MODULE) {
+  if (
+    operator === undefined ||
+    !DB_OPERATORS.has(operator) ||
+    imports[operator] !== DRIZZLE_MODULE
+  ) {
     return undefined;
   }
   const [column, value, ...more] = argumentsOf(node);
   const path = source.path(column);
-  if (!column || !value || more.length > 0 || value.name === "Spread") return undefined;
-  if (path?.length !== 2 || path[0] !== table) return undefined;
-  return {
-    column: path[1] as string,
-    operator: operator as DbOperator,
-    value: valueOf(value, source),
-  };
+  if (!column || more.length > 0 || path?.length !== 2 || path[0] !== table) return undefined;
+  const condition = { column: path[1] as string, operator: operator as DbOperator };
+  if (NO_VALUE.has(operator)) return value ? undefined : condition;
+  if (!value || value.name === "Spread") return undefined;
+  if (operator === "ilike") {
+    const contained = containedValue(value, source);
+    return contained && { ...condition, value: contained };
+  }
+  const read = valueOf(value, source);
+  // A list, or a name that holds one: a fixed value is none.
+  if (operator === "inArray" && read.kind === "fixed") return undefined;
+  return { ...condition, value: read };
 }
 
 /** `and(…)` or `or(…)` of Drizzle, as the file imports them: how its arguments hold together. */

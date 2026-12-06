@@ -153,7 +153,7 @@ export const DB_OPERATIONS: Record<DbOperation["operation"], string> = {
   update: "Mettre à jour",
 };
 
-/** A comparison of a `where` as it reads: `gte` is `≥`. */
+/** A comparison of a `where` as it reads: `gte` is `≥`, `ilike` « contient ». */
 export const DB_SYMBOLS: Record<DbOperator, string> = {
   eq: "=",
   ne: "≠",
@@ -161,6 +161,10 @@ export const DB_SYMBOLS: Record<DbOperator, string> = {
   gte: "≥",
   lt: "<",
   lte: "≤",
+  ilike: "contient",
+  inArray: "est dans",
+  isNull: "est vide",
+  isNotNull: "n'est pas vide",
 };
 
 /** How the conditions of a `where` hold together, as they read: `or` is « ou ». */
@@ -170,7 +174,7 @@ export const DB_CONNECTIVES: Record<DbConnective, string> = { and: "et", or: "ou
 export const tableOfStep = (database: DbOperation) => database.tableName ?? database.table.local;
 
 const conditionWords = ({ column, operator, value }: DbCondition) =>
-  `${column} ${DB_SYMBOLS[operator]} ${value.code}`;
+  [column, DB_SYMBOLS[operator], value?.code].filter(Boolean).join(" ");
 
 /**
  * What a database step says on its card: its table, then what a row must hold (`où id =

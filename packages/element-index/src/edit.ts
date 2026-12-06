@@ -151,11 +151,15 @@ export type ValueEdit =
    */
   | ({ kind: "argument"; index: number; value: ValueInput } & PartAt);
 
-/** A condition of a database step: `eq(ordersTable.id, orderId)`, a column of its table. */
+/**
+ * A condition of a database step: `eq(ordersTable.id, orderId)`, a column of its table. `isNull`
+ * and `isNotNull` take no value, and every other comparison one: `ilike` (« contient ») a text, or
+ * a name or an expression; `inArray` (« est dans ») a list, or a name that holds one.
+ */
 export interface DbConditionInput {
   column: string;
   operator: DbOperator;
-  value: ValueInput;
+  value?: ValueInput;
 }
 
 /**

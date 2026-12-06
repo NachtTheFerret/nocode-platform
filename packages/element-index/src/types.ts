@@ -106,14 +106,31 @@ export interface StepInput {
  */
 export type StepInputs = { values: StepInput[] } | { code: string };
 
-/** A comparison of a database step, as Drizzle names it: `eq` is `=`, `gte` is `≥`. */
-export type DbOperator = "eq" | "ne" | "gt" | "gte" | "lt" | "lte";
+/**
+ * A comparison of a database step, as Drizzle names it: `eq` is `=`, `gte` is `≥`. `ilike` is
+ * « contient », read only as a pattern `%…%`: the text it looks for is its value. `inArray` is
+ * « est dans » a list; `isNull` is « est vide » and `isNotNull` « n'est pas vide », with no value.
+ */
+export type DbOperator =
+  | "eq"
+  | "ne"
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte"
+  | "ilike"
+  | "inArray"
+  | "isNull"
+  | "isNotNull";
 
-/** `eq(ordersTable.id, orderId)`: a column of the table of the step, compared with a value. */
+/**
+ * `eq(ordersTable.id, orderId)`: a column of the table of the step, compared with a value; none
+ * for `isNull(ordersTable.shipped_at)` and `isNotNull`.
+ */
 export interface DbCondition {
   column: string;
   operator: DbOperator;
-  value: Value;
+  value?: Value;
 }
 
 /** How conditions hold together: all of them (`and`), or one at least (`or`). */
@@ -148,7 +165,7 @@ export interface DbOperation {
   tableName?: string;
   /**
    * Read and update: what a row must hold, none without a `where` (`and`, then); its code when
-   * written otherwise (`inArray`, `sql`, parentheses in parentheses): the code view changes it.
+   * written otherwise (`sql`, `like`, parentheses in parentheses): the code view changes it.
    */
   where?: DbWhere | { code: string };
   /** Insert and update: the columns it writes, `.values({ … })` or `.set({ … })`. */

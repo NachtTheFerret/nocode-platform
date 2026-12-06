@@ -136,7 +136,12 @@ export type ValueEdit =
    */
   | ({ kind: "field"; in: FieldsIn; name: string; value: ValueInput | undefined } & PartAt)
   /** The method or the address of an HTTP step: only what is given is written. */
-  | ({ kind: "request"; method?: string; url?: ValueInput } & PartAt);
+  | ({ kind: "request"; method?: string; url?: ValueInput } & PartAt)
+  /**
+   * What the call of a step written as a method gives one of its inputs, by its place among them
+   * (`index`): set, or given when the call leaves it out but gives every input before it.
+   */
+  | ({ kind: "argument"; index: number; value: ValueInput } & PartAt);
 
 /** An edit of a setting of a part, made in edit-options.ts. */
 export type SettingEdit = Exclude<
@@ -170,6 +175,7 @@ function make(writer: Writer, edit: Edit) {
     case "condition":
     case "field":
     case "request":
+    case "argument":
       editValue(writer, edit);
       break;
     case "workflow-name":

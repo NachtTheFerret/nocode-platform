@@ -87,6 +87,25 @@ export interface HttpRequest {
   body?: Fields | { value: Value };
 }
 
+/** An argument of a call to a step written as a method, under the parameter it fills. */
+export interface StepInput {
+  /**
+   * The parameter as the method writes it (`orderId`, `{ id, total }`); none for a step of a
+   * function, whose method is in its own file, or past the parameters of the method.
+   */
+  name?: string;
+  /** Its type, when the method writes it: `string`. */
+  type?: string;
+  /** What the call gives it; none for a parameter the call leaves out. */
+  value?: Value;
+}
+
+/**
+ * What a call gives a step written as a method, argument by argument; its arguments as written
+ * when they are not one per parameter (a spread, a rest parameter): the code view changes them.
+ */
+export type StepInputs = { values: StepInput[] } | { code: string };
+
 /**
  * What a workflow does, in the order of its code: its calls to the engine (each with its key),
  * its conditions, loops, failures and answer, and the rest as code. It is written as plain code:
@@ -161,6 +180,11 @@ export type KeyedNode = {
       skipWith?: string;
       /** What an HTTP step sends. */
       request?: HttpRequest;
+      /**
+       * What the call of a step written as a method gives it (`this.label(input.order_id)`); none
+       * when it takes nothing, and for a step that undoes, which the engine calls.
+       */
+      inputs?: StepInputs;
       /** What its function emits, inside it: a transaction's emissions leave with its writes. */
       emits?: string[];
       /** Events it emits given by their definition, until the project names them. */

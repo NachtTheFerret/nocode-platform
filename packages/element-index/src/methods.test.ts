@@ -368,3 +368,114 @@ export class PlainWorkflow {
     expect(readFile("apps/api/src/ops/workflows/plain.workflow.ts", text).problems).toEqual([]);
   });
 });
+
+describe("what the call of a step written as a method gives it", () => {
+  const stepsOf = (run: string, methods: string) => {
+    const text = `import { Step } from "@repo/workflow";
+import { Workflow } from "#src/workflows/workflow.decorator";
+
+@Workflow({ slug: "x", trigger: { type: "manual" } })
+export class XWorkflow {
+  async run(input: { id: string; ids: string[] }) {
+${run}
+  }
+
+${methods}
+}
+`;
+    const workflow = readFile("apps/api/src/x/x.workflow.ts", text).elements[0] as IndexedWorkflow;
+    return workflow.outline.map((node) => (node.kind === "step" ? node : undefined));
+  };
+
+  it("reads each argument under the parameter it fills: its name as written, and its type", () => {
+    const [charge, notify, ship] = stepsOf(
+      `    await this.charge(input.id, 100, "EUR");
+    await this.notify({ id: input.id, total: 2 });
+    await this.ship(input.id);`,
+      `  @Step()
+  async charge(id: string, amount: number, currency: string = "USD") {}
+
+  @Step()
+  async notify({ id, total }: { id: string; total: number }) {}
+
+  @Step()
+  async ship(id: string, express?: boolean, note = "none") {}`,
+    );
+    expect(charge?.inputs).toEqual({
+      values: [
+        { name: "id", type: "string", value: { kind: "reference", code: "input.id" } },
+        { name: "amount", type: "number", value: { kind: "fixed", code: "100", fixed: 100 } },
+        {
+          name: "currency",
+          type: "string",
+          value: { kind: "fixed", code: '"EUR"', fixed: "EUR" },
+        },
+      ],
+    });
+    expect(notify?.inputs).toEqual({
+      values: [
+        {
+          name: "{ id, total }",
+          type: "{ id: string; total: number }",
+          value: { kind: "expression", code: "{ id: input.id, total: 2 }" },
+        },
+      ],
+    });
+    // Left out, an optional parameter or one with a default is there all the same, with no value:
+    // the drawer gives it one.
+    expect(ship?.inputs).toEqual({
+      values: [
+        { name: "id", type: "string", value: { kind: "reference", code: "input.id" } },
+        { name: "express", type: "boolean" },
+        { name: "note" },
+      ],
+    });
+  });
+
+  it("gives the arguments as written when one is spread or the method takes a rest parameter, and none when it takes nothing", () => {
+    const [spread, rest, none, extra] = stepsOf(
+      `    await this.spread(...input.ids);
+    await this.rest("a", "b");
+    await this.none();
+    await this.extra(input.id, 2);`,
+      `  @Step()
+  async spread(a: string, b: string) {}
+
+  @Step()
+  async rest(first: string, ...others: string[]) {}
+
+  @Step()
+  async none() {}
+
+  @Step()
+  async extra(id: string) {}`,
+    );
+    expect(spread?.inputs).toEqual({ code: "(...input.ids)" });
+    expect(rest?.inputs).toEqual({ code: '("a", "b")' });
+    expect(none).toMatchObject({ kind: "step", key: "none" });
+    expect(none && "inputs" in none).toBe(false);
+    // Past the parameters of its method, an argument has no name.
+    expect(extra?.inputs).toEqual({
+      values: [
+        { name: "id", type: "string", value: { kind: "reference", code: "input.id" } },
+        { value: { kind: "fixed", code: "2", fixed: 2 } },
+      ],
+    });
+  });
+
+  it("reads the inputs of a function by their place, and gives none to a step that undoes, which the engine calls", () => {
+    const { workflow } = checkout();
+    const send = workflow.outline[5];
+    expect(send?.kind === "step" && send.inputs).toEqual({
+      values: [{ value: { kind: "reference", code: "order.id" } }],
+    });
+    const attempt = workflow.outline[1];
+    const charge = attempt?.kind === "try" ? attempt.try[0] : undefined;
+    expect(charge?.kind === "step" && charge.inputs).toEqual({
+      values: [{ name: "order", type: "Order", value: { kind: "reference", code: "order" } }],
+    });
+    const [refund] = charge?.kind === "step" ? charge.undo : [];
+    expect(refund).toMatchObject({ kind: "step", fullKey: "undo:charge.refund" });
+    expect(refund && "inputs" in refund).toBe(false);
+  });
+});

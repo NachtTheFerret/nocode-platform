@@ -6,8 +6,10 @@ import type { ElementIndex, Project } from "#src/api/generated/api.schemas";
 import { KIND_WORDS, TriggerChip } from "#src/components/element-heading";
 import { QueryState } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { textLink } from "#src/components/ui/text-link";
 import { countOf } from "#src/lib/format";
 import { projectEditorLink } from "#src/lib/links";
+import { cn } from "#src/lib/utils";
 
 type Element = ElementIndex["elements"][number];
 
@@ -90,10 +92,7 @@ function IndexBody({
                 )}
                 <span>
                   {problem.message}{" "}
-                  <Link
-                    {...link(problem.path)}
-                    className="font-mono text-xs underline-offset-4 hover:underline"
-                  >
+                  <Link {...link(problem.path)} className={cn("font-mono text-xs", textLink)}>
                     {fileOf(problem.path)}
                     {problem.at ? `:${problem.at.line}` : ""}
                   </Link>
@@ -121,7 +120,7 @@ function IndexBody({
                 >
                   <Link
                     {...link(element.path)}
-                    className="truncate font-mono underline-offset-4 hover:underline"
+                    className={cn("truncate font-mono", textLink)}
                     title={`${KIND_WORDS[element.kind]} · ${element.path}`}
                   >
                     {identityOf(element) ?? fileOf(element.path)}

@@ -1,6 +1,8 @@
 import { memo, type ReactNode } from "react";
 
 import { elementOf } from "#src/components/element-links";
+import { inlineCode } from "#src/components/ui/inline-code";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { cn } from "#src/lib/utils";
 
 // The documentation a project writes, in a Markdown of a few things: headings (#, ##, ###),
@@ -106,19 +108,20 @@ export function inline(text: string, key = "i"): ReactNode[] {
     const element = match[2] !== undefined ? elementOf(match[3]!) : undefined;
     if (match[1] !== undefined) {
       out.push(
-        <code key={id} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">
+        <code key={id} className={inlineCode}>
           {match[1]}
         </code>,
       );
     } else if (element) {
       const { icon: Icon, word, name } = element;
-      // Its kind said with its name, to a screen reader too; underlined, unlike code. Its name as
-      // it is: no mark in it, an underscore stays one.
+      // Its kind said with its name, to a screen reader too. Code, with the icon of its kind: it
+      // leads nowhere, and only a link looks like one. Its name as it is: no mark in it, an
+      // underscore stays one.
       out.push(
         <span
           key={id}
           title={`${word} ${name}`}
-          className="font-mono text-[0.85em] [overflow-wrap:anywhere] text-primary underline decoration-dotted underline-offset-4"
+          className={cn(inlineCode, "[overflow-wrap:anywhere]")}
         >
           <Icon aria-hidden className="mr-1 inline size-3 align-[-0.1em]" />
           <span className="sr-only">{word} </span>
@@ -134,7 +137,7 @@ export function inline(text: string, key = "i"): ReactNode[] {
             href={href}
             target="_blank"
             rel="noreferrer noopener"
-            className="underline underline-offset-4"
+            className={sentenceLink}
           >
             {inline(match[2], id)}
           </a>

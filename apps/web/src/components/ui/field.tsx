@@ -39,7 +39,8 @@ function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
       className={cn(
         "text-left text-sm leading-normal font-normal text-muted-foreground group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",
         "last:mt-0 nth-last-2:-mt-1",
-        "[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        // A link in a hint is one of its sentence (`sentenceLink`).
+        "[&>a]:text-selected-border [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:decoration-2",
         className,
       )}
       {...props}

@@ -15,9 +15,11 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { TestMode } from "#src/components/test-mode/test-mode";
 import { Button } from "#src/components/ui/button";
 import { Select } from "#src/components/ui/select";
+import { textLink } from "#src/components/ui/text-link";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
 import { foldersAbove, languageOf } from "#src/lib/files";
 import { projectEditorLink } from "#src/lib/links";
+import { cn } from "#src/lib/utils";
 
 const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
 
@@ -200,7 +202,7 @@ export function EditorWorkspace({
                     <li key={draft.path}>
                       <Link
                         {...projectEditorLink(project.slug, { branch, path: draft.path })}
-                        className="font-mono underline-offset-4 hover:underline"
+                        className={cn("font-mono", textLink)}
                       >
                         {draft.path}
                       </Link>{" "}

@@ -16,6 +16,7 @@ import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { WorkflowRows } from "#src/components/workflows-list";
 import { filedBy } from "#src/lib/application-groups";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
@@ -54,7 +55,7 @@ function Figure({
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd>
         {link ? (
-          <Link {...link} className="hit-area underline-offset-4 hover:underline">
+          <Link {...link} className={cn("hit-area", textLink)}>
             {shown}
           </Link>
         ) : (
@@ -164,7 +165,7 @@ export function ApplicationView({
               href={`${deployment.url}/docs`}
               target="_blank"
               rel="noreferrer"
-              className="hit-area inline-flex items-center gap-1 underline underline-offset-4"
+              className={cn("hit-area inline-flex items-center gap-1", sentenceLink)}
             >
               Documentation <ExternalLink aria-hidden className="size-3.5" />
               <span className="sr-only"> (nouvel onglet)</span>
@@ -310,7 +311,7 @@ export function ApplicationView({
               <li key={row.slug}>
                 <Link
                   {...runsLink(place, { workflow: row.slug, status: "failed" })}
-                  className="hit-area inline-flex flex-wrap items-baseline gap-x-2 underline-offset-4 hover:underline"
+                  className={cn("hit-area inline-flex flex-wrap items-baseline gap-x-2", textLink)}
                 >
                   <span className="font-mono">{row.slug}</span>
                   <span className={STATUS_TEXT.failed}>

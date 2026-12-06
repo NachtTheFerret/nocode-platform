@@ -8,6 +8,7 @@ import { QueryState } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { environmentSettingsLink, type EnvironmentPlace, homeLink } from "#src/lib/links";
 
 // In `$app/index.tsx`: a route file whose name starts with `$` reloads the page of a browser test.
@@ -58,7 +59,7 @@ function ApplicationPage() {
             {() => (
               <p>
                 Ce projet n'a pas cette application, ou plus.{" "}
-                <Link {...homeLink()} className="underline underline-offset-4">
+                <Link {...homeLink()} className={sentenceLink}>
                   Revenir aux projets
                 </Link>
               </p>

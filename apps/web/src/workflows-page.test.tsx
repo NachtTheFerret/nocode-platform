@@ -186,6 +186,24 @@ describe("the workflows of an environment", () => {
     expect(box.top).toBeCloseTo(field.getBoundingClientRect().top, 0);
   });
 
+  it("names each workflow by a link in the blue of a chosen row, underlined under the pointer", async () => {
+    const screen = await renderApp(page);
+    const link = screen
+      .getByRole("table", { name: "Workflows" })
+      .getByRole("link", { name: "fulfill-order" });
+    await expect.element(link).toBeVisible();
+    const probe = document.createElement("span");
+    probe.style.color = "var(--selected-border)";
+    document.body.append(probe);
+    const blue = getComputedStyle(probe).color;
+    probe.remove();
+
+    expect(getComputedStyle(link.element()).color).toBe(blue);
+    expect(getComputedStyle(link.element()).textDecorationLine).toBe("none");
+    await link.hover();
+    expect(getComputedStyle(link.element()).textDecorationLine).toContain("underline");
+  });
+
   it("finds a workflow by its words", async () => {
     const screen = await renderApp(`${page}?q=synchro`);
 

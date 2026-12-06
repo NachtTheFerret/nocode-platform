@@ -6,6 +6,7 @@ import { Fragment, useRef } from "react";
 import { DialogShell } from "#src/components/ui/dialog";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Kbd } from "#src/components/ui/kbd";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { keyLabel, KEYMAP, KEYMAP_GROUPS } from "#src/lib/keymap";
 import { usePreference } from "#src/lib/preferences";
 
@@ -67,11 +68,7 @@ export function ShortcutsDialog({
       {!shortcuts && (
         <p className="mt-2 text-sm text-status-waiting">
           Les raccourcis à une touche sont désactivés dans les{" "}
-          <Link
-            to="/settings"
-            className="underline underline-offset-4 transition-colors hover:text-foreground"
-            onClick={() => onOpenChange(false)}
-          >
+          <Link to="/settings" className={sentenceLink} onClick={() => onOpenChange(false)}>
             réglages
           </Link>
           .

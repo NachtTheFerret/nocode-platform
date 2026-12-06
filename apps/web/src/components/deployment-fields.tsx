@@ -8,6 +8,7 @@ import { errorMessage } from "#src/components/form";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
+import { InlineCode } from "#src/components/ui/inline-code";
 import { Input } from "#src/components/ui/input";
 import { Switch } from "#src/components/ui/switch";
 import { ofName } from "#src/lib/format";
@@ -368,9 +369,14 @@ export function DeploymentFields({
                     onChange={(event) => onChange({ ...value, key: event.target.value })}
                   />
                   <FieldDescription id={`${id}-key-description`}>
-                    {moved
-                      ? "Une nouvelle adresse demande la clé à nouveau : la clé enregistrée ne va qu'à la sienne."
-                      : "ADMIN_API_KEY du .env de l'API : l'outil la scelle et ne la montre plus."}
+                    {moved ? (
+                      "Une nouvelle adresse demande la clé à nouveau : la clé enregistrée ne va qu'à la sienne."
+                    ) : (
+                      <>
+                        <InlineCode>ADMIN_API_KEY</InlineCode> du <InlineCode>.env</InlineCode> de
+                        l'API : l'outil la scelle et ne la montre plus.
+                      </>
+                    )}
                   </FieldDescription>
                   {errors.key !== undefined && (
                     <FieldError id={`${id}-key-error`} errors={[{ message: errors.key }]} />

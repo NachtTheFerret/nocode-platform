@@ -11,6 +11,7 @@ import { Time } from "#src/components/time";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { byGroup, filedBy } from "#src/lib/application-groups";
 import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount } from "#src/lib/format";
@@ -362,7 +363,7 @@ function RunsCells({ row, place }: { row: WorkflowRow; place: EnvironmentPlace }
           <Link
             {...runsLink(place, { workflow: row.slug })}
             aria-label={`${countOf(row.recent.runs, "run")} de ${row.slug} en ${row.recent.hours} h`}
-            className="hit-area underline-offset-4 hover:underline"
+            className={cn("hit-area", textLink)}
           >
             {formatCount(row.recent.runs)}
           </Link>
@@ -494,7 +495,7 @@ function WorkflowsTable({
                       <th scope="row" className="min-w-44 px-4 py-2 text-left font-normal">
                         <Link
                           {...workflowLink(place, row.slug)}
-                          className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
+                          className={cn("hit-area font-mono text-[0.8rem]", textLink)}
                         >
                           {row.slug}
                         </Link>
@@ -573,7 +574,10 @@ function WorkflowCards({
                       <span className="flex flex-wrap items-baseline gap-x-2">
                         <Link
                           {...workflowLink(place, row.slug)}
-                          className="hit-area font-mono text-[0.8rem] font-medium wrap-anywhere text-foreground underline underline-offset-4"
+                          className={cn(
+                            "hit-area font-mono text-[0.8rem] font-medium wrap-anywhere",
+                            sentenceLink,
+                          )}
                         >
                           {row.slug}
                         </Link>
@@ -590,7 +594,7 @@ function WorkflowCards({
                         <span>
                           <Link
                             {...runsLink(place, { workflow: row.slug })}
-                            className="hit-area underline underline-offset-4"
+                            className={cn("hit-area", sentenceLink)}
                           >
                             {countOf(row.recent.runs, "run")} en {row.recent.hours} h
                           </Link>

@@ -8,6 +8,8 @@ import type {
 import { CopyButton } from "#src/components/copy-button";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
+import { InlineCode } from "#src/components/ui/inline-code";
+import { sentenceLink } from "#src/components/ui/text-link";
 import { filedBy } from "#src/lib/application-groups";
 import {
   exampleOf,
@@ -183,7 +185,7 @@ export function RouteDoc({
           Lance le workflow{" "}
           <Link
             {...workflowLink(place, workflow)}
-            className="hit-area font-mono text-[0.8rem] underline underline-offset-4"
+            className={cn("hit-area font-mono text-[0.8rem]", sentenceLink)}
           >
             {workflow}
           </Link>
@@ -326,7 +328,8 @@ export function RoutesSection({
       ) : routes.isError ? (
         problemOf(routes.error) === "outdated" ? (
           <p className="text-sm text-muted-foreground">
-            Cette API ne sert pas la documentation de ses routes (/docs-json) : régénérez le projet.
+            Cette API ne sert pas la documentation de ses routes (
+            <InlineCode>/docs-json</InlineCode>) : régénérez le projet.
           </p>
         ) : (
           <LoadError onRetry={routes.refetch}>Ses routes n'ont pas pu se lire.</LoadError>

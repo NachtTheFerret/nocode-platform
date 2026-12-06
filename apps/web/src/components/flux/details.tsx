@@ -9,6 +9,7 @@ import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { Kbd } from "#src/components/ui/kbd";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { lastUpOf } from "#src/lib/environment";
 import { countOf, formatCount } from "#src/lib/format";
 import {
@@ -36,7 +37,7 @@ function RowLine({ row, place }: { row: FluxRow; place: EnvironmentPlace }) {
     <li className="flex flex-wrap items-baseline gap-x-2 text-sm">
       <Link
         {...runsLink(place, { workflow: row.slug })}
-        className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
+        className={cn("hit-area font-mono text-[0.8rem]", textLink)}
       >
         {row.slug}
       </Link>
@@ -327,7 +328,7 @@ export function FluxPanel({
             </Link>
           )}
           {runs && (
-            <Link {...runs} className="hit-area ml-auto text-xs underline underline-offset-4">
+            <Link {...runs} className={cn("hit-area ml-auto text-xs", sentenceLink)}>
               Runs de {title}
             </Link>
           )}
@@ -383,7 +384,7 @@ export function FluxList({ graph, place }: { graph: FluxGraph; place: Environmen
           className="flex flex-col gap-1 rounded-xl border bg-card p-3"
         >
           <h2 className="text-sm font-semibold">
-            <Link {...databaseLink(place)} className="hit-area underline-offset-4 hover:underline">
+            <Link {...databaseLink(place)} className={cn("hit-area", textLink)}>
               Base de données
             </Link>
           </h2>

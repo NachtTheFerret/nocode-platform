@@ -17,7 +17,9 @@ import { RouteDoc, routeOf } from "#src/components/routes";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { RunStatusLabel, STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
+import { InlineCode } from "#src/components/ui/inline-code";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, shortId } from "#src/lib/format";
 import {
@@ -68,7 +70,7 @@ function RowLink({ row, place }: { row: FluxRow; place: EnvironmentPlace }) {
     <span>
       <Link
         {...workflowLink(place, row.slug)}
-        className="hit-area font-mono text-[0.8rem] underline-offset-4 hover:underline"
+        className={cn("hit-area font-mono text-[0.8rem]", textLink)}
       >
         {row.slug}
       </Link>{" "}
@@ -259,7 +261,7 @@ export function WorkflowView({
               <p className="text-sm">
                 <Link
                   {...fluxLink(place, { sel: row.key })}
-                  className="hit-area underline underline-offset-4"
+                  className={cn("hit-area", sentenceLink)}
                 >
                   Le voir dans le flux
                 </Link>
@@ -384,7 +386,7 @@ export function WorkflowView({
           {row && (
             <Link
               {...applicationLink(place, row.application.slug)}
-              className="hit-area underline-offset-4 hover:underline"
+              className={cn("hit-area", textLink)}
             >
               {row.application.name}
             </Link>
@@ -510,8 +512,12 @@ function WorkflowDocumentation({
   const route = http ? routeOf(routes.data?.routes, http.method, http.path) : undefined;
   const undocumented = http && (
     <p className="text-sm text-muted-foreground">
-      L'API ne documente pas la route {http.method} {http.path} : le mode d'emploi se lit dans son
-      OpenAPI (/docs-json), que les projets générés servent.
+      L'API ne documente pas la route{" "}
+      <InlineCode>
+        {http.method} {http.path}
+      </InlineCode>{" "}
+      : le mode d'emploi se lit dans son OpenAPI (<InlineCode>/docs-json</InlineCode>), que les
+      projets générés servent.
     </p>
   );
   return (
@@ -598,7 +604,7 @@ function LastRuns({
         </h2>
         <Link
           {...runsLink(place, { workflow: slug })}
-          className="hit-area text-sm underline underline-offset-4"
+          className={cn("hit-area text-sm", sentenceLink)}
         >
           Tous ses runs
         </Link>

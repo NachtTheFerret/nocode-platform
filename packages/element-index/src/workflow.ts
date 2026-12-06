@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common";
 import {
   argumentsOf,
   awaited,
+  BINDS,
   children,
   findAll,
   ifBranches,
@@ -17,6 +18,8 @@ import type {
   Location,
   OutlineNode,
   Reference,
+  StepInput,
+  StepInputs,
   Trigger,
 } from "./types";
 import { fieldsOrCode, valueOf } from "./values";
@@ -92,6 +95,58 @@ export function functionParts(node: SyntaxNode | undefined, source: Source) {
     : [];
   const body = node.lastChild;
   return body ? { names, body } : undefined;
+}
+
+/**
+ * The parameters of a method, in order: each as written (`orderId`, `{ id, total }`) with its type
+ * when it has one; undefined when one is a rest parameter, which takes any number of arguments.
+ */
+function parametersOf(method: SyntaxNode, source: Source) {
+  const list = method.getChild("ParamList");
+  const found: { name: string; type?: string }[] = [];
+  let current: { name: string; type?: string } | undefined;
+  // After `=`, the default value: no type of the parameter.
+  let defaulted = false;
+  for (let child = list?.firstChild; child; child = child.nextSibling) {
+    if (child.name === ",") {
+      current = undefined;
+      defaulted = false;
+    } else if (child.name === "Spread") {
+      return undefined;
+    } else if (child.name === "Equals") {
+      defaulted = true;
+    } else if (!defaulted && !current && BINDS.has(child.name)) {
+      current = { name: source.of(child) };
+      found.push(current);
+    } else if (!defaulted && current && child.name === "TypeAnnotation") {
+      current.type = source.of(child).replace(/^:\s*/, "");
+    }
+  }
+  return found;
+}
+
+/**
+ * What a call gives a step written as a method, argument by argument, under the parameters of its
+ * method when the class has it (a function's is in its own file). Its arguments as written when
+ * one is spread or the method takes a rest parameter; none when it takes nothing.
+ */
+function inputsOf(
+  call: SyntaxNode,
+  method: SyntaxNode | undefined,
+  source: Source,
+): StepInputs | undefined {
+  const args = argumentsOf(call);
+  const parameters = method ? parametersOf(method, source) : [];
+  if (parameters === undefined || args.some((arg) => arg.name === "Spread")) {
+    return { code: source.of(call.getChild("ArgList") ?? call) };
+  }
+  const count = Math.max(args.length, parameters.length);
+  if (count === 0) return undefined;
+  const values = Array.from({ length: count }, (_, index): StepInput => {
+    const arg = args[index];
+    return { ...parameters[index], ...(arg ? { value: valueOf(arg, source) } : {}) };
+  });
+  return { values };
 }
 
 /** What a call calls: `waitFor` in `waitFor<T>(…)` too. */
@@ -469,6 +524,7 @@ class OutlineReader {
     const at = this.source.at(node);
     if ("field" in call) {
       // Its slug, which prefixes its key, is in its own file: the project puts it in.
+      const inputs = inputsOf(node, undefined, this.source);
       return [
         {
           ...this.keyed(place, `${call.field}.${call.method}`, at),
@@ -477,14 +533,17 @@ class OutlineReader {
           does: "function",
           detail: call.field,
           calls: call,
+          ...(inputs ? { inputs } : {}),
           undo: [],
         },
       ];
     }
-    return [this.methodStep(call.method, at, place)];
+    const method = this.klass.steps.get(call.method);
+    return [this.methodStep(call.method, at, place, inputsOf(node, method?.node, this.source))];
   }
 
-  private methodStep(name: string, at: Location, place: Place): KeyedNode {
+  /** `inputs`: what its call gives it; none for a step that undoes, which the engine calls. */
+  private methodStep(name: string, at: Location, place: Place, inputs?: StepInputs): KeyedNode {
     const method = this.klass.steps.get(name) as StepMethod;
     const { settings } = method;
     const keyFunction = keyPattern(settings.get("key"), this.source);
@@ -521,6 +580,7 @@ class OutlineReader {
       ...skipOf(this.source.properties(settings.get("onFailure")), this.source),
       ...this.emissions(method.body),
       ...stepAsCode(settings, this.source),
+      ...(inputs ? { inputs } : {}),
       undo,
     };
   }

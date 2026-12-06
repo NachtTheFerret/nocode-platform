@@ -562,3 +562,148 @@ describe("the fields the writer takes off, and their comments", () => {
     );
   });
 });
+
+describe("the inputs the writer writes", () => {
+  const labelled = (node: OutlineNode) => node.kind === "step" && node.key === "label";
+  const input =
+    (index: number, value: ValueInput) =>
+    (at: number): Edit => ({ kind: "argument", at, index, value });
+
+  it("sets an input of a step as a reference, a fixed value or an expression, the others kept", () => {
+    const at = atOf(FULFILL, labelled);
+    const expression = apply({
+      kind: "argument",
+      at,
+      index: 1,
+      value: { expression: "missing.slice(1)" },
+    });
+    expect(expression).toContain("await this.label(input.order_id, missing.slice(1));");
+    expect(partOf(expression as string, labelled)).toMatchObject({
+      inputs: {
+        values: [
+          { name: "orderId", value: { kind: "reference", code: "input.order_id" } },
+          { name: "leaveOut", value: { kind: "expression", code: "missing.slice(1)" } },
+        ],
+      },
+    });
+    expect(apply({ kind: "argument", at, index: 0, value: { fixed: "o-1" } })).toContain(
+      'await this.label("o-1", missing);',
+    );
+    expect(apply({ kind: "argument", at, index: 1, value: { reference: "missing" } })).toBe(
+      FULFILL,
+    );
+  });
+
+  it("gives an input the call leaves out after the last it gives, or inside its empty parentheses", () => {
+    const text = workflowOf(
+      `    await this.label();
+    await this.ship(input.id);`,
+      `
+  @Step()
+  async ship(id: string, express?: boolean) {}`,
+    );
+    const shipped = (node: OutlineNode) => node.kind === "step" && node.key === "ship";
+    const first = editIn(text, labelled, input(0, { reference: "input.id" }));
+    expect(first).toContain("await this.label(input.id);");
+    const second = editIn(text, shipped, input(1, { fixed: true }));
+    expect(second).toContain("await this.ship(input.id, true);");
+    expect(partsIn(X_PATH, second as string).find(shipped)).toMatchObject({
+      inputs: {
+        values: [{ name: "id" }, { name: "express", value: { kind: "fixed", fixed: true } }],
+      },
+    });
+  });
+
+  it("refuses an input after one still to give, one the step does not take, and a name the call does not have there", () => {
+    const text = workflowOf(
+      `    await this.ship();
+    const later = 1;`,
+      `
+  @Step()
+  async ship(id: string, express?: boolean) {}`,
+    );
+    const shipped = (node: OutlineNode) => node.kind === "step" && node.key === "ship";
+    expect(editIn(text, shipped, input(1, { fixed: true }))).toEqual({
+      refused: "Donnez d'abord les entrées d'avant.",
+    });
+    expect(editIn(text, shipped, input(2, { fixed: true }))).toEqual({
+      refused: "Cette étape n'a pas cette entrée.",
+    });
+    expect(editIn(text, shipped, input(-1, { fixed: true }))).toEqual({
+      refused: "Cette étape n'a pas cette entrée.",
+    });
+    // The names of the call's place: not those of the method, nor what run declares after it.
+    expect(editIn(text, shipped, input(0, { reference: "later" }))).toEqual({
+      refused: "L'entrée id : later n'est pas un nom connu à cet endroit.",
+    });
+    expect(editIn(text, shipped, input(0, { expression: "input.id +" }))).toEqual({
+      refused: "L'entrée id ne se lit pas comme une expression.",
+    });
+  });
+
+  it("writes the inputs of a function by their place, and only those its call gives", () => {
+    const text = workflowOf(
+      "    await this.invoices.send(input.id);",
+      `
+  constructor(private readonly invoices: Invoices) {}`,
+      'import { Invoices } from "#src/billing/functions/invoices.function";\n',
+    );
+    const sent = (node: OutlineNode) => node.kind === "step" && node.key === "send";
+    expect(editIn(text, sent, input(0, { expression: "input.id.trim()" }))).toContain(
+      "await this.invoices.send(input.id.trim());",
+    );
+    // Its parameters are in its own file: the writer knows none past what the call gives.
+    expect(editIn(text, sent, input(1, { fixed: 2 }))).toEqual({
+      refused: "Cette étape n'a pas cette entrée.",
+    });
+  });
+});
+
+describe("the inputs the writer leaves to the code view", () => {
+  const input =
+    (index: number, value: ValueInput) =>
+    (at: number): Edit => ({ kind: "argument", at, index, value });
+
+  it("refuses inputs written otherwise than one by one, an input that calls a step, and a part that takes none", () => {
+    const text = workflowOf(
+      `    await this.label(...[input.id]);
+    await this.ship(await this.label(input.id));
+    await this.none();
+    if (input.total > 0) {
+      return;
+    }`,
+      `
+  @Step()
+  async ship(id: string) {}
+
+  @Step({ undo: "cancel" })
+  async none() {}
+
+  @Step()
+  async cancel(id: string) {}`,
+    );
+    const step = (key: string) => (node: OutlineNode) => node.kind === "step" && node.key === key;
+    expect(editIn(text, step("label"), input(0, { reference: "input.id" }))).toEqual({
+      refused: "Ces entrées ne sont pas écrites une par une : modifiez-les dans la vue Code.",
+    });
+    expect(editIn(text, step("ship"), input(0, { reference: "input.id" }))).toEqual({
+      refused: "Cette valeur appelle une étape : modifiez-la dans la vue Code.",
+    });
+    expect(editIn(text, step("none"), input(0, { reference: "input.id" }))).toEqual({
+      refused: "Cette étape ne prend pas d'entrée.",
+    });
+    // The step that undoes is called by the engine, with what it gives.
+    expect(
+      editIn(text, step("none"), (at) => ({
+        kind: "argument",
+        at,
+        undo: true,
+        index: 0,
+        value: { reference: "input.id" },
+      })),
+    ).toEqual({ refused: "Cette étape ne prend pas d'entrée." });
+    expect(editIn(text, (node) => node.kind === "if", input(0, { reference: "input.id" }))).toEqual(
+      { refused: "Une entrée est celle d'une étape." },
+    );
+  });
+});

@@ -18,6 +18,7 @@ import {
   offsetAt,
   type Place,
   positionAt,
+  referencesIn,
   SENTINEL,
   slotOf,
 } from "#src/components/organigram/expression-completion";
@@ -1039,5 +1040,71 @@ describe("asking TypeScript about an expression of the drawer", () => {
       complete({ typed: "delivered.o", caret: 11 }, AbortSignal.abort()),
     ).resolves.toEqual({ status: "ready", start: 10, items: [], incomplete: false });
     expect(server.sent).toHaveLength(sent);
+  });
+});
+
+describe("the fields of a name for the list of references", () => {
+  it("keeps, asked for fields, only the fields and properties of the name: no method, keyword or name of the scope", async () => {
+    const server = fakeServer(() => [
+      { label: "status", kind: 5, sortText: "11" },
+      { label: "body", kind: 10, sortText: "11" },
+      { label: "json", kind: 2, sortText: "11" },
+      { label: "toString", kind: 3, sortText: "11" },
+      { label: "input", kind: 6, sortText: "11" },
+      { label: "typeof", kind: 14, sortText: "15" },
+    ]);
+    const complete = completerIn(server.document(), PATH, TEXT)(condition());
+    const answer = await complete(
+      { typed: "label.", caret: 6, trigger: ".", fields: true },
+      signal(),
+    );
+    expect(answer.items.map((item) => item.label)).toEqual(["body", "status"]);
+    // Asked as a dot typed after the name, at the place of the value.
+    const asked = server.sent.find((message) => message.method === "textDocument/completion");
+    expect(asked?.params.context).toEqual({ triggerKind: 2, triggerCharacter: "." });
+    expect(server.copy()).toBe(written(condition(), SENTINEL).replace(SENTINEL, "label."));
+    // Not asked for fields, the expression keeps them all as before.
+    const all = await complete({ typed: "label.", caret: 6, trigger: "." }, signal());
+    expect(all.items.map((item) => item.label)).toEqual([
+      "body",
+      "input",
+      "json",
+      "status",
+      "toString",
+      "typeof",
+    ]);
+  });
+
+  it("gives each field as the reference the writer reads: after the dot, or over it for a name that may be null; not a field a reference cannot name", async () => {
+    const server = fakeServer((_text, at) => {
+      const dot = { start: { ...at, character: at.character - 1 }, end: at };
+      return [
+        { label: "status", kind: 5, sortText: "11" },
+        {
+          label: "order_id",
+          kind: 5,
+          sortText: "11",
+          textEdit: { range: dot, newText: "?.order_id" },
+        },
+        {
+          label: "content-type",
+          kind: 5,
+          sortText: "11",
+          textEdit: { range: dot, newText: '["content-type"]' },
+        },
+        { label: "été", kind: 5, sortText: "11" },
+      ];
+    });
+    const complete = completerIn(server.document(), PATH, TEXT)(condition());
+    const answer = await complete(
+      { typed: "delivered.", caret: 10, trigger: ".", fields: true },
+      signal(),
+    );
+    // By label, as every answer.
+    expect(referencesIn(answer, "delivered.")).toEqual([
+      "delivered.été",
+      "delivered?.order_id",
+      "delivered.status",
+    ]);
   });
 });

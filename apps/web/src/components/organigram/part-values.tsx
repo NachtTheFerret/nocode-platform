@@ -15,6 +15,7 @@ import {
   ANY_FIELD,
   type Complete,
   type CompleteAt,
+  useFieldsOf,
 } from "#src/components/organigram/expression-completion";
 import { ExpressionField } from "#src/components/organigram/expression-field";
 import {
@@ -98,15 +99,29 @@ interface SuggestionGroup {
   items: Suggestion[];
 }
 
-/** The names a reference can take, by where they come from; the whole input with its fields. */
-function referenceGroups(names: readonly ScopeName[], inputFields: readonly string[]) {
+/**
+ * The names a reference can take, by where they come from, each followed by its fields: those
+ * the index knows of the whole input first, then those TypeScript gives, once each.
+ */
+function referenceGroups(
+  names: readonly ScopeName[],
+  inputFields: readonly string[],
+  fields: ReadonlyMap<string, readonly string[]>,
+) {
   const groups = new Map<string, Suggestion[]>();
   for (const name of names) {
     const group = ORIGINS[name.origin];
     const items = groups.get(group) ?? [];
     items.push({ value: name.name, hint: name.type });
-    if (name.origin === "input" && name.whole) {
-      for (const field of inputFields) items.push({ value: `${name.name}.${field}` });
+    const listed = new Set<string>();
+    const indexed = name.origin === "input" && name.whole ? inputFields : [];
+    for (const reference of [
+      ...indexed.map((field) => `${name.name}.${field}`),
+      ...(fields.get(name.name) ?? []),
+    ]) {
+      if (listed.has(reference)) continue;
+      listed.add(reference);
+      items.push({ value: reference });
     }
     groups.set(group, items);
   }
@@ -403,7 +418,12 @@ export function ValueEditor({
       document.getElementById(id) ?? group.current?.querySelector<HTMLElement>("select, input");
     there?.focus();
   }, [current, id]);
-  const groups = useMemo(() => referenceGroups(names, inputFields), [names, inputFields]);
+  // The fields of the names, asked of TypeScript at the focus of the reference.
+  const fieldsOf = useFieldsOf(names);
+  const groups = useMemo(
+    () => referenceGroups(names, inputFields, fieldsOf.fields),
+    [names, inputFields, fieldsOf.fields],
+  );
   // Something to put back: a kind, a draft or a refusal the code does not say.
   const differs =
     mode !== (value?.kind ?? "reference") ||
@@ -494,7 +514,14 @@ export function ValueEditor({
           onChange={(next) => draft({ reference: next })}
           onPick={(next) => write({ reference: next })}
           onKeyDown={keys}
-          onBlur={leave}
+          // Read only, nothing is asked: nothing would be written.
+          onFocus={() => {
+            if (!disabled) void fieldsOf.ask(complete);
+          }}
+          onBlur={() => {
+            fieldsOf.stop();
+            leave();
+          }}
         />
       )}
       {mode === "fixed" && (

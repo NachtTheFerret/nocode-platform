@@ -2,10 +2,11 @@ import {
   applyChanges,
   editWorkflow,
   namesAt,
+  type ScopeName,
   type ValueEdit,
   type ValueInput,
 } from "@repo/element-index";
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type CompletionAnswer,
@@ -42,6 +43,11 @@ export interface Question {
   typed: string;
   caret: number;
   trigger?: string;
+  /**
+   * Only the fields and properties of what is before the dot, no method: the list of references
+   * asks so for the fields of each name it offers.
+   */
+  fields?: true;
 }
 /** A proposition: what replaces `from`-`to` of the value, and what the typing filters on. */
 export interface ExpressionItem {
@@ -95,9 +101,14 @@ const DECLARATION =
   /(?<![$\p{ID_Continue}\u200c\u200d])(?<!(?<!\.)\.\s*)(?:const|let|var)(?![$\p{ID_Continue}\u200c\u200d])/gu;
 /** The keywords whose parentheses, before a block, hold no parameter: `if (x) {`. */
 const CONTROL = new Set(["if", "for", "while", "switch", "with"]);
+/** A reference the writer reads: a name, then names after dots (`label.status`, `a?.b`). */
+const REFERENCE =
+  /^[$_\p{ID_Start}][$\p{ID_Continue}‌‍]*(?:\??\.[$_\p{ID_Start}][$\p{ID_Continue}‌‍]*)+$/u;
 /** Completion item kinds of the protocol. */
+const FIELD = 5;
 const VARIABLE = 6;
 const CLASS = 7;
+const PROPERTY = 10;
 const KEYWORD = 14;
 /** TypeScript's rank of a name of the scope (`11`), as against a global (`15`). */
 const IN_SCOPE = "11";
@@ -509,7 +520,7 @@ const byRank = (items: CompletionItem[]) =>
  * (declared further down, `arguments`), or an edit outside the value. A name the expression
  * binds itself before the word (a parameter, a `const`) is offered. `closing` is what the copy
  * has after the caret that the value has not (a quote that closes a string, and its bracket):
- * an edit over it ends at the caret.
+ * an edit over it ends at the caret. With `fields`, only fields and properties are kept.
  */
 export function itemsOf(
   items: CompletionItem[],
@@ -519,7 +530,15 @@ export function itemsOf(
     typed,
     caret,
     closing = "",
-  }: { copy: string; slot: Slot; typed: string; caret: number; closing?: string },
+    fields = false,
+  }: {
+    copy: string;
+    slot: Slot;
+    typed: string;
+    caret: number;
+    closing?: string;
+    fields?: boolean;
+  },
 ): { start: number; items: ExpressionItem[] } {
   const start = wordStart(typed, caret);
   const member = memberBefore(typed, start);
@@ -532,6 +551,7 @@ export function itemsOf(
   };
   const kept: ExpressionItem[] = [];
   for (const item of byRank(items)) {
+    if (fields && item.kind !== FIELD && item.kind !== PROPERTY) continue;
     if (item.insertTextFormat === 2) continue;
     if (isAutoImport(item.data) || (item.additionalTextEdits?.length ?? 0) > 0) continue;
     const insert = item.textEdit?.newText ?? item.insertText ?? item.label;
@@ -664,7 +684,7 @@ export function completerIn(document: ExpressionDocument, path: string, text: st
     return slots.get(key) ?? undefined;
   };
   return (...places) =>
-    async ({ typed, caret, trigger }, signal) => {
+    async ({ typed, caret, trigger, fields }, signal) => {
       const { status } = document;
       if (status !== "ready") return { status, start: caret, items: [], incomplete: false };
       const none: Answer = {
@@ -689,10 +709,71 @@ export function completerIn(document: ExpressionDocument, path: string, text: st
       if (!answer) return { ...none, status: document.status };
       return {
         status: "ready",
-        ...itemsOf(answer.items, { copy, slot, typed, caret, closing }),
+        ...itemsOf(answer.items, { copy, slot, typed, caret, closing, fields }),
         incomplete: answer.incomplete,
       };
     };
+}
+
+/**
+ * The references an answer about a name and its dot (`label.`) gives: `label.status`, and
+ * `delivered?.order_id` where TypeScript replaces the dot of a name that may be null. Not a field
+ * that a reference cannot name (`label["content-type"]`): it stays to be typed as an expression.
+ */
+export function referencesIn(answer: Answer, typed: string): string[] {
+  return answer.items.flatMap((item) => {
+    const reference = typed.slice(0, item.from) + item.insert + typed.slice(item.to);
+    return REFERENCE.test(reference) ? [reference] : [];
+  });
+}
+
+const NO_FIELDS: ReadonlyMap<string, readonly string[]> = new Map();
+
+/**
+ * The fields of the names a list of references offers, by name, as TypeScript gives them after a
+ * dot: the result of a step or of a wait has no type the index can read (`httpRequest(…)`), and
+ * TypeScript knows it. `ask` asks, at the focus of the field, one name after the other so that
+ * the copy holds one question at a time, and never asks again a name it knows for these names;
+ * `stop` gives up the question in flight, and what is left is asked at the next focus. Not the
+ * file's own names (an import, a table, an event): their members are no data of the run. Other
+ * names (the code read again) forget what was known.
+ */
+export function useFieldsOf(names: readonly ScopeName[]) {
+  const [known, setKnown] = useState({ names, fields: NO_FIELDS });
+  const running = useRef<AbortController | undefined>(undefined);
+  const stop = useCallback(() => {
+    running.current?.abort();
+    running.current = undefined;
+  }, []);
+  useEffect(() => stop, [names, stop]);
+  const fields = known.names === names ? known.fields : NO_FIELDS;
+  const ask = async (complete: Complete | undefined) => {
+    if (!complete || running.current) return;
+    const controller = new AbortController();
+    running.current = controller;
+    const asked = new Set(fields.keys());
+    try {
+      for (const { name, origin } of names) {
+        if (origin === "module" || asked.has(name)) continue;
+        asked.add(name);
+        const typed = `${name}.`;
+        const answer = await complete(
+          { typed, caret: typed.length, trigger: ".", fields: true },
+          controller.signal,
+        );
+        // Given up, or TypeScript not ready: the rest is asked at the next focus.
+        if (controller.signal.aborted || answer.status !== "ready") return;
+        const found = referencesIn(answer, typed);
+        setKnown((now) => ({
+          names,
+          fields: new Map(now.names === names ? now.fields : NO_FIELDS).set(name, found),
+        }));
+      }
+    } finally {
+      if (running.current === controller) running.current = undefined;
+    }
+  };
+  return { fields, ask, stop };
 }
 
 /**

@@ -1146,4 +1146,48 @@ describe("the completion of an expression in the drawer", () => {
     expect(received.some((message) => message.method === "completionItem/resolve")).toBe(false);
     expect(crashes).toEqual([]);
   });
+
+  it("lists the fields of a result under its name in the list of references, asked in the copy at the place of the value, and writes the one picked", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    const field = screen
+      .getByRole("complementary", { name: "Émettre · Émettre" })
+      .getByRole("group", { name: "order_id", exact: true })
+      .getByRole("combobox");
+    await expect.element(field).toHaveValue("input.order_id");
+    await field.click();
+
+    // The names the code has there, one after the other; not those of the file.
+    await expect.poll(() => questions().length, SOON).toBe(2);
+    await pause(300);
+    expect(questions()).toHaveLength(2);
+    const place = { kind: "field", at: atOf("emit"), in: "payload", name: "order_id" } as const;
+    for (const [index, name] of ["input", "delivered"].entries()) {
+      const asked = questions()[index]!;
+      const expected = copyOf({ ...place, value: sentinel }, `${name}.`);
+      expect(asked.text).toBe(expected.text);
+      expect(asked.params?.position).toEqual(expected.position);
+      expect(asked.params?.context).toEqual({ triggerKind: 2, triggerCharacter: "." });
+    }
+
+    await field.fill("deliv");
+    // The import, without its members.
+    await expect
+      .poll(options, SOON)
+      .toEqual([
+        "delivered",
+        "delivered?.delivered_at",
+        "delivered?.order_id",
+        "orderDeliveredEvent",
+      ]);
+    await screen.getByRole("option", { name: "delivered?.order_id" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'await emit("order.shipped", { order_id: delivered?.order_id, amount: input.amount });',
+      );
+    await expect.poll(() => saves.at(-1), SOON).toContain("order_id: delivered?.order_id");
+    expect(formats).toHaveLength(1);
+    expect(crashes).toEqual([]);
+  });
 });

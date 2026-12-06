@@ -482,9 +482,10 @@
   textarea {
     font-size: max(1rem, 16px);
   }
-  /* The search panel of CodeMirror: its scoped theme is beaten by one more class. */
-  .cm-panel.cm-search input,
-  .cm-panel.cm-search button {
+  /* The panels CodeMirror draws itself (« Aller à la ligne »): its scoped theme is beaten by one
+     more class. */
+  .cm-panel .cm-textfield,
+  .cm-panel .cm-button {
     font-size: max(1rem, 16px);
     min-height: 2.75rem;
   }

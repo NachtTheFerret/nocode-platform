@@ -8,12 +8,7 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from "@codemirror/language";
-import {
-  highlightSelectionMatches,
-  openSearchPanel,
-  search,
-  searchKeymap,
-} from "@codemirror/search";
+import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
@@ -26,6 +21,7 @@ import {
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
+import { searchPanel } from "#src/components/codemirror-search";
 import { languageServer as languageServerOf } from "#src/components/language-server";
 import { type FramedOutline, setOutline, stepFrames } from "#src/components/step-frames";
 import { changeBetween } from "#src/lib/change-between";
@@ -193,7 +189,7 @@ export default function FileEditor({
         server.current.of(serverOf(options.languageServer)),
         syntaxHighlighting(highlight),
         stepFrames(),
-        search({ top: true }),
+        searchPanel(),
         // Tab leaves the editor, as it leaves any field: no keyboard trap.
         keymap.of([...searchKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),
         theme,

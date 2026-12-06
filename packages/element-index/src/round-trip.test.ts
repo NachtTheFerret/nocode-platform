@@ -251,6 +251,7 @@ describe("the generator's code read back", () => {
           expect(database?.where, step.id).toEqual(
             operators.every((operator) => operator !== undefined)
               ? {
+                  connective: "and",
                   conditions: where.map(([column], index) =>
                     expect.objectContaining({ column, operator: operators[index] }),
                   ),

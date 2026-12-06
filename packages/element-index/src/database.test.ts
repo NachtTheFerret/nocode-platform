@@ -98,6 +98,20 @@ const stepsOf = (text: string) => {
   return steps;
 };
 const databaseOf = (text: string, key: string) => stepsOf(text).get(key)?.database;
+/** What the reader reads of a read whose `where` is `condition`. */
+const whereIn = (condition: string) =>
+  databaseOf(
+    workflowWith(
+      `
+  @Step()
+  async order(orderId: string) {
+    const [row] = await this.db.select().from(ordersTable).where(${condition}).limit(1);
+    return row;
+  }`,
+      "    await this.order(input.order_id);",
+    ),
+    "order",
+  )?.where;
 
 describe("the database steps the reader reads", () => {
   it("reads a read, an insert and an update as the generator writes them", () => {
@@ -112,6 +126,7 @@ describe("the database steps the reader reads", () => {
       at: expect.any(Object),
       table,
       where: {
+        connective: "and",
         conditions: [
           { column: "id", operator: "eq", value: { kind: "reference", code: "orderId" } },
         ],
@@ -123,7 +138,10 @@ describe("the database steps the reader reads", () => {
       operation: "read",
       at: expect.any(Object),
       table,
-      where: { conditions: [expect.objectContaining({ column: "id", operator: "eq" })] },
+      where: {
+        connective: "and",
+        conditions: [expect.objectContaining({ column: "id", operator: "eq" })],
+      },
     });
     // The check that an insert gave its row is no failure of the run: it always gives one.
     expect(databaseOf(GENERATED, "save")).toEqual({
@@ -142,6 +160,7 @@ describe("the database steps the reader reads", () => {
       at: expect.any(Object),
       table: { local: "productsTable", from: "@repo/db" },
       where: {
+        connective: "and",
         conditions: [
           { column: "id", operator: "eq", value: { kind: "reference", code: "productId" } },
           { column: "stock", operator: "gte", value: { kind: "reference", code: "quantity" } },
@@ -173,31 +192,61 @@ describe("the database steps the reader reads", () => {
     expect(pay?.database?.noRow).toBeUndefined();
   });
 
-  it("gives the conditions as code when they are not each a comparison of a column", () => {
-    const where = (condition: string) =>
-      databaseOf(
-        workflowWith(
-          `
-  @Step()
-  async order(orderId: string) {
-    const [row] = await this.db.select().from(ordersTable).where(${condition}).limit(1);
-    return row;
-  }`,
-          "    await this.order(input.order_id);",
-        ),
-        "order",
-      )?.where;
-    expect(where("or(eq(ordersTable.id, orderId), lt(ordersTable.total_cents, 5))")).toEqual({
-      code: "or(eq(ordersTable.id, orderId), lt(ordersTable.total_cents, 5))",
+  it("reads the conditions an `or` holds, and groups of them in parentheses", () => {
+    const id = { column: "id", operator: "eq", value: { kind: "reference", code: "orderId" } };
+    const small = {
+      column: "total_cents",
+      operator: "lt",
+      value: { kind: "fixed", code: "5", fixed: 5 },
+    };
+    const unpaid = {
+      column: "status",
+      operator: "ne",
+      value: { kind: "fixed", code: '"paid"', fixed: "paid" },
+    };
+    expect(whereIn("or(eq(ordersTable.id, orderId), lt(ordersTable.total_cents, 5))")).toEqual({
+      connective: "or",
+      conditions: [id, small],
     });
-    expect(where("inArray(ordersTable.id, [orderId])")).toEqual({
+    expect(
+      whereIn(
+        'and(eq(ordersTable.id, orderId), or(lt(ordersTable.total_cents, 5), ne(ordersTable.status, "paid")))',
+      ),
+    ).toEqual({
+      connective: "and",
+      conditions: [id, { connective: "or", conditions: [small, unpaid] }],
+    });
+    // A group of one, as one starts; an `and` in an `or`.
+    expect(
+      whereIn(
+        "or(and(eq(ordersTable.id, orderId), lt(ordersTable.total_cents, 5)), and(lt(ordersTable.total_cents, 5)))",
+      ),
+    ).toEqual({
+      connective: "or",
+      conditions: [
+        { connective: "and", conditions: [id, small] },
+        { connective: "and", conditions: [small] },
+      ],
+    });
+  });
+
+  it("gives the conditions as code when they are not each a comparison of a column", () => {
+    // Parentheses in parentheses, or an `or` that holds nothing.
+    expect(
+      whereIn(
+        "and(eq(ordersTable.id, orderId), or(lt(ordersTable.total_cents, 5), and(gte(ordersTable.total_cents, 1))))",
+      ),
+    ).toHaveProperty("code");
+    expect(whereIn("or()")).toEqual({ code: "or()" });
+    expect(whereIn("inArray(ordersTable.id, [orderId])")).toEqual({
       code: "inArray(ordersTable.id, [orderId])",
     });
     // The value first, a column of another table, an `and` with something else in it.
-    expect(where("eq(orderId, ordersTable.id)")).toEqual({ code: "eq(orderId, ordersTable.id)" });
-    expect(where("eq(productsTable.id, orderId)")).toHaveProperty("code");
-    expect(where("and(eq(ordersTable.id, orderId), sql`true`)")).toHaveProperty("code");
-    expect(where('ne(ordersTable.status, "paid")')).toEqual({
+    expect(whereIn("eq(orderId, ordersTable.id)")).toEqual({ code: "eq(orderId, ordersTable.id)" });
+    expect(whereIn("eq(productsTable.id, orderId)")).toHaveProperty("code");
+    expect(whereIn("and(eq(ordersTable.id, orderId), sql`true`)")).toHaveProperty("code");
+    expect(whereIn('ne(ordersTable.status, "paid")')).toEqual({
+      connective: "and",
       conditions: [
         {
           column: "status",

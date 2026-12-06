@@ -1,6 +1,8 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import type {
+  DbCondition,
   DbConditionInput,
+  DbConnective,
   DbOperation,
   DbOperator,
   Fields,
@@ -14,7 +16,7 @@ import type {
   ValueInput,
 } from "@repo/element-index";
 import { Plus, X } from "lucide-react";
-import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   ANY_FIELD,
@@ -23,7 +25,7 @@ import {
   useFieldsOf,
 } from "#src/components/organigram/expression-completion";
 import { ExpressionField } from "#src/components/organigram/expression-field";
-import { DB_SYMBOLS, tableOfStep } from "#src/components/organigram/outline-words";
+import { DB_CONNECTIVES, DB_SYMBOLS, tableOfStep } from "#src/components/organigram/outline-words";
 import {
   ChoiceSelect,
   InCode,
@@ -1096,10 +1098,30 @@ const OPERATOR_OF = new Map(
   ]),
 );
 
+/** « et », « ou »: how the conditions of a level hold together, as the drawer offers it. */
+const JOINERS = Object.values(DB_CONNECTIVES);
+const CONNECTIVE_OF = new Map(
+  (Object.entries(DB_CONNECTIVES) as [DbConnective, string][]).map(([connective, word]) => [
+    word,
+    connective,
+  ]),
+);
+const OTHER: Record<DbConnective, DbConnective> = { and: "or", or: "and" };
+
+/** A condition on its way: its column and its comparison, then its value, written with it. */
+interface Adding {
+  column: string;
+  operator: DbOperator;
+  /** The group it goes in, by its place among the conditions; `"new"`: a group of its own. */
+  into?: number | "new";
+}
+
 /**
  * The conditions of a read or an update (« Où »): each a column of its table, a comparison and a
- * value, all true at once. A new one is given its column and its comparison, then its value, and
- * written then. An update keeps its last one: without it, it would change every row.
+ * value. Those of a level are all joined by « et » or all by « ou », as one `and(…)` or `or(…)`
+ * of Drizzle holds them; a group, in parentheses, joins its own the other way. A new condition is
+ * given its column and its comparison, then its value, and written then. An update keeps its last
+ * one: without it, it would change every row.
  */
 function WhereEditor({
   where,
@@ -1128,10 +1150,17 @@ function WhereEditor({
   const addButton = useRef<HTMLButtonElement>(null);
   // Once a condition is written or taken off, the focus goes back to the button, not to the page.
   const refocus = useRef(false);
-  const [adding, setAdding] = useState<{ column: string; operator: DbOperator }>();
+  const [adding, setAdding] = useState<Adding>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const conditions = "conditions" in where ? where.conditions : [];
+  const items = "conditions" in where ? where.conditions : [];
+  const connective = "conditions" in where ? where.connective : "and";
+  // « Groupe 1 » is the first group, whatever its place among the conditions.
+  const groupNumbers = items.map(
+    (_, at) => items.slice(0, at + 1).filter((item) => "connective" in item).length,
+  );
+  // An update's only condition, or the only one of its only group, stays: the writer refuses it.
+  const lastOne = update && items.length === 1;
   useLayoutEffect(() => {
     if (!refocus.current || !addButton.current) return;
     refocus.current = false;
@@ -1139,13 +1168,27 @@ function WhereEditor({
       addButton.current.focus();
     }
   });
-  const edit = (index: number, condition: DbConditionInput | undefined) =>
-    onEdit({ kind: "where", ...part, index, condition });
-  const takeOff = async (index: number) => {
+  /** Where a condition goes: among the others, in the group `group`, or in a group of its own. */
+  const placeOf = (into: Adding["into"]): { group?: number; index: number } => {
+    if (into === undefined) return { index: items.length };
+    if (into === "new") return { group: items.length, index: 0 };
+    const group = items[into];
+    return { group: into, index: group && "conditions" in group ? group.conditions.length : 0 };
+  };
+  const edit = (index: number, condition: DbConditionInput | undefined, group?: number) =>
+    onEdit({ kind: "where", ...part, ...(group === undefined ? {} : { group }), index, condition });
+  const link = (next: DbConnective, group?: number) =>
+    onEdit({
+      kind: "connective",
+      ...part,
+      ...(group === undefined ? {} : { group }),
+      connective: next,
+    });
+  const takeOff = async (index: number, group?: number) => {
     setBusy(true);
     setError(undefined);
     try {
-      const why = await edit(index, undefined);
+      const why = await edit(index, undefined, group);
       setError(why);
       if (why === undefined) refocus.current = true;
     } catch (failure) {
@@ -1155,6 +1198,192 @@ function WhereEditor({
       setBusy(false);
     }
   };
+  const start = (into?: number | "new") => {
+    setAdding({
+      column: columns[0] ?? "",
+      operator: "eq",
+      ...(into === undefined ? {} : { into }),
+    });
+    setError(undefined);
+  };
+  const joiner = (label: string, held: DbConnective, group?: number) => (
+    <ChoiceSelect
+      label={label}
+      hideLabel
+      value={DB_CONNECTIVES[held]}
+      options={JOINERS}
+      disabled={disabled || busy}
+      className="w-20"
+      title="Et : les deux conditions ; ou : l'une ou l'autre. Les liens d'un même niveau changent ensemble."
+      onChoose={(word) => link(CONNECTIVE_OF.get(word) ?? held, group)}
+    />
+  );
+  const conditionRow = (
+    condition: DbCondition,
+    index: number,
+    group: number | undefined,
+    removable: boolean,
+  ) => {
+    const symbol = DB_SYMBOLS[condition.operator];
+    const value = inputOfValue(condition.value);
+    return (
+      <div data-condition={index} className="flex flex-col gap-2 rounded-md border p-2">
+        <div className="flex items-start gap-2">
+          <ChoiceSelect
+            label="Colonne"
+            value={condition.column}
+            options={columns}
+            disabled={disabled || busy}
+            className="w-full"
+            onChoose={(column) => edit(index, { ...condition, column, value }, group)}
+          />
+          <ChoiceSelect
+            label="Comparaison"
+            value={symbol}
+            options={SYMBOLS}
+            disabled={disabled || busy}
+            className="w-20"
+            onChoose={(next) =>
+              edit(
+                index,
+                { ...condition, operator: OPERATOR_OF.get(next) ?? condition.operator, value },
+                group,
+              )
+            }
+          />
+          {!readOnly && removable && (
+            <IconButton
+              label={`Retirer la condition sur ${condition.column}`}
+              className="mt-5"
+              disabled={disabled || busy}
+              onClick={() => void takeOff(index, group)}
+            >
+              <X aria-hidden />
+            </IconButton>
+          )}
+        </div>
+        <ValueEditor
+          label={`${condition.column} ${symbol}`}
+          value={condition.value}
+          names={names}
+          inputFields={inputFields}
+          disabled={disabled || busy}
+          complete={completeAt?.((typed) => ({
+            kind: "where",
+            ...part,
+            ...(group === undefined ? {} : { group }),
+            index,
+            condition: { ...condition, value: typed },
+          }))}
+          onCommit={(typed) => edit(index, { ...condition, value: typed }, group)}
+        />
+      </div>
+    );
+  };
+  const addForm = (state: Adding) => {
+    const place = placeOf(state.into);
+    const condition = (typed: ValueInput) => ({
+      column: state.column.trim(),
+      operator: state.operator,
+      value: typed,
+    });
+    return (
+      <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
+        {state.into === "new" && (
+          <p className="text-xs text-muted-foreground">
+            Un groupe, comme des parenthèses : sa première condition, puis celles qui s'y lient par
+            « {DB_CONNECTIVES[OTHER[connective]]} ».
+          </p>
+        )}
+        <div className="flex items-center gap-2">
+          {columns.length > 0 ? (
+            <Select
+              aria-label="Colonne"
+              value={state.column}
+              disabled={busy}
+              wrapperClassName="w-full"
+              onChange={(event) => setAdding({ ...state, column: event.target.value })}
+            >
+              {columns.map((column) => (
+                <option key={column}>{column}</option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              aria-label="Colonne"
+              placeholder="Colonne"
+              value={state.column}
+              readOnly={busy}
+              className="font-mono"
+              onChange={(event) => setAdding({ ...state, column: event.target.value })}
+            />
+          )}
+          <Select
+            aria-label="Comparaison"
+            value={DB_SYMBOLS[state.operator]}
+            disabled={busy}
+            wrapperClassName="w-20"
+            onChange={(event) =>
+              setAdding({
+                ...state,
+                operator: OPERATOR_OF.get(event.target.value) ?? state.operator,
+              })
+            }
+          >
+            {SYMBOLS.map((symbol) => (
+              <option key={symbol}>{symbol}</option>
+            ))}
+          </Select>
+        </div>
+        <ValueEditor
+          label={`${state.column.trim() || "Colonne"} ${DB_SYMBOLS[state.operator]}`}
+          value={undefined}
+          names={names}
+          inputFields={inputFields}
+          disabled={disabled || busy}
+          complete={completeAt?.((typed) => ({
+            kind: "where",
+            ...part,
+            ...place,
+            condition: condition(typed),
+          }))}
+          onCommit={async (typed) => {
+            if (state.column.trim() === "") return "Choisissez d'abord une colonne.";
+            setBusy(true);
+            try {
+              const why = await onEdit({
+                kind: "where",
+                ...part,
+                ...place,
+                condition: condition(typed),
+              });
+              if (why === undefined) {
+                setAdding(undefined);
+                refocus.current = true;
+              }
+              return why;
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          className="self-start"
+          disabled={busy}
+          onClick={() => {
+            setAdding(undefined);
+            refocus.current = true;
+          }}
+        >
+          Annuler
+        </Button>
+      </div>
+    );
+  };
+  // One condition on its way at a time: the buttons to add come back once it is written.
+  const canAdd = !readOnly && adding === undefined;
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
       <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
@@ -1162,181 +1391,88 @@ function WhereEditor({
       </h3>
       <p className="-mt-1 text-xs text-muted-foreground">
         {update
-          ? "Les lignes qui remplissent toutes ces conditions. Postgres les vérifie dans la requête : il départage deux écritures simultanées."
-          : "La première ligne qui remplit toutes ces conditions ; sans condition, la première venue."}
+          ? "Les lignes qui remplissent ces conditions. Postgres les vérifie dans la requête : il départage deux écritures simultanées."
+          : "La première ligne qui remplit ces conditions ; sans condition, la première venue."}
+        {items.length > 1 &&
+          " Celles d'un niveau se lient toutes par « et » ou toutes par « ou » ; un groupe, comme des parenthèses, lie les siennes à sa façon."}
       </p>
       {"code" in where ? (
         <InCode code={where.code} then="Modifiez-les dans la vue Code." />
       ) : (
         <>
-          {conditions.map((condition, index) => {
-            const symbol = DB_SYMBOLS[condition.operator];
-            const value = inputOfValue(condition.value);
-            return (
-              <div
-                key={index}
-                data-condition={index}
-                className="flex flex-col gap-2 rounded-md border p-2"
-              >
-                <div className="flex items-start gap-2">
-                  <ChoiceSelect
-                    label="Colonne"
-                    value={condition.column}
-                    options={columns}
+          {items.map((item, at) => (
+            <Fragment key={at}>
+              {at > 0 && joiner(`Lien entre les conditions ${at} et ${at + 1}`, connective)}
+              {"connective" in item ? (
+                <div
+                  role="group"
+                  aria-label={`Groupe ${groupNumbers[at]}`}
+                  className="flex flex-col gap-2 rounded-md border border-l-4 border-l-primary/40 p-2"
+                >
+                  <span aria-hidden className="text-xs font-medium text-muted-foreground">
+                    Groupe {groupNumbers[at]}
+                  </span>
+                  {item.conditions.map((condition, index) => (
+                    <Fragment key={index}>
+                      {index > 0 &&
+                        joiner(
+                          `Lien entre les conditions ${index} et ${index + 1} du groupe ${groupNumbers[at]}`,
+                          item.connective,
+                          at,
+                        )}
+                      {conditionRow(
+                        condition,
+                        index,
+                        at,
+                        !(lastOne && item.conditions.length === 1),
+                      )}
+                    </Fragment>
+                  ))}
+                  {adding?.into === at
+                    ? addForm(adding)
+                    : canAdd && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="self-start"
+                          disabled={disabled || busy}
+                          onClick={() => start(at)}
+                        >
+                          <Plus aria-hidden /> Ajouter une condition au groupe
+                        </Button>
+                      )}
+                </div>
+              ) : (
+                conditionRow(item, at, undefined, !lastOne)
+              )}
+            </Fragment>
+          ))}
+          {adding && (adding.into === undefined || adding.into === "new")
+            ? addForm(adding)
+            : canAdd && (
+                <div className="flex flex-wrap gap-1">
+                  <Button
+                    ref={addButton}
+                    variant="ghost"
+                    size="sm"
                     disabled={disabled || busy}
-                    className="w-full"
-                    onChoose={(column) => edit(index, { ...condition, column, value })}
-                  />
-                  <ChoiceSelect
-                    label="Comparaison"
-                    value={symbol}
-                    options={SYMBOLS}
-                    disabled={disabled || busy}
-                    className="w-20"
-                    onChoose={(next) =>
-                      edit(index, {
-                        ...condition,
-                        operator: OPERATOR_OF.get(next) ?? condition.operator,
-                        value,
-                      })
-                    }
-                  />
-                  {!readOnly && !(update && conditions.length === 1) && (
-                    <IconButton
-                      label={`Retirer la condition sur ${condition.column}`}
-                      className="mt-5"
+                    onClick={() => start()}
+                  >
+                    <Plus aria-hidden /> Ajouter une condition
+                  </Button>
+                  {items.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      title={`Un groupe de conditions, comme des parenthèses : (… ${DB_CONNECTIVES[OTHER[connective]]} …)`}
                       disabled={disabled || busy}
-                      onClick={() => void takeOff(index)}
+                      onClick={() => start("new")}
                     >
-                      <X aria-hidden />
-                    </IconButton>
+                      <Plus aria-hidden /> Ajouter un groupe
+                    </Button>
                   )}
                 </div>
-                <ValueEditor
-                  label={`${condition.column} ${symbol}`}
-                  value={condition.value}
-                  names={names}
-                  inputFields={inputFields}
-                  disabled={disabled || busy}
-                  complete={completeAt?.((typed) => ({
-                    kind: "where",
-                    ...part,
-                    index,
-                    condition: { ...condition, value: typed },
-                  }))}
-                  onCommit={(typed) => edit(index, { ...condition, value: typed })}
-                />
-              </div>
-            );
-          })}
-          {adding ? (
-            <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
-              <div className="flex items-center gap-2">
-                {columns.length > 0 ? (
-                  <Select
-                    aria-label="Colonne"
-                    value={adding.column}
-                    disabled={busy}
-                    wrapperClassName="w-full"
-                    onChange={(event) => setAdding({ ...adding, column: event.target.value })}
-                  >
-                    {columns.map((column) => (
-                      <option key={column}>{column}</option>
-                    ))}
-                  </Select>
-                ) : (
-                  <Input
-                    aria-label="Colonne"
-                    placeholder="Colonne"
-                    value={adding.column}
-                    readOnly={busy}
-                    className="font-mono"
-                    onChange={(event) => setAdding({ ...adding, column: event.target.value })}
-                  />
-                )}
-                <Select
-                  aria-label="Comparaison"
-                  value={DB_SYMBOLS[adding.operator]}
-                  disabled={busy}
-                  wrapperClassName="w-20"
-                  onChange={(event) =>
-                    setAdding({
-                      ...adding,
-                      operator: OPERATOR_OF.get(event.target.value) ?? adding.operator,
-                    })
-                  }
-                >
-                  {SYMBOLS.map((symbol) => (
-                    <option key={symbol}>{symbol}</option>
-                  ))}
-                </Select>
-              </div>
-              <ValueEditor
-                label={`${adding.column.trim() || "Colonne"} ${DB_SYMBOLS[adding.operator]}`}
-                value={undefined}
-                names={names}
-                inputFields={inputFields}
-                disabled={disabled || busy}
-                complete={completeAt?.((typed) => ({
-                  kind: "where",
-                  ...part,
-                  index: conditions.length,
-                  condition: {
-                    column: adding.column.trim(),
-                    operator: adding.operator,
-                    value: typed,
-                  },
-                }))}
-                onCommit={async (typed) => {
-                  const column = adding.column.trim();
-                  if (column === "") return "Choisissez d'abord une colonne.";
-                  setBusy(true);
-                  try {
-                    const why = await edit(conditions.length, {
-                      column,
-                      operator: adding.operator,
-                      value: typed,
-                    });
-                    if (why === undefined) {
-                      setAdding(undefined);
-                      refocus.current = true;
-                    }
-                    return why;
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              />
-              <Button
-                variant="ghost"
-                size="sm"
-                className="self-start"
-                disabled={busy}
-                onClick={() => {
-                  setAdding(undefined);
-                  refocus.current = true;
-                }}
-              >
-                Annuler
-              </Button>
-            </div>
-          ) : (
-            !readOnly && (
-              <Button
-                ref={addButton}
-                variant="ghost"
-                size="sm"
-                className="self-start"
-                disabled={disabled || busy}
-                onClick={() => {
-                  setAdding({ column: columns[0] ?? "", operator: "eq" });
-                  setError(undefined);
-                }}
-              >
-                <Plus aria-hidden /> Ajouter une condition
-              </Button>
-            )
-          )}
+              )}
         </>
       )}
       <FieldError className="text-xs">{error}</FieldError>

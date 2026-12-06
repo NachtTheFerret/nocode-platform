@@ -7,7 +7,7 @@ import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
 import { parseErrors, sourceOf } from "./syntax";
-import type { DbOperator, Reference } from "./types";
+import type { DbConnective, DbOperator, Reference } from "./types";
 
 // What the editor changes in a workflow, written as small changes of its text where the index
 // says each part is (ADR 0019, revised 2026-11-25): the rest of the file stays as it is written.
@@ -164,11 +164,20 @@ export interface DbConditionInput {
  */
 export type DatabaseEdit =
   /**
-   * A condition of its `where`, by its place among them: set, added after the last (`index` is
-   * their count), or taken off (`condition` undefined). Several hold at once: `and(…)`. An update
-   * keeps its last one: without it, it would change every row of its table.
+   * A condition of its `where`, by its place among them (in the group `group`, when given): set,
+   * added after the last (`index` is their count), or taken off (`condition` undefined). A group
+   * goes with its last condition; a new one (`group` is the count of the conditions) starts with
+   * its first, and holds them together the other way (`or` among `and`). An update keeps a
+   * condition: without one, it would change every row of its table.
    */
-  | ({ kind: "where"; index: number; condition: DbConditionInput | undefined } & PartAt)
+  | ({
+      kind: "where";
+      index: number;
+      group?: number;
+      condition: DbConditionInput | undefined;
+    } & PartAt)
+  /** How the conditions of its `where`, or of one of its groups, hold together: `and`, `or`. */
+  | ({ kind: "connective"; group?: number; connective: DbConnective } & PartAt)
   /**
    * What it does when no row comes back (a read finds none, an update changes none): the run
    * fails with this status and message, only what is given written (a status is needed to add
@@ -215,6 +224,7 @@ function make(writer: Writer, edit: Edit) {
       editValue(writer, edit);
       break;
     case "where":
+    case "connective":
     case "no-row":
       editDatabase(writer, edit);
       break;

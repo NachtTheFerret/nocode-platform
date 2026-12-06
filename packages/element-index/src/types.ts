@@ -116,6 +116,24 @@ export interface DbCondition {
   value: Value;
 }
 
+/** How conditions hold together: all of them (`and`), or one at least (`or`). */
+export type DbConnective = "and" | "or";
+
+/** `or(eq(…), eq(…))` among the conditions of a `where`: conditions in parentheses. */
+export interface DbConditionGroup {
+  connective: DbConnective;
+  conditions: DbCondition[];
+}
+
+/**
+ * The conditions of a `where`: one alone, or those of the `and(…)` or `or(…)` it is, each a
+ * condition or a group of conditions (one level of parentheses).
+ */
+export interface DbWhere {
+  connective: DbConnective;
+  conditions: (DbCondition | DbConditionGroup)[];
+}
+
 /**
  * What a step written as a method does in the database, when its body is one query in the form
  * the generator writes (plain Drizzle, ADR 0023): read one row, insert one, or update rows.
@@ -129,10 +147,10 @@ export interface DbOperation {
   /** Its name in the database, once the project names the table: `orders`. */
   tableName?: string;
   /**
-   * Read and update: what a row must hold, every condition at once (`and`), none without a
-   * `where`; its code when written otherwise (`or`, `inArray`, `sql`): the code view changes it.
+   * Read and update: what a row must hold, none without a `where` (`and`, then); its code when
+   * written otherwise (`inArray`, `sql`, parentheses in parentheses): the code view changes it.
    */
-  where?: { conditions: DbCondition[] } | { code: string };
+  where?: DbWhere | { code: string };
   /** Insert and update: the columns it writes, `.values({ … })` or `.set({ … })`. */
   values?: Fields;
   /**

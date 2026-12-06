@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { type DbSyntax, dbSyntaxOf, DRIZZLE_MODULE } from "./database";
+import { connectiveOf, type DbSyntax, dbSyntaxOf, DRIZZLE_MODULE } from "./database";
 import type { DatabaseEdit, DbConditionInput, ValueEdit } from "./edit";
 import { dropUnusedImports, ensureImport, syncImports } from "./edit-imports";
 import { setProperty, writeFailure } from "./edit-options";
@@ -33,6 +33,9 @@ export function editDatabase(writer: Writer, edit: DatabaseEdit) {
   switch (edit.kind) {
     case "where":
       setCondition(writer, edit);
+      break;
+    case "connective":
+      setConnective(writer, edit);
       break;
     case "no-row":
       setNoRow(writer, edit);
@@ -67,81 +70,161 @@ function conditionCode(
   return `${operator}(${table}.${column}, ${codeOf(value, names, `La valeur de ${column}`)})`;
 }
 
+const LAST_OF_AN_UPDATE =
+  "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.";
+const NOT_THERE = "Cette étape n'a pas cette condition.";
+
+/** Takes `nodes[index]` out of the arguments it is among, with the comma that joins it. */
+function removeArgument(writer: Writer, nodes: readonly SyntaxNode[], index: number) {
+  const node = nodes[index] as SyntaxNode;
+  const next = nodes[index + 1];
+  const previous = nodes[index - 1];
+  if (next) writer.change(node.from, next.from, "");
+  else if (previous) writer.change(previous.to, node.to, "");
+}
+
 /**
- * A condition of the `where` of a read or an update: one alone is the argument of `where`,
- * several are those of `and(…)`. The names of Drizzle the change writes are imported; those it
- * takes out go when nothing else reads them.
+ * The conditions of the `where` of a read or an update, as written: one alone is the argument of
+ * `where`, several those of the `and(…)` or `or(…)` it is (`top`), and a group those of an
+ * `and(…)` or `or(…)` among them. Refused when the reader gave them as code.
  */
-function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where" }>) {
-  const { database, syntax, names } = databaseStep(
+function whereOf(writer: Writer, edit: { at: number; undo?: boolean | undefined }) {
+  const step = databaseStep(
     writer,
     edit.at,
     edit.undo,
     "Une condition est celle d'une lecture ou d'une mise à jour.",
   );
-  const { source } = writer;
+  const { database, syntax } = step;
   if (syntax.operation === "insert") refuse("Une insertion n'a pas de condition.");
   const { where } = database;
   if (!where || "code" in where) {
     refuse("Ces conditions ne sont pas écrites une par une : modifiez-les dans la vue Code.");
   }
-  const count = where.conditions.length;
-  const { index, condition } = edit;
-  if (!Number.isInteger(index) || index < 0 || index > count || (index === count && !condition)) {
-    refuse("Cette étape n'a pas cette condition.");
-  }
-  const table = source.of(syntax.table);
   const call = syntax.calls.get("where");
   const given = call ? argumentsOf(call)[0] : undefined;
-  const and = given ? calleeOf(given) : undefined;
-  const inAnd = and !== undefined && and !== null && source.of(and) === "and";
-  const nodes = given ? (inAnd ? argumentsOf(given) : [given]) : [];
-  const node = nodes[index];
+  const top =
+    given && connectiveOf(given, writer.source, importsOf(writer.source)) ? given : undefined;
+  const items = top ? argumentsOf(top) : given ? [given] : [];
+  return { ...step, where, call, given, top, items };
+}
 
-  if (condition) {
-    const code = conditionCode(condition, table, names);
-    if (node) {
-      writer.change(node.from, node.to, code);
-      syncImports(writer, [node], [condition.operator], DRIZZLE_MODULE);
-    } else if (!given) {
+/**
+ * A condition of the `where` of a read or an update, or of one of its groups. A new one is added
+ * after the last; a first one alone is the argument of `where`, a second makes `and(…)` of both.
+ * A group goes with its last condition; the `and(…)` or `or(…)` of the `where` with its
+ * next-to-last. The names of Drizzle the change writes are imported; those it takes out go when
+ * nothing else reads them.
+ */
+function setCondition(writer: Writer, edit: Extract<DatabaseEdit, { kind: "where" }>) {
+  const { syntax, names, where, call, given, top, items } = whereOf(writer, edit);
+  const { source } = writer;
+  const table = source.of(syntax.table);
+  const count = where.conditions.length;
+  const { index, group, condition } = edit;
+  const valid = (place: number, of: number, adding: boolean) =>
+    Number.isInteger(place) && place >= 0 && (place < of || (place === of && adding));
+
+  /** A new condition or group after the others, the first of the `where` or the second. */
+  const add = (code: string, needed: string[]) => {
+    if (!given) {
       // The first: after the call before `where` in the chain (`from(…)`, `set(…)`).
       const before = syntax.calls.get(syntax.operation === "read" ? "from" : "set") as SyntaxNode;
       writer.change(before.to, before.to, `.where(${code})`);
-      syncImports(writer, [], [condition.operator], DRIZZLE_MODULE);
-    } else if (!inAnd) {
-      writer.change(given.from, given.to, `and(${source.of(given)}, ${code})`);
-      syncImports(writer, [], [condition.operator, "and"], DRIZZLE_MODULE);
+      syncImports(writer, [], needed, DRIZZLE_MODULE);
+    } else if (!top) {
+      writer.change(given.from, given.to, `${where.connective}(${source.of(given)}, ${code})`);
+      syncImports(writer, [], [...needed, where.connective], DRIZZLE_MODULE);
     } else {
-      const last = nodes.at(-1) as SyntaxNode;
+      const last = items.at(-1) as SyntaxNode;
       writer.change(last.to, last.to, `, ${code}`);
-      syncImports(writer, [], [condition.operator], DRIZZLE_MODULE);
+      syncImports(writer, [], needed, DRIZZLE_MODULE);
     }
+  };
+
+  /** The condition or group at `at` among those of the `where`, taken off. */
+  const remove = (at: number) => {
+    const node = items[at];
+    if (!node || !given || !call) return refuse(NOT_THERE);
+    if (count === 1) {
+      if (syntax.operation === "update") refuse(LAST_OF_AN_UPDATE);
+      // `where` goes, from the end of the call before it: its line with it, in a chain.
+      const before = calleeOf(call)?.firstChild as SyntaxNode;
+      writer.change(before.to, call.to, "");
+      syncImports(writer, [given], [], DRIZZLE_MODULE);
+    } else if (count === 2) {
+      // `and(a, b)` without `a` is `b`.
+      const other = items[1 - at] as SyntaxNode;
+      writer.change(given.from, given.to, source.of(other));
+      syncImports(writer, [node, calleeOf(given) as SyntaxNode], [], DRIZZLE_MODULE);
+    } else {
+      removeArgument(writer, items, at);
+      syncImports(writer, [node], [], DRIZZLE_MODULE);
+    }
+  };
+
+  if (group === undefined) {
+    if (!valid(index, count, condition !== undefined)) refuse(NOT_THERE);
+    if (!condition) return remove(index);
+    const code = conditionCode(condition, table, names);
+    const node = items[index];
+    if (!node) return add(code, [condition.operator]);
+    if ("connective" in (where.conditions[index] as object)) {
+      refuse("Les conditions d'un groupe se changent une par une.");
+    }
+    writer.change(node.from, node.to, code);
+    syncImports(writer, [node], [condition.operator], DRIZZLE_MODULE);
     return;
   }
 
-  if (!node || !given || !call) return refuse("Cette étape n'a pas cette condition.");
-  if (count === 1) {
-    if (syntax.operation === "update") {
-      refuse(
-        "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.",
-      );
-    }
-    // `where` goes, from the end of the call before it: its line with it, in a chain.
-    const before = calleeOf(call)?.firstChild as SyntaxNode;
-    writer.change(before.to, call.to, "");
-    syncImports(writer, [given], [], DRIZZLE_MODULE);
-  } else if (count === 2) {
-    // `and(a, b)` without `a` is `b`.
-    const other = nodes[1 - index] as SyntaxNode;
-    writer.change(given.from, given.to, source.of(other));
-    syncImports(writer, [node, and as SyntaxNode], [], DRIZZLE_MODULE);
-  } else {
-    const next = nodes[index + 1];
-    const previous = nodes[index - 1];
-    if (next) writer.change(node.from, next.from, "");
-    else if (previous) writer.change(previous.to, node.to, "");
-    syncImports(writer, [node], [], DRIZZLE_MODULE);
+  if (group === count) {
+    // A new group, with its first condition: the other way from those around it.
+    if (!condition || index !== 0) refuse(NOT_THERE);
+    if (count === 0) refuse("Un groupe se met parmi d'autres conditions : ajoutez-en une d'abord.");
+    const connective = where.connective === "and" ? "or" : "and";
+    const code = `${connective}(${conditionCode(condition, table, names)})`;
+    return add(code, [condition.operator, connective]);
   }
+
+  const held = valid(group, count, false) ? where.conditions[group] : undefined;
+  const node = items[group];
+  if (!held || !("connective" in held) || !node) return refuse("Cette étape n'a pas ce groupe.");
+  const nodes = argumentsOf(node);
+  const size = held.conditions.length;
+  if (!valid(index, size, condition !== undefined)) refuse(NOT_THERE);
+  if (!condition) {
+    if (size === 1) return remove(group);
+    removeArgument(writer, nodes, index);
+    syncImports(writer, [nodes[index] as SyntaxNode], [], DRIZZLE_MODULE);
+    return;
+  }
+  const code = conditionCode(condition, table, names);
+  const old = nodes[index];
+  if (old) writer.change(old.from, old.to, code);
+  else writer.change((nodes.at(-1) as SyntaxNode).to, (nodes.at(-1) as SyntaxNode).to, `, ${code}`);
+  syncImports(writer, old ? [old] : [], [condition.operator], DRIZZLE_MODULE);
+}
+
+/** How the conditions of the `where`, or of one of its groups, hold together: `and`, `or`. */
+function setConnective(writer: Writer, edit: Extract<DatabaseEdit, { kind: "connective" }>) {
+  const { where, top, items } = whereOf(writer, edit);
+  const { group, connective } = edit;
+  if (connective !== "and" && connective !== "or") {
+    refuse(`${String(connective)} ne lie pas des conditions : ce sont « et » ou « ou ».`);
+  }
+  let node: SyntaxNode | undefined;
+  if (group === undefined) {
+    node = top;
+    if (!node) refuse("Une condition seule n'est liée à rien : ajoutez-en une autre.");
+  } else {
+    const held = where.conditions[group];
+    node = held && "connective" in held ? items[group] : undefined;
+    if (!node) refuse("Cette étape n'a pas ce groupe.");
+  }
+  const callee = calleeOf(node) as SyntaxNode;
+  if (writer.source.of(callee) === connective) return;
+  writer.change(callee.from, callee.to, connective);
+  syncImports(writer, [callee], [connective], DRIZZLE_MODULE);
 }
 
 /** A column an insert or an update writes: `.values({ … })`, `.set({ … })`. */

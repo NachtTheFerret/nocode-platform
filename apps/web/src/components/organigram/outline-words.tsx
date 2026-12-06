@@ -1,5 +1,7 @@
 import {
   conditionInWords,
+  type DbCondition,
+  type DbConnective,
   type DbOperation,
   type DbOperator,
   type KeyedNode,
@@ -161,20 +163,30 @@ export const DB_SYMBOLS: Record<DbOperator, string> = {
   lte: "≤",
 };
 
+/** How the conditions of a `where` hold together, as they read: `or` is « ou ». */
+export const DB_CONNECTIVES: Record<DbConnective, string> = { and: "et", or: "ou" };
+
 /** The table a database step names: its name in the database, or its variable. */
 export const tableOfStep = (database: DbOperation) => database.tableName ?? database.table.local;
 
+const conditionWords = ({ column, operator, value }: DbCondition) =>
+  `${column} ${DB_SYMBOLS[operator]} ${value.code}`;
+
 /**
  * What a database step says on its card: its table, then what a row must hold (`où id =
- * orderId`) or how many columns an insert writes.
+ * orderId et (status = "paid" ou total < 3)`) or how many columns an insert writes.
  */
 function databaseDetail(database: DbOperation) {
   const { where, values } = database;
   const conditions =
     where && "conditions" in where && where.conditions.length > 0
       ? `où ${where.conditions
-          .map(({ column, operator, value }) => `${column} ${DB_SYMBOLS[operator]} ${value.code}`)
-          .join(" et ")}`
+          .map((item) =>
+            "connective" in item
+              ? `(${item.conditions.map(conditionWords).join(` ${DB_CONNECTIVES[item.connective]} `)})`
+              : conditionWords(item),
+          )
+          .join(` ${DB_CONNECTIVES[where.connective]} `)}`
       : undefined;
   const count = values && "fields" in values ? values.fields.length : undefined;
   const written =

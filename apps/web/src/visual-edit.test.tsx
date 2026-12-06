@@ -2208,6 +2208,81 @@ export class ChargeOrderWorkflow {
     expect(formats.at(-1)).toContain("    await this.db.update(ordersTable)");
     expect(formats).toHaveLength(5);
   });
+
+  it("puts conditions in a group, as parentheses, and changes how they hold: « et », « ou »", async () => {
+    const screen = await open(CHARGE_ORDER);
+    const card = screen.getByRole("button", { name: /^order Lire une ligne/ });
+    await card.click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    const where = drawer.getByRole("region", { name: "Où" });
+
+    // A group starts with its first condition, the other way from those around it.
+    await where.getByRole("button", { name: "Ajouter un groupe" }).click();
+    await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions("status");
+    const status = where.getByRole("group", { name: "status =", exact: true });
+    await status.getByRole("button", { name: "Valeur fixe" }).click();
+    await status.getByRole("textbox").fill("paid");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('.where(and(eq(ordersTable.id, orderId), or(eq(ordersTable.status, "paid"))))');
+    expect(formats.at(-1)).toContain('import { and, eq, or } from "drizzle-orm";');
+
+    // Its next condition is added in it, and held to the first by « ou ».
+    const group = where.getByRole("group", { name: "Groupe 1" });
+    await group.getByRole("button", { name: "Ajouter une condition au groupe" }).click();
+    await group.getByRole("combobox", { name: "Colonne" }).last().selectOptions("total_cents");
+    await group.getByRole("combobox", { name: "Comparaison" }).last().selectOptions("<");
+    const total = group.getByRole("group", { name: "total_cents <", exact: true });
+    await total.getByRole("button", { name: "Valeur fixe" }).click();
+    await total.getByRole("combobox", { name: "total_cents < : son type" }).selectOptions("number");
+    await total.getByRole("textbox").fill("3");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('or(eq(ordersTable.status, "paid"), lt(ordersTable.total_cents, 3))))');
+    const inGroup = group.getByRole("combobox", {
+      name: "Lien entre les conditions 1 et 2 du groupe 1",
+    });
+    await expect.element(inGroup, SOON).toHaveValue("ou");
+
+    // A link changes the whole of its level: the group's, then the conditions around it.
+    await inGroup.selectOptions("et");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('and(eq(ordersTable.status, "paid"), lt(ordersTable.total_cents, 3))))');
+    expect(formats.at(-1)).toContain('import { and, eq, lt } from "drizzle-orm";');
+    const around = where.getByRole("combobox", {
+      name: "Lien entre les conditions 1 et 2",
+      exact: true,
+    });
+    await around.selectOptions("ou");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        '.where(or(eq(ordersTable.id, orderId), and(eq(ordersTable.status, "paid"), lt(ordersTable.total_cents, 3))))',
+      );
+    expect(formats.at(-1)).toContain('import { and, eq, lt, or } from "drizzle-orm";');
+    // The card says it as it reads, with its parentheses.
+    await expect
+      .poll(() => card.element().textContent, SOON)
+      .toMatch(/orders · où id = orderId ou \(status = "paid" et total_cents < 3\)$/);
+
+    // The group goes with its last condition.
+    await group.getByRole("button", { name: "Retirer la condition sur status" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".where(or(eq(ordersTable.id, orderId), and(lt(ordersTable.total_cents, 3))))");
+    await group.getByRole("button", { name: "Retirer la condition sur total_cents" }).click();
+    // The read's first condition is left alone, as the update's: the sixth write says it.
+    await expect.poll(() => formats.length, SOON).toBe(6);
+    expect(formats.at(-1)).not.toContain("total_cents");
+    expect(formats.at(-1)).toContain('import { eq } from "drizzle-orm";');
+    await expect
+      .element(where.getByRole("group", { name: "Groupe 1" }), SOON)
+      .not.toBeInTheDocument();
+    expect(formats).toHaveLength(6);
+  });
 });
 
 describe("the settings and the documentation of a workflow (V2-workflow-reglages)", () => {

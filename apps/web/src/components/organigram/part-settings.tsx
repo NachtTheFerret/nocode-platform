@@ -268,6 +268,8 @@ export function ChoiceSelect({
   options,
   disabled,
   className,
+  hideLabel = false,
+  title,
   onChoose,
 }: {
   label: string;
@@ -276,6 +278,9 @@ export function ChoiceSelect({
   options: readonly string[];
   disabled: boolean;
   className?: string;
+  /** Its label for a screen reader only: the select says enough where it stands. */
+  hideLabel?: boolean;
+  title?: string;
   onChoose: (next: string) => Promise<string | undefined>;
 }) {
   const id = useId();
@@ -292,13 +297,17 @@ export function ChoiceSelect({
   });
   return (
     <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
-      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+      <label
+        htmlFor={id}
+        className={cn("text-xs font-medium text-muted-foreground", hideLabel && "sr-only")}
+      >
         {label}
       </label>
       <Select
         id={id}
         value={browsed ?? choice}
         disabled={disabled}
+        title={title}
         wrapperClassName={className}
         aria-describedby={error ? `${id}-error` : undefined}
         {...select}

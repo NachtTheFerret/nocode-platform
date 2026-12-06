@@ -1,7 +1,14 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import { argumentsOf, children, findAll, ifBranches, type Source } from "./syntax";
-import type { DbCondition, DbOperation, DbOperator, Reference } from "./types";
+import type {
+  DbCondition,
+  DbConditionGroup,
+  DbConnective,
+  DbOperation,
+  DbOperator,
+  Reference,
+} from "./types";
 import { fieldsOrCode, valueOf } from "./values";
 import { asCodeOf, type ClassInfo, calleeOf, primitiveCall, thisMember } from "./workflow";
 
@@ -9,11 +16,13 @@ import { asCodeOf, type ClassInfo, calleeOf, primitiveCall, thisMember } from ".
 // subset of it, the forms the generator writes (owner, 2026-12-06): a method whose body is one
 // query on the database the class injects, what it does when no row comes back, and what it
 // returns. Anything else is code: a query among other statements, a chain the subset does not
-// have, a `where` with `or`. The writer changes these forms in place (edit-database.ts).
+// have, a `where` with parentheses in parentheses. The writer changes these forms in place
+// (edit-database.ts).
 
 /** Where the operators of a `where` come from. */
 export const DRIZZLE_MODULE = "drizzle-orm";
 const OPERATORS = new Set<string>(["eq", "ne", "gt", "gte", "lt", "lte"]);
+const CONNECTIVES = new Set<string>(["and", "or"]);
 /** The type of the database the generator injects: `private readonly db: Db`. */
 const DATABASE_TYPE = "Db";
 
@@ -263,25 +272,54 @@ function conditionOf(
   };
 }
 
-/** What a `where` asks, condition by condition: one, or several in `and(…)`; its code else. */
+/** `and(…)` or `or(…)` of Drizzle, as the file imports them: how its arguments hold together. */
+export function connectiveOf(
+  node: SyntaxNode | undefined,
+  source: Source,
+  imports: Record<string, string>,
+): DbConnective | undefined {
+  const callee = node?.name === "CallExpression" ? calleeOf(node) : undefined;
+  const name = callee?.name === "VariableName" ? source.of(callee) : undefined;
+  return name !== undefined && CONNECTIVES.has(name) && imports[name] === DRIZZLE_MODULE
+    ? (name as DbConnective)
+    : undefined;
+}
+
+/** `or(eq(…), lt(…))`: conditions in parentheses, each a comparison of a column. */
+function groupOf(
+  node: SyntaxNode,
+  table: string,
+  source: Source,
+  imports: Record<string, string>,
+): DbConditionGroup | undefined {
+  const connective = connectiveOf(node, source, imports);
+  if (!connective) return undefined;
+  const conditions = argumentsOf(node).map((arg) => conditionOf(arg, table, source, imports));
+  return conditions.length > 0 && conditions.every((condition) => condition !== undefined)
+    ? { connective, conditions }
+    : undefined;
+}
+
+/**
+ * What a `where` asks, condition by condition: one, or those of the `and(…)` or `or(…)` it is,
+ * each a condition or a group of them; its code else.
+ */
 function whereOf(
   where: SyntaxNode | undefined,
   table: string,
   source: Source,
   imports: Record<string, string>,
 ): NonNullable<DbOperation["where"]> {
-  if (!where) return { conditions: [] };
+  if (!where) return { connective: "and", conditions: [] };
   const one = conditionOf(where, table, source, imports);
-  if (one) return { conditions: [one] };
-  const callee = where.name === "CallExpression" ? calleeOf(where) : undefined;
-  if (
-    callee?.name === "VariableName" &&
-    source.of(callee) === "and" &&
-    imports.and === DRIZZLE_MODULE
-  ) {
-    const conditions = argumentsOf(where).map((arg) => conditionOf(arg, table, source, imports));
+  if (one) return { connective: "and", conditions: [one] };
+  const connective = connectiveOf(where, source, imports);
+  if (connective) {
+    const conditions = argumentsOf(where).map(
+      (arg) => conditionOf(arg, table, source, imports) ?? groupOf(arg, table, source, imports),
+    );
     if (conditions.length > 0 && conditions.every((condition) => condition !== undefined)) {
-      return { conditions: conditions as DbCondition[] };
+      return { connective, conditions };
     }
   }
   return { code: source.of(where).trim() };

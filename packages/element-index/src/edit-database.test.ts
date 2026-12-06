@@ -80,6 +80,12 @@ const applied = (key: string, edit: (at: number) => Edit, text = STOCK) => {
 const where =
   (index: number, condition?: Extract<Edit, { kind: "where" }>["condition"]) => (at: number) =>
     ({ kind: "where", at, index, condition }) as const;
+const inGroup =
+  (group: number, index: number, condition?: Extract<Edit, { kind: "where" }>["condition"]) =>
+  (at: number) =>
+    ({ kind: "where", at, group, index, condition }) as const;
+const holding = (connective: "and" | "or", group?: number) => (at: number) =>
+  ({ kind: "connective", at, connective, ...(group === undefined ? {} : { group }) }) as const;
 const column = (name: string, value?: { reference: string } | { fixed: string }) => (at: number) =>
   ({ kind: "field", in: "values", at, name, value }) as const;
 const noRow = (fail?: { status?: number; message?: string }) => (at: number) =>
@@ -102,6 +108,7 @@ describe("the conditions the writer writes", () => {
     // `eq` is still read by the update: it stays.
     expect(lineWith(set, "drizzle-orm")).toBe('import { eq, ne } from "drizzle-orm";');
     expect(databaseOf(set, "order")?.where).toEqual({
+      connective: "and",
       conditions: [
         {
           column: "customer_email",
@@ -129,6 +136,7 @@ describe("the conditions the writer writes", () => {
       '.where(and(eq(ordersTable.id, orderId), gte(ordersTable.total_cents, 10), eq(ordersTable.status, "paid")))',
     );
     expect(databaseOf(three, "order")?.where).toEqual({
+      connective: "and",
       conditions: [
         expect.objectContaining({ column: "id", operator: "eq" }),
         expect.objectContaining({ column: "total_cents", operator: "gte" }),
@@ -160,7 +168,7 @@ describe("the conditions the writer writes", () => {
     const none = applied("order", where(0), one);
     expect(none).toContain("      .from(ordersTable)\n      .limit(1);");
     expect(lineWith(none, "drizzle-orm")).toBe('import { eq } from "drizzle-orm";');
-    expect(databaseOf(none, "order")?.where).toEqual({ conditions: [] });
+    expect(databaseOf(none, "order")?.where).toEqual({ connective: "and", conditions: [] });
     // And the first again: after `from`.
     const again = applied(
       "order",
@@ -207,6 +215,118 @@ describe("the conditions the writer writes", () => {
     expect(databaseOf(more, "save")).toBeUndefined();
     expect(apply("save", column("total_cents", { fixed: "0" }), more)).toEqual({
       refused: "Des colonnes à écrire sont celles d'une insertion ou d'une mise à jour.",
+    });
+  });
+});
+
+describe("the groups of conditions the writer writes", () => {
+  const paid = { column: "status", operator: "eq", value: { fixed: "paid" } } as const;
+  const few = { column: "total_cents", operator: "lt", value: { fixed: 3 } } as const;
+  /** The read `order` with a group of two conditions after its first. */
+  const GROUPED = STOCK.replace(
+    'import { eq } from "drizzle-orm";',
+    'import { and, eq, lt, or } from "drizzle-orm";',
+  ).replace(
+    ".where(eq(ordersTable.id, orderId))",
+    '.where(and(eq(ordersTable.id, orderId), or(eq(ordersTable.status, "paid"), lt(ordersTable.total_cents, 3))))',
+  );
+
+  it("starts a group the other way, writes its conditions, and changes how each holds", () => {
+    const started = applied("order", inGroup(1, 0, paid));
+    expect(lineWith(started, ".where(")).toBe(
+      '.where(and(eq(ordersTable.id, orderId), or(eq(ordersTable.status, "paid"))))',
+    );
+    expect(lineWith(started, "drizzle-orm")).toBe('import { and, eq, or } from "drizzle-orm";');
+    const two = applied("order", inGroup(1, 1, few), started);
+    expect(lineWith(two, ".where(")).toBe(lineWith(GROUPED, ".where("));
+    expect(lineWith(two, "drizzle-orm")).toBe('import { and, eq, lt, or } from "drizzle-orm";');
+    expect(databaseOf(two, "order")?.where).toEqual({
+      connective: "and",
+      conditions: [
+        expect.objectContaining({ column: "id" }),
+        {
+          connective: "or",
+          conditions: [
+            expect.objectContaining({ column: "status", operator: "eq" }),
+            expect.objectContaining({ column: "total_cents", operator: "lt" }),
+          ],
+        },
+      ],
+    });
+
+    const set = applied("order", inGroup(1, 0, { ...paid, operator: "ne" }), GROUPED);
+    expect(lineWith(set, ".where(")).toContain('or(ne(ordersTable.status, "paid"), lt(');
+    // `eq` stays: the first condition and the update read it.
+    expect(lineWith(set, "drizzle-orm")).toBe('import { and, eq, lt, ne, or } from "drizzle-orm";');
+
+    const both = applied("order", holding("and", 1), GROUPED);
+    expect(lineWith(both, ".where(")).toContain(', and(eq(ordersTable.status, "paid"), lt(');
+    expect(lineWith(both, "drizzle-orm")).toBe('import { and, eq, lt } from "drizzle-orm";');
+    const either = applied("order", holding("or"), GROUPED);
+    expect(lineWith(either, ".where(")).toMatch(
+      /^\.where\(or\(eq\(ordersTable\.id, orderId\), or\(/,
+    );
+    expect(databaseOf(either, "order")?.where).toMatchObject({ connective: "or" });
+    expect(lineWith(either, "drizzle-orm")).toBe('import { eq, lt, or } from "drizzle-orm";');
+    // Already so: nothing to write.
+    expect(apply("order", holding("and"), GROUPED)).toBe(GROUPED);
+  });
+
+  it("takes a group's conditions off, and the group with its last", () => {
+    const one = applied("order", inGroup(1, 0), GROUPED);
+    expect(lineWith(one, ".where(")).toBe(
+      ".where(and(eq(ordersTable.id, orderId), or(lt(ordersTable.total_cents, 3))))",
+    );
+    const none = applied("order", inGroup(1, 0), one);
+    expect(lineWith(none, ".where(")).toBe(".where(eq(ordersTable.id, orderId))");
+    expect(lineWith(none, "drizzle-orm")).toBe('import { eq } from "drizzle-orm";');
+    // A whole group by its place among the conditions; the first, and the group holds them all.
+    expect(lineWith(applied("order", where(1), GROUPED), ".where(")).toBe(
+      ".where(eq(ordersTable.id, orderId))",
+    );
+    const left = applied("order", where(0), GROUPED);
+    expect(lineWith(left, ".where(")).toBe(
+      '.where(or(eq(ordersTable.status, "paid"), lt(ordersTable.total_cents, 3)))',
+    );
+    expect(databaseOf(left, "order")?.where).toMatchObject({
+      connective: "or",
+      conditions: [{ column: "status" }, { column: "total_cents" }],
+    });
+  });
+
+  it("refuses a group alone, a group changed as one condition, and what is not there", () => {
+    const bare = STOCK.replace("\n      .where(eq(ordersTable.id, orderId))", "");
+    expect(apply("order", inGroup(0, 0, paid), bare)).toEqual({
+      refused: "Un groupe se met parmi d'autres conditions : ajoutez-en une d'abord.",
+    });
+    expect(apply("order", where(1, paid), GROUPED)).toEqual({
+      refused: "Les conditions d'un groupe se changent une par une.",
+    });
+    expect(apply("order", inGroup(0, 0, paid), GROUPED)).toEqual({
+      refused: "Cette étape n'a pas ce groupe.",
+    });
+    expect(apply("order", inGroup(1, 3, paid), GROUPED)).toEqual({
+      refused: "Cette étape n'a pas cette condition.",
+    });
+    expect(apply("order", holding("or"))).toEqual({
+      refused: "Une condition seule n'est liée à rien : ajoutez-en une autre.",
+    });
+    expect(
+      apply("order", (at) => ({ kind: "connective", at, connective: "xor" as "or" }), GROUPED),
+    ).toEqual({
+      refused: "xor ne lie pas des conditions : ce sont « et » ou « ou ».",
+    });
+    // An update whose only condition is in a group keeps it.
+    const kept = STOCK.replace(
+      'import { eq } from "drizzle-orm";',
+      'import { and, eq, or } from "drizzle-orm";',
+    ).replace(
+      ".where(eq(productsTable.id, orderId))",
+      ".where(and(or(eq(productsTable.id, orderId))))",
+    );
+    expect(apply("mark", inGroup(0, 0), kept)).toEqual({
+      refused:
+        "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.",
     });
   });
 });

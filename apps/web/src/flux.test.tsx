@@ -215,6 +215,28 @@ describe("the Flux of an environment", () => {
       .toHaveAttribute("aria-pressed", "true");
   });
 
+  it("widens the panel of a choice by its edge, and keeps that width for the next choice", async () => {
+    const screen = await renderApp(`${flux}?sel=${encodeURIComponent("event:order.paid")}`);
+    const width = (name: string) =>
+      screen.getByRole("region", { name }).element().getBoundingClientRect().width;
+    const panel = screen.getByRole("region", { name: "order.paid" });
+    await expect.element(panel).toBeVisible();
+    const own = width("order.paid");
+
+    panel.getByRole("separator", { name: "Largeur du détail" }).element().focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    // Within a pixel: the width it starts from is rounded.
+    await expect.poll(() => Math.abs(width("order.paid") - own - 16)).toBeLessThanOrEqual(1);
+    await screen.unmount();
+
+    const next = await renderApp(`${flux}?sel=${encodeURIComponent("wf:shipping/ship-order")}`, {
+      keepPreferences: true,
+    });
+    await expect.element(next.getByRole("region", { name: "ship-order" })).toBeVisible();
+    const kept = next.getByRole("region", { name: "ship-order" }).element();
+    expect(Math.abs(kept.getBoundingClientRect().width - own - 16)).toBeLessThanOrEqual(1);
+  });
+
   it("says what emits, starts and waits for an event", async () => {
     const screen = await renderApp(`${flux}?sel=${encodeURIComponent("event:order.paid")}`);
     const panel = screen.getByRole("region", { name: "order.paid" });

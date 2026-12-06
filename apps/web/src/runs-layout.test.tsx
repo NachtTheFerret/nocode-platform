@@ -191,6 +191,36 @@ describe("the runs on a laptop", () => {
   });
 });
 
+describe("the width of the pane", () => {
+  it("follows its edge, the list giving it the room beside it, and holds over the list on a tablet", async () => {
+    await screenOf(1440, 900);
+    const screen = await renderApp(`${page}?run=${RUN}`);
+    await expect
+      .element(pane(screen).getByRole("heading", { name: "fulfill-order" }))
+      .toBeVisible();
+    const width = (pane: Element) => pane.getBoundingClientRect().width;
+    const own = width(pane(screen).element());
+    const list = width(listBox());
+
+    screen.getByRole("separator", { name: "Largeur du panneau du run" }).element().focus();
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+
+    // Within a pixel: the width it starts from is rounded.
+    await expect
+      .poll(() => Math.abs(width(pane(screen).element()) - own - 48))
+      .toBeLessThanOrEqual(1);
+    expect(Math.abs(width(listBox()) - list + 48)).toBeLessThanOrEqual(1);
+    await screen.unmount();
+
+    await screenOf(1024, 768);
+    const tablet = await renderApp(`${page}?run=${RUN}`, { keepPreferences: true });
+    await expect
+      .element(pane(tablet).getByRole("heading", { name: "fulfill-order" }))
+      .toBeVisible();
+    expect(Math.abs(width(pane(tablet).element()) - own - 48)).toBeLessThanOrEqual(1);
+  });
+});
+
 describe("the motion of the list", () => {
   /** What moves on the page now, by name. */
   const moving = () =>

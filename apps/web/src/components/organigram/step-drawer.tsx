@@ -7,6 +7,7 @@ import { describe, lines } from "#src/components/organigram/outline-words";
 import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
 import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
 import { Button } from "#src/components/ui/button";
+import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { IconButton } from "#src/components/ui/icon-button";
 import { cn } from "#src/lib/utils";
 
@@ -113,6 +114,7 @@ export function StepDrawer({
   const { icon: Icon, type, title, detail } = describe(node);
   // Supprimer asks first; why it could not be removed.
   const [confirming, setConfirming] = useState(false);
+  const size = useDrawerWidth("step");
   const [removal, setRemoval] = useState<string>();
   const [removing, setRemoving] = useState(false);
   // The focus goes into the question, on its safe answer, and back to Supprimer when it is not
@@ -161,7 +163,9 @@ export function StepDrawer({
     <aside
       aria-label={`${title} · ${type}`}
       className="absolute inset-y-0 right-0 z-10 flex w-[25rem] max-w-full flex-col border-l bg-popover shadow-lg"
+      style={{ width: size.width }}
     >
+      <DrawerEdge label="Largeur du détail" size={size} />
       <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-4">
         <span className="flex size-6 items-center justify-center rounded-md border bg-muted">
           <Icon aria-hidden className="size-3.5" />

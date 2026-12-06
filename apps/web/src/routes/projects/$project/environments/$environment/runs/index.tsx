@@ -1,6 +1,6 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
 import { z } from "zod";
 
 import {
@@ -27,6 +27,7 @@ import { RunsToolbar } from "#src/components/runs/runs-toolbar";
 import { useHeldRows } from "#src/components/runs/use-held-rows";
 import { useRunsKeys } from "#src/components/runs/use-runs-keys";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
+import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { useChanged, useChanges } from "#src/lib/changes";
 import { lastUpOf } from "#src/lib/environment";
 import { focusPageHeading, focusRun, runElement } from "#src/lib/focus";
@@ -272,6 +273,8 @@ function RunsList({
   // with it (a link): a phone has none.
   const peeking = query.run !== undefined && !phone;
   const opened = useChanged(peeking) && peeking;
+  // The width the viewer gave the pane, over the list or beside it; its own until then.
+  const pane = useDrawerWidth("run");
 
   const crumbs = environmentCrumbs(
     ids,
@@ -298,8 +301,14 @@ function RunsList({
         className={cn(
           "grid grid-cols-1",
           pageColumn.wide,
-          peeking && "xl:grid-cols-[minmax(0,1fr)_24rem] 2xl:grid-cols-[minmax(0,1fr)_28rem]",
+          peeking &&
+            "xl:grid-cols-[minmax(0,1fr)_var(--pane-w,24rem)] 2xl:grid-cols-[minmax(0,1fr)_var(--pane-w,28rem)]",
         )}
+        style={
+          pane.width === undefined
+            ? undefined
+            : ({ "--pane-w": `${pane.width}px` } as CSSProperties)
+        }
       >
         <PageBody className="min-w-0 gap-3">
           <RunsToolbar
@@ -392,7 +401,7 @@ function RunsList({
               // Its edge drawn twice, in both themes: its border (that of the pane), stronger than
               // between two blocks, and a shadow cast on the list, as dark as the dark ground needs
               // to show it. Never a page cut in two.
-              "fixed top-(--header-h) right-0 bottom-0 z-20 w-[min(28rem,calc(100vw-4rem))] bg-card pr-(--safe-right) pb-(--safe-bottom) shadow-[-16px_0_40px_-8px_var(--pane-shadow)] [--pane-shadow:var(--edge-shadow)] *:border-input/50 dark:[--pane-shadow:oklch(0_0_0/0.85)]",
+              "fixed top-(--header-h) right-0 bottom-0 z-20 w-[min(var(--pane-w,28rem),calc(100vw-4rem))] bg-card pr-(--safe-right) pb-(--safe-bottom) shadow-[-16px_0_40px_-8px_var(--pane-shadow)] [--pane-shadow:var(--edge-shadow)] *:border-input/50 dark:[--pane-shadow:oklch(0_0_0/0.85)]",
               // Beside it from `xl`, as tall as the screen under the header, a block among the others.
               // Where the column is narrower than the page (from 100rem), it ends short of the right
               // edge of the screen: its border closes that side too.
@@ -400,6 +409,7 @@ function RunsList({
               opened && "animate-peek-in",
             )}
           >
+            <DrawerEdge label="Largeur du panneau du run" size={pane} />
             <RunPeek
               place={ids}
               runId={query.run!}

@@ -7,6 +7,7 @@ import { lookOf } from "#src/components/sidebar-place";
 import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
+import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { Kbd } from "#src/components/ui/kbd";
 import { lastUpOf } from "#src/lib/environment";
 import { countOf, formatCount } from "#src/lib/format";
@@ -114,6 +115,7 @@ export function FluxPanel({
   onNudge?: (dx: number, dy: number) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const size = useDrawerWidth("flux");
   const key = choice?.key;
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -271,7 +273,9 @@ export function FluxPanel({
     <section
       aria-labelledby="flux-choice"
       className="absolute top-0 right-0 flex h-full w-[22.5rem] max-w-full flex-col border-l bg-popover shadow-lg"
+      style={{ width: size.width }}
     >
+      <DrawerEdge label="Largeur du détail" size={size} />
       <div className="flex items-start gap-2 border-b p-3">
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-xs text-muted-foreground">{kind}</span>

@@ -223,6 +223,27 @@ describe("the organigramme of a workflow", () => {
     expect(getPreferences().editorView).toBe("code");
   });
 
+  it("widens the drawer of a part by its edge, and opens it again at that width", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(SHIP_ORDER);
+    await screen.getByRole("button", { name: /cool_down Dormir/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    await expect.element(drawer).toBeVisible();
+    const width = () => drawer.element().getBoundingClientRect().width;
+    const own = width();
+
+    drawer.getByRole("separator", { name: "Largeur du détail" }).element().focus();
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    // Within a pixel: the width it starts from is rounded.
+    await expect.poll(() => Math.abs(width() - own - 32)).toBeLessThanOrEqual(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: /cool_down Dormir/ }).click();
+    await expect.element(drawer).toBeVisible();
+    expect(Math.abs(width() - own - 32)).toBeLessThanOrEqual(1);
+  });
+
   it("opens in the view chosen last, and keeps a new choice", async () => {
     setPreferences({ editorView: "code" });
     const screen = await open(SHIP_ORDER);

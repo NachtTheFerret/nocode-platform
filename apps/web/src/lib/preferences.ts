@@ -2,8 +2,9 @@ import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
 // What each viewer sets for themselves, kept in this browser: the theme, the density, how dates
-// and durations read, the live refresh, the shortcuts, the columns of the tables. A field that
-// does not read (an older version, a hand edit) falls back to its default alone.
+// and durations read, the live refresh, the shortcuts, the columns of the tables, the width of the
+// drawers. A field that does not read (an older version, a hand edit) falls back to its default
+// alone.
 
 export const PREFERENCES_KEY = "nocode.preferences";
 
@@ -48,6 +49,17 @@ export const preferencesSchema = z.object({
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /** The layout of each table, by its id. */
   tables: z.record(z.string(), columnsSchema).catch({}),
+  /** The width in pixels the viewer gave a drawer, by its id: one that does not read is dropped. */
+  drawers: z
+    .record(z.string(), z.unknown())
+    .transform((widths) =>
+      Object.fromEntries(
+        Object.entries(widths).filter(
+          (entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > 0,
+        ),
+      ),
+    )
+    .catch({}),
   /**
    * Who commits from the editor (ADR 0020): kept in this browser until the tool has accounts.
    * Empty until the viewer gives them.
@@ -158,6 +170,14 @@ export function setTablePreferences(table: string, change: Partial<ColumnPrefere
 export function resetTablePreferences(table: string) {
   setPreferences({
     tables: Object.fromEntries(Object.entries(current.tables).filter(([id]) => id !== table)),
+  });
+}
+
+/** A drawer at `width`, or back to its own width (`undefined`): its entry goes. */
+export function setDrawerWidth(drawer: string, width: number | undefined) {
+  const others = Object.entries(current.drawers).filter(([id]) => id !== drawer);
+  setPreferences({
+    drawers: Object.fromEntries(width === undefined ? others : [...others, [drawer, width]]),
   });
 }
 

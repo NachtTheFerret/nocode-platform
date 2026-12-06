@@ -343,6 +343,17 @@ accepté de le dire ainsi.
   nommer. Les noms du fichier (un import, une table, un événement) ne sont pas demandés : leurs
   membres ne sont pas des données du run. Les champs de l'entrée que l'index connaît restent
   proposés sans TypeScript. Un champ d'un champ (`label.body.id`) se tape.
+- **Les entrées d'une étape** : le tiroir d'une étape écrite en méthode montre, sous « Entrées », ce
+  que son appel lui donne (`this.label(input.order_id, missing)`), argument par argument, chacun
+  sous le paramètre qu'il remplit, avec son type, et chacun une valeur écrite à sa place dans
+  l'appel. Ses noms sont ceux de l'endroit de l'appel, pas ceux de la méthode. Un paramètre que
+  l'appel laisse se donne après le dernier argument ; un paramètre plus loin attend ceux d'avant.
+  Une fonction injectée (`this.invoices.send(…)`) a ses paramètres dans son fichier, que le
+  lecteur d'un fichier ne voit pas : ses entrées vont par leur place, et seules celles que l'appel
+  donne se changent. Des arguments étalés, ou une méthode qui prend un paramètre du reste, restent
+  à la vue Code ; l'étape qui en défait une autre n'a pas d'entrées, le moteur l'appelle avec ce
+  qu'il lui donne. Il n'y a pas d'appel de workflow : un workflow démarre par un événement
+  (ADR 0023).
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

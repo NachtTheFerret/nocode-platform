@@ -1868,6 +1868,91 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     expect(formats).toHaveLength(3);
   });
 
+  it("writes the inputs of a step's call under its parameters, with the names of the call's place", async () => {
+    chargeOrder = CHARGE.replace(
+      "await this.charge();",
+      "await this.charge(input.order_id);",
+    ).replace("async charge() {}", "async charge(orderId: string, amount?: number) {}");
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^charge Étape de code/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "charge · Étape de code" });
+    const inputs = drawer.getByRole("region", { name: "Entrées" });
+    const orderId = inputs.getByRole("group", { name: "orderId", exact: true });
+    await expect.element(orderId.getByRole("combobox")).toHaveValue("input.order_id");
+    await expect.element(orderId.getByRole("combobox")).toHaveAccessibleDescription("Type string");
+
+    // Left out by the call: given after the last input.
+    const amount = inputs.getByRole("group", { name: "amount", exact: true });
+    await expect.element(amount.getByRole("combobox")).toHaveValue("");
+    await amount.getByRole("button", { name: "Valeur fixe" }).click();
+    await amount.getByRole("combobox", { name: "amount : son type" }).selectOptions("number");
+    await amount.getByRole("textbox").fill("250");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("await this.charge(input.order_id, 250);");
+    await expect.poll(() => saves.at(-1), SOON).toContain("this.charge(input.order_id, 250)");
+    expect(formats).toHaveLength(1);
+
+    // The parameter is a name of the method, not of the place of the call.
+    await orderId.getByRole("combobox").fill("orderId");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(
+        drawer.getByText("L'entrée orderId : orderId n'est pas un nom connu à cet endroit."),
+        SOON,
+      )
+      .toBeVisible();
+    expect(formats).toHaveLength(1);
+  });
+
+  it("shows the inputs of a function by their place, and inputs written otherwise as code", async () => {
+    chargeOrder = CHARGE.replace(
+      'import { Step } from "@repo/workflow";',
+      'import { Step } from "@repo/workflow";\nimport { Invoices } from "#src/billing/functions/invoices.function";',
+    )
+      .replace(
+        "  async run(",
+        "  constructor(private readonly invoices: Invoices) {}\n\n  async run(",
+      )
+      .replace(
+        "await this.charge();",
+        "await this.invoices.send(input.order_id);\n    await this.charge(...[input.order_id]);",
+      )
+      .replace("async charge() {}", "async charge(orderId: string) {}");
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^send Fonction/ }).click();
+    const sent = screen
+      .getByRole("complementary", { name: "send · Fonction" })
+      .getByRole("region", { name: "Entrées" });
+    await expect
+      .element(
+        sent.getByText(
+          "Par leur place : les noms des paramètres sont dans le fichier de la fonction.",
+        ),
+      )
+      .toBeVisible();
+    const first = sent.getByRole("group", { name: "Entrée 1", exact: true });
+    await expect.element(first.getByRole("combobox")).toHaveValue("input.order_id");
+    await first.getByRole("button", { name: "Expression" }).click();
+    await first.getByRole("textbox").fill("input.order_id.trim()");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("await this.invoices.send(input.order_id.trim());");
+
+    await screen.getByRole("button", { name: /^charge Étape de code/ }).click();
+    const charged = screen
+      .getByRole("complementary", { name: "charge · Étape de code" })
+      .getByRole("region", { name: "Entrées" });
+    await expect
+      .element(
+        charged.getByText("Écrit en code : (...[input.order_id]). Modifiez-les dans la vue Code."),
+      )
+      .toBeVisible();
+    await expect.element(charged.getByRole("group")).not.toBeInTheDocument();
+  });
+
   it("offers the headers a step may send, not those the engine sends", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();

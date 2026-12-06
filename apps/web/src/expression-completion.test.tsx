@@ -625,6 +625,30 @@ describe("the completion of an expression in the drawer", () => {
     expect(crashes).toEqual([]);
   });
 
+  it("completes an input of a step's call where the call is: with the names of run, not those of the step", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const orderId = screen
+      .getByRole("complementary", { name: "label · Appel HTTP" })
+      .getByRole("region", { name: "Entrées" })
+      .getByRole("group", { name: "orderId", exact: true });
+    await orderId.getByRole("button", { name: "Expression" }).click();
+    await orderId.getByRole("textbox").fill("input.");
+
+    await expect.poll(options, SOON).toEqual(["amount", "order_id"]);
+    const asked = questions().at(-1)!;
+    const expected = copyOf(
+      { kind: "argument", at: atOf("step"), index: 0, value: sentinel },
+      "input.",
+    );
+    expect(asked.text).toBe(expected.text);
+    expect(asked.params?.position).toEqual(expected.position);
+    expect(asked.text?.split("\n")[asked.params!.position!.line]).toBe(
+      "    const label = await this.label(input.);",
+    );
+    expect(formats).toEqual([]);
+  });
+
   it("offers what a step written as a method can read: its parameters", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();

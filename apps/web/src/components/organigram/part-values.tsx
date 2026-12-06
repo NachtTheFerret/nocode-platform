@@ -5,6 +5,8 @@ import type {
   HttpRequest,
   OutlineNode,
   ScopeName,
+  StepInput,
+  StepInputs,
   Value,
   ValueInput,
 } from "@repo/element-index";
@@ -955,6 +957,92 @@ function RequestValues({
   );
 }
 
+/** A parameter written as a plain name: `orderId`, not `{ id, total }`. */
+const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
+
+/** An input under the name of its parameter, or its place when it has none to show. */
+function inputLabel(input: StepInput, index: number) {
+  return input.name !== undefined && PLAIN_NAME.test(input.name)
+    ? input.name
+    : `Entrée ${index + 1}`;
+}
+
+/** The parameter as the method writes it, when its label does not say it: its type, its pattern. */
+function inputHint(input: StepInput): ReactNode {
+  if (input.name !== undefined && !PLAIN_NAME.test(input.name)) {
+    const written = input.type === undefined ? input.name : `${input.name}: ${input.type}`;
+    return (
+      <>
+        Paramètre <code className="font-mono">{written}</code>
+      </>
+    );
+  }
+  return input.type === undefined ? undefined : (
+    <>
+      Type <code className="font-mono">{input.type}</code>
+    </>
+  );
+}
+
+/**
+ * What the call of a step written as a method gives it, input by input, under the parameters of
+ * its method; a function's are in its own file, so its inputs go by their place.
+ */
+function CallInputs({
+  inputs,
+  ofFunction,
+  part,
+  names,
+  inputFields,
+  disabled,
+  completeAt,
+  onEdit,
+}: {
+  inputs: StepInputs;
+  /** A function the class injects: the names of its parameters are not read. */
+  ofFunction: boolean;
+  part: PartAt;
+  names: readonly ScopeName[];
+  inputFields: readonly string[];
+  disabled: boolean;
+  completeAt?: CompleteAt | undefined;
+  onEdit: MakeEdit;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
+      <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
+        Entrées
+      </h3>
+      {"code" in inputs ? (
+        <InCode code={inputs.code} then="Modifiez-les dans la vue Code." />
+      ) : (
+        <>
+          {ofFunction && (
+            <p className="-mt-1 text-xs text-muted-foreground">
+              Par leur place : les noms des paramètres sont dans le fichier de la fonction.
+            </p>
+          )}
+          {inputs.values.map((input, index) => (
+            <div key={index} data-input={index} className="rounded-md border p-2">
+              <ValueEditor
+                label={inputLabel(input, index)}
+                value={input.value}
+                names={names}
+                inputFields={inputFields}
+                hint={inputHint(input)}
+                disabled={disabled}
+                complete={completeAt?.((value) => ({ kind: "argument", ...part, index, value }))}
+                onCommit={(value) => onEdit({ kind: "argument", ...part, index, value })}
+              />
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Where the values of a part read their names: an HTTP step's call, or the part itself. */
 const placeOfValues = (node: OutlineNode) =>
   node.kind === "step" && node.request ? node.request.at.from : node.at.from;
@@ -968,7 +1056,8 @@ export const hasValues = (node: OutlineNode) =>
   (node.kind === "if" && node.test !== undefined && node.checks.length === 0 && !node.calls) ||
   node.kind === "emit" ||
   node.kind === "wait" ||
-  (node.kind === "step" && node.request !== undefined && !node.calls);
+  (node.kind === "step" &&
+    ((node.request !== undefined && !node.calls) || node.inputs !== undefined));
 
 /** The values of a part, as fields of its drawer; none for a part that has none. */
 export function PartValues({
@@ -990,6 +1079,13 @@ export function PartValues({
 }) {
   const offset = placeOfValues(node);
   const names = useMemo(() => context.namesAt(offset), [context, offset]);
+  // The inputs of a step are given where it is called; an HTTP step's request reads the names of
+  // its method, its parameters among them.
+  const call = node.at.from;
+  const callNames = useMemo(
+    () => (call === offset ? names : context.namesAt(call)),
+    [context, names, call, offset],
+  );
   const { inputFields, completeAt } = context;
   if (!hasValues(node)) return null;
   switch (node.kind) {
@@ -1036,18 +1132,34 @@ export function PartValues({
         />
       );
     case "step":
-      return node.request ? (
-        <RequestValues
-          request={node.request}
-          part={part}
-          names={names}
-          inputFields={inputFields}
-          readOnly={readOnly}
-          disabled={disabled}
-          completeAt={completeAt}
-          onEdit={onEdit}
-        />
-      ) : null;
+      return (
+        <>
+          {node.inputs && (
+            <CallInputs
+              inputs={node.inputs}
+              ofFunction={node.calls !== undefined}
+              part={part}
+              names={callNames}
+              inputFields={inputFields}
+              disabled={disabled}
+              completeAt={completeAt}
+              onEdit={onEdit}
+            />
+          )}
+          {node.request && !node.calls && (
+            <RequestValues
+              request={node.request}
+              part={part}
+              names={names}
+              inputFields={inputFields}
+              readOnly={readOnly}
+              disabled={disabled}
+              completeAt={completeAt}
+              onEdit={onEdit}
+            />
+          )}
+        </>
+      );
     default:
       return null;
   }

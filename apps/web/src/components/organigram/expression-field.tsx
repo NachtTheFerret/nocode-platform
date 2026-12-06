@@ -18,10 +18,12 @@ import {
   TRIGGERS,
   wordStart,
 } from "#src/components/organigram/expression-completion";
+import { KindChip, Matched } from "#src/components/ui/completion";
 import { Input } from "#src/components/ui/input";
 import { menuItem } from "#src/components/ui/menu";
 import { STATUS_TEXT } from "#src/components/use-language-server";
 import { announce } from "#src/lib/announce";
+import { offsetInField, placeUnder } from "#src/lib/text-offset";
 import { cn } from "#src/lib/utils";
 
 // The field of an expression in the drawer, with what TypeScript proposes as it is typed (ADR
@@ -453,6 +455,21 @@ export function ExpressionField({
     const maxHeight = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, (up ? above : below) - 8));
     setPlacement((now) => (now.up === up && now.maxHeight === maxHeight ? now : { up, maxHeight }));
   }, [open, shown.length]);
+  // Under the word being completed, not at the start of the field: the list follows the typing.
+  const listbox = useRef<HTMLDivElement>(null);
+  const [left, setLeft] = useState(0);
+  const wordFrom = offer?.start;
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!open || wordFrom === undefined || !element || !listbox.current) return;
+    setLeft(
+      placeUnder(
+        offsetInField(element, wordFrom),
+        listbox.current.offsetWidth,
+        element.offsetWidth,
+      ),
+    );
+  }, [open, wordFrom, held, shown.length]);
   useLayoutEffect(() => {
     if (!open || active < 0) return;
     document.getElementById(`${id}-proposition-${active}`)?.scrollIntoView({ block: "nearest" });
@@ -482,14 +499,15 @@ export function ExpressionField({
       />
       {open && (
         <div
+          ref={listbox}
           role="listbox"
           id={`${id}-propositions`}
           aria-label={`${label} : propositions`}
           // The focus stays in the field: a click takes a proposition, and nothing more.
           onMouseDown={(event) => event.preventDefault()}
-          style={{ maxHeight: placement.maxHeight }}
+          style={{ maxHeight: placement.maxHeight, left }}
           className={cn(
-            "absolute inset-x-0 z-50 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
+            "absolute z-50 w-max max-w-full min-w-48 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
             placement.up ? "bottom-full mb-1" : "top-full mt-1",
           )}
         >
@@ -504,7 +522,10 @@ export function ExpressionField({
               className={cn(menuItem, "font-mono text-xs hover:bg-accent")}
               onClick={() => pick(item)}
             >
-              {item.label}
+              {item.kind && <KindChip kind={item.kind} />}
+              <span className="min-w-0 truncate">
+                <Matched label={item.label} typed={held.slice(item.from, caret)} />
+              </span>
             </div>
           ))}
         </div>

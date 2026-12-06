@@ -1,6 +1,20 @@
-import { Search } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import {
+  ArrowDownUp,
+  CalendarClock,
+  CircleDot,
+  Clock,
+  type LucideIcon,
+  ListOrdered,
+  Search,
+  Tag,
+  Timer,
+  TriangleAlert,
+  Workflow,
+} from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
+import { RunStatusIcon } from "#src/components/status";
+import { Matched } from "#src/components/ui/completion";
 import {
   BAR_KEYS,
   DURATIONS,
@@ -13,21 +27,42 @@ import {
   type RunQuery,
   STATUS_WORDS,
 } from "#src/lib/run-query";
+import { offsetInField, placeUnder } from "#src/lib/text-offset";
 import { cn } from "#src/lib/utils";
 
+/** What each key of the bar filters on, and its icon: the list says it beside the key. */
+const KEY_HINTS: Record<string, { icon: LucideIcon; hint: string }> = {
+  statut: { icon: CircleDot, hint: "Statut du run" },
+  workflow: { icon: Workflow, hint: "Workflow lancé" },
+  version: { icon: Tag, hint: "Version du workflow" },
+  depuis: { icon: Clock, hint: "Démarré depuis" },
+  avant: { icon: CalendarClock, hint: "Démarré avant" },
+  durée: { icon: Timer, hint: "Durée du run" },
+  étape: { icon: ListOrdered, hint: "Étape du run" },
+  erreur: { icon: TriangleAlert, hint: "Texte de l'erreur" },
+  tri: { icon: ArrowDownUp, hint: "Ordre de la liste" },
+};
+
+/** A value the bar proposes after a key, what it means, and the status it is, for its icon. */
+interface Value {
+  word: string;
+  hint?: string;
+  status?: string;
+}
+
 /** What the bar proposes after a key: its values, or examples of them. */
-function valuesOf(key: string, workflows: string[]) {
+function valuesOf(key: string, workflows: string[]): Value[] {
   switch (key) {
     case "statut":
-      return FILTERED_STATUSES.map((status) => STATUS_WORDS[status]);
+      return FILTERED_STATUSES.map((status) => ({ word: STATUS_WORDS[status], status }));
     case "workflow":
-      return workflows;
+      return workflows.map((word) => ({ word }));
     case "tri":
-      return Object.values(ORDER_WORDS);
+      return Object.values(ORDER_WORDS).map((word) => ({ word }));
     case "depuis":
-      return PERIODS.map((period) => period.value);
+      return PERIODS.map((period) => ({ word: period.value, hint: period.label }));
     case "durée":
-      return DURATIONS.map((duration) => duration.value);
+      return DURATIONS.map((duration) => ({ word: duration.value, hint: duration.label }));
     default:
       return [];
   }
@@ -40,13 +75,26 @@ function wordAt(text: string, caret: number) {
   return start < 0 ? { start: caret, word: "" } : { start, word: before.slice(start) };
 }
 
+/** A proposition: what it writes, what it shows, what of it was typed, and what says what it is. */
+interface Suggestion {
+  text: string;
+  label: string;
+  typed: string;
+  key: string;
+  hint?: string;
+  status?: string;
+}
+
 /** What the word being typed may become: a key, or a value of its key. */
-function suggestionsFor(word: string, workflows: string[]) {
+function suggestionsFor(word: string, workflows: string[]): Suggestion[] {
   const colon = word.indexOf(":");
   if (colon < 0) {
     return BAR_KEYS.filter((key) => plain(key).startsWith(plain(word))).map((key) => ({
       text: `${key}:`,
       label: `${key}:`,
+      typed: word,
+      key,
+      hint: KEY_HINTS[key]?.hint,
     }));
   }
   const key = word.slice(0, colon);
@@ -59,8 +107,28 @@ function suggestionsFor(word: string, workflows: string[]) {
     return [];
   }
   return valuesOf(known, workflows)
-    .filter((candidate) => plain(candidate).startsWith(plain(typing)) && candidate !== typing)
-    .map((candidate) => ({ text: `${key}:${done}${candidate}`, label: candidate }));
+    .filter(
+      ({ word: candidate }) => plain(candidate).startsWith(plain(typing)) && candidate !== typing,
+    )
+    .map(({ word: candidate, hint, status }) => ({
+      text: `${key}:${done}${candidate}`,
+      label: candidate,
+      typed: typing,
+      key: known,
+      hint,
+      status,
+    }));
+}
+
+/** The icon of a proposition: the status it is, or the icon of its key. */
+function SuggestionIcon({ suggestion }: { suggestion: Suggestion }) {
+  if (suggestion.status) return <RunStatusIcon status={suggestion.status} className="size-3.5" />;
+  const Icon = KEY_HINTS[suggestion.key]?.icon;
+  return Icon ? (
+    <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+  ) : (
+    <span aria-hidden className="size-3.5 shrink-0" />
+  );
 }
 
 /**
@@ -90,6 +158,15 @@ export function QueryBar({
   const text = typed ?? shown;
   const { start, word } = wordAt(text, caret);
   const suggestions = open ? suggestionsFor(word, workflows).slice(0, 8) : [];
+  const list = useRef<HTMLUListElement>(null);
+  // Under the word being typed, not at the start of the field: the list follows the typing.
+  const [left, setLeft] = useState(0);
+  const listed = suggestions.length > 0;
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!listed || !field || !list.current) return;
+    setLeft(placeUnder(offsetInField(field, start), list.current.offsetWidth, field.offsetWidth));
+  }, [listed, start, text]);
 
   const apply = () => {
     const parsed = parseQuery(text);
@@ -174,12 +251,14 @@ export function QueryBar({
         Entrée applique la requête ; les flèches parcourent les propositions.
       </span>
       <ul
+        ref={list}
         id={`${id}-list`}
         role="listbox"
         aria-label="Propositions"
+        style={{ left }}
         className={cn(
-          "absolute top-9 left-0 z-30 min-w-56 overflow-hidden rounded-lg border bg-popover p-1 text-sm shadow-lg",
-          suggestions.length === 0 && "hidden",
+          "absolute top-9 z-30 max-w-full min-w-56 overflow-hidden rounded-lg border bg-popover p-1 text-sm shadow-lg pointer-coarse:top-12",
+          !listed && "hidden",
         )}
       >
         {suggestions.map((suggestion, index) => (
@@ -188,14 +267,27 @@ export function QueryBar({
             id={`${id}-${index}`}
             role="option"
             aria-selected={index === active}
+            // Named by what it writes; what it means is its description.
+            aria-description={suggestion.hint}
             // Before the blur of the field: the click lands.
             onMouseDown={(event) => {
               event.preventDefault();
               accept(suggestion.text);
             }}
-            className="cursor-pointer rounded-md px-2 py-1.5 font-mono text-[0.8rem] hover:bg-row-hover aria-selected:bg-accent pointer-coarse:min-h-11"
+            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 font-mono text-[0.8rem] hover:bg-row-hover aria-selected:bg-accent pointer-coarse:min-h-11"
           >
-            {suggestion.label}
+            <SuggestionIcon suggestion={suggestion} />
+            <span className="min-w-0 truncate">
+              <Matched label={suggestion.label} typed={suggestion.typed} />
+            </span>
+            {suggestion.hint && (
+              <span
+                aria-hidden
+                className="ml-auto shrink-0 pl-4 font-sans text-xs text-muted-foreground"
+              >
+                {suggestion.hint}
+              </span>
+            )}
           </li>
         ))}
       </ul>

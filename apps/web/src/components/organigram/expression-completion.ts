@@ -13,6 +13,8 @@ import {
   type CompletionAnswer,
   type CompletionItem,
   completionItemsOf,
+  type CompletionKind,
+  completionKindOf,
   type Position,
 } from "#src/lib/completion-items";
 import {
@@ -59,6 +61,8 @@ export interface ExpressionItem {
   from: number;
   to: number;
   filter: string;
+  /** What it is, as TypeScript says: the list shows it as the editor does. */
+  kind?: CompletionKind;
 }
 /** An answer: the status of TypeScript, where the word starts, and the propositions. */
 export interface Answer {
@@ -590,7 +594,15 @@ export function itemsOf(
       // pick must leave nothing of the word.
       if (to >= start && to < caret) to = caret;
     }
-    kept.push({ label: item.label, insert, from, to, filter: item.filterText ?? item.label });
+    const kind = completionKindOf(item.kind);
+    kept.push({
+      label: item.label,
+      insert,
+      from,
+      to,
+      filter: item.filterText ?? item.label,
+      ...(kind ? { kind } : {}),
+    });
   }
   return { start, items: kept };
 }

@@ -354,6 +354,27 @@ accepté de le dire ainsi.
   à la vue Code ; l'étape qui en défait une autre n'a pas d'entrées, le moteur l'appelle avec ce
   qu'il lui donne. Il n'y a pas d'appel de workflow : un workflow démarre par un événement
   (ADR 0023).
+- **Les étapes en base** (décidé le 6 décembre 2026 : du Drizzle reconnu, pas des aides du
+  moteur) : une étape dont le corps est une seule requête Drizzle sur le champ de sa classe typé
+  `Db`, telle que le générateur l'écrit, se lit comme « Lire une ligne »
+  (`select().from(t).where(…).limit(1)`, sa ligne prise par `const [x] =`), « Insérer une ligne »
+  (`insert(t).values({ … })`) ou « Mettre à jour » (`update(t).set({ … }).where(…)`). Des
+  `emit(…)` et un `return` simple peuvent la suivre. Son tiroir montre sa table, nommée comme
+  l'index la connaît ; sous « Où », ses conditions, chacune une colonne de sa table, une
+  comparaison (=, ≠, >, ≥, <, ≤ : `eq` à `lte`) et une valeur, toutes vraies à la fois (`and`) ;
+  sous « Valeurs », les colonnes qu'elle écrit ; et ce qu'elle fait quand aucune ligne ne revient :
+  continuer, ou échouer avec un code et un message (`if (!x)` ou `if (rows.length === 0)`, puis
+  `throw new WorkflowError(…)`). Pour échouer, une mise à jour nomme ses lignes
+  (`const rows = … .returning()`). Le rédacteur importe de `drizzle-orm` les opérateurs qu'il
+  écrit, et retire ceux que plus rien ne lit. Une mise à jour garde au moins une condition, sans
+  quoi elle changerait toute sa table, et une colonne ; une insertion sans colonne prend les
+  valeurs par défaut (`values({})`). La vérification qu'une insertion a rendu sa ligne n'est pas
+  montrée : elle la rend toujours. Le reste (un `or`, `inArray`, une colonne d'une autre table,
+  une instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
+  autrement qu'une par une restent à la vue Code. La maquette séparait « Où » de « Seulement
+  si » : une requête Drizzle ne les distingue pas, et toutes ses conditions sont sous « Où », que
+  Postgres vérifie dans la requête. Changer la table, ajouter une étape en base, les groupes « ou »,
+  « Formulaire | Code » et les champs gardés de la sortie viennent ensuite.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

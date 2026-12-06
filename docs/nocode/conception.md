@@ -147,23 +147,24 @@ packages/db/src/tables/orders.table.ts une table : Drizzle, une par fichier
 
 Ce que l'éditeur reconnaît dans le code :
 
-| Dans l'éditeur       | Dans le code                                                                                        |
-| -------------------- | --------------------------------------------------------------------------------------------------- |
-| Étape                | une méthode `@Step`, appelée par `await this.clé(…)` ; ou `await step("clé", fn)`, écrite sur place |
-| Réglages d'une étape | les réglages de `@Step` : `attempts`, `backoff`, `onFailure`, `undo`, `transactional`               |
-| Appel HTTP           | `httpRequest({ method, url, body })` dans une étape                                                 |
-| Appeler une fonction | `await this.invoices.send(…)`, une fonction injectée                                                |
-| Si                   | `if (…) { … } else { … }`                                                                           |
-| Pour chaque          | `for (const [index, item] of items.entries())`, avec un `group` par tour                            |
-| Essayer              | `try { … } catch { … } finally { … }`                                                               |
-| Groupe               | `group("nom", async () => { … })`                                                                   |
-| Dormir, attendre     | `sleep("1h")`, `waitFor(orderDeliveredEvent, { match, timeout })`                                   |
-| Émettre              | `emit(orderCreatedEvent, { … })`                                                                    |
-| Échouer              | `throw new WorkflowError(409, "…")`                                                                 |
-| Rendre               | `return …` ; dans un `group`, ce que le groupe rend                                                 |
-| Défaire              | `rollback()` ou `rollback({ scope: "run" })`, dans un `catch`                                       |
-| Transaction          | `@Step({ transactional: true })`                                                                    |
-| Tout autre code      | un bloc de code opaque, modifiable dans la vue Code                                                 |
+| Dans l'éditeur               | Dans le code                                                                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Étape                        | une méthode `@Step`, appelée par `await this.clé(…)` ; ou `await step("clé", fn)`, écrite sur place                                                                                        |
+| Réglages d'une étape         | les réglages de `@Step` : `attempts`, `backoff`, `onFailure`, `undo`, `transactional`                                                                                                      |
+| Appel HTTP                   | `httpRequest({ method, url, body })` dans une étape                                                                                                                                        |
+| Appeler une fonction         | `await this.invoices.send(…)`, une fonction injectée                                                                                                                                       |
+| Si                           | `if (…) { … } else { … }`                                                                                                                                                                  |
+| Pour chaque                  | `for (const [index, item] of items.entries())`, avec un `group` par tour                                                                                                                   |
+| Essayer                      | `try { … } catch { … } finally { … }`                                                                                                                                                      |
+| Groupe                       | `group("nom", async () => { … })`                                                                                                                                                          |
+| Dormir, attendre             | `sleep("1h")`, `waitFor(orderDeliveredEvent, { match, timeout })`                                                                                                                          |
+| Émettre                      | `emit(orderCreatedEvent, { … })`                                                                                                                                                           |
+| Échouer                      | `throw new WorkflowError(409, "…")`                                                                                                                                                        |
+| Rendre                       | `return …` ; dans un `group`, ce que le groupe rend                                                                                                                                        |
+| Défaire                      | `rollback()` ou `rollback({ scope: "run" })`, dans un `catch`                                                                                                                              |
+| Transaction                  | `@Step({ transactional: true })`                                                                                                                                                           |
+| Lire, insérer, mettre à jour | dans une étape, `this.db.select().from(t).where(…).limit(1)`, `this.db.insert(t).values({ … })` ou `this.db.update(t).set({ … }).where(…)` ; des conditions `eq` à `lte` jointes par `and` |
+| Tout autre code              | un bloc de code opaque, modifiable dans la vue Code                                                                                                                                        |
 
 Dans un workflow durable, la condition d'un Si qui lit autre chose que des étapes est journalisée comme une étape, par exemple `step("late", async () => delivered === null)` : relue au rejeu, elle doit rendre la même réponse.
 
@@ -174,7 +175,7 @@ Le code d'aujourd'hui a été pensé pour être généré. Le voici écrit par d
 - **Le champ `module` du décorateur** disparaît : le dossier le dit.
 - **`emits` et `waits`** sont lus dans le code par l'outil. S'ils restent dans le décorateur pour l'API d'administration, le lint vérifie qu'ils correspondent au code.
 - **L'entrée répétée de chaque étape** (`input: () => (…)`, pour le journal) a disparu (ADR 0023) : le journal montre les arguments de la méthode, les clés qui nomment un secret masquées, et une adresse sans sa query.
-- **Les opérations en base passent par des aides du moteur** (`dbGet`, `dbInsert`, `dbUpdate`), comme `httpRequest` le fait déjà pour HTTP. Le code est plus court à écrire, et l'éditeur le reconnaît sans peine. Du Drizzle brut reste possible : il s'affiche comme une étape de code.
+- **Les opérations en base s'écrivent en Drizzle** (décidé le 6 décembre 2026, plutôt que des aides du moteur) : l'éditeur en reconnaît les formes que le générateur écrit (lire une ligne, insérer, mettre à jour, des conditions jointes par `and`), dans le tableau ci-dessus et l'ADR 0019. Une autre requête s'affiche comme une étape de code.
 
 ### Exemple
 
@@ -676,7 +677,6 @@ La maquette finale (60 écrans) passe avant le développement.
 - **L'éditeur :**
   - le vocabulaire (« Défaire », « Pour défaire », « En cas d'échec », « Toujours »), que la maquette applique ;
   - le statut « bloqué » ;
-  - la forme des aides du moteur pour la base (section 3) ;
   - Safari pour la lecture de Local (ADR 0020).
 
 ---

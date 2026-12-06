@@ -1114,6 +1114,48 @@ describe("the preview of a value", () => {
     expect(written).toBe(1);
   });
 
+  it("folds an object or an array to what it holds, and unfolds it from its marker or its chip", async () => {
+    const screen = await render(
+      <JsonPreview value={{ order: { id: "o-1", lines: [1, 2, 3] }, paid: true }} wrap />,
+    );
+    const text = () => screen.container.querySelector("pre")!.textContent;
+    const fold = screen.getByRole("button", { name: "Replier la ligne" });
+    // The value, its order, the lines of its order.
+    await expect.poll(() => fold.elements().length).toBe(3);
+    expect(text()).toBe(
+      JSON.stringify({ order: { id: "o-1", lines: [1, 2, 3] }, paid: true }, null, 2).replaceAll(
+        "\n",
+        "",
+      ),
+    );
+
+    await fold.nth(2).click();
+    expect(text()).toContain('"lines": [… 3 éléments]');
+    expect(text()).not.toContain("1,");
+    await fold.nth(1).click();
+    expect(text()).toContain('"order": {… 2 clés},');
+    expect(text()).toContain('"paid": true');
+    expect(text()).not.toContain("o-1");
+
+    await screen.getByRole("button", { name: "Replié : 2 clés" }).click();
+    // Its lines folded still are.
+    expect(text()).toContain('"id": "o-1"');
+    expect(text()).toContain('"lines": [… 3 éléments]');
+    await screen.getByRole("button", { name: "Déplier la ligne" }).click();
+    expect(text()).toContain("3");
+    await expect.element(screen.getByRole("button", { name: /^Replié/ })).not.toBeInTheDocument();
+  });
+
+  it("gives a value with nothing to fold no marker, at the edge of its block", async () => {
+    const screen = await render(<JsonPreview value={{}} />);
+    await expect.element(screen.getByText("{}")).toBeVisible();
+
+    expect(screen.getByRole("button").elements()).toEqual([]);
+    const pre = screen.container.querySelector("pre")!;
+    const left = pre.getBoundingClientRect().left + parseFloat(getComputedStyle(pre).paddingLeft);
+    expect(screen.getByText("{}").element().getBoundingClientRect().left).toBeCloseTo(left, 0);
+  });
+
   it("counts the bytes of what it leaves out, not its characters", async () => {
     // 1,000 « é » of 2 bytes left out, and the closing quote: 2,001 bytes.
     const screen = await render(<JsonPreview value={"é".repeat(4999)} />);

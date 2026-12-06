@@ -1,5 +1,5 @@
 import "../../styles.css";
-import type { Value, ValueInput } from "@repo/element-index";
+import type { ScopeName, Value, ValueInput } from "@repo/element-index";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
@@ -681,5 +681,164 @@ describe("the completion of an expression", () => {
     expect(ts.asked[0]!.question).toEqual({ typed: "input['", caret: 7, trigger: "'" });
     ts.answer(["order_id"]);
     await expect.poll(options).toEqual(["order_id"]);
+  });
+});
+
+/** The names of a place after a wait and a step, the input taken whole, and one of the file. */
+const NAMES: ScopeName[] = [
+  { name: "input", origin: "input", whole: true },
+  { name: "label", origin: "step" },
+  { name: "delivered", origin: "wait" },
+  { name: "orderPaidEvent", origin: "module" },
+];
+
+const referring = (
+  names: readonly ScopeName[],
+  complete: Complete | undefined,
+  {
+    onCommit = async () => undefined,
+    disabled = false,
+  }: { onCommit?: Write; disabled?: boolean } = {},
+) => (
+  <ValueEditor
+    label="Commande"
+    value={{ kind: "reference", code: "input.order_id" }}
+    names={names}
+    inputFields={["order_id"]}
+    disabled={disabled}
+    onCommit={onCommit}
+    complete={complete}
+  />
+);
+
+/** The fields question of a name, as the list of references asks it. */
+const fieldsOf = (name: string) => ({
+  typed: `${name}.`,
+  caret: name.length + 1,
+  trigger: ".",
+  fields: true,
+});
+
+describe("the fields of a result in the list of references", () => {
+  it("asks TypeScript, at the focus, for the fields of each name but the file's, one name after the other, and lists them under the name", async () => {
+    const ts = typescript();
+    const screen = await render(referring(NAMES, ts.complete));
+    const field = screen.getByRole("combobox");
+    await field.click();
+    await expect.poll(() => ts.asked.length).toBe(1);
+    expect(ts.asked[0]!.question).toEqual(fieldsOf("input"));
+    // The next name waits for the answer: the copy holds one question at a time.
+    await pause(50);
+    expect(ts.asked).toHaveLength(1);
+    ts.answer(["amount", "order_id"]);
+    await expect.poll(() => ts.asked.length).toBe(2);
+    expect(ts.asked[1]!.question).toEqual(fieldsOf("label"));
+    ts.answer(["body", "status"]);
+    await expect.poll(() => ts.asked.length).toBe(3);
+    expect(ts.asked[2]!.question).toEqual(fieldsOf("delivered"));
+    // The dot of a result that may be null, replaced.
+    ts.offer([{ label: "order_id", insert: "?.order_id", from: 9, to: 10, filter: ".order_id" }]);
+    // Not the import.
+    await pause(50);
+    expect(ts.asked).toHaveLength(3);
+
+    await field.fill("label");
+    await expect.poll(options).toEqual(["label", "label.body", "label.status"]);
+    await field.fill("deliv");
+    await expect.poll(options).toEqual(["delivered", "delivered?.order_id"]);
+    // The fields of the input the index knows first, then TypeScript's, once each.
+    await field.fill("input");
+    await expect.poll(options).toEqual(["input", "input.order_id", "input.amount"]);
+    expect(document.activeElement).toBe(field.element());
+  });
+
+  it("writes a field picked in the list as a reference", async () => {
+    const ts = typescript();
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(referring(NAMES.slice(2), ts.complete, { onCommit }));
+    const field = screen.getByRole("combobox");
+    await field.click();
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.offer([{ label: "order_id", insert: "?.order_id", from: 9, to: 10, filter: ".order_id" }]);
+    await field.fill("deliv");
+    await screen.getByRole("option", { name: "delivered?.order_id" }).click();
+    await expect.poll(() => onCommit.mock.calls).toEqual([[{ reference: "delivered?.order_id" }]]);
+  });
+
+  it("asks nothing more while TypeScript is not ready, lists the names alone, and asks again at the next focus", async () => {
+    const ts = typescript();
+    const screen = await render(referring(NAMES, ts.complete));
+    const field = screen.getByRole("combobox");
+    await field.click();
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer([], { status: "connecting" });
+    await pause(50);
+    expect(ts.asked).toHaveLength(1);
+    await field.fill("label");
+    await expect.poll(options).toEqual(["label"]);
+    // With the fields of the input the index knows.
+    await field.fill("input");
+    await expect.poll(options).toEqual(["input", "input.order_id"]);
+
+    field.element().blur();
+    await field.click();
+    await expect.poll(() => ts.asked.length).toBe(2);
+    expect(ts.asked[1]!.question).toEqual(fieldsOf("input"));
+  });
+
+  it("gives up the question in flight when the focus leaves, and asks at the next focus only the names it does not know", async () => {
+    const ts = typescript();
+    const screen = await render(referring(NAMES, ts.complete));
+    const field = screen.getByRole("combobox");
+    await field.click();
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["amount", "order_id"]);
+    await expect.poll(() => ts.asked.length).toBe(2);
+    field.element().blur();
+    expect(ts.asked[1]!.signal.aborted).toBe(true);
+    await pause(50);
+    expect(ts.asked).toHaveLength(2);
+
+    await field.click();
+    await expect.poll(() => ts.asked.length).toBe(3);
+    expect(ts.asked[2]!.question).toEqual(fieldsOf("label"));
+    ts.answer(["status"]);
+    await expect.poll(() => ts.asked.length).toBe(4);
+    ts.answer([]);
+    await field.fill("a");
+    await expect.poll(options).toContain("label.status");
+
+    // Everything known for these names: nothing is asked again.
+    field.element().blur();
+    await field.click();
+    await pause(50);
+    expect(ts.asked).toHaveLength(4);
+  });
+
+  it("forgets the fields it knows when the code is read again, and asks them again at the focus", async () => {
+    const ts = typescript();
+    const screen = await render(referring(NAMES.slice(1, 2), ts.complete));
+    const field = screen.getByRole("combobox");
+    await field.click();
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["status"]);
+    await field.fill("label");
+    await expect.poll(options).toEqual(["label", "label.status"]);
+    field.element().blur();
+
+    // The same names, read again from another text.
+    await screen.rerender(referring([{ name: "label", origin: "step" }], ts.complete));
+    await field.fill("label");
+    await expect.poll(options).toEqual(["label"]);
+    await expect.poll(() => ts.asked.length).toBe(2);
+    expect(ts.asked[1]!.question).toEqual(fieldsOf("label"));
+  });
+
+  it("asks nothing in a value read only", async () => {
+    const ts = typescript();
+    const screen = await render(referring(NAMES, ts.complete, { disabled: true }));
+    await screen.getByRole("combobox").click();
+    await pause(50);
+    expect(ts.asked).toHaveLength(0);
   });
 });

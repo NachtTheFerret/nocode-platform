@@ -333,6 +333,16 @@ accepté de le dire ainsi.
     jamais une proposition.
   - Si TypeScript n'est pas prêt, aucune liste ne s'ouvre, et Ctrl Espace dit pourquoi. L'état du
     serveur et « Reconnecter » restent dans la barre de la vue Code.
+- **Les champs d'un résultat** : en mode Référence, la liste propose sous chaque nom ses champs
+  (`label.status`, `delivered?.order_id`). Le résultat d'une étape a rarement un type écrit
+  (`return httpRequest(…)`) et l'index ne lit pas les types : c'est TypeScript qui les donne, par la
+  même copie, comme s'il voyait un point tapé après le nom à la place de la valeur. Les questions
+  partent au focus du champ, une par nom, l'une après l'autre ; elles sont abandonnées quand le
+  focus le quitte, et ne reviennent pas pour un nom déjà su tant que le code n'est pas relu. Seuls
+  les champs et propriétés sont gardés, pas les méthodes, et seulement ceux qu'une référence sait
+  nommer. Les noms du fichier (un import, une table, un événement) ne sont pas demandés : leurs
+  membres ne sont pas des données du run. Les champs de l'entrée que l'index connaît restent
+  proposés sans TypeScript. Un champ d'un champ (`label.body.id`) se tape.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

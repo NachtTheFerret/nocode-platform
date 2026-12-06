@@ -1,0 +1,329 @@
+import type { SyntaxNode } from "@lezer/common";
+
+import { argumentsOf, children, findAll, ifBranches, type Source } from "./syntax";
+import type { DbCondition, DbOperation, DbOperator, Reference } from "./types";
+import { fieldsOrCode, valueOf } from "./values";
+import { asCodeOf, type ClassInfo, calleeOf, primitiveCall, thisMember } from "./workflow";
+
+// The steps that read or write the database (ADR 0023: plain Drizzle). The editor reads a known
+// subset of it, the forms the generator writes (owner, 2026-12-06): a method whose body is one
+// query on the database the class injects, what it does when no row comes back, and what it
+// returns. Anything else is code: a query among other statements, a chain the subset does not
+// have, a `where` with `or`. The writer changes these forms in place (edit-database.ts).
+
+/** Where the operators of a `where` come from. */
+export const DRIZZLE_MODULE = "drizzle-orm";
+const OPERATORS = new Set<string>(["eq", "ne", "gt", "gte", "lt", "lte"]);
+/** The type of the database the generator injects: `private readonly db: Db`. */
+const DATABASE_TYPE = "Db";
+
+/** The calls of each operation, in their order: those marked optional may be left out. */
+const CHAINS: Record<DbOperation["operation"], [string, "optional"?][]> = {
+  read: [["select"], ["from"], ["where", "optional"], ["limit"]],
+  insert: [["insert"], ["values"], ["returning", "optional"]],
+  update: [["update"], ["set"], ["where", "optional"], ["returning", "optional"]],
+};
+
+/** The syntax of a database step: what the reader reads, and what the writer changes. */
+export interface DbSyntax {
+  operation: DbOperation["operation"];
+  /** The statement of the query: `await …;`, or `const [row] = await …;`. */
+  statement: SyntaxNode;
+  /** The name the statement gives what comes back: `[row]` its first row, `rows` all of them. */
+  binding?: { name: string; first: boolean };
+  /** The query, awaited: `this.db.select()…limit(1)`. */
+  query: SyntaxNode;
+  /** The table it names, in `from`, `insert` or `update`. */
+  table: SyntaxNode;
+  /** The calls of its chain by their name (`where`, `values`, `set`, `returning`…). */
+  calls: Map<string, SyntaxNode>;
+  /** What the step does when no row comes back: `if (!row) throw …;` after the query. */
+  guard?: SyntaxNode;
+  /** The failure that guard throws: `new WorkflowError(…)`. */
+  thrown?: SyntaxNode;
+}
+
+/** The statements of a body, as the reader reads it: none for one that is not a block. */
+const statementsOf = (body: SyntaxNode | null) => (body?.name === "Block" ? children(body) : []);
+
+/** `this.db.update(t).set(…).where(…)` as its calls in order, from a field typed `Db`. */
+function chainOf(query: SyntaxNode, source: Source, klass: ClassInfo) {
+  const calls: { name: string; call: SyntaxNode }[] = [];
+  let node: SyntaxNode | null = query;
+  while (node?.name === "CallExpression") {
+    const callee = calleeOf(node);
+    const property = callee?.lastChild;
+    if (callee?.name !== "MemberExpression" || property?.name !== "PropertyName") return undefined;
+    calls.unshift({ name: source.of(property), call: node });
+    node = callee.firstChild;
+  }
+  const field = thisMember(node, source);
+  if (field === undefined || klass.fields.get(field)?.local !== DATABASE_TYPE) return undefined;
+  return calls;
+}
+
+/** Whether calls are those of a chain, in its order, each one at most once. */
+function follows(calls: { name: string }[], chain: [string, "optional"?][]) {
+  let at = 0;
+  for (const [name, optional] of chain) {
+    if (calls[at]?.name === name) at += 1;
+    else if (!optional) return false;
+  }
+  return at === calls.length;
+}
+
+/** Which operation a chain is, when its calls are those of one. */
+const operationOf = (calls: { name: string }[]) =>
+  (Object.keys(CHAINS) as DbOperation["operation"][]).find((operation) =>
+    follows(calls, CHAINS[operation]),
+  );
+
+/** Whether each call takes what the subset writes: one table, one object, `limit(1)`. */
+function argumentsFit(calls: Map<string, SyntaxNode>, source: Source) {
+  const count = (name: string) => argumentsOf(calls.get(name) as SyntaxNode).length;
+  for (const [name, call] of calls) {
+    const args = argumentsOf(call);
+    if (args.some((arg) => arg.name === "Spread")) return false;
+    switch (name) {
+      case "select":
+        if (count(name) !== 0) return false;
+        break;
+      case "returning":
+        if (count(name) > 1) return false;
+        break;
+      case "limit":
+        if (args.length !== 1 || source.literal(args[0]) !== 1) return false;
+        break;
+      case "from":
+      case "insert":
+      case "update":
+        if (args.length !== 1 || args[0]?.name !== "VariableName") return false;
+        break;
+      default:
+        if (args.length !== 1) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The statement of a query: `await q;`, or `const [row] = await q;` (`const rows = await q;`).
+ * Undefined for any other: `let`, a type, several names, no `await`.
+ */
+function queryStatement(statement: SyntaxNode, source: Source) {
+  if (statement.name === "ExpressionStatement") {
+    const awaiting = statement.firstChild;
+    if (awaiting?.name !== "AwaitExpression") return undefined;
+    return { query: awaiting.lastChild, binding: undefined };
+  }
+  if (statement.name !== "VariableDeclaration") return undefined;
+  const [kind, pattern, equals, value, ...rest] = children(statement);
+  if (
+    kind?.name !== "const" ||
+    equals?.name !== "Equals" ||
+    value?.name !== "AwaitExpression" ||
+    rest.length > 0
+  ) {
+    return undefined;
+  }
+  if (pattern?.name === "VariableDefinition") {
+    return { query: value.lastChild, binding: { name: source.of(pattern), first: false } };
+  }
+  const [only, ...others] = pattern?.name === "ArrayPattern" ? children(pattern) : [];
+  if (only?.name !== "VariableDefinition" || others.length > 0) return undefined;
+  return { query: value.lastChild, binding: { name: source.of(only), first: true } };
+}
+
+/**
+ * `if (!row) throw …;` for the first row, `if (rows.length === 0) throw …;` for all of them, with
+ * or without braces: the thrown value, when the statement is that.
+ */
+function guardOf(
+  statement: SyntaxNode | undefined,
+  binding: { name: string; first: boolean },
+  source: Source,
+) {
+  if (statement?.name !== "IfStatement") return undefined;
+  const { test, thenBranch, elseBranch } = ifBranches(statement);
+  const [inner, ...more] = test ? children(test) : [];
+  if (!inner || more.length > 0 || elseBranch) return undefined;
+  const tested = binding.first
+    ? inner.name === "UnaryExpression" &&
+      source.of(inner.firstChild ?? inner) === "!" &&
+      inner.lastChild?.name === "VariableName" &&
+      source.of(inner.lastChild) === binding.name
+    : inner.name === "BinaryExpression" &&
+      source.path(inner.firstChild)?.join(".") === `${binding.name}.length` &&
+      source.of(inner.firstChild?.nextSibling ?? inner) === "===" &&
+      source.literal(inner.lastChild) === 0;
+  if (!tested) return undefined;
+  const [thrown, ...others] =
+    thenBranch?.name === "Block" ? children(thenBranch) : thenBranch ? [thenBranch] : [];
+  if (thrown?.name !== "ThrowStatement" || others.length > 0) return undefined;
+  return thrown.getChild("NewExpression") ?? thrown;
+}
+
+/** Whether what a step returns only reads names: no call, no `await`, nothing it changes. */
+const EFFECTS = new Set([
+  "CallExpression",
+  "NewExpression",
+  "AwaitExpression",
+  "ArrowFunction",
+  "FunctionExpression",
+  "ClassExpression",
+  "AssignmentExpression",
+  "UpdateExpression",
+  "TaggedTemplateExpression",
+]);
+const plainReturn = (statement: SyntaxNode) =>
+  statement.name === "ReturnStatement" &&
+  findAll(statement, (node) => EFFECTS.has(node.name)).length === 0;
+
+/** Whether a failure is the engine's: `new WorkflowError(…)`, as a Échouer of `run` is read. */
+const isWorkflowError = (thrown: SyntaxNode, source: Source) =>
+  thrown.name === "NewExpression" &&
+  thrown.getChild("VariableName") !== null &&
+  source.of(thrown.getChild("VariableName") as SyntaxNode) === "WorkflowError";
+
+/** `await emit(…);`, which a transaction sends with its writes. */
+const emits = (statement: SyntaxNode, source: Source, imports: Record<string, string>) =>
+  statement.name === "ExpressionStatement" &&
+  statement.firstChild?.name === "AwaitExpression" &&
+  primitiveCall(statement.firstChild.lastChild, source, imports) === "emit";
+
+/**
+ * The syntax of the database step whose body this is, when it is one of the subset: the query,
+ * what it does when no row comes back, the events it emits (its `emits`), what it returns.
+ */
+export function dbSyntaxOf(
+  body: SyntaxNode | null,
+  source: Source,
+  klass: ClassInfo,
+  imports: Record<string, string>,
+): DbSyntax | undefined {
+  const [statement, ...after] = statementsOf(body);
+  if (!statement) return undefined;
+  const written = queryStatement(statement, source);
+  if (!written?.query) return undefined;
+  const chain = chainOf(written.query, source, klass);
+  const operation = chain ? operationOf(chain) : undefined;
+  if (!chain || !operation) return undefined;
+  const calls = new Map(chain.map(({ name, call }) => [name, call]));
+  if (!argumentsFit(calls, source)) return undefined;
+  const { binding } = written;
+  // What comes back: a read takes its first row; a write gives rows only with `returning`.
+  if (operation === "read" ? !binding?.first : binding && !calls.has("returning")) {
+    return undefined;
+  }
+  if (operation === "insert" && binding && !binding.first) return undefined;
+  const thrown = binding ? guardOf(after[0], binding, source) : undefined;
+  // An insert's check that its row came back (the generator writes one) is not a failure of the
+  // run: an insert always gives its row. A read or an update fails as the engine's failure only.
+  if (thrown && operation !== "insert" && !isWorkflowError(thrown, source)) return undefined;
+  // After the query and its check: its emissions, then what it returns.
+  const tail = thrown ? after.slice(1) : after;
+  const sent = tail.findIndex((other) => !emits(other, source, imports));
+  const rest = sent === -1 ? [] : tail.slice(sent);
+  if (rest.length > 1 || (rest[0] && !plainReturn(rest[0]))) return undefined;
+  const table = argumentsOf(calls.get(operation === "read" ? "from" : operation) as SyntaxNode)[0];
+  if (!table) return undefined;
+  return {
+    operation,
+    statement,
+    ...(binding ? { binding } : {}),
+    query: written.query,
+    table,
+    calls,
+    ...(thrown ? { guard: after[0] as SyntaxNode } : {}),
+    ...(thrown && operation !== "insert" ? { thrown } : {}),
+  };
+}
+
+/** `eq(ordersTable.id, orderId)`: an operator of Drizzle, a column of the table, a value. */
+function conditionOf(
+  node: SyntaxNode,
+  table: string,
+  source: Source,
+  imports: Record<string, string>,
+): DbCondition | undefined {
+  if (node.name !== "CallExpression") return undefined;
+  const callee = calleeOf(node);
+  const operator = callee?.name === "VariableName" ? source.of(callee) : undefined;
+  if (operator === undefined || !OPERATORS.has(operator) || imports[operator] !== DRIZZLE_MODULE) {
+    return undefined;
+  }
+  const [column, value, ...more] = argumentsOf(node);
+  const path = source.path(column);
+  if (!column || !value || more.length > 0 || value.name === "Spread") return undefined;
+  if (path?.length !== 2 || path[0] !== table) return undefined;
+  return {
+    column: path[1] as string,
+    operator: operator as DbOperator,
+    value: valueOf(value, source),
+  };
+}
+
+/** What a `where` asks, condition by condition: one, or several in `and(…)`; its code else. */
+function whereOf(
+  where: SyntaxNode | undefined,
+  table: string,
+  source: Source,
+  imports: Record<string, string>,
+): NonNullable<DbOperation["where"]> {
+  if (!where) return { conditions: [] };
+  const one = conditionOf(where, table, source, imports);
+  if (one) return { conditions: [one] };
+  const callee = where.name === "CallExpression" ? calleeOf(where) : undefined;
+  if (
+    callee?.name === "VariableName" &&
+    source.of(callee) === "and" &&
+    imports.and === DRIZZLE_MODULE
+  ) {
+    const conditions = argumentsOf(where).map((arg) => conditionOf(arg, table, source, imports));
+    if (conditions.length > 0 && conditions.every((condition) => condition !== undefined)) {
+      return { conditions: conditions as DbCondition[] };
+    }
+  }
+  return { code: source.of(where).trim() };
+}
+
+/** What a database step does, read from its syntax. */
+export function dbOperationOf(
+  syntax: DbSyntax,
+  source: Source,
+  imports: Record<string, string>,
+): DbOperation {
+  const { operation, calls, thrown } = syntax;
+  const local = source.of(syntax.table);
+  const table: Reference = {
+    local,
+    ...(imports[local] === undefined ? {} : { from: imports[local] }),
+  };
+  const where = calls.get("where");
+  const written = calls.get(operation === "insert" ? "values" : "set");
+  const values = written ? argumentsOf(written)[0] : undefined;
+  const [status, message] = thrown ? argumentsOf(thrown) : [];
+  const code = source.literal(status);
+  const text = source.string(message);
+  return {
+    operation,
+    at: source.at(syntax.query),
+    table,
+    ...(operation === "insert"
+      ? {}
+      : { where: whereOf(where ? argumentsOf(where)[0] : undefined, local, source, imports) }),
+    ...(values ? { values: fieldsOrCode(values, source) } : {}),
+    ...(thrown
+      ? {
+          noRow: {
+            ...(typeof code === "number" ? { status: code } : {}),
+            ...(text === undefined ? {} : { message: text }),
+            ...asCodeOf(source, {
+              status: typeof code === "number" ? undefined : status,
+              message: text === undefined ? message : undefined,
+            }),
+          },
+        }
+      : {}),
+  };
+}

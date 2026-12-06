@@ -1,0 +1,282 @@
+import { describe, expect, it } from "vitest";
+
+import { indexProject, readFile } from "./index";
+import type { IndexedWorkflow, OutlineNode } from "./types";
+import { walkOutline } from "./workflow";
+
+// The steps that read or write the database, written in plain Drizzle (ADR 0023): the reader
+// knows the forms the generator writes (owner, 2026-12-06), and reads anything else as code.
+
+const PATH = "apps/api/src/orders/workflows/stock.workflow.ts";
+
+/** A workflow whose steps are the methods given, with the imports they may use. */
+const workflowWith = (methods: string, calls: string) => `import { Inject } from "@nestjs/common";
+import { type Db, ordersTable, productsTable } from "@repo/db";
+import { emit, Step, WorkflowError } from "@repo/workflow";
+import { and, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
+
+import { orderPaidEvent } from "#src/orders/events/order-paid.event";
+import { Workflow } from "#src/workflows/workflow.decorator";
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
+
+@Workflow({ slug: "stock", name: "Stock", version: 1, trigger: { type: "manual" } })
+export class StockWorkflow {
+  constructor(
+    @Inject(WORKFLOW_DB) private readonly db: Db,
+    private readonly cache: Cache,
+  ) {}
+
+  async run(input: Input) {
+${calls}
+  }
+${methods}
+}
+`;
+
+const GENERATED = workflowWith(
+  `
+  @Step()
+  async order(orderId: string) {
+    const [orderRow] = await this.db
+      .select()
+      .from(ordersTable)
+      .where(eq(ordersTable.id, orderId))
+      .limit(1);
+    if (!orderRow) {
+      throw new WorkflowError(404, "Unknown order");
+    }
+    return orderRow;
+  }
+
+  @Step()
+  async maybe(orderId: string) {
+    const [maybeRow] = await this.db.select().from(ordersTable).where(eq(ordersTable.id, orderId)).limit(1);
+    return maybeRow ?? null;
+  }
+
+  @Step({ transactional: true })
+  async save(email: string, total: number) {
+    const [saveRow] = await this.db
+      .insert(ordersTable)
+      .values({ customer_email: email, total_cents: total })
+      .returning();
+    if (!saveRow) {
+      throw new Error("orders: the row was not written");
+    }
+    return saveRow;
+  }
+
+  @Step({ transactional: true })
+  async reserve(productId: string, quantity: number) {
+    const reserveRows = await this.db
+      .update(productsTable)
+      .set({ stock: sql\`\${productsTable.stock} - \${quantity}\` })
+      .where(and(eq(productsTable.id, productId), gte(productsTable.stock, quantity)))
+      .returning({ id: productsTable.id });
+    if (reserveRows.length === 0) throw new WorkflowError(409, "Not enough stock");
+    return { count: reserveRows.length };
+  }
+
+  @Step({ transactional: true })
+  async pay(orderId: string) {
+    await this.db.update(ordersTable).set({ status: "paid" }).where(eq(ordersTable.id, orderId));
+    await emit(orderPaidEvent, { order_id: orderId });
+  }`,
+  `    const order = await this.order(input.order_id);
+    await this.maybe(input.order_id);
+    await this.save(input.email, order.total_cents);
+    await this.reserve(input.product_id, input.quantity);
+    await this.pay(order.id);`,
+);
+
+const stepsOf = (text: string) => {
+  const steps = new Map<string, Extract<OutlineNode, { kind: "step" }>>();
+  const workflow = readFile(PATH, text).elements[0] as IndexedWorkflow;
+  walkOutline(workflow.outline, (node) => {
+    if (node.kind === "step") steps.set(node.key, node);
+  });
+  return steps;
+};
+const databaseOf = (text: string, key: string) => stepsOf(text).get(key)?.database;
+
+describe("the database steps the reader reads", () => {
+  it("reads a read, an insert and an update as the generator writes them", () => {
+    const table = { local: "ordersTable", from: "@repo/db" };
+    const order = databaseOf(GENERATED, "order");
+    // Where the query is, `await` aside: its values read the names of the method there.
+    expect(GENERATED.slice(order?.at.from, order?.at.to)).toMatch(
+      /^this\.db\s+\.select\(\)[^;]*\.limit\(1\)$/,
+    );
+    expect(order).toEqual({
+      operation: "read",
+      at: expect.any(Object),
+      table,
+      where: {
+        conditions: [
+          { column: "id", operator: "eq", value: { kind: "reference", code: "orderId" } },
+        ],
+      },
+      noRow: { status: 404, message: "Unknown order" },
+    });
+    // Read without a check: what it returns says nothing more of it.
+    expect(databaseOf(GENERATED, "maybe")).toEqual({
+      operation: "read",
+      at: expect.any(Object),
+      table,
+      where: { conditions: [expect.objectContaining({ column: "id", operator: "eq" })] },
+    });
+    // The check that an insert gave its row is no failure of the run: it always gives one.
+    expect(databaseOf(GENERATED, "save")).toEqual({
+      operation: "insert",
+      at: expect.any(Object),
+      table,
+      values: {
+        fields: [
+          { name: "customer_email", value: { kind: "reference", code: "email" } },
+          { name: "total_cents", value: { kind: "reference", code: "total" } },
+        ],
+      },
+    });
+    expect(databaseOf(GENERATED, "reserve")).toEqual({
+      operation: "update",
+      at: expect.any(Object),
+      table: { local: "productsTable", from: "@repo/db" },
+      where: {
+        conditions: [
+          { column: "id", operator: "eq", value: { kind: "reference", code: "productId" } },
+          { column: "stock", operator: "gte", value: { kind: "reference", code: "quantity" } },
+        ],
+      },
+      values: {
+        fields: [
+          {
+            name: "stock",
+            value: { kind: "expression", code: "sql`${productsTable.stock} - ${quantity}`" },
+          },
+        ],
+      },
+      noRow: { status: 409, message: "Not enough stock" },
+    });
+  });
+
+  it("reads an update that emits with its writes, and keeps what its step is", () => {
+    const pay = stepsOf(GENERATED).get("pay");
+    expect(pay).toMatchObject({
+      does: "transaction",
+      database: {
+        operation: "update",
+        where: { conditions: [expect.objectContaining({ column: "id" })] },
+        values: { fields: [{ name: "status", value: { kind: "fixed", fixed: "paid" } }] },
+      },
+      emitReferences: [{ local: "orderPaidEvent" }],
+    });
+    expect(pay?.database?.noRow).toBeUndefined();
+  });
+
+  it("gives the conditions as code when they are not each a comparison of a column", () => {
+    const where = (condition: string) =>
+      databaseOf(
+        workflowWith(
+          `
+  @Step()
+  async order(orderId: string) {
+    const [row] = await this.db.select().from(ordersTable).where(${condition}).limit(1);
+    return row;
+  }`,
+          "    await this.order(input.order_id);",
+        ),
+        "order",
+      )?.where;
+    expect(where("or(eq(ordersTable.id, orderId), lt(ordersTable.total_cents, 5))")).toEqual({
+      code: "or(eq(ordersTable.id, orderId), lt(ordersTable.total_cents, 5))",
+    });
+    expect(where("inArray(ordersTable.id, [orderId])")).toEqual({
+      code: "inArray(ordersTable.id, [orderId])",
+    });
+    // The value first, a column of another table, an `and` with something else in it.
+    expect(where("eq(orderId, ordersTable.id)")).toEqual({ code: "eq(orderId, ordersTable.id)" });
+    expect(where("eq(productsTable.id, orderId)")).toHaveProperty("code");
+    expect(where("and(eq(ordersTable.id, orderId), sql`true`)")).toHaveProperty("code");
+    expect(where('ne(ordersTable.status, "paid")')).toEqual({
+      conditions: [
+        {
+          column: "status",
+          operator: "ne",
+          value: { kind: "fixed", code: '"paid"', fixed: "paid" },
+        },
+      ],
+    });
+  });
+
+  it("reads as code a body that does more, or a query outside the subset", () => {
+    const read = (body: string) =>
+      databaseOf(
+        workflowWith(
+          `
+  @Step()
+  async order(orderId: string) {
+${body}
+  }`,
+          "    await this.order(input.order_id);",
+        ),
+        "order",
+      );
+    const query = "this.db.select().from(ordersTable).where(eq(ordersTable.id, orderId))";
+    expect(read(`    const [row] = await ${query}.limit(1);\n    return row;`)).toBeDefined();
+    // Every row, two rows, or all the rows bound: no « Lire une ligne ».
+    expect(read(`    return ${query};`)).toBeUndefined();
+    expect(read(`    const [row] = await ${query}.limit(2);\n    return row;`)).toBeUndefined();
+    expect(read(`    const rows = await ${query}.limit(1);\n    return rows;`)).toBeUndefined();
+    // Another statement, a return that calls, a failure that is not the engine's.
+    expect(
+      read(`    const [row] = await ${query}.limit(1);\n    console.log(row);\n    return row;`),
+    ).toBeUndefined();
+    expect(
+      read(`    const [row] = await ${query}.limit(1);\n    return String(row);`),
+    ).toBeUndefined();
+    expect(
+      read(
+        `    const [row] = await ${query}.limit(1);\n    if (!row) throw new Error("none");\n    return row;`,
+      ),
+    ).toBeUndefined();
+    // A `let`, a type on the name, another field than the database, no `await`.
+    expect(read(`    let [row] = await ${query}.limit(1);\n    return row;`)).toBeUndefined();
+    expect(
+      read(`    const [row]: Order[] = await ${query}.limit(1);\n    return row;`),
+    ).toBeUndefined();
+    expect(
+      read(`    await this.cache.update(ordersTable).set({ status: "paid" });`),
+    ).toBeUndefined();
+    expect(read(`    this.db.update(ordersTable).set({ status: "paid" });`)).toBeUndefined();
+    // An update that names its rows without returning them gives none: not one of the subset.
+    expect(
+      read(
+        `    const rows = await this.db.update(ordersTable).set({ status: "paid" });\n    return rows;`,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("names the table of a step with the project, when one table of the package exports it", () => {
+    const table = (path: string, local = "ordersTable") => ({
+      path,
+      text: `import { snakeCase, text } from "drizzle-orm/pg-core";\n\nexport const ${local} = snakeCase.table("orders", { id: text() });\n`,
+    });
+    const named = (files: { path: string; text: string }[]) => {
+      const index = indexProject([{ path: PATH, text: GENERATED }, ...files]);
+      const workflow = index.elements.find(
+        (element): element is IndexedWorkflow => element.kind === "workflow",
+      );
+      const order = workflow?.outline.find((node) => node.kind === "step" && node.key === "order");
+      return order?.kind === "step" ? order.database?.tableName : undefined;
+    };
+    expect(named([table("packages/db/src/tables/orders.table.ts")])).toBe("orders");
+    // Two tables of the package under that name: which one it imports, the index cannot say.
+    expect(
+      named([
+        table("packages/db/src/tables/orders.table.ts"),
+        table("packages/db/src/legacy/orders.table.ts"),
+      ]),
+    ).toBeUndefined();
+    expect(named([table("packages/other/src/tables/orders.table.ts")])).toBeUndefined();
+  });
+});

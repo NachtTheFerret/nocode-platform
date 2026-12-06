@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
+import { dbOperationOf, dbSyntaxOf } from "./database";
 import {
   argumentsOf,
   awaited,
@@ -556,6 +557,8 @@ class OutlineReader {
       this.source.literal(settings.get("transactional")) === true
         ? { does: "transaction" as const }
         : workOf(method.body, this.source);
+    const query = dbSyntaxOf(method.body, this.source, this.klass, this.imports);
+    const database = query ? dbOperationOf(query, this.source, this.imports) : undefined;
     const attempts = this.source.literal(settings.get("attempts"));
     const backoff = this.source.string(settings.get("backoff"));
     const undoName = this.source.string(settings.get("undo"));
@@ -581,6 +584,7 @@ class OutlineReader {
       ...this.emissions(method.body),
       ...stepAsCode(settings, this.source),
       ...(inputs ? { inputs } : {}),
+      ...(database ? { database } : {}),
       undo,
     };
   }

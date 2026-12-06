@@ -10,14 +10,17 @@ import { type Diagnostic, forceLinting, linter } from "@codemirror/lint";
 import { type Extension, StateEffect, type Text } from "@codemirror/state";
 import { type EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
+import { styleOf } from "#src/lib/code-tokens";
 import {
   type CompletionAnswer,
   type CompletionItem,
   completionItemsOf,
+  completionKindOf,
   inServerOrder,
   type Position,
   type Range,
 } from "#src/lib/completion-items";
+import { highlightLines, languageOfFence } from "#src/lib/highlight-code";
 import { type LanguageServerClient, ROOT } from "#src/lib/language-server";
 
 // The language server in CodeMirror (ADR 0019): the file sent before each question, completion, the
@@ -35,34 +38,20 @@ export function offsetOf(doc: Text, { line, character }: Position) {
   return Math.min(at.from + character, at.to);
 }
 
-/** The kind of a completion, as the protocol numbers it, in the words of CodeMirror. */
-const KINDS: Record<number, string> = {
-  2: "method",
-  3: "function",
-  4: "function",
-  5: "property",
-  6: "variable",
-  7: "class",
-  8: "interface",
-  9: "namespace",
-  10: "property",
-  12: "constant",
-  13: "enum",
-  14: "keyword",
-  20: "enum",
-  21: "constant",
-  22: "class",
-  25: "type",
-};
-
 type Hover = { contents: string | { value: string } | (string | { value: string })[] };
 
 type DiagnosticReport = {
   kind: string;
-  items?: { range: Range; severity?: number; message: string }[];
+  items?: { range: Range; severity?: number; message: string; tags?: number[] }[];
 };
 
 const SEVERITIES = ["error", "error", "warning", "info", "hint"] as const;
+
+/**
+ * The tags of a diagnostic (the client declares it reads them): unused code (1), greyed, and
+ * deprecated code (2), struck through, by the class of its mark (codemirror-look.ts).
+ */
+const TAG_CLASSES: Record<number, string> = { 1: "cm-unnecessary", 2: "cm-deprecated" };
 
 /**
  * The file opened in the language server. Its errors, asked 400 ms after the editor was made, got
@@ -106,18 +95,72 @@ function applyOf(
   };
 }
 
-/** What a hover says, its code in blocks of its own, as text: never HTML of the server. */
+/** Code in colour, as the editor draws it: its tokens as spans of text. */
+function codeDom(code: string, fence: string) {
+  const pre = document.createElement("pre");
+  highlightLines(code, languageOfFence(fence)).forEach((line, index) => {
+    if (index > 0) pre.append("\n");
+    for (const token of line) {
+      const style = styleOf(token.classes);
+      if (style === undefined) {
+        pre.append(token.text);
+        continue;
+      }
+      const span = document.createElement("span");
+      span.textContent = token.text;
+      span.style.color = style.color;
+      if ("fontStyle" in style) span.style.fontStyle = style.fontStyle;
+      span.dataset.token = token.classes;
+      pre.append(span);
+    }
+  });
+  return pre;
+}
+
+/** `code`, **bold**, *emphasis* and the label of a [link](…): what TypeScript writes in its text. */
+const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|_([^_\s][^_]*)_|\[([^\]]+)\]\([^)]*\)/g;
+
+/** A paragraph of Markdown as text and elements made here: never HTML of the server. */
+function paragraphDom(text: string) {
+  const paragraph = document.createElement("p");
+  let at = 0;
+  for (const match of text.matchAll(INLINE)) {
+    paragraph.append(text.slice(at, match.index));
+    const [, code, strong, emphasis, underscored, label] = match;
+    const element = document.createElement(
+      code !== undefined ? "code" : strong !== undefined ? "strong" : label ? "span" : "em",
+    );
+    element.textContent = code ?? strong ?? emphasis ?? underscored ?? label ?? "";
+    paragraph.append(element);
+    at = match.index + match[0].length;
+  }
+  paragraph.append(text.slice(at));
+  return paragraph;
+}
+
+/**
+ * What a hover says, from the Markdown of the server: its code in blocks of their own, coloured as
+ * the editor colours it, its text in paragraphs with its `code`, bold and emphasis. Made of text
+ * nodes only: never HTML of the server.
+ */
 export function hoverDom(markdown: string) {
   const dom = document.createElement("div");
   dom.className = "cm-lsp-hover";
-  const parts = markdown.split(/```[a-z]*\n?/);
-  parts.forEach((part, index) => {
-    const text = part.trim();
-    if (text === "") return;
-    const element = document.createElement(index % 2 === 1 ? "pre" : "p");
-    element.textContent = text;
-    dom.append(element);
-  });
+  const fences = /```([\w-]*)\n?([\s\S]*?)(?:```|$)/g;
+  let at = 0;
+  const prose = (text: string) => {
+    for (const block of text.split(/\n\s*\n/)) {
+      const paragraph = block.replace(/\s*\n\s*/g, " ").trim();
+      if (paragraph !== "") dom.append(paragraphDom(paragraph));
+    }
+  };
+  for (const match of markdown.matchAll(fences)) {
+    prose(markdown.slice(at, match.index));
+    const code = (match[2] ?? "").replace(/\s+$/, "");
+    if (code !== "") dom.append(codeDom(code, match[1] ?? ""));
+    at = match.index + match[0].length;
+  }
+  prose(markdown.slice(at));
   return dom;
 }
 
@@ -224,14 +267,17 @@ export function languageServer(
     });
     if (answer === undefined) return null;
     const items = inServerOrder(completionItemsOf(answer));
-    const options: Completion[] = items.map((item, index) => ({
-      label: item.label,
-      ...(item.detail ? { detail: item.detail } : {}),
-      ...(item.kind && KINDS[item.kind] ? { type: KINDS[item.kind] } : {}),
-      apply: applyOf(item, asked, word, context.pos),
-      // The order of TypeScript, which knows what fits here.
-      boost: -Math.min(99, index),
-    }));
+    const options: Completion[] = items.map((item, index) => {
+      const type = completionKindOf(item.kind);
+      return {
+        label: item.label,
+        ...(item.detail ? { detail: item.detail } : {}),
+        ...(type ? { type } : {}),
+        apply: applyOf(item, asked, word, context.pos),
+        // The order of TypeScript, which knows what fits here.
+        boost: -Math.min(99, index),
+      };
+    });
     return { from: word, options, validFor: /^[\w$]*$/ };
   };
 
@@ -240,12 +286,14 @@ export function languageServer(
     const doc = view.state.doc;
     return (report?.items ?? []).map((item) => {
       const from = offsetOf(doc, item.range.start);
+      const markClass = (item.tags ?? []).flatMap((tag) => TAG_CLASSES[tag] ?? []).join(" ");
       return {
         from,
         to: Math.max(from, offsetOf(doc, item.range.end)),
         severity: SEVERITIES[item.severity ?? 1] ?? "error",
         message: item.message,
         source: "TypeScript",
+        ...(markClass ? { markClass } : {}),
       };
     });
   };
@@ -262,7 +310,7 @@ export function languageServer(
   // Its look (`.cm-lsp-hover`) is in the theme of the editor: one style for every file.
   return [
     sync,
-    autocompletion({ override: [complete], icons: false }),
+    autocompletion({ override: [complete] }),
     linter(diagnose, {
       delay: 400,
       needsRefresh: (update) =>

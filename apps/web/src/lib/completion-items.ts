@@ -25,6 +25,61 @@ export interface CompletionItem {
   data?: unknown;
 }
 
+/**
+ * The kind of a completion, as the protocol numbers it, by its name in CodeMirror (the class of
+ * its icon, `cm-completionIcon-<kind>`). TypeScript gives a member of an object as a field (5), a
+ * module path as a file (17) or a folder (19).
+ */
+const KINDS: Record<number, CompletionKind> = {
+  1: "text",
+  2: "method",
+  3: "function",
+  4: "function",
+  5: "property",
+  6: "variable",
+  7: "class",
+  8: "interface",
+  9: "namespace",
+  10: "property",
+  12: "constant",
+  13: "enum",
+  14: "keyword",
+  17: "file",
+  19: "folder",
+  20: "enum",
+  21: "constant",
+  22: "class",
+  25: "type",
+};
+
+/**
+ * What each kind of completion shows, wherever a list of them is drawn (the editor, the field of
+ * an expression): a letter in a chip of the colour its code has, functions, names or types.
+ */
+export const COMPLETION_ICONS = {
+  function: { letter: "ƒ", color: "var(--code-number)", name: "fonction" },
+  method: { letter: "m", color: "var(--code-number)", name: "méthode" },
+  property: { letter: "p", color: "var(--code-key)", name: "propriété" },
+  variable: { letter: "v", color: "var(--code-key)", name: "variable" },
+  constant: { letter: "c", color: "var(--code-key)", name: "constante" },
+  class: { letter: "C", color: "var(--code-literal)", name: "classe" },
+  interface: { letter: "I", color: "var(--code-literal)", name: "interface" },
+  type: { letter: "T", color: "var(--code-literal)", name: "type" },
+  enum: { letter: "E", color: "var(--code-literal)", name: "énumération" },
+  namespace: { letter: "N", color: "var(--code-literal)", name: "espace de noms" },
+  keyword: { letter: "k", color: "var(--muted-foreground)", name: "mot-clé" },
+  text: { letter: "t", color: "var(--muted-foreground)", name: "texte" },
+  file: { letter: "F", color: "var(--code-string)", name: "fichier" },
+  folder: { letter: "D", color: "var(--code-string)", name: "dossier" },
+} as const;
+
+export type CompletionKind = keyof typeof COMPLETION_ICONS;
+
+/** The kind of an item by the number the protocol gives it; none for a kind it has no icon for. */
+export function completionKindOf(kind: number | undefined): CompletionKind | undefined {
+  return kind === undefined ? undefined : KINDS[kind];
+}
+
 /** The answer to `textDocument/completion`: a list, a list with whether it is complete, or none. */
 export type CompletionAnswer =
   | CompletionItem[]

@@ -94,7 +94,9 @@ export class LanguageServerClient {
                 completionItem: { snippetSupport: false, documentationFormat: ["plaintext"] },
               },
               hover: { contentFormat: ["markdown", "plaintext"] },
-              diagnostic: { dynamicRegistration: false },
+              // Tagged unused (1) or deprecated (2), the editor greys or strikes the code through.
+              // TypeScript 7 sends the tags only to a client that declares them here.
+              diagnostic: { dynamicRegistration: false, tagSupport: { valueSet: [1, 2] } },
             },
             workspace: { configuration: true, workspaceFolders: true },
           },

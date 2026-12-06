@@ -1,6 +1,7 @@
 import { defaultKeymap } from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
 import {
+  codeFolding,
   foldAll,
   foldGutter,
   foldKeymap,
@@ -8,18 +9,15 @@ import {
   syntaxTree,
   unfoldAll,
 } from "@codemirror/language";
-import {
-  highlightSelectionMatches,
-  openSearchPanel,
-  search,
-  searchKeymap,
-} from "@codemirror/search";
+import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
+import { searchPanel } from "#src/components/codemirror-search";
 import { changeBetween } from "#src/lib/change-between";
+import { countOf } from "#src/lib/format";
 
 // CodeMirror 6, read only: loaded with the page of a run, never with the lists.
 
@@ -50,6 +48,25 @@ function pathAt(state: EditorState, position: number) {
     node = parent;
   }
   return `$${parts.join("")}`;
+}
+
+/**
+ * What a folded object or array holds, from the syntax tree: « 12 clés », « 3 éléments ». The
+ * range folded is inside its braces, which stay in sight: `{… 12 clés}`.
+ */
+function foldedCount(state: EditorState, range: { from: number; to: number }) {
+  let node: SyntaxNode | null = syntaxTree(state).resolveInner(range.from, -1);
+  while (node && node.name !== "Object" && node.name !== "Array") node = node.parent;
+  if (!node) return undefined;
+  let count = 0;
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (
+      node.name === "Object" ? child.name === "Property" : !["[", "]", ","].includes(child.name)
+    ) {
+      count += 1;
+    }
+  }
+  return node.name === "Object" ? countOf(count, "clé") : countOf(count, "élément");
 }
 
 export interface EditorHandle {
@@ -93,6 +110,21 @@ export default function CodeViewEditor({
           EditorState.readOnly.of(true),
           FRENCH,
           lineNumbers(),
+          codeFolding({
+            preparePlaceholder: foldedCount,
+            placeholderDOM: (_view, onclick, count: string | undefined) => {
+              const chip = document.createElement("span");
+              chip.className = "cm-foldPlaceholder";
+              chip.textContent = count === undefined ? "…" : `… ${count}`;
+              chip.title = "Déplier";
+              chip.setAttribute(
+                "aria-label",
+                count === undefined ? "Code replié" : `Replié : ${count}`,
+              );
+              chip.onclick = onclick;
+              return chip;
+            },
+          }),
           foldGutter({
             markerDOM: (open) => {
               const marker = document.createElement("span");
@@ -104,7 +136,7 @@ export default function CodeViewEditor({
           highlightSelectionMatches(),
           json(),
           syntaxHighlighting(highlight),
-          search({ top: true }),
+          searchPanel(),
           keymap.of([...searchKeymap, ...foldKeymap, ...defaultKeymap]),
           theme,
           wrapping.current.of(latest.current.wrap ? EditorView.lineWrapping : []),

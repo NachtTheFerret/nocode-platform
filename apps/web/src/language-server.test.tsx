@@ -122,6 +122,19 @@ const server = lsp.addEventListener("connection", ({ client }) => {
               severity: 1,
               message: "Type 'string' is not assignable to type 'number'.",
             },
+            // As TypeScript 7 sends them to a client that reads tags: a hint, tagged.
+            {
+              range: { start: { line: 1, character: 6 }, end: { line: 1, character: 10 } },
+              severity: 4,
+              message: "'list' is declared but its value is never read.",
+              tags: [1],
+            },
+            {
+              range: { start: { line: 0, character: 13 }, end: { line: 0, character: 19 } },
+              severity: 4,
+              message: "'number' is deprecated.",
+              tags: [2],
+            },
           ],
         });
         break;
@@ -218,6 +231,48 @@ describe("the language server in the editor", () => {
     await expect
       .poll(() => document.querySelector(".cm-lintRange-error")?.textContent)
       .toBe("count");
+  });
+
+  it("greys what is never read and strikes what is deprecated, as TypeScript tags them", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+
+    // TypeScript 7 tags them only for a client that says it reads the tags.
+    const initialize = received.find((message) => message.method === "initialize");
+    expect(initialize?.params).toMatchObject({
+      capabilities: {
+        textDocument: { diagnostic: { tagSupport: { valueSet: [1, 2] } } },
+      },
+    });
+    const unused = () => document.querySelector(".cm-lintRange.cm-unnecessary");
+    await expect.poll(() => unused()?.textContent).toBe("list");
+    expect(getComputedStyle(unused()!).opacity).toBe("0.5");
+    // No wavy line under it: greyed is enough.
+    expect(getComputedStyle(unused()!).backgroundImage).toBe("none");
+    const deprecated = document.querySelector(".cm-lintRange.cm-deprecated")!;
+    expect(deprecated.textContent).toBe("number");
+    expect(getComputedStyle(deprecated).textDecorationLine).toBe("line-through");
+  });
+
+  it("shows what each completion is, and what was typed of it in colour", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("TypeScript prêt")).toBeVisible();
+    await typeAtEnd("lis");
+    await expect.poll(shown).toEqual(["list"]);
+
+    const item = document.querySelector(".cm-tooltip-autocomplete li")!;
+    // A variable: its letter, in the colour of a name of the code.
+    const icon = item.querySelector(".cm-completionIcon-variable")!;
+    expect(getComputedStyle(icon, "::after").content).toBe('"v"');
+    const probe = document.createElement("div");
+    probe.style.color = "var(--code-key)";
+    document.body.append(probe);
+    expect(getComputedStyle(icon).color).toBe(getComputedStyle(probe).color);
+    probe.style.color = "var(--selected-border)";
+    const typed = item.querySelector(".cm-completionMatchedText")!;
+    expect(typed.textContent).toBe("lis");
+    expect(getComputedStyle(typed).color).toBe(getComputedStyle(probe).color);
+    probe.remove();
   });
 
   it("opens the file once, with what was typed while TypeScript started", async () => {
@@ -443,6 +498,26 @@ describe("the pieces of the language server", () => {
     expect(dom.querySelector("pre")?.textContent).toBe("const x: number");
     expect(dom.querySelector("img")).toBeNull();
     expect(dom.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+
+  it("colours the code of a hover as the editor does, and reads the Markdown of its text", () => {
+    const dom = hoverDom(
+      "```typescript\nfunction old(): number\n```\n\n\n*@deprecated* — use `next` **now**,\nor _later_.",
+    );
+    document.body.append(dom);
+    onTestFinished(() => dom.remove());
+    const pre = dom.querySelector("pre")!;
+    expect(pre.textContent).toBe("function old(): number");
+    // `function` is a keyword, drawn in the colour the editor gives it.
+    const keyword = [...pre.querySelectorAll("span")].find(
+      (span) => span.textContent === "function",
+    );
+    expect(keyword?.style.color).toBe("var(--code-literal)");
+    const paragraph = dom.querySelector("p")!;
+    expect(paragraph.textContent).toBe("@deprecated — use next now, or later.");
+    expect(paragraph.querySelector("em")?.textContent).toBe("@deprecated");
+    expect(paragraph.querySelector("code")?.textContent).toBe("next");
+    expect(paragraph.querySelector("strong")?.textContent).toBe("now");
   });
 
   it("opens nothing for an editor left before TypeScript was ready", async () => {

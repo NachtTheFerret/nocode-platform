@@ -1,30 +1,17 @@
 import { HighlightStyle } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
+
+import { CODE_TOKENS, TOKEN_STYLES } from "#src/lib/code-tokens";
+import { COMPLETION_ICONS } from "#src/lib/completion-items";
 
 // The look of CodeMirror in the console, shared by the values of a run and the editor of the
 // files: its colours are the code tokens of the theme, so that it follows the dark and the light
 // themes; its words are French.
 
-export const highlight = HighlightStyle.define([
-  { tag: tags.propertyName, color: "var(--code-key)" },
-  { tag: tags.string, color: "var(--code-string)" },
-  { tag: tags.number, color: "var(--code-number)" },
-  { tag: [tags.bool, tags.null, tags.keyword], color: "var(--code-literal)" },
-  // What only code has: its comments, its types, its definitions.
-  { tag: [tags.comment, tags.meta], color: "var(--muted-foreground)", fontStyle: "italic" },
-  { tag: [tags.typeName, tags.className, tags.namespace], color: "var(--code-key)" },
-  {
-    tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
-    color: "var(--code-number)",
-  },
-  { tag: [tags.regexp, tags.special(tags.string)], color: "var(--code-string)" },
-  {
-    tag: [tags.punctuation, tags.brace, tags.squareBracket, tags.separator],
-    color: "var(--code-punctuation)",
-  },
-]);
+export const highlight = HighlightStyle.define(
+  CODE_TOKENS.map(({ tag, style }) => ({ tag, ...TOKEN_STYLES[style] })),
+);
 
 /**
  * The editor in the colours of the console, dark or light alike: every surface CodeMirror would
@@ -47,6 +34,12 @@ export const theme = EditorView.theme({
     overflow: "auto",
   },
   ".cm-content": { caretColor: "var(--foreground)" },
+  // The caret drawn by CodeMirror (`drawSelection`): black in its base theme, which takes the editor
+  // for a light one whatever the console's theme. One class more than its rule.
+  "&.cm-editor .cm-cursor, &.cm-editor .cm-dropCursor": {
+    borderLeftColor: "var(--foreground)",
+    borderLeftWidth: "2px",
+  },
   ".cm-gutters, .cm-gutters.cm-gutters-before": {
     backgroundColor: "transparent",
     color: "var(--muted-foreground)",
@@ -60,16 +53,30 @@ export const theme = EditorView.theme({
   "&.cm-focused .cm-activeLine, &.cm-focused .cm-activeLineGutter": {
     backgroundColor: "color-mix(in oklch, var(--foreground) 5%, transparent)",
   },
+  // A folded block, as a muted chip: « {… 12 clés} » in a value, « … » in code.
   ".cm-foldPlaceholder": {
     backgroundColor: "var(--muted)",
     border: "none",
+    borderRadius: "var(--radius-sm)",
     color: "var(--muted-foreground)",
+    fontFamily: "var(--font-sans)",
+    fontSize: "0.9em",
+    margin: "0 2px",
     padding: "0 4px",
+    cursor: "pointer",
   },
-  ".cm-selectionMatch": { backgroundColor: "color-mix(in oklch, var(--primary) 22%, transparent)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
-    backgroundColor: "color-mix(in oklch, var(--primary) 30%, transparent)",
+  ".cm-foldPlaceholder:hover": { color: "var(--foreground)" },
+  // The selection in the blue of a chosen row, under the colours of the code: the base theme's
+  // light lilac (#d7d4f0 once focused) made light code unreadable on a dark page. Its rules are
+  // longer than a rule of a theme: the same paths, from the editor, win over them.
+  ".cm-selectionMatch": {
+    backgroundColor: "color-mix(in oklch, var(--selected-border) 16%, transparent)",
   },
+  "&.cm-editor .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection": {
+    background: "color-mix(in oklch, var(--selected-border) 20%, transparent)",
+  },
+  "&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused .cm-content ::selection":
+    { background: "color-mix(in oklch, var(--selected-border) 34%, transparent)" },
   ".cm-panels": { backgroundColor: "var(--popover)", color: "var(--popover-foreground)" },
   // The tooltips of the language server (completion, errors, hover), in the colours of a menu.
   ".cm-tooltip": {
@@ -85,41 +92,96 @@ export const theme = EditorView.theme({
     fontFamily: "var(--font-mono)",
     maxHeight: "16rem",
   },
-  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "2px 8px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    display: "flex",
+    alignItems: "center",
+    padding: "2px 8px 2px 4px",
+  },
   ".cm-tooltip-autocomplete ul li[aria-selected]": {
     backgroundColor: "var(--accent)",
     color: "var(--accent-foreground)",
   },
-  ".cm-completionDetail": { color: "var(--muted-foreground)", marginLeft: "0.75rem" },
-  ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "600" },
+  // What each item is, as a letter in a chip of the colour its code has: functions, names, types.
+  ".cm-completionIcon": {
+    flex: "none",
+    width: "1.35em",
+    height: "1.35em",
+    lineHeight: "1.35em",
+    padding: "0",
+    marginRight: "0.5em",
+    borderRadius: "4px",
+    fontFamily: "var(--font-sans)",
+    fontSize: "0.75em",
+    fontWeight: "700",
+    textAlign: "center",
+    opacity: "1",
+    color: "var(--muted-foreground)",
+    backgroundColor: "color-mix(in oklch, currentColor 16%, transparent)",
+  },
+  ...Object.fromEntries(
+    Object.entries(COMPLETION_ICONS).map(([kind, { letter, color }]) => [
+      `.cm-completionIcon.cm-completionIcon-${kind}`,
+      { color, "&:after": { content: JSON.stringify(letter) } },
+    ]),
+  ),
+  ".cm-completionDetail": {
+    color: "var(--muted-foreground)",
+    fontStyle: "normal",
+    marginLeft: "auto",
+    paddingLeft: "1.5rem",
+  },
+  // What was typed, in the blue of a chosen row, in each item: the list says why it is there.
+  ".cm-completionMatchedText": {
+    textDecoration: "none",
+    fontWeight: "700",
+    color: "var(--selected-border)",
+  },
   ".cm-diagnostic": { padding: "4px 8px" },
   ".cm-diagnostic-error": { borderLeft: "3px solid var(--destructive)" },
   ".cm-diagnostic-warning": { borderLeft: "3px solid var(--status-waiting)" },
+  ".cm-diagnostic-info, .cm-diagnostic-hint": { borderLeft: "3px solid var(--muted-foreground)" },
   ".cm-diagnosticSource": { color: "var(--muted-foreground)" },
-  // What a name is, on hover (`hoverDom` of the language server): its code wraps.
-  ".cm-lsp-hover": { maxWidth: "36rem", padding: "0.25rem 0.5rem" },
-  ".cm-lsp-hover pre": { margin: "0.25rem 0", whiteSpace: "pre-wrap" },
+  ".cm-lintRange-active": {
+    backgroundColor: "color-mix(in oklch, var(--status-waiting) 25%, transparent)",
+  },
+  // What is never read, greyed, and what is deprecated, struck through, with no wavy line: what
+  // TypeScript tags so (language-server.ts), as an editor of code shows it.
+  "& .cm-lintRange.cm-unnecessary": { backgroundImage: "none", opacity: "0.5" },
+  "& .cm-lintRange.cm-deprecated": {
+    backgroundImage: "none",
+    textDecoration: "line-through",
+    textDecorationColor: "var(--muted-foreground)",
+  },
+  // What a name is, on hover (`hoverDom` of the language server): its code coloured, and wrapped.
+  ".cm-lsp-hover": {
+    maxWidth: "36rem",
+    padding: "0.375rem 0.625rem",
+    fontFamily: "var(--font-sans)",
+    fontSize: "0.8125rem",
+    lineHeight: "1.5",
+  },
+  ".cm-lsp-hover pre": {
+    margin: "0",
+    whiteSpace: "pre-wrap",
+    fontFamily: "var(--font-mono)",
+    fontSize: "var(--code-size)",
+  },
+  ".cm-lsp-hover pre + *": {
+    borderTop: "1px solid var(--border)",
+    marginTop: "0.375rem",
+    paddingTop: "0.375rem",
+  },
   ".cm-lsp-hover p": { margin: "0.25rem 0" },
+  ".cm-lsp-hover code": {
+    fontFamily: "var(--font-mono)",
+    fontSize: "0.9em",
+    backgroundColor: "var(--muted)",
+    borderRadius: "4px",
+    padding: "0 3px",
+  },
   ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
-  ".cm-panel.cm-search": { padding: "4px 32px 6px 8px" },
-  ".cm-panel.cm-search label": {
-    fontSize: "0.75rem",
-    color: "var(--muted-foreground)",
-    display: "inline-flex",
-    alignItems: "center",
-  },
-  ".cm-panel.cm-search input[type=checkbox]": { accentColor: "var(--primary)" },
-  ".cm-panel.cm-search [name=close]": {
-    top: "4px",
-    right: "6px",
-    color: "var(--muted-foreground)",
-    fontSize: "1rem",
-    lineHeight: "1",
-    padding: "2px 4px",
-    borderRadius: "var(--radius-sm)",
-    cursor: "pointer",
-  },
-  ".cm-panel.cm-search [name=close]:hover": { color: "var(--foreground)" },
+  // The fields and buttons of the panels CodeMirror still draws itself (« Aller à la ligne »,
+  // Ctrl Alt G), in the colours of the console rather than its light defaults.
   ".cm-textfield": {
     fontSize: "0.75rem",
     backgroundColor: "var(--background)",
@@ -146,41 +208,24 @@ export const theme = EditorView.theme({
   ".cm-button:hover": {
     backgroundColor: "color-mix(in oklch, var(--secondary), var(--foreground) 8%)",
   },
-  ".cm-button:focus-visible, .cm-panel.cm-search [name=close]:focus-visible": {
-    outline: "2px solid var(--ring)",
-    outlineOffset: "1px",
-  },
+  ".cm-button:focus-visible": { outline: "2px solid var(--ring)", outlineOffset: "1px" },
   ".cm-searchMatch": {
     backgroundColor: "color-mix(in oklch, var(--status-waiting) 35%, transparent)",
   },
   ".cm-searchMatch.cm-searchMatch-selected": {
     backgroundColor: "color-mix(in oklch, var(--status-waiting) 65%, transparent)",
   },
-  // A finger needs a wider fold marker than a mouse, and a whole label to tick a box: the box
-  // itself keeps its size (styles.css makes the fields of the search panel 44 px tall).
+  // A finger needs a wider fold marker than a mouse.
   "@media (pointer: coarse)": {
     ".cm-foldGutter .cm-gutterElement": { minWidth: "1.5rem" },
-    ".cm-panel.cm-search label": { minHeight: "2.75rem" },
-    ".cm-panel.cm-search input[type=checkbox]": {
-      minHeight: "auto",
-      width: "1.125rem",
-      height: "1.125rem",
-    },
   },
 });
 
-/** The words of CodeMirror: its search panel, its folding, what it announces. */
+/**
+ * The words of CodeMirror: its folding, what it announces, its panels. The search panel is ours
+ * (codemirror-search.tsx), in French already.
+ */
 export const FRENCH = EditorState.phrases.of({
-  Find: "Chercher",
-  Replace: "Remplacer",
-  next: "suivant",
-  previous: "précédent",
-  all: "tout",
-  "match case": "respecter la casse",
-  "by word": "mot entier",
-  regexp: "expression régulière",
-  replace: "remplacer",
-  "replace all": "tout remplacer",
   close: "fermer",
   "current match": "occurrence en cours",
   "replaced match on line $": "occurrence remplacée ligne $",

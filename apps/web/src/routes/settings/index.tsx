@@ -32,7 +32,7 @@ function SettingsPage() {
   return (
     <>
       <PageTitle parts={["Réglages"]} />
-      <PageHeader width="narrow" crumbs={[{ label: "Réglages" }]} />
+      <PageHeader crumbs={[{ label: "Réglages" }]} />
       <PageBody width="narrow" className="gap-6">
         {/* The button at the end of the line of the title; at the start of its own when it goes
             under it: the note grows to push it, which no margin does once it has wrapped. */}

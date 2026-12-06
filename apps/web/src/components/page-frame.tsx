@@ -10,7 +10,7 @@ import { cn } from "#src/lib/utils";
  */
 export type PageWidth = "wide" | "form" | "narrow";
 
-/** The classes of each width, which the header and the body of a page share. */
+/** The classes of each width: the body of a page, and what lines up with it. */
 export const pageColumn: Record<PageWidth, string> = {
   wide: "mx-auto w-full max-w-[100rem]",
   /** A guided page: a column of 720 px, its fields one under the other. */
@@ -23,8 +23,8 @@ export const pageColumn: Record<PageWidth, string> = {
  * from a tablet), so that nothing moves between a page, its loading and its error. Its blocks are
  * stacked, 16 px apart, unless `className` makes it a grid (with `grid-cols-1` at its narrowest:
  * a bare grid grows to its widest item). Its layouts follow its width (`@container/page`), not
- * the screen's: the sidebar takes some of it. It is the column of its page (`width`), as its
- * header is: from `lg`, the crumbs start over its heading.
+ * the screen's: the sidebar takes some of it. It is the column of its page (`width`); its header
+ * spans the page above it, whatever the width.
  */
 export function PageBody({
   width = "wide",

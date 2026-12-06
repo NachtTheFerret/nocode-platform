@@ -66,7 +66,7 @@ function ProjectPage() {
       />
       <PageBody className="gap-6">
         <div className="flex flex-col gap-1">
-          {/* The mark inside the heading: the heading starts where the crumbs do. */}
+          {/* The mark inside the heading: the heading starts at the left of the column. */}
           <PageHeading>
             <span className="inline-flex items-center gap-2">
               <ProjectMark project={project} className="size-7 text-sm [&_svg]:size-4!" />

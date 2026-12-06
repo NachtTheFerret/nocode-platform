@@ -606,27 +606,28 @@ describe("the pages of the shell", () => {
 
 describe("the frame of a page", () => {
   /**
-   * Each page, its heading, and its frame: the narrow column of a page to read, or the one column
-   * of every page of the console, at most 100rem.
+   * Each page, its heading, its frame (the narrow column of a page to read, or the one column of
+   * every page of the console, at most 100rem), and whether it has crumbs: a page with nothing
+   * above it has none, its heading names it.
    */
-  const PAGES: { path: string; heading: RegExp; column: "narrow" | "console" }[] = [
-    { path: "/", heading: /^Projets$/, column: "console" },
-    { path: "/settings", heading: /^Réglages$/, column: "narrow" },
-    { path: "/nulle-part", heading: /^Page introuvable$/, column: "narrow" },
-    { path: `/projects/boutique`, heading: /^Boutique$/, column: "console" },
-    { path: overview, heading: /^Tableau de bord$/, column: "console" },
-    { path: `${overview}/runs`, heading: /^Runs$/, column: "console" },
-    { path: `${overview}/runs?run=${RUN}`, heading: /^Runs$/, column: "console" },
-    { path: `${overview}/runs/${RUN}`, heading: /^fulfill-order/, column: "console" },
+  const PAGES: { path: string; heading: RegExp; column: "narrow" | "console"; trail: boolean }[] = [
+    { path: "/", heading: /^Projets$/, column: "console", trail: false },
+    { path: "/settings", heading: /^Réglages$/, column: "narrow", trail: false },
+    { path: "/nulle-part", heading: /^Page introuvable$/, column: "narrow", trail: false },
+    { path: `/projects/boutique`, heading: /^Boutique$/, column: "console", trail: true },
+    { path: overview, heading: /^Tableau de bord$/, column: "console", trail: true },
+    { path: `${overview}/runs`, heading: /^Runs$/, column: "console", trail: true },
+    { path: `${overview}/runs?run=${RUN}`, heading: /^Runs$/, column: "console", trail: true },
+    { path: `${overview}/runs/${RUN}`, heading: /^fulfill-order/, column: "console", trail: true },
   ];
 
   for (const sidebar of ["open", "closed"] as const) {
-    it(`starts every page of the console where the home page starts beside the sidebar ${sidebar === "open" ? "open" : "folded"}, centres a page to read, and starts the crumbs over the heading`, async () => {
+    it(`starts every page of the console where the home page starts beside the sidebar ${sidebar === "open" ? "open" : "folded"}, centres a page to read, and spans its bar across the page`, async () => {
       for (const width of [1280, 1440, 1920]) {
         await screenOf(width, 900);
         /** Where the column of the home page is, at this width. */
         let home: DOMRect | undefined;
-        for (const { path, heading, column } of PAGES) {
+        for (const { path, heading, column, trail } of PAGES) {
           setPreferences({ sidebar });
           const screen = await renderApp(path, { keepPreferences: true });
           const title = screen.getByRole("heading", { level: 1, name: heading });
@@ -655,14 +656,20 @@ describe("the frame of a page", () => {
               0,
             );
           }
-          const crumb = screen
-            .getByRole("navigation", { name: "Fil d'Ariane" })
-            .element()
-            .querySelector("li")!;
+          // The bar spans the page, however wide: its crumbs at its left edge, what acts at its
+          // right edge, both 1.5rem in.
+          const line = screen.getByRole("main").element().querySelector("header > div")!;
+          const crumbs = screen.getByRole("navigation", { name: "Fil d'Ariane" });
+          if (trail) {
+            const crumb = crumbs.element().querySelector("li")!;
+            expect(crumb.getBoundingClientRect().left - main.left, where).toBeCloseTo(1.5 * rem, 0);
+          } else {
+            expect(crumbs.query(), `${where}: no crumb`).toBeNull();
+          }
           expect(
-            Math.abs(crumb.getBoundingClientRect().left - h1.getBoundingClientRect().left),
+            main.right - line.lastElementChild!.getBoundingClientRect().right,
             where,
-          ).toBeLessThanOrEqual(0.5);
+          ).toBeCloseTo(1.5 * rem, 0);
           await screen.unmount();
         }
       }

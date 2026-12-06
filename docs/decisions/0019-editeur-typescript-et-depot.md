@@ -361,20 +361,32 @@ accepté de le dire ainsi.
   (`insert(t).values({ … })`) ou « Mettre à jour » (`update(t).set({ … }).where(…)`). Des
   `emit(…)` et un `return` simple peuvent la suivre. Son tiroir montre sa table, nommée comme
   l'index la connaît ; sous « Où », ses conditions, chacune une colonne de sa table, une
-  comparaison (=, ≠, >, ≥, <, ≤ : `eq` à `lte`) et une valeur, toutes vraies à la fois (`and`) ;
-  sous « Valeurs », les colonnes qu'elle écrit ; et ce qu'elle fait quand aucune ligne ne revient :
+  comparaison (=, ≠, >, ≥, <, ≤ : `eq` à `lte`) et une valeur, liées par « et » (`and`) ou par
+  « ou » (`or`) ; sous « Valeurs », les colonnes qu'elle écrit ; et ce qu'elle fait quand aucune
+  ligne ne revient :
   continuer, ou échouer avec un code et un message (`if (!x)` ou `if (rows.length === 0)`, puis
   `throw new WorkflowError(…)`). Pour échouer, une mise à jour nomme ses lignes
   (`const rows = … .returning()`). Le rédacteur importe de `drizzle-orm` les opérateurs qu'il
   écrit, et retire ceux que plus rien ne lit. Une mise à jour garde au moins une condition, sans
   quoi elle changerait toute sa table, et une colonne ; une insertion sans colonne prend les
   valeurs par défaut (`values({})`). La vérification qu'une insertion a rendu sa ligne n'est pas
-  montrée : elle la rend toujours. Le reste (un `or`, `inArray`, une colonne d'une autre table,
-  une instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
+  montrée : elle la rend toujours. Le reste (`inArray`, une colonne d'une autre table, une
+  instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
   autrement qu'une par une restent à la vue Code. La maquette séparait « Où » de « Seulement
   si » : une requête Drizzle ne les distingue pas, et toutes ses conditions sont sous « Où », que
-  Postgres vérifie dans la requête. Changer la table, ajouter une étape en base, les groupes « ou »,
-  « Formulaire | Code » et les champs gardés de la sortie viennent ensuite.
+  Postgres vérifie dans la requête. Changer la table, ajouter une étape en base, les comparaisons
+  « contient », « est dans » et « est vide », « Formulaire | Code » et les champs gardés de la
+  sortie viennent ensuite.
+- **Les groupes de conditions** (lot 2 des étapes en base) : la maquette met un lien « et » ou
+  « ou » entre deux conditions, mais un mélange des deux n'y dit pas lequel passe d'abord. Drizzle
+  lie des conditions dans un `and(…)` ou un `or(…)` : toutes celles d'un même niveau se lient donc
+  de la même façon, et changer un lien change ceux de son niveau. Pour mêler les deux, « Ajouter un
+  groupe » met des conditions entre parenthèses, un `and(…)` ou un `or(…)` parmi les autres. Un
+  groupe commence par sa première condition et lie les suivantes autrement que le niveau autour
+  de lui (`or` parmi des `and`), ce qu'on veut en ajoutant un groupe ; une condition seule dans un
+  groupe garde le sien (`or(c)`), pour que la suivante s'y lie encore. Un groupe ne se met que
+  parmi d'autres conditions, et part avec sa dernière. Il n'y a qu'un niveau de groupes : des
+  conditions avec un groupe dans un groupe restent à la vue Code.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

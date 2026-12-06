@@ -1,3 +1,4 @@
+import { editDatabase, setColumn } from "./edit-database";
 import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
 import { removePart } from "./edit-remove";
@@ -6,7 +7,7 @@ import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
 import { parseErrors, sourceOf } from "./syntax";
-import type { Reference } from "./types";
+import type { DbOperator, Reference } from "./types";
 
 // What the editor changes in a workflow, written as small changes of its text where the index
 // says each part is (ADR 0019, revised 2026-11-25): the rest of the file stays as it is written.
@@ -14,7 +15,8 @@ import type { Reference } from "./types";
 // The writer (edit-writer.ts) reads the file once; each kind of edit has its file: the settings
 // (edit-options.ts), the values (edit-values.ts), renaming (edit-rename.ts), removal
 // (edit-remove.ts), insertion (edit-insert.ts), the settings of the workflow itself
-// (edit-workflow.ts), with the names (edit-names.ts) and the imports (edit-imports.ts) they check.
+// (edit-workflow.ts), the steps that read or write the database (edit-database.ts), with the names
+// (edit-names.ts) and the imports (edit-imports.ts) they check.
 
 /** A change of the text, as CodeMirror takes it: the range it replaces, in the text as it was. */
 export interface TextChange {
@@ -93,6 +95,7 @@ export type Edit =
   | ({ kind: "rename"; name: string } & PartAt)
   | { kind: "insert"; place: PartPlace; part: NewPart }
   | ValueEdit
+  | DatabaseEdit
   | WorkflowEdit;
 
 /**
@@ -122,8 +125,11 @@ export type ValueInput =
   | { fixed: string | number | boolean | null }
   | { expression: string };
 
-/** What a field belongs to: what an emission sends, what a wait matches, an HTTP request. */
-export type FieldsIn = "payload" | "match" | "headers" | "body";
+/**
+ * What a field belongs to: what an emission sends, what a wait matches, an HTTP request, the
+ * columns a database step writes.
+ */
+export type FieldsIn = "payload" | "match" | "headers" | "body" | "values";
 
 /** An edit of the values of a part, made in edit-values.ts. */
 export type ValueEdit =
@@ -133,6 +139,8 @@ export type ValueEdit =
    * A field of what an emission sends, of what a wait matches, of the headers or the body of an
    * HTTP step: set, added when it is not there (with its object), or taken off (`value`
    * undefined; the object goes with its last field, but what an emission sends stays `{}`).
+   * Or a column an insert or an update writes (`values`, made in edit-database.ts): an insert's
+   * last one taken off leaves `{}`, every column with its default; an update keeps its last one.
    */
   | ({ kind: "field"; in: FieldsIn; name: string; value: ValueInput | undefined } & PartAt)
   /** The method or the address of an HTTP step: only what is given is written. */
@@ -143,10 +151,35 @@ export type ValueEdit =
    */
   | ({ kind: "argument"; index: number; value: ValueInput } & PartAt);
 
+/** A condition of a database step: `eq(ordersTable.id, orderId)`, a column of its table. */
+export interface DbConditionInput {
+  column: string;
+  operator: DbOperator;
+  value: ValueInput;
+}
+
+/**
+ * An edit of a step that reads or writes the database (a read, an update), made in
+ * edit-database.ts. Its columns are not checked here: the file does not say them.
+ */
+export type DatabaseEdit =
+  /**
+   * A condition of its `where`, by its place among them: set, added after the last (`index` is
+   * their count), or taken off (`condition` undefined). Several hold at once: `and(…)`. An update
+   * keeps its last one: without it, it would change every row of its table.
+   */
+  | ({ kind: "where"; index: number; condition: DbConditionInput | undefined } & PartAt)
+  /**
+   * What it does when no row comes back (a read finds none, an update changes none): the run
+   * fails with this status and message, only what is given written (a status is needed to add
+   * it); or it goes on (`fail` undefined).
+   */
+  | ({ kind: "no-row"; fail: { status?: number; message?: string } | undefined } & PartAt);
+
 /** An edit of a setting of a part, made in edit-options.ts. */
 export type SettingEdit = Exclude<
   Edit,
-  { kind: "remove" | "rename" | "insert" } | ValueEdit | WorkflowEdit
+  { kind: "remove" | "rename" | "insert" } | ValueEdit | DatabaseEdit | WorkflowEdit
 >;
 
 const BREAKS_CODE = "Cette modification casserait le code : faites-la dans la vue Code.";
@@ -172,11 +205,18 @@ function make(writer: Writer, edit: Edit) {
     case "insert":
       insertPart(writer, edit.place, edit.part);
       break;
-    case "condition":
     case "field":
+      if (edit.in === "values") setColumn(writer, edit);
+      else editValue(writer, edit);
+      break;
+    case "condition":
     case "request":
     case "argument":
       editValue(writer, edit);
+      break;
+    case "where":
+    case "no-row":
+      editDatabase(writer, edit);
       break;
     case "workflow-name":
     case "workflow-description":

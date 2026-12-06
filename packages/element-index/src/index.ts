@@ -1,6 +1,8 @@
 export { conditionInWords, type Words } from "./condition";
 export {
   applyChanges,
+  type DatabaseEdit,
+  type DbConditionInput,
   type Edit,
   type EditResult,
   editWorkflow,

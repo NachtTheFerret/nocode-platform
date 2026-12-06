@@ -1,0 +1,323 @@
+import { describe, expect, it } from "vitest";
+
+import { applyChanges, type Edit, editWorkflow, readFile } from "./index";
+import type { IndexedWorkflow, OutlineNode } from "./types";
+import { walkOutline } from "./workflow";
+
+// What the writer makes of a database step changed in its drawer (F-tiroirs-donnees): the
+// conditions of its `where`, the columns it writes, and its failure when no row comes back. Each
+// change leaves a step the reader reads again as the same operation.
+
+const PATH = "apps/api/src/orders/workflows/stock.workflow.ts";
+
+const STOCK = `import { Inject } from "@nestjs/common";
+import { type Db, ordersTable, productsTable } from "@repo/db";
+import { Step, WorkflowError } from "@repo/workflow";
+import { eq } from "drizzle-orm";
+
+import { Workflow } from "#src/workflows/workflow.decorator";
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
+
+@Workflow({ slug: "stock", name: "Stock", version: 1, trigger: { type: "manual" } })
+export class StockWorkflow {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run(input: Input) {
+    const order = await this.order(input.order_id);
+    await this.save(input.email, order.total_cents);
+    await this.mark(order.id, "paid");
+    if (order.total_cents > 100) {
+      throw new WorkflowError(402, "Too much");
+    }
+  }
+
+  @Step()
+  async order(orderId: string) {
+    const [orderRow] = await this.db
+      .select()
+      .from(ordersTable)
+      .where(eq(ordersTable.id, orderId))
+      .limit(1);
+    if (!orderRow) {
+      throw new WorkflowError(404, "Unknown order");
+    }
+    return orderRow;
+  }
+
+  @Step({ transactional: true })
+  async save(email: string, total: number) {
+    await this.db.insert(ordersTable).values({ customer_email: email, total_cents: total });
+  }
+
+  @Step({ transactional: true })
+  async mark(orderId: string, status: Status) {
+    await this.db.update(productsTable).set({ status }).where(eq(productsTable.id, orderId));
+  }
+}
+`;
+
+const stepsOf = (text: string) => {
+  const steps = new Map<string, Extract<OutlineNode, { kind: "step" }>>();
+  walkOutline((readFile(PATH, text).elements[0] as IndexedWorkflow).outline, (node) => {
+    if (node.kind === "step") steps.set(node.key, node);
+  });
+  return steps;
+};
+const atOf = (text: string, key: string) => stepsOf(text).get(key)?.at.from ?? -1;
+const databaseOf = (text: string, key: string) => stepsOf(text).get(key)?.database;
+
+/** The text once the edit of the step `key` is made, or why it was refused. */
+const apply = (key: string, edit: (at: number) => Edit, text = STOCK) => {
+  const result = editWorkflow(PATH, text, edit(atOf(text, key)));
+  return "refused" in result ? { refused: result.refused } : applyChanges(text, result.changes);
+};
+const applied = (key: string, edit: (at: number) => Edit, text = STOCK) => {
+  const result = apply(key, edit, text);
+  if (typeof result !== "string") throw new Error(result.refused);
+  return result;
+};
+
+const where =
+  (index: number, condition?: Extract<Edit, { kind: "where" }>["condition"]) => (at: number) =>
+    ({ kind: "where", at, index, condition }) as const;
+const column = (name: string, value?: { reference: string } | { fixed: string }) => (at: number) =>
+  ({ kind: "field", in: "values", at, name, value }) as const;
+const noRow = (fail?: { status?: number; message?: string }) => (at: number) =>
+  ({ kind: "no-row", at, fail }) as const;
+
+/** The line of the file that holds `piece`. */
+const lineWith = (text: string, piece: string) =>
+  text
+    .split("\n")
+    .find((line) => line.includes(piece))
+    ?.trim();
+
+describe("the conditions the writer writes", () => {
+  it("sets a condition, and adds others in and(…), importing the operators it writes", () => {
+    const set = applied(
+      "order",
+      where(0, { column: "customer_email", operator: "ne", value: { reference: "orderId" } }),
+    );
+    expect(lineWith(set, ".where(")).toBe(".where(ne(ordersTable.customer_email, orderId))");
+    // `eq` is still read by the update: it stays.
+    expect(lineWith(set, "drizzle-orm")).toBe('import { eq, ne } from "drizzle-orm";');
+    expect(databaseOf(set, "order")?.where).toEqual({
+      conditions: [
+        {
+          column: "customer_email",
+          operator: "ne",
+          value: { kind: "reference", code: "orderId" },
+        },
+      ],
+    });
+
+    const two = applied(
+      "order",
+      where(1, { column: "total_cents", operator: "gte", value: { fixed: 10 } }),
+    );
+    expect(lineWith(two, ".where(")).toBe(
+      ".where(and(eq(ordersTable.id, orderId), gte(ordersTable.total_cents, 10)))",
+    );
+    expect(lineWith(two, "drizzle-orm")).toBe('import { and, eq, gte } from "drizzle-orm";');
+
+    const three = applied(
+      "order",
+      where(2, { column: "status", operator: "eq", value: { expression: '"paid"' } }),
+      two,
+    );
+    expect(lineWith(three, ".where(")).toBe(
+      '.where(and(eq(ordersTable.id, orderId), gte(ordersTable.total_cents, 10), eq(ordersTable.status, "paid")))',
+    );
+    expect(databaseOf(three, "order")?.where).toEqual({
+      conditions: [
+        expect.objectContaining({ column: "id", operator: "eq" }),
+        expect.objectContaining({ column: "total_cents", operator: "gte" }),
+        expect.objectContaining({ column: "status", operator: "eq" }),
+      ],
+    });
+  });
+
+  it("takes conditions off, and the operators nothing reads any more", () => {
+    const two = applied(
+      "order",
+      where(1, { column: "total_cents", operator: "gte", value: { fixed: 10 } }),
+    );
+    const three = applied(
+      "order",
+      where(2, { column: "status", operator: "lt", value: { fixed: 3 } }),
+      two,
+    );
+    const middle = applied("order", where(1), three);
+    expect(lineWith(middle, ".where(")).toBe(
+      ".where(and(eq(ordersTable.id, orderId), lt(ordersTable.status, 3)))",
+    );
+    expect(lineWith(middle, "drizzle-orm")).toBe('import { and, eq, lt } from "drizzle-orm";');
+    // Two left, one taken off: `and` goes with it.
+    const one = applied("order", where(0), middle);
+    expect(lineWith(one, ".where(")).toBe(".where(lt(ordersTable.status, 3))");
+    expect(lineWith(one, "drizzle-orm")).toBe('import { eq, lt } from "drizzle-orm";');
+    // The last of a read: it reads any row, and `where` goes with its line.
+    const none = applied("order", where(0), one);
+    expect(none).toContain("      .from(ordersTable)\n      .limit(1);");
+    expect(lineWith(none, "drizzle-orm")).toBe('import { eq } from "drizzle-orm";');
+    expect(databaseOf(none, "order")?.where).toEqual({ conditions: [] });
+    // And the first again: after `from`.
+    const again = applied(
+      "order",
+      where(0, { column: "id", operator: "eq", value: { reference: "orderId" } }),
+      none,
+    );
+    expect(again).toContain(".from(ordersTable).where(eq(ordersTable.id, orderId))");
+  });
+
+  it("refuses the last condition of an update, an insert's, and conditions written as code", () => {
+    expect(apply("mark", where(0))).toEqual({
+      refused:
+        "Une mise à jour garde au moins une condition : sans elle, elle changerait toutes les lignes de sa table.",
+    });
+    expect(
+      apply("save", where(0, { column: "id", operator: "eq", value: { reference: "email" } })),
+    ).toEqual({ refused: "Une insertion n'a pas de condition." });
+    const written = STOCK.replace(
+      ".where(eq(ordersTable.id, orderId))",
+      ".where(sql`${ordersTable.id} = ${orderId}`)",
+    );
+    expect(apply("order", where(0), written)).toEqual({
+      refused: "Ces conditions ne sont pas écrites une par une : modifiez-les dans la vue Code.",
+    });
+    // A condition the step does not have, a name the method does not have, a column that is no name.
+    expect(apply("order", where(3))).toEqual({ refused: "Cette étape n'a pas cette condition." });
+    expect(
+      apply(
+        "order",
+        where(0, { column: "id", operator: "eq", value: { reference: "input.order_id" } }),
+      ),
+    ).toEqual({ refused: "La valeur de id : input n'est pas un nom connu à cet endroit." });
+    expect(
+      apply(
+        "order",
+        where(0, { column: "id; drop", operator: "eq", value: { reference: "orderId" } }),
+      ),
+    ).toEqual({ refused: "« id; drop » n'est pas le nom d'une colonne." });
+    // A step that is not a database step: its body does more than one query.
+    const more = STOCK.replace(
+      "    await this.db.insert(ordersTable)",
+      "    console.log(email);\n    await this.db.insert(ordersTable)",
+    );
+    expect(databaseOf(more, "save")).toBeUndefined();
+    expect(apply("save", column("total_cents", { fixed: "0" }), more)).toEqual({
+      refused: "Des colonnes à écrire sont celles d'une insertion ou d'une mise à jour.",
+    });
+  });
+});
+
+describe("the columns the writer writes", () => {
+  it("sets, adds and takes off the columns of an insert and an update", () => {
+    const set = applied("save", column("total_cents", { fixed: "0" }));
+    expect(lineWith(set, ".values(")).toBe(
+      'await this.db.insert(ordersTable).values({ customer_email: email, total_cents: "0" });',
+    );
+    const added = applied("save", column("status", { reference: "email" }));
+    expect(lineWith(added, ".values(")).toContain("total_cents: total, status: email })");
+    const taken = applied("save", column("customer_email"));
+    expect(lineWith(taken, ".values(")).toContain(".values({ total_cents: total })");
+    // The shorthand of an update becomes a column with its value.
+    const changed = applied("mark", column("status", { fixed: "paid" }));
+    expect(lineWith(changed, ".set(")).toContain('.set({ status: "paid" })');
+    expect(databaseOf(changed, "mark")?.values).toEqual({
+      fields: [{ name: "status", value: { kind: "fixed", code: '"paid"', fixed: "paid" } }],
+    });
+  });
+
+  it("leaves an insert with no column to the defaults, and keeps an update's last one", () => {
+    const one = applied("save", column("customer_email"));
+    const none = applied("save", column("total_cents"), one);
+    expect(lineWith(none, ".values(")).toContain(".values({})");
+    expect(apply("mark", column("status"))).toEqual({
+      refused: "Une mise à jour change au moins une colonne.",
+    });
+    expect(apply("order", column("status", { fixed: "paid" }))).toEqual({
+      refused: "Une lecture n'écrit pas de colonne.",
+    });
+    expect(apply("save", column("total_cents", { reference: "input.total" }))).toEqual({
+      refused: "La colonne total_cents : input n'est pas un nom connu à cet endroit.",
+    });
+    const spread = STOCK.replace(
+      ".values({ customer_email: email, total_cents: total })",
+      ".values({ ...defaults, total_cents: total })",
+    );
+    expect(apply("save", column("total_cents", { fixed: "0" }), spread)).toEqual({
+      refused:
+        "Ces valeurs ne sont pas écrites colonne par colonne : modifiez-les dans la vue Code.",
+    });
+  });
+});
+
+describe("the failure the writer writes when no row comes back", () => {
+  it("changes, takes off and adds back the failure of a read", () => {
+    const changed = applied("order", noRow({ status: 410 }));
+    expect(lineWith(changed, "Unknown order")).toBe(
+      'throw new WorkflowError(410, "Unknown order");',
+    );
+    const taken = applied("order", noRow());
+    expect(taken).not.toContain("if (!orderRow)");
+    expect(taken).toContain("      .limit(1);\n    return orderRow;");
+    // `run` still throws one: the import stays.
+    expect(lineWith(taken, "@repo/workflow")).toBe(
+      'import { Step, WorkflowError } from "@repo/workflow";',
+    );
+    expect(databaseOf(taken, "order")?.noRow).toBeUndefined();
+    const back = applied("order", noRow({ status: 404, message: "Gone" }), taken);
+    expect(back).toContain(
+      '      .limit(1);\n    if (!orderRow) {\n      throw new WorkflowError(404, "Gone");\n    }\n    return orderRow;',
+    );
+    expect(databaseOf(back, "order")?.noRow).toEqual({ status: 404, message: "Gone" });
+  });
+
+  it("makes an update give its rows to fail when it changes none, and back", () => {
+    const guarded = applied("mark", noRow({ status: 409, message: "Already paid" }));
+    expect(guarded).toContain(
+      '    const rows = await this.db.update(productsTable).set({ status }).where(eq(productsTable.id, orderId)).returning();\n    if (rows.length === 0) {\n      throw new WorkflowError(409, "Already paid");\n    }\n  }',
+    );
+    expect(databaseOf(guarded, "mark")).toMatchObject({
+      operation: "update",
+      noRow: { status: 409, message: "Already paid" },
+    });
+    // Taken off, nothing reads the rows: the query is awaited alone, its `returning` kept.
+    const back = applied("mark", noRow(), guarded);
+    expect(back).toContain(
+      "    await this.db.update(productsTable).set({ status }).where(eq(productsTable.id, orderId)).returning();\n  }",
+    );
+    expect(databaseOf(back, "mark")?.noRow).toBeUndefined();
+  });
+
+  it("imports WorkflowError when it adds one, and takes it out when nothing throws it any more", () => {
+    const quiet = STOCK.replace(
+      '    if (order.total_cents > 100) {\n      throw new WorkflowError(402, "Too much");\n    }\n',
+      "",
+    ).replace(
+      '    if (!orderRow) {\n      throw new WorkflowError(404, "Unknown order");\n    }\n',
+      "",
+    );
+    expect(lineWith(quiet, "@repo/workflow")).toContain("WorkflowError");
+    const guarded = applied("mark", noRow({ status: 409 }), quiet);
+    expect(lineWith(guarded, "throw new")).toBe("throw new WorkflowError(409);");
+    const taken = applied("mark", noRow(), guarded);
+    expect(lineWith(taken, "@repo/workflow")).toBe('import { Step } from "@repo/workflow";');
+  });
+
+  it("refuses an insert, a failure with nothing to write, and a status that is not one", () => {
+    expect(apply("save", noRow({ status: 404 }))).toEqual({
+      refused: "Une insertion rend toujours sa ligne : elle n'échoue pas faute de ligne.",
+    });
+    expect(apply("order", noRow({}))).toEqual({
+      refused: "Donnez à cet échec un code, un message ou les deux.",
+    });
+    expect(apply("mark", noRow({ message: "None" }))).toEqual({
+      refused: "Un échec faute de ligne a un code : un statut HTTP.",
+    });
+    expect(apply("order", noRow({ status: 99 }))).toEqual({
+      refused: "Le code d'un échec est un statut HTTP, de 100 à 599.",
+    });
+  });
+});

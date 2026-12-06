@@ -1,7 +1,7 @@
 import { generate } from "@repo/generator";
 import { describe, expect, it } from "vitest";
 
-import { indexProject } from "./index";
+import { indexProject, walkOutline } from "./index";
 import { generatorDocuments } from "./test-corpus";
 import type { IndexedEvent, IndexedTable, IndexedWorkflow, OutlineNode } from "./types";
 
@@ -11,7 +11,51 @@ import type { IndexedEvent, IndexedTable, IndexedWorkflow, OutlineNode } from ".
 // The documents are loose JSON here, as in the generator's tests.
 type Json = any;
 
-const documents = generatorDocuments();
+/**
+ * The steps of the database outside a transaction, which the fixtures hardly have: each is a
+ * method of its own, the operation the editor shows. A read with its failure and one with a
+ * condition the editor does not write (`null`), an insert, an update.
+ */
+const DATABASE_STEPS = {
+  id: "database-steps",
+  version: 1,
+  module: "orders",
+  label: "Étapes en base",
+  trigger: { type: "http", method: "POST", path: "/database-steps" },
+  input: { product_id: { type: "uuid" }, quantity: { type: "int", min: 1 } },
+  steps: [
+    {
+      id: "found",
+      op: "db.get",
+      table: "products",
+      where: { id: { ref: "input.product_id" }, stock: { gte: { ref: "input.quantity" } } },
+      or_fail: { status: 409, message: "Not enough stock" },
+    },
+    {
+      id: "pending",
+      op: "db.get",
+      table: "orders",
+      where: { product_id: { ref: "input.product_id" }, quantity: null },
+    },
+    {
+      id: "saved",
+      op: "db.insert",
+      table: "orders",
+      values: { product_id: { ref: "found.id" }, quantity: { ref: "input.quantity" } },
+    },
+    {
+      id: "taken",
+      op: "db.update",
+      table: "products",
+      where: { id: { ref: "found.id" } },
+      set: { stock: { decrement: { ref: "input.quantity" } } },
+    },
+  ],
+  response: { ref: "saved" },
+};
+
+const corpus = generatorDocuments();
+const documents = { ...corpus, workflows: [...corpus.workflows, DATABASE_STEPS] };
 const generated = generate(documents).files.filter((file) => file.path.endsWith(".ts"));
 const index = indexProject(generated.map((file) => ({ path: file.path, text: file.content })));
 const workflows = index.elements.filter(
@@ -155,6 +199,78 @@ describe("the generator's code read back", () => {
     // A key the reader finds is always a step of the definition: none is made up.
     const ids = new Set(idsOf(definition.steps));
     for (const key of keysOf(found.outline)) expect(ids, key).toContain(key);
+  });
+
+  it("reads each database step outside a transaction as its operation, its table named", () => {
+    const OPERATIONS: Record<string, string> = {
+      "db.get": "read",
+      "db.insert": "insert",
+      "db.update": "update",
+    };
+    const COMPARISONS = new Set(["ne", "gt", "gte", "lt", "lte"]);
+    const databaseSteps = (steps: Json[]): Json[] =>
+      steps.flatMap((step: Json) =>
+        step.op in OPERATIONS
+          ? [step]
+          : step.op === "transaction"
+            ? []
+            : databaseSteps([
+                ...(step.steps ?? []),
+                ...(step.then ?? []),
+                ...(step.else ?? []),
+                ...(step.catch ?? []),
+                ...(step.finally ?? []),
+              ]),
+      );
+    /** A test the editor writes: a value (`eq`) or one comparison with a value, not `null`. */
+    const operatorOf = (test: Json) => {
+      if (test === null) return undefined;
+      const [key, operand] = typeof test === "object" ? (Object.entries(test)[0] ?? []) : [];
+      if (key !== undefined && COMPARISONS.has(key)) return operand === null ? undefined : key;
+      return "eq";
+    };
+    let read = 0;
+    for (const definition of documents.workflows) {
+      const workflow = workflows.find(
+        (found) => found.slug === definition.id && found.version === definition.version,
+      );
+      const steps = new Map<string, Extract<OutlineNode, { kind: "step" }>>();
+      walkOutline(workflow?.outline ?? [], (node) => {
+        if (node.kind === "step") steps.set(node.key, node);
+      });
+      for (const step of databaseSteps(definition.steps)) {
+        read += 1;
+        const database = steps.get(step.id)?.database;
+        expect(database, step.id).toMatchObject({
+          operation: OPERATIONS[step.op],
+          tableName: step.table,
+        });
+        const where = Object.entries(step.where ?? {});
+        const operators = where.map(([, test]) => operatorOf(test));
+        if (step.op !== "db.insert") {
+          expect(database?.where, step.id).toEqual(
+            operators.every((operator) => operator !== undefined)
+              ? {
+                  conditions: where.map(([column], index) =>
+                    expect.objectContaining({ column, operator: operators[index] }),
+                  ),
+                }
+              : { code: expect.any(String) },
+          );
+        }
+        const written = step.values ?? step.set;
+        expect(database?.values, step.id).toEqual(
+          written
+            ? { fields: Object.keys(written).map((name) => expect.objectContaining({ name })) }
+            : undefined,
+        );
+        expect(database?.noRow, step.id).toEqual(
+          step.or_fail ? { status: step.or_fail.status, message: step.or_fail.message } : undefined,
+        );
+      }
+    }
+    // The workflow above and the fixtures': none left out unseen.
+    expect(read).toBeGreaterThanOrEqual(5);
   });
 
   it("finds every event and every table, with their fields and columns", () => {

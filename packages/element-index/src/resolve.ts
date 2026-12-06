@@ -12,9 +12,35 @@ export interface KnownElement {
 }
 
 /**
+ * The table a file names (`ordersTable`, imported from `@repo/db`): the one at the place its
+ * import resolves to, or, imported from a whole package, the only one of that package that
+ * exports that name.
+ */
+export function tableOf<Element extends KnownElement>(
+  path: string,
+  reference: Reference,
+  elements: readonly Element[],
+): Element | undefined {
+  const tables = elements.filter(
+    (element) => element.kind === "table" && element.declaredAs === reference.local,
+  );
+  const place = placeOf(path, reference);
+  const exact = tables.find(
+    (table) => `${withoutExtension(table.path)}#${reference.local}` === place,
+  );
+  if (exact) return exact;
+  const whole = reference.from === undefined ? null : /^@repo\/([^/]+)$/.exec(reference.from);
+  const inPackage = whole
+    ? tables.filter((table) => table.path.startsWith(`packages/${whole[1]}/`))
+    : [];
+  return inPackage.length === 1 ? inPackage[0] : undefined;
+}
+
+/**
  * Names in the outline of a workflow what only the project knows (ADR 0023): the events given by
- * their definition (`waitFor(orderDelivered, …)`), and the slug of a function whose step it calls
- * (`this.invoices.send(…)` is under `invoices.send`). The workflow given is left as it is.
+ * their definition (`waitFor(orderDelivered, …)`), the slug of a function whose step it calls
+ * (`this.invoices.send(…)` is under `invoices.send`), and the table of a database step. The
+ * workflow given is left as it is.
  */
 export function resolveWorkflow<Workflow extends IndexedWorkflow>(
   workflow: Workflow,
@@ -62,9 +88,15 @@ export function resolveWorkflow<Workflow extends IndexedWorkflow>(
             ? functions.get(placeOf(workflow.path, node.calls.reference))?.slug
             : undefined;
           const called = node.calls ? `${node.calls.field}.${node.calls.method}` : undefined;
+          const tableName = node.database
+            ? tableOf(workflow.path, node.database.table, elements)?.name
+            : undefined;
           return {
             ...node,
             ...(emits.length > 0 ? { emits } : {}),
+            ...(node.database && tableName !== undefined
+              ? { database: { ...node.database, tableName } }
+              : {}),
             ...(slug !== undefined && called !== undefined
               ? {
                   fullKey: node.fullKey.replace(called, `${slug}.${node.calls?.method}`),

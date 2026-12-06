@@ -106,6 +106,42 @@ export interface StepInput {
  */
 export type StepInputs = { values: StepInput[] } | { code: string };
 
+/** A comparison of a database step, as Drizzle names it: `eq` is `=`, `gte` is `≥`. */
+export type DbOperator = "eq" | "ne" | "gt" | "gte" | "lt" | "lte";
+
+/** `eq(ordersTable.id, orderId)`: a column of the table of the step, compared with a value. */
+export interface DbCondition {
+  column: string;
+  operator: DbOperator;
+  value: Value;
+}
+
+/**
+ * What a step written as a method does in the database, when its body is one query in the form
+ * the generator writes (plain Drizzle, ADR 0023): read one row, insert one, or update rows.
+ */
+export interface DbOperation {
+  operation: "read" | "insert" | "update";
+  /** Where the query is (`this.db.select()…`): its values read the names of the method there. */
+  at: Location;
+  /** The table, as the file names it: `ordersTable`, imported from `@repo/db`. */
+  table: Reference;
+  /** Its name in the database, once the project names the table: `orders`. */
+  tableName?: string;
+  /**
+   * Read and update: what a row must hold, every condition at once (`and`), none without a
+   * `where`; its code when written otherwise (`or`, `inArray`, `sql`): the code view changes it.
+   */
+  where?: { conditions: DbCondition[] } | { code: string };
+  /** Insert and update: the columns it writes, `.values({ … })` or `.set({ … })`. */
+  values?: Fields;
+  /**
+   * Read and update: the run fails when no row comes back, its status and its message as a
+   * failure has them (`if (!row) throw new WorkflowError(…)`, right after the query).
+   */
+  noRow?: { status?: number; message?: string; asCode?: AsCode };
+}
+
 /**
  * What a workflow does, in the order of its code: its calls to the engine (each with its key),
  * its conditions, loops, failures and answer, and the rest as code. It is written as plain code:
@@ -185,6 +221,8 @@ export type KeyedNode = {
        * when it takes nothing, and for a step that undoes, which the engine calls.
        */
       inputs?: StepInputs;
+      /** What a step written as a method does in the database, when it is one query. */
+      database?: DbOperation;
       /** What its function emits, inside it: a transaction's emissions leave with its writes. */
       emits?: string[];
       /** Events it emits given by their definition, until the project names them. */

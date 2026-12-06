@@ -166,6 +166,47 @@ export function ensureImport(writer: Writer, name: string, module: string) {
   addImportLine(writer, [name], module);
 }
 
+/**
+ * The names of `module` the code in `replaced` now reads, imported, and those nothing reads any
+ * more once the code there is replaced taken out, each import written once: the operators of a
+ * `where` that changes. Adding one and taking another out of the same braces in two changes
+ * would overlap.
+ */
+export function syncImports(
+  writer: Writer,
+  replaced: readonly { from: number; to: number }[],
+  needed: readonly string[],
+  module: string,
+) {
+  const missing = needed.filter((name) => !importsAlready(writer, name, module));
+  const { used, inRanges } = namesRead(writer, replaced);
+  let added = missing.length === 0;
+  for (const declaration of writer.source.top.getChildren("ImportDeclaration")) {
+    const specifiers = specifiersOf(writer, declaration);
+    if (!specifiers) continue;
+    const ofModule = moduleOf(writer, declaration) === module;
+    let kept: { text: string }[] = specifiers.filter(
+      (specifier) =>
+        !inRanges.has(specifier.local) ||
+        used.has(specifier.local) ||
+        (ofModule && needed.includes(specifier.local)),
+    );
+    if (ofModule && !added) {
+      for (const name of missing) kept = withName(kept, name);
+      added = true;
+    }
+    if (kept.length !== specifiers.length || kept.some((one, at) => one !== specifiers[at])) {
+      writeImport(writer, declaration, kept);
+    }
+  }
+  if (!added)
+    addImportLine(
+      writer,
+      missing.toSorted((a, b) => sortKey(a).localeCompare(sortKey(b))),
+      module,
+    );
+}
+
 /** A new import of `names` from `module`, among the imports of its kind, in the order of modules. */
 function addImportLine(writer: Writer, names: readonly string[], module: string) {
   const declarations = writer.source.top.getChildren("ImportDeclaration");

@@ -361,7 +361,8 @@ accepté de le dire ainsi.
   (`insert(t).values({ … })`) ou « Mettre à jour » (`update(t).set({ … }).where(…)`). Des
   `emit(…)` et un `return` simple peuvent la suivre. Son tiroir montre sa table, nommée comme
   l'index la connaît ; sous « Où », ses conditions, chacune une colonne de sa table, une
-  comparaison (=, ≠, >, ≥, <, ≤ : `eq` à `lte`) et une valeur, liées par « et » (`and`) ou par
+  comparaison (=, ≠, >, ≥, <, ≤ : `eq` à `lte` ; « contient », « est dans », « est vide », « n'est
+  pas vide ») et une valeur, liées par « et » (`and`) ou par
   « ou » (`or`) ; sous « Valeurs », les colonnes qu'elle écrit ; et ce qu'elle fait quand aucune
   ligne ne revient :
   continuer, ou échouer avec un code et un message (`if (!x)` ou `if (rows.length === 0)`, puis
@@ -370,13 +371,12 @@ accepté de le dire ainsi.
   écrit, et retire ceux que plus rien ne lit. Une mise à jour garde au moins une condition, sans
   quoi elle changerait toute sa table, et une colonne ; une insertion sans colonne prend les
   valeurs par défaut (`values({})`). La vérification qu'une insertion a rendu sa ligne n'est pas
-  montrée : elle la rend toujours. Le reste (`inArray`, une colonne d'une autre table, une
+  montrée : elle la rend toujours. Le reste (`like`, une colonne d'une autre table, une
   instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
   autrement qu'une par une restent à la vue Code. La maquette séparait « Où » de « Seulement
   si » : une requête Drizzle ne les distingue pas, et toutes ses conditions sont sous « Où », que
-  Postgres vérifie dans la requête. Changer la table, ajouter une étape en base, les comparaisons
-  « contient », « est dans » et « est vide », « Formulaire | Code » et les champs gardés de la
-  sortie viennent ensuite.
+  Postgres vérifie dans la requête. Changer la table, ajouter une étape en base, « Formulaire |
+  Code » et les champs gardés de la sortie viennent ensuite.
 - **Les groupes de conditions** (lot 2 des étapes en base) : la maquette met un lien « et » ou
   « ou » entre deux conditions, mais un mélange des deux n'y dit pas lequel passe d'abord. Drizzle
   lie des conditions dans un `and(…)` ou un `or(…)` : toutes celles d'un même niveau se lient donc
@@ -387,6 +387,17 @@ accepté de le dire ainsi.
   groupe garde le sien (`or(c)`), pour que la suivante s'y lie encore. Un groupe ne se met que
   parmi d'autres conditions, et part avec sa dernière. Il n'y a qu'un niveau de groupes : des
   conditions avec un groupe dans un groupe restent à la vue Code.
+- **Les comparaisons en mots** (lot 3 des étapes en base) : « contient » est `ilike`, sans tenir
+  compte des majuscules, avec le motif `%…%`. Un texte y est écrit avec ses `%`, `_` et `\`
+  échappés, pour qu'il se cherche tel quel ; un nom ou une expression va entre les `%` d'un
+  gabarit (`` `%${input.name}%` ``), sans être échappé : un `%` ou un `_` qu'il tient garde son
+  sens de joker, ce qu'on ne corrigerait qu'en écrivant un échappement illisible dans le code. Un
+  autre motif (qui commence par, un joker dedans) et `like` restent du code. « Est dans » est
+  `inArray` d'une liste (`["paid", "shipped"]`) ou d'un nom qui en tient une ; une valeur fixe
+  n'en est pas une, et le rédacteur la refuse. Passer à « est dans » met la valeur dans une liste,
+  et en repartir sort la valeur d'une liste d'un seul élément. « Est vide » est `isNull`, et « n'est
+  pas vide » `isNotNull`, que le générateur écrit pour `ne: null` ; ils n'ont pas de valeur. Une
+  condition sans valeur qui prend une autre comparaison attend sa valeur pour s'écrire.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

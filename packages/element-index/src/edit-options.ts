@@ -260,6 +260,16 @@ function setFailure(
   message: string | undefined,
 ) {
   const thrown = writer.syntaxAt(at, "ThrowStatement").getChild("NewExpression");
+  writeFailure(writer, thrown, status, message);
+}
+
+/** The status and the message of `new WorkflowError(…)`: each written only when given. */
+export function writeFailure(
+  writer: Writer,
+  thrown: SyntaxNode | null,
+  status: number | undefined,
+  message: string | undefined,
+) {
   const list = thrown?.getChild("ArgList");
   if (!thrown || !list) refuse("Cet échec n'a pas d'arguments.");
   const [code, text] = argumentsOf(thrown);

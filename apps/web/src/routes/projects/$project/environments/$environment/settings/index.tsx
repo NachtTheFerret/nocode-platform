@@ -32,10 +32,7 @@ function EnvironmentSettingsPage() {
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <PageBody width="form">
-          <PageHeading>{title}</PageHeading>
-          <MissingEnvironment query={projects} />
-        </PageBody>
+        <MissingEnvironment query={projects} heading={title} width="form" />
       </>
     );
   }

@@ -21,22 +21,20 @@ function ProjectSettingsPage() {
       <PageHeader
         crumbs={[projectCrumb(params.project, { project, missing }), { label: "Réglages" }]}
       />
-      <PageBody width="form" className="gap-6">
-        <div className="flex flex-col gap-1">
-          <PageHeading>{missing ? "Projet introuvable" : "Réglages du projet"}</PageHeading>
-          {project && (
+      {project ? (
+        <PageBody width="form" className="gap-6">
+          <div className="flex flex-col gap-1">
+            <PageHeading>Réglages du projet</PageHeading>
             <p className="text-sm text-muted-foreground">
               Son nom, les applications qu'il déclare, son dépôt, et sa suppression.
             </p>
-          )}
-        </div>
-        {project ? (
-          // Another project, another form: what is typed belongs to the one it was typed for.
+          </div>
+          {/* Another project, another form: what is typed belongs to the one it was typed for. */}
           <ProjectSettings key={project.id} project={project} />
-        ) : (
-          <MissingProject query={projects} />
-        )}
-      </PageBody>
+        </PageBody>
+      ) : (
+        <MissingProject query={projects} heading="Réglages du projet" width="form" />
+      )}
     </>
   );
 }

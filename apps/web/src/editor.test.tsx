@@ -362,6 +362,22 @@ describe("the editor of a project", () => {
       .toBeVisible();
   });
 
+  it("says why a file does not open in the middle of its pane, under an icon", async () => {
+    const screen = await renderApp(`${editor}?path=logo.png`);
+    const words = screen.getByText("Fichier binaire (2 ko) : il ne s'ouvre pas dans l'éditeur.");
+    await expect.element(words).toBeVisible();
+    const pane = screen.getByRole("region", { name: "Éditeur" }).element();
+    // The room under the bar of the file.
+    const bar = pane.firstElementChild!.getBoundingClientRect();
+    const room = pane.getBoundingClientRect();
+    const text = words.element().getBoundingClientRect();
+    expect((text.left + text.right) / 2).toBeCloseTo((room.left + room.right) / 2, 0);
+    const icon = words.element().closest("[data-state-block]")!.querySelector("svg")!;
+    const block = icon.closest("[data-state-block]")!.getBoundingClientRect();
+    expect((block.top + block.bottom) / 2).toBeCloseTo((bar.bottom + room.bottom) / 2, 0);
+    expect(icon.getBoundingClientRect().bottom).toBeLessThanOrEqual(text.top);
+  });
+
   it("says a file is too large for the editor", async () => {
     const screen = await renderApp(`${editor}?path=huge.json`);
     await expect

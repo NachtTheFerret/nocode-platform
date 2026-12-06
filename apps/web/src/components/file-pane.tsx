@@ -2,7 +2,17 @@ import { Tabs } from "@base-ui/react/tabs";
 import { namesAt, tableOf } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
-import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
+import {
+  Binary,
+  FileCode,
+  FileExclamationPoint,
+  FileX,
+  GitMerge,
+  RefreshCw,
+  Search,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import {
   Activity,
   lazy,
@@ -32,7 +42,7 @@ import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import { linkTargets } from "#src/components/element-links";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
-import { LoadError, Loading } from "#src/components/load-state";
+import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { AddPartDialog, type KnownEvent } from "#src/components/organigram/add-part-dialog";
 import {
   completerIn,
@@ -55,6 +65,7 @@ import {
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
+import { InlineCode } from "#src/components/ui/inline-code";
 import { TabList } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
 import { Status } from "#src/components/ui/status";
@@ -664,29 +675,46 @@ export function FilePane({
   } else if (!file.data && !draftOnly) {
     instead =
       fileError?.status === 404 ? (
-        <p>Ce fichier n'existe pas sur la branche {branch}, ou plus.</p>
+        <StateBlock icon={FileX}>
+          <p>
+            Ce fichier n'existe pas sur la branche <InlineCode>{branch}</InlineCode>, ou plus.
+          </p>
+        </StateBlock>
       ) : fileError?.status === 413 ? (
-        <p>Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.</p>
+        <StateBlock icon={FileExclamationPoint}>
+          <p>Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.</p>
+        </StateBlock>
       ) : (
         <LoadError onRetry={() => void file.refetch()}>{repositoryRefusal(fileError)}</LoadError>
       );
   } else if (file.data?.encoding === "binary") {
-    instead = <p>Fichier binaire ({sizeOf(file.data.size)}) : il ne s'ouvre pas dans l'éditeur.</p>;
+    instead = (
+      <StateBlock icon={Binary}>
+        <p>Fichier binaire ({sizeOf(file.data.size)}) : il ne s'ouvre pas dans l'éditeur.</p>
+      </StateBlock>
+    );
   } else if (shown === null) {
     instead = (
-      <div className="flex flex-col items-start gap-3">
+      <StateBlock
+        icon={Trash2}
+        actions={
+          <Button onClick={() => void giveUp()}>
+            <Undo2 aria-hidden /> Garder le fichier
+          </Button>
+        }
+      >
         <p>Ce fichier sera supprimé au prochain commit.</p>
-        <Button variant="outline" size="sm" onClick={() => void giveUp()}>
-          <Undo2 aria-hidden /> Garder le fichier
-        </Button>
-      </div>
+      </StateBlock>
     );
   }
   if (instead !== undefined) {
     return (
       <>
         {header}
-        <div className="p-6">{instead}</div>
+        {/* In the middle of the pane, as a page with nothing else to show. */}
+        <div className="flex flex-1 flex-col items-center justify-center overflow-auto p-6">
+          {instead}
+        </div>
       </>
     );
   }

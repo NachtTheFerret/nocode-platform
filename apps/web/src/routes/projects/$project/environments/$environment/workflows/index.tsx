@@ -45,10 +45,11 @@ function WorkflowsPage() {
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <PageBody>
-          <PageHeading>{title}</PageHeading>
-          <MissingEnvironment query={projects} error="Les workflows n'ont pas pu se charger." />
-        </PageBody>
+        <MissingEnvironment
+          query={projects}
+          heading={title}
+          error="Les workflows n'ont pas pu se charger."
+        />
       </>
     );
   }

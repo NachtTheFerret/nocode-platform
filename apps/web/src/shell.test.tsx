@@ -604,6 +604,72 @@ describe("the pages of the shell", () => {
   });
 });
 
+describe("a page with nothing to show but why", () => {
+  /** Where `heading` stands: its block, the room under the header, and its icon. */
+  async function stateOf(screen: Awaited<ReturnType<typeof renderApp>>, heading: string) {
+    const title = screen.getByRole("heading", { level: 1, name: heading });
+    await expect.element(title).toBeVisible();
+    const main = screen.getByRole("main").element();
+    const header = main.querySelector("header")!.getBoundingClientRect();
+    const block = title.element().closest("[data-state-block]")!;
+    return {
+      main: main.getBoundingClientRect(),
+      room: { top: header.bottom, bottom: window.innerHeight },
+      block: block.getBoundingClientRect(),
+      icon: block.querySelector("svg")!.getBoundingClientRect(),
+      title: title.element().getBoundingClientRect(),
+    };
+  }
+
+  it("stands in the middle of the page under its header, its icon large over its heading", async () => {
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 800],
+    ] as const) {
+      await screenOf(width, height);
+      for (const [path, heading] of [
+        ["/nulle-part", "Page introuvable"],
+        ["/projects/nulle-part", "Projet introuvable"],
+        ["/projects/boutique/environments/nulle-part", "Environnement introuvable"],
+        [`${overview}/runs/0198f0b2-0000-7000-8000-0000000000ff`, "Run introuvable"],
+      ] as const) {
+        if (path.includes("/runs/")) {
+          worker.use(
+            http.get("*/runs/:runId", () =>
+              HttpResponse.json({ statusCode: 404, message: "Not found" }, { status: 404 }),
+            ),
+          );
+        }
+        const screen = await renderApp(path);
+        const { main, room, block, icon, title } = await stateOf(screen, heading);
+        const where = `${path} at ${width}`;
+
+        expect((block.left + block.right) / 2, where).toBeCloseTo((main.left + main.right) / 2, 0);
+        expect((block.top + block.bottom) / 2, where).toBeCloseTo((room.top + room.bottom) / 2, 0);
+        expect(icon.bottom, where).toBeLessThanOrEqual(title.top);
+        expect(icon.height, where).toBeGreaterThanOrEqual(24);
+        // The way back, a button of its own under the words.
+        const back = screen.getByRole("main").getByRole("link", { name: /^Revenir/ });
+        expect(back.element().getBoundingClientRect().top, where).toBeGreaterThan(title.bottom);
+        await screen.unmount();
+      }
+    }
+  });
+
+  it("says, in the middle of the page, that the projects could not be read, with a retry", async () => {
+    await screenOf(1440, 900);
+    worker.use(http.get("*/projects", () => new HttpResponse(null, { status: 503 })));
+    const screen = await renderApp(`${overview}/runs`);
+
+    const alert = screen.getByRole("main").getByRole("alert");
+    await expect.element(alert).toMatchTextContent(/Les runs n'ont pas pu se charger\./);
+    const { main, room, block } = await stateOf(screen, "Runs");
+    expect((block.left + block.right) / 2).toBeCloseTo((main.left + main.right) / 2, 0);
+    expect((block.top + block.bottom) / 2).toBeCloseTo((room.top + room.bottom) / 2, 0);
+    await expect.element(alert.getByRole("button", { name: "Réessayer" })).toBeVisible();
+  });
+});
+
 describe("the frame of a page", () => {
   /**
    * Each page, its heading, its frame (the narrow column of a page to read, or the one column of

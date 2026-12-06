@@ -1,10 +1,17 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, List } from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
+import { List, SearchX } from "lucide-react";
 import { z } from "zod";
 
 import { LongValue } from "#src/components/copy-button";
 import { usePlace } from "#src/components/environment-state";
-import { MissingEnvironment, QueryState, StaleNotice } from "#src/components/load-state";
+import {
+  BackLink,
+  Loading,
+  MissingEnvironment,
+  PageLoadError,
+  PageState,
+  StaleNotice,
+} from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import {
   environmentCrumbs,
@@ -19,13 +26,11 @@ import { RunFacts } from "#src/components/run/run-facts";
 import { RunValues } from "#src/components/run/run-values";
 import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
 import { RunStatusPill } from "#src/components/status";
-import { buttonVariants } from "#src/components/ui/button";
 import { shortId } from "#src/lib/format";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
-import { isFinal, NO_SUCH_RUN, runStatus, STALE_RUN, statusOf } from "#src/lib/runs";
+import { failureOf, isFinal, NO_SUCH_RUN, runStatus, STALE_RUN, statusOf } from "#src/lib/runs";
 import { useEngineNow } from "#src/lib/time";
-import { cn } from "#src/lib/utils";
 
 // In `$runId/index.tsx` and not `$runId.tsx`: a route file whose name starts with `$` reloads the
 // page of a browser test as it renders.
@@ -71,23 +76,18 @@ function RunPage() {
           parts={[missing ? "Environnement introuvable" : `Run ${shortId(runId)}`, project?.name]}
         />
         <PageHeader crumbs={crumbs} />
-        <PageBody>
-          {/* In the font of the heading to come while the projects load: nothing jumps. */}
-          <PageHeading className={cn(!missing && "font-mono")}>
-            {missing ? (
-              "Environnement introuvable"
-            ) : (
-              <>
-                Run <span className="text-muted-foreground">{shortId(runId)}</span>
-              </>
-            )}
-          </PageHeading>
-          <MissingEnvironment
-            query={projects}
-            loading="Chargement du run…"
-            error="Le run n'a pas pu se charger."
-          />
-        </PageBody>
+        <MissingEnvironment
+          query={projects}
+          heading={
+            <>
+              Run <span className="text-muted-foreground">{shortId(runId)}</span>
+            </>
+          }
+          // In the font of the heading to come while the projects load: nothing jumps.
+          headingClassName="font-mono"
+          loading="Chargement du run…"
+          error="Le run n'a pas pu se charger."
+        />
       </>
     );
   }
@@ -141,43 +141,36 @@ function RunView({
   // The heading comes before what loads: it takes the focus after a navigation. The data is tested
   // first: a read that fails later keeps the run as it was, and says so.
   if (!run.data) {
+    // In the font of the heading to come: nothing jumps when the run arrives.
+    const heading = (
+      <PageHeading className="font-mono">
+        Run <span className="text-muted-foreground">{shortId(runId)}</span>
+      </PageHeading>
+    );
     return (
       <>
         <PageTitle
           parts={[missing ? "Run introuvable" : `Run ${shortId(runId)}`, environment.name]}
         />
         {header}
-        <PageBody>
-          {/* In the font of the heading to come: nothing jumps when the run arrives. */}
-          <PageHeading className={cn(missing === undefined && "font-mono")}>
-            {missing ? (
-              "Run introuvable"
-            ) : (
-              <>
-                Run <span className="text-muted-foreground">{shortId(runId)}</span>
-              </>
-            )}
-          </PageHeading>
-          <QueryState
-            query={run}
-            loading="Chargement du run…"
-            missing={(error) =>
-              missingOf(error) && (
-                <span className="flex flex-col items-start gap-3">
-                  <span className={PLACEHOLDER}>{missingOf(error)}</span>
-                  <Link
-                    {...runsLink(ids)}
-                    className={buttonVariants({ variant: "outline", size: "sm" })}
-                  >
-                    <ArrowLeft aria-hidden /> Revenir aux runs
-                  </Link>
-                </span>
-              )
-            }
+        {missing ? (
+          <PageState
+            icon={SearchX}
+            heading={<PageHeading>Run introuvable</PageHeading>}
+            actions={<BackLink {...runsLink(ids)}>Revenir aux runs</BackLink>}
           >
-            {() => null}
-          </QueryState>
-        </PageBody>
+            <p>{missing}</p>
+          </PageState>
+        ) : run.isPending ? (
+          <PageBody>
+            {heading}
+            <Loading>Chargement du run…</Loading>
+          </PageBody>
+        ) : (
+          <PageLoadError heading={heading} onRetry={run.refetch}>
+            {failureOf(run.error)}
+          </PageLoadError>
+        )}
       </>
     );
   }

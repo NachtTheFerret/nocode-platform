@@ -6,7 +6,6 @@ import { usePlace } from "#src/components/environment-state";
 import { MissingEnvironment } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
-import { PageHeading } from "#src/components/page-heading";
 import { WORKFLOW_TABS, WorkflowView } from "#src/components/workflow-view";
 import { type EnvironmentPlace, runsLink, workflowsLink } from "#src/lib/links";
 
@@ -50,10 +49,11 @@ function WorkflowPage() {
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <PageBody>
-          <PageHeading>{title}</PageHeading>
-          <MissingEnvironment query={projects} error="Le workflow n'a pas pu se charger." />
-        </PageBody>
+        <MissingEnvironment
+          query={projects}
+          heading={title}
+          error="Le workflow n'a pas pu se charger."
+        />
       </>
     );
   }

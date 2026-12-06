@@ -1,5 +1,8 @@
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import type {
+  DbConditionInput,
+  DbOperation,
+  DbOperator,
   Fields,
   FieldsIn,
   HttpRequest,
@@ -20,11 +23,15 @@ import {
   useFieldsOf,
 } from "#src/components/organigram/expression-completion";
 import { ExpressionField } from "#src/components/organigram/expression-field";
+import { DB_SYMBOLS, tableOfStep } from "#src/components/organigram/outline-words";
 import {
   ChoiceSelect,
   InCode,
+  integer,
   type MakeEdit,
   type PartAt,
+  SettingChoice,
+  SettingField,
   useCommit,
   useSelectChoice,
   WRITE_FAILED,
@@ -39,7 +46,7 @@ import { Select } from "#src/components/ui/select";
 import { cn } from "#src/lib/utils";
 
 // The values of a part in its drawer (V3-valeur): the condition of an if, what an emission sends,
-// what a wait matches, what an HTTP step sends. Each value is a reference to a name the code has
+// what a wait matches, what an HTTP step sends, what a database step reads and writes. Each value is a reference to a name the code has
 // there, a fixed value, or an expression; the writer checks it and writes it in the code.
 
 /** What the drawer knows of the file around a part, for its values. */
@@ -50,6 +57,8 @@ export interface ValuesContext {
   inputFields: readonly string[];
   /** The fields of the event a part emits or waits for, when the index knows them. */
   eventFields: (node: OutlineNode) => readonly string[];
+  /** The columns of the table a database step names, when the index knows it. */
+  tableColumns: (node: OutlineNode) => readonly string[];
   /** What TypeScript proposes in an expression, at the first of its places the writer takes. */
   completeAt?: CompleteAt | undefined;
 }
@@ -602,6 +611,31 @@ export function ValueEditor({
   );
 }
 
+/** How a list of fields names what it holds: fields, or the columns a database step writes. */
+interface FieldWords {
+  add: string;
+  name: string;
+  takeOff: (name: string) => string;
+  unnamed: string;
+  exists: string;
+}
+
+const FIELD_WORDS: FieldWords = {
+  add: "Ajouter un champ",
+  name: "Nom du champ",
+  takeOff: (name) => `Retirer le champ ${name}`,
+  unnamed: "Donnez d'abord un nom au champ.",
+  exists: "Ce champ existe déjà.",
+};
+
+const COLUMN_WORDS: FieldWords = {
+  add: "Ajouter une valeur",
+  name: "Colonne",
+  takeOff: (name) => `Retirer la valeur de ${name}`,
+  unnamed: "Choisissez d'abord une colonne.",
+  exists: "Cette colonne a déjà une valeur.",
+};
+
 /** Where the focus of a list of fields goes once what it waits for is drawn. */
 type FocusTo =
   | { to: "name" }
@@ -627,6 +661,7 @@ export function FieldsEditor({
   inputFields,
   hint,
   caseInsensitive = false,
+  words = FIELD_WORDS,
   readOnly,
   disabled,
   completeFor,
@@ -634,6 +669,8 @@ export function FieldsEditor({
 }: {
   label: string;
   fields: Fields | undefined;
+  /** How it names what it holds: fields, unless they are columns. */
+  words?: FieldWords;
   /** The names the fields can take, offered first: those of the event. */
   known: readonly string[];
   /** Whether two names in other letters are the same: those of headers, which HTTP reads so. */
@@ -761,7 +798,7 @@ export function FieldsEditor({
               </div>
               {!readOnly && (
                 <IconButton
-                  label={`Retirer le champ ${field.name}`}
+                  label={words.takeOff(field.name)}
                   data-take-off=""
                   disabled={waiting || disabled}
                   onClick={() =>
@@ -779,8 +816,8 @@ export function FieldsEditor({
                 inputRef={nameInput}
                 groups={[{ value: "", items: free.map((name) => ({ value: name })) }]}
                 value={adding}
-                aria-label="Nom du champ"
-                placeholder="Nom du champ"
+                aria-label={words.name}
+                placeholder={words.name}
                 className="font-mono"
                 readOnly={addBusy || added !== undefined}
                 onChange={(name) => setAdding(name)}
@@ -803,8 +840,8 @@ export function FieldsEditor({
                 complete={completeFor?.(adding.trim())}
                 onCommit={async (value) => {
                   const name = adding.trim();
-                  if (name === "") return "Donnez d'abord un nom au champ.";
-                  if (list.some((field) => same(field.name, name))) return "Ce champ existe déjà.";
+                  if (name === "") return words.unnamed;
+                  if (list.some((field) => same(field.name, name))) return words.exists;
                   setAddBusy(true);
                   try {
                     const why = await onSet(name, value);
@@ -842,7 +879,7 @@ export function FieldsEditor({
                   focusTo.current = { to: "name" };
                 }}
               >
-                <Plus aria-hidden /> Ajouter un champ
+                <Plus aria-hidden /> {words.add}
               </Button>
             )
           )}
@@ -1043,9 +1080,418 @@ function CallInputs({
   );
 }
 
-/** Where the values of a part read their names: an HTTP step's call, or the part itself. */
+/** A value given back to the writer as the code says it: a condition whose column changes. */
+const inputOfValue = (value: Value): ValueInput =>
+  value.kind === "reference"
+    ? { reference: value.code }
+    : value.kind === "fixed"
+      ? { fixed: value.fixed }
+      : { expression: value.code };
+
+const SYMBOLS = Object.values(DB_SYMBOLS);
+const OPERATOR_OF = new Map(
+  (Object.entries(DB_SYMBOLS) as [DbOperator, string][]).map(([operator, symbol]) => [
+    symbol,
+    operator,
+  ]),
+);
+
+/**
+ * The conditions of a read or an update (« Où »): each a column of its table, a comparison and a
+ * value, all true at once. A new one is given its column and its comparison, then its value, and
+ * written then. An update keeps its last one: without it, it would change every row.
+ */
+function WhereEditor({
+  where,
+  update,
+  columns,
+  part,
+  names,
+  inputFields,
+  readOnly,
+  disabled,
+  completeAt,
+  onEdit,
+}: {
+  where: NonNullable<DbOperation["where"]>;
+  update: boolean;
+  columns: readonly string[];
+  part: PartAt;
+  names: readonly ScopeName[];
+  inputFields: readonly string[];
+  readOnly: boolean;
+  disabled: boolean;
+  completeAt?: CompleteAt | undefined;
+  onEdit: MakeEdit;
+}) {
+  const id = useId();
+  const addButton = useRef<HTMLButtonElement>(null);
+  // Once a condition is written or taken off, the focus goes back to the button, not to the page.
+  const refocus = useRef(false);
+  const [adding, setAdding] = useState<{ column: string; operator: DbOperator }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const conditions = "conditions" in where ? where.conditions : [];
+  useLayoutEffect(() => {
+    if (!refocus.current || !addButton.current) return;
+    refocus.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) {
+      addButton.current.focus();
+    }
+  });
+  const edit = (index: number, condition: DbConditionInput | undefined) =>
+    onEdit({ kind: "where", ...part, index, condition });
+  const takeOff = async (index: number) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const why = await edit(index, undefined);
+      setError(why);
+      if (why === undefined) refocus.current = true;
+    } catch (failure) {
+      console.error(failure);
+      setError(WRITE_FAILED);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
+      <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
+        Où
+      </h3>
+      <p className="-mt-1 text-xs text-muted-foreground">
+        {update
+          ? "Les lignes qui remplissent toutes ces conditions. Postgres les vérifie dans la requête : il départage deux écritures simultanées."
+          : "La première ligne qui remplit toutes ces conditions ; sans condition, la première venue."}
+      </p>
+      {"code" in where ? (
+        <InCode code={where.code} then="Modifiez-les dans la vue Code." />
+      ) : (
+        <>
+          {conditions.map((condition, index) => {
+            const symbol = DB_SYMBOLS[condition.operator];
+            const value = inputOfValue(condition.value);
+            return (
+              <div
+                key={index}
+                data-condition={index}
+                className="flex flex-col gap-2 rounded-md border p-2"
+              >
+                <div className="flex items-start gap-2">
+                  <ChoiceSelect
+                    label="Colonne"
+                    value={condition.column}
+                    options={columns}
+                    disabled={disabled || busy}
+                    className="w-full"
+                    onChoose={(column) => edit(index, { ...condition, column, value })}
+                  />
+                  <ChoiceSelect
+                    label="Comparaison"
+                    value={symbol}
+                    options={SYMBOLS}
+                    disabled={disabled || busy}
+                    className="w-20"
+                    onChoose={(next) =>
+                      edit(index, {
+                        ...condition,
+                        operator: OPERATOR_OF.get(next) ?? condition.operator,
+                        value,
+                      })
+                    }
+                  />
+                  {!readOnly && !(update && conditions.length === 1) && (
+                    <IconButton
+                      label={`Retirer la condition sur ${condition.column}`}
+                      className="mt-5"
+                      disabled={disabled || busy}
+                      onClick={() => void takeOff(index)}
+                    >
+                      <X aria-hidden />
+                    </IconButton>
+                  )}
+                </div>
+                <ValueEditor
+                  label={`${condition.column} ${symbol}`}
+                  value={condition.value}
+                  names={names}
+                  inputFields={inputFields}
+                  disabled={disabled || busy}
+                  complete={completeAt?.((typed) => ({
+                    kind: "where",
+                    ...part,
+                    index,
+                    condition: { ...condition, value: typed },
+                  }))}
+                  onCommit={(typed) => edit(index, { ...condition, value: typed })}
+                />
+              </div>
+            );
+          })}
+          {adding ? (
+            <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
+              <div className="flex items-center gap-2">
+                {columns.length > 0 ? (
+                  <Select
+                    aria-label="Colonne"
+                    value={adding.column}
+                    disabled={busy}
+                    wrapperClassName="w-full"
+                    onChange={(event) => setAdding({ ...adding, column: event.target.value })}
+                  >
+                    {columns.map((column) => (
+                      <option key={column}>{column}</option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Input
+                    aria-label="Colonne"
+                    placeholder="Colonne"
+                    value={adding.column}
+                    readOnly={busy}
+                    className="font-mono"
+                    onChange={(event) => setAdding({ ...adding, column: event.target.value })}
+                  />
+                )}
+                <Select
+                  aria-label="Comparaison"
+                  value={DB_SYMBOLS[adding.operator]}
+                  disabled={busy}
+                  wrapperClassName="w-20"
+                  onChange={(event) =>
+                    setAdding({
+                      ...adding,
+                      operator: OPERATOR_OF.get(event.target.value) ?? adding.operator,
+                    })
+                  }
+                >
+                  {SYMBOLS.map((symbol) => (
+                    <option key={symbol}>{symbol}</option>
+                  ))}
+                </Select>
+              </div>
+              <ValueEditor
+                label={`${adding.column.trim() || "Colonne"} ${DB_SYMBOLS[adding.operator]}`}
+                value={undefined}
+                names={names}
+                inputFields={inputFields}
+                disabled={disabled || busy}
+                complete={completeAt?.((typed) => ({
+                  kind: "where",
+                  ...part,
+                  index: conditions.length,
+                  condition: {
+                    column: adding.column.trim(),
+                    operator: adding.operator,
+                    value: typed,
+                  },
+                }))}
+                onCommit={async (typed) => {
+                  const column = adding.column.trim();
+                  if (column === "") return "Choisissez d'abord une colonne.";
+                  setBusy(true);
+                  try {
+                    const why = await edit(conditions.length, {
+                      column,
+                      operator: adding.operator,
+                      value: typed,
+                    });
+                    if (why === undefined) {
+                      setAdding(undefined);
+                      refocus.current = true;
+                    }
+                    return why;
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="self-start"
+                disabled={busy}
+                onClick={() => {
+                  setAdding(undefined);
+                  refocus.current = true;
+                }}
+              >
+                Annuler
+              </Button>
+            </div>
+          ) : (
+            !readOnly && (
+              <Button
+                ref={addButton}
+                variant="ghost"
+                size="sm"
+                className="self-start"
+                disabled={disabled || busy}
+                onClick={() => {
+                  setAdding({ column: columns[0] ?? "", operator: "eq" });
+                  setError(undefined);
+                }}
+              >
+                <Plus aria-hidden /> Ajouter une condition
+              </Button>
+            )
+          )}
+        </>
+      )}
+      <FieldError className="text-xs">{error}</FieldError>
+    </section>
+  );
+}
+
+/**
+ * What a read or an update does when no row comes back: the run goes on, or fails with a status
+ * and a message, as a Échouer does. Chosen, the failure starts with a status that says it: 404
+ * for a row not found, 409 for a row an update could not change.
+ */
+function NoRowSettings({
+  database,
+  part,
+  disabled,
+  onEdit,
+}: {
+  database: DbOperation;
+  part: PartAt;
+  disabled: boolean;
+  onEdit: MakeEdit;
+}) {
+  const read = database.operation === "read";
+  const { noRow } = database;
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingChoice
+        label={read ? "Si aucune ligne ne correspond" : "Si aucune ligne n'est changée"}
+        value={noRow ? "fail" : "go"}
+        options={[
+          { value: "go", label: read ? "Continuer sans ligne" : "Continuer" },
+          { value: "fail", label: "Échouer" },
+        ]}
+        disabled={disabled}
+        onChange={(next) =>
+          onEdit({
+            kind: "no-row",
+            ...part,
+            fail: next === "fail" ? { status: read ? 404 : 409 } : undefined,
+          })
+        }
+      />
+      {noRow && (
+        <>
+          <SettingField
+            label="Code"
+            value={noRow.status === undefined ? undefined : String(noRow.status)}
+            asCode={noRow.asCode?.status}
+            inputMode="numeric"
+            hint="Un statut HTTP, de 100 à 599 : celui de la réponse d'un workflow HTTP."
+            disabled={disabled}
+            onCommit={(next) =>
+              onEdit({ kind: "no-row", ...part, fail: { status: integer(next) } })
+            }
+          />
+          <SettingField
+            label="Message"
+            value={noRow.message}
+            asCode={noRow.asCode?.message}
+            disabled={disabled}
+            onCommit={(next) => onEdit({ kind: "no-row", ...part, fail: { message: next } })}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a step that reads or writes the database does (F-tiroirs-donnees): its table, the
+ * conditions a row must meet, the columns it writes, and what it does when no row comes back.
+ */
+function DatabaseValues({
+  database,
+  transaction,
+  columns,
+  part,
+  names,
+  inputFields,
+  readOnly,
+  disabled,
+  completeAt,
+  onEdit,
+}: {
+  database: DbOperation;
+  /** Whether its method is a transaction: its writes and its emissions leave together. */
+  transaction: boolean;
+  columns: readonly string[];
+  part: PartAt;
+  names: readonly ScopeName[];
+  inputFields: readonly string[];
+  readOnly: boolean;
+  disabled: boolean;
+  completeAt?: CompleteAt | undefined;
+  onEdit: MakeEdit;
+}) {
+  const insert = database.operation === "insert";
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-muted-foreground">Table</span>
+        <span className="font-mono text-sm">{tableOfStep(database)}</span>
+        {transaction && database.operation !== "read" && (
+          <p className="text-xs text-muted-foreground">
+            En transaction : ses écritures et ses émissions partent ensemble.
+          </p>
+        )}
+      </div>
+      {database.where && (
+        <WhereEditor
+          where={database.where}
+          update={database.operation === "update"}
+          columns={columns}
+          part={part}
+          names={names}
+          inputFields={inputFields}
+          readOnly={readOnly}
+          disabled={disabled}
+          completeAt={completeAt}
+          onEdit={onEdit}
+        />
+      )}
+      {database.values && (
+        <FieldsEditor
+          label="Valeurs"
+          fields={database.values}
+          known={columns}
+          words={COLUMN_WORDS}
+          hint={insert ? "Les autres colonnes prennent leur valeur par défaut." : undefined}
+          names={names}
+          inputFields={inputFields}
+          readOnly={readOnly}
+          disabled={disabled}
+          completeFor={fieldsComplete(completeAt, part, "values")}
+          onSet={(name, value) => onEdit({ kind: "field", ...part, in: "values", name, value })}
+        />
+      )}
+      {!insert && (
+        <NoRowSettings database={database} part={part} disabled={disabled} onEdit={onEdit} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Where the values of a part read their names: an HTTP step's call, a database step's query (its
+ * method's parameters), or the part itself.
+ */
 const placeOfValues = (node: OutlineNode) =>
-  node.kind === "step" && node.request ? node.request.at.from : node.at.from;
+  node.kind === "step" && node.request
+    ? node.request.at.from
+    : node.kind === "step" && node.database
+      ? node.database.at.from
+      : node.at.from;
 
 /**
  * Whether the drawer writes values for this part. Not the condition of an if that calls a step
@@ -1057,7 +1503,9 @@ export const hasValues = (node: OutlineNode) =>
   node.kind === "emit" ||
   node.kind === "wait" ||
   (node.kind === "step" &&
-    ((node.request !== undefined && !node.calls) || node.inputs !== undefined));
+    ((node.request !== undefined && !node.calls) ||
+      node.inputs !== undefined ||
+      node.database !== undefined));
 
 /** The values of a part, as fields of its drawer; none for a part that has none. */
 export function PartValues({
@@ -1149,6 +1597,20 @@ export function PartValues({
           {node.request && !node.calls && (
             <RequestValues
               request={node.request}
+              part={part}
+              names={names}
+              inputFields={inputFields}
+              readOnly={readOnly}
+              disabled={disabled}
+              completeAt={completeAt}
+              onEdit={onEdit}
+            />
+          )}
+          {node.database && (
+            <DatabaseValues
+              database={node.database}
+              transaction={node.does === "transaction"}
+              columns={context.tableColumns(node)}
               part={part}
               names={names}
               inputFields={inputFields}

@@ -1,5 +1,5 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { namesAt } from "@repo/element-index";
+import { namesAt, tableOf } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { FileCode, GitMerge, RefreshCw, Search, Undo2 } from "lucide-react";
@@ -372,14 +372,23 @@ export function FilePane({
     // By its name, as the index resolved it from its import: two events of the application
     // exported under the same local name are told apart.
     const fieldsOf = (event?: string) => events.find((known) => known.name === event)?.fields ?? [];
+    const elements = index.data?.elements ?? [];
     return {
       namesAt: (offset) => namesAt(outline.text, offset),
       inputFields: triggerFields ?? [],
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
+      // By the import of the file, as the index names the table: none when it does not know it.
+      tableColumns: (node) => {
+        const table =
+          node.kind === "step" && node.database
+            ? tableOf(path, node.database.table, elements)
+            : undefined;
+        return table?.kind === "table" ? table.columns.map((column) => column.name) : [];
+      },
       completeAt: expressions ? completerIn(expressions, path, outline.text) : undefined,
     };
-  }, [outline, events, triggerFields, expressions, path]);
+  }, [outline, events, triggerFields, expressions, path, index.data]);
 
   // What a link of the documentation can name: the workflows, routes and events of the branch.
   const targets = useMemo(() => linkTargets(index.data?.elements ?? []), [index.data]);

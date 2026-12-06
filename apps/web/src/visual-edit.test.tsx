@@ -2051,6 +2051,165 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
   });
 });
 
+describe("the drawer of a database step (F-tiroirs-donnees)", () => {
+  /** A workflow that reads an order, then marks it, in plain Drizzle as the generator writes it. */
+  const STOCK = `import { Inject } from "@nestjs/common";
+import { type Db, ordersTable } from "@repo/db";
+import { Step, WorkflowError } from "@repo/workflow";
+import { eq } from "drizzle-orm";
+
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
+
+@Workflow({
+  slug: "charge-order",
+  name: "Débiter une commande",
+  version: 1,
+  trigger: { type: "http" },
+  route: { method: "POST", path: "/charge" },
+})
+export class ChargeOrderWorkflow {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run(input: { order_id: string }) {
+    const order = await this.order(input.order_id);
+    await this.mark(order.id);
+  }
+
+  @Step()
+  async order(orderId: string) {
+    const [orderRow] = await this.db
+      .select()
+      .from(ordersTable)
+      .where(eq(ordersTable.id, orderId))
+      .limit(1);
+    if (!orderRow) {
+      throw new WorkflowError(404, "Unknown order");
+    }
+    return orderRow;
+  }
+
+  @Step({ transactional: true })
+  async mark(orderId: string) {
+    await this.db.update(ordersTable).set({ status: "paid" }).where(eq(ordersTable.id, orderId));
+  }
+}
+`;
+  /** The table of the orders, as the index of the branch knows it. */
+  const ORDERS = {
+    kind: "table",
+    path: "packages/db/src/tables/orders.table.ts",
+    at: AT,
+    declaredAs: "ordersTable",
+    name: "orders",
+    columns: ["id", "status", "total_cents"].map((name) => ({ name, type: "text", at: AT })),
+  };
+
+  beforeEach(() => {
+    chargeOrder = STOCK;
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () => indexOf([...INDEXED, ORDERS])),
+    );
+  });
+
+  it("shows a read's table and conditions, and writes a condition added and taken off, with its operators", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^order Lire une ligne/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    // Named as the index knows it, not by the name the file imports.
+    await expect.element(drawer.getByText("orders", { exact: true })).toBeVisible();
+    const where = drawer.getByRole("region", { name: "Où" });
+    const id = where.getByRole("group", { name: "id =", exact: true });
+    await expect.element(id.getByRole("combobox")).toHaveValue("orderId");
+
+    // Given its column and its comparison first, among those of its table, then its value.
+    await where.getByRole("button", { name: "Ajouter une condition" }).click();
+    await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions("total_cents");
+    await where.getByRole("combobox", { name: "Comparaison" }).last().selectOptions("≥");
+    expect(formatRequests).toBe(0);
+    const total = where.getByRole("group", { name: "total_cents ≥", exact: true });
+    await total.getByRole("button", { name: "Valeur fixe" }).click();
+    await total.getByRole("combobox", { name: "total_cents ≥ : son type" }).selectOptions("number");
+    await total.getByRole("textbox").fill("100");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".where(and(eq(ordersTable.id, orderId), gte(ordersTable.total_cents, 100)))");
+    expect(formats.at(-1)).toContain('import { and, eq, gte } from "drizzle-orm";');
+    await expect
+      .element(where.getByRole("group", { name: "total_cents ≥", exact: true }), SOON)
+      .toBeVisible();
+
+    // `eq` stays imported: the update below still reads it.
+    await where.getByRole("button", { name: "Retirer la condition sur id" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".where(gte(ordersTable.total_cents, 100))");
+    expect(formats.at(-1)).toContain('import { eq, gte } from "drizzle-orm";');
+    await expect
+      .poll(() => saves.at(-1), SOON)
+      .toContain(".where(gte(ordersTable.total_cents, 100))");
+    expect(formats).toHaveLength(2);
+  });
+
+  it("writes the columns of an update, and makes it fail when it changes no row", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    await expect
+      .element(
+        drawer.getByText("En transaction : ses écritures et ses émissions partent ensemble."),
+      )
+      .toBeVisible();
+    // Its last condition stays: without it, the update would change every row of its table.
+    const where = drawer.getByRole("region", { name: "Où" });
+    await expect.element(where.getByRole("group", { name: "id =", exact: true })).toBeVisible();
+    expect(where.getByRole("button", { name: "Retirer la condition sur id" }).query()).toBeNull();
+
+    const values = drawer.getByRole("region", { name: "Valeurs" });
+    await values
+      .getByRole("group", { name: "status", exact: true })
+      .getByRole("textbox")
+      .fill("shipped");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain('.set({ status: "shipped" })');
+    await values.getByRole("button", { name: "Ajouter une valeur" }).click();
+    // Among the columns of its table that it does not write yet.
+    const column = values.getByRole("combobox", { name: "Colonne" });
+    await expect.element(column).toHaveValue("id");
+    await column.fill("t");
+    expect(screen.getByRole("option", { name: "status" }).query()).toBeNull();
+    await screen.getByRole("option", { name: "total_cents" }).click();
+    const total = values.getByRole("group", { name: "total_cents", exact: true });
+    await total.getByRole("button", { name: "Valeur fixe" }).click();
+    await total.getByRole("combobox", { name: "total_cents : son type" }).selectOptions("number");
+    await total.getByRole("textbox").fill("0");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('.set({ status: "shipped", total_cents: 0 })');
+
+    // To fail, it names the rows it changed: the check reads them.
+    const noRow = drawer.getByRole("group", { name: "Si aucune ligne n'est changée" });
+    await noRow.getByRole("button", { name: "Échouer" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("    const rows = await this.db.update(ordersTable)");
+    expect(formats.at(-1)).toContain(
+      ".where(eq(ordersTable.id, orderId)).returning();\n    if (rows.length === 0) {\n      throw new WorkflowError(409);\n    }",
+    );
+    await drawer.getByRole("textbox", { name: "Message" }).fill("Already shipped");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('throw new WorkflowError(409, "Already shipped");');
+
+    await noRow.getByRole("button", { name: "Continuer", exact: true }).click();
+    await expect.poll(() => formats.at(-1), SOON).not.toContain("rows.length");
+    expect(formats.at(-1)).toContain("    await this.db.update(ordersTable)");
+    expect(formats).toHaveLength(5);
+  });
+});
+
 describe("the settings and the documentation of a workflow (V2-workflow-reglages)", () => {
   it("starts it with another event of its application: the trigger, its input and its import follow", async () => {
     const screen = await open(PAY_ORDER);

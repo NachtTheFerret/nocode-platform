@@ -315,6 +315,19 @@ describe("the organigramme of a workflow", () => {
     expect(bar()!.getAttribute("style")).toBe(drawn);
   });
 
+  it("lays the settings of a workflow in a column in the middle of the pane", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(SHIP_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const panel = screen.getByRole("tabpanel", { name: "Réglages" });
+    await expect.element(panel.getByRole("region").first()).toBeVisible();
+
+    const pane = panel.element().getBoundingClientRect();
+    const column = panel.element().firstElementChild!.getBoundingClientRect();
+    expect(column.width).toBeLessThan(pane.width);
+    expect(Math.abs(column.left - pane.left - (pane.right - column.right))).toBeLessThanOrEqual(1);
+  });
+
   it("has no organigramme for a file that is not a workflow", async () => {
     setPreferences({ editorView: "organigram" });
     const screen = await open(EVENT);

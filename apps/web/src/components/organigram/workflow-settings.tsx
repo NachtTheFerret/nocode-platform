@@ -260,7 +260,8 @@ export function WorkflowSettings({
   // Its input is the schema of the event that starts it: it changes in the file of that event.
   const fromEvent = workflow.inputOf === "event";
   return (
-    <div className="flex max-w-3xl flex-col gap-4 p-4">
+    // A column in the middle of the pane, however wide: a form is read there, not against an edge.
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
       <p className="text-xs text-muted-foreground">
         <Code aria-hidden className="mr-1.5 inline size-3.5 align-[-2px]" />
         Ces réglages s'écrivent dans{" "}

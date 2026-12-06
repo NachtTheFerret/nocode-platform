@@ -156,6 +156,36 @@ describe("the query of the runs, from revision 3", () => {
     await expect.element(bar).toHaveValue("statut:échoué ");
   });
 
+  it("opens its propositions under the word being typed, what was typed of each in colour", async () => {
+    const screen = await renderApp(page);
+    const bar = screen.getByRole("combobox", { name: "Requête des runs" });
+
+    await bar.fill("sta");
+    const list = screen.getByRole("listbox", { name: "Propositions" });
+    await expect.element(list).toBeVisible();
+    const atStart = list.element().getBoundingClientRect().left;
+    const key = screen.getByRole("option", { name: /^statut:/ });
+    // What it is, beside it; what was typed, in the blue of a chosen row.
+    await expect.element(key).toHaveTextContent("statut:Statut du run");
+    expect(key.element().querySelector("mark")?.textContent).toBe("sta");
+
+    await bar.fill("statut:échoué wor");
+    await expect.element(screen.getByRole("option", { name: /^workflow:/ })).toBeVisible();
+    // Further right than at the start of the field: where the word `wor` starts.
+    const field = bar.element() as HTMLInputElement;
+    const range = document.createElement("span");
+    range.style.font = getComputedStyle(field).font;
+    range.style.position = "absolute";
+    range.style.whiteSpace = "pre";
+    range.textContent = "statut:échoué ";
+    document.body.append(range);
+    const before = range.getBoundingClientRect().width;
+    range.remove();
+    const left = list.element().getBoundingClientRect().left;
+    expect(left - atStart).toBeGreaterThan(before - 4);
+    expect(left - atStart).toBeLessThan(before + 4);
+  });
+
   it("says what it cannot read, and still applies the rest", async () => {
     const screen = await renderApp(page);
 

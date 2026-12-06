@@ -359,7 +359,15 @@ describe("asking TypeScript about an expression of the drawer", () => {
       { typed, caret: 3 },
       signal(),
     );
-    const item = (label: string) => ({ label, insert: label, from: 0, to: 3, filter: label });
+    // With what each is, for its icon.
+    const item = (label: string, kind: string) => ({
+      label,
+      insert: label,
+      from: 0,
+      to: 3,
+      filter: label,
+      kind,
+    });
     // By rank, then by label: TypeScript 7 gives the names of one rank in an order that changes
     // from one answer to the next.
     expect(answer).toEqual({
@@ -367,12 +375,12 @@ describe("asking TypeScript about an expression of the drawer", () => {
       start: 0,
       incomplete: false,
       items: [
-        item("delivered"),
-        item("input"),
-        item("ShipOrderWorkflow"),
-        item("Math"),
-        item("typeof"),
-        item("undefined"),
+        item("delivered", "variable"),
+        item("input", "variable"),
+        item("ShipOrderWorkflow", "class"),
+        item("Math", "variable"),
+        item("typeof", "keyword"),
+        item("undefined", "variable"),
       ],
     });
   });
@@ -717,8 +725,15 @@ describe("asking TypeScript about an expression of the drawer", () => {
       expect(copied, marked).toBe(value);
       // Inside the string, or over it whole: the ranges are those of the field.
       expect(answer.items, marked).toEqual([
-        { label: "paid", insert: "paid", from: caret, to: caret, filter: "paid" },
-        { label: "pending", insert: '"pending"', from: caret - 1, to: caret, filter: "pending" },
+        { label: "paid", insert: "paid", from: caret, to: caret, filter: "paid", kind: "constant" },
+        {
+          label: "pending",
+          insert: '"pending"',
+          from: caret - 1,
+          to: caret,
+          filter: "pending",
+          kind: "constant",
+        },
       ]);
     }
     // Closed already, or no string to close: the copy is what is typed. A quote further on the
@@ -812,7 +827,14 @@ describe("asking TypeScript about an expression of the drawer", () => {
         ).toBe(value);
         // Inside the field, where the caret is.
         expect(answer.items, `${where}: ${marked}`).toEqual([
-          { label: "order_id", insert: "order_id", from: caret, to: caret, filter: "order_id" },
+          {
+            label: "order_id",
+            insert: "order_id",
+            from: caret,
+            to: caret,
+            filter: "order_id",
+            kind: "property",
+          },
         ]);
       }
     }
@@ -880,8 +902,16 @@ describe("asking TypeScript about an expression of the drawer", () => {
           from: 9,
           to: 10,
           filter: ".delivered_at",
+          kind: "property",
         },
-        { label: "order_id", insert: "?.order_id", from: 9, to: 10, filter: ".order_id" },
+        {
+          label: "order_id",
+          insert: "?.order_id",
+          from: 9,
+          to: 10,
+          filter: ".order_id",
+          kind: "property",
+        },
       ],
     });
   });

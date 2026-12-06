@@ -1,12 +1,18 @@
-import { Link, useRouter } from "@tanstack/react-router";
-import { ArrowLeft, CircleX, TriangleAlert } from "lucide-react";
+import { Link, type LinkProps, useRouter } from "@tanstack/react-router";
+import {
+  ArrowLeft,
+  CircleX,
+  type LucideIcon,
+  SearchX,
+  ServerCrash,
+  TriangleAlert,
+} from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
-import { PageBody, PageTitle } from "#src/components/page-frame";
+import { PageBody, PageTitle, type PageWidth } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { Button, buttonVariants } from "#src/components/ui/button";
-import { sentenceLink } from "#src/components/ui/text-link";
 import { handOffFocus } from "#src/lib/focus";
 import { homeLink } from "#src/lib/links";
 import { failureOf } from "#src/lib/runs";
@@ -33,21 +39,7 @@ export function LoadError({
   actions?: ReactNode;
   onRetry: () => unknown;
 }) {
-  // The retries of a query may take seconds: the button says it is on it.
-  const [busy, setBusy] = useState(false);
-  const alert = useRef<HTMLDivElement>(null);
-  // Replaced by what loaded, with the focus in it: the heading of its section, of the side pane or
-  // of the page takes the focus, which would fall to the document.
-  useLayoutEffect(() => {
-    const element = alert.current;
-    return () => {
-      if (element) {
-        // Its heading may come with what loaded, after this commit.
-        const region = element.closest("section, aside, main");
-        handOffFocus(element, () => region?.querySelector<HTMLElement>("h1, h2"));
-      }
-    };
-  }, []);
+  const alert = useHandOff();
   return (
     <div
       ref={alert}
@@ -66,19 +58,165 @@ export function LoadError({
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void Promise.resolve(onRetry()).finally(() => setBusy(false));
-          }}
-        >
-          {busy ? "Nouvel essai…" : "Réessayer"}
-        </Button>
+        <RetryButton onRetry={onRetry} />
         {actions}
       </div>
     </div>
+  );
+}
+
+/**
+ * Replaced by what loaded, with the focus in it: the heading of its section, of the side pane or
+ * of the page takes the focus, which would fall to the document.
+ */
+function useHandOff() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    return () => {
+      if (element) {
+        // Its heading may come with what loaded, after this commit.
+        const region = element.closest("section, aside, main");
+        handOffFocus(element, () => region?.querySelector<HTMLElement>("h1, h2"));
+      }
+    };
+  }, []);
+  return ref;
+}
+
+/** `primary` where it is the one way on: the action of a page that failed. */
+function RetryButton({ onRetry, primary = false }: { onRetry: () => unknown; primary?: boolean }) {
+  // The retries of a query may take seconds: the button says it is on it.
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      variant={primary ? "default" : "outline"}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void Promise.resolve(onRetry()).finally(() => setBusy(false));
+      }}
+    >
+      {busy ? "Nouvel essai…" : "Réessayer"}
+    </Button>
+  );
+}
+
+/**
+ * Why a whole page or pane has nothing else to show, in the middle of it: its icon large, then its
+ * heading, what it is, and the ways out. It reads at once as the state of the page (a page, a
+ * project, a file not there; a server that does not answer), not as a line of it.
+ */
+export function StateBlock({
+  icon: Icon,
+  tone = "muted",
+  heading,
+  children,
+  actions,
+  className,
+}: {
+  icon: LucideIcon;
+  /** `failed` for what went wrong: the colour of a failure. */
+  tone?: "muted" | "failed";
+  /** The heading of the page (a `PageHeading`), or none in a pane. */
+  heading?: ReactNode;
+  /** What it is, in a sentence or two. */
+  children?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      data-state-block=""
+      className={cn("flex flex-col items-center gap-4 text-center text-balance", className)}
+    >
+      <span
+        className={cn(
+          "flex size-14 shrink-0 items-center justify-center rounded-2xl",
+          tone === "failed"
+            ? "bg-destructive/10 text-status-failed"
+            : "bg-muted text-muted-foreground",
+        )}
+      >
+        <Icon aria-hidden className="size-7" />
+      </span>
+      {(heading !== undefined || children !== undefined) && (
+        <div className="flex max-w-md flex-col items-center gap-2">
+          {heading}
+          {children !== undefined && (
+            <div className="flex flex-col items-center gap-2 text-muted-foreground">{children}</div>
+          )}
+        </div>
+      )}
+      {actions !== undefined && (
+        <div className="flex flex-wrap items-center justify-center gap-2">{actions}</div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * In place of the body of a page that has nothing to show but why (`StateBlock`): centred in the
+ * page under its header, in the column of a page to read.
+ */
+export function PageState(props: Parameters<typeof StateBlock>[0]) {
+  return (
+    <PageBody
+      width="narrow"
+      className="min-h-[calc(100dvh-var(--header-h)-var(--safe-bottom))] justify-center"
+    >
+      <StateBlock {...props} />
+    </PageBody>
+  );
+}
+
+/**
+ * In place of the body of a page whose data could not be read at all: `LoadError`, the whole page
+ * given to it (`PageState`), its words in the colour of a failure, with a retry.
+ */
+export function PageLoadError({
+  heading,
+  children,
+  detail,
+  actions,
+  onRetry,
+  icon = ServerCrash,
+}: {
+  /** The heading of the page, as it was while it loaded. */
+  heading?: ReactNode;
+  children: ReactNode;
+  /** The message of the API, as it gave it. */
+  detail?: ReactNode;
+  actions?: ReactNode;
+  onRetry: () => unknown;
+  /** A server that did not answer, by default. */
+  icon?: LucideIcon;
+}) {
+  const alert = useHandOff();
+  return (
+    <PageState icon={icon} tone="failed" heading={heading}>
+      <div ref={alert} role="alert" className="flex flex-col items-center gap-3">
+        <p className="font-medium text-status-failed">{children}</p>
+        {detail !== undefined && detail !== "" && (
+          <p className="text-xs">
+            Détail technique : <code className="font-mono wrap-anywhere">{detail}</code>
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <RetryButton primary onRetry={onRetry} />
+          {actions}
+        </div>
+      </div>
+    </PageState>
+  );
+}
+
+/** The way back from a page whose place is not there: its one action, a button, not a word. */
+export function BackLink({ children, ...link }: LinkProps & { children: ReactNode }) {
+  return (
+    <Link {...link} className={buttonVariants()}>
+      <ArrowLeft aria-hidden /> {children}
+    </Link>
   );
 }
 
@@ -142,62 +280,96 @@ export function QueryState<T, E = unknown>({
 }
 
 /**
- * In place of what a page shows of its project, while the projects load, when they failed, or
- * once they are read without it: then that it is not there, and the way back to the projects.
- * `heading` for a page that has no heading of its own until the project is known.
+ * The body of a page of a project until the project is known: its heading over a loading line,
+ * or, the whole page given to it, that the project is not there, or that the projects could not be
+ * read. `heading` for a page whose heading does not come with the project.
  */
 export function MissingProject({
   query,
   heading,
+  width,
 }: {
   query: QueryLike<unknown>;
   heading?: string;
+  width?: PageWidth;
 }) {
+  if (query.data !== undefined) {
+    return (
+      <PageState
+        icon={SearchX}
+        heading={<PageHeading>Projet introuvable</PageHeading>}
+        actions={<BackLink {...homeLink()}>Revenir aux projets</BackLink>}
+      >
+        <p>Ce projet n'existe pas, ou plus.</p>
+      </PageState>
+    );
+  }
+  if (query.isPending) {
+    return (
+      <PageBody width={width}>
+        {heading !== undefined && <PageHeading>{heading}</PageHeading>}
+        <Loading>Chargement du projet…</Loading>
+      </PageBody>
+    );
+  }
   return (
-    <QueryState
-      query={query}
-      loading="Chargement du projet…"
-      error="Le projet n'a pas pu se charger."
+    <PageLoadError
+      heading={<PageHeading>{heading ?? "Projet"}</PageHeading>}
+      onRetry={query.refetch}
     >
-      {() => (
-        <div className="flex flex-col items-start gap-3">
-          {heading !== undefined && <PageHeading>{heading}</PageHeading>}
-          <p>Ce projet n'existe pas, ou plus.</p>
-          <Link {...homeLink()} className={buttonVariants({ variant: "outline", size: "sm" })}>
-            <ArrowLeft aria-hidden /> Revenir aux projets
-          </Link>
-        </div>
-      )}
-    </QueryState>
+      Le projet n'a pas pu se charger.
+    </PageLoadError>
   );
 }
 
 /**
- * In place of what a page shows of its environment, while the projects load, when they failed, or
- * once they are read without it: then that it is not there, and the way back to the projects.
+ * The body of a page of an environment until the environment is known: its heading over a loading
+ * line, or, the whole page given to it, that the environment is not there, or that the projects
+ * could not be read.
  */
 export function MissingEnvironment({
   query,
+  heading,
+  headingClassName,
+  width,
   loading = "Chargement…",
   error = "L'environnement n'a pas pu se charger.",
 }: {
   query: QueryLike<unknown>;
+  /** The heading of the page, as it will be once it is known: « Runs ». */
+  heading: ReactNode;
+  /** The look of the heading to come: nothing jumps when it comes. */
+  headingClassName?: string;
+  width?: PageWidth;
   /** « Chargement des runs… ». */
   loading?: ReactNode;
   /** What a failure says, of the page: « Les runs n'ont pas pu se charger. ». */
   error?: ReactNode;
 }) {
+  if (query.data !== undefined) {
+    return (
+      <PageState
+        icon={SearchX}
+        heading={<PageHeading>Environnement introuvable</PageHeading>}
+        actions={<BackLink {...homeLink()}>Revenir aux projets</BackLink>}
+      >
+        <p>Cet environnement n'existe pas, ou plus.</p>
+      </PageState>
+    );
+  }
+  const title = <PageHeading className={headingClassName}>{heading}</PageHeading>;
+  if (query.isPending) {
+    return (
+      <PageBody width={width}>
+        {title}
+        <Loading>{loading}</Loading>
+      </PageBody>
+    );
+  }
   return (
-    <QueryState query={query} loading={loading} error={error}>
-      {() => (
-        <p>
-          Cet environnement n'existe pas, ou plus.{" "}
-          <Link {...homeLink()} className={sentenceLink}>
-            Revenir aux projets
-          </Link>
-        </p>
-      )}
-    </QueryState>
+    <PageLoadError heading={title} onRetry={query.refetch}>
+      {error}
+    </PageLoadError>
   );
 }
 
@@ -249,10 +421,13 @@ export function RouteError() {
     <>
       <PageTitle parts={["Erreur"]} />
       <PageHeader crumbs={[{ label: "Erreur" }]} />
-      <PageBody width="narrow">
-        <PageHeading>Erreur</PageHeading>
-        <LoadError onRetry={() => router.invalidate()}>Cette page n'a pas pu se charger.</LoadError>
-      </PageBody>
+      <PageLoadError
+        icon={CircleX}
+        heading={<PageHeading>Erreur</PageHeading>}
+        onRetry={() => router.invalidate()}
+      >
+        Cette page n'a pas pu se charger.
+      </PageLoadError>
     </>
   );
 }
@@ -263,17 +438,13 @@ export function NotFound() {
     <>
       <PageTitle parts={["Page introuvable"]} />
       <PageHeader crumbs={[{ label: "Page introuvable" }]} />
-      <PageBody width="narrow">
-        <PageHeading>Page introuvable</PageHeading>
+      <PageState
+        icon={SearchX}
+        heading={<PageHeading>Page introuvable</PageHeading>}
+        actions={<BackLink to="/">Revenir à l'accueil</BackLink>}
+      >
         <p>Il n'y a pas de page ici : le lien est peut-être ancien, ou l'adresse mal recopiée.</p>
-        {/* A target of its own, not a word of the sentence. */}
-        <Link
-          to="/"
-          className={cn(buttonVariants({ variant: "outline", size: "sm" }), "self-start")}
-        >
-          <ArrowLeft aria-hidden /> Revenir à l'accueil
-        </Link>
-      </PageBody>
+      </PageState>
     </>
   );
 }

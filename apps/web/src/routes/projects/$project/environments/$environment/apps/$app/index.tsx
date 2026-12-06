@@ -1,14 +1,13 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Settings } from "lucide-react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { SearchX, Settings } from "lucide-react";
 import { z } from "zod";
 
 import { APPLICATION_TABS, ApplicationView } from "#src/components/application-view";
 import { usePlace } from "#src/components/environment-state";
-import { QueryState } from "#src/components/load-state";
+import { BackLink, Loading, PageLoadError, PageState } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
-import { sentenceLink } from "#src/components/ui/text-link";
 import { environmentSettingsLink, type EnvironmentPlace, homeLink } from "#src/lib/links";
 
 // In `$app/index.tsx`: a route file whose name starts with `$` reloads the page of a browser test.
@@ -49,23 +48,24 @@ function ApplicationPage() {
       <>
         <PageTitle parts={[title, environment?.name, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <PageBody>
-          <PageHeading>{title}</PageHeading>
-          <QueryState
-            query={projects}
-            loading="Chargement…"
-            error="L'application n'a pas pu se charger."
+        {projects.data !== undefined ? (
+          <PageState
+            icon={SearchX}
+            heading={<PageHeading>{title}</PageHeading>}
+            actions={<BackLink {...homeLink()}>Revenir aux projets</BackLink>}
           >
-            {() => (
-              <p>
-                Ce projet n'a pas cette application, ou plus.{" "}
-                <Link {...homeLink()} className={sentenceLink}>
-                  Revenir aux projets
-                </Link>
-              </p>
-            )}
-          </QueryState>
-        </PageBody>
+            <p>Ce projet n'a pas cette application, ou plus.</p>
+          </PageState>
+        ) : projects.isPending ? (
+          <PageBody>
+            <PageHeading>{title}</PageHeading>
+            <Loading />
+          </PageBody>
+        ) : (
+          <PageLoadError heading={<PageHeading>{title}</PageHeading>} onRetry={projects.refetch}>
+            L'application n'a pas pu se charger.
+          </PageLoadError>
+        )}
       </>
     );
   }

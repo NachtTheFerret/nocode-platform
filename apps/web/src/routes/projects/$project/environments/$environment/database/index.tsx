@@ -54,10 +54,11 @@ function DatabasePage() {
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <PageBody>
-          <PageHeading>{title}</PageHeading>
-          <MissingEnvironment query={projects} error="La base n'a pas pu se charger." />
-        </PageBody>
+        <MissingEnvironment
+          query={projects}
+          heading={title}
+          error="La base n'a pas pu se charger."
+        />
       </>
     );
   }

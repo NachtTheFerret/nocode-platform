@@ -20,15 +20,19 @@ function NewEnvironmentPage() {
     <>
       <PageTitle parts={[title, project?.name]} />
       <PageHeader crumbs={[projectCrumb(params.project, { project, missing }), { label: title }]} />
-      <PageBody width="form" className="gap-6">
-        <div className="flex flex-col gap-1">
-          <PageHeading>{title}</PageHeading>
-          <p className="text-sm text-muted-foreground">
-            Chaque connexion est testée avant d'enregistrer.
-          </p>
-        </div>
-        {project ? <EnvironmentForm project={project} /> : <MissingProject query={projects} />}
-      </PageBody>
+      {project ? (
+        <PageBody width="form" className="gap-6">
+          <div className="flex flex-col gap-1">
+            <PageHeading>{title}</PageHeading>
+            <p className="text-sm text-muted-foreground">
+              Chaque connexion est testée avant d'enregistrer.
+            </p>
+          </div>
+          <EnvironmentForm project={project} />
+        </PageBody>
+      ) : (
+        <MissingProject query={projects} heading={title} width="form" />
+      )}
     </>
   );
 }

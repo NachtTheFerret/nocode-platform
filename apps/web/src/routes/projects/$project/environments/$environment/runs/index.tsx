@@ -13,7 +13,6 @@ import { usePlace } from "#src/components/environment-state";
 import { Loading, MissingEnvironment, QueryState, StaleNotice } from "#src/components/load-state";
 import { PageBody, pageColumn, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
-import { PageHeading } from "#src/components/page-heading";
 import { RunPeek } from "#src/components/run-peek";
 import { LiveToggle } from "#src/components/runs/live-toggle";
 import { NewRunsPill } from "#src/components/runs/new-runs-pill";
@@ -85,14 +84,12 @@ function RunsPage() {
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <PageBody>
-          <PageHeading>{title}</PageHeading>
-          <MissingEnvironment
-            query={projects}
-            loading="Chargement des runs…"
-            error="Les runs n'ont pas pu se charger."
-          />
-        </PageBody>
+        <MissingEnvironment
+          query={projects}
+          heading={title}
+          loading="Chargement des runs…"
+          error="Les runs n'ont pas pu se charger."
+        />
       </>
     );
   }

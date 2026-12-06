@@ -55,10 +55,7 @@ function EnvironmentPage() {
       <>
         <PageTitle parts={[title, project?.name]} />
         <PageHeader crumbs={crumbs} />
-        <PageBody>
-          <PageHeading>{title}</PageHeading>
-          <MissingEnvironment query={projects} />
-        </PageBody>
+        <MissingEnvironment query={projects} heading={title} />
       </>
     );
   }

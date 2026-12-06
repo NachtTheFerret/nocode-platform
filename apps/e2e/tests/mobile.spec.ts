@@ -638,7 +638,8 @@ test.describe("the header on a touch screen", TOUCH, () => {
       ["runs", paths.runs()],
       ["run", paths.run(RUN.failed)],
       ["settings", paths.settings],
-      ["page not found", "/nowhere"],
+      // Not a page not found: a page with nothing to show but why stands in the middle of the
+      // room under its bar (rule G5 of the final mockup).
     ] as const) {
       await openConsole(path);
       // The top of its first line of text, where the eye finds it.

@@ -12,7 +12,6 @@ import { InlineCode } from "#src/components/ui/inline-code";
 import { sentenceLink } from "#src/components/ui/text-link";
 import { countOf } from "#src/lib/format";
 import { homeLink, newEnvironmentLink, projectSettingsLink } from "#src/lib/links";
-import { cn } from "#src/lib/utils";
 
 export const Route = createFileRoute("/projects/$project/")({
   component: ProjectPage,
@@ -34,14 +33,7 @@ function ProjectPage() {
       <>
         <PageTitle parts={[title]} />
         <PageHeader crumbs={crumbs} />
-        {/* The column of the loaded page: its heading, which has the focus, stays where it is. */}
-        <PageBody>
-          <PageHeading>{title}</PageHeading>
-          {/* The height of a card while it loads: what comes does not push the page. */}
-          <div className={cn(projects.isPending && "min-h-40")}>
-            <MissingProject query={projects} />
-          </div>
-        </PageBody>
+        <MissingProject query={projects} heading={title} />
       </>
     );
   }

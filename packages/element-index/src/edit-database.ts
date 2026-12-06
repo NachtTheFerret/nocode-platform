@@ -1,6 +1,14 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { connectiveOf, type DbSyntax, dbSyntaxOf, DRIZZLE_MODULE } from "./database";
+import {
+  connectiveOf,
+  DB_OPERATORS,
+  type DbSyntax,
+  dbSyntaxOf,
+  DRIZZLE_MODULE,
+  likeEscaped,
+  NO_VALUE,
+} from "./database";
 import type { DatabaseEdit, DbConditionInput, ValueEdit } from "./edit";
 import { dropUnusedImports, ensureImport, syncImports } from "./edit-imports";
 import { setProperty, writeFailure } from "./edit-options";
@@ -25,8 +33,6 @@ import { calleeOf, ENGINE_MODULE } from "./workflow";
 // conditions of their `where`, the columns they write, and what they do when no row comes back.
 // Each change is made where the code has it; the operators of Drizzle a `where` uses are
 // imported, and those it no longer uses taken out.
-
-const OPERATORS = new Set<string>(["eq", "ne", "gt", "gte", "lt", "lte"]);
 
 /** Makes an edit of a database step. */
 export function editDatabase(writer: Writer, edit: DatabaseEdit) {
@@ -58,7 +64,12 @@ function databaseStep(writer: Writer, at: number, undo: boolean | undefined, ref
   };
 }
 
-/** `eq(ordersTable.id, orderId)`, checked: a column by its name, a comparison, a value. */
+/**
+ * `eq(ordersTable.id, orderId)`, checked: a column by its name, a comparison, a value. « Contient »
+ * looks for its text between `%`, its own `%` and `_` escaped (`ilike(t.name, "%50\\%%")`), or for
+ * a name or an expression between them in a template, as it is. « Est vide » and « n'est pas
+ * vide » have no value.
+ */
 function conditionCode(
   condition: DbConditionInput,
   table: string,
@@ -66,8 +77,29 @@ function conditionCode(
 ) {
   const { column, operator, value } = condition;
   if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
-  if (!OPERATORS.has(operator)) refuse(`${operator} n'est pas une comparaison de l'éditeur.`);
-  return `${operator}(${table}.${column}, ${codeOf(value, names, `La valeur de ${column}`)})`;
+  if (!DB_OPERATORS.has(operator)) refuse(`${operator} n'est pas une comparaison de l'éditeur.`);
+  const compared = `${table}.${column}`;
+  if (NO_VALUE.has(operator)) {
+    if (value !== undefined) refuse("« Est vide » et « n'est pas vide » n'ont pas de valeur.");
+    return `${operator}(${compared})`;
+  }
+  if (value === undefined) refuse(`La condition sur ${column} attend sa valeur.`);
+  const what = `La valeur de ${column}`;
+  if (operator === "ilike") {
+    if ("fixed" in value) {
+      if (typeof value.fixed !== "string") {
+        refuse("« Contient » cherche un texte : écrivez-le, ou donnez un nom qui en tient un.");
+      }
+      return `ilike(${compared}, ${quoted(`%${likeEscaped(value.fixed)}%`)})`;
+    }
+    return `ilike(${compared}, \`%\${${codeOf(value, names, what)}}%\`)`;
+  }
+  if (operator === "inArray" && "fixed" in value) {
+    refuse(
+      '« Est dans » cherche parmi une liste : ["paid", "shipped"], ou un nom qui en tient une.',
+    );
+  }
+  return `${operator}(${compared}, ${codeOf(value, names, what)})`;
 }
 
 const LAST_OF_AN_UPDATE =

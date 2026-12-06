@@ -13,8 +13,8 @@ type Json = any;
 
 /**
  * The steps of the database outside a transaction, which the fixtures hardly have: each is a
- * method of its own, the operation the editor shows. A read with its failure and one with a
- * condition the editor does not write (`null`), an insert, an update.
+ * method of its own, the operation the editor shows. A read with its failure and one with « est
+ * vide » (`null`) and « n'est pas vide » (`ne: null`), an insert, an update.
  */
 const DATABASE_STEPS = {
   id: "database-steps",
@@ -35,7 +35,7 @@ const DATABASE_STEPS = {
       id: "pending",
       op: "db.get",
       table: "orders",
-      where: { product_id: { ref: "input.product_id" }, quantity: null },
+      where: { product_id: { ref: "input.product_id" }, quantity: null, status: { ne: null } },
     },
     {
       id: "saved",
@@ -222,10 +222,14 @@ describe("the generator's code read back", () => {
                 ...(step.finally ?? []),
               ]),
       );
-    /** A test the editor writes: a value (`eq`) or one comparison with a value, not `null`. */
+    /**
+     * A test the editor writes: a value (`eq`), one comparison with a value, `null` (« est vide »)
+     * or `ne: null` (« n'est pas vide »); another comparison with `null` is not one.
+     */
     const operatorOf = (test: Json) => {
-      if (test === null) return undefined;
+      if (test === null) return "isNull";
       const [key, operand] = typeof test === "object" ? (Object.entries(test)[0] ?? []) : [];
+      if (key === "ne" && operand === null) return "isNotNull";
       if (key !== undefined && COMPARISONS.has(key)) return operand === null ? undefined : key;
       return "eq";
     };

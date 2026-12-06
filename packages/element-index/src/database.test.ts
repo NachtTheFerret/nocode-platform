@@ -13,7 +13,7 @@ const PATH = "apps/api/src/orders/workflows/stock.workflow.ts";
 const workflowWith = (methods: string, calls: string) => `import { Inject } from "@nestjs/common";
 import { type Db, ordersTable, productsTable } from "@repo/db";
 import { emit, Step, WorkflowError } from "@repo/workflow";
-import { and, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, ilike, inArray, isNotNull, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 
 import { orderPaidEvent } from "#src/orders/events/order-paid.event";
 import { Workflow } from "#src/workflows/workflow.decorator";
@@ -230,6 +230,65 @@ describe("the database steps the reader reads", () => {
     });
   });
 
+  it("reads « contient », « est dans », « est vide » and its contrary, others as code", () => {
+    const one = (condition: object) => ({ connective: "and", conditions: [condition] });
+    expect(whereIn("isNull(ordersTable.shipped_at)")).toEqual(
+      one({ column: "shipped_at", operator: "isNull" }),
+    );
+    expect(whereIn("isNotNull(ordersTable.shipped_at)")).toEqual(
+      one({ column: "shipped_at", operator: "isNotNull" }),
+    );
+    // « Contient » a text: what is between the `%`, its escapes read.
+    expect(whereIn('ilike(ordersTable.customer_email, "%dupont%")')).toEqual(
+      one({
+        column: "customer_email",
+        operator: "ilike",
+        value: { kind: "fixed", code: '"dupont"', fixed: "dupont" },
+      }),
+    );
+    expect(whereIn('ilike(ordersTable.status, "%50\\\\%\\\\_off%")')).toEqual(
+      one({
+        column: "status",
+        operator: "ilike",
+        value: { kind: "fixed", code: '"50%_off"', fixed: "50%_off" },
+      }),
+    );
+    // Or what a name holds, between `%` in a template.
+    expect(whereIn("ilike(ordersTable.customer_email, `%${orderId}%`)")).toEqual(
+      one({
+        column: "customer_email",
+        operator: "ilike",
+        value: { kind: "reference", code: "orderId" },
+      }),
+    );
+    // « Est dans » a list, or a name that holds one.
+    expect(whereIn('inArray(ordersTable.status, ["paid", "shipped"])')).toEqual(
+      one({
+        column: "status",
+        operator: "inArray",
+        value: { kind: "expression", code: '["paid", "shipped"]' },
+      }),
+    );
+    expect(whereIn("inArray(ordersTable.id, orderId)")).toEqual(
+      one({ column: "id", operator: "inArray", value: { kind: "reference", code: "orderId" } }),
+    );
+    // A pattern « contient » cannot say: it starts with, a `_` that matches any character, a
+    // last `%` escaped, a template with more than a name between `%`.
+    for (const code of [
+      'ilike(ordersTable.status, "paid%")',
+      'ilike(ordersTable.status, "%pa_d%")',
+      'ilike(ordersTable.status, "%paid\\\\%")',
+      "ilike(ordersTable.status, `%${orderId}`)",
+      "ilike(ordersTable.status, `%${orderId}-${orderId}%`)",
+      "ilike(ordersTable.status, `%${'paid'}%`)",
+      'inArray(ordersTable.status, "paid")',
+      "isNull(ordersTable.shipped_at, orderId)",
+      "isNull(orderId)",
+    ]) {
+      expect(whereIn(code)).toEqual({ code });
+    }
+  });
+
   it("gives the conditions as code when they are not each a comparison of a column", () => {
     // Parentheses in parentheses, or an `or` that holds nothing.
     expect(
@@ -238,8 +297,8 @@ describe("the database steps the reader reads", () => {
       ),
     ).toHaveProperty("code");
     expect(whereIn("or()")).toEqual({ code: "or()" });
-    expect(whereIn("inArray(ordersTable.id, [orderId])")).toEqual({
-      code: "inArray(ordersTable.id, [orderId])",
+    expect(whereIn('like(ordersTable.status, "%paid%")')).toEqual({
+      code: 'like(ordersTable.status, "%paid%")',
     });
     // The value first, a column of another table, an `and` with something else in it.
     expect(whereIn("eq(orderId, ordersTable.id)")).toEqual({ code: "eq(orderId, ordersTable.id)" });

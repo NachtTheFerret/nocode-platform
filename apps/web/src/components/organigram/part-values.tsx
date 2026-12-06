@@ -1097,6 +1097,26 @@ const OPERATOR_OF = new Map(
     operator,
   ]),
 );
+/** « Est vide », « n'est pas vide »: no value to give. */
+const NO_VALUE = new Set<DbOperator>(["isNull", "isNotNull"]);
+/** What a comparison asks of its value, under its field. */
+const VALUE_HINTS: Partial<Record<DbOperator, string>> = {
+  ilike: "Sans tenir compte des majuscules.",
+  inArray: 'Une liste, comme ["paid", "shipped"], ou un nom qui en tient une.',
+};
+/** `["paid"]`, `[orderId]`: a list of one string, number or name, which a comparison takes out. */
+const ONE_IN_A_LIST =
+  /^\[\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*)\s*\]$/;
+
+/**
+ * The value a condition keeps when its comparison changes: put in a list for « est dans », taken
+ * out of a list of one for another, as it is else.
+ */
+function valueAcross(from: DbOperator, to: DbOperator, value: Value): ValueInput {
+  if (to === "inArray" && from !== "inArray") return { expression: `[${value.code}]` };
+  const one = from === "inArray" ? ONE_IN_A_LIST.exec(value.code)?.[1] : undefined;
+  return one === undefined ? inputOfValue(value) : { expression: one };
+}
 
 /** « et », « ou »: how the conditions of a level hold together, as the drawer offers it. */
 const JOINERS = Object.values(DB_CONNECTIVES);
@@ -1118,10 +1138,11 @@ interface Adding {
 
 /**
  * The conditions of a read or an update (« Où »): each a column of its table, a comparison and a
- * value. Those of a level are all joined by « et » or all by « ou », as one `and(…)` or `or(…)`
- * of Drizzle holds them; a group, in parentheses, joins its own the other way. A new condition is
- * given its column and its comparison, then its value, and written then. An update keeps its last
- * one: without it, it would change every row.
+ * value, none for « est vide » and « n'est pas vide ». Those of a level are all joined by « et »
+ * or all by « ou », as one `and(…)` or `or(…)` of Drizzle holds them; a group, in parentheses,
+ * joins its own the other way. A new condition is given its column and its comparison, then its
+ * value, and written then; so is a condition « est vide » given a comparison with a value. An
+ * update keeps its last one: without it, it would change every row.
  */
 function WhereEditor({
   where,
@@ -1151,6 +1172,12 @@ function WhereEditor({
   // Once a condition is written or taken off, the focus goes back to the button, not to the page.
   const refocus = useRef(false);
   const [adding, setAdding] = useState<Adding>();
+  // A condition with no value given a comparison that takes one: written once its value is.
+  const [choosing, setChoosing] = useState<{
+    index: number;
+    group?: number;
+    operator: DbOperator;
+  }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const items = "conditions" in where ? where.conditions : [];
@@ -1185,6 +1212,8 @@ function WhereEditor({
       connective: next,
     });
   const takeOff = async (index: number, group?: number) => {
+    // The places of the conditions after it change: one on its way would be another's.
+    setChoosing(undefined);
     setBusy(true);
     setError(undefined);
     try {
@@ -1199,6 +1228,7 @@ function WhereEditor({
     }
   };
   const start = (into?: number | "new") => {
+    setChoosing(undefined);
     setAdding({
       column: columns[0] ?? "",
       operator: "eq",
@@ -1224,36 +1254,48 @@ function WhereEditor({
     group: number | undefined,
     removable: boolean,
   ) => {
-    const symbol = DB_SYMBOLS[condition.operator];
-    const value = inputOfValue(condition.value);
+    const { column } = condition;
+    const here =
+      choosing?.index === index && choosing.group === group ? choosing.operator : undefined;
+    const operator = here ?? condition.operator;
+    const symbol = DB_SYMBOLS[operator];
+    const kept = condition.value && { value: inputOfValue(condition.value) };
+    /** Another comparison: with no value, or the value kept; « est vide » waits for one. */
+    const compare = async (next: DbOperator) => {
+      setChoosing(undefined);
+      if (next === condition.operator) return undefined;
+      if (NO_VALUE.has(next)) return edit(index, { column, operator: next }, group);
+      if (!condition.value) {
+        setChoosing({ index, operator: next, ...(group === undefined ? {} : { group }) });
+        return undefined;
+      }
+      const value = valueAcross(condition.operator, next, condition.value);
+      return edit(index, { column, operator: next, value }, group);
+    };
     return (
       <div data-condition={index} className="flex flex-col gap-2 rounded-md border p-2">
         <div className="flex items-start gap-2">
           <ChoiceSelect
             label="Colonne"
-            value={condition.column}
+            value={column}
             options={columns}
             disabled={disabled || busy}
             className="w-full"
-            onChoose={(column) => edit(index, { ...condition, column, value }, group)}
+            onChoose={(next) =>
+              edit(index, { column: next, operator: condition.operator, ...kept }, group)
+            }
           />
           <ChoiceSelect
             label="Comparaison"
             value={symbol}
             options={SYMBOLS}
             disabled={disabled || busy}
-            className="w-20"
-            onChoose={(next) =>
-              edit(
-                index,
-                { ...condition, operator: OPERATOR_OF.get(next) ?? condition.operator, value },
-                group,
-              )
-            }
+            className="w-36"
+            onChoose={(next) => compare(OPERATOR_OF.get(next) ?? condition.operator)}
           />
           {!readOnly && removable && (
             <IconButton
-              label={`Retirer la condition sur ${condition.column}`}
+              label={`Retirer la condition sur ${column}`}
               className="mt-5"
               disabled={disabled || busy}
               onClick={() => void takeOff(index, group)}
@@ -1262,31 +1304,64 @@ function WhereEditor({
             </IconButton>
           )}
         </div>
-        <ValueEditor
-          label={`${condition.column} ${symbol}`}
-          value={condition.value}
-          names={names}
-          inputFields={inputFields}
-          disabled={disabled || busy}
-          complete={completeAt?.((typed) => ({
-            kind: "where",
-            ...part,
-            ...(group === undefined ? {} : { group }),
-            index,
-            condition: { ...condition, value: typed },
-          }))}
-          onCommit={(typed) => edit(index, { ...condition, value: typed }, group)}
-        />
+        {!NO_VALUE.has(operator) && (
+          <ValueEditor
+            label={`${column} ${symbol}`}
+            value={here ? undefined : condition.value}
+            names={names}
+            inputFields={inputFields}
+            hint={VALUE_HINTS[operator]}
+            disabled={disabled || busy}
+            complete={completeAt?.((typed) => ({
+              kind: "where",
+              ...part,
+              ...(group === undefined ? {} : { group }),
+              index,
+              condition: { column, operator, value: typed },
+            }))}
+            onCommit={async (typed) => {
+              const why = await edit(index, { column, operator, value: typed }, group);
+              if (why === undefined && here) setChoosing(undefined);
+              return why;
+            }}
+          />
+        )}
+        {here && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="self-start"
+            disabled={busy}
+            onClick={() => setChoosing(undefined)}
+          >
+            Annuler
+          </Button>
+        )}
       </div>
     );
   };
   const addForm = (state: Adding) => {
     const place = placeOf(state.into);
-    const condition = (typed: ValueInput) => ({
+    const condition = (typed?: ValueInput): DbConditionInput => ({
       column: state.column.trim(),
       operator: state.operator,
-      value: typed,
+      ...(typed === undefined ? {} : { value: typed }),
     });
+    /** Writes the condition, with its value or none; says why it could not be. */
+    const write = async (typed?: ValueInput) => {
+      if (state.column.trim() === "") return "Choisissez d'abord une colonne.";
+      setBusy(true);
+      try {
+        const why = await onEdit({ kind: "where", ...part, ...place, condition: condition(typed) });
+        if (why === undefined) {
+          setAdding(undefined);
+          refocus.current = true;
+        }
+        return why;
+      } finally {
+        setBusy(false);
+      }
+    };
     return (
       <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
         {state.into === "new" && (
@@ -1322,7 +1397,7 @@ function WhereEditor({
             aria-label="Comparaison"
             value={DB_SYMBOLS[state.operator]}
             disabled={busy}
-            wrapperClassName="w-20"
+            wrapperClassName="w-36"
             onChange={(event) =>
               setAdding({
                 ...state,
@@ -1335,38 +1410,41 @@ function WhereEditor({
             ))}
           </Select>
         </div>
-        <ValueEditor
-          label={`${state.column.trim() || "Colonne"} ${DB_SYMBOLS[state.operator]}`}
-          value={undefined}
-          names={names}
-          inputFields={inputFields}
-          disabled={disabled || busy}
-          complete={completeAt?.((typed) => ({
-            kind: "where",
-            ...part,
-            ...place,
-            condition: condition(typed),
-          }))}
-          onCommit={async (typed) => {
-            if (state.column.trim() === "") return "Choisissez d'abord une colonne.";
-            setBusy(true);
-            try {
-              const why = await onEdit({
-                kind: "where",
-                ...part,
-                ...place,
-                condition: condition(typed),
-              });
-              if (why === undefined) {
-                setAdding(undefined);
-                refocus.current = true;
+        {NO_VALUE.has(state.operator) ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start"
+            disabled={disabled || busy}
+            onClick={async () => {
+              setError(undefined);
+              try {
+                setError(await write());
+              } catch (failure) {
+                console.error(failure);
+                setError(WRITE_FAILED);
               }
-              return why;
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
+            }}
+          >
+            Ajouter la condition
+          </Button>
+        ) : (
+          <ValueEditor
+            label={`${state.column.trim() || "Colonne"} ${DB_SYMBOLS[state.operator]}`}
+            value={undefined}
+            names={names}
+            inputFields={inputFields}
+            hint={VALUE_HINTS[state.operator]}
+            disabled={disabled || busy}
+            complete={completeAt?.((typed) => ({
+              kind: "where",
+              ...part,
+              ...place,
+              condition: condition(typed),
+            }))}
+            onCommit={write}
+          />
+        )}
         <Button
           variant="ghost"
           size="sm"

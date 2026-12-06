@@ -175,6 +175,17 @@ describe("the workflows of an environment", () => {
     ).toEqual(["fulfill-orderPréparer la commande"]);
   });
 
+  it("stands its filters as tall as its search field, on its line", async () => {
+    const screen = await renderApp(page);
+    const filters = screen.getByRole("group", { name: "Quels workflows" });
+    await expect.element(filters).toBeVisible();
+    const field = screen.getByRole("searchbox", { name: "Chercher un workflow" }).element();
+
+    const box = filters.element().getBoundingClientRect();
+    expect(box.height).toBeCloseTo(field.getBoundingClientRect().height, 0);
+    expect(box.top).toBeCloseTo(field.getBoundingClientRect().top, 0);
+  });
+
   it("finds a workflow by its words", async () => {
     const screen = await renderApp(`${page}?q=synchro`);
 

@@ -294,6 +294,17 @@ describe("the views of the runs", () => {
       .toEqual({ status: "failed", since: "24h" });
   });
 
+  it("stands its menu as tall as the bar of the query, on its line", async () => {
+    const screen = await renderApp(page);
+    const views = screen.getByRole("button", { name: "Vues" });
+    await expect.element(views).toBeVisible();
+    const bar = screen.getByRole("combobox", { name: "Requête des runs" }).element();
+
+    const box = views.element().getBoundingClientRect();
+    expect(box.height).toBeCloseTo(bar.getBoundingClientRect().height, 0);
+    expect(box.top).toBeCloseTo(bar.getBoundingClientRect().top, 0);
+  });
+
   it("renames and removes the views of the project in their list", async () => {
     const sent = views();
     const screen = await renderApp(`${page}?status=failed`);

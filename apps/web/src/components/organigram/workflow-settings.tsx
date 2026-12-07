@@ -1,7 +1,8 @@
-import type { IndexedWorkflow, WorkflowEdit } from "@repo/element-index";
+import type { IndexedWorkflow, SchemaShape, WorkflowEdit } from "@repo/element-index";
 import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
+import { FieldTable } from "#src/components/field-table";
 import type { KnownEvent } from "#src/components/organigram/add-part-menu";
 import {
   ChoiceSelect,
@@ -29,6 +30,8 @@ export interface StartedBy {
   /** Its file in the branch. */
   path: string;
   fields: readonly string[];
+  /** Its schema read field by field, when the index could (G3). */
+  schema?: SchemaShape | undefined;
 }
 
 /** A workflow edit without its place in the file, which the pane gives. */
@@ -315,9 +318,12 @@ export function WorkflowSettings({
         {fromEvent ? (
           <EventInput started={started} />
         ) : (
-          <p className="text-xs text-muted-foreground">
-            Son entrée se modifie dans la vue Code pour l'instant.
-          </p>
+          <>
+            {workflow.input && <FieldTable shape={workflow.input} label="Champs de l'entrée" />}
+            <p className="text-xs text-muted-foreground">
+              Son entrée se modifie dans la vue Code pour l'instant.
+            </p>
+          </>
         )}
       </Card>
       <Card icon={Undo2} title="Si le run échoue">
@@ -384,7 +390,10 @@ function EventInput({ started }: { started: StartedBy | undefined }) {
         L'entrée vient de l'événement <span className="font-mono">{started.name}</span> : ses champs
         se changent dans son fichier.
       </p>
-      {started.fields.length > 0 ? (
+      {started.schema ? (
+        <FieldTable shape={started.schema} label="Champs de l'entrée" />
+      ) : started.fields.length > 0 ? (
+        // Names only: the index did not read its schema field by field.
         <div className="overflow-hidden rounded-lg border">
           <table aria-label="Champs de l'entrée" className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">

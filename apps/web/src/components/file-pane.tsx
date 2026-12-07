@@ -367,7 +367,7 @@ export function FilePane({
     if (name === undefined) return undefined;
     const named = (index.data?.elements ?? []).flatMap((element) =>
       element.kind === "event" && element.name === name
-        ? [{ name, path: element.path, fields: element.fields }]
+        ? [{ name, path: element.path, fields: element.fields, schema: element.schema }]
         : [],
     );
     return named.find((event) => appSource && event.path.startsWith(appSource)) ?? named[0];

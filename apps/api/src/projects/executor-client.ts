@@ -123,6 +123,16 @@ export interface ExecutorDev {
   apps: ExecutorDevApp[];
 }
 
+/** The bytes of a file, whatever they hold, in base64, with its blob and the head's commit. */
+export interface ExecutorRaw {
+  branch: string;
+  path: string;
+  sha: string;
+  size: number;
+  commit: string;
+  content: string;
+}
+
 export interface ExecutorCommit {
   branch: string;
   parent: string | null;
@@ -227,6 +237,11 @@ export class ExecutorClient {
 
   file(projectId: string, branch: string, path: string) {
     return this.call<RepositoryFile>("GET", projectId, "file", { query: { branch, path } });
+  }
+
+  /** The bytes of a file, whatever they hold: an image to show, a file to download. */
+  raw(projectId: string, branch: string, path: string) {
+    return this.call<ExecutorRaw>("GET", projectId, "raw", { query: { branch, path } });
   }
 
   /** The element index of a branch (ADR 0020): its workflows, functions, events, tables, problems. */

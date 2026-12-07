@@ -105,6 +105,20 @@ export const repositoryPathQuerySchema = z.object({
   path: z.string().max(1024).default(""),
 });
 
+/** A file whose bytes the console reads: an image to show, or a file to download. */
+export const repositoryRawQuerySchema = repositoryPathQuerySchema.extend({
+  /** As a file to save, even an image, rather than to show. */
+  download: z.enum(["1"]).optional(),
+  /**
+   * The blob the console read, which the route does not use: it gives each version of a file an
+   * address of its own, as a page keeps an image by its address whatever its cache headers say.
+   */
+  sha: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+});
+
 export const repositoryTreeSchema = z.object({
   branch: z.string(),
   path: z.string(),

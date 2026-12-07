@@ -358,6 +358,13 @@ export class RepositoryService {
     return this.executor.file(projectId, branch, path);
   }
 
+  /** The bytes of a file of a branch, and its blob: an image to show, a file to download. */
+  async raw(projectId: string, branch: string, path: string) {
+    await this.existing(projectId);
+    const raw = await this.executor.raw(projectId, branch, path);
+    return { path: raw.path, sha: raw.sha, bytes: Buffer.from(raw.content, "base64") };
+  }
+
   async index(projectId: string, branch: string) {
     await this.existing(projectId);
     return this.executor.index(projectId, branch);

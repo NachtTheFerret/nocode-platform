@@ -2720,6 +2720,82 @@ describe("the repository of a project", () => {
       .expect(404);
   });
 
+  it("serves the bytes of a file: an image to show, any other file to save", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    await executor.commit(id, {
+      branch: "main",
+      parent: executor.workspaces.get(id)!.branches.get("main")!,
+      message: "chore: files",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [
+        { path: "apps/site/public/logo.PNG", content: "the bytes of a logo" },
+        { path: "seed/images.zip", content: "PK" },
+        { path: "icon.svg", content: "<svg onload='alert(1)'/>" },
+        { path: 'Été "1".png', content: "é" },
+      ],
+    });
+    const raw = (path: string) =>
+      api()
+        .get(`/projects/${id}/repository/raw`)
+        .query({ branch: "main", path })
+        .buffer(true)
+        .parse((response, done) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () => done(null, Buffer.concat(chunks)));
+        });
+
+    const logo = await raw("apps/site/public/logo.PNG").expect(200);
+    expect(logo.body.toString()).toBe("the bytes of a logo");
+    expect(logo.headers).toMatchObject({
+      "content-type": "image/png",
+      "content-disposition": `inline; filename="logo.PNG"; filename*=UTF-8''logo.PNG`,
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cache-control": "private, no-cache",
+      etag: `"${FakeExecutor.blob("the bytes of a logo")}"`,
+    });
+    expect(executor.calls.at(-1)).toMatchObject({ action: "raw" });
+
+    // The same bytes asked again: not sent again.
+    await raw("apps/site/public/logo.PNG").set("If-None-Match", logo.headers.etag!).expect(304);
+    // To save, even an image.
+    const saved = await raw("apps/site/public/logo.PNG").query({ download: "1" }).expect(200);
+    expect(saved.headers["content-disposition"]).toMatch(/^attachment; /);
+    // The blob the console read, in its address: the same bytes, whatever it says.
+    const keyed = await raw("apps/site/public/logo.PNG")
+      .query({ sha: "b".repeat(40) })
+      .expect(200);
+    expect(keyed.body.toString()).toBe("the bytes of a logo");
+
+    // Any other file is bytes to save, an SVG too, which could run a script.
+    for (const path of ["seed/images.zip", "icon.svg"]) {
+      const file = await raw(path).expect(200);
+      expect(file.headers["content-type"]).toBe("application/octet-stream");
+      expect(file.headers["content-disposition"]).toMatch(/^attachment; /);
+    }
+    // A name past ASCII: plain for old readers, whole in UTF-8.
+    const named = await raw('Été "1".png').expect(200);
+    expect(named.headers["content-disposition"]).toBe(
+      `inline; filename="_t_ _1_.png"; filename*=UTF-8''%C3%89t%C3%A9%20%221%22.png`,
+    );
+
+    await raw("nope.png").expect(404);
+    await api()
+      .get(`/projects/${id}/repository/raw`)
+      .query({ branch: "main", path: "a.png", download: "yes" })
+      .expect(400);
+    await api()
+      .get(`/projects/${id}/repository/raw`)
+      .query({ branch: "main", path: "a.png", sha: "not a sha" })
+      .expect(400);
+    await api()
+      .get(`/projects/${randomUUID()}/repository/raw`)
+      .query({ branch: "main", path: "a.png" })
+      .expect(404);
+  });
+
   it("gives the element index of a branch, as the executor reads it", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

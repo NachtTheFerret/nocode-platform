@@ -451,13 +451,23 @@ accepté de le dire ainsi.
   cycles sont refusés : un workflow n'est pas proposé quand son événement ferait démarrer celui du
   fichier ouvert, directement ou par ce qu'émettent ceux qu'il démarre, à toute profondeur (ce que
   le code émet, comme l'index le lit). Un workflow qui démarre sur un événement d'un paquet, ou
-  écrit dans un paquet, attend que le menu propose ces événements. Appeler une fonction vient
-  ensuite, sur ce que l'index en lit (« Les étapes des fonctions dans l'index »).
+  écrit dans un paquet, attend que le menu propose ces événements.
 - **Les étapes des fonctions dans l'index** (V3-ajouter-etape) : l'index lit les méthodes `@Step`
   d'une fonction, dans l'ordre de sa classe, avec leurs paramètres tels qu'écrits et leur type, et
   l'API les relaie. Il dit aussi, pour un workflow et une fonction, les modules dont les providers
   les listent, par le chemin de leur fichier : un workflow injecte sans erreur de Nest ce qu'un de
   ses modules fournit aussi. Les `imports` et les `exports` des modules ne sont pas lus.
+- **Appeler une fonction depuis le menu d'ajout** (V3-ajouter-etape) : « Appels » propose
+  « Appeler une fonction », et « Fonctions du projet » chaque étape (`invoices.send`) des
+  fonctions de l'application qu'un module du workflow fournit aussi, en un clic. Une fonction
+  qu'un autre module seul fournit n'est pas proposée : il faudrait que l'index lise les `exports`
+  et les `imports` des modules, sans quoi Nest pourrait refuser l'injection au démarrage. L'appel
+  s'écrit sans entrée, `await this.invoices.send();`, et son tiroir s'ouvre sur ses entrées, que
+  l'index nomme : un appel qui ne donne pas encore une entrée obligatoire est une erreur de
+  TypeScript jusque-là, comme une émission sans son contenu. La classe appelle la fonction par le
+  champ où elle la tient déjà ; sinon, son constructeur la reçoit sous le slug de la fonction en
+  camelCase (`carrier-labels` dans `carrierLabels`), numéroté si la classe a déjà ce nom, et
+  le fichier l'importe comme une valeur, que Nest lit à l'exécution.
 - **Les expressions dans les schémas** (P10 A des retours du grand test, le 7 décembre 2026) : la
   pile et l'organigramme lisent une expression comme son code, sauf ses opérateurs, qui passent en
   signes ou en mots. `===` et `==` sont « = », `!==` et `!=` « ≠ », `>`, `>=`, `<`, `<=` « > »,

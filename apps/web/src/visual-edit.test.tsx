@@ -1488,6 +1488,129 @@ describe("adding, removing and renaming parts", () => {
       .toBeVisible();
   });
 
+  /** A function of the index, its steps by method and parameters, provided by `modules`. */
+  const provided = (
+    slug: string,
+    steps: Record<string, { name: string; type?: string }[]>,
+    modules: string[],
+    path = `apps/api/src/billing/functions/${slug}.function.ts`,
+  ) => ({
+    kind: "function",
+    path,
+    at: AT,
+    declaredAs: `${slug.charAt(0).toUpperCase()}${slug.slice(1).replaceAll(/-(\w)/g, (_, next: string) => next.toUpperCase())}`,
+    slug,
+    steps: Object.entries(steps).map(([method, parameters]) => ({ method, at: AT, parameters })),
+    modules,
+  });
+
+  it("calls a step of a function a module of this workflow provides, injected in its class (V3-ajouter-etape)", async () => {
+    const ORDERS_MODULE = "apps/api/src/orders/orders.module.ts";
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          // This one, as the index knows it: the orders module provides it.
+          {
+            kind: "workflow",
+            path: SHIP_ORDER,
+            at: AT,
+            declaredAs: "ShipOrderWorkflow",
+            slug: "ship-order",
+            version: 1,
+            trigger: { type: "manual" },
+            emits: [],
+            waits: [],
+            modules: [ORDERS_MODULE],
+          },
+          provided("invoices", { send: [{ name: "orderId", type: "string" }], remind: [] }, [
+            "apps/api/src/billing/billing.module.ts",
+            ORDERS_MODULE,
+          ]),
+          provided("carrier-labels", { print: [] }, [ORDERS_MODULE]),
+          // Provided by another module only, or written in a package: not offered.
+          provided("refunds", { pay: [] }, ["apps/api/src/billing/billing.module.ts"]),
+          provided("audit", { log: [] }, [ORDERS_MODULE], "packages/audit/src/audit.function.ts"),
+        ]),
+      ),
+    );
+    const screen = await open();
+    await screen
+      .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
+      .click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
+    const project = menu.getByRole("group", { name: "Fonctions du projet" });
+    await expect.element(project).toBeVisible();
+    expect(project.getByRole("option").elements().map(label)).toEqual([
+      "carrier-labels.print",
+      "invoices.remind",
+      "invoices.send",
+    ]);
+
+    // « Appeler une fonction » chooses it in its preview; its field is its slug, camelCased, and
+    // the preview shows the constructor that injects it.
+    await menu.getByRole("option", { name: "Appeler une fonction", exact: true }).hover();
+    const chosen = menu.getByRole("combobox", { name: "Fonction" });
+    await expect.element(chosen).toHaveValue("carrier-labels.print");
+    await expect
+      .poll(() => codeIn(menu.getByRole("region", { name: "Aperçu : Appeler une fonction" })))
+      .toBe(
+        "constructor(private readonly carrierLabels: CarrierLabels) {}\n\nawait this.carrierLabels.print();",
+      );
+    await chosen.selectOptions("invoices.remind");
+    await expect
+      .poll(() => codeIn(menu.getByRole("region", { name: "Aperçu : Appeler une fonction" })))
+      .toBe("constructor(private readonly invoices: Invoices) {}\n\nawait this.invoices.remind();");
+
+    // Each step in one click: injected, imported, then its drawer gives its inputs.
+    const send = project.getByRole("option", { name: "invoices.send", exact: true });
+    await send.hover();
+    const preview = menu.getByRole("region", { name: "Aperçu : invoices.send" });
+    await expect.element(preview).toMatchTextContent("sous la clé invoices.send.");
+    await expect
+      .poll(() => codeIn(preview))
+      .toBe("constructor(private readonly invoices: Invoices) {}\n\nawait this.invoices.send();");
+    await send.click();
+    await expect.poll(code, SOON).toContain("    await this.invoices.send();\n  }");
+    expect(code()).toContain(
+      "export class ShipOrderWorkflow {\n  constructor(private readonly invoices: Invoices) {}\n",
+    );
+    expect(code()).toContain(
+      'import { Invoices } from "#src/billing/functions/invoices.function";',
+    );
+    const inputs = screen
+      .getByRole("complementary", { name: "send · Fonction" })
+      .getByRole("region", { name: "Entrées" });
+    await expect
+      .element(inputs.getByRole("group", { name: "orderId", exact: true }), SOON)
+      .toBeVisible();
+  });
+
+  it("says why it calls no function when no module of this workflow provides one", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          provided("invoices", { send: [] }, ["apps/api/src/billing/billing.module.ts"]),
+        ]),
+      ),
+    );
+    const screen = await open();
+    await screen
+      .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
+      .click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
+    await expect.element(menu.getByRole("option", { name: "Dormir", exact: true })).toBeVisible();
+    expect(menu.getByRole("group", { name: "Fonctions du projet" }).query()).toBeNull();
+    await expect
+      .element(
+        menu.getByText(
+          "Pas ici : Appeler une fonction. Aucun module de ce workflow ne fournit de fonction qui ait une étape.",
+        ),
+      )
+      .toBeVisible();
+  });
+
   it("leaves out what cannot go there, and says why at its foot", async () => {
     worker.use(
       http.get("*/projects/:projectId/repository/index", () =>

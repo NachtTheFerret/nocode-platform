@@ -13,6 +13,7 @@ import {
   Send,
   Shield,
   Split,
+  SquareFunction,
   Type,
   Workflow,
 } from "lucide-react";
@@ -51,6 +52,17 @@ export interface KnownWorkflow {
   event: KnownEvent;
 }
 
+/**
+ * A step of a function of the project a workflow can call (V3-ajouter-etape): its function, which
+ * one of the workflow's modules provides, the field it is held in, and its method.
+ */
+export interface KnownFunctionStep extends Imported {
+  slug: string;
+  method: string;
+  /** The field the class holds it in when it has none typed with it yet: its slug, camelCased. */
+  field: string;
+}
+
 /** A kind of part the writer adds. */
 type Kind =
   | "read"
@@ -66,6 +78,7 @@ type Kind =
   | "emit"
   | "wait"
   | "launch"
+  | "call"
   | "fail";
 
 /** The kinds that read or write a row of a table: the menu asks which. */
@@ -77,6 +90,8 @@ interface Item {
   id?: string;
   /** The workflow it launches, for an item of « Workflows du projet ». */
   workflow?: KnownWorkflow;
+  /** The step it calls, for an item of « Fonctions du projet ». */
+  step?: KnownFunctionStep;
   label: string;
   icon: LucideIcon;
   does: string;
@@ -98,13 +113,31 @@ const launching = (workflow: KnownWorkflow): Item => ({
   when: LAUNCH_WHEN,
 });
 
+const CALL_DOES =
+  "Appelle une étape d'une fonction du projet, une classe que des workflows partagent : elle compte pour une étape de celui-ci. La classe du workflow la reçoit dans son constructeur si elle ne l'a pas déjà ; son tiroir donne ses entrées.";
+const CALL_WHEN = "pour ce que plusieurs workflows font de la même façon : envoyer une facture.";
+
+/** The name of a function's step, as its key says it: `invoices.send`. */
+const stepName = (step: KnownFunctionStep) => `${step.slug}.${step.method}`;
+
+/** The item of « Fonctions du projet » that calls `step`. */
+const calling = (step: KnownFunctionStep): Item => ({
+  kind: "call",
+  id: `call:${stepName(step)}`,
+  step,
+  label: stepName(step),
+  icon: SquareFunction,
+  does: `Appelle l'étape ${step.method} de la fonction ${step.slug}, une classe que des workflows partagent : elle compte pour une étape de celui-ci, sous la clé ${stepName(step)}. La classe du workflow la reçoit dans son constructeur si elle ne l'a pas déjà ; son tiroir donne ses entrées.`,
+  when: CALL_WHEN,
+});
+
 /** Which an item is in the menu. */
 const idOf = (item: Item) => item.id ?? item.kind;
 
 /**
  * What the menu offers, in the groups of P7: each kind the writer adds, and after « Appels » the
- * workflows of the project, each its own item. Calling a function, a transaction: not yet, the
- * writer does not add them.
+ * workflows and the functions of the project, each its own item. A transaction: not yet, the
+ * writer does not add one.
  */
 const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
   {
@@ -197,6 +230,13 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
         does: LAUNCH_DOES,
         when: LAUNCH_WHEN,
       },
+      {
+        kind: "call",
+        label: "Appeler une fonction",
+        icon: SquareFunction,
+        does: CALL_DOES,
+        when: CALL_WHEN,
+      },
     ],
   },
   {
@@ -235,14 +275,15 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
 /**
  * The part a kind adds, before it is named: what the writer needs, each value one the drawer then
  * changes (a condition, an address, a duration), or the code (a list to go through). An event to
- * wait for or emit, a table to read or write, a workflow to launch: the one chosen, when there is
- * one; why not else.
+ * wait for or emit, a table to read or write, a workflow to launch, a function's step to call: the
+ * one chosen, when there is one; why not else.
  */
 function partOf(
   kind: Kind,
   event: KnownEvent | undefined,
   table: KnownTable | undefined,
   workflow: KnownWorkflow | undefined,
+  step: KnownFunctionStep | undefined,
 ): NewPart | string {
   const imported = event ? { local: event.local, from: event.from } : NO_EVENT;
   const row = table ? { local: table.local, from: table.from } : NO_TABLE;
@@ -284,6 +325,15 @@ function partOf(
       return workflow
         ? { kind: "emit", event: { local: workflow.event.local, from: workflow.event.from } }
         : NO_WORKFLOW;
+    case "call":
+      return step
+        ? {
+            kind: "call",
+            function: { local: step.local, from: step.from },
+            field: step.field,
+            method: step.method,
+          }
+        : NO_FUNCTION;
     case "fail":
       return { kind: "fail", status: 500, message: "Failed" };
   }
@@ -316,6 +366,7 @@ const NO_EVENT = "l'application n'a pas d'événement.";
 const NO_TABLE = "le projet n'a pas de table.";
 const NO_WORKFLOW =
   "aucun autre workflow de l'application ne démarre sur un événement sans revenir à celui-ci.";
+const NO_FUNCTION = "aucun module de ce workflow ne fournit de fonction qui ait une étape.";
 
 /** A row of the preview, as the pile draws it: its icon, its key, its type, what it does. */
 function PreviewRow({ node, added = false }: { node: OutlineNode; added?: boolean }) {
@@ -354,6 +405,9 @@ function Preview({
   workflows,
   workflow,
   onWorkflow,
+  functions,
+  step,
+  onStep,
 }: {
   item: Item;
   preview: AddPreview;
@@ -366,6 +420,9 @@ function Preview({
   workflows: readonly KnownWorkflow[];
   workflow: KnownWorkflow | undefined;
   onWorkflow: (slug: string) => void;
+  functions: readonly KnownFunctionStep[];
+  step: KnownFunctionStep | undefined;
+  onStep: (name: string) => void;
 }) {
   const id = useId();
   const heading = "text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
@@ -448,6 +505,25 @@ function Preview({
               </Select>
             </div>
           )}
+          {item.kind === "call" && !item.step && step && (
+            <div className="flex items-center gap-2">
+              <label htmlFor={`${id}-function`} className="text-xs text-muted-foreground">
+                Fonction
+              </label>
+              <Select
+                id={`${id}-function`}
+                value={stepName(step)}
+                onChange={(change) => onStep(change.target.value)}
+                className="h-7 w-auto font-mono text-xs"
+              >
+                {functions.map((known) => (
+                  <option key={stepName(known)} value={stepName(known)}>
+                    {stepName(known)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
           <h3 className={heading}>Le code qu'il écrit</h3>
           <CodeText code={preview.code} className="text-xs" />
           {name !== undefined && (
@@ -477,6 +553,7 @@ export function AddPartMenu({
   events,
   tables,
   workflows,
+  functions,
   waiting = false,
   preview,
   onAdd,
@@ -492,6 +569,8 @@ export function AddPartMenu({
   tables: readonly KnownTable[];
   /** The workflows of the application this one can launch, each an item of its own. */
   workflows: readonly KnownWorkflow[];
+  /** The steps of the functions this one can call, each an item of its own. */
+  functions: readonly KnownFunctionStep[];
   /** Another edit is on its way: the part is added once it has landed. */
   waiting?: boolean;
   /** What a part would write here, in the code as last read. */
@@ -506,6 +585,7 @@ export function AddPartMenu({
   const [eventName, setEventName] = useState<string>();
   const [tableName, setTableName] = useState<string>();
   const [workflowSlug, setWorkflowSlug] = useState<string>();
+  const [stepChosen, setStepChosen] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
@@ -517,35 +597,46 @@ export function AddPartMenu({
       setEventName(undefined);
       setTableName(undefined);
       setWorkflowSlug(undefined);
+      setStepChosen(undefined);
       setError(undefined);
     }
   }
   const event = events.find((known) => known.name === eventName) ?? events[0];
   const table = tables.find((known) => known.name === tableName) ?? tables[0];
   const workflow = workflows.find((known) => known.slug === workflowSlug) ?? workflows[0];
-  // After « Appels », the workflows of the project, each one click (V3-ajouter-etape).
+  const step = functions.find((known) => stepName(known) === stepChosen) ?? functions[0];
+  // After « Appels », the workflows and the functions of the project, each one click
+  // (V3-ajouter-etape).
   const catalogue = useMemo(
     () =>
       CATALOGUE.flatMap((group) =>
-        group.label === "Appels" && workflows.length > 0
-          ? [group, { label: "Workflows du projet", items: workflows.map(launching) }]
+        group.label === "Appels"
+          ? [
+              group,
+              ...(workflows.length > 0
+                ? [{ label: "Workflows du projet", items: workflows.map(launching) }]
+                : []),
+              ...(functions.length > 0
+                ? [{ label: "Fonctions du projet", items: functions.map(calling) }]
+                : []),
+            ]
           : [group],
       ),
-    [workflows],
+    [workflows, functions],
   );
 
-  // What each item would write here: once per reading of the code, and per event, table or
-  // workflow chosen.
+  // What each item would write here: once per reading of the code, and per event, table,
+  // workflow or function chosen.
   const previews = useMemo(() => {
     const all = new Map<string, AddPreview>();
     for (const group of catalogue) {
       for (const item of group.items) {
-        const part = partOf(item.kind, event, table, item.workflow ?? workflow);
+        const part = partOf(item.kind, event, table, item.workflow ?? workflow, item.step ?? step);
         all.set(idOf(item), typeof part === "string" ? { refused: part } : preview(part));
       }
     }
     return all;
-  }, [catalogue, preview, event, table, workflow]);
+  }, [catalogue, preview, event, table, workflow, step]);
 
   // The items that go here, those the field finds; the others, and why they do not.
   const words = folded(query.trim());
@@ -735,6 +826,9 @@ export function AddPartMenu({
               workflows={workflows}
               workflow={workflow}
               onWorkflow={setWorkflowSlug}
+              functions={functions}
+              step={step}
+              onStep={setStepChosen}
             />
           )}
         </div>

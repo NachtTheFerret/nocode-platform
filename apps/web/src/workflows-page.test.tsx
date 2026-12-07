@@ -175,15 +175,94 @@ describe("the workflows of an environment", () => {
     ).toEqual(["fulfill-orderPréparer la commande"]);
   });
 
-  it("stands its filters as tall as its search field, on its line", async () => {
+  it("heads the page as the runs do: the heading and the bar on a line, nothing under the heading", async () => {
     const screen = await renderApp(page);
-    const filters = screen.getByRole("group", { name: "Quels workflows" });
-    await expect.element(filters).toBeVisible();
-    const field = screen.getByRole("searchbox", { name: "Chercher un workflow" }).element();
+    const heading = screen.getByRole("heading", { name: "Workflows", level: 1 });
+    await expect.element(screen.getByRole("table", { name: "Workflows" })).toBeVisible();
+    const field = screen
+      .getByRole("combobox", { name: "Chercher un workflow" })
+      .element()
+      .closest("[data-slot=query-field]")!;
 
-    const box = filters.element().getBoundingClientRect();
-    expect(box.height).toBeCloseTo(field.getBoundingClientRect().height, 0);
-    expect(box.top).toBeCloseTo(field.getBoundingClientRect().top, 0);
+    expect(
+      Math.abs(heading.element().getBoundingClientRect().top - field.getBoundingClientRect().top),
+    ).toBeLessThan(8);
+    expect(screen.getByText(/ · lu /).elements()).toEqual([]);
+    // The menus of the conditions under them, on a line of their own, as tall as each other.
+    const filters = screen.getByRole("group", { name: "Quels workflows" }).element();
+    const select = screen.getByRole("combobox", { name: "Application" }).element();
+    expect(filters.getBoundingClientRect().top).toBeGreaterThan(
+      field.getBoundingClientRect().bottom,
+    );
+    expect(filters.getBoundingClientRect().height).toBeCloseTo(
+      select.getBoundingClientRect().height,
+      0,
+    );
+    expect(filters.getBoundingClientRect().top).toBeCloseTo(select.getBoundingClientRect().top, 0);
+  });
+
+  it("shows the application and the state of the address as chips of the bar, as its menus do", async () => {
+    const screen = await renderApp(`${page}?app=api&show=failing&q=commande`);
+    const bar = screen.getByRole("combobox", { name: "Chercher un workflow" });
+
+    await expect.element(bar).toHaveValue("commande");
+    const chips = screen.getByRole("list", { name: "Conditions" }).getByRole("listitem");
+    await expect.element(chips.nth(0)).toHaveTextContent("application:api");
+    await expect.element(chips.nth(1)).toHaveTextContent("état:avec-échecs");
+    await expect.element(screen.getByRole("combobox", { name: "Application" })).toHaveValue("api");
+    await expect
+      .element(screen.getByRole("button", { name: /^Avec des échecs/ }))
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("applies a state chosen in the bar at once, and its filter follows", async () => {
+    const screen = await renderApp(page);
+    const bar = screen.getByRole("combobox", { name: "Chercher un workflow" });
+
+    await bar.fill("état:dés");
+    await screen.getByRole("option", { name: "désactivé" }).click();
+
+    await expect.poll(() => screen.router.state.location.search).toEqual({ show: "disabled" });
+    await expect
+      .element(screen.getByRole("list", { name: "Conditions" }))
+      .toHaveTextContent("état:désactivé");
+    await expect
+      .element(screen.getByRole("button", { name: /^Désactivés/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(bar).toHaveValue("");
+  });
+
+  it("proposes the applications that have workflows after application:, by their identifier", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("combobox", { name: "Chercher un workflow" }).fill("application:");
+
+    const propositions = screen.getByRole("listbox", { name: "Propositions" });
+    await expect.element(propositions.getByRole("option", { name: "api" })).toBeVisible();
+    expect(propositions.getByRole("option").elements()).toHaveLength(1);
+  });
+
+  it("takes a condition away with the × of its chip, its menu with it", async () => {
+    const screen = await renderApp(`${page}?app=api&show=disabled`);
+
+    await screen.getByRole("button", { name: "Retirer application:api" }).click();
+
+    await expect.poll(() => screen.router.state.location.search).toEqual({ show: "disabled" });
+    await expect.element(screen.getByRole("combobox", { name: "Application" })).toHaveValue("");
+  });
+
+  it("says a state it does not know, on Enter, and keeps the rest", async () => {
+    const screen = await renderApp(page);
+
+    await screen
+      .getByRole("combobox", { name: "Chercher un workflow" })
+      .fill("état:vert application:api");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(screen.getByRole("alert").getByText(/« vert » : un état parmi avec-échecs/))
+      .toBeVisible();
+    await expect.poll(() => screen.router.state.location.search).toEqual({ app: "api" });
   });
 
   it("names each workflow by a link in the blue of a chosen row, underlined under the pointer", async () => {
@@ -246,7 +325,7 @@ describe("the workflows of an environment", () => {
 
   it("keeps the caret where the words are typed", async () => {
     const screen = await renderApp(`${page}?q=sync`);
-    const field = screen.getByRole("searchbox", { name: "Chercher un workflow" });
+    const field = screen.getByRole("combobox", { name: "Chercher un workflow" });
     await expect.element(field).toHaveValue("sync");
 
     const input = field.element() as HTMLInputElement;
@@ -263,7 +342,7 @@ describe("the workflows of an environment", () => {
 
   it("says the words of the address when they change outside the field", async () => {
     const screen = await renderApp(`${page}?q=sync`);
-    const field = screen.getByRole("searchbox", { name: "Chercher un workflow" });
+    const field = screen.getByRole("combobox", { name: "Chercher un workflow" });
     await expect.element(field).toHaveValue("sync");
 
     await screen.router.navigate({

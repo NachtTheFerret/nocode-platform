@@ -1,14 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { AppWindow, Search, Server } from "lucide-react";
-import { Fragment, useId, useState } from "react";
+import { Activity, AppWindow, Server } from "lucide-react";
+import { Fragment, useId } from "react";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
+import { PageHeading } from "#src/components/page-heading";
+import { type BarLanguage, QueryBar } from "#src/components/query-bar";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
 import { STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
-import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
@@ -19,19 +20,19 @@ import { type EnvironmentPlace, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 import {
+  parseWorkflowQuery,
+  STATE_WORDS,
+  type WorkflowState,
+  workflowQueryParts,
+  type WorkflowsSearch,
+} from "#src/lib/workflow-query";
+import {
   keepsRow,
   type WorkflowFilter,
   type WorkflowGroup,
   workflowGroups,
   type WorkflowRow,
 } from "#src/lib/workflow-rows";
-
-/** What the address of the page says: which workflows, of which application, with which words. */
-export interface WorkflowsSearch {
-  show?: "failing" | "late" | "disabled" | undefined;
-  app?: string | undefined;
-  q?: string | undefined;
-}
 
 const FILTERS: { value: WorkflowFilter; label: string }[] = [
   { value: "all", label: "Tous" },
@@ -44,32 +45,25 @@ const FILTERS: { value: WorkflowFilter; label: string }[] = [
 const OUTSIDE = "Hors des applications déclarées";
 
 /**
- * The words of the search field, typed at once and given to the address after them. The address
- * says them a moment later: those the field gave do not come back to it, which would put its
- * caret at the end; other words (a link, Back) do.
+ * The words of the bar of the page: an application, by its identifier (its name beside it), a
+ * state, and the words of a slug or a name.
  */
-function useSearchWords(q: string | undefined, onWords: (q: string | undefined) => void) {
-  const [field, setField] = useState({
-    text: q ?? "",
-    /** The words of the address when the field last looked at it. */
-    seen: q,
-    /** The words given to the address that it has not said yet, oldest first. */
-    given: [] as (string | undefined)[],
-  });
-  if (field.seen !== q) {
-    const at = field.given.indexOf(q);
-    setField(
-      at >= 0
-        ? { ...field, seen: q, given: field.given.slice(at + 1) }
-        : { text: q ?? "", seen: q, given: [] },
-    );
-  }
-  const type = (text: string) => {
-    const words = text === "" ? undefined : text;
-    setField((current) => ({ ...current, text, given: [...current.given, words] }));
-    onWords(words);
+function workflowBar(applications: { slug: string; name: string }[]): BarLanguage<WorkflowsSearch> {
+  return {
+    keys: [
+      { word: "application", icon: AppWindow, hint: "Application qui le décrit" },
+      { word: "état", icon: Activity, hint: "Ce qu'il a fait" },
+    ],
+    values: (key) =>
+      key === "application"
+        ? applications.map((application) => ({ word: application.slug, hint: application.name }))
+        : FILTERS.filter((option) => option.value !== "all").map((option) => ({
+            word: STATE_WORDS[option.value as WorkflowState],
+            hint: option.label,
+          })),
+    parse: parseWorkflowQuery,
+    parts: workflowQueryParts,
   };
-  return [field.text, type] as const;
 }
 
 /**
@@ -99,7 +93,6 @@ export function WorkflowsList({
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
-  const [text, setText] = useSearchWords(search.q, (q) => onSearch({ q }));
   const groups = workflowGroups({
     applications: project.applications,
     plan: plan.data,
@@ -108,7 +101,7 @@ export function WorkflowsList({
   });
   const all = groups.flatMap((group) => group.rows);
   const filter: WorkflowFilter = search.show ?? "all";
-  const words = text.trim().toLowerCase();
+  const words = (search.q ?? "").trim().toLowerCase();
   const shown = groups
     .filter((group) => !search.app || group.application?.slug === search.app)
     .map((group) => ({
@@ -134,151 +127,155 @@ export function WorkflowsList({
       : undefined;
   const unlistedName = project.applications.find((item) => item.slug === unlisted)?.name;
 
-  if (!health.data) {
-    return health.isError ? (
-      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
-    ) : (
-      <Loading>Vérification de l'environnement…</Loading>
-    );
-  }
-  const stale = (
-    <StaleNotice query={health} why={UNVERIFIED}>
-      {STALE_HEALTH}
-    </StaleNotice>
-  );
-  if (health.data.environment.state === "none") {
-    return (
-      <>
-        {stale}
-        <p className="text-sm text-muted-foreground">
-          Aucune API n'est déployée dans {environment.name}.
-        </p>
-      </>
-    );
-  }
-  if (!lastUpOf(health.data)) {
-    return (
-      <>
-        {stale}
-        <LoadError onRetry={health.refetch}>
-          Aucune API ne répond dans {environment.name} : ses workflows ne se lisent pas.
-        </LoadError>
-      </>
-    );
-  }
-  if (!workflows.data) {
-    // Not read while the check fails: the check is what to try again.
-    return workflows.isError ? (
-      <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
-    ) : health.isError ? (
-      <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
-    ) : (
-      <Loading>Chargement des workflows…</Loading>
-    );
-  }
-  if (plan.isPending) {
-    return <Loading>Chargement des workflows…</Loading>;
-  }
-
   return (
     <div className="flex flex-col gap-4">
-      <p className="-mt-2 text-sm text-muted-foreground">
-        {countOf(all.length, "workflow")}
-        {described && ` dans ${countOf(applications.length, "application")}`}
-        {" · lu "}
-        <Time value={health.data.checkedAt} />
-      </p>
-      {stale}
-      <StaleNotice query={workflows}>
-        Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
-      </StaleNotice>
-      {plan.isError && !plan.data ? (
-        <LoadError onRetry={plan.refetch}>
-          Les descriptions des API n'ont pas pu se lire : les workflows de la base sont montrés sans
-          leur application, et leur déclencheur sans son détail.
-        </LoadError>
-      ) : (
-        !described && (
-          <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-            Les API de {environment.name} ne décrivent pas leurs workflows : régénérez le projet
-            pour la révision 2 de l'API d'administration, et voir à quelle application chacun
-            appartient et ce qui le déclenche.
-          </p>
-        )
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative flex min-w-0 flex-1 basis-52 items-center">
-          <span className="sr-only">Chercher un workflow</span>
-          <Search
-            aria-hidden
-            className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            value={text}
-            placeholder="Chercher un workflow"
-            className="pl-8"
-            onChange={(event) => setText(event.target.value)}
-          />
-        </label>
-        {(described || search.app !== undefined) && (
-          <label className="flex items-center gap-2 text-sm">
-            <span className="sr-only">Application</span>
-            <Select
-              value={search.app ?? ""}
-              onChange={(event) => onSearch({ app: event.target.value || undefined })}
-            >
-              <option value="">Toutes les applications</option>
-              {unlisted !== undefined && (
-                <option value={unlisted}>
-                  {unlistedName
-                    ? `${unlistedName} (aucun workflow décrit)`
-                    : `${unlisted} (aucune application de ce nom)`}
-                </option>
-              )}
-              {byGroup(applications).map(({ group, applications: grouped }) => {
-                const options = grouped.map((application) => (
-                  <option key={application.id} value={application.slug}>
-                    {application.name}
-                  </option>
-                ));
-                return group === null ? (
-                  options
-                ) : (
-                  <optgroup key={group} label={group}>
-                    {options}
-                  </optgroup>
-                );
-              })}
-            </Select>
-          </label>
-        )}
-        <Segmented
-          label="Quels workflows"
-          value={filter}
-          options={FILTERS.map((option) => ({
-            value: option.value,
-            label: `${option.label} ${all.filter(keepsRow[option.value]).length}`,
-          }))}
-          onChange={(value) => onSearch({ show: value === "all" ? undefined : value })}
+      {/* As compact as the head of the runs: the heading, and the bar on its line. */}
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="flex items-center self-start max-md:basis-full">
+          <PageHeading className="mr-2">Workflows</PageHeading>
+        </div>
+        <QueryBar
+          label="Chercher un workflow"
+          placeholder="application:… état:en-retard, ou des mots du nom"
+          language={workflowBar(applications)}
+          query={search}
+          live
+          onApply={(next) => onSearch({ app: next.app, show: next.show, q: next.q })}
         />
       </div>
-      <p id={`${id}-count`} role="status" className="sr-only">
-        {countOf(count, "workflow affiché", "workflows affichés")}
-      </p>
-      {count === 0 ? (
-        <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
-      ) : (
-        <WorkflowRows
-          groups={shown}
-          place={place}
-          heads={
-            described ? { environment, health: health.data, failed: health.isError } : undefined
-          }
-        />
-      )}
+      {content()}
     </div>
   );
+
+  /** Below the head: what the environment lets the page say. */
+  function content() {
+    if (!health.data) {
+      return health.isError ? (
+        <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+      ) : (
+        <Loading>Vérification de l'environnement…</Loading>
+      );
+    }
+    const stale = (
+      <StaleNotice query={health} why={UNVERIFIED}>
+        {STALE_HEALTH}
+      </StaleNotice>
+    );
+    if (health.data.environment.state === "none") {
+      return (
+        <>
+          {stale}
+          <p className="text-sm text-muted-foreground">
+            Aucune API n'est déployée dans {environment.name}.
+          </p>
+        </>
+      );
+    }
+    if (!lastUpOf(health.data)) {
+      return (
+        <>
+          {stale}
+          <LoadError onRetry={health.refetch}>
+            Aucune API ne répond dans {environment.name} : ses workflows ne se lisent pas.
+          </LoadError>
+        </>
+      );
+    }
+    if (!workflows.data) {
+      // Not read while the check fails: the check is what to try again.
+      return workflows.isError ? (
+        <LoadError onRetry={workflows.refetch}>Les workflows n'ont pas pu se lire.</LoadError>
+      ) : health.isError ? (
+        <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+      ) : (
+        <Loading>Chargement des workflows…</Loading>
+      );
+    }
+    if (plan.isPending) {
+      return <Loading>Chargement des workflows…</Loading>;
+    }
+
+    return (
+      <>
+        {stale}
+        <StaleNotice query={workflows}>
+          Les workflows n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+        </StaleNotice>
+        {plan.isError && !plan.data ? (
+          <LoadError onRetry={plan.refetch}>
+            Les descriptions des API n'ont pas pu se lire : les workflows de la base sont montrés
+            sans leur application, et leur déclencheur sans son détail.
+          </LoadError>
+        ) : (
+          !described && (
+            <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+              Les API de {environment.name} ne décrivent pas leurs workflows : régénérez le projet
+              pour la révision 2 de l'API d'administration, et voir à quelle application chacun
+              appartient et ce qui le déclenche.
+            </p>
+          )
+        )}
+        {/* The menus of the conditions: they and the chips of the bar say the same query. */}
+        <div className="flex flex-wrap items-center gap-2">
+          {(described || search.app !== undefined) && (
+            <label className="flex items-center gap-2 text-sm">
+              <span className="sr-only">Application</span>
+              <Select
+                value={search.app ?? ""}
+                onChange={(event) => onSearch({ app: event.target.value || undefined })}
+              >
+                <option value="">Toutes les applications</option>
+                {unlisted !== undefined && (
+                  <option value={unlisted}>
+                    {unlistedName
+                      ? `${unlistedName} (aucun workflow décrit)`
+                      : `${unlisted} (aucune application de ce nom)`}
+                  </option>
+                )}
+                {byGroup(applications).map(({ group, applications: grouped }) => {
+                  const options = grouped.map((application) => (
+                    <option key={application.id} value={application.slug}>
+                      {application.name}
+                    </option>
+                  ));
+                  return group === null ? (
+                    options
+                  ) : (
+                    <optgroup key={group} label={group}>
+                      {options}
+                    </optgroup>
+                  );
+                })}
+              </Select>
+            </label>
+          )}
+          <Segmented
+            label="Quels workflows"
+            value={filter}
+            options={FILTERS.map((option) => ({
+              value: option.value,
+              label: `${option.label} ${all.filter(keepsRow[option.value]).length}`,
+            }))}
+            onChange={(value) => onSearch({ show: value === "all" ? undefined : value })}
+          />
+        </div>
+        <p id={`${id}-count`} role="status" className="sr-only">
+          {countOf(count, "workflow affiché", "workflows affichés")}
+        </p>
+        {count === 0 ? (
+          <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
+        ) : (
+          <WorkflowRows
+            groups={shown}
+            place={place}
+            heads={
+              described ? { environment, health: health.data, failed: health.isError } : undefined
+            }
+          />
+        )}
+      </>
+    );
+  }
 }
 
 /** What the head of each group says of its application, as the last check found it. */

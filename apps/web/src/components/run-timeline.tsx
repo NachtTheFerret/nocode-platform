@@ -535,9 +535,6 @@ function TimelineLegend({ folded }: { folded: boolean }) {
           Temps compressé entre les étapes
         </span>
       )}
-      <span>
-        Les heures de chaque essai ne sont pas gardées : une barre va du premier essai à la fin.
-      </span>
     </div>
   );
 }

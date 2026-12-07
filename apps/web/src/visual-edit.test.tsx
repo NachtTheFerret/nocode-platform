@@ -968,6 +968,135 @@ describe("the fields of the drawer", () => {
   });
 });
 
+describe("the specialised fields of the drawer (P15)", () => {
+  it("shows a duration as a number and its unit, and writes the unit picked at once", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    const number = drawer.getByRole("textbox", { name: "Durée" });
+    const unit = drawer.getByRole("combobox", { name: "Durée : unité" });
+    await expect.element(number).toHaveValue("1");
+    await expect.element(unit).toHaveValue("h");
+    // The units as French names them.
+    const units = [...(unit.element() as HTMLSelectElement).options].map((option) => option.text);
+    expect(units).toEqual(["ms", "s", "min", "h", "j"]);
+
+    await unit.selectOptions("min");
+    await expect.poll(code, SOON).toContain('await sleep("1m", { key: "cool_down" });');
+    expect(formats).toHaveLength(1);
+
+    // A decimal written as French writes it, in the unit shown.
+    await number.fill("1,5");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(code, SOON).toContain('await sleep("1.5m", { key: "cool_down" });');
+    await expect.element(number).toHaveValue("1.5");
+    await expect.element(unit).toHaveValue("m");
+  });
+
+  it("offers the unit of what applies when the code says nothing, and writes a delay in it", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const backoff = drawer.getByRole("textbox", { name: "Délai entre les essais" });
+    await expect.element(backoff).toHaveValue("");
+    await expect.element(backoff).toHaveAttribute("placeholder", "1");
+    await expect
+      .element(drawer.getByRole("combobox", { name: "Délai entre les essais : unité" }))
+      .toHaveValue("s");
+    await backoff.fill("3");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(code, SOON).toContain('@Step({ attempts: 3, backoff: "3s" })');
+  });
+
+  it("says why a duration is refused, and puts its number and its unit back on Échap", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    const number = drawer.getByRole("textbox", { name: "Durée" });
+    const unit = drawer.getByRole("combobox", { name: "Durée : unité" });
+    await number.fill("bientôt");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(drawer.getByRole("alert"), SOON)
+      .toHaveTextContent("Une durée s'écrit 500ms, 5s, 10m, 2h ou 7d.");
+    await expect.element(number).toHaveAttribute("aria-invalid", "true");
+    expect(number.element().getAttribute("aria-describedby")).toContain(
+      drawer.getByRole("alert").element().id,
+    );
+    expect(formats).toEqual([]);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(number).toHaveValue("1");
+    expect(drawer.getByRole("alert").query()).toBeNull();
+    // A unit moved to with the keys, not written yet.
+    (unit.element() as HTMLSelectElement).focus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(unit).toHaveValue("m");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(unit).toHaveValue("h");
+    await expect.element(drawer).toBeVisible();
+    // The next Échap closes the drawer.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
+    expect(formatRequests).toBe(0);
+  });
+
+  it("shows a duration the engine would not read as it is, in a field of text", async () => {
+    shipOrder = TEXT.replace('sleep("1h"', 'sleep("1 hour"');
+    const screen = await open();
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    await expect.element(drawer.getByRole("textbox", { name: "Durée" })).toHaveValue("1 hour");
+    expect(drawer.getByRole("combobox", { name: "Durée : unité" }).query()).toBeNull();
+  });
+
+  it("adds and takes off an attempt with + and −, written at once", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const attempts = drawer.getByRole("textbox", { name: "Essais" });
+    await drawer.getByRole("button", { name: "Un essai de plus" }).click();
+    await expect.poll(code, SOON).toContain("@Step({ attempts: 4 })");
+    await expect.element(attempts).toHaveValue("4");
+    await drawer.getByRole("button", { name: "Un essai de moins" }).click();
+    await expect.poll(code, SOON).toContain("@Step({ attempts: 3 })");
+    await expect.element(attempts).toHaveValue("3");
+    expect(formats).toHaveLength(2);
+  });
+
+  it("takes no attempt below one, and moves no attempts written as code", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^check Étape de code/ }).click();
+    const check = screen.getByRole("complementary", { name: "check · Étape de code" });
+    // None written: one applies, the least there is.
+    await expect.element(check.getByRole("button", { name: "Un essai de moins" })).toBeDisabled();
+    await check.getByRole("button", { name: "Un essai de plus" }).click();
+    await expect.poll(code, SOON).toContain("@Step({ attempts: 2 })\n  async check()");
+
+    await screen.getByRole("button", { name: /^refund Étape de code/ }).click();
+    const refund = screen.getByRole("complementary", { name: "refund · Étape de code" });
+    await expect.element(refund.getByRole("button", { name: "Un essai de plus" })).toBeDisabled();
+    await expect.element(refund.getByRole("button", { name: "Un essai de moins" })).toBeDisabled();
+    expect(code()).toContain('@Step({ attempts: MAX, undo: "cancelRefund" })');
+  });
+
+  it("shows the method of a call in its colour, as it is picked", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const method = drawer.getByRole("combobox", { name: "Méthode" });
+    const text = getComputedStyle(drawer.element()).color;
+    const colour = () => getComputedStyle(method.element()).color;
+    const post = colour();
+    expect(post).not.toBe(text);
+    await method.selectOptions("GET");
+    await expect.poll(colour, SOON).not.toBe(post);
+    expect(colour()).not.toBe(text);
+    // Its write landed: left waiting, it would land in the test after.
+    await expect.poll(() => formats.at(-1), SOON).toContain('method: "GET"');
+  });
+});
+
 describe("the code of a block of code in its drawer", () => {
   it("shows its code in colour, and writes it in its place at the indentation of its block", async () => {
     const screen = await open(COUNT_ORDER);
@@ -1904,6 +2033,37 @@ describe("a protected branch", () => {
     (field.element() as HTMLElement).focus();
     await userEvent.keyboard("{Escape}");
     await expect.element(drawer).not.toBeInTheDocument();
+  });
+
+  it("keeps − and + of the attempts and the unit of a duration disabled", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await expect.element(drawer.getByText(/^Lecture seule : branche protégée/)).toBeVisible();
+    await expect.element(drawer.getByRole("button", { name: "Un essai de plus" })).toBeDisabled();
+    await expect.element(drawer.getByRole("button", { name: "Un essai de moins" })).toBeDisabled();
+    await expect
+      .element(drawer.getByRole("combobox", { name: "Délai entre les essais : unité" }))
+      .toBeDisabled();
+
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    const sleep = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    await expect.element(sleep.getByRole("textbox", { name: "Durée" })).toBeDisabled();
+    await expect.element(sleep.getByRole("combobox", { name: "Durée : unité" })).toBeDisabled();
   });
 });
 

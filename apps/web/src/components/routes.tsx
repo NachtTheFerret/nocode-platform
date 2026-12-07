@@ -33,6 +33,9 @@ const METHOD_TONE: Record<string, string> = {
   DELETE: "text-red-700 dark:text-red-400",
 };
 
+/** The colour of a method's text; none for a method with no colour of its own (HEAD, OPTIONS). */
+export const methodTone = (method: string): string | undefined => METHOD_TONE[method];
+
 const PLACE: Record<string, string> = {
   path: "chemin",
   query: "requête",

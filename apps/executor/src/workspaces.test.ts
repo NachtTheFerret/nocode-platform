@@ -666,6 +666,94 @@ describe("the drafts of a branch", () => {
   });
 });
 
+describe("searching the files of a branch", () => {
+  const search = (id: string, body: object) =>
+    api("post", `/v1/projects/${id}/search`).send({ branch: "main", ...body });
+
+  it("finds the lines of each text file that match, by path, its drafts in place of their files", async () => {
+    const id = await newWorkspace();
+    const { body: committed } = await commit(id, null, [
+      { path: "src/a.ts", content: "const order = 1;\nconst other = 2;\n// Order here\n" },
+      { path: "src/b.ts", content: "export const ORDER = 3;\n" },
+      { path: "README.md", content: "Orders\n" },
+      { path: "data.bin", content: "order\u0000order\n" },
+      { path: "node_modules/x/index.js", content: "order\n" },
+    ]).expect(201);
+    const { body } = await search(id, {
+      query: "order",
+      drafts: [
+        { path: "src/b.ts", content: "nothing here\n" },
+        { path: "src/c.ts", content: "order again\n" },
+        { path: "README.md", content: null },
+      ],
+    }).expect(200);
+    expect(body).toEqual({
+      branch: "main",
+      head: committed.commit,
+      files: [
+        {
+          path: "src/a.ts",
+          draft: false,
+          lines: [
+            { line: 1, text: "const order = 1;", offset: 0, ranges: [{ from: 6, to: 11 }] },
+            { line: 3, text: "// Order here", offset: 0, ranges: [{ from: 3, to: 8 }] },
+          ],
+        },
+        {
+          path: "src/c.ts",
+          draft: true,
+          lines: [{ line: 1, text: "order again", offset: 0, ranges: [{ from: 0, to: 5 }] }],
+        },
+      ],
+      total: 3,
+      truncated: false,
+      partial: false,
+      timedOut: false,
+    });
+  });
+
+  it("matches the case, a whole word or a regular expression, and refuses one that does not read", async () => {
+    const id = await newWorkspace();
+    await commit(id, null, [
+      { path: "a.ts", content: "Order order\norders order_id\nconst x = 1;\n" },
+    ]).expect(201);
+    const lines = async (body: object) =>
+      (await search(id, body).expect(200)).body.files.flatMap(
+        (file: { lines: { line: number }[] }) => file.lines.map((line) => line.line),
+      );
+    expect(await lines({ query: "Order", caseSensitive: true })).toEqual([1]);
+    expect(await lines({ query: "order", wholeWord: true })).toEqual([1]);
+    expect(await lines({ query: String.raw`^const \w`, regex: true })).toEqual([3]);
+    const refused = await search(id, { query: "(", regex: true }).expect(400);
+    expect(refused.body.title).toMatch(/^The pattern does not read: /);
+    await search(id, { query: "" }).expect(400);
+    await search(id, { query: "x", branch: "nope" }).expect(404);
+  });
+
+  it("stops at 2,000 lines, and says the files it left unread, too large", async () => {
+    const id = await newWorkspace();
+    await commit(id, null, [
+      { path: "a.ts", content: "x\n".repeat(2001) },
+      { path: "big.ts", content: `x${"y".repeat(1024 * 1024)}\n` },
+    ]).expect(201);
+    const { body } = await search(id, { query: "x" }).expect(200);
+    expect(body).toMatchObject({ total: 2000, truncated: true, partial: true, timedOut: false });
+    expect(body.files.map((file: { path: string }) => file.path)).toEqual(["a.ts"]);
+  });
+
+  it("stops a pattern that never ends at its time, and searches again after it", async () => {
+    const id = await newWorkspace();
+    await commit(id, null, [{ path: "a.ts", content: `${"a".repeat(40)}b\nab\n` }]).expect(201);
+    const started = Date.now();
+    const { body } = await search(id, { query: "^(a+)+$", regex: true }).expect(200);
+    expect(body).toMatchObject({ files: [], total: 0, timedOut: true });
+    expect(Date.now() - started).toBeLessThan(9000);
+    // The executor answers meanwhile, and after.
+    const { body: next } = await search(id, { query: "ab" }).expect(200);
+    expect(next).toMatchObject({ total: 2, timedOut: false });
+  }, 20_000);
+});
+
 describe("linking a remote", () => {
   it("pushes every branch to an empty remote, once", async () => {
     const id = await newWorkspace();

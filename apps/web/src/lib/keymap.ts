@@ -154,9 +154,14 @@ function altGraph(event: KeyboardEvent) {
   );
 }
 
+/**
+ * The chord of a key: with Ctrl or ⌘, Maj too (`mod+shift+f`, Chercher dans les fichiers, apart
+ * from `mod+f`). A key with Maj alone is the character it types (`?`).
+ */
 function chordOf(event: KeyboardEvent) {
   const key = event.key === " " ? "space" : event.key.toLowerCase();
-  return (event.ctrlKey || event.metaKey) && !altGraph(event) ? `mod+${key}` : key;
+  if (!(event.ctrlKey || event.metaKey) || altGraph(event)) return key;
+  return event.shiftKey ? `mod+shift+${key}` : `mod+${key}`;
 }
 
 /** Enter and Space belong to the button, link or row that has the focus. */
@@ -205,13 +210,18 @@ function onKeyDown(event: KeyboardEvent) {
   // A sequence started goes first: « g r » is not « r », whichever was bound last. Then the
   // latest binding of a single key.
   const newest = [...bindings].reverse();
+  const single = (wanted: string) =>
+    newest.find(({ chords }) => chords.length === 1 && chords[0] === wanted);
+  // A key with Ctrl and Maj that has no binding of its own is the one without Maj, as before
+  // Maj counted: Ctrl Maj K still opens the palette.
   const binding =
     (sequence &&
       newest.find(
         ({ chords }) =>
           chords.length === 2 && chords[0] === sequence[0] && chords[1] === sequence[1],
       )) ??
-    newest.find(({ chords }) => chords.length === 1 && chords[0] === chord);
+    single(chord) ??
+    (chord.startsWith("mod+shift+") ? single(chord.replace("mod+shift+", "mod+")) : undefined);
   if (binding) {
     pending = null;
     event.preventDefault();

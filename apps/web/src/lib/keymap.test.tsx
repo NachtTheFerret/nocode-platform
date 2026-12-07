@@ -28,6 +28,25 @@ function Refresh({ onRefresh }: { onRefresh: () => void }) {
   return <p>Monté</p>;
 }
 
+/** A key with Ctrl and Maj, beside the same key with Ctrl alone. */
+const WITH_SHIFT = { keys: "mod+shift+f", label: "Chercher dans les fichiers" };
+
+/** Ctrl F and Ctrl Maj F bound side by side, as an editor binds them, and Ctrl K. */
+function Editor({
+  onFind,
+  onSearchFiles,
+  onPalette,
+}: {
+  onFind: () => void;
+  onSearchFiles: () => void;
+  onPalette: () => void;
+}) {
+  useShortcut(KEYMAP.find, onFind);
+  useShortcut(WITH_SHIFT, onSearchFiles);
+  useShortcut(KEYMAP.palette, onPalette);
+  return null;
+}
+
 const press = (init: KeyboardEventInit) =>
   document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
 
@@ -73,6 +92,24 @@ describe("the keymap", () => {
     press({ key: "r" });
     expect(refresh).toHaveBeenCalledOnce();
     expect(runs).toHaveBeenCalledOnce();
+  });
+
+  it("tells Ctrl Maj F from Ctrl F, and gives Ctrl Maj K to Ctrl K, which has no Maj of its own", async () => {
+    const find = vi.fn();
+    const searchFiles = vi.fn();
+    const palette = vi.fn();
+    await render(<Editor onFind={find} onSearchFiles={searchFiles} onPalette={palette} />);
+
+    // With Maj, the browser says the capital letter.
+    press({ key: "F", ctrlKey: true, shiftKey: true });
+    expect(searchFiles).toHaveBeenCalledOnce();
+    expect(find).not.toHaveBeenCalled();
+    press({ key: "f", ctrlKey: true });
+    expect(find).toHaveBeenCalledOnce();
+    expect(searchFiles).toHaveBeenCalledOnce();
+
+    press({ key: "K", ctrlKey: true, shiftKey: true });
+    expect(palette).toHaveBeenCalledOnce();
   });
 
   it("lets a keydown with no key go by, as Chrome sends one when it fills a field in", async () => {

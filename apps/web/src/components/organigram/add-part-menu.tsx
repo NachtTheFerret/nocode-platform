@@ -580,15 +580,16 @@ export function AddPartMenu({
                 Aucun élément ne répond à « {query.trim()} ».
               </p>
             )}
-            {groups.map((group) => (
+            {groups.map((group, place) => (
               <div
                 key={group.label}
                 role="group"
-                aria-labelledby={`${id}-group-${group.label}`}
+                // By its place: a label with spaces would be several ids.
+                aria-labelledby={`${id}-group-${place}`}
                 className="flex flex-col gap-px"
               >
                 <div
-                  id={`${id}-group-${group.label}`}
+                  id={`${id}-group-${place}`}
                   className="h-6 px-2.5 pt-1.5 text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase"
                 >
                   {group.label}

@@ -92,6 +92,9 @@ let index: ElementIndex | "failed" = {
   ],
 };
 
+/** The index as the branch has it, whatever a test made of it. */
+const indexed = index;
+
 mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
@@ -190,5 +193,32 @@ describe("the element index", () => {
       .toBeVisible();
     // In the header, and at the top of the organigramme.
     await expect.element(screen.getByText("POST /odd").first()).toBeVisible();
+  });
+});
+
+describe("a workflow opened by its slug", () => {
+  it("opens the file of the workflow in the editor, in place of the address that asked", async () => {
+    index = indexed;
+    const screen = await renderApp(`${editor}?workflow=ship-order`);
+
+    await expect
+      .element(screen.getByRole("heading", { name: "ship-order.workflow.ts", level: 1 }))
+      .toBeVisible();
+    expect(screen.router.state.location.search).toEqual({ path: SHIP_ORDER });
+  });
+
+  it("says a workflow the branch does not have, and opens the editor from there", async () => {
+    index = indexed;
+    const screen = await renderApp(`${editor}?workflow=nowhere`);
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Workflow introuvable", level: 1 }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText(/n'est pas dans la branche/))
+      .toHaveTextContent("Le workflow nowhere n'est pas dans la branche main.");
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir l'éditeur" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=main");
   });
 });

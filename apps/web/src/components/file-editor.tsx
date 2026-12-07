@@ -22,9 +22,17 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
 import { searchPanel } from "#src/components/codemirror-search";
-import { languageServer as languageServerOf } from "#src/components/language-server";
+import {
+  fileServer,
+  languageServer as languageServerOf,
+  offsetOf,
+  positionOf,
+} from "#src/components/language-server";
+import { openRename, type RenameRequest, renameFields } from "#src/components/rename-field";
 import { type FramedOutline, setOutline, stepFrames } from "#src/components/step-frames";
 import { changeBetween } from "#src/lib/change-between";
+import type { TextEdit } from "#src/lib/code-locations";
+import type { Position } from "#src/lib/completion-items";
 import type { FileLanguage } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
 
@@ -90,11 +98,38 @@ export interface FileEditorHandle {
    * Ctrl Z takes back as it does typing.
    */
   replace: (text: string) => void;
-  /** Puts the caret at the start of a line, in the middle of the view. */
-  goTo: (line: number) => void;
+  /**
+   * Puts the caret on a line, at a character of it (its start by default), in the middle of the
+   * view.
+   */
+  goTo: (line: number, character?: number) => void;
   /** Measures the editor again: it was hidden, and draws only the lines it thought it showed. */
   measure: () => void;
+  /** Where the caret is, as the language server counts. */
+  caret: () => Position;
+  /**
+   * Asks the language server about the file, its text sent first: undefined without a server, or
+   * without its answer.
+   */
+  ask: <T>(method: string, params: object) => Promise<T | undefined>;
+  /** Opens the field of a rename over a range of the text, as the server counts. */
+  rename: (
+    request: Omit<RenameRequest, "from" | "to"> & { start: Position; end: Position },
+  ) => void;
+  /** Makes edits in the text, about the text as it is now: one step of the history. */
+  edit: (edits: readonly TextEdit[]) => void;
 }
+
+/** What the keys of the code ask of the pane (F-raccourcis): the pane knows the files and drafts. */
+export type CodeCommand = "definition" | "references" | "rename" | "format";
+
+/** The keys of the code commands, as CodeMirror names them. */
+const COMMAND_KEYS: Record<CodeCommand, string> = {
+  definition: "F12",
+  references: "Shift-F12",
+  rename: "F2",
+  format: "Shift-Alt-f",
+};
 
 export interface Cursor {
   line: number;
@@ -112,6 +147,7 @@ export default function FileEditor({
   onChange,
   onCursor,
   onReady,
+  onCommand,
 }: {
   text: string;
   language: FileLanguage;
@@ -125,6 +161,8 @@ export default function FileEditor({
   onChange: (text: string) => void;
   onCursor: (cursor: Cursor) => void;
   onReady: (handle: FileEditorHandle) => void;
+  /** A command asked by its key, or by Ctrl and a click on a name (its definition). */
+  onCommand?: ((command: CodeCommand) => void) | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -149,6 +187,7 @@ export default function FileEditor({
     onChange,
     onCursor,
     onReady,
+    onCommand,
   });
   useEffect(() => {
     latest.current = {
@@ -160,6 +199,7 @@ export default function FileEditor({
       onChange,
       onCursor,
       onReady,
+      onCommand,
     };
   });
 
@@ -190,8 +230,34 @@ export default function FileEditor({
         syntaxHighlighting(highlight),
         stepFrames(),
         searchPanel(),
+        renameFields(),
+        // The commands of the pane first: F2 and F12 are no keys of CodeMirror's own.
+        keymap.of(
+          Object.entries(COMMAND_KEYS).map(([command, key]) => ({
+            key,
+            preventDefault: true,
+            run: () => {
+              const run = latest.current.onCommand;
+              run?.(command as CodeCommand);
+              return run !== undefined;
+            },
+          })),
+        ),
         // Tab leaves the editor, as it leaves any field: no keyboard trap.
         keymap.of([...searchKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),
+        // Ctrl and a click go to a definition, as in an IDE; Alt and a click add a caret.
+        EditorView.clickAddsSelectionRange.of((event) => event.altKey),
+        EditorView.domEventHandlers({
+          click: (event, view) => {
+            const run = latest.current.onCommand;
+            if (!run || event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false;
+            const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (at === null) return false;
+            view.dispatch({ selection: { anchor: at } });
+            run("definition");
+            return true;
+          },
+        }),
         theme,
         filling,
         EditorView.updateListener.of((update) => {
@@ -232,14 +298,42 @@ export default function FileEditor({
         });
       },
       measure: () => editor.requestMeasure(),
-      goTo: (line) => {
+      goTo: (line, character = 0) => {
         const { doc } = editor.state;
         const target = doc.line(Math.min(Math.max(1, line), doc.lines));
+        const at = Math.min(target.from + Math.max(0, character), target.to);
         editor.dispatch({
-          selection: { anchor: target.from },
-          effects: EditorView.scrollIntoView(target.from, { y: "center" }),
+          selection: { anchor: at },
+          effects: EditorView.scrollIntoView(at, { y: "center" }),
         });
         editor.focus();
+      },
+      caret: () => positionOf(editor.state.doc, editor.state.selection.main.head),
+      ask: async <T,>(method: string, params: object) => {
+        const server = editor.state.facet(fileServer);
+        return server ? server.ask<T>(editor, method, params) : undefined;
+      },
+      rename: ({ start, end, ...request }) => {
+        const { doc } = editor.state;
+        editor.dispatch({
+          effects: openRename.of({
+            ...request,
+            from: offsetOf(doc, start),
+            to: offsetOf(doc, end),
+          }),
+        });
+      },
+      edit: (edits) => {
+        const { doc } = editor.state;
+        editor.dispatch({
+          changes: edits.map((change) => ({
+            from: offsetOf(doc, change.range.start),
+            to: offsetOf(doc, change.range.end),
+            insert: change.newText,
+          })),
+          annotations: isolateHistory.of("full"),
+          userEvent: "input.rename",
+        });
       },
     });
     latest.current.onCursor({ line: 1, column: 1 });

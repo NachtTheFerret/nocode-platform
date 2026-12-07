@@ -12,6 +12,7 @@ import {
   Search,
   Trash2,
   Undo2,
+  WandSparkles,
 } from "lucide-react";
 import {
   Activity,
@@ -20,6 +21,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -62,6 +64,7 @@ import {
   type MakeWorkflowEdit,
   WorkflowSettings,
 } from "#src/components/organigram/workflow-settings";
+import { ReferencesPanel } from "#src/components/references-panel";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -69,6 +72,7 @@ import { InlineCode } from "#src/components/ui/inline-code";
 import { TabList } from "#src/components/ui/page-tabs";
 import { Segmented } from "#src/components/ui/segmented";
 import { Status } from "#src/components/ui/status";
+import { type CodeTarget, useCodeCommands } from "#src/components/use-code-commands";
 import {
   LANGUAGE_IDS,
   STATUS_TEXT,
@@ -87,6 +91,7 @@ import {
 import { handOffFocus } from "#src/lib/focus";
 import { countOf, plural, sizeOf } from "#src/lib/format";
 import { useHoldUnload } from "#src/lib/hold-unload";
+import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -158,6 +163,8 @@ export function FilePane({
   discarded = 0,
   readOnlyBranch,
   languageServer,
+  at,
+  onArrived,
   onOpen,
 }: {
   project: Project;
@@ -171,8 +178,12 @@ export function FilePane({
   readOnlyBranch?: string | undefined;
   /** The language server of the branch, for a file of code. */
   languageServer?: LanguageServer | undefined;
-  /** Opens another file of the branch: the event that starts a workflow. */
-  onOpen?: ((path: string) => void) | undefined;
+  /** Where the caret goes once the file is open: a definition, a reference in another file. */
+  at?: CodeTarget | undefined;
+  /** The caret went to `at`: the address forgets it. */
+  onArrived?: (() => void) | undefined;
+  /** Opens another file of the branch: the event that starts a workflow, a definition. */
+  onOpen?: ((path: string, at?: CodeTarget) => void) | undefined;
 }) {
   const queryClient = useQueryClient();
   const titleId = useId();
@@ -225,6 +236,8 @@ export function FilePane({
   // « Fusion… » from the click on, and in a pane opened again while it merges.
   const mergeShown = merging || mergeLocked;
   const handle = useRef<FileEditorHandle | null>(null);
+  // Whether the editor is made: its chunk comes with the first file opened.
+  const [editorReady, setEditorReady] = useState(false);
   // The steps, the settings and the documentation: where a field the merge leaves can be.
   const panels = useRef<HTMLDivElement>(null);
   // The notice of a stale draft goes (merged, or a save failed), maybe with the focus on its button:
@@ -314,6 +327,18 @@ export function FilePane({
     saveDetached: (text) => queue.save(latest.current.persist(text)),
   });
   const { chosen } = visual;
+  // Go to a definition, find the references, rename, format (F-code-outils, F-raccourcis).
+  const commands = useCodeCommands({
+    projectId: project.id,
+    branch,
+    path,
+    editor: handle,
+    server:
+      languageId === undefined ? "none" : languageServer?.status === "ready" ? "ready" : "starting",
+    readOnly: readOnly ?? (mergeLocked ? "une fusion est en cours" : undefined),
+    formats: language === "typescript" && path.endsWith(".ts"),
+    onOpen: (other, target) => onOpen?.(other, target),
+  });
   // The copy of the file the drawer asks TypeScript about as an expression is typed (ADR 0019):
   // closed with the drawer, on another part, and on the Code view.
   const expressions = useExpressionDocument(
@@ -346,12 +371,34 @@ export function FilePane({
   useEffect(() => {
     if (!codeHidden && !stepsHidden) requestAnimationFrame(() => handle.current?.measure());
   }, [codeHidden, stepsHidden]);
-  const showCode = (line: number) => {
+  const showCode = (line: number, character?: number) => {
     visual.close();
     setPreferences({ editorView: "code" });
     // The editor stays mounted behind the organigramme: it only has to show, then move.
-    requestAnimationFrame(() => handle.current?.goTo(line));
+    requestAnimationFrame(() => handle.current?.goTo(line, character));
   };
+  // Opened at a place (a definition, a reference): the code shows, its caret there. Once the text
+  // is in the editor, as the file and its draft are read; once per place asked.
+  const arriveAt = useEffectEvent(({ line, character }: CodeTarget) => {
+    // After the frame the editor was drawn in, as « Voir dans le code » does.
+    requestAnimationFrame(() => {
+      if (!workflow) {
+        handle.current?.goTo(line, character);
+        return;
+      }
+      setTab("steps");
+      showCode(line, character);
+    });
+    onArrived?.();
+  });
+  const shownToo = shown !== undefined && shown !== null && editorReady;
+  const arriveLine = shownToo ? at?.line : undefined;
+  const arriveCharacter = shownToo ? (at?.character ?? 0) : undefined;
+  useEffect(() => {
+    if (arriveLine !== undefined && arriveCharacter !== undefined) {
+      arriveAt({ line: arriveLine, character: arriveCharacter });
+    }
+  }, [arriveLine, arriveCharacter]);
   // The events of its application it can wait for or emit, as the file would import them: once
   // per index, not at each keystroke.
   const events = useMemo(() => {
@@ -482,6 +529,7 @@ export function FilePane({
     setTyped(text);
     setMerged(undefined);
     setFailure(undefined);
+    commands.clearNotice();
     pending.current = text;
     setQueued(true);
     clearTimeout(timer.current);
@@ -491,6 +539,17 @@ export function FilePane({
       queue.save(persist(text));
     }, SAVE_DELAY_MS);
   };
+
+  // Ctrl S saves what waits at once, wherever the focus is in the page: never the browser's « save
+  // the page ».
+  useShortcut(KEYMAP.save, () => {
+    const waiting = pending.current;
+    if (waiting === undefined) return;
+    clearTimeout(timer.current);
+    pending.current = undefined;
+    setQueued(false);
+    queue.save(persist(waiting));
+  });
 
   /** What waits to be saved is dropped: it goes with the draft, or was typed before a merge. */
   const dropWaiting = () => {
@@ -647,13 +706,29 @@ export function FilePane({
         </Button>
       )}
       {shown !== undefined && shown !== null && !codeHidden && !stepsHidden && (
-        <IconButton
-          label="Chercher dans le fichier"
-          title="Chercher (Ctrl F dans le fichier)"
-          onClick={() => handle.current?.search()}
-        >
-          <Search aria-hidden />
-        </IconButton>
+        // The main commands of the code, their keys in their tooltips (F-raccourcis).
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton
+            label="Chercher dans le fichier"
+            shortcut="find"
+            onClick={() => handle.current?.search()}
+          >
+            <Search aria-hidden />
+          </IconButton>
+          {language === "typescript" && path.endsWith(".ts") && (
+            // Gone from a narrow pane, where the names need the room: its keys and the menu of a
+            // right click format the file there.
+            <IconButton
+              className="@max-xl:hidden"
+              label="Formater le fichier"
+              shortcut="format"
+              disabled={locked || commands.busy}
+              onClick={() => commands.run("format")}
+            >
+              <WandSparkles aria-hidden />
+            </IconButton>
+          )}
+        </div>
       )}
     </div>
   );
@@ -810,10 +885,26 @@ export function FilePane({
             onCursor={setCursor}
             onReady={(ready) => {
               handle.current = ready;
+              setEditorReady(true);
             }}
+            onCommand={commands.run}
           />
         </Suspense>
       </div>
+      {!codeHidden && commands.references && (
+        <ReferencesPanel
+          projectId={project.id}
+          branch={branch}
+          path={path}
+          text={text}
+          list={commands.references}
+          onOpen={commands.open}
+          onClose={() => {
+            commands.closeReferences();
+            handle.current?.focus();
+          }}
+        />
+      )}
       {!codeHidden && (
         <FileStatusBar
           text={text}
@@ -859,6 +950,8 @@ export function FilePane({
         {mergeFailure !== undefined && <Notice>{`Fusion impossible : ${mergeFailure}`}</Notice>}
         {merged !== undefined && <Notice info>{merged}</Notice>}
       </Status>
+      {/* What a command of the code did, or why it did nothing (F-code-outils). */}
+      <Status>{commands.notice !== undefined && <Notice>{commands.notice}</Notice>}</Status>
       {/* What the formatter said of the last edit: said as it comes, the focus left in the field,
           far from it, and shown in one place, above the tabs, whatever tab or view is in sight. A
           change of tab or view neither says it again nor moves the tabs. */}

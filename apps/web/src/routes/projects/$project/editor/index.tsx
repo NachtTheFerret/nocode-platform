@@ -14,6 +14,7 @@ import { PageHeading } from "#src/components/page-heading";
 import { useLocalState } from "#src/components/project-status";
 import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
+import type { CodeTarget } from "#src/components/use-code-commands";
 import { fileName } from "#src/lib/files";
 import { projectEditorLink, projectSettingsLink } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
@@ -26,6 +27,9 @@ export const Route = createFileRoute("/projects/$project/editor/")({
     test: z.boolean().optional().catch(undefined),
     /** A workflow to open, by its slug: the file of its newest version in the branch. */
     workflow: z.string().optional().catch(undefined),
+    /** Where the caret goes in the file opened: a line, and a column of it, from 1. */
+    line: z.number().int().positive().optional().catch(undefined),
+    column: z.number().int().positive().optional().catch(undefined),
   }),
   component: EditorPage,
 });
@@ -86,6 +90,11 @@ function EditorPage() {
           project={project}
           branch={search.branch}
           path={search.path}
+          at={
+            search.line === undefined
+              ? undefined
+              : { line: search.line, character: (search.column ?? 1) - 1 }
+          }
           workflow={search.workflow}
           test={search.test === true}
         />
@@ -102,12 +111,14 @@ function RepositoryGate({
   project,
   branch,
   path,
+  at,
   workflow,
   test,
 }: {
   project: Project;
   branch: string | undefined;
   path: string | undefined;
+  at: CodeTarget | undefined;
   workflow: string | undefined;
   test: boolean;
 }) {
@@ -230,8 +241,26 @@ function RepositoryGate({
       repository={repository}
       branch={shown}
       path={path}
+      at={at}
       test={test}
-      onOpen={(file) => void navigate({ search: (previous) => ({ ...previous, path: file }) })}
+      onOpen={(file, place) =>
+        void navigate({
+          search: (previous) => ({
+            ...previous,
+            path: file,
+            line: place?.line,
+            column: place === undefined ? undefined : place.character + 1,
+          }),
+        })
+      }
+      // The caret is there: the address forgets the place, which Back or a reload would not ask
+      // again.
+      onArrived={() =>
+        void navigate({
+          search: (previous) => ({ ...previous, line: undefined, column: undefined }),
+          replace: true,
+        })
+      }
       onBranch={(name) => void navigate({ search: (previous) => ({ ...previous, branch: name }) })}
     />
   );

@@ -36,6 +36,14 @@ export const KEYMAP = {
   newer: { keys: "[", label: "Page de runs plus récents" },
   older: { keys: "]", label: "Page de runs plus anciens" },
   refresh: { keys: "r", label: "Relire maintenant" },
+  // The editor's: CodeMirror binds those of the code (F-raccourcis), the pane Ctrl S.
+  save: { keys: "mod+s", label: "Enregistrer le brouillon tout de suite" },
+  find: { keys: "mod+f", label: "Chercher dans le fichier" },
+  format: { keys: "shift+alt+f", label: "Formater le fichier" },
+  comment: { keys: "mod+/", label: "Commenter ou décommenter les lignes" },
+  definition: { keys: "f12", label: "Aller à la définition (ou Ctrl et un clic sur le nom)" },
+  references: { keys: "shift+f12", label: "Trouver les références" },
+  rename: { keys: "f2", label: "Renommer le symbole" },
 } satisfies Record<string, Shortcut>;
 
 export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] = [
@@ -57,6 +65,10 @@ export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] =
     title: "Liste des runs",
     keys: ["next", "previous", "open", "close", "copy", "newer", "older", "refresh"],
   },
+  {
+    title: "Éditeur",
+    keys: ["save", "find", "format", "comment", "definition", "references", "rename"],
+  },
 ];
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -64,6 +76,8 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 /** The keys of the keymap that have a name: how it reads (`label`), and `aria-keyshortcuts`. */
 const KEY_NAMES = new Map<string, { label: string; aria: string }>([
   ["mod", isMac ? { label: "⌘", aria: "Meta" } : { label: "Ctrl", aria: "Control" }],
+  ["shift", { label: "Maj", aria: "Shift" }],
+  ["alt", isMac ? { label: "⌥", aria: "Alt" } : { label: "Alt", aria: "Alt" }],
   ["enter", { label: "Entrée", aria: "Enter" }],
   ["escape", { label: "Échap", aria: "Escape" }],
 ]);
@@ -75,7 +89,11 @@ export function keyLabel(keys: string) {
     .map((chord) =>
       chord
         .split("+")
-        .map((key) => KEY_NAMES.get(key)?.label ?? (key.length === 1 ? key.toUpperCase() : key))
+        .map(
+          (key) =>
+            KEY_NAMES.get(key)?.label ??
+            (key.length === 1 || /^f\d+$/.test(key) ? key.toUpperCase() : key),
+        )
         .join(" "),
     )
     .join(" puis ");

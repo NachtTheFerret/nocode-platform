@@ -1,6 +1,7 @@
 import type { Edit, OutlineNode } from "@repo/element-index";
 import { type ReactNode, useId, useRef, useState } from "react";
 
+import { renamable } from "#src/components/organigram/outline-words";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
@@ -474,8 +475,7 @@ export function PartSettings({
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
-  // The name of a part with one: the method of a step, or its key (V3: « Identifiant »).
-  const named = "key" in node && !(node.kind === "step" && node.calls);
+  const named = renamable(node);
   return (
     <>
       <Settings node={node} part={part} disabled={disabled} onEdit={onEdit} />

@@ -343,10 +343,15 @@ export function useVisualEdits({
       opener,
     });
   };
-  const addAtEnd =
+  // First in `run`, or last, before what ends it: no part to find again.
+  const addInRun =
     readOnly === undefined
-      ? (opener?: HTMLElement) =>
-          startAdding({ where: "à la fin du workflow", place: () => ({ last: "run" }), opener })
+      ? (place: "first" | "last", where: string, opener?: HTMLElement) =>
+          startAdding({
+            where,
+            place: () => (place === "first" ? { first: "run" } : { last: "run" }),
+            opener,
+          })
       : undefined;
   const stopAdding = () => setAddOpen(false);
 
@@ -531,7 +536,7 @@ export function useVisualEdits({
     /** Where the menu adds a part, and what opened it, kept while it closes. */
     adding: adding && { where: adding.where, open: addOpen, opener: adding.opener },
     add,
-    addAtEnd,
+    addInRun,
     stopAdding,
     submitAdd,
     previewAdd,

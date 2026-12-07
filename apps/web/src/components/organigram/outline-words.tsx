@@ -208,6 +208,13 @@ export const lines = (at: Location) =>
 export const ofName = (name: string) =>
   /^[aeiouyàâäéèêëîïôöùûü]/i.test(name) ? `d'${name}` : `de ${name}`;
 
+/**
+ * A part with a name of its own to change: a key, or the method of a step (V3: « Identifiant »);
+ * not a step that calls a function, whose name is the function's.
+ */
+export const renamable = (node: OutlineNode): node is Extract<OutlineNode, { key: unknown }> =>
+  "key" in node && !(node.kind === "step" && node.calls);
+
 /** What a node is, in the editor's words, and its icon (FINAL-RULES 27, 41). */
 export function describe(node: OutlineNode): {
   icon: LucideIcon;

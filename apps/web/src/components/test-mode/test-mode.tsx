@@ -10,7 +10,6 @@ import { useLocalKey } from "#src/components/local-link";
 import { RunTimeline } from "#src/components/run-timeline";
 import { RunFacts } from "#src/components/run/run-facts";
 import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
-import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { RunStatusPill } from "#src/components/status";
 import { LaunchTab, type TestWorkflow } from "#src/components/test-mode/launch-tab";
 import { TestDock } from "#src/components/test-mode/test-dock";
@@ -123,7 +122,6 @@ function Linked({
         ]
       : [];
   });
-  const health = useEnvironmentHealth(ids);
   const plan = useReadEnvironmentPlan(project.id, local.id, { query: { staleTime: 30_000 } });
   const runs = useListEnvironmentRuns(
     project.id,
@@ -175,38 +173,9 @@ function Linked({
   const lastPayloadOf = (event: string) =>
     emissions.data?.emissions.findLast((emission) => emission.event === event)?.payload;
 
-  const answering = (health.data?.applications ?? []).filter((item) => item.state === "up");
+  // Whether Local answers is said by the state of the project, in the header of the editor.
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] grid-rows-[auto_minmax(0,1fr)_minmax(10rem,16rem)]">
-      <section
-        aria-label="Votre projet local"
-        className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-2 text-sm"
-      >
-        <span className="font-medium">Mode test</span>
-        <span className="text-muted-foreground">Local · votre machine</span>
-        {apis.map((api) => {
-          const state = health.data?.applications.find(
-            (item) => item.applicationId === api.applicationId,
-          )?.state;
-          return (
-            <span key={api.applicationId} className="inline-flex items-baseline gap-1.5">
-              <span>{api.name}</span>
-              <code className="font-mono text-xs text-muted-foreground">
-                {api.url.replace(/^https?:\/\//, "")}
-              </code>
-              <span className={state === "up" ? "text-status-completed" : "text-muted-foreground"}>
-                {state === undefined ? "…" : state === "up" ? "répond" : "ne répond pas"}
-              </span>
-            </span>
-          );
-        })}
-        {health.data && answering.length === 0 && (
-          <span>
-            Lancez votre projet : <code className="font-mono">pnpm dev</code>
-          </span>
-        )}
-      </section>
-
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] grid-rows-[minmax(0,1fr)_minmax(10rem,16rem)]">
       <section aria-label="Runs de Local" className="flex min-h-0 flex-col">
         <nav aria-label="Derniers runs" className="max-h-36 shrink-0 overflow-auto border-b">
           <StaleNotice query={runs} className="border-b px-3 py-2">

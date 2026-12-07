@@ -224,8 +224,14 @@ describe("the test mode of the editor", () => {
   it("emits the event of a workflow, from the payload of its last emission, and says it sent it", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
     const screen = await renderApp(page);
-    const region = screen.getByRole("region", { name: "Votre projet local" });
-    await expect.element(region.getByText("répond")).toBeVisible();
+    // Local answers: the state of the project says so, in the header.
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "État du projet" })
+          .getByRole("link", { name: "Local : connecté" }),
+      )
+      .toBeVisible();
 
     const field = screen.getByLabelText("Contenu de order.created");
     await expect
@@ -441,5 +447,61 @@ describe("the test mode of the editor", () => {
     await expect.element(screen.getByRole("tab", { name: /^Événements/ })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Base de Local" }).query()).toBeNull();
     expect(screen.getByRole("button", { name: /Réinitialiser la base/ }).query()).toBeNull();
+  });
+});
+
+describe("Local in the state of the project, in the header of the editor", () => {
+  const editor = "/projects/boutique/editor";
+  const statusOf = (screen: Awaited<ReturnType<typeof renderApp>>) =>
+    screen.getByRole("group", { name: "État du projet" });
+
+  it("says Local answers, and lets the test mode open", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(editor);
+
+    const badge = statusOf(screen).getByRole("link", { name: "Local : connecté" });
+    await expect.element(badge).toBeVisible();
+    await expect.element(badge).toHaveAttribute("href", "/projects/boutique/environments/local");
+    await expect
+      .element(screen.getByRole("link", { name: "Tester" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?test=true");
+    expect(toTool).toEqual([]);
+  });
+
+  it("says Local does not answer, where, and what to start; « Tester » stays off and says why", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(http.get(`${ADMIN}/*`, () => HttpResponse.error()));
+    const screen = await renderApp(editor);
+
+    const badge = statusOf(screen).getByRole("link", {
+      name: "Local éteint : Local ne répond pas sur http://localhost:3000 : lancez pnpm dev.",
+    });
+    await expect.element(badge).toHaveTextContent("Local éteint");
+    const test = screen.getByRole("button", { name: "Tester" });
+    await expect.element(test).toHaveAttribute("aria-disabled", "true");
+    await expect.element(test).toHaveAccessibleDescription("Lancez Local (pnpm dev) pour tester.");
+    // A button that does nothing, no more a link to the test mode.
+    expect(screen.getByRole("link", { name: "Tester" }).query()).toBeNull();
+  });
+
+  it("lets the test mode be left while Local does not answer", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(http.get(`${ADMIN}/*`, () => HttpResponse.error()));
+    const screen = await renderApp(page);
+
+    await expect.element(statusOf(screen).getByText("Local éteint")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Quitter le mode test" }))
+      .toHaveAttribute("href", "/projects/boutique/editor");
+  });
+
+  it("says this browser has no key of Local yet, the way to its dashboard", async () => {
+    const screen = await renderApp(editor);
+
+    const badge = statusOf(screen).getByRole("link", { name: /^Local non relié : / });
+    await expect.element(badge).toHaveTextContent("Local non relié");
+    await expect.element(badge).toHaveAttribute("href", "/projects/boutique/environments/local");
+    // The test mode itself says how to link it.
+    await expect.element(screen.getByRole("link", { name: "Tester" })).toBeVisible();
   });
 });

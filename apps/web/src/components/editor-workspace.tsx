@@ -138,11 +138,6 @@ export function EditorWorkspace({
           {drafts.isError && !paneSaysIt && (
             <p className="text-xs text-destructive">{draftsFailed}</p>
           )}
-          {repository.remote === null && (
-            <p className="text-xs text-status-waiting">
-              Sans dépôt distant : le code n'existe que dans le serveur d'exécution.
-            </p>
-          )}
         </div>
         <div className="min-h-0 flex-1 overflow-auto">
           <FileExplorer

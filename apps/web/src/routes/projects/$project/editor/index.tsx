@@ -10,6 +10,7 @@ import { Loading, MissingProject, PageLoadError, PageState } from "#src/componen
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { HeaderAction, PageHeader, projectCrumb } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
+import { useLocalState } from "#src/components/project-status";
 import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { fileName } from "#src/lib/files";
@@ -36,10 +37,13 @@ function EditorPage() {
   const search = Route.useSearch();
   const { projects, project, missing } = useProjectOf(params.project);
   const wide = useWide();
+  // The test mode runs on Local: off while Local does not answer. Leaving it never is.
+  const local = useLocalState(project, wide);
   return (
     <>
       <PageTitle parts={[search.path ? fileName(search.path) : "Éditeur", project?.name]} />
       <PageHeader
+        local={wide}
         crumbs={[
           projectCrumb(params.project, { project, missing }),
           { label: "Éditeur" },
@@ -56,6 +60,11 @@ function EditorPage() {
                 ...search,
                 test: search.test ? undefined : true,
               })}
+              unavailable={
+                !search.test && local.kind === "off"
+                  ? "Lancez Local (pnpm dev) pour tester."
+                  : undefined
+              }
             />
           )
         }

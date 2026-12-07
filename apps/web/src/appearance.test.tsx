@@ -142,6 +142,14 @@ describe("the icon and the colour of a project and of an environment", () => {
     await screen.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect.poll(() => sent.length).toBe(1);
-    expect(sent[0]).toEqual({ name: "Boutique", icon: "store", color: "pink" });
+    // With the rest of « Général », as it was.
+    expect(sent[0]).toEqual({
+      name: "Boutique",
+      icon: "store",
+      color: "pink",
+      description: "",
+      tags: [],
+      group: null,
+    });
   });
 });

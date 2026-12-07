@@ -69,6 +69,13 @@ describe("the page of a run", () => {
     await expect.element(chips.nth(1)).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("says in its legend what the bars draw, and nothing of the hours of the attempts", async () => {
+    const screen = await renderApp(page);
+
+    await expect.element(screen.getByText("Sommeil, jusqu'au réveil")).toBeVisible();
+    expect(screen.getByText(/heures de chaque essai/).query()).toBeNull();
+  });
+
   it("opens the step that failed, with what it worked on and its error", async () => {
     const screen = await renderApp(page);
 

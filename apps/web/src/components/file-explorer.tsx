@@ -1,3 +1,5 @@
+import { ContextMenu } from "@base-ui/react/context-menu";
+import { repositoryPathSchema } from "@repo/schemas";
 import { useQueries } from "@tanstack/react-query";
 import {
   AppWindow,
@@ -8,12 +10,14 @@ import {
   CodeXml,
   Cog,
   Container,
+  Copy,
   Database,
   File,
   FileBraces,
   FileCode,
   FileCog,
   FileLock,
+  FilePlus,
   FileSpreadsheet,
   FileText,
   FlaskConical,
@@ -38,10 +42,23 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { RepositoryTree } from "#src/api/generated/api.schemas";
+import { repositoryRefusal } from "#src/components/repository-settings";
+import { Input } from "#src/components/ui/input";
+import { menuItem } from "#src/components/ui/menu";
+import { Separator } from "#src/components/ui/separator";
+import { copyAndAnnounce } from "#src/lib/clipboard";
 import { fileName, folderOf, isSecondary, readOnlyReason } from "#src/lib/files";
 import { usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
@@ -57,10 +74,14 @@ export interface DraftMark {
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
 const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
 
-/** A line of the tree: an entry, or what stands for the content of a folder not read yet. */
+/**
+ * A line of the tree: an entry, what stands for the content of a folder not read yet, or the field
+ * that names a new file in a folder, with the names its folder has.
+ */
 type Row =
   | { kind: "entry"; entry: TreeEntry; level: number; setSize: number; position: number }
-  | { kind: "loading" | "failed"; folder: string; level: number };
+  | { kind: "loading" | "failed"; folder: string; level: number }
+  | { kind: "new"; folder: string; level: number; taken: ReadonlyMap<string, TreeEntry["type"]> };
 
 /**
  * What a file is, by its name, the first that matches: the elements of the tool by their suffix
@@ -147,11 +168,152 @@ function iconOf(entry: TreeEntry, expanded: boolean, applications: readonly Expl
   return fileIconOf(entry.name);
 }
 
+const INVALID_NAME =
+  "Ce nom ne convient pas : ni « \\ », ni « / » au début ou à la fin, ni « . », « .. » ou « .git » entre deux « / ».";
+
+/**
+ * What is wrong with the name of a new file in a folder, if anything, checked as it is typed: a
+ * path the API would refuse, or a name its folder has. A name with « / » makes its folders, which
+ * may be there already; what is in them is not read here, and the API says it.
+ */
+function nameProblem(folder: string, name: string, taken: ReadonlyMap<string, TreeEntry["type"]>) {
+  if (name === "") return undefined;
+  if (!repositoryPathSchema.safeParse(folder === "" ? name : `${folder}/${name}`).success) {
+    return INVALID_NAME;
+  }
+  const first = name.split("/")[0]!;
+  const there = taken.get(first);
+  if (there === undefined || (there === "folder" && first !== name)) return undefined;
+  if (there === "folder") return "Un dossier porte déjà ce nom.";
+  return first === name
+    ? "Un fichier porte déjà ce nom."
+    : `Un fichier porte déjà le nom ${first}.`;
+}
+
+/** The icon of the file a new name makes, as its row will draw it. */
+function iconOfName(name: string) {
+  const Icon = name === "" ? File : fileIconOf(fileName(name));
+  return <Icon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />;
+}
+
+/**
+ * The field that names a new file, in its folder of the tree (F-deplacer): Enter creates it,
+ * Escape gives it up, and so does leaving it empty. Its keys are its own, never the tree's.
+ */
+function NewFileField({
+  folder,
+  level,
+  taken,
+  input,
+  onCreate,
+  onCancel,
+}: {
+  folder: string;
+  level: number;
+  taken: ReadonlyMap<string, TreeEntry["type"]>;
+  input: RefObject<HTMLInputElement | null>;
+  /** Creates the file, by its path: the field goes once it is, and says why if it is refused. */
+  onCreate: (path: string) => Promise<void>;
+  /** Gives the field up; the focus goes back to the tree when the keyboard asked it. */
+  onCancel: (refocus: boolean) => void;
+}) {
+  const [name, setName] = useState("");
+  const [sending, setSending] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const id = useId();
+  const trimmed = name.trim();
+  const shown = nameProblem(folder, trimmed, taken) ?? refused;
+  useEffect(() => {
+    input.current?.focus();
+  }, [input]);
+  const create = () => {
+    if (trimmed === "" || shown !== undefined || sending) return;
+    setSending(true);
+    onCreate(folder === "" ? trimmed : `${folder}/${trimmed}`).catch((error: unknown) => {
+      setRefused(`Rien n'est créé : ${repositoryRefusal(error)}`);
+      setSending(false);
+    });
+  };
+  return (
+    <div
+      style={{ paddingLeft: `${(level - 1) * 0.875 + 0.5}rem` }}
+      className="flex items-start gap-1.5 py-1 pr-2"
+    >
+      <ChevronRight aria-hidden className="invisible mt-1 size-3.5 shrink-0" />
+      {iconOfName(trimmed)}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <Input
+          ref={input}
+          value={name}
+          readOnly={sending}
+          aria-label={`Nom du nouveau fichier dans ${folder === "" ? "la racine de la branche" : folder}`}
+          aria-invalid={shown !== undefined || undefined}
+          aria-describedby={`${id}-note`}
+          autoComplete="off"
+          spellCheck={false}
+          className="h-6 px-1.5"
+          onChange={(event) => {
+            setName(event.target.value);
+            setRefused(undefined);
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Enter") {
+              event.preventDefault();
+              create();
+            } else if (event.key === "Escape" && !sending) {
+              event.preventDefault();
+              onCancel(true);
+            }
+          }}
+          onBlur={() => {
+            if (trimmed === "" && !sending) onCancel(false);
+          }}
+          // The browser's own menu, to paste a name: never that of the explorer.
+          onContextMenu={(event) => event.stopPropagation()}
+        />
+        <p
+          id={`${id}-note`}
+          className={cn("text-xs", shown ? "text-destructive" : "text-muted-foreground")}
+        >
+          {shown ?? (sending ? "Création…" : "Entrée pour créer · Échap pour annuler")}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+const ITEM = cn(
+  menuItem,
+  "data-disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
+);
+
+function MenuItem({
+  icon,
+  label,
+  disabled = false,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <ContextMenu.Item className={ITEM} disabled={disabled} onClick={onClick}>
+      {icon}
+      <span className="flex-1">{label}</span>
+    </ContextMenu.Item>
+  );
+}
+
 /**
  * The files of a branch, as a tree that reads each folder once it is opened. The keyboard moves
  * in it as in any tree: up and down, right to open or go in, left to close or go up, Enter to open
  * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock. The
- * secondary files are greyed, hidden or shown as the others, as the viewer set it.
+ * secondary files are greyed, hidden or shown as the others, as the viewer set it. A right click,
+ * or the menu key, opens the menu of a row (F-deplacer): a new workflow or file in its folder, its
+ * path copied; under the rows, those of the root.
  */
 export function FileExplorer({
   projectId,
@@ -160,9 +322,12 @@ export function FileExplorer({
   selected,
   marks,
   expanded,
+  readOnly = false,
   onToggle,
   onOpen,
   onPlace,
+  onCreateFile,
+  onNewWorkflow,
 }: {
   projectId: string;
   branch: string;
@@ -173,11 +338,17 @@ export function FileExplorer({
   /** The drafts of the branch, by path. */
   marks: ReadonlyMap<string, DraftMark>;
   expanded: ReadonlySet<string>;
+  /** Nothing is created on the branch: it is protected, or its drafts are not read yet. */
+  readOnly?: boolean;
   onToggle: (folder: string, open: boolean) => void;
   /** Opens a file, by its path. */
   onOpen: (path: string) => void;
   /** The folder of the row the keyboard or the pointer went to: where a new element goes. */
   onPlace?: (folder: string) => void;
+  /** Creates an empty file, by its path: settles once its draft is saved, or is refused. */
+  onCreateFile?: (path: string) => Promise<void>;
+  /** Opens the dialog of a new workflow, in a folder. */
+  onNewWorkflow?: (folder: string) => void;
 }) {
   const secondaryFiles = usePreference((preferences) => preferences.secondaryFiles);
   // Hidden, a secondary file still shows when it is open or has a draft, and so do its folders:
@@ -197,6 +368,9 @@ export function FileExplorer({
     ),
   });
   const byFolder = new Map(folders.map((path, index) => [path, queries[index]!]));
+  // The folder where a new file is named, on its branch: another branch has its own tree.
+  const [naming, setNaming] = useState<{ branch: string; folder: string }>();
+  const namingIn = naming?.branch === branch ? naming.folder : undefined;
 
   const rows: Row[] = [];
   const walk = (folder: string, level: number) => {
@@ -226,6 +400,11 @@ export function FileExplorer({
       secondaryFiles === "hidden"
         ? all.filter((entry) => !isSecondary(entry.path) || kept(entry.path))
         : all;
+    // The field of a new file, first in its folder; a hidden file keeps its name all the same.
+    if (namingIn === folder) {
+      const taken = new Map(all.map((entry) => [entry.name, entry.type] as const));
+      rows.push({ kind: "new", folder, level, taken });
+    }
     entries.forEach((entry, index) => {
       rows.push({ kind: "entry", entry, level, setSize: entries.length, position: index + 1 });
       if (entry.type === "folder" && expanded.has(entry.path)) walk(entry.path, level + 1);
@@ -263,6 +442,43 @@ export function FileExplorer({
   const activate = (entry: TreeEntry) => {
     if (entry.type === "folder") onToggle(entry.path, !expanded.has(entry.path));
     else if (entry.type !== "submodule") onOpen(entry.path);
+  };
+
+  // The row the menu opened on; none under the rows, where the menu is that of the root.
+  const [menuOn, setMenuOn] = useState<TreeEntry>();
+  const menuFolder =
+    menuOn === undefined ? "" : menuOn.type === "folder" ? menuOn.path : folderOf(menuOn.path);
+  // What an item of the menu opened, which takes the focus once it closes.
+  const opened = useRef<"field" | "dialog">(undefined);
+  const field = useRef<HTMLInputElement>(null);
+  // The file just created: its row takes the focus from the field once it shows.
+  const created = useRef<string>(undefined);
+  const shown = entries.map((row) => row.entry.path).join("\n");
+  useEffect(() => {
+    if (created.current === undefined) return;
+    const row = tree.current?.querySelector<HTMLElement>(
+      `[data-path="${CSS.escape(created.current)}"]`,
+    );
+    if (!row) return;
+    created.current = undefined;
+    row.focus();
+  }, [shown]);
+
+  const startNaming = (folder: string) => {
+    if (folder !== "" && !expanded.has(folder)) onToggle(folder, true);
+    setNaming({ branch, folder });
+  };
+  const stopNaming = (refocus: boolean) => {
+    const folder = namingIn;
+    setNaming(undefined);
+    if (!refocus) return;
+    if (folder) focus(folder);
+    else tree.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus();
+  };
+  const createFile = async (path: string) => {
+    await onCreateFile?.(path);
+    created.current = path;
+    setNaming(undefined);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -310,7 +526,7 @@ export function FileExplorer({
     if (next !== undefined) focus(next);
   };
 
-  return (
+  const treeView = (
     // The tree takes the keys of its rows: each row is a treeitem, focused in turn (roving).
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the tree role is on it
     <div
@@ -318,10 +534,24 @@ export function FileExplorer({
       role="tree"
       aria-label={`Fichiers de la branche ${branch}`}
       onKeyDown={onKeyDown}
-      className="flex flex-col py-1 text-sm"
+      // All the height of the pane: a right click under the rows is one on the root.
+      className="flex min-h-full flex-col py-1 text-sm"
     >
       {rows.map((row) => {
         const indent = { paddingLeft: `${(row.level - 1) * 0.875 + 0.5}rem` };
+        if (row.kind === "new") {
+          return (
+            <NewFileField
+              key={`new:${row.folder}`}
+              folder={row.folder}
+              level={row.level}
+              taken={row.taken}
+              input={field}
+              onCreate={createFile}
+              onCancel={stopNaming}
+            />
+          );
+        }
         if (row.kind !== "entry") {
           return (
             <div
@@ -421,5 +651,64 @@ export function FileExplorer({
         );
       })}
     </div>
+  );
+
+  return (
+    <ContextMenu.Root
+      onOpenChange={(open, details) => {
+        if (!open) return;
+        // The row the right click or the menu key was on; none under the rows.
+        const target = details.event.target;
+        const row = target instanceof Element ? target.closest<HTMLElement>("[data-path]") : null;
+        setMenuOn(entries.find((candidate) => candidate.entry.path === row?.dataset.path)?.entry);
+      }}
+    >
+      <ContextMenu.Trigger render={treeView} />
+      <ContextMenu.Portal>
+        <ContextMenu.Positioner collisionPadding={8} className="z-50">
+          <ContextMenu.Popup
+            aria-label={`Actions sur ${menuOn?.name ?? "la racine de la branche"}`}
+            className="max-w-[calc(100vw-1rem)] min-w-56 origin-(--transform-origin) motion-popup rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-xl outline-none"
+            // Closed, the focus goes to what an item opened: the field of a new file, the dialog
+            // of a new workflow, which takes it itself; else where it was.
+            finalFocus={() => {
+              const next = opened.current;
+              opened.current = undefined;
+              if (next === "dialog") return false;
+              if (next === "field") return field.current ?? false;
+              return true;
+            }}
+          >
+            <MenuItem
+              icon={<Workflow aria-hidden />}
+              label="Nouveau workflow…"
+              disabled={readOnly || !onNewWorkflow}
+              onClick={() => {
+                opened.current = "dialog";
+                onNewWorkflow?.(menuFolder);
+              }}
+            />
+            <MenuItem
+              icon={<FilePlus aria-hidden />}
+              label="Nouveau fichier"
+              disabled={readOnly || !onCreateFile}
+              onClick={() => {
+                opened.current = "field";
+                startNaming(menuFolder);
+              }}
+            />
+            <Separator className="my-1" />
+            <MenuItem
+              icon={<Copy aria-hidden />}
+              label="Copier le chemin"
+              disabled={menuOn === undefined}
+              onClick={() => {
+                if (menuOn) void copyAndAnnounce(menuOn.path, "Chemin copié");
+              }}
+            />
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   );
 }

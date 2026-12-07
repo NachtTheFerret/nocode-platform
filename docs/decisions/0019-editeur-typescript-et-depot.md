@@ -572,9 +572,19 @@ accepté de le dire ainsi.
   (« 2 commits d'avance » de la maquette) n'est pas dite : l'outil ne la lit pas encore.
 - **La largeur de l'explorateur** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026)
   suit son bord droit, comme le bord d'un tiroir suit le sien : glissé, aux flèches, gardée dans
-  le navigateur, rendue par un double-clic. Le reste de la maquette (déplacer un fichier par
-  glisser-déposer ou « Déplacer vers… », la lettre R, les imports réécrits, « Nouveau fichier »)
-  attend : il touche aux brouillons.
+  le navigateur, rendue par un double-clic. Déplacer un fichier (par glisser-déposer ou « Déplacer
+  vers… », la lettre R, les imports réécrits) attend : il touche aux brouillons.
+- **Le menu de l'explorateur** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026) :
+  le clic droit sur une ligne, ou la touche menu, offre « Nouveau workflow… » et « Nouveau
+  fichier » dans le dossier de la ligne (celui d'un fichier ; la racine sous les lignes), puis
+  « Copier le chemin ». Le nouveau fichier se nomme dans un champ en tête de son dossier ; un nom
+  pris, ou que le dépôt refuse, se dit en tapant. Entrée le crée vide, en brouillon qui part de la
+  tête lue (`PUT …/drafts/batch`, `baseSha` nul : l'API le refuse si la branche ou un brouillon
+  l'a déjà), puis l'ouvre. Les autres entrées de la maquette attendent : « Nouvelle fonction… » et
+  « Nouvel événement… » leurs fenêtres, « Nouveau dossier » un fichier pour le tenir (git ne garde
+  pas un dossier vide), « En faire un module » sa fenêtre, « Renommer » et « Déplacer vers… » le
+  déplacement en brouillon. « Supprimer » peut venir sans attendre : un brouillon sans texte
+  supprime déjà son fichier.
 - **Un fichier CSV** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
   s'ouvre sur le tableau de ses lignes, la première nommant les colonnes ; « Tableau | Source »
   bascule vers son texte, où il s'écrit, et le choix est retenu comme celui d'un événement. Le

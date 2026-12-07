@@ -1,9 +1,15 @@
 import { Tabs } from "@base-ui/react/tabs";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { GitCommitHorizontal, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { useListDrafts } from "#src/api/generated/api";
+import {
+  getListDraftsQueryKey,
+  getReadDraftQueryKey,
+  saveDrafts,
+  useListDrafts,
+} from "#src/api/generated/api";
 import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
@@ -80,6 +86,7 @@ export function EditorWorkspace({
   onBranch: (branch: string) => void;
 }) {
   const drafts = useListDrafts(project.id, { branch }, { query: { staleTime: 10_000 } });
+  const queryClient = useQueryClient();
   // `apps` open from the start: the applications are what one comes to the editor for.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(["apps", ...(path ? foldersAbove(path) : [])]),
@@ -152,6 +159,27 @@ export function EditorWorkspace({
     ? `Les brouillons de la branche n'ont pas pu se lire. ${repositoryRefusal(drafts.error)}`
     : undefined;
   const paneSaysIt = Boolean(path) && !test && drafts.data === undefined;
+  const creationRefused = drafts.data === undefined || protectedBy !== undefined;
+
+  // An empty file, as a draft that creates it from the head the drafts were read at: the API
+  // refuses it if the branch, or a draft, has it since. Then it opens, as a new workflow does.
+  const createFile = async (file: string) => {
+    if (!drafts.data) throw new Error("The drafts of the branch are not read");
+    const saved = await saveDrafts(project.id, {
+      branch,
+      drafts: [{ path: file, content: "", base: drafts.data.head, baseSha: null }],
+    });
+    for (const draft of saved.drafts) {
+      queryClient.setQueryData(
+        getReadDraftQueryKey(project.id, { branch, path: draft.path }),
+        draft,
+      );
+    }
+    await queryClient.invalidateQueries({
+      queryKey: getListDraftsQueryKey(project.id, { branch }),
+    });
+    onOpen(file);
+  };
   return (
     <div
       data-fills-screen
@@ -211,7 +239,7 @@ export function EditorWorkspace({
             />
             <IconButton
               label="Nouveau workflow"
-              disabled={drafts.data === undefined || protectedBy !== undefined}
+              disabled={creationRefused}
               onClick={() => setCreating(true)}
             >
               <Plus aria-hidden />
@@ -240,8 +268,14 @@ export function EditorWorkspace({
                   return next;
                 })
               }
+              readOnly={creationRefused}
               onOpen={onOpen}
               onPlace={setPlace}
+              onCreateFile={createFile}
+              onNewWorkflow={(folder) => {
+                setPlace(folder);
+                setCreating(true);
+              }}
             />
           </Tabs.Panel>
           <Tabs.Panel

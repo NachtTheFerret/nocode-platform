@@ -8,6 +8,9 @@ import { z } from "zod";
 
 export const PREFERENCES_KEY = "nocode.preferences";
 
+/** How many files the home of the editor lists as opened last, for each project. */
+export const RECENT_FILES = 6;
+
 const columnsSchema = z.object({
   /** Their order, by id; a column missing from it comes after, in its default place. */
   order: z.array(z.string()).catch([]),
@@ -76,6 +79,23 @@ export const preferencesSchema = z.object({
           (entry): entry is [string, string] =>
             typeof entry[1] === "string" && !Number.isNaN(Date.parse(entry[1])),
         ),
+      ),
+    )
+    .catch({}),
+  /**
+   * The files opened last in the editor, by project id, the latest first, which the home of the
+   * editor lists (V3-accueil): a list that does not read is dropped alone.
+   */
+  recentFiles: z
+    .record(z.string(), z.unknown())
+    .transform((lists) =>
+      Object.fromEntries(
+        Object.entries(lists)
+          .filter(
+            (entry): entry is [string, string[]] =>
+              Array.isArray(entry[1]) && entry[1].every((file) => typeof file === "string"),
+          )
+          .map(([project, files]) => [project, files.slice(0, RECENT_FILES)]),
       ),
     )
     .catch({}),
@@ -191,6 +211,18 @@ export function resetPreferences(keys?: (keyof Preferences)[]) {
       ? DEFAULT_PREFERENCES
       : Object.fromEntries(keys.map((key) => [key, DEFAULT_PREFERENCES[key]])),
   );
+}
+
+/** A file opened in the editor of a project: first of the files opened last, once. */
+export function rememberFile(project: string, path: string) {
+  const files = current.recentFiles[project] ?? [];
+  if (files[0] === path) return;
+  setPreferences({
+    recentFiles: {
+      ...current.recentFiles,
+      [project]: [path, ...files.filter((file) => file !== path)].slice(0, RECENT_FILES),
+    },
+  });
 }
 
 export function setTablePreferences(table: string, change: Partial<ColumnPreferences>) {

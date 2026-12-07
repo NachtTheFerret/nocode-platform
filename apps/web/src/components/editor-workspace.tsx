@@ -1,6 +1,5 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { GitCommitHorizontal, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -14,12 +13,11 @@ import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
 import { ChecksStatus } from "#src/components/checks-status";
-import { ElementIndexPanel } from "#src/components/element-index";
+import { EditorHome } from "#src/components/editor-home";
 import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
 import { QueryState } from "#src/components/load-state";
 import { NewWorkflowDialog } from "#src/components/new-workflow-dialog";
-import { PageHeading } from "#src/components/page-heading";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { SearchPanel, type SearchRequest } from "#src/components/search-panel";
 import { TestMode } from "#src/components/test-mode/test-mode";
@@ -27,15 +25,11 @@ import { Button } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
-import { textLink } from "#src/components/ui/text-link";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
 import { folderOf, foldersAbove, languageOf } from "#src/lib/files";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
-import { projectEditorLink } from "#src/lib/links";
-import { cn } from "#src/lib/utils";
-
-const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
+import { rememberFile } from "#src/lib/preferences";
 
 /** What the lower part of the explorer shows: the tree of the files, or the search in them. */
 /** The narrowest the explorer gets: its own width at the least, 14 rem. */
@@ -136,6 +130,11 @@ export function EditorWorkspace({
       if (missing.length > 0) setExpanded(new Set([...expanded, ...missing]));
     }
   }
+
+  // The home lists the files opened last in the project.
+  useEffect(() => {
+    if (path) rememberFile(project.id, path);
+  }, [project.id, path]);
 
   const list = drafts.data?.drafts ?? [];
   const marks = new Map<string, DraftMark>(
@@ -321,39 +320,18 @@ export function EditorWorkspace({
             </QueryState>
           </div>
         ) : (
-          // A page to read, in a column in the middle of the pane.
-          <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-6">
-            <PageHeading>Éditeur</PageHeading>
-            <p className="text-sm text-muted-foreground">
-              Aucun fichier ouvert : choisissez-en un dans l'explorateur.
-            </p>
-            <ElementIndexPanel project={project} branch={branch} />
-            {list.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <h2 className="text-sm font-semibold">Brouillons sur {branch}</h2>
-                <ul className="flex flex-col gap-1 text-sm">
-                  {list.map((draft) => (
-                    <li key={draft.path}>
-                      <Link
-                        {...projectEditorLink(project.slug, { branch, path: draft.path })}
-                        className={cn("font-mono", textLink)}
-                      >
-                        {draft.path}
-                      </Link>{" "}
-                      <span className="text-muted-foreground">
-                        {WORDS[draft.kind]}
-                        {draft.stale
-                          ? ", à fusionner"
-                          : draft.conflicted
-                            ? ", conflits à résoudre"
-                            : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
+          <EditorHome
+            project={project}
+            workspace={workspace}
+            branch={branch}
+            drafts={drafts.data?.drafts}
+            draftsFailed={draftsFailed}
+            protectedBy={protectedBy?.name}
+            creationRefused={creationRefused}
+            onBranch={onBranch}
+            onChanges={() => setChanges(true)}
+            onNewWorkflow={() => setCreating(true)}
+          />
         )}
       </section>
       {drafts.data && (

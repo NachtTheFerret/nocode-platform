@@ -294,7 +294,11 @@ describe("a new workflow", () => {
     for (const name of ["api", "src", "orders"]) {
       await tree.getByRole("treeitem", { name, exact: true }).click();
     }
-    await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+    // The button of the explorer: the home of the editor has its own.
+    await screen
+      .getByRole("navigation", { name: "Explorateur" })
+      .getByRole("button", { name: "Nouveau workflow" })
+      .click();
     const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
     await expect.element(dialog.getByText("apps/api/src/orders/")).toBeVisible();
 
@@ -382,7 +386,10 @@ describe("a new workflow", () => {
   it("says what stops it, and creates nothing", async () => {
     // At the root: no application.
     const root = await renderApp(editor);
-    await root.getByRole("button", { name: "Nouveau workflow" }).click();
+    await root
+      .getByRole("navigation", { name: "Explorateur" })
+      .getByRole("button", { name: "Nouveau workflow" })
+      .click();
     const outside = root.getByRole("dialog", { name: "Nouveau workflow" });
     await expect
       .element(outside.getByRole("alert"))

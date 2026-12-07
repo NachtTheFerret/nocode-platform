@@ -597,6 +597,16 @@ accepté de le dire ainsi.
   retenu. L'aperçu est le Markdown de la documentation, qui lit désormais les tableaux comme GitHub
   les écrit : les README que le générateur écrit en ont. Il reste un Markdown de quelques choses :
   une citation ou un titre au-delà de ### restent du texte, une image le lien de son adresse.
+- **L'accueil de l'éditeur** (P18 du grand test, maquette V3-accueil, le 7 décembre 2026), sans
+  fichier ouvert : la branche, si elle est celle par défaut et quels environnements la suivent,
+  avec « Changer de branche » ; les changements en attente, chacun ouvrant son fichier, et
+  « Ouvrir les changements » ; les six derniers fichiers ouverts dans le projet, gardés par ce
+  navigateur comme ses autres préférences ; « Créer » ; les raccourcis à connaître ; puis les
+  éléments de la branche et leurs problèmes. La maquette disait aussi l'avance de la branche sur
+  celle dont elle part et les lignes ajoutées et retirées de chaque changement : l'API ne dit pas
+  la première, et la seconde demanderait de relire chaque brouillon et sa base. « Créer » n'a que
+  « Nouveau workflow » : les fenêtres d'une fonction, d'un événement et d'une table n'existent pas
+  encore.
 - **Un brouillon que l'outil n'enregistre pas** (lot 6 du grand test, maquette F-editeur-etats, le
   7 décembre 2026) : quand l'outil ne répond pas (le serveur d'exécution arrêté, une passerelle
   sans rien derrière, pas de réponse du tout), l'en-tête du fichier dit « Non enregistré » et dans

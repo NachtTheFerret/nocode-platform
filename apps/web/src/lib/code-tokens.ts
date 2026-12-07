@@ -12,6 +12,11 @@ export const TOKEN_STYLES = {
   literal: { color: "var(--code-literal)" },
   punctuation: { color: "var(--code-punctuation)" },
   comment: { color: "var(--muted-foreground)", fontStyle: "italic" },
+  // What only Markdown has: its headings, its emphasis, its links.
+  heading: { color: "var(--code-key)", fontWeight: "600" },
+  strong: { fontWeight: "600" },
+  emphasis: { fontStyle: "italic" },
+  link: { color: "var(--code-string)", textDecoration: "underline" },
 } as const;
 
 export type TokenStyle = keyof typeof TOKEN_STYLES;
@@ -28,6 +33,18 @@ export const CODE_TOKENS: { tag: Tag | Tag[]; style: TokenStyle }[] = [
   { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], style: "number" },
   { tag: [tags.regexp, tags.special(tags.string)], style: "string" },
   { tag: [tags.punctuation, tags.brace, tags.squareBracket, tags.separator], style: "punctuation" },
+  // Markdown: its marks (`#`, `*`, `>`, the bullets) as punctuation, its code as a number.
+  { tag: tags.heading, style: "heading" },
+  { tag: tags.strong, style: "strong" },
+  { tag: tags.emphasis, style: "emphasis" },
+  { tag: [tags.link, tags.url], style: "link" },
+  { tag: tags.monospace, style: "number" },
+  { tag: tags.quote, style: "comment" },
+  { tag: tags.labelName, style: "key" },
+  {
+    tag: [tags.processingInstruction, tags.list, tags.contentSeparator],
+    style: "punctuation",
+  },
 ];
 
 /** For code drawn outside an editor: each token's class is the name of its style. */

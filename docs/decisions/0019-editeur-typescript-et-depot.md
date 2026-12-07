@@ -602,6 +602,16 @@ accepté de le dire ainsi.
   retenu. L'aperçu est le Markdown de la documentation, qui lit désormais les tableaux comme GitHub
   les écrit : les README que le générateur écrit en ont. Il reste un Markdown de quelques choses :
   une citation ou un titre au-delà de ### restent du texte, une image le lien de son adresse.
+- **La couleur des fichiers qui ne sont pas du code** (lot 6 du grand test, le 7 décembre 2026,
+  les paquets acceptés par le propriétaire le même jour) : un fichier YAML (`@codemirror/lang-yaml`),
+  Markdown (`@codemirror/lang-markdown`, la variante de GitHub, avec ses tableaux), un Dockerfile
+  (le mode de `@codemirror/legacy-modes`) et un fichier de variables d'environnement s'écrivent en
+  couleur, avec les jetons du code : une clé comme celle du JSON, une chaîne, un commentaire ; le
+  Markdown ajoute ses titres en gras, l'emphase, ses liens soulignés. Un Dockerfile et un fichier
+  de variables se reconnaissent à leur nom (`Dockerfile.dev`, `.env.example`). Le fichier de
+  variables a une petite langue à nous : le mode des « properties » de Java, le plus proche,
+  coupe une valeur à chaque « : », celle d'une URL de base de données comprise. Le diff de
+  « Changements » et les blocs de code d'un aperçu suivent les mêmes langues.
 - **L'accueil de l'éditeur** (P18 du grand test, maquette V3-accueil, le 7 décembre 2026), sans
   fichier ouvert : la branche, si elle est celle par défaut et quels environnements la suivent,
   avec « Changer de branche » ; les changements en attente, chacun ouvrant son fichier, et

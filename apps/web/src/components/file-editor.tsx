@@ -1,6 +1,8 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { yaml } from "@codemirror/lang-yaml";
 import {
   bracketMatching,
   foldGutter,
@@ -36,6 +38,7 @@ import type { TextEdit } from "#src/lib/code-locations";
 import type { Position } from "#src/lib/completion-items";
 import type { FileLanguage } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
+import { dockerfileLanguage, envLanguage } from "#src/lib/stream-languages";
 
 /** The language server of a file: its client, the path it names it by, its language. */
 interface FileLanguageServer {
@@ -62,6 +65,15 @@ function languageOf(language: FileLanguage): Extension {
       return javascript({ jsx: true });
     case "json":
       return json();
+    case "yaml":
+      return yaml();
+    // GitHub's Markdown, with its tables, as the preview reads it.
+    case "markdown":
+      return markdown({ base: markdownLanguage });
+    case "env":
+      return envLanguage;
+    case "dockerfile":
+      return dockerfileLanguage;
     // A CSV is read as a table beside its source (V3-fichier-ordinaire); its source is text.
     case "csv":
     case "text":

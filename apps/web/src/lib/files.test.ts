@@ -7,8 +7,26 @@ describe("the files of a repository", () => {
     expect(languageOf("apps/api/src/main.ts")).toBe("typescript");
     expect(languageOf("apps/web/src/App.TSX")).toBe("tsx");
     expect(languageOf("package.json")).toBe("json");
-    expect(languageOf("README.md")).toBe("text");
     expect(languageOf(".gitignore")).toBe("text");
+    expect(languageOf("LICENSE")).toBe("text");
+  });
+
+  it("read YAML, Markdown, environment files and Dockerfiles in their language (lot 6)", () => {
+    expect(languageOf("docker/compose.yaml")).toBe("yaml");
+    expect(languageOf(".github/workflows/ci.YML")).toBe("yaml");
+    expect(languageOf("README.md")).toBe("markdown");
+    expect(languageOf("docs/guide.markdown")).toBe("markdown");
+    // By their name, which no extension says.
+    expect(languageOf(".env")).toBe("env");
+    expect(languageOf("apps/api/.env.example")).toBe("env");
+    expect(languageOf("config/production.env")).toBe("env");
+    expect(languageOf("Dockerfile")).toBe("dockerfile");
+    expect(languageOf("docker/Dockerfile.dev")).toBe("dockerfile");
+    expect(languageOf("docker/api.dockerfile")).toBe("dockerfile");
+    // Close, but not theirs.
+    expect(languageOf(".envrc")).toBe("text");
+    expect(languageOf("environment.ts")).toBe("typescript");
+    expect(languageOf("Dockerfiles.txt")).toBe("text");
   });
 
   it("read a CSV as CSV, its table beside its source (V3-fichier-ordinaire)", () => {

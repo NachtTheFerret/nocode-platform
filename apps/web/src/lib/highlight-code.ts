@@ -5,10 +5,13 @@ import {
   typescriptLanguage,
 } from "@codemirror/lang-javascript";
 import { jsonLanguage } from "@codemirror/lang-json";
+import { markdownLanguage } from "@codemirror/lang-markdown";
+import { yamlLanguage } from "@codemirror/lang-yaml";
 import { highlightCode } from "@lezer/highlight";
 
 import { tokenHighlighter } from "#src/lib/code-tokens";
 import type { FileLanguage } from "#src/lib/files";
+import { dockerfileLanguage, envLanguage } from "#src/lib/stream-languages";
 
 // Code in colour outside an editor: the diff of « Changements », a hover of the language server.
 // With the parsers of CodeMirror's languages: loaded with the editor, never with the lists.
@@ -25,6 +28,10 @@ const PARSERS = {
   javascript: javascriptLanguage.parser,
   jsx: jsxLanguage.parser,
   json: jsonLanguage.parser,
+  yaml: yamlLanguage.parser,
+  markdown: markdownLanguage.parser,
+  env: envLanguage.parser,
+  dockerfile: dockerfileLanguage.parser,
 };
 
 /**
@@ -55,5 +62,9 @@ export function languageOfFence(fence: string): FileLanguage {
   if (name === "javascript" || name === "js") return "javascript";
   if (name === "jsx") return "jsx";
   if (name === "json") return "json";
+  if (name === "yaml" || name === "yml") return "yaml";
+  if (name === "markdown" || name === "md") return "markdown";
+  if (name === "dockerfile" || name === "docker") return "dockerfile";
+  if (name === "env" || name === "dotenv") return "env";
   return "text";
 }

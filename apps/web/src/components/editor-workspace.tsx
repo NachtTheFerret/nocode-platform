@@ -1,11 +1,14 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useQueryClient } from "@tanstack/react-query";
 import { GitCommitHorizontal, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
 import {
+  discardDraft,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
+  readRepositoryFile,
+  saveDraft,
   saveDrafts,
   useListDrafts,
 } from "#src/api/generated/api";
@@ -27,11 +30,33 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
+import { draftQueue } from "#src/lib/draft-queue";
 import { folderOf, foldersAbove, languageOf } from "#src/lib/files";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { rememberFile } from "#src/lib/preferences";
 
 /** What the lower part of the explorer shows: the tree of the files, or the search in them. */
+/**
+ * The pane of the file open, which tells once it is gone: its unmount queues the save of what it
+ * typed and still waits, which whoever waits for it can then drop.
+ */
+function PaneLife({
+  waiting,
+  children,
+}: {
+  /** Whoever waits for it to be gone. */
+  waiting: RefObject<(() => void)[]>;
+  children: ReactNode;
+}) {
+  useEffect(
+    () => () => {
+      for (const resolve of waiting.current.splice(0)) resolve();
+    },
+    [waiting],
+  );
+  return children;
+}
+
 /** The narrowest the explorer gets: its own width at the least, 14 rem. */
 const EXPLORER_MIN = 224;
 
@@ -63,6 +88,7 @@ export function EditorWorkspace({
   at,
   test = false,
   onOpen,
+  onClose,
   onArrived,
   onBranch,
 }: {
@@ -75,6 +101,8 @@ export function EditorWorkspace({
   /** The test mode in place of the file open (ADR 0020). */
   test?: boolean;
   onOpen: (path: string, at?: CodeTarget) => void;
+  /** Closes the file open: the home of the editor shows. */
+  onClose: () => void;
   /** The caret went to `at`. */
   onArrived?: () => void;
   onBranch: (branch: string) => void;
@@ -179,6 +207,46 @@ export function EditorWorkspace({
     });
     onOpen(file);
   };
+  // Whoever waits for the pane of the file open to be gone.
+  const paneGone = useRef<(() => void)[]>([]);
+  const paneShown = !test && path !== undefined && drafts.data !== undefined;
+
+  // A file deleted from the explorer: a draft that deletes it from the branch as it is now (its
+  // head, its blob), or, a file that only a draft adds, that draft given up. Open, the file closes
+  // first, and waits for its pane to be gone: what it typed and still waits is queued then, and
+  // goes with the file, rather than writing it again after the deletion.
+  const deleteFile = async (file: string) => {
+    const added = list.find((draft) => draft.path === file)?.kind === "added";
+    if (file === path && paneShown) {
+      const gone = new Promise<void>((resolve) => paneGone.current.push(resolve));
+      onClose();
+      await gone;
+    }
+    const draftKey = getReadDraftQueryKey(project.id, { branch, path: file });
+    try {
+      await draftQueue(project.id, branch, file).giveUp(async () => {
+        if (added) {
+          await discardDraft(project.id, { branch, path: file });
+          queryClient.removeQueries({ queryKey: draftKey });
+          return;
+        }
+        const read = await readRepositoryFile(project.id, { branch, path: file });
+        const saved = await saveDraft(project.id, {
+          branch,
+          path: file,
+          content: null,
+          base: read.commit,
+          baseSha: read.sha,
+        });
+        queryClient.setQueryData(draftKey, saved);
+      });
+    } finally {
+      await queryClient.invalidateQueries({
+        queryKey: getListDraftsQueryKey(project.id, { branch }),
+      });
+    }
+  };
+
   return (
     <div
       data-fills-screen
@@ -271,6 +339,7 @@ export function EditorWorkspace({
               onOpen={onOpen}
               onPlace={setPlace}
               onCreateFile={createFile}
+              onDeleteFile={deleteFile}
               onNewWorkflow={(folder) => {
                 setPlace(folder);
                 setCreating(true);
@@ -300,19 +369,21 @@ export function EditorWorkspace({
         {test ? (
           <TestMode project={project} />
         ) : path && drafts.data ? (
-          <FilePane
-            key={`${branch}\u0000${path}`}
-            project={project}
-            branch={branch}
-            path={path}
-            summary={drafts.data.drafts.find((draft) => draft.path === path)}
-            discarded={discards}
-            readOnlyBranch={protectedBy ? "branche protégée" : undefined}
-            languageServer={languageServer}
-            at={at}
-            onArrived={onArrived}
-            onOpen={onOpen}
-          />
+          <PaneLife key={JSON.stringify([branch, path])} waiting={paneGone}>
+            <FilePane
+              key={`${branch}\u0000${path}`}
+              project={project}
+              branch={branch}
+              path={path}
+              summary={drafts.data.drafts.find((draft) => draft.path === path)}
+              discarded={discards}
+              readOnlyBranch={protectedBy ? "branche protégée" : undefined}
+              languageServer={languageServer}
+              at={at}
+              onArrived={onArrived}
+              onOpen={onOpen}
+            />
+          </PaneLife>
         ) : path ? (
           <div className="p-6">
             <QueryState query={drafts} loading="Lecture des brouillons…" error={draftsFailed}>

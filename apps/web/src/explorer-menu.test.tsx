@@ -20,6 +20,7 @@ const repository: Repository = {
 const SOON = { timeout: 5000 };
 
 const ORDER = "apps/api/src/billing/label-order.ts";
+const ADDED = "apps/api/src/billing/label-print.ts";
 
 const folder = (path: string) => ({
   name: path.slice(path.lastIndexOf("/") + 1),
@@ -53,6 +54,11 @@ const drafts = new Map<string, Saved>();
 const batches: { path: string; content: string; base: string; baseSha: string | null }[][] = [];
 /** The batch is refused as the API refuses a file that is there already. */
 let fileExists = false;
+/** The bodies of the drafts saved one by one, and the paths of the drafts given up. */
+const saves: ({ branch: string; path: string } & Saved)[] = [];
+const discards: string[] = [];
+/** The executor does not answer a draft saved one by one. */
+let saveDown = false;
 
 const draftBody = (path: string, draft: Saved) => ({
   branch: "main",
@@ -70,7 +76,7 @@ const worker = mockApi(
       head: HEAD,
       drafts: [...drafts].map(([path, draft]) => ({
         path,
-        kind: draft.baseSha === null ? "added" : "modified",
+        kind: draft.content === null ? "deleted" : draft.baseSha === null ? "added" : "modified",
         base: draft.base,
         baseSha: draft.baseSha,
         updatedAt: "2026-12-07T10:00:00.000Z",
@@ -85,6 +91,25 @@ const worker = mockApi(
     return draft === undefined
       ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
       : HttpResponse.json(draftBody(path, draft));
+  }),
+  http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+    if (saveDown) {
+      return HttpResponse.json(
+        { statusCode: 503, problem: "executor_unavailable", message: "The executor is down" },
+        { status: 503 },
+      );
+    }
+    const body = (await request.json()) as (typeof saves)[number];
+    saves.push(body);
+    const { branch: _branch, path, ...draft } = body;
+    drafts.set(path, draft);
+    return HttpResponse.json(draftBody(path, draft));
+  }),
+  http.delete("*/projects/:projectId/repository/drafts", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    discards.push(path);
+    drafts.delete(path);
+    return new HttpResponse(null, { status: 204 });
   }),
   http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
     const body = (await request.json()) as { drafts: (typeof batches)[number] };
@@ -130,6 +155,9 @@ beforeEach(() => {
   drafts.clear();
   batches.length = 0;
   fileExists = false;
+  saves.length = 0;
+  discards.length = 0;
+  saveDown = false;
 });
 
 const editor = "/projects/boutique/editor";
@@ -150,7 +178,10 @@ function rightClick(element: Element) {
   );
 }
 
-/** Opens the folders down to `billing`, and the menu of a row of the tree, by its name. */
+/**
+ * Opens the folders down to `billing`, and the menu of a row of the tree, by its name: the file's
+ * name and its marks, while the menu names the file alone.
+ */
 async function menuOf(screen: Screen, name: string) {
   const tree = screen.getByRole("tree");
   // `apps` is open from the start.
@@ -162,7 +193,7 @@ async function menuOf(screen: Screen, name: string) {
   const row = tree.getByRole("treeitem", { name, exact: true });
   await expect.element(row, SOON).toBeVisible();
   rightClick(row.element());
-  const menu = screen.getByRole("menu", { name: `Actions sur ${name}` });
+  const menu = screen.getByRole("menu", { name: `Actions sur ${name.split(", ")[0]}` });
   await expect.element(menu).toBeVisible();
   return menu;
 }
@@ -175,7 +206,7 @@ describe("the menu of the explorer", () => {
       .poll(() =>
         [...menu.element().querySelectorAll('[role="menuitem"]')].map((item) => item.textContent),
       )
-      .toEqual(["Nouveau workflow…", "Nouveau fichier", "Copier le chemin"]);
+      .toEqual(["Nouveau workflow…", "Nouveau fichier", "Copier le chemin", "Supprimer…"]);
     await menu.getByRole("menuitem", { name: "Nouveau fichier" }).click();
 
     // A field under the folder, the first of its rows, with the focus.
@@ -390,5 +421,153 @@ describe("the menu of the explorer", () => {
     await expect
       .element(menu.getByRole("menuitem", { name: "Copier le chemin" }))
       .not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("« Supprimer » in the menu of the explorer", () => {
+  /** The row of a file, by its name as the tree says it. */
+  const row = (screen: Screen, name: string) => screen.getByRole("treeitem", { name, exact: true });
+
+  it("deletes a file as a draft once asked, its row marked, with the focus back on it", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts");
+    await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer label-order.ts ?" });
+    await expect
+      .element(dialog.getByText(/^Il sera supprimé de main au prochain commit\./))
+      .toBeVisible();
+    await expect.element(dialog.getByText(/modifications/)).not.toBeInTheDocument();
+    expect(saves).toEqual([]);
+
+    await dialog.getByRole("button", { name: "Supprimer" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    // From the branch as it is now: its head, the blob of the file there.
+    expect(saves).toEqual([
+      { branch: "main", path: ORDER, content: null, base: HEAD, baseSha: SHA },
+    ]);
+    await expect.element(row(screen, "label-order.ts, supprimé"), SOON).toHaveFocus();
+  });
+
+  it("closes the file open first, and what was typed in it goes with it", async () => {
+    const screen = await renderApp(`${editor}?path=${ORDER}`);
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "label-order.ts" }), SOON)
+      .toBeVisible();
+    await expect
+      .poll(() => document.querySelector(".cm-content")?.textContent, SOON)
+      .toBe("export {};");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("typed");
+
+    const menu = await menuOf(screen, "label-order.ts");
+    await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
+    await screen
+      .getByRole("alertdialog", { name: "Supprimer label-order.ts ?" })
+      .getByRole("button", { name: "Supprimer" })
+      .click();
+
+    await expect.poll(() => screen.router.state.location.search).not.toHaveProperty("path");
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "Éditeur" }), SOON)
+      .toBeVisible();
+    // The text typed may have been saved before: never after the deletion.
+    await expect.poll(() => saves.at(-1)?.content, SOON).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(drafts.get(ORDER)?.content).toBeNull();
+
+    // Opened again, it says it goes at the next commit.
+    await row(screen, "label-order.ts, supprimé").click();
+    await expect
+      .element(screen.getByText("Ce fichier sera supprimé au prochain commit."), SOON)
+      .toBeVisible();
+  });
+
+  it("gives up a file only a draft adds, saying what it held goes too", async () => {
+    drafts.set(ADDED, { content: "export {};\n", base: HEAD, baseSha: null });
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-print.ts, ajouté");
+    await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer label-print.ts ?" });
+    await expect
+      .element(
+        dialog.getByText(
+          "Ce fichier n'existe que dans vos changements : il disparaît, avec ce qu'il contient.",
+        ),
+      )
+      .toBeVisible();
+    await dialog.getByRole("button", { name: "Supprimer" }).click();
+
+    await expect.poll(() => discards).toEqual([ADDED]);
+    expect(saves).toEqual([]);
+    await expect
+      .element(screen.getByRole("treeitem", { name: /^label-print\.ts/ }))
+      .not.toBeInTheDocument();
+    await expect.element(row(screen, "billing"), SOON).toHaveFocus();
+  });
+
+  it("says a file modified loses its changes, and keeps it when cancelled", async () => {
+    drafts.set(ORDER, { content: "changed\n", base: HEAD, baseSha: SHA });
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts, modifié");
+    await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer label-order.ts ?" });
+    await expect
+      .element(dialog.getByText("Vos modifications de ce fichier seront perdues."))
+      .toBeVisible();
+    await dialog.getByRole("button", { name: "Annuler" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(saves).toEqual([]);
+    expect(drafts.get(ORDER)?.content).toBe("changed\n");
+    await expect.element(row(screen, "label-order.ts, modifié")).toHaveFocus();
+  });
+
+  it("keeps the dialog and says why when the API refuses, deleting nothing", async () => {
+    saveDown = true;
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts");
+    await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer label-order.ts ?" });
+    await dialog.getByRole("button", { name: "Supprimer" }).click();
+    await expect
+      .element(dialog.getByRole("alert").getByText(/^Rien n'est supprimé : /), SOON)
+      .toBeVisible();
+    expect(drafts.has(ORDER)).toBe(false);
+    await expect.element(dialog.getByRole("button", { name: "Supprimer" })).toBeEnabled();
+  });
+
+  it("deletes no folder, and no file deleted already", async () => {
+    drafts.set(ORDER, { content: null, base: HEAD, baseSha: SHA });
+    const screen = await renderApp(editor);
+    let menu = await menuOf(screen, "pdf");
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
+    menu = await menuOf(screen, "label-order.ts, supprimé");
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
+      .toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("deletes nothing on a protected branch", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts");
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
+      .toHaveAttribute("aria-disabled", "true");
   });
 });

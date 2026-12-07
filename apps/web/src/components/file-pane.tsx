@@ -49,7 +49,7 @@ import { ElementHeading, useElementFile, withKnownTrigger } from "#src/component
 import { linkTargets } from "#src/components/element-links";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
-import { AddPartDialog, type KnownEvent } from "#src/components/organigram/add-part-dialog";
+import { AddPartMenu, type KnownEvent } from "#src/components/organigram/add-part-menu";
 import {
   completerIn,
   useExpressionDocument,
@@ -862,16 +862,18 @@ export function FilePane({
             )}
           </Activity>
           {visual.adding && (
-            <AddPartDialog
+            <AddPartMenu
               open={visual.adding.open}
               onOpenChange={(open) => {
                 if (!open) visual.stopAdding();
               }}
+              anchor={visual.adding.opener}
               where={visual.adding.where}
               events={events}
-              // While it merges, « Ajouter » waits, as for an edit on its way: no part is refused
-              // for it, and no refusal stays once it ends.
+              // While it merges, adding waits, as for an edit on its way: no part is refused for
+              // it, and no refusal stays once it ends.
               waiting={visual.editing || mergeLocked}
+              preview={visual.previewAdd}
               onAdd={visual.submitAdd}
             />
           )}

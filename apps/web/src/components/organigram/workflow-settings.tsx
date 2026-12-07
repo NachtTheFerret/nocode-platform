@@ -2,7 +2,7 @@ import type { IndexedWorkflow, WorkflowEdit } from "@repo/element-index";
 import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
-import type { KnownEvent } from "#src/components/organigram/add-part-dialog";
+import type { KnownEvent } from "#src/components/organigram/add-part-menu";
 import {
   ChoiceSelect,
   InCode,

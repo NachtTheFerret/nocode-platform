@@ -599,8 +599,8 @@ export function Pile({
   drawerOpen?: boolean;
   selected: string | undefined;
   onSelect: (node: OutlineNode) => void;
-  /** Opens the dialog that adds a part at the end; none where the file is read only. */
-  onAddAtEnd?: (() => void) | undefined;
+  /** Opens the menu that adds a part at the end, under its button; none where it is read only. */
+  onAddAtEnd?: ((opener: HTMLElement) => void) | undefined;
   /** A merge on its way: « Ajouter une partie » stays in its place, disabled, as the drawer's. */
   locked?: boolean;
 }) {
@@ -647,7 +647,7 @@ export function Pile({
               className="ml-auto"
               title="Ajouter une partie à la fin du workflow, avant ce qu'il rend"
               disabled={locked}
-              onClick={onAddAtEnd}
+              onClick={(click) => onAddAtEnd(click.currentTarget)}
             >
               <Plus aria-hidden /> Ajouter une partie
             </Button>

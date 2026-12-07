@@ -604,6 +604,58 @@ describe("the editor of a project", () => {
   });
 });
 
+describe("the width of the explorer", () => {
+  it("follows its edge, with the arrows or the pointer, within its bounds, and keeps it (F-deplacer)", async () => {
+    resetDrafts();
+    await browser.viewport(1440, 900);
+    onTestFinished(() => browser.viewport(1280, 800));
+    const screen = await renderApp(editor);
+    const explorer = screen.getByRole("navigation", { name: "Explorateur" });
+    await expect.element(explorer).toBeVisible();
+    const width = () => explorer.element().getBoundingClientRect().width;
+    const own = width();
+    const edge = screen.getByRole("separator", { name: "Largeur de l'explorateur" });
+    await expect
+      .element(edge)
+      .toHaveAttribute(
+        "title",
+        "Glisser pour changer la largeur, double-clic pour la largeur d'origine",
+      );
+
+    // Its right edge: to the right widens it.
+    edge.element().focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    // Within a pixel: the width it starts from is rounded.
+    await expect.poll(() => Math.abs(width() - own - 32)).toBeLessThanOrEqual(1);
+    await userEvent.keyboard("{ArrowLeft}".repeat(40));
+    await expect.poll(() => Math.round(width())).toBe(224);
+    await expect.element(edge).toHaveAttribute("aria-valuemin", "224");
+
+    // Dragged with the pointer, to the right: as wide as the pointer went.
+    const point = (type: string, clientX: number) =>
+      edge
+        .element()
+        .dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX }));
+    const x = edge.element().getBoundingClientRect().x;
+    point("pointerdown", x);
+    point("pointermove", x + 100);
+    point("pointerup", x + 100);
+    await expect.poll(() => Math.round(width())).toBe(324);
+    await screen.unmount();
+
+    // As a reload reads it.
+    const again = await renderApp(editor, { keepPreferences: true });
+    const explorerAgain = again.getByRole("navigation", { name: "Explorateur" });
+    await expect.element(explorerAgain).toBeVisible();
+    expect(Math.round(explorerAgain.element().getBoundingClientRect().width)).toBe(324);
+    // A double click gives it its own width back.
+    await again.getByRole("separator", { name: "Largeur de l'explorateur" }).dblClick();
+    await expect
+      .poll(() => Math.abs(explorerAgain.element().getBoundingClientRect().width - own))
+      .toBeLessThanOrEqual(1);
+  });
+});
+
 describe("the drafts of the editor", () => {
   it("saves what is typed as a draft of the branch, marks the file, and gives it up", async () => {
     resetDrafts();

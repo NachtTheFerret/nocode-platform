@@ -570,6 +570,11 @@ accepté de le dire ainsi.
   branche par défaut du dépôt d'abord) et si l'éditeur passe dessus
   (`POST …/repository/branches`, qui existait). L'avance d'une branche sur celle d'où elle part
   (« 2 commits d'avance » de la maquette) n'est pas dite : l'outil ne la lit pas encore.
+- **La largeur de l'explorateur** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026)
+  suit son bord droit, comme le bord d'un tiroir suit le sien : glissé, aux flèches, gardée dans
+  le navigateur, rendue par un double-clic. Le reste de la maquette (déplacer un fichier par
+  glisser-déposer ou « Déplacer vers… », la lettre R, les imports réécrits, « Nouveau fichier »)
+  attend : il touche aux brouillons.
 - **Un fichier CSV** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
   s'ouvre sur le tableau de ses lignes, la première nommant les colonnes ; « Tableau | Source »
   bascule vers son texte, où il s'écrit, et le choix est retenu comme celui d'un événement. Le

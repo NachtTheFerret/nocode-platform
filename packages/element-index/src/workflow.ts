@@ -22,6 +22,7 @@ import type {
   StepAction,
   StepInput,
   StepInputs,
+  StepParameter,
   Trigger,
 } from "./types";
 import { fieldsOrCode, valueOf } from "./values";
@@ -103,10 +104,10 @@ export function functionParts(node: SyntaxNode | undefined, source: Source) {
  * The parameters of a method, in order: each as written (`orderId`, `{ id, total }`) with its type
  * when it has one; undefined when one is a rest parameter, which takes any number of arguments.
  */
-function parametersOf(method: SyntaxNode, source: Source) {
+export function parametersOf(method: SyntaxNode, source: Source) {
   const list = method.getChild("ParamList");
-  const found: { name: string; type?: string }[] = [];
-  let current: { name: string; type?: string } | undefined;
+  const found: StepParameter[] = [];
+  let current: StepParameter | undefined;
   // After `=`, the default value: no type of the parameter.
   let defaulted = false;
   for (let child = list?.firstChild; child; child = child.nextSibling) {

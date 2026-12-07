@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { indexProject, readFile, resolveWorkflow } from "./index";
-import type { IndexedWorkflow, OutlineNode } from "./types";
+import type { IndexedFunction, IndexedWorkflow, OutlineNode } from "./types";
 
 // A workflow written as plain code (ADR 0023): its steps are methods decorated `@Step`, the engine
 // is imported, and the reader finds what each step is, and what the engine cannot see.
@@ -477,5 +477,98 @@ ${methods}
     const [refund] = charge?.kind === "step" ? charge.undo : [];
     expect(refund).toMatchObject({ kind: "step", fullKey: "undo:charge.refund" });
     expect(refund && "inputs" in refund).toBe(false);
+  });
+});
+
+describe("the steps of a function, which a workflow that injects it calls", () => {
+  const REMINDERS_PATH = "apps/api/src/billing/functions/reminders.function.ts";
+  const REMINDERS = `import { Step, WorkflowFunction } from "@repo/workflow";
+
+@WorkflowFunction({ slug: "reminders" })
+export class Reminders {
+  @Step({ attempts: 3 })
+  async send(orderId: string, { email }: Customer, days = 2) {
+    return this.format(orderId, email, days);
+  }
+
+  format(orderId: string, email: string, days: number) {
+    return \`\${orderId} \${email} \${days}\`;
+  }
+
+  @Step()
+  async log(...lines: string[]) {}
+
+  @Step()
+  async cancel() {}
+}
+`;
+
+  it("reads its methods @Step in the order of its class, each with its parameters (V3-ajouter-etape)", () => {
+    const reminders = readFile(REMINDERS_PATH, REMINDERS).elements[0] as IndexedFunction;
+    const lineOf = (text: string) => REMINDERS.split("\n").indexOf(text) + 1;
+
+    expect(reminders).toMatchObject({ kind: "function", slug: "reminders" });
+    expect(reminders.steps.map((step) => [step.method, step.at.line])).toEqual([
+      ["send", lineOf("  @Step({ attempts: 3 })")],
+      ["log", lineOf("  async log(...lines: string[]) {}") - 1],
+      ["cancel", lineOf("  async cancel() {}") - 1],
+    ]);
+    const [send, log, cancel] = reminders.steps;
+    // As a step written as a method in the workflow's class: a default value gives no type.
+    expect(send?.parameters).toEqual([
+      { name: "orderId", type: "string" },
+      { name: "{ email }", type: "Customer" },
+      { name: "days" },
+    ]);
+    // A rest parameter takes any number of arguments: none to name.
+    expect(log && "parameters" in log).toBe(false);
+    expect(cancel?.parameters).toEqual([]);
+  });
+});
+
+describe("the modules that provide a class", () => {
+  it("says which modules list a workflow and a function in their providers: what the workflow can inject", () => {
+    const shared = {
+      path: "apps/api/src/billing/billing.module.ts",
+      text: `import { Invoices } from "#src/billing/functions/invoices.function";
+
+@Module({ providers: [Invoices], exports: [Invoices] })
+export class BillingModule {}
+`,
+    };
+    const orders = {
+      path: "apps/api/src/orders/orders.module.ts",
+      text: `import { Invoices } from "#src/billing/functions/invoices.function";
+import { CheckoutWorkflow } from "#src/orders/workflows/checkout.workflow";
+
+@Module({ providers: [CheckoutWorkflow, Invoices] })
+export class OrdersModule {}
+`,
+    };
+    const alone = {
+      path: "apps/api/src/billing/functions/refunds.function.ts",
+      text: `@WorkflowFunction({ slug: "refunds" })
+export class Refunds {}
+`,
+    };
+    const files = [
+      ...PROJECT.filter((file) => !file.path.endsWith(".module.ts")),
+      shared,
+      orders,
+      alone,
+    ];
+    const { elements } = indexProject(files);
+    const modulesOf = (kind: string, slug: string) =>
+      elements.find(
+        (element) => element.kind === kind && "slug" in element && element.slug === slug,
+      ) as IndexedWorkflow | IndexedFunction | undefined;
+
+    expect(modulesOf("workflow", "checkout")?.modules).toEqual([orders.path]);
+    expect(modulesOf("function", "invoices")?.modules).toEqual([shared.path, orders.path]);
+    expect(modulesOf("function", "refunds")).toBeDefined();
+    expect(modulesOf("function", "refunds")?.modules).toBeUndefined();
+    // Read alone, a file does not know its modules.
+    const read = readFile(CHECKOUT_PATH, CHECKOUT).elements[0] as IndexedWorkflow;
+    expect(read.modules).toBeUndefined();
   });
 });

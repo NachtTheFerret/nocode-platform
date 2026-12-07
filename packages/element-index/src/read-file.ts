@@ -6,6 +6,7 @@ import { shapeOf } from "./schema-fields";
 import { argumentsOf, children, importedBy, initializerOf, type Source, sourceOf } from "./syntax";
 import type {
   ElementKind,
+  FunctionStep,
   IndexedElement,
   IndexedEvent,
   IndexedFile,
@@ -20,6 +21,7 @@ import {
   calleeOf,
   type ClassInfo,
   outlineOf,
+  parametersOf,
   type StepMethod,
   triggerOf,
   walkOutline,
@@ -552,15 +554,24 @@ function readFunctions(
   return classes(source).flatMap((declared) => {
     const decorator = decoratorSettings(declared.decorators, "WorkflowFunction", source);
     if (!decorator) return [];
+    const klass = classInfoOf(declared.body, source, imports);
     checkClass(declared.name ?? "Cette fonction", declared.body, undefined, {
       path,
       source,
       imports,
-      klass: classInfoOf(declared.body, source, imports),
+      klass,
       problems,
     });
     const slug = source.string(decorator.settings.get("slug"));
     const name = source.string(decorator.settings.get("name"));
+    const steps = [...klass.steps.values()].map((step): FunctionStep => {
+      const parameters = parametersOf(step.node, source);
+      return {
+        method: step.name,
+        at: source.at(step.node),
+        ...(parameters ? { parameters } : {}),
+      };
+    });
     return [
       {
         kind: "function" as const,
@@ -569,6 +580,7 @@ function readFunctions(
         ...(declared.name ? { declaredAs: declared.name } : {}),
         ...(slug === undefined ? {} : { slug }),
         ...(name === undefined ? {} : { name }),
+        steps,
       },
     ];
   });

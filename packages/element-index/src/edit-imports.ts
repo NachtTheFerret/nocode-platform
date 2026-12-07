@@ -27,6 +27,7 @@ export function importsFor(part: NewPart): [string, string][] {
     case "step":
       return [
         ...(part.does === "http" ? [["httpRequest", RUNTIME_MODULE] as [string, string]] : []),
+        ...("table" in part ? [[part.table.local, part.table.from] as [string, string]] : []),
         ["Step", ENGINE_MODULE],
       ];
     case "sleep":

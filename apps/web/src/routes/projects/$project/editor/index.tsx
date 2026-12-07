@@ -253,6 +253,16 @@ function RepositoryGate({
           }),
         })
       }
+      onClose={() =>
+        void navigate({
+          search: (previous) => ({
+            ...previous,
+            path: undefined,
+            line: undefined,
+            column: undefined,
+          }),
+        })
+      }
       // The caret is there: the address forgets the place, which Back or a reload would not ask
       // again.
       onArrived={() =>

@@ -38,6 +38,7 @@ import {
   SquareFunction,
   SquareTerminal,
   Table,
+  Trash2,
   Workflow,
   Wrench,
   Zap,
@@ -54,6 +55,7 @@ import {
 
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { RepositoryTree } from "#src/api/generated/api.schemas";
+import { DeleteFileDialog } from "#src/components/delete-file-dialog";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Input } from "#src/components/ui/input";
 import { menuItem } from "#src/components/ui/menu";
@@ -313,7 +315,7 @@ function MenuItem({
  * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock. The
  * secondary files are greyed, hidden or shown as the others, as the viewer set it. A right click,
  * or the menu key, opens the menu of a row (F-deplacer): a new workflow or file in its folder, its
- * path copied; under the rows, those of the root.
+ * path copied, a file deleted; under the rows, those of the root.
  */
 export function FileExplorer({
   projectId,
@@ -328,6 +330,7 @@ export function FileExplorer({
   onPlace,
   onCreateFile,
   onNewWorkflow,
+  onDeleteFile,
 }: {
   projectId: string;
   branch: string;
@@ -349,6 +352,8 @@ export function FileExplorer({
   onCreateFile?: (path: string) => Promise<void>;
   /** Opens the dialog of a new workflow, in a folder. */
   onNewWorkflow?: (folder: string) => void;
+  /** Deletes a file, by its path: settles once it is deleted, or is refused. */
+  onDeleteFile?: (path: string) => Promise<void>;
 }) {
   const secondaryFiles = usePreference((preferences) => preferences.secondaryFiles);
   // Hidden, a secondary file still shows when it is open or has a draft, and so do its folders:
@@ -448,6 +453,18 @@ export function FileExplorer({
   const [menuOn, setMenuOn] = useState<TreeEntry>();
   const menuFolder =
     menuOn === undefined ? "" : menuOn.type === "folder" ? menuOn.path : folderOf(menuOn.path);
+  // A file to delete, once « Supprimer » asked, with its draft as it was then: kept while its
+  // dialog closes, when the draft deleted or given up would change what the dialog says.
+  const [deleting, setDeleting] = useState<{
+    path: string;
+    kind: DraftMark["kind"] | undefined;
+    open: boolean;
+  }>();
+  // What the menu can delete: a file, not one a tool writes, nor one deleted already.
+  const deletable =
+    menuOn?.type === "file" &&
+    readOnlyReason(menuOn.path) === undefined &&
+    marks.get(menuOn.path)?.kind !== "deleted";
   // What an item of the menu opened, which takes the focus once it closes.
   const opened = useRef<"field" | "dialog">(undefined);
   const field = useRef<HTMLInputElement>(null);
@@ -654,61 +671,99 @@ export function FileExplorer({
   );
 
   return (
-    <ContextMenu.Root
-      onOpenChange={(open, details) => {
-        if (!open) return;
-        // The row the right click or the menu key was on; none under the rows.
-        const target = details.event.target;
-        const row = target instanceof Element ? target.closest<HTMLElement>("[data-path]") : null;
-        setMenuOn(entries.find((candidate) => candidate.entry.path === row?.dataset.path)?.entry);
-      }}
-    >
-      <ContextMenu.Trigger render={treeView} />
-      <ContextMenu.Portal>
-        <ContextMenu.Positioner collisionPadding={8} className="z-50">
-          <ContextMenu.Popup
-            aria-label={`Actions sur ${menuOn?.name ?? "la racine de la branche"}`}
-            className="max-w-[calc(100vw-1rem)] min-w-56 origin-(--transform-origin) motion-popup rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-xl outline-none"
-            // Closed, the focus goes to what an item opened: the field of a new file, the dialog
-            // of a new workflow, which takes it itself; else where it was.
-            finalFocus={() => {
-              const next = opened.current;
-              opened.current = undefined;
-              if (next === "dialog") return false;
-              if (next === "field") return field.current ?? false;
-              return true;
-            }}
-          >
-            <MenuItem
-              icon={<Workflow aria-hidden />}
-              label="Nouveau workflow…"
-              disabled={readOnly || !onNewWorkflow}
-              onClick={() => {
-                opened.current = "dialog";
-                onNewWorkflow?.(menuFolder);
+    <>
+      <ContextMenu.Root
+        onOpenChange={(open, details) => {
+          if (!open) return;
+          // The row the right click or the menu key was on; none under the rows.
+          const target = details.event.target;
+          const row = target instanceof Element ? target.closest<HTMLElement>("[data-path]") : null;
+          setMenuOn(entries.find((candidate) => candidate.entry.path === row?.dataset.path)?.entry);
+        }}
+      >
+        <ContextMenu.Trigger render={treeView} />
+        <ContextMenu.Portal>
+          <ContextMenu.Positioner collisionPadding={8} className="z-50">
+            <ContextMenu.Popup
+              aria-label={`Actions sur ${menuOn?.name ?? "la racine de la branche"}`}
+              className="max-w-[calc(100vw-1rem)] min-w-56 origin-(--transform-origin) motion-popup rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-xl outline-none"
+              // Closed, the focus goes to what an item opened: the field of a new file, the dialog
+              // of a new workflow, which takes it itself; else where it was.
+              finalFocus={() => {
+                const next = opened.current;
+                opened.current = undefined;
+                if (next === "dialog") return false;
+                if (next === "field") return field.current ?? false;
+                return true;
               }}
-            />
-            <MenuItem
-              icon={<FilePlus aria-hidden />}
-              label="Nouveau fichier"
-              disabled={readOnly || !onCreateFile}
-              onClick={() => {
-                opened.current = "field";
-                startNaming(menuFolder);
-              }}
-            />
-            <Separator className="my-1" />
-            <MenuItem
-              icon={<Copy aria-hidden />}
-              label="Copier le chemin"
-              disabled={menuOn === undefined}
-              onClick={() => {
-                if (menuOn) void copyAndAnnounce(menuOn.path, "Chemin copié");
-              }}
-            />
-          </ContextMenu.Popup>
-        </ContextMenu.Positioner>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
+            >
+              <MenuItem
+                icon={<Workflow aria-hidden />}
+                label="Nouveau workflow…"
+                disabled={readOnly || !onNewWorkflow}
+                onClick={() => {
+                  opened.current = "dialog";
+                  onNewWorkflow?.(menuFolder);
+                }}
+              />
+              <MenuItem
+                icon={<FilePlus aria-hidden />}
+                label="Nouveau fichier"
+                disabled={readOnly || !onCreateFile}
+                onClick={() => {
+                  opened.current = "field";
+                  startNaming(menuFolder);
+                }}
+              />
+              <Separator className="my-1" />
+              <MenuItem
+                icon={<Copy aria-hidden />}
+                label="Copier le chemin"
+                disabled={menuOn === undefined}
+                onClick={() => {
+                  if (menuOn) void copyAndAnnounce(menuOn.path, "Chemin copié");
+                }}
+              />
+              <Separator className="my-1" />
+              <MenuItem
+                icon={<Trash2 aria-hidden />}
+                label="Supprimer…"
+                disabled={readOnly || !onDeleteFile || !deletable}
+                onClick={() => {
+                  if (!menuOn) return;
+                  opened.current = "dialog";
+                  setDeleting({
+                    path: menuOn.path,
+                    kind: marks.get(menuOn.path)?.kind,
+                    open: true,
+                  });
+                }}
+              />
+            </ContextMenu.Popup>
+          </ContextMenu.Positioner>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
+      {deleting && onDeleteFile && (
+        <DeleteFileDialog
+          path={deleting.path}
+          branch={branch}
+          kind={deleting.kind}
+          open={deleting.open}
+          onOpenChange={(open) => setDeleting({ ...deleting, open })}
+          onDelete={onDeleteFile}
+          // Its row, still there with its letter; a file only a draft added, gone, its folder.
+          finalFocus={() =>
+            tree.current?.querySelector<HTMLElement>(
+              `[data-path="${CSS.escape(deleting.path)}"]`,
+            ) ??
+            tree.current?.querySelector<HTMLElement>(
+              `[data-path="${CSS.escape(folderOf(deleting.path))}"]`,
+            ) ??
+            tree.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
+            true
+          }
+        />
+      )}
+    </>
   );
 }

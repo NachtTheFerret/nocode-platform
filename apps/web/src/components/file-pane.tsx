@@ -262,6 +262,8 @@ export function FilePane({
     },
   );
   const [typed, setTyped] = useState<string>();
+  // The bytes an image was replaced by, in base64, drawn until the draft that holds them is read.
+  const [replaced, setReplaced] = useState<string>();
   // Why a give up failed, or the save a merge makes first; a save that failed says it through the
   // queue.
   const [failure, setFailure] = useState<string>();
@@ -331,6 +333,13 @@ export function FilePane({
   // that the file read again reaches the code.
   if (typed !== undefined && !hasDraft && typed === original) setTyped(undefined);
   const shown = typed ?? (draftData ? draftData.content : original);
+  const draftBytes =
+    draftData?.encoding === "base64" ? (draftData.content ?? undefined) : undefined;
+  if (replaced !== undefined && draftBytes === replaced) setReplaced(undefined);
+  // A file the editor does not open: binary on the branch, or a draft of bytes (an image replaced, a
+  // binary file moved here).
+  const binary =
+    file.data?.encoding === "binary" || draftBytes !== undefined || replaced !== undefined;
   // An element file says what it declares, read again from what it shows (ADR 0020); the index of
   // the branch names the event a trigger imports.
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
@@ -747,6 +756,7 @@ export function FilePane({
     pending.current = undefined;
     setQueued(false);
     setTyped(undefined);
+    setReplaced(undefined);
     setMerged(undefined);
     setFailure(undefined);
     setMergeFailure(undefined);
@@ -791,6 +801,50 @@ export function FilePane({
     setQueued(false);
   };
 
+  /**
+   * An image replaced by other bytes, in base64: saved as its draft through the queue, as a text
+   * is, from where the file was read or its draft started.
+   */
+  const replaceBytes = (bytes: string) => {
+    setFailure(undefined);
+    setReplaced(bytes);
+    queue.save(async () => {
+      const now = latest.current;
+      if (!now.base) return;
+      const saved = await saveDraft(project.id, {
+        branch,
+        path,
+        content: bytes,
+        encoding: "base64",
+        base: now.base.base,
+        baseSha: now.base.baseSha,
+      });
+      queryClient.setQueryData(draftKey, saved);
+      setGivenUp(false);
+      refreshList();
+    });
+  };
+
+  /**
+   * The bytes of a draft kept over what the branch made of the file since: a merge, which for
+   * bytes moves the draft's base to the head and keeps them.
+   */
+  const keepBytes = async () => {
+    setFailure(undefined);
+    try {
+      let result: Awaited<ReturnType<typeof mergeDraft>> | undefined;
+      const ran = await queue.merge(async () => {
+        result = await mergeDraft(project.id, { branch, path });
+      });
+      if (!ran || result === undefined) return;
+      queryClient.setQueryData(draftKey, result.draft);
+      setGivenUp(false);
+      refreshList();
+    } catch (error) {
+      setFailure(repositoryRefusal(error));
+    }
+  };
+
   const giveUp = async () => {
     // What waits to be saved goes with the draft.
     dropWaiting();
@@ -810,6 +864,7 @@ export function FilePane({
       if (ran) {
         dropWaiting();
         setTyped(undefined);
+        setReplaced(undefined);
         setMerged(undefined);
       }
     } catch (error) {
@@ -883,7 +938,7 @@ export function FilePane({
         <h1 id={titleId} className="truncate text-sm font-semibold" title={path}>
           {fileName(path)}
         </h1>
-        {file.data?.encoding === "binary" && formatOf(path) !== undefined && (
+        {binary && formatOf(path) !== undefined && (
           // A file the editor does not open: its format, which no status bar says (V3-fichier-ordinaire).
           <span
             title="Format du fichier"
@@ -1140,14 +1195,23 @@ export function FilePane({
       ) : (
         <LoadError onRetry={() => void file.refetch()}>{repositoryRefusal(fileError)}</LoadError>
       );
-  } else if (file.data?.encoding === "binary") {
+  } else if (binary) {
+    const writable = readOnlyBranch === undefined;
     instead = (
       <BinaryFile
         projectId={project.id}
         branch={branch}
         path={path}
-        sha={file.data.sha}
-        size={file.data.size}
+        file={file.data && { sha: file.data.sha, size: file.data.size }}
+        draft={replaced ?? draftBytes}
+        stale={wantsDraft && summary.stale && replaced === undefined}
+        saving={save.state === "saving" || mergeShown}
+        failure={save.state === "failed" ? repositoryRefusal(save.error) : failure}
+        onReplace={writable ? replaceBytes : undefined}
+        onGiveUp={
+          writable && (hasDraft || replaced !== undefined) ? () => void giveUp() : undefined
+        }
+        onKeep={writable ? () => void keepBytes() : undefined}
       />
     );
   }

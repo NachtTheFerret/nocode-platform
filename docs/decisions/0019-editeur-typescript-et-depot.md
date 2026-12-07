@@ -600,8 +600,9 @@ accepté de le dire ainsi.
   d'abord, comme pour une suppression ; ce qui y attendait passe avant le déplacement dans la file
   de son brouillon, puis il se rouvre à son nouveau chemin. « Changements » montre une suppression
   et un ajout : la lettre R de la maquette demanderait que les brouillons sachent d'où ils
-  viennent. Les imports ne sont pas réécrits (TypeScript le ferait, `getEditsForFileRename`), et ni
-  un dossier ni un fichier binaire ne se déplacent (422 : un brouillon ne tient que du texte).
+  viennent. Les imports ne sont pas réécrits (TypeScript le ferait, `getEditsForFileRename`), et un
+  dossier ne se déplace pas. Un fichier binaire, d'abord refusé (422), se déplace depuis les
+  brouillons d'octets (plus bas).
 - **Un nouveau dossier** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026) se nomme
   dans le champ d'un nouveau fichier. Git ne garde pas un dossier vide : un `.gitkeep` vide le
   tient, en brouillon comme un nouveau fichier, et ne s'ouvre pas. L'arbre montre les dossiers que
@@ -623,8 +624,19 @@ accepté de le dire ainsi.
   adresse, quoi que disent ses en-têtes, et une nouvelle version se dessinerait sinon comme
   l'ancienne. Les octets d'un dépôt ne s'exécutent pas dans la console : seules les images d'une
   liste fermée se montrent, un SVG (qui peut porter un script) s'enregistre, rien n'est deviné
-  (`nosniff`), et une page ouverte à l'adresse est en bac à sable (CSP `sandbox`). « Remplacer »
-  attend des brouillons binaires.
+  (`nosniff`), et une page ouverte à l'adresse est en bac à sable (CSP `sandbox`).
+- **Des brouillons d'octets** (lot 6 du grand test, le 7 décembre 2026, le changement de table
+  accepté par le propriétaire le même jour) : « Remplacer » met à la place d'une image une autre de
+  son type (le fichier garde son nom), de 2 Mo au plus comme un texte. Un brouillon tient ses
+  octets en base64 dans son texte, une colonne `encoding` (`utf-8` par défaut, `base64`) le disant,
+  plutôt qu'une colonne `bytea` à côté : le contenu reste un, nul pour une suppression, et les
+  routes des brouillons ne changent que d'un champ. Le commit les écrit tels quels (l'exécuteur
+  reçoit `encoding` avec le changement). Des octets ne se fusionnent pas ligne à ligne : comme une
+  suppression, le brouillon garde les siens, et prend la tête pour base (« Garder la vôtre »), ou
+  s'abandonne (« Prendre celle de la branche »). La recherche ne les lit pas. Un fichier binaire se
+  déplace ainsi, avec ses octets, jusqu'à 2 Mo (413 au-delà). La console les dessine depuis le
+  brouillon, sans route de plus : son adresse est faite des octets lus (une URL `data:`, qui n'a
+  rien à libérer, comme en aurait une `blob:`).
 - **Un fichier Markdown** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
   s'ouvre avec son aperçu à côté de sa source, comme la documentation d'un workflow, et dessous
   dans un panneau étroit ; « Source | Côte à côte | Aperçu » en montre un seul, et le choix est

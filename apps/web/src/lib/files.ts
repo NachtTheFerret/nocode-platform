@@ -103,11 +103,30 @@ export function isMarkdown(path: string) {
 }
 
 /**
- * Whether a binary file is an image the console draws, as the API serves it (its `IMAGE_TYPES`):
- * an SVG is text, which opens in the editor.
+ * The images the console draws, by extension, as the API serves them (its `IMAGE_TYPES`): an SVG
+ * is text, which opens in the editor.
  */
+const IMAGE_TYPES = new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["bmp", "image/bmp"],
+  ["ico", "image/x-icon"],
+]);
+
+/** The type of an image the console draws, by its extension; undefined for any other file. */
+export function imageTypeOf(path: string) {
+  const name = fileName(path);
+  const dot = name.lastIndexOf(".");
+  return dot <= 0 ? undefined : IMAGE_TYPES.get(name.slice(dot + 1).toLowerCase());
+}
+
+/** Whether a binary file is an image the console draws. */
 export function isImage(path: string) {
-  return /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path);
+  return imageTypeOf(path) !== undefined;
 }
 
 /** The format of a file by its extension, as its header says it: « PNG », « ZIP ». */

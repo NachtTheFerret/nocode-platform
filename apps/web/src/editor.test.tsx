@@ -5,6 +5,7 @@ import { page as browser, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository, RepositoryTree } from "#src/api/generated/api.schemas";
+import { sizeOf } from "#src/lib/format";
 import { setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
@@ -64,6 +65,10 @@ const SHA = "a".repeat(40);
 /** The drafts the fake API keeps, by path, and what it was asked. */
 interface FakeDraft {
   content: string | null;
+  /** `base64`: the bytes of a binary file. */
+  encoding?: "utf-8" | "base64";
+  /** `added`: a file the branch does not have. */
+  kind?: "added";
   stale?: boolean;
 }
 const serverDrafts = new Map<string, FakeDraft>();
@@ -95,8 +100,9 @@ const draftBody = (path: string, draft: FakeDraft) => ({
   branch: "main",
   path,
   content: draft.content,
+  encoding: draft.encoding ?? "utf-8",
   base: HEAD,
-  baseSha: SHA,
+  baseSha: draft.kind === "added" ? null : SHA,
   updatedAt: "2026-11-15T10:00:00.000Z",
 });
 
@@ -109,9 +115,10 @@ const draftsList = () =>
       .toSorted(([a], [b]) => (a < b ? -1 : 1))
       .map(([path, draft]) => ({
         path,
-        kind: draft.content === null ? "deleted" : "modified",
+        kind: draft.kind ?? (draft.content === null ? "deleted" : "modified"),
+        encoding: draft.encoding ?? "utf-8",
         base: HEAD,
-        baseSha: SHA,
+        baseSha: draft.kind === "added" ? null : SHA,
         updatedAt: "2026-11-15T10:00:00.000Z",
         stale: draft.stale ?? false,
         conflicted: draft.content?.includes("<<<<<<< Votre brouillon") ?? false,
@@ -131,12 +138,13 @@ const draftHandlers = [
         );
   }),
   http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
-    const body = (await request.json()) as { path: string; content: string | null };
+    const body = (await request.json()) as FakeDraft & { path: string };
     if (holdSaves) await new Promise<void>((resolve) => heldSaves.push(resolve));
     saves.push(body);
     writes.push(`PUT ${body.path}`);
-    serverDrafts.set(body.path, { content: body.content });
-    return HttpResponse.json(draftBody(body.path, { content: body.content }));
+    const draft = { content: body.content, ...(body.encoding && { encoding: body.encoding }) };
+    serverDrafts.set(body.path, draft);
+    return HttpResponse.json(draftBody(body.path, draft));
   }),
   http.delete("*/projects/:projectId/repository/drafts", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
@@ -148,11 +156,17 @@ const draftHandlers = [
   http.post("*/projects/:projectId/repository/drafts/merge", async ({ request }) => {
     const { path } = (await request.json()) as { path: string };
     merges.push(path);
-    serverDrafts.set(path, { content: mergeAnswer.content });
+    // Bytes are kept as they are, over the branch's: the merge moves their base only.
+    const before = serverDrafts.get(path);
+    const draft =
+      before?.encoding === "base64"
+        ? { ...before, stale: false }
+        : { content: mergeAnswer.content };
+    serverDrafts.set(path, draft);
     return HttpResponse.json({
       conflicts: mergeAnswer.conflicts,
       deleted: mergeAnswer.deleted,
-      draft: draftBody(path, { content: mergeAnswer.content }),
+      draft: draftBody(path, draft),
     });
   }),
   http.post("*/projects/:projectId/repository/commits", async ({ request }) => {
@@ -611,6 +625,147 @@ describe("the editor of a project", () => {
       await screen.getByRole("button", { name: "Garder le fichier" }).click();
       await expect.poll(() => discards).toEqual(["logo.png"]);
       await expect.element(screen.getByRole("img", { name: "Aperçu de logo.png" })).toBeVisible();
+    });
+
+    /** A PNG of `width` × `height`, as a file chosen in the browser. */
+    async function pngFile(width: number, height: number, name = "nouveau.png") {
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext("2d")!.fillRect(0, 0, width, height);
+      const blob = await canvas.convertToBlob({ type: "image/png" });
+      return new File([blob], name, { type: "image/png" });
+    }
+    const base64Of = async (file: Blob) =>
+      btoa(String.fromCharCode(...new Uint8Array(await file.arrayBuffer())));
+    /** The field « Remplacer » opens, hidden as a file field is. */
+    const chooser = () => browser.elementLocator(document.querySelector('input[type="file"]')!);
+
+    it("is replaced by another image of its type, drawn from its draft, and goes back to the branch's", async () => {
+      resetDrafts();
+      await serveRaw();
+      const screen = await renderApp(`${editor}?path=logo.png`);
+      const replace = screen.getByRole("button", { name: "Remplacer" });
+      await expect
+        .element(replace)
+        .toHaveAttribute("title", "Remplacer logo.png par une autre image");
+      expect(document.querySelector('input[type="file"]')!.getAttribute("accept")).toBe(
+        "image/png,.png",
+      );
+      const chosen = await pngFile(5, 4);
+      await userEvent.upload(chooser(), chosen);
+
+      // Saved as a draft of its bytes, from the file as read.
+      await expect
+        .poll(() => saves)
+        .toEqual([
+          {
+            branch: "main",
+            path: "logo.png",
+            content: await base64Of(chosen),
+            encoding: "base64",
+            base: HEAD,
+            baseSha: SHA,
+          },
+        ]);
+      await expect.element(screen.getByText(`5 × 4 · ${sizeOf(chosen.size)}`)).toBeVisible();
+      await expect
+        .element(screen.getByText("Remplacée dans un brouillon : le prochain commit l'enregistre."))
+        .toBeVisible();
+      const preview = screen.getByRole("img", { name: "Aperçu de logo.png" });
+      expect(preview.element().getAttribute("src")).toMatch(/^data:image.png;base64,/);
+      // Its download is the draft's.
+      expect(
+        screen.getByRole("link", { name: "Télécharger" }).element().getAttribute("href"),
+      ).toMatch(/^data:image.(png|webp);base64,/);
+      await expect
+        .element(screen.getByRole("treeitem", { name: "logo.png, modifié" }))
+        .toBeVisible();
+
+      await screen.getByRole("button", { name: "Revenir à celle de la branche" }).click();
+      await expect.poll(() => discards).toEqual(["logo.png"]);
+      await expect.element(screen.getByText("3 × 2 · 2 ko")).toBeVisible();
+      expect(preview.element().getAttribute("src")).toContain("/repository/raw?");
+      await expect
+        .element(screen.getByText(/^Remplacée dans un brouillon/))
+        .not.toBeInTheDocument();
+    });
+
+    it("takes only an image of its type, of 2 MB at most, and saves nothing else", async () => {
+      resetDrafts();
+      await serveRaw();
+      const screen = await renderApp(`${editor}?path=logo.png`);
+      await expect.element(screen.getByRole("button", { name: "Remplacer" })).toBeVisible();
+
+      await userEvent.upload(chooser(), new File(["jpeg"], "photo.jpg", { type: "image/jpeg" }));
+      await expect
+        .element(screen.getByRole("alert"))
+        .toHaveTextContent("Choisissez une image PNG : le fichier garde son nom, logo.png.");
+      const big = new File([new Uint8Array(2 * 1024 * 1024 + 1)], "grand.png", {
+        type: "image/png",
+      });
+      await userEvent.upload(chooser(), big);
+      await expect
+        .element(screen.getByRole("alert"))
+        .toHaveTextContent(
+          `Cette image fait ${sizeOf(big.size).replace(/\s/g, " ")} : un brouillon en tient 2 Mo au plus.`,
+        );
+      expect(saves).toEqual([]);
+      await expect.element(screen.getByText("3 × 2 · 2 ko")).toBeVisible();
+    });
+
+    it("its draft the branch went past is kept over the branch's, or given up for it", async () => {
+      resetDrafts();
+      await serveRaw();
+      const mine = await base64Of(await pngFile(5, 4));
+      serverDrafts.set("logo.png", { content: mine, encoding: "base64", stale: true });
+      const screen = await renderApp(`${editor}?path=logo.png`);
+      const told = screen.getByText("La branche a changé cette image depuis votre brouillon.");
+      await expect.element(told).toBeVisible();
+      await expect.element(screen.getByText(/^5 × 4 · /)).toBeVisible();
+      await screen.getByRole("button", { name: "Garder la vôtre" }).click();
+      await expect.poll(() => merges).toEqual(["logo.png"]);
+      await expect.element(told).not.toBeInTheDocument();
+      await expect
+        .element(screen.getByText("Remplacée dans un brouillon : le prochain commit l'enregistre."))
+        .toBeVisible();
+
+      serverDrafts.set("logo.png", { content: mine, encoding: "base64", stale: true });
+      const again = await renderApp(`${editor}?path=logo.png`);
+      await again.getByRole("button", { name: "Prendre celle de la branche" }).click();
+      await expect.poll(() => discards).toEqual(["logo.png"]);
+      await expect.element(again.getByText("3 × 2 · 2 ko")).toBeVisible();
+    });
+
+    it("only a draft adds (moved here) is drawn from its draft, and downloads it", async () => {
+      resetDrafts();
+      await serveRaw();
+      const chosen = await pngFile(5, 4);
+      serverDrafts.set("public/logo.webp", {
+        content: await base64Of(chosen),
+        encoding: "base64",
+        kind: "added",
+      });
+      const screen = await renderApp(`${editor}?path=public/logo.webp`);
+      await expect.element(screen.getByRole("img", { name: "Aperçu de logo.webp" })).toBeVisible();
+      await expect.element(screen.getByText(`5 × 4 · ${sizeOf(chosen.size)}`)).toBeVisible();
+      await expect.element(screen.getByTitle("Format du fichier")).toHaveTextContent("WEBP");
+      expect(
+        screen.getByRole("link", { name: "Télécharger" }).element().getAttribute("href"),
+      ).toMatch(/^data:image.(png|webp);base64,/);
+      // Nothing of the branch: no way back to it, and its bytes are never asked for.
+      await expect.element(screen.getByText(/^Remplacée/)).not.toBeInTheDocument();
+      expect(raws).toEqual([]);
+
+      // In Changements: binary, its size, no lines.
+      await screen.getByRole("button", { name: "Changements · 1" }).click();
+      await expect
+        .element(
+          screen
+            .getByRole("dialog")
+            .getByText(
+              `Fichier binaire (${sizeOf(chosen.size)}) : ses changements ne se montrent pas ici.`,
+            ),
+        )
+        .toBeVisible();
     });
   });
 

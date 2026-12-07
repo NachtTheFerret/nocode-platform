@@ -24,7 +24,31 @@ const QUOTE = "apps/api/src/orders/workflows/quote.workflow.ts";
 const DELIVERED = "apps/api/src/orders/events/order-delivered.event.ts";
 /** A Si whose two branches go on, one wider than the other. */
 const ROUTE = "apps/api/src/orders/workflows/route-order.workflow.ts";
+/** Expressions the schemas read (P10 A): a condition, a loop, values given back or gone on with. */
+const SETTLE = "apps/api/src/orders/workflows/settle-order.workflow.ts";
 const files: Record<string, string> = {
+  [SETTLE]: `import { Step, Workflow } from "@repo/workflow";
+
+const RISK_REVIEW = 70;
+
+@Workflow({ slug: "settle-order", trigger: { type: "manual" } })
+export class SettleOrderWorkflow {
+  async run(input: { order_id: string; score: number; tags: string[]; items: string[] }) {
+    if (input.score >= RISK_REVIEW && !input.tags.includes("vip")) {
+      return { order_id: input.order_id, status: "review" };
+    }
+    for (const item of input.items) {
+      await this.reserve(item);
+    }
+    return { order_id: input.order_id, status: "paid" };
+  }
+
+  @Step({ onFailure: { action: "skip", value: null } })
+  async reserve(item: string) {
+    return { item };
+  }
+}
+`,
   [ROUTE]: `import { Step } from "@repo/workflow";
 
 @Workflow({ slug: "route-order", trigger: { type: "manual" }, input: schema })
@@ -257,6 +281,48 @@ describe("the organigramme of a workflow", () => {
       .element(screen.getByRole("group", { name: "Organigramme de ship-order" }))
       .toBeVisible();
     expect(getPreferences().editorView).toBe("organigram");
+  });
+
+  it("reads the operators of a condition as signs and words, its names and values as pills of code", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(SETTLE);
+    const organigram = screen.getByRole("group", { name: "Organigramme de settle-order" });
+    const pills = (element: Element) =>
+      [...element.querySelectorAll("code")].map((code) => code.textContent);
+
+    const condition = organigram.getByRole("button", {
+      name: /^input\.score ≥ RISK_REVIEW et input\.tags ne contient pas "vip" Si$/,
+    });
+    await expect.element(condition).toBeVisible();
+    expect(pills(condition.element())).toEqual([
+      "input.score",
+      "RISK_REVIEW",
+      "input.tags",
+      '"vip"',
+    ]);
+    await expect
+      .poll(
+        () =>
+          condition.element().querySelectorAll("code")[3]?.querySelector("span[style]")
+            ?.textContent,
+        { timeout: 5000 },
+      )
+      .toBe('"vip"');
+
+    // The loop's header, the values given back, what a step goes on with: each one pill.
+    const loop = organigram.getByText(/^Pour chaque élément de input\.items$/);
+    await expect.element(loop).toBeVisible();
+    expect(pills(loop.element())).toEqual(["input.items"]);
+    for (const status of ["review", "paid"]) {
+      const given = organigram.getByRole("button", {
+        name: `Rendre { order_id: input.order_id, status: "${status}" }`,
+      });
+      await expect.element(given).toBeVisible();
+      expect(pills(given.element())).toEqual([`{ order_id: input.order_id, status: "${status}" }`]);
+    }
+    const step = organigram.getByRole("button", { name: /^reserve Étape de code/ });
+    await expect.element(step.getByText(/^en cas d'échec, continuer avec null$/)).toBeVisible();
+    expect(pills(step.element())).toEqual(["null"]);
   });
 
   it("draws a workflow written as plain code: a try, a group, the event by its definition", async () => {

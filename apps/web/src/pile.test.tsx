@@ -23,7 +23,31 @@ const repository: Repository = {
 const SHIP_ORDER = "apps/api/src/orders/workflows/ship-order.workflow.ts";
 const EVENT = "apps/api/src/orders/events/order-created.event.ts";
 const CLOSE_ORDER = "apps/api/src/orders/workflows/close-order.workflow.ts";
+/** Expressions the schemas read (P10 A): a condition, a loop, values given back or gone on with. */
+const SETTLE = "apps/api/src/orders/workflows/settle-order.workflow.ts";
 const files: Record<string, string> = {
+  [SETTLE]: `import { Step, Workflow } from "@repo/workflow";
+
+const RISK_REVIEW = 70;
+
+@Workflow({ slug: "settle-order", trigger: { type: "manual" } })
+export class SettleOrderWorkflow {
+  async run(input: { order_id: string; score: number; tags: string[]; items: string[] }) {
+    if (input.score >= RISK_REVIEW && !input.tags.includes("vip")) {
+      return { order_id: input.order_id, status: "review" };
+    }
+    for (const item of input.items) {
+      await this.reserve(item);
+    }
+    return { order_id: input.order_id, status: "paid" };
+  }
+
+  @Step({ onFailure: { action: "skip", value: null } })
+  async reserve(item: string) {
+    return { item };
+  }
+}
+`,
   [CLOSE_ORDER]: `import { Workflow } from "@repo/workflow";
 
 @Workflow({ slug: "close-order", trigger: { type: "manual" } })
@@ -287,6 +311,49 @@ describe("the pile of a workflow", () => {
     await expect
       .poll(() => value()?.querySelectorAll("span[style]").length ?? 0, { timeout: 5000 })
       .toBeGreaterThanOrEqual(3);
+  });
+
+  it("reads the operators of a condition as signs and words, its names and values as pills of code", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(SETTLE);
+    const pile = screen.getByRole("list", { name: "Pile de settle-order" });
+    const pills = (row: { element: () => Element }) =>
+      [...row.element().querySelectorAll("code")].map((code) => code.textContent);
+
+    // `>=` is ≥, `&&` et, `!….includes(…)` ne contient pas: P10 A.
+    const condition = pile.getByRole("button", {
+      name: /^input\.score ≥ RISK_REVIEW et input\.tags ne contient pas "vip" Si Sinon : rien$/,
+    });
+    await expect.element(condition).toBeVisible();
+    expect(pills(condition)).toEqual(["input.score", "RISK_REVIEW", "input.tags", '"vip"']);
+    // A pill stands out of its row, in the colours of the editor once they are loaded.
+    const vip = condition.element().querySelectorAll("code")[3]!;
+    expect(getComputedStyle(vip).backgroundColor).not.toBe(
+      getComputedStyle(condition.element()).backgroundColor,
+    );
+    await expect
+      .poll(() => vip.querySelector("span[style]")?.getAttribute("style"), { timeout: 5000 })
+      .toContain("var(--code-string)");
+
+    // What a loop goes over, what is given back, what a step goes on with: each one pill.
+    const loop = pile.getByRole("button", { name: /^Pour chaque élément de input\.items/ });
+    await expect.element(loop).toBeVisible();
+    expect(pills(loop)).toEqual(["input.items"]);
+    const review = pile.getByRole("button", {
+      name: /^Alors Rendre \{ order_id: input\.order_id, status: "review" \}$/,
+    });
+    await expect.element(review).toBeVisible();
+    expect(pills(review)).toEqual(['{ order_id: input.order_id, status: "review" }']);
+    const paid = pile.getByRole("button", {
+      name: /^Rendre \{ order_id: input\.order_id, status: "paid" \}$/,
+    });
+    await expect.element(paid).toBeVisible();
+    expect(pills(paid)).toEqual(['{ order_id: input.order_id, status: "paid" }']);
+    const step = pile.getByRole("button", {
+      name: /^reserve Étape de code si l'étape échoue, continuer avec null$/,
+    });
+    await expect.element(step).toBeVisible();
+    expect(pills(step)).toEqual(["null"]);
   });
 
   it("is the view a workflow opens in when none was chosen, each view named beside its icon", async () => {

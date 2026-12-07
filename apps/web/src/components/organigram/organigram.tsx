@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
+import { CodeChip } from "#src/components/code-text";
 import {
   type AddPlace,
   type Adds,
@@ -268,7 +269,7 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
       {node.kind === "step" && attemptsOf(node) && <Line>{attemptsOf(node)}</Line>}
       {node.kind === "step" && node.skipWith !== undefined && (
         <Line>
-          en cas d'échec, continuer avec <span className="font-mono">{node.skipWith}</span>
+          en cas d'échec, continuer avec <CodeChip code={node.skipWith} />
         </Line>
       )}
       {node.kind === "step" &&
@@ -401,7 +402,7 @@ function ReturnNode({
         <span className="truncate">
           Rendre{" "}
           {node.value ? (
-            <span className="font-mono">{node.value}</span>
+            <CodeChip code={node.value} />
           ) : (
             <span className="text-muted-foreground">rien</span>
           )}
@@ -412,7 +413,7 @@ function ReturnNode({
           {node.value ? (
             <>
               {" "}
-              avec <span className="font-mono">{node.value}</span>
+              avec <CodeChip code={node.value} />
             </>
           ) : null}
         </span>
@@ -736,8 +737,7 @@ function Piece({
             <>
               <IconSquare icon={Repeat} chosen={false} />
               <span className="truncate text-[11.5px] whitespace-nowrap text-muted-foreground">
-                Pour chaque élément de{" "}
-                <span className="font-mono text-foreground">{node.over}</span>
+                Pour chaque élément de <CodeChip code={node.over} />
               </span>
             </>
           }

@@ -28,6 +28,7 @@ import {
   Undo2,
 } from "lucide-react";
 
+import { CodeChip } from "#src/components/code-text";
 import { cn } from "#src/lib/utils";
 
 // What the views of a workflow say of each part of its outline (ADR 0019): the organigramme, the
@@ -318,17 +319,16 @@ export function describe(node: OutlineNode): {
 /** A sentence as plain text: a name, a tooltip. */
 export const plain = (words: Words[]) => words.map((piece) => piece.text).join("");
 
-/** A condition in words, what it reads in mono: « Si `delivered` est vide ». */
+/** A condition in words, what it reads as pills of code: « Si `delivered` est vide ». */
 export function Sentence({ words, strong = false }: { words: Words[]; strong?: boolean }) {
   return words.map((piece, index) =>
     piece.code ? (
-      <span
+      <CodeChip
         // oxlint-disable-next-line react/no-array-index-key -- the pieces never move
         key={index}
-        className={cn("font-mono", strong ? "font-medium" : "text-foreground/85")}
-      >
-        {piece.text}
-      </span>
+        code={piece.text}
+        className={cn(strong && "font-medium")}
+      />
     ) : (
       piece.text
     ),

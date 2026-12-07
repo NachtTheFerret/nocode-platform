@@ -16,6 +16,7 @@ import { TestMode } from "#src/components/test-mode/test-mode";
 import { Button } from "#src/components/ui/button";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
+import type { CodeTarget } from "#src/components/use-code-commands";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
 import { foldersAbove, languageOf } from "#src/lib/files";
 import { projectEditorLink } from "#src/lib/links";
@@ -32,17 +33,23 @@ export function EditorWorkspace({
   repository,
   branch,
   path,
+  at,
   test = false,
   onOpen,
+  onArrived,
   onBranch,
 }: {
   project: Project;
   repository: Repository;
   branch: string;
   path: string | undefined;
+  /** Where the caret goes in the file open. */
+  at?: CodeTarget | undefined;
   /** The test mode in place of the file open (ADR 0020). */
   test?: boolean;
-  onOpen: (path: string) => void;
+  onOpen: (path: string, at?: CodeTarget) => void;
+  /** The caret went to `at`. */
+  onArrived?: () => void;
   onBranch: (branch: string) => void;
 }) {
   const drafts = useListDrafts(project.id, { branch }, { query: { staleTime: 10_000 } });
@@ -174,6 +181,8 @@ export function EditorWorkspace({
             discarded={discards}
             readOnlyBranch={protectedBy ? "branche protégée" : undefined}
             languageServer={languageServer}
+            at={at}
+            onArrived={onArrived}
             onOpen={onOpen}
           />
         ) : path ? (

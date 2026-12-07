@@ -190,8 +190,8 @@ export function EditorWorkspace({
   const creationRefused = drafts.data === undefined || protectedBy !== undefined;
 
   // An empty file, as a draft that creates it from the head the drafts were read at: the API
-  // refuses it if the branch, or a draft, has it since. Then it opens, as a new workflow does.
-  const createFile = async (file: string) => {
+  // refuses it if the branch, or a draft, has it since.
+  const addEmptyFile = async (file: string) => {
     if (!drafts.data) throw new Error("The drafts of the branch are not read");
     const saved = await saveDrafts(project.id, {
       branch,
@@ -206,7 +206,18 @@ export function EditorWorkspace({
     await queryClient.invalidateQueries({
       queryKey: getListDraftsQueryKey(project.id, { branch }),
     });
+  };
+  // A new file opens, as a new workflow does.
+  const createFile = async (file: string) => {
+    await addEmptyFile(file);
     onOpen(file);
+  };
+  // A new folder (F-deplacer): git keeps no empty folder, so an empty `.gitkeep` holds it, a draft
+  // as a new file is; the folder opens in the tree, where the drafts make it.
+  const createFolder = async (folder: string) => {
+    const keep = `${folder}/.gitkeep`;
+    await addEmptyFile(keep);
+    setExpanded((current) => new Set([...current, ...foldersAbove(keep)]));
   };
   // Whoever waits for the pane of the file open to be gone.
   const paneGone = useRef<(() => void)[]>([]);
@@ -377,6 +388,7 @@ export function EditorWorkspace({
               onOpen={onOpen}
               onPlace={setPlace}
               onCreateFile={createFile}
+              onCreateFolder={createFolder}
               onDeleteFile={deleteFile}
               onMoveFile={moveFile}
               onNewWorkflow={(folder) => {

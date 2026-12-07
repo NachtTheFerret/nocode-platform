@@ -24,6 +24,7 @@ import {
   Folder,
   FolderInput,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   Image,
   KeyRound,
@@ -90,7 +91,14 @@ const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } a
 type Row =
   | { kind: "entry"; entry: TreeEntry; level: number; setSize: number; position: number }
   | { kind: "loading" | "failed"; folder: string; level: number }
-  | { kind: "new"; folder: string; level: number; taken: ReadonlyMap<string, TreeEntry["type"]> }
+  | {
+      kind: "new";
+      /** What the field names: a file, or a folder. */
+      what: "file" | "folder";
+      folder: string;
+      level: number;
+      taken: ReadonlyMap<string, TreeEntry["type"]>;
+    }
   | {
       kind: "rename";
       entry: TreeEntry;
@@ -205,14 +213,19 @@ function nameProblem(folder: string, name: string, taken: ReadonlyMap<string, Tr
     : `Un fichier porte déjà le nom ${first}.`;
 }
 
-/** The icon of the file a new name makes, as its row will draw it. */
-function iconOfName(name: string) {
-  const Icon = name === "" ? File : fileIconOf(fileName(name));
+/** The icon of the file, or the folder, a new name makes, as its row will draw it. */
+function iconOfName(name: string, what: "file" | "folder") {
+  const Icon = what === "folder" ? Folder : name === "" ? File : fileIconOf(fileName(name));
   return <Icon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />;
 }
 
 const FIELD_WORDS = {
-  create: {
+  folder: {
+    hint: "Entrée crée le dossier, tenu par un .gitkeep · Échap pour annuler",
+    sending: "Création…",
+    refused: "Rien n'est créé",
+  },
+  file: {
     hint: "Entrée pour créer · Échap pour annuler",
     sending: "Création…",
     refused: "Rien n'est créé",
@@ -225,8 +238,8 @@ const FIELD_WORDS = {
 } as const;
 
 /**
- * The field that names a file in its folder of the tree (F-deplacer): a new one, or one renamed,
- * its name selected but for its extension. Enter creates or renames it, Escape gives it up, and
+ * The field that names a file in its folder of the tree (F-deplacer): a new one, a new folder, or a
+ * file renamed, its name selected but for its extension. Enter creates or renames it, Escape gives it up, and
  * so does leaving it empty, or as it was. Its keys are its own, never the tree's.
  */
 function NameField({
@@ -234,6 +247,7 @@ function NameField({
   level,
   taken,
   input,
+  what = "file",
   renaming,
   onSubmit,
   onCancel,
@@ -242,6 +256,8 @@ function NameField({
   level: number;
   taken: ReadonlyMap<string, TreeEntry["type"]>;
   input: RefObject<HTMLInputElement | null>;
+  /** What a new name makes. */
+  what?: "file" | "folder";
   /** The file renamed; none for a new file. */
   renaming?: TreeEntry | undefined;
   /** Creates or renames the file, by its path: the field goes once it is, or says why not. */
@@ -253,7 +269,7 @@ function NameField({
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string>();
   const id = useId();
-  const words = FIELD_WORDS[renaming ? "rename" : "create"];
+  const words = FIELD_WORDS[renaming ? "rename" : what];
   const trimmed = name.trim();
   const unchanged = trimmed === "" || trimmed === renaming?.name;
   const shown = nameProblem(folder, trimmed, taken) ?? refused;
@@ -285,7 +301,7 @@ function NameField({
       className="flex items-start gap-1.5 py-1 pr-2"
     >
       <ChevronRight aria-hidden className="invisible mt-1 size-3.5 shrink-0" />
-      {iconOfName(trimmed)}
+      {iconOfName(trimmed, renaming ? "file" : what)}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <Input
           ref={input}
@@ -294,7 +310,7 @@ function NameField({
           aria-label={
             renaming
               ? `Nouveau nom de ${renaming.name}`
-              : `Nom du nouveau fichier dans ${folder === "" ? "la racine de la branche" : folder}`
+              : `Nom du nouveau ${what === "folder" ? "dossier" : "fichier"} dans ${folder === "" ? "la racine de la branche" : folder}`
           }
           aria-invalid={shown !== undefined || undefined}
           aria-describedby={`${id}-note`}
@@ -389,7 +405,7 @@ function movedSentence(from: string, to: string) {
  * in it as in any tree: up and down, right to open or go in, left to close or go up, Enter to open
  * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock. The
  * secondary files are greyed, hidden or shown as the others, as the viewer set it. A right click,
- * or the menu key, opens the menu of a row (F-deplacer): a new workflow or file in its folder, its
+ * or the menu key, opens the menu of a row (F-deplacer): a new workflow, file or folder in its folder, its
  * path copied, a file renamed (F2 too), moved or deleted; under the rows, those of the root. A file
  * dragged onto a folder, or under the rows, moves there; a notice says each move, with « Annuler ».
  */
@@ -405,6 +421,7 @@ export function FileExplorer({
   onOpen,
   onPlace,
   onCreateFile,
+  onCreateFolder,
   onNewWorkflow,
   onDeleteFile,
   onMoveFile,
@@ -427,6 +444,8 @@ export function FileExplorer({
   onPlace?: (folder: string) => void;
   /** Creates an empty file, by its path: settles once its draft is saved, or is refused. */
   onCreateFile?: (path: string) => Promise<void>;
+  /** Creates a folder, by its path: settles once what holds it is saved, or is refused. */
+  onCreateFolder?: (path: string) => Promise<void>;
   /** Opens the dialog of a new workflow, in a folder. */
   onNewWorkflow?: (folder: string) => void;
   /** Deletes a file, by its path: settles once it is deleted, or is refused. */
@@ -452,18 +471,12 @@ export function FileExplorer({
     ),
   });
   const byFolder = new Map(folders.map((path, index) => [path, queries[index]!]));
-  // The folders read, to move a file to.
-  const knownFolders = [
-    ...new Set(
-      queries.flatMap(
-        (query) =>
-          query.data?.entries.flatMap((entry) => (entry.type === "folder" ? [entry.path] : [])) ??
-          [],
-      ),
-    ),
-  ].toSorted();
   // The folder where a new file is named, on its branch: another branch has its own tree.
-  const [naming, setNaming] = useState<{ branch: string; folder: string }>();
+  const [naming, setNaming] = useState<{
+    branch: string;
+    folder: string;
+    what: "file" | "folder";
+  }>();
   const namingIn = naming?.branch === branch ? naming.folder : undefined;
   // The file renamed in its row, on its branch.
   const [renaming, setRenaming] = useState<{ branch: string; path: string }>();
@@ -472,23 +485,39 @@ export function FileExplorer({
   const rows: Row[] = [];
   const walk = (folder: string, level: number) => {
     const query = byFolder.get(folder);
-    if (!query?.data) {
+    const prefix = folder === "" ? "" : `${folder}/`;
+    // A folder only drafts make is not on the branch (404): what they add shows in it all the same.
+    const draftsOnly =
+      query?.data === undefined &&
+      (query?.error as { status?: number } | null | undefined)?.status === 404 &&
+      [...marks].some(([path, mark]) => mark.kind === "added" && path.startsWith(prefix));
+    if (!query?.data && !draftsOnly) {
       rows.push({ kind: query?.isError ? "failed" : "loading", folder, level });
       return;
     }
-    // A file a draft creates is not on the branch yet: it shows in its folder all the same.
-    const read = query.data.entries;
+    // A file a draft creates is not on the branch yet: it shows in its folder all the same, and so
+    // do the folders on its path.
+    const read = query?.data?.entries ?? [];
     const known = new Set(read.map((entry) => entry.path));
-    const added: TreeEntry[] = [...marks].flatMap(([path, mark]) =>
-      mark.kind === "added" && folderOf(path) === folder && !known.has(path)
-        ? [{ name: fileName(path), path, type: "file", size: null }]
-        : [],
-    );
+    const added = new Map<string, TreeEntry>();
+    for (const [path, mark] of marks) {
+      if (mark.kind !== "added" || !path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      const slash = rest.indexOf("/");
+      const child = slash === -1 ? path : prefix + rest.slice(0, slash);
+      if (known.has(child) || added.has(child)) continue;
+      added.set(
+        child,
+        slash === -1
+          ? { name: rest, path, type: "file", size: null }
+          : { name: rest.slice(0, slash), path: child, type: "folder", size: null },
+      );
+    }
     // In the order of the executor: folders first, then files, by name.
     const all =
-      added.length === 0
+      added.size === 0
         ? read
-        : [...read, ...added].toSorted(
+        : [...read, ...added.values()].toSorted(
             (a, b) =>
               Number(b.type === "folder") - Number(a.type === "folder") ||
               a.name.localeCompare(b.name),
@@ -498,9 +527,9 @@ export function FileExplorer({
         ? all.filter((entry) => !isSecondary(entry.path) || kept(entry.path))
         : all;
     // The field of a new file, first in its folder; a hidden file keeps its name all the same.
-    if (namingIn === folder) {
+    if (naming && namingIn === folder) {
       const taken = new Map(all.map((entry) => [entry.name, entry.type] as const));
-      rows.push({ kind: "new", folder, level, taken });
+      rows.push({ kind: "new", what: naming.what, folder, level, taken });
     }
     entries.forEach((entry, index) => {
       if (entry.path === renamingPath) {
@@ -516,6 +545,10 @@ export function FileExplorer({
   };
   walk("", 1);
   const entries = rows.flatMap((row) => (row.kind === "entry" ? [row] : []));
+  // The folders in the tree, those drafts make too: where a file can be moved.
+  const knownFolders = entries
+    .flatMap((row) => (row.entry.type === "folder" ? [row.entry.path] : []))
+    .toSorted();
 
   const [focused, setFocused] = useState<string>();
   const tree = useRef<HTMLDivElement>(null);
@@ -597,9 +630,10 @@ export function FileExplorer({
     row.focus();
   }, [shown, notice]);
 
-  const startNaming = (folder: string) => {
+  const startNaming = (folder: string, what: "file" | "folder" = "file") => {
     if (folder !== "" && !expanded.has(folder)) onToggle(folder, true);
-    setNaming({ branch, folder });
+    setRenaming(undefined);
+    setNaming({ branch, folder, what });
   };
   const stopNaming = (refocus: boolean) => {
     const folder = namingIn;
@@ -609,7 +643,7 @@ export function FileExplorer({
     else tree.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus();
   };
   const createFile = async (path: string) => {
-    await onCreateFile?.(path);
+    await (naming?.what === "folder" ? onCreateFolder : onCreateFile)?.(path);
     created.current = path;
     setNaming(undefined);
   };
@@ -759,7 +793,8 @@ export function FileExplorer({
         if (row.kind === "new") {
           return (
             <NameField
-              key={`new:${row.folder}`}
+              key={`new:${row.what}:${row.folder}`}
+              what={row.what}
               folder={row.folder}
               level={row.level}
               taken={row.taken}
@@ -944,6 +979,15 @@ export function FileExplorer({
                 onClick={() => {
                   opened.current = "field";
                   startNaming(menuFolder);
+                }}
+              />
+              <MenuItem
+                icon={<FolderPlus aria-hidden />}
+                label="Nouveau dossier"
+                disabled={readOnly || !onCreateFolder}
+                onClick={() => {
+                  opened.current = "field";
+                  startNaming(menuFolder, "folder");
                 }}
               />
               <Separator className="my-1" />

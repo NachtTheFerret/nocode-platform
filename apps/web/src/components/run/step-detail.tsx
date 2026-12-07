@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { Tabs } from "@base-ui/react/tabs";
+import { useMemo, useState } from "react";
 
 import type { AdminRun, AdminRunStepsItem, AdminStep } from "#src/api/generated/api.schemas";
 import { CodeView } from "#src/components/code-view";
@@ -8,6 +9,7 @@ import { ErrorPanel } from "#src/components/error-panel";
 import { Loading, QueryState } from "#src/components/load-state";
 import { StepRoleIcon, StepStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
+import { TabList } from "#src/components/ui/page-tabs";
 import { plural } from "#src/lib/format";
 import { useStep } from "#src/lib/run-queries";
 import { isMoving, roleOf, STEP_ROLE, statusOf, stepStatus } from "#src/lib/runs";
@@ -50,6 +52,9 @@ export function StepDetail({
     run.status,
   );
   const file = `${runId.slice(0, 8)}-${stepKey.replaceAll(/[^\w.-]+/g, "_")}`;
+  // The tab of the values the reader picked: it holds from step to step, to read their outputs
+  // one after the other. None picked, each step opens on its own (`StepValues`).
+  const [value, setValue] = useState<StepValue>();
   // The blocks of the step read before, while this one loads.
   const previous = step.isPlaceholderData;
   return (
@@ -99,7 +104,12 @@ export function StepDetail({
               <Loading>Chargement de l'étape…</Loading>
             </div>
             <div aria-hidden inert className="invisible space-y-3">
-              <StepBlocks data={ghostOf(stepKey, summary)} file={file} />
+              <StepBlocks
+                data={ghostOf(stepKey, summary)}
+                file={file}
+                value={value}
+                onValue={setValue}
+              />
             </div>
           </div>
         ) : (
@@ -112,7 +122,9 @@ export function StepDetail({
             }
           >
             {/* One step, one set of blocks: the folds and the selection of a step are its own. */}
-            {(data) => <StepBlocks key={data.key} data={data} file={file} />}
+            {(data) => (
+              <StepBlocks key={data.key} data={data} file={file} value={value} onValue={setValue} />
+            )}
           </QueryState>
         )}
       </div>
@@ -164,7 +176,77 @@ function ghostOf(key: string, summary: AdminRunStepsItem | undefined): AdminStep
   };
 }
 
-function StepBlocks({ data, file }: { data: AdminStep; file: string }) {
+/** The value of a step shown: what it worked on, or what it gave. */
+type StepValue = "input" | "output";
+
+const VALUE_TABS = [
+  { value: "input", label: "Entrée" },
+  { value: "output", label: "Sortie" },
+] as const satisfies readonly { value: StepValue; label: string }[];
+
+/** A panel of a tab: not a stop of the keyboard when its value is, one when it only says why not. */
+const PANEL = "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/**
+ * What a step worked on and what it gave, one at a time under two tabs (lot 4 of the big test: one
+ * under the other, they pushed its error out of sight). Until the reader picks one, a step opens on
+ * what it gave once it gave it, else on what it worked on: a failed step on its input, a finished
+ * one on its output.
+ */
+function StepValues({
+  data,
+  file,
+  value,
+  onValue,
+}: {
+  data: AdminStep;
+  file: string;
+  value: StepValue | undefined;
+  onValue: (value: StepValue) => void;
+}) {
+  const shown = value ?? (data.output === null ? "input" : "output");
+  return (
+    <Tabs.Root value={shown} onValueChange={(next: StepValue) => onValue(next)}>
+      <TabList label="Valeurs de l'étape" tabs={VALUE_TABS} className="mb-3" />
+      <Tabs.Panel value="input" tabIndex={data.input === null ? 0 : -1} className={PANEL}>
+        {data.input === null ? (
+          <p className={PLACEHOLDER}>Le journal n'a pas gardé ce sur quoi elle a travaillé.</p>
+        ) : (
+          <CodeView
+            value={data.input}
+            title="Ce sur quoi elle a travaillé"
+            filename={`${file}-input`}
+          />
+        )}
+      </Tabs.Panel>
+      <Tabs.Panel value="output" tabIndex={data.output === null ? 0 : -1} className={PANEL}>
+        {data.output === null ? (
+          <p className={PLACEHOLDER}>
+            {isMoving(data.status)
+              ? "Elle n'a encore rien rendu."
+              : data.status === "failed"
+                ? "Elle a échoué sans rien rendre."
+                : "Elle n'a rien rendu."}
+          </p>
+        ) : (
+          <CodeView value={data.output} title="Ce qu'elle a rendu" filename={`${file}-output`} />
+        )}
+      </Tabs.Panel>
+    </Tabs.Root>
+  );
+}
+
+function StepBlocks({
+  data,
+  file,
+  value,
+  onValue,
+}: {
+  data: AdminStep;
+  file: string;
+  value: StepValue | undefined;
+  onValue: (value: StepValue) => void;
+}) {
   const empty =
     !data.event &&
     data.match === null &&
@@ -211,15 +293,8 @@ function StepBlocks({ data, file }: { data: AdminStep; file: string }) {
           filename={`${file}-match`}
         />
       )}
-      {data.input !== null && (
-        <CodeView
-          value={data.input}
-          title="Ce sur quoi elle a travaillé"
-          filename={`${file}-input`}
-        />
-      )}
-      {data.output !== null && (
-        <CodeView value={data.output} title="Ce qu'elle a rendu" filename={`${file}-output`} />
+      {(data.input !== null || data.output !== null) && (
+        <StepValues data={data} file={file} value={value} onValue={onValue} />
       )}
       {data.error !== null && <ErrorPanel error={data.error} title="Son erreur" />}
       {empty && <p className={PLACEHOLDER}>Le journal n'a rien gardé d'autre de cette étape.</p>}

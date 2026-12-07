@@ -96,6 +96,110 @@ describe("the page of a run", () => {
     await expect.element(screen.getByRole("textbox", { name: "Entrée" })).toBeVisible();
   });
 
+  it("shows what a step worked on and what it gave under two tabs, on what it gave first", async () => {
+    worker.use(
+      getReadEnvironmentStepMockHandler(({ params }) => ({
+        ...step,
+        key: String(params.key),
+        status: "completed",
+        error: null,
+        input: { step: String(params.key) },
+        output: { given: String(params.key) },
+      })),
+    );
+    const screen = await renderApp(`${page}?step=reserve`);
+    const values = screen.getByRole("tablist", { name: "Valeurs de l'étape" });
+
+    await expect
+      .element(values.getByRole("tab", { name: "Sortie" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByText("Ce qu'elle a rendu")).toBeVisible();
+    expect(screen.getByText("Ce sur quoi elle a travaillé").query()).toBeNull();
+
+    await values.getByRole("tab", { name: "Entrée" }).click();
+    await expect.element(screen.getByText("Ce sur quoi elle a travaillé")).toBeVisible();
+    expect(screen.getByText("Ce qu'elle a rendu").query()).toBeNull();
+    // The tab picked holds from step to step, though the next one gave something too.
+    await screen.router.navigate({ to: ".", search: { step: "label" }, replace: true });
+    await expect
+      .poll(() => blockOf("Ce sur quoi elle a travaillé")?.textContent)
+      .toContain('"label"');
+    expect(screen.getByText("Ce qu'elle a rendu").query()).toBeNull();
+  });
+
+  it("opens a failed step on what it worked on, says it gave nothing, and keeps its error in sight", async () => {
+    const screen = await renderApp(page);
+    const values = screen.getByRole("tablist", { name: "Valeurs de l'étape" });
+
+    await expect
+      .element(values.getByRole("tab", { name: "Entrée" }))
+      .toHaveAttribute("aria-selected", "true");
+    await values.getByRole("tab", { name: "Sortie" }).click();
+    await expect.element(screen.getByText("Elle a échoué sans rien rendre.")).toBeVisible();
+    await expect.element(screen.getByText("Son erreur")).toBeVisible();
+  });
+
+  it("says a running step gave nothing yet", async () => {
+    const reserve = run.steps[0]!;
+    worker.use(
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        status: "running",
+        finishedAt: null,
+        error: null,
+        steps: [{ ...reserve, status: "running", finishedAt: null }],
+      }),
+      getReadEnvironmentStepMockHandler({
+        ...step,
+        key: "reserve",
+        status: "running",
+        finishedAt: null,
+        error: null,
+      }),
+    );
+    const screen = await renderApp(`${page}?step=reserve`);
+    const values = screen.getByRole("tablist", { name: "Valeurs de l'étape" });
+
+    await values.getByRole("tab", { name: "Sortie" }).click();
+    await expect.element(screen.getByText("Elle n'a encore rien rendu.")).toBeVisible();
+  });
+
+  it("draws no tabs for a step with neither input nor output", async () => {
+    worker.use(
+      getReadEnvironmentStepMockHandler({
+        ...step,
+        key: "paid",
+        kind: "wait",
+        role: "wait",
+        status: "completed",
+        attempts: 1,
+        wakeAt: "2026-11-17T10:00:00.000Z",
+        finishedAt: "2026-11-10T10:00:05.000Z",
+        input: null,
+        output: null,
+        error: null,
+        event: "payment.received",
+      }),
+    );
+    const screen = await renderApp(`${page}?step=paid`);
+
+    await expect.element(screen.getByText("payment.received")).toBeVisible();
+    expect(screen.getByRole("tablist", { name: "Valeurs de l'étape" }).query()).toBeNull();
+  });
+
+  it("goes from one tab of the values to the other with the arrows", async () => {
+    const screen = await renderApp(page);
+    const values = screen.getByRole("tablist", { name: "Valeurs de l'étape" });
+    await expect.element(values.getByRole("tab", { name: "Entrée" })).toBeVisible();
+
+    values.getByRole("tab", { name: "Entrée" }).element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+
+    await expect.element(values.getByRole("tab", { name: "Sortie" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Elle a échoué sans rien rendre.")).toBeVisible();
+  });
+
   it("opens an emission, whose key the URL carries encoded", async () => {
     const key = "label.emit:order.labelled#1";
     const asked: string[] = [];

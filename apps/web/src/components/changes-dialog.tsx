@@ -1,6 +1,6 @@
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
-import { commitDraftsSchema } from "@repo/schemas";
+import { bytesOfBase64, commitDraftsSchema } from "@repo/schemas";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
@@ -226,6 +226,10 @@ export function ChangesDialog({
       return statusOf(drafted.error) === 404
         ? { state: "gone", what: "draft" }
         : { state: "failed", error: drafted.error, retry: () => void drafted.refetch() };
+    }
+    // Bytes in base64 (an image replaced, a binary file moved): no lines to compare.
+    if (drafted.data.encoding === "base64") {
+      return { state: "binary", size: bytesOfBase64(drafted.data.content ?? "") };
     }
     let before = "";
     if (draft.kind !== "added") {

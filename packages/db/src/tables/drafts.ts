@@ -15,8 +15,13 @@ export const draftsTable = snakeCase.table(
     branch: text().notNull(),
     /** In the repository, with `/`. */
     path: text().notNull(),
-    /** Its text; null: the file is deleted. */
+    /** Its text, or its bytes in base64 (`encoding`); null: the file is deleted. */
     content: text(),
+    /**
+     * How `content` holds the file: `utf-8`, its text, or `base64`, the bytes of a binary file (an
+     * image replaced in the editor), which only the console's own views read.
+     */
+    encoding: text().$type<"utf-8" | "base64">().notNull().default("utf-8"),
     /** The commit of the branch it was started from, or last merged with. */
     base: text().notNull(),
     /** The blob of the file at `base`; null: a new file. */

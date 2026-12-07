@@ -228,10 +228,22 @@ export class Repository {
 
   /**
    * The element files of a branch, known by their suffix (`.workflow.ts`…), and its NestJS modules,
-   * as text: what the element index reads. Read in one `git cat-file --batch`; a file over
-   * `limits.bytes`, one that is not UTF-8, and those past `limits.files` are left out.
+   * as text: what the element index reads.
    */
-  async elementSources(branch: string, limits: { files: number; bytes: number }) {
+  elementSources(branch: string, limits: { files: number; bytes: number }) {
+    return this.textFiles(branch, (path) => kindOfPath(path) !== undefined, limits);
+  }
+
+  /**
+   * The files of a branch that `keep` keeps, as text, never under `node_modules`. Read in one
+   * `git cat-file --batch`; a file over `limits.bytes`, one that is not UTF-8, and those past
+   * `limits.files` are left out.
+   */
+  async textFiles(
+    branch: string,
+    keep: (path: string) => boolean,
+    limits: { files: number; bytes: number },
+  ) {
     const head = await this.requireHead(branch);
     const { stdout } = await this.git(["ls-tree", "-r", "-z", "--long", head], {
       maxOutput: 64 * 1024 * 1024,
@@ -244,8 +256,7 @@ export class Repository {
         const tab = record.indexOf("\t");
         const [mode, kind, sha, size] = record.slice(0, tab).split(/\s+/);
         const path = record.slice(tab + 1);
-        const element = kindOfPath(path) !== undefined;
-        if (kind !== "blob" || mode === "120000" || !element || path.includes("node_modules/"))
+        if (kind !== "blob" || mode === "120000" || path.includes("node_modules/") || !keep(path))
           return [];
         return [{ path, sha: objectId(sha!), size: Number(size) }];
       });
@@ -272,7 +283,7 @@ export class Repository {
             text: new TextDecoder("utf-8", { fatal: true }).decode(content),
           });
         } catch {
-          // Not text: an element file is TypeScript, so this one is left out.
+          // Not text, which is all this reads: left out.
         }
       }
     }

@@ -20,6 +20,37 @@ const triggerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("unknown") }),
 ]);
 
+/** A bound of a number, of the length of a text, of a list: inclusive unless `exclusive`. */
+const boundSchema = z.object({ value: z.number(), exclusive: z.literal(true).optional() });
+
+/**
+ * A field of a zod schema (G3), as element-index reads it. Flat: the fields of an object follow
+ * it, each with the path of where it is (`parent`), so that the schema holds no recursion.
+ */
+const schemaFieldSchema = z.object({
+  name: z.string(),
+  /** `items[]`, `address.geo`. */
+  parent: z.string().optional(),
+  type: z.enum(["text", "number", "boolean", "date", "enum", "object", "code"]),
+  array: z.literal(true).optional(),
+  optional: z.literal(true).optional(),
+  /** `email`, `url`, `uuid`, `date`, `datetime`, `ip`, or the zod name of another format. */
+  format: z.string().optional(),
+  min: boundSchema.optional(),
+  max: boundSchema.optional(),
+  int: z.literal(true).optional(),
+  multipleOf: z.number().optional(),
+  pattern: z.string().optional(),
+  items: z.object({ min: z.number().optional(), max: z.number().optional() }).optional(),
+  values: z.array(z.string()).optional(),
+  /** What the code checks that no setting says: `.refine(isWorkday)`. */
+  rules: z.array(z.object({ name: z.string(), code: z.string() })).optional(),
+  defaultCode: z.string().optional(),
+  /** Its zod, as written. */
+  code: z.string(),
+  at: locationSchema,
+});
+
 const common = {
   path: z.string(),
   at: locationSchema,
@@ -52,6 +83,13 @@ export const indexedElementSchema = z.discriminatedUnion("kind", [
     name: z.string().optional(),
     description: z.string().optional(),
     fields: z.array(z.string()),
+    /** Its schema read field by field, when it is a `z.object({ … })` of plain properties. */
+    schema: z
+      .object({
+        fields: z.array(schemaFieldSchema),
+        rules: z.array(z.object({ name: z.string(), code: z.string() })).optional(),
+      })
+      .optional(),
   }),
   z.object({
     ...common,

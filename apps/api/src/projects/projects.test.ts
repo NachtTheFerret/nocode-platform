@@ -2740,6 +2740,68 @@ describe("the repository of a project", () => {
       .expect(404);
   });
 
+  it("relays the schema of an event field by field, as the executor read it (G3)", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const before = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    await executor.commit(id, {
+      branch: "main",
+      parent: before.body.head,
+      message: "feat(api): order.placed",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [
+        {
+          path: "apps/api/src/orders/events/order-placed.event.ts",
+          content: `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+export const orderPlacedEvent = defineEvent(
+  "order.placed",
+  z.object({ order_id: z.uuid(), lines: z.array(z.object({ sku: z.string() })).min(1) }),
+);
+`,
+        },
+      ],
+    });
+
+    const index = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    const event = index.body.elements.find((element: { kind: string }) => element.kind === "event");
+    // Flat, each field with what the table shows and its code: none of it left out on the way.
+    expect(event.schema).toEqual({
+      fields: [
+        {
+          name: "order_id",
+          type: "text",
+          format: "uuid",
+          code: "z.uuid()",
+          at: expect.any(Object),
+        },
+        {
+          name: "lines",
+          type: "object",
+          array: true,
+          items: { min: 1 },
+          code: "z.array(z.object({ sku: z.string() })).min(1)",
+          at: expect.any(Object),
+        },
+        {
+          name: "sku",
+          parent: "lines[]",
+          type: "text",
+          code: "z.string()",
+          at: expect.any(Object),
+        },
+      ],
+    });
+    expect(event.fields).toEqual(["order_id", "lines"]);
+  });
+
   it("formats a file of the editor as its project does, with the settings of its branch", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

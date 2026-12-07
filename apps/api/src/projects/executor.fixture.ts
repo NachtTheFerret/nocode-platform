@@ -210,6 +210,21 @@ export class FakeExecutor implements Public<ExecutorClient> {
     };
   }
 
+  /** The bytes of a file: those of its text, as the fake holds only text. */
+  async raw(projectId: string, branch: string, path: string) {
+    this.record("raw", projectId);
+    const content = this.files(projectId, branch).get(path);
+    if (content === undefined) throw new ExecutorError(404, "not_found", `No file ${path}`);
+    return {
+      branch,
+      path,
+      sha: FakeExecutor.blob(content),
+      size: Buffer.byteLength(content),
+      commit: this.workspace(projectId).branches.get(branch)!,
+      content: Buffer.from(content).toString("base64"),
+    };
+  }
+
   /** The index as the executor gives it: read from the files of the branch, without outlines. */
   async index(projectId: string, branch: string) {
     this.record("index", projectId);

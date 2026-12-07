@@ -3,13 +3,16 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Inject,
   Param,
   Post,
   Put,
   Query,
+  Res,
   SerializeOptions,
+  StreamableFile,
   UseFilters,
 } from "@nestjs/common";
 import {
@@ -20,6 +23,9 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
+  ApiPayloadTooLargeResponse,
+  ApiProduces,
+  ApiResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
 } from "@nestjs/swagger";
@@ -36,6 +42,7 @@ import {
   repositoryErrorSchema,
   repositoryFileSchema,
   repositoryPathQuerySchema,
+  repositoryRawQuerySchema,
   repositorySchema,
   repositoryTreeSchema,
 } from "@repo/schemas";
@@ -48,6 +55,33 @@ import { RepositoryService } from "#src/projects/repository.service";
 const projectParams = z.object({ projectId: z.uuid() });
 
 const error = repositoryErrorSchema.meta({ id: "RepositoryError" });
+
+/**
+ * The type an image of a branch is served as, by its extension, to show it: none that can run a
+ * script, as SVG can. Any other file is served as bytes to save.
+ */
+const IMAGE_TYPES = new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["bmp", "image/bmp"],
+  ["ico", "image/x-icon"],
+]);
+
+/** What the route of the bytes sets on its answer: no more of Express than that. */
+interface RawAnswer {
+  setHeader(name: string, value: string): unknown;
+  status(code: number): unknown;
+}
+
+/** `Content-Disposition` with a file's name: plain ASCII for old readers, UTF-8 for the others. */
+function disposition(kind: "inline" | "attachment", name: string) {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
 
 /** A route on the repository of a project: what the executor or the remote may answer. */
 const OnTheRepository = () =>
@@ -209,6 +243,51 @@ export class RepositoryController {
     query: z.output<typeof repositoryPathQuerySchema>,
   ) {
     return this.repositories.file(projectId, query.branch, query.path);
+  }
+
+  /**
+   * The bytes of a file of a branch, whatever they hold (V3-fichier-ordinaire): an image the
+   * console shows, a file it downloads. Its blob is its ETag: an image shown again is not sent
+   * again. Bytes of a user's repository are never run by the page: no type is guessed from them
+   * (nosniff), an image is one of `IMAGE_TYPES`, anything else is a file to save, and the
+   * sandbox of its CSP holds a page opened at its address.
+   */
+  @Get("raw")
+  @OnTheRepository()
+  @ApiProduces("application/octet-stream", ...new Set(IMAGE_TYPES.values()))
+  @ApiOkResponse({
+    description: "The bytes of the file",
+    schema: { type: "string", format: "binary" },
+  })
+  @ApiResponse({ status: 304, description: "The browser has these bytes already (its ETag)" })
+  @ApiPayloadTooLargeResponse({ description: "A file over 20 MB", standardSchema: error })
+  async readRepositoryRaw(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Query({ schema: repositoryRawQuerySchema })
+    query: z.output<typeof repositoryRawQuerySchema>,
+    @Headers("if-none-match") seen: string | undefined,
+    @Res({ passthrough: true }) answer: RawAnswer,
+  ) {
+    const raw = await this.repositories.raw(projectId, query.branch, query.path);
+    const etag = `"${raw.sha}"`;
+    answer.setHeader("ETag", etag);
+    answer.setHeader("Cache-Control", "private, no-cache");
+    answer.setHeader("X-Content-Type-Options", "nosniff");
+    answer.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+    if (seen?.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag)) {
+      answer.status(304);
+      return undefined;
+    }
+    const name = raw.path.slice(raw.path.lastIndexOf("/") + 1);
+    const type = IMAGE_TYPES.get(name.slice(name.lastIndexOf(".") + 1).toLowerCase());
+    return new StreamableFile(raw.bytes, {
+      type: type ?? "application/octet-stream",
+      disposition: disposition(
+        type && query.download === undefined ? "inline" : "attachment",
+        name,
+      ),
+      length: raw.bytes.length,
+    });
   }
 
   /** A file of the editor as its project's formatter leaves it, after a visual edit (ADR 0019). */

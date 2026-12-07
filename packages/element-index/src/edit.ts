@@ -37,6 +37,12 @@ export type Imported = Required<Reference>;
 export type NewPart =
   | { kind: "step"; name: string; does: "code" }
   | { kind: "step"; name: string; does: "http"; method: string; url: string }
+  /**
+   * A step that reads, inserts or updates a row of `table` (F-tiroirs-donnees), in Drizzle as the
+   * generator writes it: a read takes the first row, kept in a variable of the step's name; an
+   * insert takes the defaults; an update changes nothing yet. Its drawer gives the rest.
+   */
+  | { kind: "step"; name: string; does: "read" | "insert" | "update"; table: Imported }
   | { kind: "sleep"; key: string; duration: string }
   | { kind: "wait"; key: string; event: Imported; timeout?: string }
   | { kind: "emit"; event: Imported }

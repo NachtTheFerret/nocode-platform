@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyChanges, type Edit, editWorkflow, methodCode, readFile } from "./index";
+import { applyChanges, type Edit, editWorkflow, methodCode, type NewPart, readFile } from "./index";
 import type { IndexedWorkflow, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
 
@@ -680,6 +680,133 @@ return orderRow;`);
     });
     expect(editWorkflow(PATH, STOCK, method("return 1;")(check))).toEqual({
       refused: "Cette partie n'est pas une étape.",
+    });
+  });
+});
+
+describe("a database step the writer adds (V3-ajouter-etape, « Données »)", () => {
+  const orders = { local: "ordersTable", from: "@repo/db" };
+  const step = (does: "read" | "insert" | "update", name: string, table = orders): NewPart => ({
+    kind: "step",
+    name,
+    does,
+    table,
+  });
+  /** The text once `part` is added after the step `key`, or why it was refused. */
+  const add = (part: NewPart, key: string, text = STOCK) => {
+    const result = editWorkflow(PATH, text, {
+      kind: "insert",
+      place: { after: atOf(text, key) },
+      part,
+    });
+    return "refused" in result ? { refused: result.refused } : applyChanges(text, result.changes);
+  };
+  const added = (part: NewPart, key: string, text = STOCK) => {
+    const result = add(part, key, text);
+    if (typeof result !== "string") throw new Error(result.refused);
+    return result;
+  };
+
+  it("adds a read, an insert and an update of a table, read again as such", () => {
+    // A read keeps its row under its name, for the steps after it.
+    const read = added(step("read", "row", { local: "productsTable", from: "@repo/db" }), "mark");
+    expect(read).toContain(
+      '    await this.mark(order.id, "paid");\n    const row = await this.row();\n',
+    );
+    expect(read).toContain(
+      "  @Step()\n  async row() {\n    const [row] = await this.db.select().from(productsTable).limit(1);\n    return row ?? null;\n  }\n}\n",
+    );
+    expect(databaseOf(read, "row")).toMatchObject({
+      operation: "read",
+      table: { local: "productsTable" },
+      where: { conditions: [] },
+    });
+    // A table the file does not import yet is imported with the others of its package.
+    const insert = added(
+      step("insert", "insertRow", { local: "customersTable", from: "@repo/db" }),
+      "mark",
+    );
+    expect(insert).toContain("    await this.insertRow();\n");
+    expect(insert).toContain("    await this.db.insert(customersTable).values({});\n");
+    expect(lineWith(insert, '"@repo/db"')).toBe(
+      'import { customersTable, type Db, ordersTable, productsTable } from "@repo/db";',
+    );
+    expect(databaseOf(insert, "insertRow")).toMatchObject({ operation: "insert" });
+    // An update with no condition and no column yet: Drizzle sets nothing, and refuses to.
+    const update = added(step("update", "updateRows"), "mark");
+    expect(update).toContain("    await this.db.update(ordersTable).set({});\n");
+    expect(databaseOf(update, "updateRows")).toMatchObject({
+      operation: "update",
+      where: { conditions: [] },
+    });
+  });
+
+  it("injects the database in a class that has none, in a constructor added or its own", () => {
+    const PLAIN = `import { Step } from "@repo/workflow";
+
+import { Workflow } from "#src/workflows/workflow.decorator";
+
+@Workflow({ slug: "plain", name: "Plain", version: 1, trigger: { type: "manual" } })
+export class PlainWorkflow {
+  async run() {
+    await this.note();
+  }
+
+  @Step()
+  async note() {}
+}
+`;
+    expect(added(step("read", "row"), "note", PLAIN)).toBe(`import { Inject } from "@nestjs/common";
+import { type Db, ordersTable } from "@repo/db";
+import { Step } from "@repo/workflow";
+
+import { Workflow } from "#src/workflows/workflow.decorator";
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
+
+@Workflow({ slug: "plain", name: "Plain", version: 1, trigger: { type: "manual" } })
+export class PlainWorkflow {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run() {
+    await this.note();
+    const row = await this.row();
+  }
+
+  @Step()
+  async note() {}
+
+  @Step()
+  async row() {
+    const [row] = await this.db.select().from(ordersTable).limit(1);
+    return row ?? null;
+  }
+}
+`);
+    // Its own constructor takes one more parameter.
+    const injected = PLAIN.replace(
+      "  async run() {",
+      "  constructor(private readonly invoices: Invoices) {}\n\n  async run() {",
+    );
+    const written = added(step("insert", "insertRow"), "note", injected);
+    expect(written).toContain(
+      "  constructor(private readonly invoices: Invoices, @Inject(WORKFLOW_DB) private readonly db: Db) {}\n",
+    );
+    expect(databaseOf(written, "insertRow")).toMatchObject({ operation: "insert" });
+  });
+
+  it("refuses a read whose name run has, a table that is no name, and a field db of another type", () => {
+    // `input` is no method: what refuses it is run, which has it.
+    expect(add(step("read", "input"), "mark")).toEqual({
+      refused: "run a déjà une variable input.",
+    });
+    expect(
+      add(step("insert", "insertRow", { local: "orders table", from: "@repo/db" }), "mark"),
+    ).toEqual({
+      refused: "« orders table » n'est pas le nom d'une table.",
+    });
+    const other = STOCK.replace("private readonly db: Db", "private readonly db: Other");
+    expect(add(step("insert", "insertRow"), "order", other)).toEqual({
+      refused: "La classe a déjà un champ db : ajoutez l'étape dans la vue Code.",
     });
   });
 });

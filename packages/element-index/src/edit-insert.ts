@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { NewPart, PartPlace } from "./edit";
-import { ensureImport, importsFor } from "./edit-imports";
+import { ensureImport, importsFor, syncImports } from "./edit-imports";
 import { checkMethodName, checkSiblings, checkVariable, prefixAt } from "./edit-names";
 import {
   checkDuration,
@@ -10,6 +10,7 @@ import {
   checkMethod,
   checkStatus,
   codeStatement,
+  IDENTIFIER,
   indentOf,
   linesOf,
   quoted,
@@ -19,7 +20,7 @@ import {
   type Writer,
 } from "./edit-writer";
 import type { WorkflowIn } from "./read-file";
-import { argumentsOf, children, ifBranches } from "./syntax";
+import { argumentsOf, children, ifBranches, importedBy } from "./syntax";
 import type { OutlineNode } from "./types";
 import { functionParts } from "./workflow";
 
@@ -73,8 +74,72 @@ export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
     if (target.block) insertFirst(writer, target.block, target.outer, lines);
     else addClause(writer, target.clause, target.after, target.outer, lines);
   }
-  if (part.kind === "step" && workflow.body) addStepMethod(writer, workflow, part);
-  for (const [name, module] of importsFor(part)) ensureImport(writer, name, module);
+  const imports = importsFor(part);
+  if (part.kind === "step" && workflow.body) {
+    const field = isDatabaseStep(part) ? databaseField(writer, workflow, imports) : undefined;
+    addStepMethod(writer, workflow, part, field);
+  }
+  // The names of one module in one change: two changes of the same braces would overlap. In the
+  // order of their modules: new lines at one place are written in the order they are made.
+  const byModule = new Map<string, string[]>();
+  for (const [name, module] of imports) {
+    byModule.set(module, [...(byModule.get(module) ?? []), name]);
+  }
+  for (const [module, names] of [...byModule].toSorted(([a], [b]) => a.localeCompare(b))) {
+    if (names.length === 1) ensureImport(writer, names[0] as string, module);
+    else syncImports(writer, [], names, module);
+  }
+}
+
+type DatabaseStep = Extract<NewPart, { does: "read" | "insert" | "update" }>;
+
+const isDatabaseStep = (part: NewPart): part is DatabaseStep =>
+  part.kind === "step" &&
+  (part.does === "read" || part.does === "insert" || part.does === "update");
+
+/** Where the workflows of an application take the database, as the generator imports it. */
+const WORKFLOWS_MODULE = "#src/workflows/workflows.module";
+/** What the database is typed with, and where from. */
+const DATABASE_TYPE = "Db";
+const DATABASE_MODULE = "@repo/db";
+
+/**
+ * The field of the class typed `Db` that a database step queries: the one it has, or `db`,
+ * injected by its constructor as the generator writes it, in a constructor added before `run` or
+ * as a parameter of its own. What that needs imported goes into `imports`.
+ */
+function databaseField(writer: Writer, workflow: WorkflowIn, imports: [string, string][]) {
+  const { klass } = workflow;
+  for (const [name, type] of klass.fields) if (type.local === DATABASE_TYPE) return name;
+  const name = "db";
+  if (klass.fields.has(name) || klass.methods.has(name)) {
+    refuse("La classe a déjà un champ db : ajoutez l'étape dans la vue Code.");
+  }
+  const parameter = `@Inject(WORKFLOW_DB) private readonly ${name}: ${DATABASE_TYPE}`;
+  const body = writer.classOf(workflow);
+  const constructor = body.getChildren("MethodDeclaration").find((method) => {
+    const named = method.getChild("PropertyDefinition");
+    return named !== null && writer.source.of(named) === "constructor";
+  });
+  const list = constructor?.getChild("ParamList");
+  if (list) {
+    const last = children(list).at(-1);
+    const at = last ? last.to : list.from + 1;
+    writer.change(at, at, last ? `, ${parameter}` : parameter);
+  } else {
+    const run = writer.runOf(workflow);
+    const line = writer.lineAt(run.from);
+    writer.change(line.from, line.from, `${indentOf(line.text)}constructor(${parameter}) {}\n\n`);
+  }
+  imports.push(["Inject", "@nestjs/common"], ["WORKFLOW_DB", WORKFLOWS_MODULE]);
+  // A type only: the file may import it already, unused until now.
+  const typed = writer.source.top
+    .getChildren("ImportDeclaration")
+    .some((declaration) =>
+      importedBy(declaration).some((node) => writer.source.of(node) === DATABASE_TYPE),
+    );
+  if (!typed) imports.push([`type ${DATABASE_TYPE}`, DATABASE_MODULE]);
+  return name;
 }
 
 /** The `run` a new part goes in; a step written as a method goes only in a class. */
@@ -104,6 +169,13 @@ function checkPart(
       if (workflow.body) checkMethodName(writer, workflow, part.name);
       siblings(part.name);
       if (part.does === "http") checkMethod(part.method);
+      if (isDatabaseStep(part)) {
+        if (!IDENTIFIER.test(part.table.local)) {
+          refuse(`« ${part.table.local} » n'est pas le nom d'une table.`);
+        }
+        // What a read gives is kept under its name, for the steps after it.
+        if (part.does === "read") checkVariable(writer, part.name, scope, run, imported);
+      }
       break;
     case "sleep":
       checkKey(part.key);
@@ -138,7 +210,9 @@ function checkPart(
 function statementLines(part: NewPart): string[] {
   switch (part.kind) {
     case "step":
-      return [`await this.${part.name}();`];
+      return part.does === "read"
+        ? [`const ${part.name} = await this.${part.name}();`]
+        : [`await this.${part.name}();`];
     case "sleep":
       return [`await sleep(${quoted(part.duration)}, { key: ${quoted(part.key)} });`];
     case "wait": {
@@ -329,6 +403,8 @@ function addStepMethod(
   writer: Writer,
   workflow: WorkflowIn,
   part: Extract<NewPart, { kind: "step" }>,
+  /** The field typed `Db` a database step queries. */
+  field: string | undefined,
 ) {
   const { unit } = writer;
   const after =
@@ -337,14 +413,37 @@ function addStepMethod(
     refuse("Ce workflow n'a pas de méthode run.");
   const member = indentOf(writer.lineAt(after.from).text);
   const inner = member + unit;
-  const lines =
-    part.does === "http"
-      ? [
-          `async ${part.name}() {`,
-          `${unit}return httpRequest({ method: ${quoted(part.method)}, url: ${quoted(part.url)} });`,
-          "}",
-        ]
-      : [`async ${part.name}() {}`];
+  const body = (...statements: string[]) => [
+    `async ${part.name}() {`,
+    ...statements.map((statement) => `${unit}${statement}`),
+    "}",
+  ];
+  const db = `this.${field}`;
+  let lines: string[];
+  switch (part.does) {
+    case "http":
+      lines = body(
+        `return httpRequest({ method: ${quoted(part.method)}, url: ${quoted(part.url)} });`,
+      );
+      break;
+    // The first row, or null: the journal keeps what a step gives, and keeps no undefined.
+    case "read":
+      lines = body(
+        `const [row] = await ${db}.select().from(${part.table.local}).limit(1);`,
+        "return row ?? null;",
+      );
+      break;
+    case "insert":
+      lines = body(`await ${db}.insert(${part.table.local}).values({});`);
+      break;
+    // No condition yet: its drawer says so. Drizzle refuses to set nothing, so it changes no row
+    // before a column is given.
+    case "update":
+      lines = body(`await ${db}.update(${part.table.local}).set({});`);
+      break;
+    default:
+      lines = [`async ${part.name}() {}`];
+  }
   const written = ["@Step()", ...lines]
     .map((line) => `\n${line.startsWith(unit) ? inner + line.slice(unit.length) : member + line}`)
     .join("");

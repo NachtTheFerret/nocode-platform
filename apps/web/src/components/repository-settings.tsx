@@ -62,6 +62,8 @@ export function repositoryRefusal(error: unknown) {
       return "Introuvable : la branche n'existe pas, ou plus.";
     case "branch_protected":
       return "Lecture seule : branche protégée.";
+    case "file_exists":
+      return "Ce fichier existe déjà sur la branche, ou en brouillon.";
     case "dev_unavailable":
       return "Le serveur d'exécution n'a pas de base pour Dev : réglez DEV_DATABASE_URL et DEV_VALKEY_URL.";
     default:

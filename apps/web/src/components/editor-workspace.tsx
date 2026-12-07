@@ -1,6 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
-import { GitCommitHorizontal } from "lucide-react";
+import { GitCommitHorizontal, Plus } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useListDrafts } from "#src/api/generated/api";
@@ -11,17 +11,19 @@ import { ElementIndexPanel } from "#src/components/element-index";
 import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
 import { QueryState } from "#src/components/load-state";
+import { NewWorkflowDialog } from "#src/components/new-workflow-dialog";
 import { PageHeading } from "#src/components/page-heading";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { SearchPanel, type SearchRequest } from "#src/components/search-panel";
 import { TestMode } from "#src/components/test-mode/test-mode";
 import { Button } from "#src/components/ui/button";
+import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
-import { foldersAbove, languageOf } from "#src/lib/files";
+import { folderOf, foldersAbove, languageOf } from "#src/lib/files";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { projectEditorLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
@@ -78,6 +80,10 @@ export function EditorWorkspace({
     () => new Set(path ? foldersAbove(path) : []),
   );
   const [changes, setChanges] = useState(false);
+  const [creating, setCreating] = useState(false);
+  // The folder of the row last gone to in the tree: where a new element goes, before that of
+  // the file open.
+  const [place, setPlace] = useState<string>();
   // Each draft of the open file given up in Changements: the pane shows the file as read again.
   const [discards, setDiscards] = useState(0);
   const branchId = useId();
@@ -110,6 +116,8 @@ export function EditorWorkspace({
   const [openedFor, setOpenedFor] = useState(path);
   if (path !== openedFor) {
     setOpenedFor(path);
+    // A file opened from elsewhere (a search, a link): its folder is the place again.
+    setPlace(undefined);
     if (path) {
       const missing = foldersAbove(path).filter((folder) => !expanded.has(folder));
       if (missing.length > 0) setExpanded(new Set([...expanded, ...missing]));
@@ -194,7 +202,20 @@ export function EditorWorkspace({
           onValueChange={(next) => setSide(next as Side)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <TabList label="Volets de l'explorateur" tabs={SIDES} className="shrink-0 px-1" />
+          <div className="flex shrink-0 items-center gap-1 border-b pr-1">
+            <TabList
+              label="Volets de l'explorateur"
+              tabs={SIDES}
+              className="min-w-0 flex-1 border-b-0 px-1"
+            />
+            <IconButton
+              label="Nouveau workflow"
+              disabled={drafts.data === undefined || protectedBy !== undefined}
+              onClick={() => setCreating(true)}
+            >
+              <Plus aria-hidden />
+            </IconButton>
+          </div>
           {/* Both stay mounted: the tree keeps its place, the search its text and its lines. */}
           <Tabs.Panel
             ref={filesPanel}
@@ -218,6 +239,7 @@ export function EditorWorkspace({
                 })
               }
               onOpen={onOpen}
+              onPlace={setPlace}
             />
           </Tabs.Panel>
           <Tabs.Panel
@@ -311,6 +333,20 @@ export function EditorWorkspace({
           }}
           onDiscarded={(file) => {
             if (file === path) setDiscards((count) => count + 1);
+          }}
+        />
+      )}
+      {drafts.data && (
+        <NewWorkflowDialog
+          projectId={project.id}
+          branch={branch}
+          folder={place ?? (path ? folderOf(path) : "")}
+          drafts={drafts.data}
+          open={creating}
+          onOpenChange={setCreating}
+          onCreated={(file) => {
+            setCreating(false);
+            onOpen(file);
           }}
         />
       )}

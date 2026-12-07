@@ -26,4 +26,29 @@ describe("draftQueue", () => {
     expect(job).toHaveBeenCalledOnce();
     unsubscribe();
   });
+
+  it("tells when no write is on its way nor waits, a failed one included (V3-nouvel-element)", async () => {
+    const queue = draftQueue("boutique", "main", "idle.ts");
+    await expect(queue.idle()).resolves.toBeUndefined();
+
+    const order: string[] = [];
+    let end = () => {};
+    queue.save(
+      () =>
+        new Promise<void>((resolve) => {
+          end = resolve;
+        }),
+    );
+    // A save that waits behind the one on its way: idle only once it ran too, and failed.
+    queue.save(async () => {
+      order.push("second");
+      throw new Error("Down");
+    });
+    const idle = queue.idle().then(() => order.push("idle"));
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    end();
+    await idle;
+    expect(order).toEqual(["second", "idle"]);
+  });
 });

@@ -30,6 +30,7 @@ class DraftQueue {
   private state: DraftSaveState = IDLE;
   private locked = false;
   private readonly listeners = new Set<() => void>();
+  private readonly drained: (() => void)[] = [];
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -42,6 +43,16 @@ class DraftQueue {
   };
 
   readonly read = () => this.state;
+
+  /**
+   * Resolves once no write is on its way nor waits, whichever way they went: a writer that reads
+   * the draft then, to change it elsewhere than in its pane (a new element listed in its module),
+   * reads the latest text, not one a save would then write over.
+   */
+  idle() {
+    if (!this.running && this.waiting === undefined) return Promise.resolve();
+    return new Promise<void>((resolve) => this.drained.push(resolve));
+  }
 
   /** A merge is on its way: no pane of the file takes an edit, the one that merges or another. */
   readonly merging = () => this.locked;
@@ -122,6 +133,7 @@ class DraftQueue {
     }
     this.running = false;
     this.set(this.listeners.size > 0 ? outcome : IDLE);
+    for (const resolve of this.drained.splice(0)) resolve();
   }
 
   private set(state: DraftSaveState) {

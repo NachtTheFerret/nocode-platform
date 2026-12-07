@@ -1,8 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { FolderGit2, Monitor, Play, SearchX, ServerOff, X } from "lucide-react";
+import { useEffect, useEffectEvent } from "react";
 import { z } from "zod";
 
-import { useGetRepository } from "#src/api/generated/api";
+import { useGetRepository, useReadElementIndex } from "#src/api/generated/api";
 import type { Project } from "#src/api/generated/api.schemas";
 import { EditorWorkspace } from "#src/components/editor-workspace";
 import { useProjectOf } from "#src/components/environment-state";
@@ -23,6 +24,8 @@ export const Route = createFileRoute("/projects/$project/editor/")({
     path: z.string().optional().catch(undefined),
     /** The test mode: Local, driven from the editor (ADR 0020). */
     test: z.boolean().optional().catch(undefined),
+    /** A workflow to open, by its slug: the file of its newest version in the branch. */
+    workflow: z.string().optional().catch(undefined),
   }),
   component: EditorPage,
 });
@@ -83,6 +86,7 @@ function EditorPage() {
           project={project}
           branch={search.branch}
           path={search.path}
+          workflow={search.workflow}
           test={search.test === true}
         />
       ) : (
@@ -98,11 +102,13 @@ function RepositoryGate({
   project,
   branch,
   path,
+  workflow,
   test,
 }: {
   project: Project;
   branch: string | undefined;
   path: string | undefined;
+  workflow: string | undefined;
   test: boolean;
 }) {
   const navigate = Route.useNavigate();
@@ -203,6 +209,21 @@ function RepositoryGate({
       </PageState>
     );
   }
+  if (workflow !== undefined && path === undefined) {
+    return (
+      <WorkflowFile
+        project={project}
+        branch={shown}
+        workflow={workflow}
+        onFound={(file) =>
+          void navigate({
+            search: (previous) => ({ ...previous, workflow: undefined, path: file }),
+            replace: true,
+          })
+        }
+      />
+    );
+  }
   return (
     <EditorWorkspace
       project={project}
@@ -213,5 +234,71 @@ function RepositoryGate({
       onOpen={(file) => void navigate({ search: (previous) => ({ ...previous, path: file }) })}
       onBranch={(name) => void navigate({ search: (previous) => ({ ...previous, branch: name }) })}
     />
+  );
+}
+
+/**
+ * The file of a workflow asked by its slug (a link of the console): its newest version, as the
+ * index of the branch finds it; the editor opens it in place of the address that asked. Not in
+ * the branch, it says so.
+ */
+function WorkflowFile({
+  project,
+  branch,
+  workflow,
+  onFound,
+}: {
+  project: Project;
+  branch: string;
+  workflow: string;
+  onFound: (path: string) => void;
+}) {
+  const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
+  const file = index.data?.elements
+    .flatMap((element) =>
+      element.kind === "workflow" && element.slug === workflow ? [element] : [],
+    )
+    .toSorted((a, b) => b.version - a.version)
+    .at(0)?.path;
+  // Once: the caller's handler is new at each render, the file is not.
+  const found = useEffectEvent(onFound);
+  useEffect(() => {
+    if (file !== undefined) {
+      found(file);
+    }
+  }, [file]);
+  const editor = (
+    <Link {...projectEditorLink(project.slug, { branch })} className={buttonVariants()}>
+      Ouvrir l'éditeur
+    </Link>
+  );
+  if (index.data && file === undefined) {
+    return (
+      <PageState
+        icon={SearchX}
+        heading={<PageHeading>Workflow introuvable</PageHeading>}
+        actions={editor}
+      >
+        <p>
+          Le workflow <InlineCode>{workflow}</InlineCode> n'est pas dans la branche{" "}
+          <InlineCode>{branch}</InlineCode>.
+        </p>
+      </PageState>
+    );
+  }
+  if (!index.data && index.isError) {
+    return (
+      <PageLoadError
+        heading={<PageHeading>Éditeur</PageHeading>}
+        onRetry={() => void index.refetch()}
+      >
+        Les éléments de la branche n'ont pas pu se lire : le fichier de {workflow} ne se trouve pas.
+      </PageLoadError>
+    );
+  }
+  return (
+    <PageBody width="form">
+      <Loading>Recherche du workflow {workflow}…</Loading>
+    </PageBody>
   );
 }

@@ -428,7 +428,8 @@ export function ValueEditor({
     const active = document.activeElement;
     if (active !== null && active !== document.body) return;
     const there =
-      document.getElementById(id) ?? group.current?.querySelector<HTMLElement>("select, input");
+      document.getElementById(id) ??
+      group.current?.querySelector<HTMLElement>("select, input, textarea");
     there?.focus();
   }, [current, id]);
   // The fields of the names, asked of TypeScript at the focus of the reference.
@@ -459,7 +460,7 @@ export function ValueEditor({
       refocus.current = true;
     }
   };
-  const keys = (event: React.KeyboardEvent<HTMLInputElement>, list: ListState = CLOSED) => {
+  const keys = (event: React.KeyboardEvent<HTMLElement>, list: ListState = CLOSED) => {
     if (event.key === "Enter") {
       // A name chosen in the list: picking it writes it, and only it.
       if (list.highlighted) return;
@@ -595,7 +596,6 @@ export function ValueEditor({
           complete={complete}
           value={drafts.expression}
           placeholder="input.amount > 100"
-          className="font-mono"
           onValue={(expression) => draft({ expression })}
           onBlur={leave}
           onKeyDown={(event) => keys(event)}

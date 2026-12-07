@@ -608,22 +608,22 @@ describe("the completion of an expression", () => {
     await expect.poll(() => onCommit.mock.calls).toEqual([[{ expression: "input.amo" }]]);
   });
 
-  it("opens the list on Ctrl Espace in a value the formatter wrapped, as the field holds it on one line, and writes nothing for it", async () => {
+  it("opens the list on Ctrl Espace in a value the formatter wrapped, held on its lines, and writes nothing for it", async () => {
     const ts = typescript();
     const onCommit = vi.fn<Write>(async () => undefined);
     const screen = await render(
       <>
-        {completing(expression("input.a &&\n  input.bo"), ts.complete, onCommit)}
+        {completing(expression("input.a &&\r\n  input.bo"), ts.complete, onCommit)}
         <button type="button">Après</button>
       </>,
     );
     const field = screen.getByRole("textbox", { name: "Condition" });
-    // A text field drops the line breaks of its value.
-    await expect.element(field).toHaveValue("input.a &&  input.bo");
+    // On its lines, as the code has it: a break of a file written on Windows as the field's own.
+    await expect.element(field).toHaveValue("input.a &&\n  input.bo");
     await field.click();
-    await userEvent.keyboard("{End}{Control>} {/Control}");
+    await userEvent.keyboard("{Control>}{End}{/Control}{Control>} {/Control}");
     await expect.poll(() => ts.asked.length).toBe(1);
-    expect(ts.asked[0]!.question).toEqual({ typed: "input.a &&  input.bo", caret: 20 });
+    expect(ts.asked[0]!.question).toEqual({ typed: "input.a &&\n  input.bo", caret: 21 });
     ts.answer(["box", "boyz"]);
     await expect.poll(options).toEqual(["box", "boyz"]);
 
@@ -632,18 +632,18 @@ describe("the completion of an expression", () => {
     await pause(200);
     expect(onCommit).not.toHaveBeenCalled();
 
-    // Taken, a proposition goes in what the field holds.
+    // Taken, a proposition goes in what the field holds, on its line.
     await field.click();
-    await userEvent.keyboard("{End}{Control>} {/Control}");
+    await userEvent.keyboard("{Control>}{End}{/Control}{Control>} {/Control}");
     await expect.poll(() => ts.asked.length).toBe(2);
     ts.answer(["box", "boyz"]);
     await expect.poll(options).toEqual(["box", "boyz"]);
     await userEvent.keyboard("{ArrowDown}{Enter}");
-    await expect.element(field).toHaveValue("input.a &&  input.box");
+    await expect.element(field).toHaveValue("input.a &&\n  input.box");
     await userEvent.keyboard("{Enter}");
     await expect
       .poll(() => onCommit.mock.calls)
-      .toEqual([[{ expression: "input.a &&  input.box" }]]);
+      .toEqual([[{ expression: "input.a &&\n  input.box" }]]);
   });
 
   it("asks on Alt ` and Alt i on a Mac, where Ctrl Espace changes the input source, and not elsewhere", async () => {
@@ -681,6 +681,134 @@ describe("the completion of an expression", () => {
     expect(ts.asked[0]!.question).toEqual({ typed: "input['", caret: 7, trigger: "'" });
     ts.answer(["order_id"]);
     await expect.poll(options).toEqual(["order_id"]);
+  });
+});
+
+/** The box that scrolls around an element. */
+const scrollerOf = (element: Element) => {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (getComputedStyle(parent).overflowY === "auto") return parent;
+  }
+  throw new Error("No box scrolls around the element");
+};
+
+/** A colour as the browser computes it. */
+const colour = (value: string) => {
+  const probe = document.createElement("span");
+  probe.style.color = value;
+  document.body.append(probe);
+  const computed = getComputedStyle(probe).color;
+  probe.remove();
+  return computed;
+};
+
+/** The piece of text drawn in a group whose text is `text`, alone in its element. */
+const drawn = (group: Element, text: string) =>
+  [...group.querySelectorAll("span")].find(
+    (span) => span.children.length === 0 && span.textContent === text,
+  );
+
+/** How wide a text is in the font of a field (whose `font` Chrome may not give as one value). */
+const widthIn = (field: Element, text: string) => {
+  const measure = document.createElement("canvas").getContext("2d")!;
+  const style = getComputedStyle(field);
+  measure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return measure.measureText(text).width;
+};
+
+/** An expression of `count` lines, as the formatter wraps a long condition. */
+const linesOf = (count: number) =>
+  Array.from({ length: count }, (_, index) => `input.a${index}`).join(" &&\n");
+
+describe("the field of an expression (V3-valeur)", () => {
+  it("shows the expression in the colours of the code, under its own text typed in transparent", async () => {
+    const code = 'input.status === "paid" && input.amount > 100';
+    const screen = await render(completing(expression(code), undefined));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    const group = screen.getByRole("group", { name: "Condition", exact: true }).element();
+    await expect.element(field).toHaveValue(code);
+    await expect
+      .poll(() => {
+        const number = drawn(group, "100");
+        return number && getComputedStyle(number).color;
+      })
+      .toBe(colour("var(--code-number)"));
+    expect(getComputedStyle(drawn(group, '"paid"')!).color).toBe(colour("var(--code-string)"));
+    // The field's own text is there to be typed, not seen: each character of it lies on the same
+    // one in colour.
+    expect(getComputedStyle(field.element()).color).toBe("rgba(0, 0, 0, 0)");
+    const box = field.element().getBoundingClientRect();
+    const layer = drawn(group, "100")!.closest("[aria-hidden]")!.getBoundingClientRect();
+    expect(layer.toJSON()).toEqual(box.toJSON());
+    const number = drawn(group, "100")!.getBoundingClientRect();
+    expect(
+      Math.abs(number.left - box.left - widthIn(field.element(), code.slice(0, -3))),
+    ).toBeLessThan(1);
+  });
+
+  it("grows from one line to eight, then scrolls, its lines as tall as the text size makes them", async () => {
+    const screen = await render(completing(expression("input.a0"), undefined));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    const height = () => scrollerOf(field.element()).getBoundingClientRect().height;
+    await expect.element(field).toHaveValue("input.a0");
+    // 1.25rem: 20 px at the largest text size, where the browser's own is 16 px.
+    const line = Number.parseFloat(getComputedStyle(field.element()).lineHeight);
+    expect(line).toBe(
+      1.25 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+    );
+    expect(height()).toBe(line);
+
+    await screen.rerender(completing(expression(linesOf(3)), undefined));
+    await expect.element(field).toHaveValue(linesOf(3));
+    expect(height()).toBe(3 * line);
+
+    await screen.rerender(completing(expression(linesOf(12)), undefined));
+    await expect.element(field).toHaveValue(linesOf(12));
+    expect(height()).toBe(8 * line);
+    expect(scrollerOf(field.element()).scrollHeight).toBe(12 * line);
+  });
+
+  it("starts a line on Maj Entrée and writes on Entrée, the caret's line in view past eight", async () => {
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(completing(expression(""), undefined, onCommit));
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.click();
+    await userEvent.keyboard("input.a &&{Shift>}{Enter}{/Shift}input.b");
+    await expect.element(field).toHaveValue("input.a &&\ninput.b");
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // Typed past the eighth line, the box scrolls to the line of the caret, and back to the first.
+    for (let line = 0; line < 10; line += 1) {
+      await userEvent.keyboard("{Shift>}{Enter}{/Shift}&& x");
+    }
+    const box = scrollerOf(field.element());
+    expect(box.scrollTop).toBeGreaterThan(0);
+    expect(box.scrollTop).toBe(box.scrollHeight - box.clientHeight);
+    await userEvent.keyboard("{Control>}{Home}{/Control}");
+    await expect.poll(() => box.scrollTop).toBe(0);
+
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => onCommit.mock.calls)
+      .toEqual([[{ expression: `input.a &&\ninput.b${"\n&& x".repeat(10)}` }]]);
+  });
+
+  it("opens the list under the word being typed, as it stands on its line", async () => {
+    const ts = typescript();
+    const screen = await render(
+      completing(expression("input.amount > 100 &&\n  input."), ts.complete),
+    );
+    const field = screen.getByRole("textbox", { name: "Condition" });
+    await field.click();
+    await userEvent.keyboard("{Control>}{End}{/Control}{Control>} {/Control}");
+    await expect.poll(() => ts.asked.length).toBe(1);
+    ts.answer(["amount", "status"]);
+    await expect.poll(options).toEqual(["amount", "status"]);
+    const box = field.element().getBoundingClientRect();
+    const list = screen.getByRole("listbox").element().getBoundingClientRect();
+    // At the start of the word on the second line, not as far as the whole text on one line.
+    expect(Math.abs(list.left - box.left - widthIn(field.element(), "  input."))).toBeLessThan(1);
+    expect(list.top).toBeGreaterThanOrEqual(box.bottom);
   });
 });
 

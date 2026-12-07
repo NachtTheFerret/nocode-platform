@@ -373,8 +373,8 @@ function codeIn(text: string): { code: string; quote?: '"' | "'" } {
  * copy goes as typed, where TypeScript 7.0.2 offers nothing. No check of TypeScript's ranges can
  * back this up: in a copy sent as typed, TypeScript ends the string at the very quote found here,
  * so a range over the code before that quote ends where one over the rest of a literal being
- * edited does (`"in‸ progress"`). The stop at a line break follows JavaScript; the field never
- * sends one.
+ * edited does (`"in‸ progress"`). The stop at a line break follows JavaScript: in a value on
+ * several lines, a string ends with its line.
  */
 function closingAt(typed: string, caret: number) {
   const { code, quote } = codeIn(typed.slice(0, caret));

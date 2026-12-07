@@ -414,6 +414,15 @@ accepté de le dire ainsi.
   ainsi la condition d'un Si, ce que parcourt un Pour chaque, ce que rend un Rendre ou un Sortir du
   groupe, et la valeur avec laquelle une étape continue quand elle échoue. Le tiroir montre le code
   tel qu'il est écrit, pour le changer.
+- **La valeur des constantes** (P12 A, le 7 décembre 2026) : la pastille du nom d'une constante
+  simple porte sa valeur en gris (« `RISK_REVIEW = 70` »). Une constante simple est un `const` en
+  haut d'un fichier, un seul nom, de valeur un nombre (signé ou non), un texte ou un booléen, `as
+  const` ou non ; une liste, un objet, un calcul ou un gabarit qui insère une valeur n'en est pas
+  une, et son nom reste seul. Elle est déclarée dans le fichier du workflow, ou importée d'un fichier
+  du projet (`#src/…`, `./…`, `@repo/<paquet>/…`), lu sur la branche tel que commité ; un nom
+  déclaré dans le fichier l'emporte sur un nom importé. L'infobulle dit son commentaire (celui
+  juste au-dessus de la déclaration) et sa ligne ; un clic sur la pastille va à la déclaration.
+  Changer la valeur depuis le tiroir viendra plus tard.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

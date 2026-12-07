@@ -50,6 +50,7 @@ import { linkTargets } from "#src/components/element-links";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { AddPartMenu, type KnownEvent } from "#src/components/organigram/add-part-menu";
+import { ConstantsContext, useConstants } from "#src/components/organigram/constants";
 import {
   completerIn,
   positionAt,
@@ -390,6 +391,20 @@ export function FilePane({
   useEffect(() => {
     showCodeNow.current = showCode;
   });
+  // The constants the pills of the schemas name (P12 A), and the way to their declaration: here,
+  // or in the file they are imported from.
+  const constants = useConstants({ projectId: project.id, branch, path, outline });
+  const named = useMemo(
+    () => ({
+      constants,
+      open: (constant: { path: string; line: number; character: number }) => {
+        const at = { line: constant.line, character: constant.character };
+        if (constant.path === path) showCodeNow.current(at.line, at.character);
+        else onOpen?.(constant.path, at);
+      },
+    }),
+    [constants, path, onOpen],
+  );
   // Opened at a place (a definition, a reference): the code shows, its caret there. Once the text
   // is in the editor, as the file and its draft are read; once per place asked.
   const arriveAt = useEffectEvent(({ line, character }: CodeTarget) => {
@@ -873,23 +888,25 @@ export function FilePane({
           {/* Behind another tab, the chart waits: each write of a setting or of the documentation
               moves the whole outline, which it would draw again for nobody to see. */}
           <Activity mode={stepsHidden ? "hidden" : "visible"}>
-            {organigram ? (
-              <Organigram
-                {...chart}
-                {...(visual.addInRun && { adds: { near: visual.add, inRun: visual.addInRun } })}
-                locked={mergeLocked}
-              />
-            ) : (
-              <Pile
-                {...chart}
-                {...(visual.addInRun && {
-                  adds: { near: visual.add, inRun: visual.addInRun },
-                  onRename: (node: OutlineNode, name: string) =>
-                    visual.edit({ kind: "rename", at: node.at.from, name }),
-                })}
-                locked={mergeLocked}
-              />
-            )}
+            <ConstantsContext value={named}>
+              {organigram ? (
+                <Organigram
+                  {...chart}
+                  {...(visual.addInRun && { adds: { near: visual.add, inRun: visual.addInRun } })}
+                  locked={mergeLocked}
+                />
+              ) : (
+                <Pile
+                  {...chart}
+                  {...(visual.addInRun && {
+                    adds: { near: visual.add, inRun: visual.addInRun },
+                    onRename: (node: OutlineNode, name: string) =>
+                      visual.edit({ kind: "rename", at: node.at.from, name }),
+                  })}
+                  locked={mergeLocked}
+                />
+              )}
+            </ConstantsContext>
           </Activity>
           {visual.adding && (
             <AddPartMenu

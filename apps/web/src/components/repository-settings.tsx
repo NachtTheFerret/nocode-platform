@@ -471,12 +471,9 @@ function LinkRemote({ project }: { project: Project }) {
         }
       }}
     >
-      <p className="flex items-start gap-2 rounded-lg border border-status-waiting/50 bg-status-waiting/10 p-3 text-sm">
-        <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-status-waiting" />
-        <span>
-          <strong>Sans dépôt distant</strong> : le code n'existe que dans le serveur d'exécution.
-          Reliez un dépôt vide : l'outil y pousse toutes les branches.
-        </span>
+      {/* That the code has no remote, the state of the project says it in the header. */}
+      <p className="text-sm text-muted-foreground">
+        Reliez un dépôt vide : l'outil y pousse toutes les branches.
       </p>
       <RemoteFields
         url={remote.url}

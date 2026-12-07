@@ -5,6 +5,7 @@ import { ChevronRight, Menu } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { EnvironmentSwitch } from "#src/components/environment-switch";
+import { PageProjectStatus } from "#src/components/project-status";
 import { buttonVariants } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { accentOf } from "#src/lib/appearance";
@@ -86,18 +87,21 @@ export function ProductionMark({ name }: { name: string }) {
  * The bar at the top of a page, on one line at every width, the height every sticky offset reads
  * (`--header-h`): below `lg`, the button of the navigation; where the page is, as links, cut to
  * the parent and the page on a phone; the environment of the page, a production one standing out;
- * what acts on it. Its line spans the page, however wide the screen: the crumbs at its left, what
+ * on a page of a project, the state of the project; what acts on it. Its line spans the page, however wide the screen: the crumbs at its left, what
  * acts at its right. A page alone, with no crumb above it, shows no crumb: its heading names it.
  */
 export function PageHeader({
   crumbs,
   environment,
   actions,
+  local = false,
 }: {
   crumbs: Crumb[];
   /** The environment of the page: its colour is the accent of the header. */
   environment?: { name: string; color?: PlaceColor | null | undefined } | undefined;
   actions?: ReactNode;
+  /** The state of the project says whether Local answers too: the editor, which tests on it. */
+  local?: boolean;
 }) {
   const trail = crumbs.length > 1;
   return (
@@ -215,6 +219,7 @@ export function PageHeader({
             PROD
           </span>
         )}
+        <PageProjectStatus local={local} />
         {/* On a touch screen, the targets of 44 px of two buttons of 32 px do not overlap. */}
         {actions && (
           <div className="flex shrink-0 items-center gap-2 pointer-coarse:gap-3">{actions}</div>
@@ -228,27 +233,45 @@ export function PageHeader({
  * A link of the header to another page: its icon and its name, the icon alone on a phone (the
  * name stays, for a screen reader), so that two of them and the crumbs hold on one line at 360 px.
  * On a touch screen, its box is 32 px, clear of the edges of the bar (48 px), and its target 44 px
- * around it (`hit-area`), as the crumbs have.
+ * around it (`hit-area`), as the crumbs have. When it cannot be used now, it stays in sight, off,
+ * and says why.
  */
 export function HeaderAction({
   icon,
   label,
   link,
+  unavailable,
 }: {
   icon: ReactNode;
   label: string;
   link: LinkProps;
+  /** Why it cannot be used now: then off, the reason on hover and in its description. */
+  unavailable?: string | undefined;
 }) {
-  return (
-    <Link
-      {...link}
-      className={cn(
-        buttonVariants({ variant: "outline", size: "sm" }),
-        "hit-area max-md:size-8 max-md:px-0 pointer-coarse:h-8",
-      )}
-    >
+  const className = cn(
+    buttonVariants({ variant: "outline", size: "sm" }),
+    "hit-area max-md:size-8 max-md:px-0 pointer-coarse:h-8",
+  );
+  const content = (
+    <>
       {icon}
       <span className="max-md:sr-only">{label}</span>
+    </>
+  );
+  if (unavailable !== undefined) {
+    // `aria-disabled`, not `disabled`: the keyboard still reaches it, and its reason is read with
+    // it. Off, it takes no pointer: the reason shows on hover through what wraps it.
+    return (
+      <span title={unavailable} className="inline-flex">
+        <button type="button" aria-disabled="true" title={unavailable} className={className}>
+          {content}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <Link {...link} className={className}>
+      {content}
     </Link>
   );
 }

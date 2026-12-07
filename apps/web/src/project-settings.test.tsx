@@ -431,7 +431,14 @@ describe("the repository of a project", () => {
       .toBeVisible();
     await expect.element(section.getByText("par défaut")).toBeVisible();
     await expect.element(section.getByText("1a2b3c4")).toBeVisible();
-    await expect.element(section.getByText("Sans dépôt distant")).toBeVisible();
+    // That its code lives only there, the state of the project says it, in the header.
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "État du projet" })
+          .getByRole("link", { name: /^Sans dépôt distant : / }),
+      )
+      .toBeVisible();
     expect(sent).toEqual([{ start: "empty", defaultBranch: "dev" }]);
   });
 
@@ -488,7 +495,17 @@ describe("the repository of a project", () => {
 
     await expect.element(section.getByText("https://github.com/equipe/boutique.git")).toBeVisible();
     await expect.element(section.getByText("3f9a")).toBeVisible();
-    await expect.element(section.getByText("Sans dépôt distant")).not.toBeInTheDocument();
+    // The state of the project, in the header, says no more that the code has no remote.
+    await expect
+      .element(screen.getByRole("link", { name: /^Sans dépôt distant : / }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(
+        screen.getByRole("group", { name: "État du projet" }).getByRole("link", {
+          name: /^Dépôt distant : https:\/\/github\.com\/equipe\/boutique\.git/,
+        }),
+      )
+      .toBeVisible();
     expect(sent).toEqual([
       { url: "https://github.com/equipe/boutique.git", token: "ghp_a-token-3f9a" },
     ]);

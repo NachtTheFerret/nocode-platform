@@ -24,6 +24,7 @@ import {
   ApiParam,
   ApiServiceUnavailableResponse,
   ApiTags,
+  ApiUnprocessableEntityResponse,
 } from "@nestjs/swagger";
 import {
   branchNameSchema,
@@ -37,6 +38,8 @@ import {
   repositorySearchResultSchema,
   repositorySearchSchema,
   saveDraftSchema,
+  moveDraftSchema,
+  movedDraftsSchema,
   saveDraftsSchema,
   savedDraftsSchema,
 } from "@repo/schemas";
@@ -131,6 +134,33 @@ export class DraftsController {
     @Body({ schema: saveDraftsSchema }) body: z.output<typeof saveDraftsSchema>,
   ) {
     return this.drafts.saveMany(projectId, body);
+  }
+
+  /**
+   * Moves or renames a file as drafts (F-deplacer), all or none: the file at `to` with the text
+   * of `from`, which is deleted. The same move the other way undoes it.
+   */
+  @Post("drafts/move")
+  @HttpCode(200)
+  @OnTheDrafts()
+  @SerializeOptions({ schema: movedDraftsSchema })
+  @ApiOkResponse({ standardSchema: movedDraftsSchema.meta({ id: "MovedDrafts" }) })
+  @ApiConflictResponse({
+    description:
+      "The branch is the one of a protected environment (branch_protected), or the branch or a draft has a file at `to` (file_exists): nothing moves",
+    standardSchema: error,
+  })
+  @ApiUnprocessableEntityResponse({
+    description: "The file at `from` is not text: a draft cannot hold it",
+    standardSchema: error,
+  })
+  moveDraft(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: moveDraftSchema.meta({ id: "MoveDraft" }) }) body: z.output<
+      typeof moveDraftSchema
+    >,
+  ) {
+    return this.drafts.move(projectId, body);
   }
 
   @Delete("drafts")

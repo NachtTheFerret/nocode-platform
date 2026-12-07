@@ -3487,6 +3487,123 @@ describe("the drafts of a project", () => {
     });
   });
 
+  describe("files moved as drafts (F-deplacer)", () => {
+    const move = (id: string, from: string, to: string) =>
+      api().post(`/projects/${id}/repository/drafts/move`).send({ branch: "main", from, to });
+    const listed = async (id: string) => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts`)
+        .query({ branch: "main" })
+        .expect(200);
+      return body.drafts.map((draft: { path: string; kind: string }) => [draft.path, draft.kind]);
+    };
+    const draftOf = async (id: string, path: string) => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts/file`)
+        .query({ branch: "main", path })
+        .expect(200);
+      return body as { content: string | null; base: string; baseSha: string | null };
+    };
+
+    it("moves a file of the branch: its text to the new path, the old one deleted from the head", async () => {
+      const { id, head } = await started();
+      const readme = await read(id, "README.md");
+      const { body } = await move(id, "README.md", "docs/README.md").expect(200);
+      expect(body).toMatchObject({
+        from: { path: "README.md", content: null, base: head, baseSha: readme.sha },
+        to: { path: "docs/README.md", content: readme.content, base: head, baseSha: null },
+      });
+      expect(await listed(id)).toEqual([
+        ["README.md", "deleted"],
+        ["docs/README.md", "added"],
+      ]);
+    });
+
+    it("moves the text of its draft, and a file only a draft adds with its draft", async () => {
+      const { id, head } = await started();
+      const readme = await read(id, "README.md");
+      await save(id, {
+        path: "README.md",
+        content: "# Changé\n",
+        base: head,
+        baseSha: readme.sha,
+      }).expect(200);
+      await move(id, "README.md", "LISEZMOI.md").expect(200);
+      expect(await draftOf(id, "LISEZMOI.md")).toMatchObject({ content: "# Changé\n" });
+
+      await save(id, { path: "src/new.ts", content: "a\n", base: head, baseSha: null }).expect(200);
+      const { body } = await move(id, "src/new.ts", "src/old.ts").expect(200);
+      // Not on the branch: nothing to delete there.
+      expect(body.from).toBeNull();
+      expect(body.to).toMatchObject({ path: "src/old.ts", content: "a\n", baseSha: null });
+      expect(await listed(id)).toEqual([
+        ["LISEZMOI.md", "added"],
+        ["README.md", "deleted"],
+        ["src/old.ts", "added"],
+      ]);
+    });
+
+    it("is undone by the same move the other way, with the draft the file had", async () => {
+      const { id, head } = await started();
+      await move(id, "README.md", "docs/README.md").expect(200);
+      const { body } = await move(id, "docs/README.md", "README.md").expect(200);
+      // The branch's file, as it was: no draft left.
+      expect(body).toEqual({ from: null, to: null });
+      expect(await listed(id)).toEqual([]);
+
+      const readme = await read(id, "README.md");
+      await save(id, {
+        path: "README.md",
+        content: "# Changé\n",
+        base: head,
+        baseSha: readme.sha,
+      }).expect(200);
+      await move(id, "README.md", "docs/README.md").expect(200);
+      await move(id, "docs/README.md", "README.md").expect(200);
+      expect(await listed(id)).toEqual([["README.md", "modified"]]);
+      expect(await draftOf(id, "README.md")).toMatchObject({
+        content: "# Changé\n",
+        base: head,
+        baseSha: readme.sha,
+      });
+    });
+
+    it("moves nothing to a path the branch or a draft has", async () => {
+      const { id, head } = await started();
+      const onBranch = await move(id, "README.md", "turbo.json").expect(409);
+      expect(onBranch.body).toMatchObject({ problem: "file_exists" });
+      expect(onBranch.body.message).toContain("turbo.json");
+
+      await save(id, { path: "src/new.ts", content: "a\n", base: head, baseSha: null }).expect(200);
+      const drafted = await move(id, "README.md", "src/new.ts").expect(409);
+      expect(drafted.body).toMatchObject({ problem: "file_exists" });
+      expect(await listed(id)).toEqual([["src/new.ts", "added"]]);
+      expect(await draftOf(id, "src/new.ts")).toMatchObject({ content: "a\n" });
+    });
+
+    it("moves no file that is not there, or that a draft deletes", async () => {
+      const { id, head } = await started();
+      const missing = await move(id, "nowhere.ts", "somewhere.ts").expect(404);
+      expect(missing.body).toMatchObject({ problem: "not_found" });
+
+      const readme = await read(id, "README.md");
+      await save(id, { path: "README.md", content: null, base: head, baseSha: readme.sha }).expect(
+        200,
+      );
+      const deleted = await move(id, "README.md", "docs/README.md").expect(404);
+      expect(deleted.body).toMatchObject({ problem: "not_found" });
+      expect(await listed(id)).toEqual([["README.md", "deleted"]]);
+    });
+
+    it("refuses a move to the same path, or to a path the repository refuses", async () => {
+      const { id } = await started();
+      await move(id, "README.md", "README.md").expect(400);
+      await move(id, "README.md", "../README.md").expect(400);
+      await move(id, "README.md", "docs/").expect(400);
+      expect(await listed(id)).toEqual([]);
+    });
+  });
+
   describe("the search in the files of a branch", () => {
     const search = (id: string, body: object) =>
       api()
@@ -3719,6 +3836,24 @@ describe("the protected branches of a project", () => {
         branch: "main",
         drafts: [{ path: "src/new.workflow.ts", content: "x\n", base: head, baseSha: null }],
       })
+      .expect(409);
+    expect(body).toMatchObject({ problem: "branch_protected" });
+    const { body: drafts } = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(drafts.drafts).toEqual([]);
+  });
+
+  it("moves no file on the branch of a protected environment", async () => {
+    const { id } = await started();
+    await api()
+      .post(`/projects/${id}/environments`)
+      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
+      .expect(201);
+    const { body } = await api()
+      .post(`/projects/${id}/repository/drafts/move`)
+      .send({ branch: "main", from: "README.md", to: "docs/README.md" })
       .expect(409);
     expect(body).toMatchObject({ problem: "branch_protected" });
     const { body: drafts } = await api()

@@ -1,6 +1,8 @@
 import {
   MAX_APPLICATIONS,
+  MAX_PROJECT_TAGS,
   newApplicationSchema,
+  PROJECT_DESCRIPTION_MAX,
   renameApplicationSchema,
   renameProjectSchema,
   slugOf,
@@ -17,6 +19,7 @@ import {
   getListProjectsQueryKey,
   renameApplication,
   renameProject,
+  useListProjects,
 } from "#src/api/generated/api";
 import type { Application, Project, Projects } from "#src/api/generated/api.schemas";
 import { AppearanceFields } from "#src/components/appearance-fields";
@@ -195,17 +198,48 @@ export function ProjectSettings({ project }: { project: Project }) {
 
 type Write = ReturnType<typeof useWriteProject>;
 
+/** The tags as their field holds them, separated by commas: each trimmed, none empty. */
+const tagsOf = (value: string) =>
+  value
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag !== "");
+
+/** The groups the projects are filed in on the home page, by name. */
+function projectGroupsOf(projects: Project[]) {
+  return [...new Set(projects.flatMap((project) => project.group ?? []))].toSorted((a, b) =>
+    a.localeCompare(b),
+  );
+}
+
+/**
+ * The general settings of a project: its name, its icon and its colour; what its card on the home
+ * page says of it, a description, tags, and the group it is filed in.
+ */
 function NameSection({ project, write }: { project: Project; write: Write }) {
   const id = useId();
+  const projects = useListProjects();
   const [name, setName] = useState(project.name);
   const [look, setLook] = useState({ icon: project.icon, color: project.color });
-  const [error, setError] = useState<string>();
+  const [description, setDescription] = useState(project.description);
+  const [tags, setTags] = useState(project.tags.join(", "));
+  const [group, setGroup] = useState(project.group ?? "");
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
   const [saved, setSaved] = useState(false);
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const changed =
-    name !== project.name || look.icon !== project.icon || look.color !== project.color;
+    name !== project.name ||
+    look.icon !== project.icon ||
+    look.color !== project.color ||
+    description.trim() !== project.description ||
+    tagsOf(tags).join("\u0000") !== project.tags.join("\u0000") ||
+    (groupOf(group)?.trim() ?? null) !== project.group;
+  const typed = (set: (value: string) => void) => (value: string) => {
+    set(value);
+    setSaved(false);
+  };
   return (
     <form
       noValidate
@@ -215,13 +249,22 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
         event.preventDefault();
         setFailure(undefined);
         setSaved(false);
-        const parsed = renameProjectSchema.safeParse({ name, ...look });
+        const parsed = renameProjectSchema.safeParse({
+          name,
+          ...look,
+          description,
+          tags: tagsOf(tags),
+          group: groupOf(group),
+        });
         if (!parsed.success) {
-          setError(parsed.error.issues[0]?.message);
-          field.current?.focus();
+          const refused = fieldErrors(parsed.error.issues, ([first]) => String(first));
+          setErrors(refused);
+          if (refused.name !== undefined) {
+            field.current?.focus();
+          }
           return;
         }
-        setError(undefined);
+        setErrors({});
         setSending(true);
         try {
           const renamed = await renameProject(project.id, parsed.data);
@@ -230,7 +273,14 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
             name: renamed.name,
             icon: renamed.icon,
             color: renamed.color,
+            description: renamed.description,
+            tags: renamed.tags,
+            group: renamed.group,
           }));
+          // What was saved, as it was saved: trimmed.
+          setDescription(renamed.description);
+          setTags(renamed.tags.join(", "));
+          setGroup(renamed.group ?? "");
           setSaved(true);
         } catch (failed) {
           setFailure(refusalOf(failed as Error & { status?: number }));
@@ -240,23 +290,20 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
       }}
     >
       <h2 id={`${id}-title`} className="text-base font-semibold">
-        Nom
+        Général
       </h2>
       <div className="grid gap-4 @lg/page:grid-cols-2">
-        <Field data-invalid={error !== undefined}>
+        <Field data-invalid={errors.name !== undefined}>
           <FieldLabel htmlFor={`${id}-name`}>Nom</FieldLabel>
           <Input
             ref={field}
             id={`${id}-name`}
             value={name}
             autoComplete="off"
-            aria-invalid={error !== undefined}
-            onChange={(event) => {
-              setName(event.target.value);
-              setSaved(false);
-            }}
+            aria-invalid={errors.name !== undefined}
+            onChange={(event) => typed(setName)(event.target.value)}
           />
-          {error !== undefined && <FieldError errors={[{ message: error }]} />}
+          {errors.name !== undefined && <FieldError errors={[{ message: errors.name }]} />}
         </Field>
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-medium">Identifiant</span>
@@ -275,6 +322,67 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
           setSaved(false);
         }}
       />
+      <Field data-invalid={errors.description !== undefined}>
+        <FieldLabel htmlFor={`${id}-description`}>Description</FieldLabel>
+        <textarea
+          id={`${id}-description`}
+          value={description}
+          rows={2}
+          maxLength={PROJECT_DESCRIPTION_MAX}
+          placeholder="À quoi sert ce projet, en une phrase."
+          aria-invalid={errors.description !== undefined}
+          aria-describedby={`${id}-description-help`}
+          onChange={(event) => typed(setDescription)(event.target.value)}
+          className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/14"
+        />
+        <FieldDescription id={`${id}-description-help`}>
+          Sur la carte du projet, à l'accueil : deux lignes s'en lisent.
+        </FieldDescription>
+        {errors.description !== undefined && (
+          <FieldError errors={[{ message: errors.description }]} />
+        )}
+      </Field>
+      <div className="grid gap-4 @lg/page:grid-cols-2">
+        <Field data-invalid={errors.tags !== undefined}>
+          <FieldLabel htmlFor={`${id}-tags`}>Tags</FieldLabel>
+          <Input
+            id={`${id}-tags`}
+            value={tags}
+            autoComplete="off"
+            placeholder="client, e-commerce"
+            aria-invalid={errors.tags !== undefined}
+            aria-describedby={`${id}-tags-help`}
+            onChange={(event) => typed(setTags)(event.target.value)}
+          />
+          <FieldDescription id={`${id}-tags-help`}>
+            Séparés par des virgules, {MAX_PROJECT_TAGS} au plus : l'accueil filtre les projets par
+            tag.
+          </FieldDescription>
+          {errors.tags !== undefined && <FieldError errors={[{ message: errors.tags }]} />}
+        </Field>
+        <Field data-invalid={errors.group !== undefined}>
+          <FieldLabel htmlFor={`${id}-group`}>Groupe</FieldLabel>
+          <Input
+            id={`${id}-group`}
+            value={group}
+            list={`${id}-groups`}
+            autoComplete="off"
+            placeholder="Aucun"
+            aria-invalid={errors.group !== undefined}
+            aria-describedby={`${id}-group-help`}
+            onChange={(event) => typed(setGroup)(event.target.value)}
+          />
+          <datalist id={`${id}-groups`}>
+            {projectGroupsOf(projects.data?.projects ?? []).map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+          <FieldDescription id={`${id}-group-help`}>
+            L'accueil range les projets par groupe : un groupe existant, ou un nouveau.
+          </FieldDescription>
+          {errors.group !== undefined && <FieldError errors={[{ message: errors.group }]} />}
+        </Field>
+      </div>
       <FormError message={failure} />
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p role="status" className="text-sm text-muted-foreground">

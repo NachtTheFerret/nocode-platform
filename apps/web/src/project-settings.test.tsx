@@ -61,7 +61,115 @@ describe("the settings of a project", () => {
     await screen.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect.element(screen.getByText("Enregistré.")).toBeVisible();
-    expect(sent).toEqual([{ name: "Boutique en ligne", icon: null, color: null }]);
+    // The whole of « Général », the card's fields as they were.
+    expect(sent).toEqual([
+      {
+        name: "Boutique en ligne",
+        icon: null,
+        color: null,
+        description: "",
+        tags: [],
+        group: null,
+      },
+    ]);
+  });
+
+  it("says what the card of the project shows: a description, tags, a group among the others'", async () => {
+    const sent: unknown[] = [];
+    const atelier: Project = {
+      ...boutique,
+      id: "0198f0b2-0000-7000-8000-0000000000a2",
+      slug: "atelier",
+      name: "Atelier",
+      group: "Interne",
+    };
+    worker.use(
+      getListProjectsMockHandler({ projects: [boutique, atelier] }),
+      getRenameProjectMockHandler(async ({ request }) => {
+        const body = (await request.json()) as Partial<Project>;
+        sent.push(body);
+        return { ...boutique, ...body };
+      }),
+    );
+    const screen = await renderApp(settings);
+    const general = screen.getByRole("form", { name: "Général" });
+    await expect.element(general).toBeVisible();
+
+    await general
+      .getByRole("textbox", { name: "Description" })
+      .fill("  La boutique en ligne de la marque.  ");
+    await general.getByRole("textbox", { name: "Tags" }).fill(" client , e-commerce,, ");
+    const group = general.getByRole("combobox", { name: "Groupe" });
+    // The groups of the other projects, to pick one.
+    expect(
+      [...(group.element() as HTMLInputElement).list!.options].map((option) => option.value),
+    ).toEqual(["Interne"]);
+    await group.fill("Clients");
+    await general.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(general.getByText("Enregistré.")).toBeVisible();
+    expect(sent).toEqual([
+      {
+        name: "Boutique",
+        icon: null,
+        color: null,
+        description: "La boutique en ligne de la marque.",
+        tags: ["client", "e-commerce"],
+        group: "Clients",
+      },
+    ]);
+    // As they were saved.
+    await expect
+      .element(general.getByRole("textbox", { name: "Tags" }))
+      .toHaveValue("client, e-commerce");
+    await expect
+      .element(general.getByRole("textbox", { name: "Description" }))
+      .toHaveValue("La boutique en ligne de la marque.");
+  });
+
+  it("takes a project out of its group with an empty field", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, group: "Clients" }] }),
+      getRenameProjectMockHandler(async ({ request }) => {
+        sent.push(await request.json());
+        return { ...boutique, group: null };
+      }),
+    );
+    const screen = await renderApp(settings);
+    const general = screen.getByRole("form", { name: "Général" });
+    const group = general.getByRole("combobox", { name: "Groupe" });
+    await expect.element(group).toHaveValue("Clients");
+
+    await group.fill("");
+    await general.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(general.getByText("Enregistré.")).toBeVisible();
+    expect(sent).toMatchObject([{ group: null }]);
+  });
+
+  it.each([
+    ["two tags alike, whatever their case", "client, Client", "Deux tags identiques"],
+    ["a ninth tag", "a, b, c, d, e, f, g, h, i", "8 tags au plus"],
+    ["a tag too long", "x".repeat(25), "24 caractères au plus par tag"],
+  ])("refuses %s before asking", async (_name, tags, message) => {
+    let patches = 0;
+    worker.use(
+      getRenameProjectMockHandler(() => {
+        patches += 1;
+        return boutique;
+      }),
+    );
+    const screen = await renderApp(settings);
+    const general = screen.getByRole("form", { name: "Général" });
+    const field = general.getByRole("textbox", { name: "Tags" });
+
+    await field.fill(tags);
+    await general.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(general.getByText(message)).toBeVisible();
+    await expect.element(field).toHaveAttribute("aria-invalid", "true");
+    expect(patches).toBe(0);
   });
 
   it("refuses an empty name before asking", async () => {

@@ -190,7 +190,8 @@ describe("the navigation on a phone", () => {
 
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
     await expect.element(drawer.getByRole("link", { name: "Vue du projet" })).toBeVisible();
-    await expect.element(drawer.getByText("Réglages")).toBeVisible();
+    // The settings of the tool, at the bottom: those of the environment are named after it.
+    await expect.element(drawer.getByRole("link", { name: "Réglages", exact: true })).toBeVisible();
     await expect
       .element(drawer.getByRole("button", { name: "Fermer la navigation" }))
       .toBeVisible();

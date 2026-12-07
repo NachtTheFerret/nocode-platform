@@ -31,6 +31,7 @@ const created: Project = {
       name: "API principale",
       type: "api",
       group: null,
+      missingSince: null,
     },
     {
       id: "0198f0b2-0000-7000-8000-0000000000a3",
@@ -38,6 +39,7 @@ const created: Project = {
       name: "Site",
       type: "web",
       group: null,
+      missingSince: null,
     },
   ],
   environments: [

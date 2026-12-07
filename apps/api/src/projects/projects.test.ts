@@ -349,6 +349,28 @@ function shortenTheTimeout() {
 /** The API the projects of the tests declare. */
 const MAIN_API = { slug: "api", name: "API principale", type: "api" } as const;
 
+/** The package.json of an API of the tool, and of a site, as the platform reads their folder. */
+const AN_API = JSON.stringify({
+  dependencies: { "@nestjs/core": "^12.0.0", "@repo/workflow": "workspace:*" },
+});
+const A_SITE = JSON.stringify({ devDependencies: { vite: "^8.0.0" } });
+
+/**
+ * A commit on the default branch of a project, as a developer pushes it: files written, or
+ * deleted (null).
+ */
+async function push(executor: FakeExecutor, id: string, files: Record<string, string | null>) {
+  const workspace = executor.workspaces.get(id)!;
+  const branch = workspace.defaultBranch;
+  await executor.commit(id, {
+    branch,
+    parent: workspace.branches.get(branch) ?? null,
+    message: "chore: push",
+    author: { name: "Ada", email: "ada@example.com" },
+    changes: Object.entries(files).map(([path, content]) => ({ path, content })),
+  });
+}
+
 /** A key as the platform sealed it before keys were bound to their environment: format v1. */
 function sealedInVersion1(key: string) {
   const nonce = randomBytes(12);
@@ -471,7 +493,14 @@ describe("the projects of the platform and their environments", () => {
         group: null,
         createdAt: expect.any(String),
         applications: [
-          { id: expect.any(String), slug: "api", name: "API principale", type: "api", group: null },
+          {
+            id: expect.any(String),
+            slug: "api",
+            name: "API principale",
+            type: "api",
+            group: null,
+            missingSince: null,
+          },
         ],
         environments: [
           {
@@ -1570,25 +1599,21 @@ describe("the projects of the platform and their environments", () => {
       ]);
     });
 
-    it("refuses two applications of one identifier or one name, and a thirteenth", async () => {
+    it("refuses a project of two applications of one identifier or one name, or of thirteen", async () => {
       await api()
         .post("/projects")
         .send({ name: "Boutique", applications: [apiApp("api"), webApp("api", "Site")] })
         .expect(400);
       const twelve = Array.from({ length: 12 }, (_, index) => apiApp(`app${index}`));
-      const full = await projectWith({ name: "Plein", applications: twelve });
+      await projectWith({ name: "Plein", applications: twelve });
       const tooMany = Array.from({ length: 13 }, (_, index) => apiApp(`app${index}`));
 
       await api().post("/projects").send({ name: "Trop", applications: tooMany }).expect(400);
-      const refused = await api()
-        .post(`/projects/${full.id}/applications`)
-        .send(apiApp("thirteenth"))
-        .expect(400);
-
-      expect(refused.body.message).toBe("A project has 12 applications at most");
     });
 
-    it("adds, renames and removes an application, which every environment then forgets", async () => {
+    // Applications come from the folders apps/* of the repository: the platform adds none by hand
+    // (the folders are read in « the repository of a project › the applications read in apps/* »).
+    it("renames an application, and removes one without a folder, which every environment then forgets", async () => {
       const created = await projectWith({
         name: "Boutique",
         applications: [apiApp("api"), apiApp("shipping", "Expéditions")],
@@ -1602,31 +1627,24 @@ describe("the projects of the platform and their environments", () => {
       });
       const shipping = idOf(created, "shipping");
 
-      const { body: added } = await api()
-        .post(`/projects/${created.id}/applications`)
-        .send(webApp("site", "Site"))
-        .expect(201);
-      await api()
-        .post(`/projects/${created.id}/applications`)
-        .send(webApp("site", "Autre"))
-        .expect(409);
-      await api()
-        .post(`/projects/${created.id}/applications`)
-        .send(webApp("other", "Site"))
-        .expect(409);
       const { body: renamed } = await api()
         .patch(`/projects/${created.id}/applications/${shipping}`)
         .send({ name: "Livraisons" })
         .expect(200);
       await api()
         .patch(`/projects/${created.id}/applications/${shipping}`)
-        .send({ name: "Site" })
+        .send({ name: "api" })
         .expect(409);
+      // No repository: no folder to read, nothing to keep it.
       await api().delete(`/projects/${created.id}/applications/${shipping}`).expect(204);
       await api().delete(`/projects/${created.id}/applications/${shipping}`).expect(404);
 
-      expect(added).toMatchObject({ slug: "site", name: "Site", type: "web" });
-      expect(renamed).toMatchObject({ slug: "shipping", name: "Livraisons", type: "api" });
+      expect(renamed).toMatchObject({
+        slug: "shipping",
+        name: "Livraisons",
+        type: "api",
+        missingSince: null,
+      });
       expect(await deploymentOf(created.environments[0]!.id, shipping)).toBeUndefined();
       expect(await deploymentOf(created.environments[0]!.id, idOf(created, "api"))).toBeDefined();
     });
@@ -1641,10 +1659,6 @@ describe("the projects of the platform and their environments", () => {
       });
       const shipping = idOf(created, "shipping");
 
-      const { body: added } = await api()
-        .post(`/projects/${created.id}/applications`)
-        .send({ ...webApp("site", "Site"), group: "Vitrine" })
-        .expect(201);
       const { body: filed } = await api()
         .patch(`/projects/${created.id}/applications/${shipping}`)
         .send({ name: "Expéditions", group: "Logistique" })
@@ -1663,24 +1677,9 @@ describe("the projects of the platform and their environments", () => {
         .expect(400);
 
       expect(created.applications[0]).toMatchObject({ slug: "api", group: "Paiement" });
-      expect(added).toMatchObject({ slug: "site", group: "Vitrine" });
       expect(filed).toMatchObject({ name: "Expéditions", group: "Logistique" });
       expect(renamed).toMatchObject({ name: "Livraisons", group: "Logistique" });
       expect(alone).toMatchObject({ slug: "api", group: null });
-    });
-
-    it("never lets two applications added at once make a thirteenth", async () => {
-      const eleven = Array.from({ length: 11 }, (_, index) => apiApp(`app${index}`));
-      const created = await projectWith({ name: "Presque", applications: eleven });
-
-      const statuses = await Promise.all(
-        ["late-a", "late-b"].map(
-          async (slug) =>
-            (await api().post(`/projects/${created.id}/applications`).send(apiApp(slug))).status,
-        ),
-      );
-
-      expect(statuses.toSorted((a, b) => a - b)).toEqual([201, 400]);
     });
 
     it("adds an environment with what it deploys of each application, and refuses a form out of date", async () => {
@@ -2943,6 +2942,193 @@ export const orderPlacedEvent = defineEvent(
       .send({ branch: "main", path, content: "\u0001".repeat(MAX_DRAFT_LENGTH + 1) })
       .expect(400);
     expect(over.body.message).toEqual(["content: 2 Mo au plus"]);
+  });
+
+  describe("the applications read in apps/* (lot 3)", () => {
+    /** A project whose repository starts from the starter: its folder apps/shop. */
+    async function started(applications?: object[]) {
+      const id = await newProject(applications);
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+      return id;
+    }
+
+    const read = async (id: string) =>
+      (await api().get(`/projects/${id}/applications`).expect(200)).body as {
+        branch: string | null;
+        problem: string | null;
+        changed: boolean;
+        applications: {
+          id: string;
+          slug: string;
+          name: string;
+          type: string;
+          missingSince: string | null;
+        }[];
+        unrecognised: { folder: string; reason: string }[];
+      };
+
+    it("takes each folder of the default branch that reads as an application, and says why the others do not", async () => {
+      const id = await started([
+        { slug: "shop", name: "Boutique", type: "api" },
+        { slug: "ship", name: "shipping", type: "api" },
+      ]);
+      await push(executor, id, {
+        "apps/shipping/package.json": AN_API,
+        "apps/site/package.json": A_SITE,
+        "apps/docs/README.md": "# Docs\n",
+        "apps/Bad_Name/package.json": AN_API,
+        "apps/broken/package.json": "{",
+        "apps/list/package.json": "[]",
+        "apps/plain/package.json": JSON.stringify({ dependencies: { "@nestjs/core": "^12.0.0" } }),
+        "apps/notes.md": "Pas une application.\n",
+      });
+
+      const first = await read(id);
+      const trees = executor.calls.filter((call) => call.action === "tree").length;
+      const again = await read(id);
+
+      expect(first).toMatchObject({ branch: "main", problem: null, changed: true });
+      expect(
+        first.applications.map(({ slug, name, type, missingSince }) => ({
+          slug,
+          name,
+          type,
+          missing: missingSince !== null,
+        })),
+      ).toEqual([
+        { slug: "shop", name: "Boutique", type: "api", missing: false },
+        // Declared at the creation, with no folder in the starter.
+        { slug: "ship", name: "shipping", type: "api", missing: true },
+        // Named after its folder, or after it with a number when another has that name.
+        { slug: "shipping", name: "shipping 2", type: "api", missing: false },
+        { slug: "site", name: "site", type: "web", missing: false },
+      ]);
+      expect(first.unrecognised).toEqual([
+        {
+          folder: "Bad_Name",
+          reason: expect.stringMatching(/^Son nom ne peut pas être un identifiant/),
+        },
+        { folder: "broken", reason: "Son package.json n'est pas un objet JSON." },
+        { folder: "docs", reason: "Pas de package.json : ce dossier n'est pas une application." },
+        { folder: "list", reason: "Son package.json n'est pas un objet JSON." },
+        {
+          folder: "plain",
+          reason:
+            "Ni une API (@nestjs/core et @repo/workflow dans ses dépendances), ni un site (vite).",
+        },
+      ]);
+      // The branch has not moved: nothing is read again, nothing changes.
+      expect(again).toEqual({ ...first, changed: false });
+      expect(executor.calls.filter((call) => call.action === "tree").length).toBe(trees);
+      const { body } = await api().get("/projects").expect(200);
+      expect(body.projects[0].applications).toEqual(first.applications);
+    });
+
+    it("says an application missing while its folder is gone, and keeps its addresses until it comes back", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      const [shop] = (await read(id)).applications;
+      const { body: environment } = await api()
+        .post(`/projects/${id}/environments`)
+        .send({
+          name: "Staging",
+          deployments: [
+            {
+              application: shop!.id,
+              deployed: true,
+              url: "https://shop.example.com",
+              key: KEY,
+            },
+          ],
+        })
+        .expect(201);
+
+      await push(executor, id, { "apps/shop/package.json": null });
+      const gone = await read(id);
+      await push(executor, id, { "apps/shop/package.json": A_SITE });
+      const back = await read(id);
+
+      expect(gone.changed).toBe(true);
+      expect(gone.applications[0]!.missingSince).not.toBeNull();
+      expect(back.changed).toBe(true);
+      // Back, as a site now: the row follows its code, with its addresses.
+      expect(back.applications[0]).toMatchObject({ slug: "shop", type: "web", missingSince: null });
+      const deployments = await db
+        .select()
+        .from(deploymentsTable)
+        .where(eq(deploymentsTable.environmentId, environment.id));
+      expect(deployments.map((row) => row.url)).toEqual(["https://shop.example.com"]);
+    });
+
+    it("deletes an application only once its folder is gone", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      const [shop] = (await read(id)).applications;
+
+      const kept = await api().delete(`/projects/${id}/applications/${shop!.id}`).expect(409);
+      await push(executor, id, { "apps/shop/package.json": "{" });
+      // Its folder no longer reads as an application: the deletion reads it again first.
+      await api().delete(`/projects/${id}/applications/${shop!.id}`).expect(204);
+      const after = await read(id);
+
+      expect(kept.body.message).toBe(
+        "The default branch has its folder apps/shop: delete the folder first",
+      );
+      expect(after.applications).toEqual([]);
+      expect(after.unrecognised).toEqual([
+        { folder: "shop", reason: "Son package.json n'est pas un objet JSON." },
+      ]);
+    });
+
+    it("keeps the applications as last read without a repository, or with no executor answering", async () => {
+      const bare = await newProject();
+      const id = await started();
+      await read(id);
+      await push(executor, id, { "apps/shipping/package.json": AN_API });
+      executor.down = true;
+
+      const none = await read(bare);
+      const down = await read(id);
+
+      expect(none).toMatchObject({ branch: null, problem: "no_repository", changed: false });
+      expect(none.applications.map((application) => application.slug)).toEqual(["shop"]);
+      expect(down).toMatchObject({ branch: null, problem: "executor_unavailable", changed: false });
+      expect(down.applications.map((application) => application.slug)).toEqual(["shop"]);
+      executor.down = false;
+      await api().get(`/projects/${randomUUID()}/applications`).expect(404);
+    });
+
+    it("never makes a thirteenth application, nor two rows of one folder read twice at once", async () => {
+      const twelve = [
+        { slug: "shop", name: "Boutique", type: "api" },
+        ...Array.from({ length: 11 }, (_, index) => ({
+          slug: `app${index}`,
+          name: `App ${index}`,
+          type: "api",
+        })),
+      ];
+      const full = await started(twelve);
+      await push(executor, full, { "apps/extra/package.json": AN_API });
+      const id = await started();
+      await push(executor, id, { "apps/shipping/package.json": AN_API });
+
+      const refused = await read(full);
+      const both = await Promise.all([read(id), read(id)]);
+
+      expect(refused.applications).toHaveLength(12);
+      expect(refused.unrecognised).toEqual([
+        {
+          folder: "extra",
+          reason:
+            "Le projet a déjà 12 applications, le plus que l'outil tient : supprimez-en une qui n'a plus de dossier.",
+        },
+      ]);
+      for (const answer of both) {
+        expect(answer.applications.map((application) => application.slug)).toEqual([
+          "shop",
+          "shipping",
+        ]);
+      }
+      expect(both.filter((answer) => answer.changed)).toHaveLength(1);
+    });
   });
 
   describe("the settings of the formatter", () => {
@@ -4461,16 +4647,14 @@ describe("the Dev of a project", () => {
     expect(deploys(id)).toBe(2);
   });
 
-  it("deploys again when the project gets a new API, and leaves a project without Dev alone", async () => {
+  it("deploys again when the default branch gets a new API, and leaves a project without Dev alone", async () => {
     const { id } = await project();
     const { body: environment } = await api()
       .post(`/projects/${id}/environments`)
       .send(DEV)
       .expect(201);
-    await api()
-      .post(`/projects/${id}/applications`)
-      .send({ slug: "shipping", name: "Livraison", type: "api" })
-      .expect(201);
+    await push(executor, id, { "apps/shipping/package.json": AN_API });
+    await api().get(`/projects/${id}/applications`).expect(200);
     await vi.waitFor(() =>
       expect(executor.devs.get(id)!.apps.map((app) => app.id)).toEqual(["api", "shipping"]),
     );
@@ -4482,35 +4666,41 @@ describe("the Dev of a project", () => {
     ]);
 
     const other = await project();
-    await api()
-      .post(`/projects/${other.id}/applications`)
-      .send({ slug: "shipping", name: "Livraison", type: "api" })
-      .expect(201);
+    await push(executor, other.id, { "apps/shipping/package.json": AN_API });
+    await api().get(`/projects/${other.id}/applications`).expect(200);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(deploys(other.id)).toBe(0);
   });
 
-  it("deploys again when an API goes, and leaves Dev alone when a web app comes or goes", async () => {
+  it("deploys again when an API's folder goes, and leaves Dev alone when a site comes or goes", async () => {
     const { id } = await project();
     await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    const applications = async () =>
+      (await api().get(`/projects/${id}/applications`).expect(200)).body.applications as {
+        id: string;
+        slug: string;
+      }[];
 
-    // A web app, which Dev does not deploy yet.
-    const { body: blog } = await api()
-      .post(`/projects/${id}/applications`)
-      .send({ slug: "blog", name: "Blog", type: "web" })
-      .expect(201);
+    // A site, which Dev does not deploy yet; the starter has no folder for the declared one.
+    await push(executor, id, { "apps/blog/package.json": A_SITE });
+    await applications();
+    await push(executor, id, { "apps/blog/package.json": null });
+    const blog = (await applications()).find((application) => application.slug === "blog")!;
     await api().delete(`/projects/${id}/applications/${blog.id}`).expect(204);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(deploys(id)).toBe(1);
 
-    const { body: shipping } = await api()
-      .post(`/projects/${id}/applications`)
-      .send({ slug: "shipping", name: "Livraison", type: "api" })
-      .expect(201);
+    await push(executor, id, { "apps/shipping/package.json": AN_API });
+    await applications();
     await vi.waitFor(() => expect(deploys(id)).toBe(2));
-    await api().delete(`/projects/${id}/applications/${shipping.id}`).expect(204);
+    await push(executor, id, { "apps/shipping/package.json": null });
+    const shipping = (await applications()).find((application) => application.slug === "shipping")!;
     await vi.waitFor(() => expect(deploys(id)).toBe(3));
     expect(executor.devs.get(id)!.apps.map((app) => app.id)).toEqual(["api"]);
+    // Gone from Dev with its folder: deleted, it has nothing more to deploy.
+    await api().delete(`/projects/${id}/applications/${shipping.id}`).expect(204);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(deploys(id)).toBe(3);
   });
 
   it("deploys again after a new token whose fetch moved its branch", async () => {

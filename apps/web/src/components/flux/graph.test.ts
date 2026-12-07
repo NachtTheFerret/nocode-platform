@@ -22,15 +22,30 @@ const workflow = (
   versions: [{ version: 1, trigger, emits, waits }],
 });
 
-const api: Application = { id: id(1), slug: "api", name: "API", type: "api", group: null };
+const api: Application = {
+  id: id(1),
+  slug: "api",
+  name: "API",
+  type: "api",
+  group: null,
+  missingSince: null,
+};
 const shipping: Application = {
   id: id(2),
   slug: "shipping",
   name: "Expéditions",
   type: "api",
   group: null,
+  missingSince: null,
 };
-const site: Application = { id: id(3), slug: "site", name: "Vitrine", type: "web", group: null };
+const site: Application = {
+  id: id(3),
+  slug: "site",
+  name: "Vitrine",
+  type: "web",
+  group: null,
+  missingSince: null,
+};
 
 /** The applications given, deployed in Local: an order paid in the API wakes ship-order. */
 function graphOf(applications: Application[]): FluxGraph {

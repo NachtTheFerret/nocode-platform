@@ -372,6 +372,7 @@ describe("the sidebar on a touch screen", () => {
     name: `Application ${index + 1}`,
     type: "api" as const,
     group: null,
+    missingSince: null,
     state,
   }));
   const local = {

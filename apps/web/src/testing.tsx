@@ -124,6 +124,16 @@ const fallbacks = [
   http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
     HttpResponse.json({ applications: [] }),
   ),
+  // No repository yet: the applications are those of the project as the test gives it.
+  http.get("*/projects/:projectId/applications", () =>
+    HttpResponse.json({
+      branch: null,
+      problem: "no_repository",
+      changed: false,
+      applications: [],
+      unrecognised: [],
+    }),
+  ),
   // No repository yet; one made from scratch when asked.
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(noRepository)),
   http.put("*/projects/:projectId/repository", () =>

@@ -10,7 +10,7 @@ import {
   repositoriesTable,
 } from "@repo/db";
 import type { DevState } from "@repo/schemas";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
@@ -73,7 +73,13 @@ export class DevService {
     const apis = await tx
       .select({ id: applicationsTable.id, slug: applicationsTable.slug })
       .from(applicationsTable)
-      .where(and(eq(applicationsTable.projectId, projectId), eq(applicationsTable.type, "api")))
+      .where(
+        and(
+          eq(applicationsTable.projectId, projectId),
+          eq(applicationsTable.type, "api"),
+          isNull(applicationsTable.missingSince),
+        ),
+      )
       .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id));
     const existing = new Map(
       (
@@ -227,7 +233,13 @@ export class DevService {
           name: applicationsTable.name,
         })
         .from(applicationsTable)
-        .where(and(eq(applicationsTable.projectId, projectId), eq(applicationsTable.type, "api")))
+        .where(
+          and(
+            eq(applicationsTable.projectId, projectId),
+            eq(applicationsTable.type, "api"),
+            isNull(applicationsTable.missingSince),
+          ),
+        )
         .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id)),
     ]);
     const branch = dev?.branch ?? environment.branch ?? DEV_BRANCH;

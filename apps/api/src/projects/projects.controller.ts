@@ -39,6 +39,7 @@ import {
   adminStepSchema,
   adminWorkflowsSchema,
   applicationSchema,
+  applicationsReadSchema,
   createProjectSchema,
   environmentDeploymentsSchema,
   environmentErrorSchema,
@@ -46,7 +47,6 @@ import {
   environmentPlanSchema,
   environmentSchema,
   fluxLayoutSchema,
-  newApplicationSchema,
   newSavedViewSchema,
   projectSchema,
   projectsSchema,
@@ -64,6 +64,7 @@ import {
 import { z } from "zod";
 
 import { AdminClient, EnvironmentErrorFilter } from "#src/projects/admin-client";
+import { ApplicationsService } from "#src/projects/applications.service";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
 import { ExecutorErrorFilter } from "#src/projects/executor-client";
 import { ProjectsService } from "#src/projects/projects.service";
@@ -160,6 +161,7 @@ export class ProjectsController {
     @Inject(EnvironmentHealthService) private readonly health: EnvironmentHealthService,
     @Inject(ViewsService) private readonly views: ViewsService,
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
+    @Inject(ApplicationsService) private readonly applications: ApplicationsService,
   ) {}
 
   @Get()
@@ -193,23 +195,26 @@ export class ProjectsController {
     return this.projects.rename(projectId, body);
   }
 
-  /** An application of the project: its identifier and type are fixed, its name may change. */
-  @Post(":projectId/applications")
+  /**
+   * The applications of the project, read again in the folders `apps/*` of the default branch of
+   * its repository: a new folder takes a row, a row whose folder is gone stays, said missing.
+   * Without a repository, or with no executor answering, they are as last read.
+   */
+  @Get(":projectId/applications")
   @OnAProject("No such project", "projectId")
-  @SerializeOptions({ schema: applicationSchema })
-  @ApiCreatedResponse({ standardSchema: applicationSchema.meta({ id: "Application" }) })
-  @ApiConflictResponse({ description: "The project has an application of that identifier or name" })
-  addApplication(
+  @SerializeOptions({ schema: applicationsReadSchema })
+  @ApiOkResponse({ standardSchema: applicationsReadSchema.meta({ id: "ApplicationsRead" }) })
+  readApplications(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
-    @Body({ schema: newApplicationSchema }) body: z.output<typeof newApplicationSchema>,
   ) {
-    return this.projects.addApplication(projectId, body);
+    return this.applications.read(projectId);
   }
 
+  /** Its name and its group: its identifier and its type are its folder's. */
   @Patch(":projectId/applications/:applicationId")
   @OnAProject("No such application in this project", "projectId", "applicationId")
   @SerializeOptions({ schema: applicationSchema })
-  @ApiOkResponse({ standardSchema: applicationSchema })
+  @ApiOkResponse({ standardSchema: applicationSchema.meta({ id: "Application" }) })
   @ApiConflictResponse({ description: "The project has an application of that name" })
   renameApplication(
     @Param({ schema: applicationParams }) params: z.output<typeof applicationParams>,
@@ -218,14 +223,18 @@ export class ProjectsController {
     return this.projects.renameApplication(params.projectId, params.applicationId, body);
   }
 
+  /** An application whose folder the default branch no longer has. */
   @Delete(":projectId/applications/:applicationId")
   @HttpCode(204)
   @OnAProject("No such application in this project", "projectId", "applicationId")
   @ApiNoContentResponse({ description: "Removed: every environment forgets its address and key" })
+  @ApiConflictResponse({
+    description: "The default branch has its folder: delete the folder first",
+  })
   async deleteApplication(
     @Param({ schema: applicationParams }) params: z.output<typeof applicationParams>,
   ) {
-    await this.projects.removeApplication(params.projectId, params.applicationId);
+    await this.applications.remove(params.projectId, params.applicationId);
   }
 
   @Delete(":projectId")

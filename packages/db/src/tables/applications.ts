@@ -7,8 +7,11 @@ import { projectsTable } from "./projects";
 export const APPLICATION_TYPES = ["api", "web"] as const;
 
 /**
- * An application of a project, declared by hand until the platform reads the definition. Each
- * environment deploys it at an address of its own, or not at all (`deploymentsTable`).
+ * An application of a project: a folder `apps/<slug>` of the default branch of its repository,
+ * which the platform reads (ADR 0020), with what the code does not say: its name in the console and
+ * its group. Each environment deploys it at an address of its own, or not at all
+ * (`deploymentsTable`). A folder gone from the branch leaves its row, and its addresses and keys,
+ * until it is deleted in the settings.
  */
 export const applicationsTable = snakeCase.table(
   "applications",
@@ -19,13 +22,18 @@ export const applicationsTable = snakeCase.table(
     projectId: uuid()
       .notNull()
       .references(() => projectsTable.id, { onDelete: "cascade" }),
-    /** Its id in the definition (`apps/<id>.json`), what its admin API says it is. Fixed. */
+    /** Its folder in `apps/`, what its admin API says it is. Fixed. */
     slug: text().notNull(),
     name: text().notNull(),
     /** Fixed once created. */
     type: text({ enum: APPLICATION_TYPES }).notNull(),
     /** The group it is filed in, in its project (« Paiement », « Logistique »); none: on its own. */
     group: text(),
+    /**
+     * Since when the default branch has no folder for it, as the platform last read it; null while
+     * it has one.
+     */
+    missingSince: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

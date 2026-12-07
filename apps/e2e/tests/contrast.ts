@@ -93,9 +93,11 @@ function unreadable(): string[] {
     if (!shown(field)) {
       continue;
     }
-    const around = backgrounds(field.parentElement);
-    const fill = [...around, getComputedStyle(field).backgroundColor];
-    const border = paint(...fill, getComputedStyle(field).borderTopColor);
+    // The input of a query bar has no border: the box of the bar, around its chips, draws it.
+    const box = field.closest("[data-slot=query-field]") ?? field;
+    const around = backgrounds(box.parentElement);
+    const fill = [...around, getComputedStyle(box).backgroundColor];
+    const border = paint(...fill, getComputedStyle(box).borderTopColor);
     const ratio = Math.min(contrast(border, paint(...around)), contrast(border, paint(...fill)));
     if (ratio < 3) {
       found.push(

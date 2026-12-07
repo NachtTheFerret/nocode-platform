@@ -317,6 +317,10 @@ test("filters the runs of a project of revision 3 in words, and saves the query 
     await page.getByRole("button", { name: "Vues" }).click();
     await page.getByRole("menuitem", { name }).click();
     await expect(page).toHaveURL(/[?&]status=failed(&|$)/);
-    await expect(bar).toHaveValue("statut:échoué");
+    // The condition of the view, a chip of the bar; the field left for words.
+    await expect(page.getByRole("list", { name: "Conditions" }).getByRole("listitem")).toHaveText([
+      "statut:échoué",
+    ]);
+    await expect(bar).toHaveValue("");
   });
 });

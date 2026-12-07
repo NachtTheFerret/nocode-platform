@@ -82,7 +82,9 @@ export function editValue(writer: Writer, edit: ValueEdit) {
 
 /**
  * An input of a step written as a method: its argument replaced, or added after the last when the
- * call gives every input before it. Not one the code gives otherwise than one by one.
+ * call gives every input before it. Not one the code gives otherwise than one by one. A function's
+ * parameters are in its own file, which the writer does not read: its inputs go by their place,
+ * the one after those its call gives too, which the editor offers when the index names it.
  */
 function setArgument(writer: Writer, edit: Extract<ValueEdit, { kind: "argument" }>) {
   const { node, workflow } = writer.partOfKind(
@@ -92,14 +94,15 @@ function setArgument(writer: Writer, edit: Extract<ValueEdit, { kind: "argument"
     "Une entrée est celle d'une étape.",
   );
   const { inputs } = node;
-  if (!inputs) refuse("Cette étape ne prend pas d'entrée.");
-  if ("code" in inputs) {
+  if (!inputs && !node.calls) refuse("Cette étape ne prend pas d'entrée.");
+  if (inputs && "code" in inputs) {
     refuse("Ces entrées ne sont pas écrites une par une : modifiez-les dans la vue Code.");
   }
-  const input = Number.isInteger(edit.index) ? inputs.values[edit.index] : undefined;
-  if (!input) refuse("Cette étape n'a pas cette entrée.");
   const call = writer.syntaxAt(edit.at, "CallExpression");
   const args = argumentsOf(call);
+  const placed = Number.isInteger(edit.index) && edit.index >= 0;
+  const input = placed ? (inputs?.values[edit.index] ?? (node.calls ? {} : undefined)) : undefined;
+  if (!input) refuse("Cette étape n'a pas cette entrée.");
   if (edit.index > args.length) refuse("Donnez d'abord les entrées d'avant.");
   const named = input.name !== undefined && IDENTIFIER.test(input.name);
   const what = `L'entrée ${named ? input.name : edit.index + 1}`;

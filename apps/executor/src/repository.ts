@@ -59,7 +59,11 @@ export type GitOptions = {
 /** Runs git on the repository: the arguments go after `git --git-dir=<repo>`. */
 export type Git = (args: string[], options?: GitOptions) => Promise<CommandResult>;
 
-export type Change = { path: string; content: string | null };
+/**
+ * A file a commit writes, or deletes (null): its text, or with `encoding` `base64` its bytes, those
+ * of a binary file the editor replaced.
+ */
+export type Change = { path: string; content: string | null; encoding?: "utf-8" | "base64" };
 
 export type CommitInput = {
   branch: string;
@@ -396,9 +400,9 @@ export class Repository {
           lines.push(`0 ${ZERO}\t${change.path}`);
           continue;
         }
-        const hash = (
-          await this.git(["hash-object", "-w", "--stdin"], { input: change.content })
-        ).stdout
+        const input =
+          change.encoding === "base64" ? Buffer.from(change.content, "base64") : change.content;
+        const hash = (await this.git(["hash-object", "-w", "--stdin"], { input })).stdout
           .toString()
           .trim();
         lines.push(`${modes.get(change.path) ?? "100644"} ${hash}\t${change.path}`);

@@ -103,10 +103,12 @@ const commitSchema = z.object({
     .array(
       z.object({
         path: z.string().min(1).max(1024),
+        // A text of 2 MB, or the base64 of 2 MB of bytes, a third longer: the API checks which.
         content: z
           .string()
-          .max(2 * 1024 * 1024)
+          .max(4 * Math.ceil((2 * 1024 * 1024) / 3))
           .nullable(),
+        encoding: z.enum(["utf-8", "base64"]).default("utf-8"),
       }),
     )
     .min(1)

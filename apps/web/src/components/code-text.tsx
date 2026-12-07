@@ -4,19 +4,12 @@ import { useHighlighter } from "#src/lib/use-highlighter";
 import { cn } from "#src/lib/utils";
 
 /**
- * Some TypeScript to read, in the colours of the editor: plain while the highlighter loads. An
- * expression is read as one, inside parentheses, so that an object (`{ id: order.id }`) is not
- * taken for a block with a label.
+ * The text of some TypeScript in the colours of the editor, with no box of its own: plain while
+ * the highlighter loads. An expression is read as one, inside parentheses, so that an object
+ * (`{ id: order.id }`) is not taken for a block with a label. Its characters are those of the code,
+ * one for one.
  */
-export function CodeText({
-  code,
-  expression = false,
-  className,
-}: {
-  code: string;
-  expression?: boolean;
-  className?: string;
-}) {
+export function CodeTokens({ code, expression = false }: { code: string; expression?: boolean }) {
   const highlighter = useHighlighter();
   let lines: Token[][] | undefined;
   if (highlighter) {
@@ -27,6 +20,29 @@ export function CodeText({
       lines = undefined;
     }
   }
+  if (!lines) return code;
+  return lines.map((line, number) => (
+    <span key={number}>
+      {number > 0 && "\n"}
+      {line.map((token, at) => (
+        <span key={at} style={styleOf(token.classes)}>
+          {token.text}
+        </span>
+      ))}
+    </span>
+  ));
+}
+
+/** Some TypeScript to read, in the colours of the editor. */
+export function CodeText({
+  code,
+  expression = false,
+  className,
+}: {
+  code: string;
+  expression?: boolean;
+  className?: string;
+}) {
   return (
     <code
       className={cn(
@@ -34,18 +50,7 @@ export function CodeText({
         className,
       )}
     >
-      {lines
-        ? lines.map((line, number) => (
-            <span key={number}>
-              {number > 0 && "\n"}
-              {line.map((token, at) => (
-                <span key={at} style={styleOf(token.classes)}>
-                  {token.text}
-                </span>
-              ))}
-            </span>
-          ))
-        : code}
+      <CodeTokens code={code} expression={expression} />
     </code>
   );
 }

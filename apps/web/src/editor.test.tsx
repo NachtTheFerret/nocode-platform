@@ -197,7 +197,7 @@ const worker = mockApi(
       sha: "a".repeat(40),
       commit: HEAD,
     };
-    if (path === "logo.png") {
+    if (/\.(png|zip)$/.test(path)) {
       return HttpResponse.json({ ...base, size: 2048, encoding: "binary", content: null });
     }
     if (path === "huge.json") {
@@ -506,15 +506,22 @@ describe("the editor of a project", () => {
     await expect.element(row("pnpm-lock.yaml, lecture seule")).toBeVisible();
   });
 
-  it("says a binary file does not open", async () => {
-    const screen = await renderApp(`${editor}?path=logo.png`);
+  it("says a binary file does not open, and downloads it", async () => {
+    const screen = await renderApp(`${editor}?path=images.zip`);
     await expect
       .element(screen.getByText("Fichier binaire (2 ko) : il ne s'ouvre pas dans l'éditeur."))
       .toBeVisible();
+    await expect.element(screen.getByTitle("Format du fichier")).toHaveTextContent("ZIP");
+    const download = screen.getByRole("link", { name: "Télécharger" });
+    await expect.element(download).toHaveAttribute("title", "Télécharger images.zip");
+    await expect.element(download).toHaveAttribute("download", "images.zip");
+    expect(download.element().getAttribute("href")).toMatch(
+      /\/projects\/[^/]+\/repository\/raw\?branch=main&path=images\.zip&download=1$/,
+    );
   });
 
   it("says why a file does not open in the middle of its pane, under an icon", async () => {
-    const screen = await renderApp(`${editor}?path=logo.png`);
+    const screen = await renderApp(`${editor}?path=images.zip`);
     const words = screen.getByText("Fichier binaire (2 ko) : il ne s'ouvre pas dans l'éditeur.");
     await expect.element(words).toBeVisible();
     const pane = screen.getByRole("region", { name: "Éditeur" }).element();
@@ -529,11 +536,82 @@ describe("the editor of a project", () => {
     expect(icon.getBoundingClientRect().bottom).toBeLessThanOrEqual(text.top);
   });
 
-  it("says a file is too large for the editor", async () => {
+  it("says a file is too large for the editor, and downloads it", async () => {
     const screen = await renderApp(`${editor}?path=huge.json`);
     await expect
       .element(screen.getByText("Ce fichier est trop gros pour l'éditeur : plus de 2 Mo."))
       .toBeVisible();
+    const download = screen.getByRole("link", { name: "Télécharger" });
+    await expect.element(download).toHaveAttribute("download", "huge.json");
+    expect(download.element().getAttribute("href")).toMatch(
+      /\/repository\/raw\?branch=main&path=huge\.json&download=1$/,
+    );
+  });
+
+  describe("an image of the branch", () => {
+    /** What the fake API served of the bytes, by query. */
+    const raws: string[] = [];
+    /** The bytes of the route, by path: a PNG of 3 × 2 unless a test gives others. */
+    async function serveRaw(bytes?: BodyInit) {
+      raws.length = 0;
+      const canvas = new OffscreenCanvas(3, 2);
+      canvas.getContext("2d")!.fillRect(0, 0, 3, 2);
+      const png = bytes ?? (await canvas.convertToBlob({ type: "image/png" }));
+      worker.use(
+        http.get("*/projects/:projectId/repository/raw", ({ request }) => {
+          raws.push(new URL(request.url).search);
+          return new HttpResponse(png, { headers: { "Content-Type": "image/png" } });
+        }),
+      );
+    }
+
+    it("is drawn in its pane, with its format, its size in pixels and in bytes", async () => {
+      await serveRaw();
+      const screen = await renderApp(`${editor}?path=logo.png`);
+      const preview = screen.getByRole("img", { name: "Aperçu de logo.png" });
+      await expect.element(preview).toBeVisible();
+      await expect.element(screen.getByText("3 × 2 · 2 ko")).toBeVisible();
+      expect((preview.element() as HTMLImageElement).naturalWidth).toBe(3);
+      await expect.element(screen.getByTitle("Format du fichier")).toHaveTextContent("PNG");
+      // Its bytes as the branch has them, to show: never the download.
+      expect(raws).toEqual([`?branch=main&path=logo.png&sha=${SHA}`]);
+      await expect.element(screen.getByText(/Fichier binaire/)).not.toBeInTheDocument();
+      // Downloaded as any other file.
+      const download = screen.getByRole("link", { name: "Télécharger" });
+      await expect.element(download).toHaveAttribute("title", "Télécharger logo.png");
+      expect(download.element().getAttribute("href")).toMatch(
+        /\/repository\/raw\?branch=main&path=logo\.png&download=1$/,
+      );
+    });
+
+    it("that does not draw says so, and still downloads", async () => {
+      await serveRaw("not a png");
+      const screen = await renderApp(`${editor}?path=broken.png`);
+      await expect
+        .element(
+          screen.getByText(
+            "Cette image ne s'affiche pas (2 ko) : il ne s'ouvre pas dans l'éditeur.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("img", { name: "Aperçu de broken.png" }))
+        .not.toBeInTheDocument();
+      await expect.element(screen.getByRole("link", { name: "Télécharger" })).toBeVisible();
+    });
+
+    it("deleted by its draft says it goes with the next commit, and keeps it when asked", async () => {
+      resetDrafts();
+      await serveRaw();
+      serverDrafts.set("logo.png", { content: null });
+      const screen = await renderApp(`${editor}?path=logo.png`);
+      await expect
+        .element(screen.getByText("Ce fichier sera supprimé au prochain commit."))
+        .toBeVisible();
+      await screen.getByRole("button", { name: "Garder le fichier" }).click();
+      await expect.poll(() => discards).toEqual(["logo.png"]);
+      await expect.element(screen.getByRole("img", { name: "Aperçu de logo.png" })).toBeVisible();
+    });
   });
 
   it("says a file is not on the branch", async () => {

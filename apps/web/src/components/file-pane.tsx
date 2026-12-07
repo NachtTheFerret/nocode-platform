@@ -9,7 +9,6 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import {
-  Binary,
   CloudCheck,
   CloudOff,
   Code,
@@ -56,6 +55,7 @@ import {
   useReadRepositoryFile,
 } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
+import { BinaryFile, DownloadFile } from "#src/components/binary-file";
 import { CodeContextMenu } from "#src/components/code-context-menu";
 import { CsvTable } from "#src/components/csv-table";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
@@ -110,6 +110,7 @@ import { draftQueue } from "#src/lib/draft-queue";
 import {
   type FileLanguage,
   fileName,
+  formatOf,
   folderOf,
   isMarkdown,
   LANGUAGE_NAMES,
@@ -118,7 +119,7 @@ import {
   readOnlyReason,
 } from "#src/lib/files";
 import { handOffFocus } from "#src/lib/focus";
-import { countOf, plural, sizeOf } from "#src/lib/format";
+import { countOf, plural } from "#src/lib/format";
 import { useHoldUnload } from "#src/lib/hold-unload";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { partAtLine } from "#src/lib/part-at";
@@ -882,6 +883,15 @@ export function FilePane({
         <h1 id={titleId} className="truncate text-sm font-semibold" title={path}>
           {fileName(path)}
         </h1>
+        {file.data?.encoding === "binary" && formatOf(path) !== undefined && (
+          // A file the editor does not open: its format, which no status bar says (V3-fichier-ordinaire).
+          <span
+            title="Format du fichier"
+            className="shrink-0 rounded border px-1.5 font-mono text-[11px] leading-4 text-muted-foreground"
+          >
+            {formatOf(path)}
+          </span>
+        )}
         {/* The folder takes only the room the names leave: it is in the tree. Grown from nothing
             up to its width, it is cut, then gone, before any name is. Under three letters it goes
             to a second line, out of sight: never a letter alone, which would read as a word. Its
@@ -1098,28 +1108,8 @@ export function FilePane({
         Le brouillon n'a pas pu se lire. {repositoryRefusal(draftError)}
       </LoadError>
     );
-  } else if (!file.data && !draftOnly) {
-    instead =
-      fileError?.status === 404 ? (
-        <StateBlock icon={FileX}>
-          <p>
-            Ce fichier n'existe pas sur la branche <InlineCode>{branch}</InlineCode>, ou plus.
-          </p>
-        </StateBlock>
-      ) : fileError?.status === 413 ? (
-        <StateBlock icon={FileExclamationPoint}>
-          <p>Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.</p>
-        </StateBlock>
-      ) : (
-        <LoadError onRetry={() => void file.refetch()}>{repositoryRefusal(fileError)}</LoadError>
-      );
-  } else if (file.data?.encoding === "binary") {
-    instead = (
-      <StateBlock icon={Binary}>
-        <p>Fichier binaire ({sizeOf(file.data.size)}) : il ne s'ouvre pas dans l'éditeur.</p>
-      </StateBlock>
-    );
   } else if (shown === null) {
+    // A file deleted by its draft, text or not: what the next commit does to it, and the way back.
     instead = (
       <StateBlock
         icon={Trash2}
@@ -1131,6 +1121,34 @@ export function FilePane({
       >
         <p>Ce fichier sera supprimé au prochain commit.</p>
       </StateBlock>
+    );
+  } else if (!file.data && !draftOnly) {
+    instead =
+      fileError?.status === 404 ? (
+        <StateBlock icon={FileX}>
+          <p>
+            Ce fichier n'existe pas sur la branche <InlineCode>{branch}</InlineCode>, ou plus.
+          </p>
+        </StateBlock>
+      ) : fileError?.status === 413 ? (
+        <StateBlock
+          icon={FileExclamationPoint}
+          actions={<DownloadFile projectId={project.id} branch={branch} path={path} />}
+        >
+          <p>Ce fichier est trop gros pour l'éditeur : plus de 2 Mo.</p>
+        </StateBlock>
+      ) : (
+        <LoadError onRetry={() => void file.refetch()}>{repositoryRefusal(fileError)}</LoadError>
+      );
+  } else if (file.data?.encoding === "binary") {
+    instead = (
+      <BinaryFile
+        projectId={project.id}
+        branch={branch}
+        path={path}
+        sha={file.data.sha}
+        size={file.data.size}
+      />
     );
   }
   if (instead !== undefined) {

@@ -7,7 +7,7 @@ import {
   pickedCompletion,
 } from "@codemirror/autocomplete";
 import { type Diagnostic, forceLinting, linter } from "@codemirror/lint";
-import { type Extension, StateEffect, type Text } from "@codemirror/state";
+import { type Extension, Facet, StateEffect, type Text } from "@codemirror/state";
 import { type EditorView, hoverTooltip, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 import { styleOf } from "#src/lib/code-tokens";
@@ -164,6 +164,22 @@ export function hoverDom(markdown: string) {
   return dom;
 }
 
+/** What the editor of a file can ask its language server, beside what the extension asks itself. */
+export interface FileServer {
+  /** The name the server knows the file by: `file:///projet/apps/api/src/main.ts`. */
+  uri: string;
+  /**
+   * A question about the file, its text sent first if it changed: no answer (`undefined`) while
+   * the server is not ready, nor when it fails or does not answer in time.
+   */
+  ask: <T>(view: EditorView, method: string, params: object) => Promise<T | undefined>;
+}
+
+/** The language server of the file an editor shows: none for a file without one. */
+export const fileServer = Facet.define<FileServer, FileServer | undefined>({
+  combine: (servers) => servers.at(-1),
+});
+
 function markdownOf(contents: Hover["contents"]): string {
   if (typeof contents === "string") return contents;
   if (Array.isArray(contents)) return contents.map(markdownOf).join("\n\n");
@@ -310,6 +326,7 @@ export function languageServer(
   // Its look (`.cm-lsp-hover`) is in the theme of the editor: one style for every file.
   return [
     sync,
+    fileServer.of({ uri, ask }),
     autocompletion({ override: [complete] }),
     linter(diagnose, {
       delay: 400,

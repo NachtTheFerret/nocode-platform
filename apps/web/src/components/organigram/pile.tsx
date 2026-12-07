@@ -11,8 +11,9 @@ import {
   Undo2,
   Zap,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { CodeChip } from "#src/components/code-text";
 import {
   type AddPlace,
   type Adds,
@@ -137,8 +138,19 @@ function Detail({ children, mono = false }: { children: ReactNode; mono?: boolea
   );
 }
 
+/** What a row says, a point between each. */
+function Dotted({ items }: { items: ReactNode[] }) {
+  return items.map((item, index) => (
+    // oxlint-disable-next-line react/no-array-index-key -- the items never move
+    <Fragment key={index}>
+      {index > 0 && " · "}
+      {item}
+    </Fragment>
+  ));
+}
+
 /** `POST` as a chip, then the address. */
-function HttpDetail({ detail, more }: { detail: string; more: string | undefined }) {
+function HttpDetail({ detail, more }: { detail: string; more: ReactNode[] }) {
   const [method, ...rest] = detail.split(" ");
   const url = rest.join(" ");
   if (!url) return <Detail mono>{detail}</Detail>;
@@ -148,8 +160,7 @@ function HttpDetail({ detail, more }: { detail: string; more: string | undefined
         {method}
       </span>
       <Detail>
-        {url}
-        {more && ` · ${more}`}
+        <Dotted items={[url, ...more]} />
       </Detail>
     </>
   );
@@ -160,19 +171,24 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
   const { detail } = describe(node);
   switch (node.kind) {
     case "step": {
-      const more = [
+      const more: ReactNode[] = [
         attemptsOf(node),
-        node.skipWith === undefined
-          ? undefined
-          : `si l'étape échoue, continuer avec ${node.skipWith}`,
+        node.skipWith !== undefined && (
+          <>
+            si l'étape échoue, continuer avec <CodeChip code={node.skipWith} />
+          </>
+        ),
         node.does === "transaction" && node.emits?.length ? `émet ${node.emits.join(", ")}` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      ].filter(Boolean);
       if (node.does === "http" && detail) return <HttpDetail detail={detail} more={more} />;
-      return detail || more ? (
-        <Detail mono={!more}>{[detail, more].filter(Boolean).join(" · ")}</Detail>
-      ) : null;
+      if (!detail && more.length === 0) return null;
+      return more.length === 0 ? (
+        <Detail mono>{detail}</Detail>
+      ) : (
+        <Detail>
+          <Dotted items={detail ? [detail, ...more] : more} />
+        </Detail>
+      );
     }
     case "group":
     case "try": {
@@ -206,7 +222,7 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
     case "for":
       return (
         <Detail>
-          élément de <span className="font-mono text-foreground/85">{node.over}</span>
+          élément de <CodeChip code={node.over} />
         </Detail>
       );
     case "rollback":
@@ -219,7 +235,7 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
         </Detail>
       );
     case "return":
-      return node.value ? <Detail mono>{node.value}</Detail> : <Detail>rien</Detail>;
+      return <Detail>{node.value ? <CodeChip code={node.value} /> : "rien"}</Detail>;
     case "code":
       // Its first line, which the row reads in the text of the file.
       return null;
@@ -923,7 +939,7 @@ function TriggerRow({
           "Déclencheur inconnu"
         )}
       </span>
-      {route && <HttpDetail detail={route} more={undefined} />}
+      {route && <HttpDetail detail={route} more={[]} />}
       {inputFields && inputFields.length > 0 && (
         <Detail>
           entrée <span className="font-mono">{inputFields.join(", ")}</span>

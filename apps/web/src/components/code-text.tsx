@@ -33,6 +33,23 @@ export function CodeTokens({ code, expression = false }: { code: string; express
   ));
 }
 
+/**
+ * Some TypeScript in a sentence of a schema (P10 A): a name, a value or a computation, as a pill
+ * in the colours of the editor. A pill cut at the end of a line keeps its ends on both lines.
+ */
+export function CodeChip({ code, className }: { code: string; className?: string }) {
+  return (
+    <code
+      className={cn(
+        "rounded-[4px] bg-muted box-decoration-clone px-1 py-px font-mono text-foreground",
+        className,
+      )}
+    >
+      <CodeTokens code={code} expression />
+    </code>
+  );
+}
+
 /** Some TypeScript to read, in the colours of the editor. */
 export function CodeText({
   code,

@@ -107,6 +107,8 @@ export interface FileEditorHandle {
   measure: () => void;
   /** Where the caret is, as the language server counts. */
   caret: () => Position;
+  /** The line of the caret, from 1. */
+  caretLine: () => number;
   /**
    * Asks the language server about the file, its text sent first: undefined without a server, or
    * without its answer.
@@ -118,6 +120,12 @@ export interface FileEditorHandle {
   ) => void;
   /** Makes edits in the text, about the text as it is now: one step of the history. */
   edit: (edits: readonly TextEdit[]) => void;
+  /** The text selected, empty when none is. */
+  selected: () => string;
+  /** Takes the selection out of the text, as a cut does. */
+  deleteSelection: () => void;
+  /** Writes a text in place of the selection, as a paste does. */
+  insert: (text: string) => void;
 }
 
 /** What the keys of the code ask of the pane (F-raccourcis): the pane knows the files and drafts. */
@@ -257,6 +265,24 @@ export default function FileEditor({
             run("definition");
             return true;
           },
+          // A right click asks about what it is on: the caret goes there, unless it is in the
+          // selection, which a cut or a copy is about. A menu opened from the keyboard has no
+          // place of its own: the caret stays.
+          contextmenu: (event, view) => {
+            const content = view.contentDOM.getBoundingClientRect();
+            const inside =
+              event.clientX >= content.left &&
+              event.clientX <= content.right &&
+              event.clientY >= content.top &&
+              event.clientY <= content.bottom;
+            if (!inside) return false;
+            const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            const { main } = view.state.selection;
+            if (at !== null && (main.empty || at < main.from || at > main.to)) {
+              view.dispatch({ selection: { anchor: at } });
+            }
+            return false;
+          },
         }),
         theme,
         filling,
@@ -309,6 +335,7 @@ export default function FileEditor({
         editor.focus();
       },
       caret: () => positionOf(editor.state.doc, editor.state.selection.main.head),
+      caretLine: () => editor.state.doc.lineAt(editor.state.selection.main.head).number,
       ask: async <T,>(method: string, params: object) => {
         const server = editor.state.facet(fileServer);
         return server ? server.ask<T>(editor, method, params) : undefined;
@@ -334,6 +361,18 @@ export default function FileEditor({
           annotations: isolateHistory.of("full"),
           userEvent: "input.rename",
         });
+      },
+      selected: () => {
+        const { main } = editor.state.selection;
+        return editor.state.sliceDoc(main.from, main.to);
+      },
+      deleteSelection: () => {
+        editor.dispatch(editor.state.replaceSelection(""), { userEvent: "delete.cut" });
+        editor.focus();
+      },
+      insert: (inserted) => {
+        editor.dispatch(editor.state.replaceSelection(inserted), { userEvent: "input.paste" });
+        editor.focus();
       },
     });
     latest.current.onCursor({ line: 1, column: 1 });

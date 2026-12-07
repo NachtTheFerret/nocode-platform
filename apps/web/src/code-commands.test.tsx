@@ -1,6 +1,7 @@
 // The commands of the Code view (F-code-outils, F-raccourcis): go to a definition (F12, Ctrl and a
 // click), the references of a name (Maj F12), rename it (F2), format the file (Maj Alt F), save at
-// once (Ctrl S). TypeScript is a fake that answers about the words of the text it was sent.
+// once (Ctrl S), and the menu of a right click. TypeScript is a fake that answers about the words
+// of the text it was sent.
 import "./styles.css";
 import { EditorView } from "@codemirror/view";
 import { HttpResponse, http, ws } from "msw";
@@ -10,7 +11,7 @@ import { userEvent } from "vitest/browser";
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
 import { ROOT } from "#src/lib/language-server";
-import { setPreferences } from "#src/lib/preferences";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
@@ -556,6 +557,71 @@ describe("the commands of the Code view", () => {
     expect(saves[0]!.content).toContain("return totals;");
   });
 
+  it("opens a menu of its own on a right click: the commands, the clipboard, the drawer of a step", async () => {
+    const screen = await open();
+
+    const editor = view();
+    const rightClick = (offset: number) => {
+      const place = editor.coordsAtPos(offset)!;
+      editor.contentDOM.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: place.left + 1,
+          clientY: (place.top + place.bottom) / 2,
+        }),
+      );
+    };
+
+    // On the import of a name, out of any step: its caret goes there, nothing is selected.
+    rightClick(code().indexOf("priceOf") + 2);
+    const menu = screen.getByRole("menu", { name: "Actions sur le code" });
+    await expect.element(menu).toBeVisible();
+    await expect
+      .poll(() =>
+        menu
+          .getByRole("menuitem")
+          .elements()
+          .map((item) => item.textContent),
+      )
+      .toEqual([
+        "Aller à la définitionF12",
+        "Trouver les référencesMaj F12",
+        "Renommer le symboleF2",
+        "Formater le fichierMaj Alt F",
+        "CouperCtrl X",
+        "CopierCtrl C",
+        "CollerCtrl V",
+      ]);
+    await expect
+      .element(menu.getByRole("menuitem", { name: /Copier/ }))
+      .toHaveAttribute("aria-disabled", "true");
+    await menu.getByRole("menuitem", { name: /Aller à la définition/ }).click();
+    await expect.poll(() => screen.router.state.location.search.path).toBe(PRICE);
+  });
+
+  it("opens the drawer of the step it is in from the menu of a right click", async () => {
+    const screen = await open();
+
+    const editor = view();
+    const place = editor.coordsAtPos(code().indexOf("return priceOf") + 2)!;
+    editor.contentDOM.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: place.left + 1,
+        clientY: (place.top + place.bottom) / 2,
+      }),
+    );
+    const menu = screen.getByRole("menu", { name: "Actions sur le code" });
+    await menu.getByRole("menuitem", { name: "Ouvrir dans le tiroir" }).click();
+
+    await expect.element(screen.getByRole("complementary", { name: /^label/ })).toBeVisible();
+    expect(getPreferences().editorView).toBe("pile");
+  });
+
   it("says TypeScript is not ready while it starts", async () => {
     starting = true;
     const screen = await renderApp(
@@ -602,6 +668,33 @@ describe("the commands of the Code view", () => {
       .element(screen.getByText("Seuls les fichiers TypeScript (.ts) se formatent ici."))
       .toBeVisible();
     expect(formats).toEqual([]);
+
+    // Its menu offers the clipboard, not what TypeScript or the formatter would do.
+    const editor = view();
+    const place = editor.coordsAtPos(code().indexOf("private") + 2)!;
+    editor.contentDOM.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: place.left + 1,
+        clientY: (place.top + place.bottom) / 2,
+      }),
+    );
+    const menu = screen.getByRole("menu", { name: "Actions sur le code" });
+    for (const name of [
+      /Aller à la définition/,
+      /Trouver les références/,
+      /Renommer le symbole/,
+      /Formater le fichier/,
+    ]) {
+      await expect
+        .element(menu.getByRole("menuitem", { name }))
+        .toHaveAttribute("aria-disabled", "true");
+    }
+    await expect
+      .element(menu.getByRole("menuitem", { name: /Coller/ }))
+      .not.toHaveAttribute("aria-disabled");
   });
 
   it("lists the keys of the editor in the sheet of the shortcuts", async () => {

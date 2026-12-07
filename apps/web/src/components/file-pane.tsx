@@ -41,6 +41,7 @@ import {
   useReadRepositoryFile,
 } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
+import { CodeContextMenu } from "#src/components/code-context-menu";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import { linkTargets } from "#src/components/element-links";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
@@ -92,6 +93,7 @@ import { handOffFocus } from "#src/lib/focus";
 import { countOf, plural, sizeOf } from "#src/lib/format";
 import { useHoldUnload } from "#src/lib/hold-unload";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
+import { partAtLine } from "#src/lib/part-at";
 import { setPreferences, usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -399,6 +401,17 @@ export function FilePane({
       arriveAt({ line: arriveLine, character: arriveCharacter });
     }
   }, [arriveLine, arriveCharacter]);
+  /** The part of the workflow the caret is in: what « Ouvrir dans le tiroir » opens. */
+  const partAtCaret = () =>
+    workflow && handle.current
+      ? partAtLine(workflow.outline, handle.current.caretLine())
+      : undefined;
+  const openPart = () => {
+    const part = partAtCaret();
+    if (!part) return;
+    setPreferences({ editorView: "pile" });
+    if (!chosen || nodeId(chosen) !== nodeId(part)) visual.choose(part);
+  };
   // The events of its application it can wait for or emit, as the file would import them: once
   // per index, not at each keystroke.
   const events = useMemo(() => {
@@ -870,25 +883,36 @@ export function FilePane({
         )}
       >
         <Suspense fallback={<Loading>Chargement de l'éditeur…</Loading>}>
-          <FileEditor
-            text={text}
-            language={language}
+          <CodeContextMenu
+            editor={handle}
             readOnly={locked}
-            labelledBy={titleId}
-            languageServer={
-              languageId && languageServer?.client
-                ? { client: languageServer.client, path, languageId }
-                : undefined
-            }
-            outline={outline}
-            onChange={onChange}
-            onCursor={setCursor}
-            onReady={(ready) => {
-              handle.current = ready;
-              setEditorReady(true);
-            }}
+            named={languageId !== undefined}
+            formats={language === "typescript" && path.endsWith(".ts")}
+            partAtCaret={() => partAtCaret() !== undefined}
             onCommand={commands.run}
-          />
+            onOpenPart={openPart}
+            onNotice={commands.say}
+          >
+            <FileEditor
+              text={text}
+              language={language}
+              readOnly={locked}
+              labelledBy={titleId}
+              languageServer={
+                languageId && languageServer?.client
+                  ? { client: languageServer.client, path, languageId }
+                  : undefined
+              }
+              outline={outline}
+              onChange={onChange}
+              onCursor={setCursor}
+              onReady={(ready) => {
+                handle.current = ready;
+                setEditorReady(true);
+              }}
+              onCommand={commands.run}
+            />
+          </CodeContextMenu>
         </Suspense>
       </div>
       {!codeHidden && commands.references && (

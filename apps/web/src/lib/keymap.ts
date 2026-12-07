@@ -44,6 +44,9 @@ export const KEYMAP = {
   definition: { keys: "f12", label: "Aller à la définition (ou Ctrl et un clic sur le nom)" },
   references: { keys: "shift+f12", label: "Trouver les références" },
   rename: { keys: "f2", label: "Renommer le symbole" },
+  cut: { keys: "mod+x", label: "Couper" },
+  copyCode: { keys: "mod+c", label: "Copier" },
+  paste: { keys: "mod+v", label: "Coller" },
 } satisfies Record<string, Shortcut>;
 
 export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] = [

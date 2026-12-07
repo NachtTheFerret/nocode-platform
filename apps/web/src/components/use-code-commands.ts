@@ -323,6 +323,7 @@ export function useCodeCommands({
     busy,
     notice,
     clearNotice: () => setNotice(undefined),
+    say: (said: string) => setNotice(said),
     references,
     closeReferences: () => setReferences(undefined),
     open,

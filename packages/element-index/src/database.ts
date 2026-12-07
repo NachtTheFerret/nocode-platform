@@ -16,9 +16,9 @@ import { asCodeOf, type ClassInfo, calleeOf, primitiveCall, thisMember } from ".
 // The steps that read or write the database (ADR 0023: plain Drizzle). The editor reads a known
 // subset of it, the forms the generator writes (owner, 2026-12-06): a method whose body is one
 // query on the database the class injects, what it does when no row comes back, and what it
-// returns. Anything else is code: a query among other statements, a chain the subset does not
-// have, a `where` with parentheses in parentheses. The writer changes these forms in place
-// (edit-database.ts).
+// returns. Anything else is code: a chain the subset does not have, a `where` with parentheses in
+// parentheses. A query of the subset among other statements is an action of its step (P11), read
+// alone; the writer changes in place only the step that is one query (edit-database.ts).
 
 /** Where the operators of a `where` come from. */
 export const DRIZZLE_MODULE = "drizzle-orm";
@@ -199,7 +199,7 @@ const EFFECTS = new Set([
   "UpdateExpression",
   "TaggedTemplateExpression",
 ]);
-const plainReturn = (statement: SyntaxNode) =>
+export const plainReturn = (statement: SyntaxNode) =>
   statement.name === "ReturnStatement" &&
   findAll(statement, (node) => EFFECTS.has(node.name)).length === 0;
 
@@ -227,6 +227,26 @@ export function dbSyntaxOf(
 ): DbSyntax | undefined {
   const [statement, ...after] = statementsOf(body);
   if (!statement) return undefined;
+  const syntax = dbQueryOf(statement, after[0], source, klass);
+  if (!syntax) return undefined;
+  // After the query and its check: its emissions, then what it returns.
+  const tail = syntax.guard ? after.slice(1) : after;
+  const sent = tail.findIndex((other) => !emits(other, source, imports));
+  const rest = sent === -1 ? [] : tail.slice(sent);
+  if (rest.length > 1 || (rest[0] && !plainReturn(rest[0]))) return undefined;
+  return syntax;
+}
+
+/**
+ * The syntax of one query of the subset: the statement it is, and its check when `next` is one.
+ * A step's actions are read so, one statement after the other (P11).
+ */
+export function dbQueryOf(
+  statement: SyntaxNode,
+  next: SyntaxNode | undefined,
+  source: Source,
+  klass: ClassInfo,
+): DbSyntax | undefined {
   const written = queryStatement(statement, source);
   if (!written?.query) return undefined;
   const chain = chainOf(written.query, source, klass);
@@ -240,15 +260,10 @@ export function dbSyntaxOf(
     return undefined;
   }
   if (operation === "insert" && binding && !binding.first) return undefined;
-  const thrown = binding ? guardOf(after[0], binding, source) : undefined;
+  const thrown = binding ? guardOf(next, binding, source) : undefined;
   // An insert's check that its row came back (the generator writes one) is not a failure of the
   // run: an insert always gives its row. A read or an update fails as the engine's failure only.
   if (thrown && operation !== "insert" && !isWorkflowError(thrown, source)) return undefined;
-  // After the query and its check: its emissions, then what it returns.
-  const tail = thrown ? after.slice(1) : after;
-  const sent = tail.findIndex((other) => !emits(other, source, imports));
-  const rest = sent === -1 ? [] : tail.slice(sent);
-  if (rest.length > 1 || (rest[0] && !plainReturn(rest[0]))) return undefined;
   const table = argumentsOf(calls.get(operation === "read" ? "from" : operation) as SyntaxNode)[0];
   if (!table) return undefined;
   return {
@@ -258,7 +273,7 @@ export function dbSyntaxOf(
     query: written.query,
     table,
     calls,
-    ...(thrown ? { guard: after[0] as SyntaxNode } : {}),
+    ...(thrown ? { guard: next as SyntaxNode } : {}),
     ...(thrown && operation !== "insert" ? { thrown } : {}),
   };
 }

@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import { dbOperationOf, dbSyntaxOf } from "./database";
+import { dbOperationOf, dbQueryOf, dbSyntaxOf, plainReturn } from "./database";
 import {
   argumentsOf,
   awaited,
@@ -19,6 +19,7 @@ import type {
   Location,
   OutlineNode,
   Reference,
+  StepAction,
   StepInput,
   StepInputs,
   Trigger,
@@ -211,6 +212,23 @@ export function stepCall(
     return { field: path[1] as string, method: path[2] as string, reference };
   }
   return undefined;
+}
+
+/**
+ * The call a statement makes as a whole: `await f(…);`, `return f(…);`, `return await f(…);`,
+ * `const x = await f(…);`. None when the call is inside something else.
+ */
+function calledIn(statement: SyntaxNode): SyntaxNode | undefined {
+  const value =
+    statement.name === "ExpressionStatement"
+      ? statement.firstChild
+      : statement.name === "ReturnStatement"
+        ? returnedValue(statement)
+        : statement.name === "VariableDeclaration"
+          ? initializerOf(statement)
+          : undefined;
+  const call = awaited(value);
+  return call?.name === "CallExpression" ? call : undefined;
 }
 
 /** What a body does, read from its calls: an HTTP call, a function, or code. */
@@ -559,6 +577,7 @@ class OutlineReader {
         : workOf(method.body, this.source);
     const query = dbSyntaxOf(method.body, this.source, this.klass, this.imports);
     const database = query ? dbOperationOf(query, this.source, this.imports) : undefined;
+    const actions = this.actions(method.body);
     const attempts = this.source.literal(settings.get("attempts"));
     const backoff = this.source.string(settings.get("backoff"));
     const undoName = this.source.string(settings.get("undo"));
@@ -585,8 +604,84 @@ class OutlineReader {
       ...stepAsCode(settings, this.source),
       ...(inputs ? { inputs } : {}),
       ...(database ? { database } : {}),
+      ...(actions ? { actions } : {}),
       undo,
     };
+  }
+
+  /**
+   * The actions of a step's method, statement by statement (P11); none when it does one thing
+   * only, which its row says already (one call, one query, code). A query's check counts: « Si
+   * absent » is a row of its own.
+   */
+  private actions(body: SyntaxNode | null | undefined): StepAction[] | undefined {
+    const statements = body?.name === "Block" ? children(body) : [];
+    const actions: StepAction[] = [];
+    // Statements the reader does not know, one after the other: one action of code.
+    let code: SyntaxNode[] = [];
+    const flush = () => {
+      const [first] = code;
+      const last = code.at(-1);
+      if (first && last) actions.push({ kind: "code", at: this.source.at(last, first) });
+      code = [];
+    };
+    for (let index = 0; index < statements.length; index += 1) {
+      const statement = statements[index] as SyntaxNode;
+      const query = dbQueryOf(statement, statements[index + 1], this.source, this.klass);
+      const action = query ? undefined : this.action(statement);
+      if (!query && !action) {
+        code.push(statement);
+        continue;
+      }
+      flush();
+      if (query) {
+        actions.push({
+          kind: "database",
+          // The query and its check after it.
+          at: this.source.at(query.guard ?? statement, statement),
+          database: dbOperationOf(query, this.source, this.imports),
+        });
+        if (query.guard) index += 1;
+      } else if (action) {
+        actions.push(action);
+      }
+    }
+    flush();
+    const rows = actions.reduce(
+      (count, action) => count + (action.kind === "database" && action.database.noRow ? 2 : 1),
+      0,
+    );
+    return rows > 1 ? actions : undefined;
+  }
+
+  /** A statement the reader knows as an action, but a query: a call, an emission, a return. */
+  private action(statement: SyntaxNode): StepAction | undefined {
+    const at = this.source.at(statement);
+    const call = calledIn(statement);
+    if (primitiveCall(call, this.source, this.imports) === "emit") {
+      return { kind: "emit", at, ...this.eventOf(argumentsOf(call as SyntaxNode)[0]) };
+    }
+    if (call && this.source.path(calleeOf(call))?.join(".") === "httpRequest") {
+      const given = argumentsOf(call)[0];
+      const options = this.source.options(given);
+      const detail = [
+        this.source.string(options.get("method")),
+        this.source.pattern(options.get("url")),
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return {
+        kind: "http",
+        at,
+        ...(detail ? { detail } : {}),
+        request: requestOf(this.source.at(call), given, options, this.source),
+      };
+    }
+    if (plainReturn(statement)) {
+      const value = returnedValue(statement);
+      return { kind: "return", at, value: value ? this.source.of(value) : "" };
+    }
+    return undefined;
   }
 
   private step(

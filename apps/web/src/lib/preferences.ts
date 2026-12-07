@@ -47,6 +47,21 @@ export const preferencesSchema = z.object({
   editorView: z.enum(["organigram", "pile", "code"]).catch("organigram"),
   /** The project and the environment visited last: the sidebar of a page with none shows them. */
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
+  /**
+   * When each project was last opened in this browser, by its id, which its card on the home page
+   * says: a date that does not read is dropped alone.
+   */
+  opened: z
+    .record(z.string(), z.unknown())
+    .transform((dates) =>
+      Object.fromEntries(
+        Object.entries(dates).filter(
+          (entry): entry is [string, string] =>
+            typeof entry[1] === "string" && !Number.isNaN(Date.parse(entry[1])),
+        ),
+      ),
+    )
+    .catch({}),
   /** The layout of each table, by its id. */
   tables: z.record(z.string(), columnsSchema).catch({}),
   /** The width in pixels the viewer gave a drawer, by its id: one that does not read is dropped. */

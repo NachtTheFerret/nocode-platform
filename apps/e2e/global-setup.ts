@@ -251,6 +251,7 @@ export default async function globalSetup(config: FullConfig) {
     planned.push(added);
   }
   const long = await projectOfOneApi(LONG.name);
+  await call("PATCH", `/projects/${long.id}`, { name: LONG.name, ...LONG.card });
   const longEnvironment = await addEnvironment(long, LONG.environment);
   planned.push(longEnvironment);
   const live = await projectOfOneApi(LIVE.name);

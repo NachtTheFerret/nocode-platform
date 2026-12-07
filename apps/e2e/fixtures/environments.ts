@@ -47,6 +47,22 @@ export type ShopEnvironment = keyof typeof SHOP.environments;
 /** Names as long as the forms allow, or near: what crumbs, cards and the sidebar must hold. */
 export const LONG = {
   name: "Réseau de franchises du Nord-Est · plateforme logistique régionale",
+  /** Its card as full as its settings allow: 200 characters, eight tags of 24 or near, a group. */
+  card: {
+    description:
+      "Les commandes, les stocks et les livraisons des franchises du Nord-Est, de l'entrepôt régional jusqu'aux magasins, avec le suivi des retours, des réclamations et des factures de chaque franchisé.",
+    tags: [
+      "logistique-régionale",
+      "franchises-du-nord-est",
+      "entrepôt",
+      "livraisons",
+      "retours-et-réclamations",
+      "facturation",
+      "magasins",
+      "client",
+    ],
+    group: "Clients du Nord-Est · logistique",
+  },
   environment: {
     name: "Préproduction de la plateforme logistique du Nord",
     url: `${ADMIN_ORIGIN}/ok`,

@@ -1,15 +1,13 @@
-import type { EnvironmentState, RunStatus } from "@repo/schemas";
+import type { EnvironmentProblem, EnvironmentState, RunStatus } from "@repo/schemas";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { useListProjects } from "#src/api/generated/api";
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
-import { RunStatusIcon, STATUS_TEXT } from "#src/components/status";
-import { healthOf } from "#src/lib/environment";
+import { type Health, healthOf } from "#src/lib/environment";
 import { formatCount, plural } from "#src/lib/format";
 import { placeOf } from "#src/lib/links";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
-import { cn } from "#src/lib/utils";
 
 /** The runs that need someone to look at them, first. */
 const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
@@ -21,8 +19,8 @@ const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
 ];
 
 /**
- * The health of an environment as the line of a card says it: its runs when its reader read them,
- * else what its first application that does not answer says; « none » with no API deployed.
+ * The health of an environment as the home page says it: its runs when its reader read them, else
+ * what its first application that does not answer says; « none » with no API deployed.
  */
 function stateOf(health: EnvironmentHealth | undefined): EnvironmentState | "none" | undefined {
   if (!health) {
@@ -42,65 +40,72 @@ function stateOf(health: EnvironmentHealth | undefined): EnvironmentState | "non
 }
 
 /**
- * The state of an environment in a line, from its last check (`isError` when it failed): its
- * problem, or its active runs and its failures of the last hours; no runs to tell with no API
- * deployed. Only what needs a look: runs that went well are not counted.
+ * How an environment is doing, from its last check, as a pill of the home page says it: a word,
+ * an icon or a count on the pill, all of it in a sentence for its tooltip and a screen reader.
  */
-export function EnvironmentStateLine({
-  health,
-  isError,
-  className,
-}: {
-  health: EnvironmentHealth | undefined;
-  isError: boolean;
-  className?: string;
-}) {
+export interface EnvironmentSummary {
+  /** `none`: no API deployed, no runs to tell; the others as `healthOf` says them. */
+  kind: "none" | Health["kind"];
+  /** What does not answer, when that is it: it picks the icon. */
+  problem: EnvironmentProblem | undefined;
+  /** All of it in a sentence: « 3 échoués en 24 h, 2 en cours ». */
+  text: string;
+  /** Its runs that failed, in the last `hours` when it counts them so, else since its start. */
+  failed: number;
+  hours: number | undefined;
+}
+
+/**
+ * The state of an environment, from its last check (`isError` when it failed): its problem, or
+ * its failures of the last hours and its active runs; no runs to tell with no API deployed. Only
+ * what needs a look: runs that went well are not counted.
+ */
+export function summaryOf(
+  health: EnvironmentHealth | undefined,
+  isError: boolean,
+): EnvironmentSummary {
   const found = stateOf(health);
   if (found === "none" && !isError) {
-    return (
-      <span className={cn("text-sm text-muted-foreground", className)}>Aucune API déployée</span>
-    );
+    return {
+      kind: "none",
+      problem: undefined,
+      text: "Aucune API déployée",
+      failed: 0,
+      hours: undefined,
+    };
   }
   const state = found === "none" ? undefined : found;
   const look = healthOf({ data: state, isError });
   if (look.kind !== "up" || state?.state !== "up") {
-    return (
-      <span
-        className={cn(
-          "text-sm",
-          look.tone === "danger" ? "text-status-failed" : "text-muted-foreground",
-          className,
-        )}
-      >
-        {look.text}
-      </span>
-    );
+    return {
+      kind: look.kind,
+      problem: look.kind === "problem" && state && state.state !== "up" ? state.state : undefined,
+      text: look.text,
+      failed: 0,
+      hours: undefined,
+    };
   }
-  const counts = COUNTED.filter(({ status }) => (state.runs[status] ?? 0) > 0);
   const failed = state.recent?.failed ?? state.runs.failed ?? 0;
-  // Each count on the baseline of its text, its icon in the middle: the line takes the baseline of
-  // its first count, which a list beside it lines up with.
-  return (
-    <span className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-sm", className)}>
-      {failed > 0 && (
-        <span className={cn("inline-flex items-baseline gap-1", STATUS_TEXT.failed)}>
-          <RunStatusIcon status="failed" className="self-center" />
-          {state.recent
-            ? `${formatCount(failed)} ${plural(failed, "échoué")} en ${state.recent.hours} h`
-            : `${formatCount(failed)} ${plural(failed, "échoué")}`}
-        </span>
-      )}
-      {counts.map(({ status, label }) => (
-        <span key={status} className={cn("inline-flex items-baseline gap-1", STATUS_TEXT[status])}>
-          <RunStatusIcon status={status} className="self-center" />
-          {label(state.runs[status] ?? 0)}
-        </span>
-      ))}
-      {failed === 0 && counts.length === 0 && (
-        <span className="text-muted-foreground">Rien en cours, rien en échec</span>
-      )}
-    </span>
-  );
+  const hours = state.recent?.hours;
+  const parts = [
+    ...(failed > 0
+      ? [
+          hours === undefined
+            ? `${formatCount(failed)} ${plural(failed, "échoué")}`
+            : `${formatCount(failed)} ${plural(failed, "échoué")} en ${hours} h`,
+        ]
+      : []),
+    ...COUNTED.filter(({ status }) => (state.runs[status] ?? 0) > 0).map(({ status, label }) =>
+      label(state.runs[status] ?? 0),
+    ),
+  ];
+  return {
+    kind: "up",
+    problem: undefined,
+    text: parts.length > 0 ? parts.join(", ") : "Rien en cours, rien en échec",
+    failed,
+    hours,
+  };
 }
 
 /**
@@ -137,6 +142,15 @@ export function useProjectOf(projectRef: string) {
     (candidate) => candidate.slug === projectRef || candidate.id === projectRef,
   );
   useIdentifierInAddress("project", projectRef, project?.slug);
+  // When the project was opened, which its card on the home page says: each page of it opens it.
+  const opened = project?.id;
+  useEffect(() => {
+    if (opened) {
+      setPreferences({
+        opened: { ...getPreferences().opened, [opened]: new Date().toISOString() },
+      });
+    }
+  }, [opened]);
   return { projects, project, missing: projects.data !== undefined && !project };
 }
 

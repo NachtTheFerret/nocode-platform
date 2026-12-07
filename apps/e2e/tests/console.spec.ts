@@ -149,15 +149,14 @@ for (const [name, problem] of PROBLEMS) {
     await expect(page.getByRole("link", { name: "Tous les runs" })).toHaveCount(0);
 
     await openConsole(paths.home);
-    // The line of the environment, inside the card of its project.
-    const line = page
-      .getByRole("main")
-      .getByRole("listitem")
-      .filter({
-        has: page.getByRole("link", { name: SHOP.environments[name].name, exact: true }),
-      })
-      .last();
-    await expect(line).toContainText(problem);
+    // The pill of the environment, on the card of its project: its problem in its name and its
+    // tooltip.
+    const said = `${SHOP.environments[name].name} : ${problem}`;
+    const pill = page
+      .getByRole("list", { name: `Environnements de ${SHOP.name}` })
+      .getByRole("link", { name: said, exact: true });
+    await expect(pill).toBeVisible();
+    await expect(pill).toHaveAttribute("title", said);
   });
 }
 

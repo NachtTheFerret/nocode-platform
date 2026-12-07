@@ -7,7 +7,8 @@ test("the home page loads the projects from the API", async ({ page }) => {
   const projects = page.waitForResponse((response) => response.url().endsWith("/api/projects"));
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { name: "Projets" })).toBeVisible();
+  // Exactly: the heading of a group says its count of projects.
+  await expect(page.getByRole("heading", { name: "Projets", exact: true })).toBeVisible();
   expect((await projects).status()).toBe(200);
   // The project the global setup created, in the list: not an empty one.
   await expect(

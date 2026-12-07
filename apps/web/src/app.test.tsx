@@ -260,7 +260,10 @@ describe("the shell", () => {
     await expect
       .element(screen.getByRole("navigation", { name: "Navigation" }).getByText("API principale"))
       .toBeVisible();
-    await expect.element(screen.getByText("3 échoués en 24 h")).toBeVisible();
+    // The cards with the states of their environments.
+    await expect
+      .element(screen.getByRole("link", { name: /^Local : 3 échoués en 24 h/ }))
+      .toBeVisible();
     for (const theme of ["dark", "light"] as const) {
       setPreferences({ theme });
       await expect
@@ -900,45 +903,53 @@ describe("the title of the tab", () => {
 });
 
 describe("the home page", () => {
-  it("lists the projects, and how each environment is doing", async () => {
+  /** What a pill shows, without what it says to a screen reader only. */
+  const shown = (pill: Element) =>
+    [...pill.children]
+      .filter((part) => !part.classList.contains("sr-only"))
+      .map((part) => part.textContent)
+      .join("");
+
+  it("lists the projects, each environment a pill that says how it is doing", async () => {
     const screen = await renderApp("/");
     const main = screen.getByRole("main");
 
-    await expect.element(main.getByRole("link", { name: "Boutique" })).toBeVisible();
-    await expect.element(main.getByText("3 échoués en 24 h")).toBeVisible();
-    await expect.element(main.getByText("2 en cours")).toBeVisible();
-    await expect.element(main.getByText("1 en attente d'un événement")).toBeVisible();
-    await expect.element(main.getByText("Injoignable : pas de réponse")).toBeVisible();
+    await expect.element(main.getByRole("link", { name: "Boutique", exact: true })).toBeVisible();
+    const sentence = "Local : 3 échoués en 24 h, 2 en cours, 1 en attente d'un événement";
+    const local = main.getByRole("link", { name: sentence });
+    await expect.element(local).toBeVisible();
+    // Its failures as a count on it, the whole in its tooltip; to its dashboard.
+    await expect.poll(() => shown(local.element())).toBe("Local3");
+    await expect.element(local).toHaveAttribute("title", sentence);
+    await expect.element(local).toHaveAttribute("href", "/projects/boutique/environments/local");
+    await expect
+      .element(main.getByRole("link", { name: "Production : Injoignable : pas de réponse" }))
+      .toBeVisible();
   });
 
-  it("sets the name of each environment, its state and its link to the runs on one baseline", async () => {
+  it("sets the dot, the name and the mark of each pill on one line, in the middle of it", async () => {
     const screen = await renderApp("/");
     const main = screen.getByRole("main");
-    await expect.element(main.getByText("2 en cours")).toBeVisible();
+    const local = main.getByRole("link", { name: /^Local : / });
+    const production = main.getByRole("link", { name: /^Production : / });
+    await expect.poll(() => shown(local.element())).toBe("Local3");
+    await expect.poll(() => production.element().getAttribute("title")).toContain("Injoignable");
 
-    /** The baseline of the text of `element`: the top of its glyphs, and the ascent of its font. */
-    const baseline = (element: Element) => {
-      const text = [...element.childNodes].find(
-        (node): node is Text => node instanceof Text && node.data.trim() !== "",
-      )!;
-      const range = document.createRange();
-      range.selectNodeContents(text);
-      const style = getComputedStyle(element);
-      pixel.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      return range.getClientRects()[0]!.top + pixel.measureText(text.data).fontBoundingBoxAscent;
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
     };
-    const row = main.getByRole("link", { name: "Local", exact: true }).element().closest("li")!;
-    const name = row.querySelector("a span[title]")!;
-    const state = main.getByText("3 échoués en 24 h").element();
-    const runs = main.getByRole("link", { name: "Les runs de Local" }).element();
-    // The card is wide enough at 1280 px: the three on one line.
-    expect(
-      Math.abs(state.getBoundingClientRect().top - name.getBoundingClientRect().top),
-    ).toBeLessThan(20);
-    expect(Math.abs(baseline(state) - baseline(name)), "the state").toBeLessThanOrEqual(0.5);
-    expect(Math.abs(baseline(runs) - baseline(name)), "the link to the runs").toBeLessThanOrEqual(
-      0.5,
-    );
+    for (const pill of [local.element(), production.element()]) {
+      // The dot, the name, the count or the icon; the rest is for a screen reader.
+      const parts = [...pill.children].filter((part) => !part.classList.contains("sr-only"));
+      expect(parts).toHaveLength(3);
+      for (const part of parts) {
+        expect(
+          Math.abs(middle(part) - middle(pill)),
+          pill.getAttribute("title") ?? "",
+        ).toBeLessThanOrEqual(1);
+      }
+    }
   });
 
   it("says when an environment has nothing running and nothing failed", async () => {
@@ -949,7 +960,10 @@ describe("the home page", () => {
     );
     const screen = await renderApp("/");
 
-    await expect.element(screen.getByText("Rien en cours, rien en échec").first()).toBeVisible();
+    const local = screen.getByRole("link", { name: "Local : Rien en cours, rien en échec" });
+    await expect.element(local).toBeVisible();
+    // No count on it.
+    expect(shown(local.element())).toBe("Local");
   });
 
   it("says when an environment deploys no API: no runs to tell", async () => {
@@ -963,8 +977,10 @@ describe("the home page", () => {
     const screen = await renderApp("/");
     const main = screen.getByRole("main");
 
-    await expect.poll(() => main.getByText("Aucune API déployée").elements().length).toBe(2);
-    expect(main.getByText("Rien en cours, rien en échec").elements()).toEqual([]);
+    await expect
+      .poll(() => main.getByRole("link", { name: / : Aucune API déployée$/ }).elements().length)
+      .toBe(2);
+    expect(main.getByRole("link", { name: /Rien en cours, rien en échec/ }).elements()).toEqual([]);
   });
 
   it("counts the failures since the start for a project of revision 0", async () => {
@@ -981,7 +997,9 @@ describe("the home page", () => {
     );
     const screen = await renderApp("/");
 
-    await expect.element(screen.getByRole("main").getByText("7 échoués").first()).toBeVisible();
+    const local = screen.getByRole("main").getByRole("link", { name: "Local : 7 échoués" });
+    await expect.element(local).toBeVisible();
+    await expect.poll(() => shown(local.element())).toBe("Local7");
   });
 
   it("says when an environment can no longer be checked, not how it was", async () => {
@@ -996,26 +1014,43 @@ describe("the home page", () => {
       ),
     );
     const screen = await renderApp("/");
-    await expect.element(screen.getByText("Rien en cours, rien en échec").first()).toBeVisible();
+    const main = screen.getByRole("main");
+    await expect
+      .element(main.getByRole("link", { name: "Local : Rien en cours, rien en échec" }))
+      .toBeVisible();
 
     down = true;
     // Back to the tab: each environment is checked again.
     focusManager.setFocused(true);
 
-    const failed = screen
-      .getByRole("main")
-      .getByText("L'outil n'a pas pu vérifier cet environnement");
+    const failed = main.getByRole("link", {
+      name: / : L'outil n'a pas pu vérifier cet environnement$/,
+    });
     await expect.poll(() => failed.elements().length).toBe(2);
-    expect(screen.getByText("Rien en cours, rien en échec").elements()).toEqual([]);
+    expect(main.getByRole("link", { name: /Rien en cours, rien en échec/ }).elements()).toEqual([]);
   });
 
-  it("invites to create the first project", async () => {
+  it("guides the first project in three steps", async () => {
     worker.use(getListProjectsMockHandler({ projects: [] }));
     const screen = await renderApp("/");
 
+    const guide = screen.getByRole("region", { name: "Créez votre premier projet" });
+    await expect.element(guide).toBeVisible();
+    expect(
+      guide
+        .getByRole("listitem")
+        .elements()
+        .map((step) => step.textContent),
+    ).toEqual([
+      "1 Créez un projet, avec ou sans dépôt",
+      "2 Dessinez vos workflows dans l'éditeur",
+      "3 Testez sur Local, puis déployez",
+    ]);
     await expect
-      .element(screen.getByText("Aucun projet pour l'instant : créez le premier."))
-      .toBeVisible();
+      .element(guide.getByRole("link", { name: "Créer un projet" }))
+      .toHaveAttribute("href", "/projects/new");
+    // Nothing to search yet.
+    expect(screen.getByRole("searchbox").elements()).toEqual([]);
   });
 
   // A 503 is an answer: the sentence holds for it, as for no answer at all.
@@ -1033,7 +1068,7 @@ describe("the home page", () => {
       );
       const screen = await renderApp("/");
       const main = screen.getByRole("main");
-      await expect.element(main.getByRole("link", { name: "Boutique" })).toBeVisible();
+      await expect.element(main.getByRole("link", { name: "Boutique", exact: true })).toBeVisible();
 
       down = true;
       await screen.queryClient.refetchQueries({ queryKey: getListProjectsQueryKey() });
@@ -1043,7 +1078,7 @@ describe("the home page", () => {
       expect(notice.element().closest('[role="status"]')?.textContent).toBe(
         "Les projets n'ont pas pu être relus : ils sont montrés tels qu'ils étaient. Le serveur de l'outil a renvoyé une erreur, ou n'a pas répondu.",
       );
-      await expect.element(main.getByRole("link", { name: "Boutique" })).toBeVisible();
+      await expect.element(main.getByRole("link", { name: "Boutique", exact: true })).toBeVisible();
     },
   );
 
@@ -1069,7 +1104,7 @@ describe("the home page", () => {
     failing = false;
     await screen.getByRole("main").getByRole("button", { name: "Réessayer" }).click();
     await expect
-      .element(screen.getByRole("main").getByRole("link", { name: "Boutique" }))
+      .element(screen.getByRole("main").getByRole("link", { name: "Boutique", exact: true }))
       .toBeVisible();
   });
 });

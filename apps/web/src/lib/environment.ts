@@ -1,6 +1,6 @@
 import type { EnvironmentState } from "@repo/schemas";
 
-import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
+import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { PROBLEM, PROBLEM_SHORT, type Tone } from "#src/lib/runs";
 
 // How an environment is doing, derived once from its last check: the sidebar, the home page, the
@@ -67,4 +67,16 @@ export function healthOf(check: Check): Health {
 export function isProduction(name: string) {
   const plain = name.normalize("NFD").replace(/\p{M}/gu, "");
   return /(?<!(?:pre|non)[\s_-]?|\bre)prod(?!ui|uct(?!ion))/i.test(plain);
+}
+
+/**
+ * The environment a project opens on when none was chosen: Dev, the one the tool deploys (ADR
+ * 0020), else one named so, else the first.
+ */
+export function defaultEnvironmentOf(project: Pick<Project, "environments">) {
+  return (
+    project.environments.find((candidate) => candidate.deployedByTool) ??
+    project.environments.find((candidate) => candidate.slug === "dev") ??
+    project.environments[0]
+  );
 }

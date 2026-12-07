@@ -1,7 +1,9 @@
 import { useQueries } from "@tanstack/react-query";
 import {
+  AppWindow,
   Blocks,
   BookOpen,
+  Boxes,
   ChevronRight,
   CodeXml,
   Cog,
@@ -20,6 +22,7 @@ import {
   GitBranch,
   Image,
   KeyRound,
+  LayoutGrid,
   Link2,
   Lock,
   type LucideIcon,
@@ -27,10 +30,12 @@ import {
   Palette,
   Route,
   Scale,
+  Server,
   SquareFunction,
   SquareTerminal,
   Table,
   Workflow,
+  Wrench,
   Zap,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
@@ -99,8 +104,44 @@ export function fileIconOf(name: string) {
   return KINDS.find(([pattern]) => pattern.test(name))?.[1] ?? File;
 }
 
-function iconOf(entry: TreeEntry, expanded: boolean) {
-  if (entry.type === "folder") return expanded ? FolderOpen : Folder;
+/** The folders at the root that hold one thing, by name (lot 6 of the big test). */
+const FOLDERS_AT_ROOT = new Map<string, LucideIcon>([
+  ["apps", LayoutGrid],
+  ["packages", Boxes],
+  ["tooling", Wrench],
+  ["docker", Container],
+  ["scripts", SquareTerminal],
+  ["docs", BookOpen],
+]);
+
+/** An application of the project, which its folder `apps/<slug>` draws by its type. */
+export interface ExplorerApplication {
+  slug: string;
+  type: string;
+}
+
+/**
+ * The icon of a folder by what it holds: an application by its type, the folders of the monorepo
+ * at its root, a database package; any other, open or closed.
+ */
+function folderIconOf(
+  path: string,
+  expanded: boolean,
+  applications: readonly ExplorerApplication[],
+) {
+  const parts = path.split("/");
+  if (parts.length === 2 && parts[0] === "apps") {
+    const application = applications.find((candidate) => candidate.slug === parts[1]);
+    if (application) return application.type === "web" ? AppWindow : Server;
+  }
+  const known = parts.length === 1 ? FOLDERS_AT_ROOT.get(path) : undefined;
+  if (known) return known;
+  if (parts.at(-1) === "db") return Database;
+  return expanded ? FolderOpen : Folder;
+}
+
+function iconOf(entry: TreeEntry, expanded: boolean, applications: readonly ExplorerApplication[]) {
+  if (entry.type === "folder") return folderIconOf(entry.path, expanded, applications);
   if (entry.type === "symlink") return Link2;
   if (entry.type === "submodule") return Package;
   return fileIconOf(entry.name);
@@ -115,6 +156,7 @@ function iconOf(entry: TreeEntry, expanded: boolean) {
 export function FileExplorer({
   projectId,
   branch,
+  applications = [],
   selected,
   marks,
   expanded,
@@ -124,6 +166,8 @@ export function FileExplorer({
 }: {
   projectId: string;
   branch: string;
+  /** The applications of the project, whose folders show their type. */
+  applications?: readonly ExplorerApplication[];
   /** The file open in the editor. */
   selected: string | undefined;
   /** The drafts of the branch, by path. */
@@ -299,7 +343,7 @@ export function FileExplorer({
         const { entry } = row;
         const isFolder = entry.type === "folder";
         const isOpen = isFolder && expanded.has(entry.path);
-        const Icon = iconOf(entry, isOpen);
+        const Icon = iconOf(entry, isOpen, applications);
         const mark = marks.get(entry.path);
         const locked = !isFolder && readOnlyReason(entry.path) !== undefined;
         const submodule = entry.type === "submodule";

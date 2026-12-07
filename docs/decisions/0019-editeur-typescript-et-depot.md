@@ -556,6 +556,12 @@ accepté de le dire ainsi.
   ceux qui ont un brouillon et leurs dossiers restent, grisés : ce sur quoi l'on travaille ne
   quitte pas l'arbre. Le même fichier dans une application (`apps/api/tsconfig.json`) est le
   sien, et n'est pas secondaire.
+- **Les dossiers** (lot 6 du grand test, le 7 décembre 2026) : `apps` est ouvert d'emblée, lu avec
+  la racine : les applications sont ce que l'on vient voir dans l'éditeur. Un dossier dit ce qu'il
+  tient par son icône : à la racine, `apps`, `packages`, `tooling`, `docker`, `scripts` et `docs` ;
+  sous `apps`, une application du projet par son type (une API, un site), d'après les
+  applications que l'outil connaît, en attendant qu'il les lise dans `apps/*` (lot 3) ; un paquet
+  `db`. Les autres restent un dossier, ouvert ou fermé.
 - **Les groupes de champs en JSON** (lot 8 du grand test, maquette V2-organigramme, le
   7 décembre 2026) : le corps et les en-têtes d'un appel HTTP, ce qu'envoie un Émettre et ce
   qu'attend une attente se modifient en « Champs », un par un, ou en « JSON », en entier, pour ce

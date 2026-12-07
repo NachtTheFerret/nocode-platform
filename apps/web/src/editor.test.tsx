@@ -226,9 +226,10 @@ describe("the editor of a project", () => {
     const screen = await renderApp(editor);
     const tree = screen.getByRole("tree", { name: "Fichiers de la branche main" });
     await expect.element(tree.getByRole("treeitem", { name: "package.json" })).toBeVisible();
-    expect(asked).toEqual(["main:"]);
+    // `apps` is open from the start (lot 6 of the big test), read with the root.
+    await expect.element(tree.getByRole("treeitem", { name: "api" })).toBeVisible();
+    expect(asked).toEqual(["main:", "main:apps"]);
 
-    await tree.getByRole("treeitem", { name: "apps" }).click();
     await tree.getByRole("treeitem", { name: "api" }).click();
     await tree.getByRole("treeitem", { name: "app.module.ts" }).click();
 
@@ -259,6 +260,77 @@ describe("the editor of a project", () => {
     expect(iconOf("logo.png")).toContain("lucide-image");
   });
 
+  it("draws a folder by what it holds: an application by its type, the folders of the monorepo, a database package", async () => {
+    const tree: Record<string, RepositoryTree["entries"]> = {
+      "": [
+        folder("folder", "apps"),
+        folder("folder", "docker"),
+        folder("folder", "docs"),
+        folder("folder", "notes"),
+        folder("folder", "packages"),
+        folder("folder", "scripts"),
+        folder("folder", "tooling"),
+      ],
+      apps: [
+        folder("folder", "apps/api"),
+        folder("folder", "apps/legacy"),
+        folder("folder", "apps/site"),
+      ],
+      "apps/api": [folder("folder", "apps/api/docs")],
+      packages: [folder("folder", "packages/db")],
+    };
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            applications: [
+              ...project.applications,
+              {
+                id: "0198f0b2-0000-7000-8000-0000000000aa",
+                slug: "site",
+                name: "Site",
+                type: "web",
+                group: null,
+              },
+            ],
+          },
+        ],
+      }),
+      http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path") ?? "";
+        return HttpResponse.json({ branch: "main", path, entries: tree[path] ?? [] });
+      }),
+    );
+    const screen = await renderApp(editor);
+    const explorer = screen.getByRole("tree");
+    const iconOf = (name: string) =>
+      explorer.getByRole("treeitem", { name, exact: true }).element().querySelectorAll("svg")[1]
+        ?.classList;
+    await expect.element(explorer.getByRole("treeitem", { name: "site" })).toBeVisible();
+    expect(iconOf("apps")).toContain("lucide-layout-grid");
+    expect(iconOf("api")).toContain("lucide-server");
+    expect(iconOf("site")).toContain("lucide-app-window");
+    // A folder of `apps` that no application of the project has: a folder like any other.
+    expect(iconOf("legacy")).toContain("lucide-folder");
+    expect(iconOf("docker")).toContain("lucide-container");
+    expect(iconOf("docs")).toContain("lucide-book-open");
+    expect(iconOf("packages")).toContain("lucide-boxes");
+    expect(iconOf("scripts")).toContain("lucide-square-terminal");
+    expect(iconOf("tooling")).toContain("lucide-wrench");
+    expect(iconOf("notes")).toContain("lucide-folder");
+
+    // A folder known by its place only there: `docs` of an app is a folder like any other.
+    await explorer.getByRole("treeitem", { name: "api", exact: true }).click();
+    const iconAt = (path: string) =>
+      explorer.element().querySelector(`[data-path="${path}"]`)?.querySelectorAll("svg")[1]
+        ?.classList;
+    await expect.poll(() => iconAt("apps/api/docs")).toContain("lucide-folder");
+    await explorer.getByRole("treeitem", { name: "packages", exact: true }).click();
+    await expect.element(explorer.getByRole("treeitem", { name: "db" })).toBeVisible();
+    expect(iconOf("db")).toContain("lucide-database");
+  });
+
   it("opens the folders of the file in its address", async () => {
     const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
     const tree = screen.getByRole("tree");
@@ -281,8 +353,12 @@ describe("the editor of a project", () => {
     const tree = screen.getByRole("tree");
     const apps = tree.getByRole("treeitem", { name: "apps", exact: true });
     await expect.element(apps).toHaveAttribute("tabindex", "0");
+    // Open from the start: left closes it, right opens it again.
+    await expect.element(apps).toHaveAttribute("aria-expanded", "true");
     (apps.element() as HTMLElement).focus();
 
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(apps).toHaveAttribute("aria-expanded", "false");
     await userEvent.keyboard("{ArrowRight}");
     await expect.element(apps).toHaveAttribute("aria-expanded", "true");
     // Once the folder is read, right goes into it.

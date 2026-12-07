@@ -1,3 +1,4 @@
+import { replaceCode } from "./edit-code";
 import { editDatabase, setColumn } from "./edit-database";
 import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
@@ -15,8 +16,9 @@ import type { DbConnective, DbOperator, Reference } from "./types";
 // The writer (edit-writer.ts) reads the file once; each kind of edit has its file: the settings
 // (edit-options.ts), the values (edit-values.ts), renaming (edit-rename.ts), removal
 // (edit-remove.ts), insertion (edit-insert.ts), the settings of the workflow itself
-// (edit-workflow.ts), the steps that read or write the database (edit-database.ts), with the names
-// (edit-names.ts) and the imports (edit-imports.ts) they check.
+// (edit-workflow.ts), the code of a block of code (edit-code.ts), the steps that read or write the
+// database (edit-database.ts), with the names (edit-names.ts) and the imports (edit-imports.ts)
+// they check.
 
 /** A change of the text, as CodeMirror takes it: the range it replaces, in the text as it was. */
 export interface TextChange {
@@ -93,6 +95,11 @@ export type Edit =
    * undo with it), or the key of a step written in place, a group, a sleep or a wait.
    */
   | ({ kind: "rename"; name: string } & PartAt)
+  /**
+   * The code of a block of code, as its drawer shows it (`blockCode`): written in its place, its
+   * lines at the indentation of the block (edit-code.ts).
+   */
+  | ({ kind: "code"; code: string } & PartAt)
   | { kind: "insert"; place: PartPlace; part: NewPart }
   | ValueEdit
   | DatabaseEdit
@@ -192,7 +199,7 @@ export type DatabaseEdit =
 /** An edit of a setting of a part, made in edit-options.ts. */
 export type SettingEdit = Exclude<
   Edit,
-  { kind: "remove" | "rename" | "insert" } | ValueEdit | DatabaseEdit | WorkflowEdit
+  { kind: "remove" | "rename" | "code" | "insert" } | ValueEdit | DatabaseEdit | WorkflowEdit
 >;
 
 const BREAKS_CODE = "Cette modification casserait le code : faites-la dans la vue Code.";
@@ -214,6 +221,9 @@ function make(writer: Writer, edit: Edit) {
       break;
     case "rename":
       renamePart(writer, edit.at, edit.undo, edit.name);
+      break;
+    case "code":
+      replaceCode(writer, edit.at, edit.code);
       break;
     case "insert":
       insertPart(writer, edit.place, edit.part);

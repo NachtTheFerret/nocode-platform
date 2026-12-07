@@ -581,8 +581,8 @@ accepté de le dire ainsi.
   pris, ou que le dépôt refuse, se dit en tapant. Entrée le crée vide, en brouillon qui part de la
   tête lue (`PUT …/drafts/batch`, `baseSha` nul : l'API le refuse si la branche ou un brouillon
   l'a déjà), puis l'ouvre. Les autres entrées de la maquette attendent : « Nouvelle fonction… » et
-  « Nouvel événement… » leurs fenêtres, « Nouveau dossier » un fichier pour le tenir (git ne garde
-  pas un dossier vide), « En faire un module » sa fenêtre. « Supprimer… » demande une fois, puis supprime le fichier par un
+  « Nouvel événement… » leurs fenêtres, « En faire un module » la sienne. « Nouveau dossier » vient
+  plus bas. « Supprimer… » demande une fois, puis supprime le fichier par un
   brouillon sans texte, qui part de la tête de la branche et du blob qu'elle tient
   (`PUT …/drafts`) ; un fichier que seul un brouillon ajoute voit ce brouillon abandonné.
   « Garder le fichier », en l'ouvrant, le rend jusqu'au commit. Ouvert, le fichier se ferme
@@ -602,6 +602,12 @@ accepté de le dire ainsi.
   et un ajout : la lettre R de la maquette demanderait que les brouillons sachent d'où ils
   viennent. Les imports ne sont pas réécrits (TypeScript le ferait, `getEditsForFileRename`), et ni
   un dossier ni un fichier binaire ne se déplacent (422 : un brouillon ne tient que du texte).
+- **Un nouveau dossier** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026) se nomme
+  dans le champ d'un nouveau fichier. Git ne garde pas un dossier vide : un `.gitkeep` vide le
+  tient, en brouillon comme un nouveau fichier, et ne s'ouvre pas. L'arbre montre les dossiers que
+  seuls des brouillons font, avec ce qu'ils y ajoutent : la branche ne les a pas, et leur lecture
+  répond 404, qui n'est pas une erreur pour eux. Un fichier déplacé, ou créé, dans un dossier
+  nouveau y paraît donc aussi.
 - **Un fichier CSV** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
   s'ouvre sur le tableau de ses lignes, la première nommant les colonnes ; « Tableau | Source »
   bascule vers son texte, où il s'écrit, et le choix est retenu comme celui d'un événement. Le

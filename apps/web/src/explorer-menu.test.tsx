@@ -166,9 +166,12 @@ const worker = mockApi(
   http.get("*/projects/:projectId/repository/index", () =>
     HttpResponse.json({ branch: "main", head: HEAD, truncated: false, elements: [], problems: [] }),
   ),
+  // A folder the branch does not have is not found, as the API says it.
   http.get("*/projects/:projectId/repository/tree", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path") ?? "";
-    return HttpResponse.json({ branch: "main", path, entries: trees[path] ?? [] });
+    return trees[path] === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json({ branch: "main", path, entries: trees[path] });
   }),
   http.get("*/projects/:projectId/repository/file", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
@@ -252,6 +255,7 @@ describe("the menu of the explorer", () => {
       .toEqual([
         "Nouveau workflow…",
         "Nouveau fichier",
+        "Nouveau dossier",
         "Renommer",
         "Déplacer vers…",
         "Copier le chemin",
@@ -427,6 +431,69 @@ describe("the menu of the explorer", () => {
     ]);
   });
 
+  it("makes a new folder, held by a .gitkeep, open in the tree with the focus", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "billing");
+    await menu.getByRole("menuitem", { name: "Nouveau dossier" }).click();
+    const field = screen.getByRole("textbox", {
+      name: "Nom du nouveau dossier dans apps/api/src/billing",
+    });
+    await expect.element(field).toHaveFocus();
+    await expect
+      .element(
+        screen.getByText("Entrée crée le dossier, tenu par un .gitkeep · Échap pour annuler"),
+      )
+      .toBeVisible();
+
+    // A name its folder has: said, and nothing is made.
+    await userEvent.keyboard("pdf{Enter}");
+    await expect.element(screen.getByText("Un dossier porte déjà ce nom.")).toBeVisible();
+    expect(batches).toEqual([]);
+
+    await userEvent.keyboard("{Control>}a{/Control}invoices{Enter}");
+    const folderRow = screen.getByRole("treeitem", { name: "invoices", exact: true });
+    await expect.element(folderRow, SOON).toHaveFocus();
+    await expect.element(folderRow).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(screen.getByRole("treeitem", { name: ".gitkeep, ajouté", exact: true }), SOON)
+      .toBeVisible();
+    expect(batches).toEqual([
+      [
+        {
+          path: "apps/api/src/billing/invoices/.gitkeep",
+          content: "",
+          base: HEAD,
+          baseSha: null,
+        },
+      ],
+    ]);
+    // It does not open: a .gitkeep has nothing to write.
+    expect(screen.router.state.location.search).not.toHaveProperty("path");
+  });
+
+  it("shows the folders only drafts make, with what the drafts add in them", async () => {
+    drafts.set("apps/api/src/billing/labels/zpl/label.zpl", {
+      content: "^XA^XZ\n",
+      base: HEAD,
+      baseSha: null,
+    });
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "labels");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    const labels = screen.getByRole("treeitem", { name: "labels", exact: true });
+    await labels.click();
+    const zpl = screen.getByRole("treeitem", { name: "zpl", exact: true });
+    await expect.element(zpl, SOON).toBeVisible();
+    await zpl.click();
+    await expect
+      .element(screen.getByRole("treeitem", { name: "label.zpl, ajouté", exact: true }), SOON)
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("Ce dossier n'a pas pu se lire."))
+      .not.toBeInTheDocument();
+  });
+
   it("opens the dialog of a new workflow in the folder clicked", async () => {
     const screen = await renderApp(editor);
     const menu = await menuOf(screen, "pdf");
@@ -463,7 +530,7 @@ describe("the menu of the explorer", () => {
     );
     const screen = await renderApp(editor);
     const menu = await menuOf(screen, "billing");
-    for (const name of ["Nouveau workflow…", "Nouveau fichier"]) {
+    for (const name of ["Nouveau workflow…", "Nouveau fichier", "Nouveau dossier"]) {
       await expect
         .element(menu.getByRole("menuitem", { name }))
         .toHaveAttribute("aria-disabled", "true");
@@ -791,6 +858,24 @@ describe("« Renommer » and « Déplacer vers… » in the explorer", () => {
     await expect
       .element(screen.getByText("label-order.ts déplacé dans apps/api/src/billing/pdf."))
       .toBeVisible();
+  });
+
+  it("moves a file into a folder the branch does not have, shown with it", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts");
+    await menu.getByRole("menuitem", { name: "Déplacer vers…" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Déplacer label-order.ts" });
+    await dialog.getByLabelText("Dossier de destination").fill("apps/api/src/billing/archive");
+    await dialog.getByRole("button", { name: "Déplacer" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(moves).toEqual([
+      { branch: "main", from: ORDER, to: "apps/api/src/billing/archive/label-order.ts" },
+    ]);
+    // Its new folder, which only the draft makes, is in the tree, open, the file in it.
+    await expect
+      .element(screen.getByRole("treeitem", { name: "archive", exact: true }), SOON)
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.element(row(screen, "label-order.ts, ajouté"), SOON).toHaveFocus();
   });
 
   it("moves a file dropped on a folder, or under the rows to the root", async () => {

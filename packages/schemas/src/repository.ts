@@ -231,16 +231,47 @@ export const formatFileSchema = z.object({
 
 export const formattedFileSchema = z.object({ content: z.string() });
 
-/** A draft saved as it is typed: its text (null: the file is deleted), and where it started. */
-export const saveDraftSchema = z.object({
-  branch: branchNameSchema,
-  path: repositoryPathSchema,
-  content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus").nullable(),
-  /** The commit of the branch the file was read at. */
-  base: objectIdSchema,
-  /** The file's blob at `base`; null for a new file. */
-  baseSha: objectIdSchema.nullable(),
-});
+/**
+ * How a draft holds its file: `utf-8`, its text, or `base64`, the bytes of a binary file (an
+ * image replaced in the editor), as many as a text holds at most.
+ */
+export const draftEncodingSchema = z.enum(["utf-8", "base64"]);
+
+/** How many bytes a base64 text holds, read from its length: four letters hold three bytes. */
+export const bytesOfBase64 = (base64: string) =>
+  (base64.length / 4) * 3 - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
+
+/** The base64 of `MAX_DRAFT_LENGTH` bytes: the longest content of a binary draft. */
+const MAX_BASE64_LENGTH = 4 * Math.ceil(MAX_DRAFT_LENGTH / 3);
+
+/**
+ * A draft saved as it is typed: its text, or its bytes in base64 (null: the file is deleted), and
+ * where it started.
+ */
+export const saveDraftSchema = z
+  .object({
+    branch: branchNameSchema,
+    path: repositoryPathSchema,
+    content: z.string().max(MAX_BASE64_LENGTH, "2 Mo au plus").nullable(),
+    encoding: draftEncodingSchema.default("utf-8"),
+    /** The commit of the branch the file was read at. */
+    base: objectIdSchema,
+    /** The file's blob at `base`; null for a new file. */
+    baseSha: objectIdSchema.nullable(),
+  })
+  .superRefine((draft, context) => {
+    if (draft.content === null) return;
+    const issue = (message: string) =>
+      context.addIssue({ code: "custom", message, path: ["content"] });
+    if (draft.encoding === "utf-8") {
+      if (draft.content.length > MAX_DRAFT_LENGTH) issue("2 Mo au plus");
+    } else if (draft.content.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(draft.content)) {
+      // A plain class, never a repeated group: a regular expression on megabytes stays linear.
+      issue("Des octets en base64");
+    } else if (bytesOfBase64(draft.content) > MAX_DRAFT_LENGTH) {
+      issue("2 Mo au plus");
+    }
+  });
 
 /**
  * The most drafts saved together: what creating an element writes (its file, its module, its
@@ -287,6 +318,7 @@ export const draftKindSchema = z.enum(["added", "modified", "deleted"]);
 export const draftSummarySchema = z.object({
   path: z.string(),
   kind: draftKindSchema,
+  encoding: draftEncodingSchema,
   base: z.string(),
   baseSha: z.string().nullable(),
   updatedAt: datetime,
@@ -308,6 +340,7 @@ export const draftSchema = z.object({
   branch: z.string(),
   path: z.string(),
   content: z.string().nullable(),
+  encoding: draftEncodingSchema,
   base: z.string(),
   baseSha: z.string().nullable(),
   updatedAt: datetime,

@@ -7,6 +7,7 @@ import {
   type commitDraftsSchema,
   type Draft,
   type DraftSummary,
+  MAX_DRAFT_LENGTH,
   type moveDraftSchema,
   type RepositorySearch,
   type saveDraftSchema,
@@ -30,16 +31,19 @@ const draftOf = (row: Row): Draft => ({
   branch: row.branch,
   path: row.path,
   content: row.content,
+  encoding: row.encoding,
   base: row.base,
   baseSha: row.baseSha,
   updatedAt: row.updatedAt.toISOString(),
 });
 
-/** The id git gives a text as a blob: equal to the branch's, the text is the branch's. */
-const blobOf = (text: string) =>
-  createHash("sha1")
-    .update(`blob ${Buffer.byteLength(text)}\0${text}`)
-    .digest("hex");
+/** What a draft holds, as a commit writes it: its text, or its bytes. */
+const bytesOf = (content: string, encoding: Row["encoding"]) =>
+  encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content);
+
+/** The id git gives a file as a blob: equal to the branch's, the file is the branch's. */
+const blobOf = (bytes: Buffer) =>
+  createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 
 /**
  * The drafts of the editor (ADR 0019): kept by the platform, by branch and path, saved as they
@@ -125,11 +129,12 @@ export class DraftsService {
       drafts: rows.map((row) => ({
         path: row.path,
         kind: kindOf(row),
+        encoding: row.encoding,
         base: row.base,
         baseSha: row.baseSha,
         updatedAt: row.updatedAt.toISOString(),
         stale: (current.get(row.path) ?? null) !== row.baseSha,
-        conflicted: row.content?.includes(CONFLICT_MARKER) ?? false,
+        conflicted: row.encoding === "utf-8" && (row.content?.includes(CONFLICT_MARKER) ?? false),
       })),
     };
   }
@@ -141,10 +146,22 @@ export class DraftsService {
   async search(projectId: string, query: RepositorySearch) {
     await this.repositories.existing(projectId);
     const drafts = await this.db
-      .select({ path: draftsTable.path, content: draftsTable.content })
+      .select({
+        path: draftsTable.path,
+        content: draftsTable.content,
+        encoding: draftsTable.encoding,
+      })
       .from(draftsTable)
       .where(and(eq(draftsTable.projectId, projectId), eq(draftsTable.branch, query.branch)));
-    return this.executor.search(projectId, { ...query, drafts });
+    return this.executor.search(projectId, {
+      ...query,
+      // A binary draft hides its file, which the search leaves out as any binary file: its
+      // base64 is no text to search.
+      drafts: drafts.map(({ path, content, encoding }) => ({
+        path,
+        content: encoding === "base64" ? null : content,
+      })),
+    });
   }
 
   async get(projectId: string, branch: string, path: string) {
@@ -163,6 +180,7 @@ export class DraftsService {
         target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
         set: {
           content: body.content,
+          encoding: body.encoding,
           base: body.base,
           baseSha: body.baseSha,
           updatedAt: sql`now()`,
@@ -210,6 +228,7 @@ export class DraftsService {
                   target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
                   set: {
                     content: draft.content,
+                    encoding: "utf-8",
                     base: draft.base,
                     baseSha: draft.baseSha,
                     updatedAt: sql`now()`,
@@ -231,9 +250,21 @@ export class DraftsService {
   }
 
   /**
+   * A file of the branch as a draft holds it: its text, or its bytes in base64 (a binary file, or
+   * a text git does not read as UTF-8). Null content past the 2 MB a draft holds.
+   */
+  private async asDraft(projectId: string, branch: string, path: string) {
+    const file = await this.executor.file(projectId, branch, path);
+    if (file.content !== null) return { content: file.content, encoding: "utf-8" as const };
+    if (file.size > MAX_DRAFT_LENGTH) return { content: null, encoding: "base64" as const };
+    const raw = await this.executor.raw(projectId, branch, path);
+    return { content: raw.content, encoding: "base64" as const };
+  }
+
+  /**
    * Moves a file as drafts (F-deplacer), all or none. `to` gets the text the editor shows at
-   * `from` (its draft's, or the branch's); `from` is deleted from the head, or its draft given up
-   * when only a draft added it. `to` must be free: no file of the branch, no draft, unless a draft
+   * `from` (its draft's, or the branch's), or the bytes of a binary file; `from` is deleted from
+   * the head, or its draft given up when only a draft added it. `to` must be free: no file of the branch, no draft, unless a draft
    * deletes the branch's file there; the move then puts it back with the text moved, as the
    * branch's when it is the same text. So the same move the other way undoes it.
    */
@@ -245,8 +276,7 @@ export class DraftsService {
     const shaOf = (path: string) => status.files.find((file) => file.path === path)?.sha ?? null;
     const [fromSha, toSha] = [shaOf(from), shaOf(to)];
     // Read before the transaction, which holds no lock while the executor answers.
-    const onBranch =
-      fromSha === null ? undefined : await this.executor.file(projectId, branch, from);
+    const onBranch = fromSha === null ? undefined : await this.asDraft(projectId, branch, from);
     return this.db.transaction(async (tx) => {
       const rows = await tx
         .select()
@@ -263,21 +293,22 @@ export class DraftsService {
       const toRow = rows.find((row) => row.path === to);
 
       let content: string;
+      let encoding: Row["encoding"];
       if (fromRow) {
         if (fromRow.content === null) {
           throw new ExecutorError(404, "not_found", `${from} is deleted by a draft on ${branch}`);
         }
-        content = fromRow.content;
+        ({ content, encoding } = fromRow);
       } else if (onBranch) {
         if (onBranch.content === null) {
           // Said as it is in the console, as the formatter's refusals are.
           throw new ExecutorError(
-            422,
-            "invalid",
-            "Ce fichier n'est pas du texte : un brouillon ne peut pas le tenir.",
+            413,
+            "too_large",
+            "Ce fichier est trop gros pour un brouillon : plus de 2 Mo.",
           );
         }
-        content = onBranch.content;
+        ({ content, encoding } = onBranch);
       } else {
         throw new ExecutorError(404, "not_found", `No file ${from} on ${branch}`);
       }
@@ -288,12 +319,12 @@ export class DraftsService {
 
       // `to`: new, or the branch's file a draft deleted, put back.
       let moved: Draft | null = null;
-      if (toRow && toSha !== null && blobOf(content) === toSha) {
+      if (toRow && toSha !== null && blobOf(bytesOf(content, encoding)) === toSha) {
         await tx.delete(draftsTable).where(this.where(projectId, branch, to));
       } else if (toRow) {
         const [row] = await tx
           .update(draftsTable)
-          .set({ content, base: status.head, baseSha: toSha, updatedAt: sql`now()` })
+          .set({ content, encoding, base: status.head, baseSha: toSha, updatedAt: sql`now()` })
           .where(this.where(projectId, branch, to))
           .returning();
         moved = draftOf(row!);
@@ -301,7 +332,15 @@ export class DraftsService {
         // No row to lock: a draft saved there meanwhile is not written over.
         const [row] = await tx
           .insert(draftsTable)
-          .values({ projectId, branch, path: to, content, base: status.head, baseSha: null })
+          .values({
+            projectId,
+            branch,
+            path: to,
+            content,
+            encoding,
+            base: status.head,
+            baseSha: null,
+          })
           .onConflictDoNothing()
           .returning();
         if (!row) throw taken("has a draft");
@@ -315,6 +354,7 @@ export class DraftsService {
       } else {
         const values = {
           content: null,
+          encoding: "utf-8" as const,
           base: status.head,
           baseSha: fromSha,
           updatedAt: sql`now()`,
@@ -342,6 +382,8 @@ export class DraftsService {
   /**
    * Merges a draft with the file at the head of its branch: its base moves to the head. A
    * deletion keeps deleting the file as it is now; a file the branch deleted is created again.
+   * The bytes of a binary file are not merged line by line: as a deletion, the draft keeps
+   * replacing the file, whatever the branch made of it.
    */
   async merge(projectId: string, branch: string, path: string) {
     await this.repositories.existing(projectId);
@@ -352,11 +394,12 @@ export class DraftsService {
     let deleted = false;
     let head: string;
     let sha: string | null;
-    if (row.content === null) {
+    if (row.content === null || row.encoding === "base64") {
       const status = await this.executor.status(projectId, { branch, paths: [path] });
       head = status.head;
       sha = status.files[0]?.sha ?? null;
-      if (sha === null) {
+      deleted = sha === null;
+      if (sha === null && row.content === null) {
         // The branch deleted it too: nothing left to draft.
         await this.db.delete(draftsTable).where(this.where(projectId, branch, path));
         return {
@@ -416,7 +459,9 @@ export class DraftsService {
         `No draft of ${paths.filter((path) => !known.has(path)).join(", ")}`,
       );
     }
-    const conflicted = rows.filter((row) => row.content?.includes(CONFLICT_MARKER));
+    const conflicted = rows.filter(
+      (row) => row.encoding === "utf-8" && row.content?.includes(CONFLICT_MARKER),
+    );
     if (conflicted.length > 0) {
       throw new ExecutorError(
         409,
@@ -439,7 +484,12 @@ export class DraftsService {
       parent: status.head,
       message: body.message,
       author: body.author,
-      changes: rows.map((row) => ({ path: row.path, content: row.content })),
+      // A text goes as it always did; the executor reads a text when nothing says otherwise.
+      changes: rows.map((row) => ({
+        path: row.path,
+        content: row.content,
+        ...(row.encoding === "base64" && { encoding: "base64" as const }),
+      })),
     });
     // What was saved again during the commit stays a draft, behind the branch now.
     await this.db.transaction(async (tx) => {

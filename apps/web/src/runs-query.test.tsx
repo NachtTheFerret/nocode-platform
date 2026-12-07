@@ -40,6 +40,10 @@ const worker = mockApi(
 
 const page = "/projects/boutique/environments/local/runs";
 
+/** The chips of the bar: the conditions of the query. */
+const conditions = (screen: Awaited<ReturnType<typeof renderApp>>) =>
+  screen.getByRole("list", { name: "Conditions" });
+
 /** The query each read of the list sends, as the API gets it. */
 function asked() {
   const queries: URLSearchParams[] = [];
@@ -78,6 +82,11 @@ describe("the query of the runs, from revision 3", () => {
     expect(last.get("order")).toBe("desc");
     expect(Date.now() - Date.parse(last.get("from")!)).toBeGreaterThan(23 * 3_600_000);
     await expect.element(screen.getByText(/du plus long au plus court/)).toBeInTheDocument();
+    // Each condition a chip; the words of the input stay in the field.
+    await expect
+      .element(conditions(screen))
+      .toHaveTextContent("statut:échoué,en-coursdepuis:24hdurée:>5stri:long");
+    await expect.element(bar).toHaveValue("dupont");
   });
 
   it("waits for the revision of a project whose health answers late, then asks every condition of the address", async () => {
@@ -142,7 +151,7 @@ describe("the query of the runs, from revision 3", () => {
     expect(screen.getByText(/Ce projet sert la révision/).query()).toBeNull();
   });
 
-  it("completes a key, then its values, from the list the arrows go through", async () => {
+  it("completes a key, then its values, from the list the arrows go through: a value chosen applies as a chip", async () => {
     const screen = await renderApp(page);
     const bar = screen.getByRole("combobox", { name: "Requête des runs" });
 
@@ -153,7 +162,58 @@ describe("the query of the runs, from revision 3", () => {
     await expect.element(screen.getByRole("option", { name: "échoué" })).toBeVisible();
 
     await userEvent.keyboard("éch{ArrowDown}{Enter}");
-    await expect.element(bar).toHaveValue("statut:échoué ");
+    // Its condition is whole: a chip, and the field empty for the next one.
+    await expect.poll(() => screen.router.state.location.search).toEqual({ status: "failed" });
+    await expect.element(conditions(screen)).toHaveTextContent("statut:échoué");
+    await expect.element(bar).toHaveValue("");
+    await expect.element(bar).toHaveFocus();
+  });
+
+  it("shows each condition of the address as a chip, and the words of the input in the field", async () => {
+    const screen = await renderApp(`${page}?status=failed&since=24h&q=dupont`);
+    const bar = screen.getByRole("combobox", { name: "Requête des runs" });
+
+    await expect.element(bar).toHaveValue("dupont");
+    const chips = conditions(screen).getByRole("listitem");
+    await expect.element(chips.nth(0)).toHaveTextContent("statut:échoué");
+    await expect.element(chips.nth(1)).toHaveTextContent("depuis:24h");
+    expect(chips.elements()).toHaveLength(2);
+  });
+
+  it("takes a condition away with the × of its chip, and its facet says so", async () => {
+    const screen = await renderApp(`${page}?status=failed&workflow=fulfill-order`);
+
+    await screen.getByRole("button", { name: "Retirer workflow:fulfill-order" }).click();
+
+    await expect.poll(() => screen.router.state.location.search).toEqual({ status: "failed" });
+    await expect.element(conditions(screen)).toHaveTextContent("statut:échoué");
+    await expect.element(screen.getByRole("button", { name: /^Workflow\s*tous$/ })).toBeVisible();
+  });
+
+  it("takes the last chip back into the empty field with Backspace, to change it", async () => {
+    const screen = await renderApp(`${page}?status=failed&since=24h`);
+    const bar = screen.getByRole("combobox", { name: "Requête des runs" });
+    await bar.click();
+
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(bar).toHaveValue("depuis:24h");
+    await expect.poll(() => screen.router.state.location.search).toEqual({ status: "failed" });
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}7j{Enter}");
+
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({ status: "failed", since: "7j" });
+  });
+
+  it("replaces the chip of a condition typed again", async () => {
+    const screen = await renderApp(`${page}?status=failed&since=24h`);
+
+    await screen.getByRole("combobox", { name: "Requête des runs" }).fill("statut:terminé");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({ status: "completed", since: "24h" });
   });
 
   it("opens its propositions under the word being typed, what was typed of each in colour", async () => {
@@ -200,7 +260,7 @@ describe("the query of the runs, from revision 3", () => {
     await expect.poll(() => screen.router.state.location.search).toEqual({ status: "failed" });
   });
 
-  it("ticks several statuses in a facet, each saying how many runs it gives, and writes them in the bar", async () => {
+  it("ticks several statuses in a facet, each saying how many runs it gives, and shows them as a chip of the bar", async () => {
     const screen = await renderApp(page);
 
     await screen.getByRole("button", { name: /^Statut/ }).click();
@@ -213,9 +273,7 @@ describe("the query of the runs, from revision 3", () => {
     await expect
       .poll(() => screen.router.state.location.search)
       .toEqual({ status: "failed,running" });
-    await expect
-      .element(screen.getByRole("combobox", { name: "Requête des runs" }))
-      .toHaveValue("statut:échoué,en-cours");
+    await expect.element(conditions(screen)).toHaveTextContent("statut:échoué,en-cours");
   });
 
   it("chooses a period, a duration and an order in their facets, and clears them all", async () => {
@@ -298,7 +356,11 @@ describe("the views of the runs", () => {
     const screen = await renderApp(page);
     const views = screen.getByRole("button", { name: "Vues" });
     await expect.element(views).toBeVisible();
-    const bar = screen.getByRole("combobox", { name: "Requête des runs" }).element();
+    // The box of the bar, around its chips and its field.
+    const bar = screen
+      .getByRole("combobox", { name: "Requête des runs" })
+      .element()
+      .closest("[data-slot=query-field]")!;
 
     const box = views.element().getBoundingClientRect();
     expect(box.height).toBeCloseTo(bar.getBoundingClientRect().height, 0);

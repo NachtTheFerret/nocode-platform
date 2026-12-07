@@ -261,6 +261,65 @@ export function editWorkflow(path: string, text: string, edit: Edit): EditResult
 }
 
 /**
+ * The name a new part gives: the method of a step, the key of a sleep, a wait or a group, the item
+ * of a loop.
+ */
+function nameOf(part: NewPart): string | undefined {
+  switch (part.kind) {
+    case "step":
+      return part.name;
+    case "sleep":
+    case "wait":
+    case "group":
+      return part.key;
+    case "for":
+      return part.item;
+    default:
+      return undefined;
+  }
+}
+
+function named(part: NewPart, name: string): NewPart {
+  switch (part.kind) {
+    case "step":
+      return { ...part, name };
+    case "sleep":
+    case "wait":
+    case "group":
+      return { ...part, key: name };
+    case "for":
+      return { ...part, item: name };
+    default:
+      return part;
+  }
+}
+
+/** The numbers tried after a name: `callHttp2` up to this one. */
+const LAST_NUMBER = 99;
+
+/**
+ * A new part with the first of its names that is free where it goes, as the writer checks it: its
+ * own name, or that name numbered from 2 (`callHttp2`). The editor gives a new part a name of its
+ * own instead of asking one (P7 of the big test). A part with no name, or refused for something
+ * else than its name, comes back as it is: adding it says why.
+ */
+export function freeNamed(path: string, text: string, place: PartPlace, part: NewPart): NewPart {
+  const name = nameOf(part);
+  if (name === undefined) return part;
+  const fits = (candidate: string) =>
+    !(
+      "refused" in editWorkflow(path, text, { kind: "insert", place, part: named(part, candidate) })
+    );
+  if (fits(name)) return part;
+  // A name no code is written with: refused even so, it is the place or the rest of the part.
+  if (!fits(`${name}$free`)) return part;
+  for (let number = 2; number <= LAST_NUMBER; number++) {
+    if (fits(`${name}${number}`)) return named(part, `${name}${number}`);
+  }
+  return part;
+}
+
+/**
  * The changes of an edit, two insertions at one place made one; refused when they overlap or
  * leave the text with more nodes the parser cannot read than it had.
  */

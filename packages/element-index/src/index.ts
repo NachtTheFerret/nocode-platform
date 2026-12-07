@@ -6,6 +6,7 @@ export {
   type Edit,
   type EditResult,
   editWorkflow,
+  freeNamed,
   type FieldsIn,
   type Imported,
   type NewPart,

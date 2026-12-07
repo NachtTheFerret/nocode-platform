@@ -4,6 +4,7 @@ import {
   applyChanges,
   type Edit,
   editWorkflow,
+  freeNamed,
   guarded,
   type NewPart,
   type PartPlace,
@@ -1442,6 +1443,66 @@ describe("what a new part may be called and hold", () => {
     });
     expect(grouped).toContain("  sleep, // pauses\n");
     expect(grouped).toContain('import { group } from "@repo/workflow";');
+  });
+});
+
+describe("the name a new part is given", () => {
+  const event = { local: "orderReturnedEvent", from: "#src/orders/events/order-returned.event" };
+  const named = (part: NewPart, place: PartPlace = { first: "run" }, text = SHIP_ORDER) =>
+    freeNamed(PATH, text, place, part);
+
+  it("keeps a name that is free where the part goes", () => {
+    const part: NewPart = {
+      kind: "step",
+      name: "callHttp",
+      does: "http",
+      method: "POST",
+      url: "https://",
+    };
+    expect(named(part)).toBe(part);
+  });
+
+  it("numbers from 2 a name the class, run or the file already has", () => {
+    expect(named({ kind: "step", name: "label", does: "code" })).toEqual({
+      kind: "step",
+      name: "label2",
+      does: "code",
+    });
+    const withLabel2 = edited(SHIP_ORDER, {
+      kind: "insert",
+      place: { first: "run" },
+      part: { kind: "step", name: "label2", does: "code" },
+    });
+    expect(
+      named({ kind: "step", name: "label", does: "code" }, { first: "run" }, withLabel2),
+    ).toMatchObject({ name: "label3" });
+    // A variable of run, and a name the file imports.
+    expect(named({ kind: "wait", key: "delivered", event })).toMatchObject({ key: "delivered2" });
+    expect(named({ kind: "wait", key: "sleep", event })).toMatchObject({ key: "sleep2" });
+  });
+
+  it("numbers a key only in its own block of keys", () => {
+    const sleep: NewPart = { kind: "sleep", key: "cool_down", duration: "1h" };
+    expect(named(sleep, { after: at(SHIP_ORDER, "cool_down") })).toMatchObject({
+      key: "cool_down2",
+    });
+    // In run, out of the group shipping: its key is run's own, and free there.
+    expect(named(sleep)).toBe(sleep);
+  });
+
+  it("numbers the item of a loop inside a loop of that item, not beside it", () => {
+    const loop: NewPart = { kind: "for", item: "item", over: "input.items" };
+    const text = edited(SHIP_ORDER, { kind: "insert", place: { first: "run" }, part: loop });
+    expect(named(loop, { first: at(text, "for") }, text)).toMatchObject({ item: "item2" });
+    expect(named(loop, { first: "run" }, text)).toBe(loop);
+  });
+
+  it("gives back as it is a part with no name, or one refused for its place", () => {
+    const fail: NewPart = { kind: "fail", status: 500, message: "" };
+    expect(named(fail)).toBe(fail);
+    const label: NewPart = { kind: "step", name: "label", does: "code" };
+    // Nothing runs after a failure: no name would do.
+    expect(named(label, { after: at(SHIP_ORDER, "fail") })).toBe(label);
   });
 });
 

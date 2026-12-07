@@ -3124,6 +3124,55 @@ export class ChargeOrderWorkflow {
     expect(formats).toHaveLength(2);
   });
 
+  it("changes the table of a step for another of the project, and refuses one without its columns", async () => {
+    const table = (name: string, columns: string[]) => ({
+      ...ORDERS,
+      path: `packages/db/src/tables/${name}.table.ts`,
+      declaredAs: `${name}Table`,
+      name,
+      columns: columns.map((column) => ({ name: column, type: "text", at: AT })),
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          ORDERS,
+          table("products", ["id", "name", "stock"]),
+          table("invoices", ["id", "status", "total_cents"]),
+        ]),
+      ),
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    const choice = drawer.getByRole("combobox", { name: "Table" });
+    await expect.element(choice).toHaveValue("orders");
+    // The update writes `status`, which products does not have: nothing is written.
+    await choice.selectOptions("products");
+    await expect
+      .element(
+        drawer.getByText(
+          "La table products n'a pas la colonne status : retirez-la d'abord de l'étape.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    expect(formats).toHaveLength(0);
+
+    await choice.selectOptions("invoices");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'await this.db.update(invoicesTable).set({ status: "paid" }).where(eq(invoicesTable.id, orderId));',
+      );
+    // The read still names orders: both are imported.
+    expect(formats.at(-1)).toContain(
+      'import { type Db, invoicesTable, ordersTable } from "@repo/db";',
+    );
+    expect(formats).toHaveLength(1);
+    await expect.element(choice, SOON).toHaveValue("invoices");
+  });
+
   it("writes the columns of an update, and makes it fail when it changes no row", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();

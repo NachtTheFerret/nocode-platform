@@ -442,6 +442,17 @@ accepté de le dire ainsi.
   des essais écrits en code. La méthode d'un appel HTTP prend sa couleur, celle des routes. Le
   reste de P15 (un interrupteur pour un booléen, une date, la liste des valeurs d'un enum,
   l'horloge en mots) suit à part : il dépend du type des champs que le tiroir sait lire.
+- **Les actions d'une étape** (P11 C du grand test, le 7 décembre 2026) : une étape écrite en
+  méthode qui fait plus d'une chose montre, sous sa ligne de la pile, une sous-ligne par action
+  dans l'ordre de son code : chaque requête de la partie connue de Drizzle (Lire, Insérer, Mettre
+  à jour), sa garde à part (« Si absent »), un appel HTTP, une émission, ce qu'elle rend ; les
+  instructions qui se suivent et que l'outil ne connaît pas font une action « Code », dont les
+  lignes s'affichent en couleur au survol. L'étape garde sa clé et son type ; celle dont un appel
+  HTTP n'est qu'une part est une « Étape de code » (ou une Transaction), qui dit combien d'actions
+  elle fait. Au-delà de trois, elle est repliée d'office, une ligne de résumé à la place. Un clic
+  sur une sous-ligne ouvre le tiroir de l'étape sur cette action, dans sa section « Ses actions »,
+  qui mène aux lignes de chacune. Les actions n'ont pas de statut dans un run : le moteur rejoue
+  l'étape entière. Les sous-boîtes de l'organigramme suivent à part.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

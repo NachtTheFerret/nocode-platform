@@ -898,6 +898,7 @@ export function FilePane({
               ) : (
                 <Pile
                   {...chart}
+                  selectedAction={visual.action}
                   {...(visual.addInRun && {
                     adds: { near: visual.add, inRun: visual.addInRun },
                     onRename: (node: OutlineNode, name: string) =>
@@ -939,6 +940,7 @@ export function FilePane({
               locked={mergeLocked}
               values={values}
               text={outline?.text}
+              action={visual.action}
             />
           )}
         </div>

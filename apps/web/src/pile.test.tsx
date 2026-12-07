@@ -6,7 +6,7 @@ import "./styles.css";
 import { EditorView } from "@codemirror/view";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { type Locator, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
@@ -28,7 +28,55 @@ const SETTLE = "apps/api/src/orders/workflows/settle-order.workflow.ts";
 /** Constants a condition names (P12 A): declared in the file, imported, or computed. */
 const HOLD = "apps/api/src/orders/workflows/hold-order.workflow.ts";
 const LIMITS = "apps/api/src/orders/limits.ts";
+/** Steps that do several things (P11 C): a read and its check, code, an update, an emission. */
+const RESERVE = "apps/api/src/orders/workflows/reserve-stock.workflow.ts";
 const files: Record<string, string> = {
+  [RESERVE]: `import { Inject } from "@nestjs/common";
+import { type Db, orderItemsTable, ordersTable } from "@repo/db";
+import { emit, Step, WorkflowError } from "@repo/workflow";
+import { httpRequest } from "@repo/workflow/runtime";
+import { eq } from "drizzle-orm";
+
+import { Workflow } from "#src/workflows/workflow.decorator";
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
+
+@Workflow({ slug: "reserve-stock", trigger: { type: "manual" } })
+export class ReserveStockWorkflow {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run(input: { order_id: string }) {
+    const order = await this.order(input.order_id);
+    await this.reserve(order.id);
+    await this.notify(order.id);
+  }
+
+  @Step()
+  async order(orderId: string) {
+    const [order] = await this.db
+      .select()
+      .from(ordersTable)
+      .where(eq(ordersTable.id, orderId))
+      .limit(1);
+    if (!order) throw new WorkflowError(404, "Order not found");
+    return order;
+  }
+
+  @Step()
+  async reserve(orderId: string) {
+    const count = orderId.length;
+    const left = count - 1;
+    await this.db.update(orderItemsTable).set({ quantity: left }).where(eq(orderItemsTable.order_id, orderId));
+    await emit("stock.reserved", { order_id: orderId });
+    return left;
+  }
+
+  @Step()
+  async notify(orderId: string) {
+    const response = await httpRequest({ method: "POST", url: "https://mail.example/send" });
+    return response.status;
+  }
+}
+`,
   [HOLD]: `import { Workflow } from "@repo/workflow";
 
 import { MINIMUM } from "#src/orders/limits";
@@ -130,6 +178,19 @@ export class ShipOrderWorkflow {
   [EVENT]: `export const orderCreatedEvent = defineEvent("order.created", z.object({ order_id: z.uuid() }));\n`,
 };
 
+/** A table as the index of the branch knows it: the name its file declares, its columns. */
+const tableOf = (declaredAs: string, name: string, columns: string[]) => {
+  const at = { from: 0, to: 10, line: 1, endLine: 1 };
+  return {
+    kind: "table",
+    path: `packages/db/src/tables/${name}.table.ts`,
+    at,
+    declaredAs,
+    name,
+    columns: columns.map((column) => ({ name: column, type: "text", at })),
+  };
+};
+
 mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
@@ -173,6 +234,9 @@ mockApi(
           name: "order.created",
           fields: ["order_id"],
         },
+        // The tables the steps of reserve-stock read and write, by their names.
+        tableOf("ordersTable", "orders", ["id", "status"]),
+        tableOf("orderItemsTable", "order_items", ["order_id", "quantity"]),
       ],
     }),
   ),
@@ -505,6 +569,152 @@ async function hoverCode(position: number) {
     position: { x: coords.left - box.left + 1, y: (coords.top + coords.bottom) / 2 - box.top },
   });
 }
+
+describe("the actions of a step", () => {
+  /** Whether each row of « Ses actions » is the one chosen. */
+  const marks = (drawer: Locator) =>
+    drawer
+      .getByRole("region", { name: "Ses actions" })
+      .getByRole("listitem")
+      .elements()
+      .map((item) => item.getAttribute("aria-current") === "true");
+
+  it("draws what a step does under its row, in the order of its code, a query's check a row of its own", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(RESERVE);
+    const pile = screen.getByRole("list", { name: "Pile de reserve-stock" });
+    // The step keeps its key and its type: one query, then its check and what it gives back.
+    const step = pile.getByRole("button", {
+      name: "order Lire une ligne orders · où id = orderId",
+      exact: true,
+    });
+    await expect.element(step).toBeVisible();
+    const rows = [
+      "Lire orders · où id = orderId",
+      "Si absent Échouer 404 « Order not found »",
+      "Rendre order",
+    ].map((name) => pile.getByRole("button", { name, exact: true }));
+    for (const row of rows) await expect.element(row).toBeVisible();
+    const boxes = rows.map((row) => row.element().getBoundingClientRect());
+    expect(boxes.map((box) => box.top)).toEqual(
+      boxes.map((box) => box.top).toSorted((a, b) => a - b),
+    );
+    // Under the step, one level in.
+    expect(boxes[0]!.left).toBeGreaterThan(step.element().getBoundingClientRect().left);
+
+    // An HTTP call among other things: a step of code, which says how many it does.
+    await expect
+      .element(pile.getByRole("button", { name: "notify Étape de code 2 actions", exact: true }))
+      .toBeVisible();
+    for (const name of ["Appel HTTP POST https://mail.example/send", "Rendre response.status"]) {
+      await expect.element(pile.getByRole("button", { name, exact: true })).toBeVisible();
+    }
+  });
+
+  it("folds a step of more than three actions, a line summing them up, and opens it from that line", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(RESERVE);
+    const pile = screen.getByRole("list", { name: "Pile de reserve-stock" });
+    await expect
+      .element(pile.getByRole("button", { name: "reserve Étape de code 4 actions", exact: true }))
+      .toBeVisible();
+    // Three are shown whole; four are folded.
+    await expect
+      .element(pile.getByRole("button", { name: "Replier order", exact: true }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(pile.getByRole("button", { name: "Déplier reserve", exact: true }))
+      .toHaveAttribute("aria-expanded", "false");
+    const summary = pile.getByRole("button", {
+      name: "Code · Mettre à jour order_items · Émettre stock.reserved · +1",
+      exact: true,
+    });
+    await expect.element(summary).toBeVisible();
+    const emits = pile.getByRole("button", { name: "Émettre stock.reserved", exact: true });
+    expect(emits.query()).toBeNull();
+
+    await summary.click();
+    for (const name of [
+      "Code lignes 33–34",
+      "Mettre à jour order_items · où order_id = orderId",
+      "Émettre stock.reserved",
+      "Rendre left",
+    ]) {
+      await expect.element(pile.getByRole("button", { name, exact: true })).toBeVisible();
+    }
+    await expect.element(summary).not.toBeInTheDocument();
+    // Its chevron folds it again.
+    await pile.getByRole("button", { name: "Replier reserve", exact: true }).click();
+    await expect.element(summary).toBeVisible();
+    await expect.element(emits).not.toBeInTheDocument();
+  });
+
+  it("opens the drawer of the step on an action chosen from its row, and goes to its lines", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(RESERVE);
+    const pile = screen.getByRole("list", { name: "Pile de reserve-stock" });
+    const step = pile.getByRole("button", { name: /^order Lire une ligne/ });
+    const check = pile.getByRole("button", {
+      name: "Si absent Échouer 404 « Order not found »",
+      exact: true,
+    });
+    await check.click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    // Its actions in the drawer, the one chosen marked; the step is chosen with it.
+    await expect.poll(() => marks(drawer)).toEqual([false, true, false]);
+    await expect.element(check).toHaveAttribute("aria-pressed", "true");
+    await expect.element(step).toHaveAttribute("aria-pressed", "true");
+
+    // Another of its actions: the same drawer, on it.
+    const opened = drawer.element();
+    await pile.getByRole("button", { name: "Rendre order", exact: true }).click();
+    await expect.poll(() => marks(drawer)).toEqual([false, false, true]);
+    expect(drawer.element()).toBe(opened);
+    await expect.element(check).toHaveAttribute("aria-pressed", "false");
+
+    // The step's own row chooses the step alone; the row of the action chosen takes it off.
+    await step.click();
+    await expect.poll(() => marks(drawer)).toEqual([false, false, false]);
+    expect(drawer.element()).toBe(opened);
+    await check.click();
+    await expect.poll(() => marks(drawer)).toEqual([false, true, false]);
+    await check.click();
+    await expect.element(drawer).not.toBeInTheDocument();
+
+    // Each action goes to its own lines in the code.
+    await check.click();
+    await drawer.getByRole("button", { name: "ligne 27", exact: true }).click();
+    await expect.element(screen.getByText("Ln 27, Col 1")).toBeVisible();
+  });
+
+  it("shows the lines of a block of code in colour, under the pointer and in the drawer", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(RESERVE);
+    const pile = screen.getByRole("list", { name: "Pile de reserve-stock" });
+    await pile.getByRole("button", { name: /^Code · Mettre à jour/ }).click();
+    const code = pile.getByRole("button", { name: "Code lignes 33–34", exact: true });
+    // Moved left as the code view shows them.
+    const LINES = "const count = orderId.length;\nconst left = count - 1;";
+    const shown = () =>
+      [...document.querySelectorAll("code")].find((element) => element.textContent === LINES);
+    await expect.element(code).toBeVisible();
+    expect(shown()).toBeUndefined();
+
+    await userEvent.hover(code);
+    await expect
+      .poll(() => shown()?.querySelectorAll("span[style]").length ?? 0, { timeout: 5000 })
+      .toBeGreaterThanOrEqual(3);
+    // Gone once the pointer leaves it.
+    await userEvent.hover(pile.getByRole("button", { name: "Rendre left", exact: true }));
+    await expect.poll(shown, { timeout: 3000 }).toBeUndefined();
+
+    await code.click();
+    const drawer = screen.getByRole("complementary", { name: "reserve · Étape de code" });
+    await expect
+      .poll(() => drawer.element().querySelector("li[aria-current] code")?.textContent)
+      .toBe(LINES);
+  });
+});
 
 describe("the marks of the steps in the code", () => {
   it("marks each part run calls by the icon of its kind, on its first line, never a block of code", async () => {

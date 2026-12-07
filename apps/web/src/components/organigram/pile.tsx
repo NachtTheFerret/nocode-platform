@@ -1,3 +1,4 @@
+import { PreviewCard } from "@base-ui/react/preview-card";
 import { conditionInWords, type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
 import {
   ChevronDown,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { CodeChip } from "#src/components/code-text";
+import { CodeChip, CodeText } from "#src/components/code-text";
 import {
   type AddPlace,
   type Adds,
@@ -34,6 +35,17 @@ import {
   Sentence,
   stepsIn,
 } from "#src/components/organigram/outline-words";
+import {
+  type ActedStep,
+  actionCode,
+  actionKey,
+  type ActionRow,
+  actionRows,
+  actionSummary,
+  FOLDED_BEYOND,
+  hasActions,
+} from "#src/components/organigram/step-actions";
+import { SURFACE } from "#src/components/ui/menu";
 import { cn } from "#src/lib/utils";
 
 // The pile of the final mockup (F-pile): the workflow one part under the other, as its code reads,
@@ -61,7 +73,10 @@ const guide = (depth: number) =>
 /** What the pile knows as it draws: the chosen part, what is folded, where it is. */
 interface Context {
   selected: string | undefined;
-  onSelect: (node: OutlineNode) => void;
+  /** The action of the chosen step chosen from its row, by its place among them. */
+  action: number | undefined;
+  /** Chooses a part, or an action of a step: its drawer opens on it. */
+  onSelect: (node: OutlineNode, action?: number) => void;
   text: string | undefined;
   /** Whether each foldable row is open, by its id; a row not in it is as it opens. */
   open: ReadonlyMap<string, boolean>;
@@ -181,10 +196,13 @@ function NodeDetail({ node, place }: { node: OutlineNode; place: Place }) {
         ),
         node.does === "transaction" && node.emits?.length ? `émet ${node.emits.join(", ")}` : "",
       ].filter(Boolean);
-      if (node.does === "http" && detail) return <HttpDetail detail={detail} more={more} />;
+      if (node.does === "http" && !node.actions && detail) {
+        return <HttpDetail detail={detail} more={more} />;
+      }
       if (!detail && more.length === 0) return null;
       return more.length === 0 ? (
-        <Detail mono>{detail}</Detail>
+        // « 3 actions » is words, not code.
+        <Detail mono={!node.actions || node.database !== undefined}>{detail}</Detail>
       ) : (
         <Detail>
           <Dotted items={detail ? [detail, ...more] : more} />
@@ -640,6 +658,120 @@ function Section({
   );
 }
 
+/** What a sub-row of a step is: a button the width of the row. */
+const ACTION_BUTTON =
+  "flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/**
+ * An action of a step, under its row (P11 C): a click opens the step's drawer on it. A block of code
+ * shows its lines in colour under the pointer; its status in a run is the step's, which the engine
+ * replays whole.
+ */
+function ActionLine({
+  step,
+  row,
+  index,
+  depth,
+  context,
+}: {
+  step: ActedStep;
+  row: ActionRow;
+  index: number;
+  depth: number;
+  context: Context;
+}) {
+  const chosen = context.selected === nodeId(step) && context.action === index;
+  const Icon = row.icon;
+  const code = row.kind === "code" ? actionCode(context.text, row.at) : undefined;
+  const content = (
+    <>
+      <Icon
+        aria-hidden
+        className={cn(
+          "size-3.5 flex-none",
+          row.kind === "no-row"
+            ? "text-destructive"
+            : chosen
+              ? "text-primary"
+              : "text-muted-foreground",
+        )}
+      />
+      <span className="flex-none">{row.label}</span>
+      {row.detail && <Detail mono={row.mono}>{row.detail}</Detail>}
+      {row.kind === "code" && <After>{lines(row.at)}</After>}
+    </>
+  );
+  const select = () => context.onSelect(step, index);
+  return (
+    <li>
+      <div
+        className={cn(
+          "flex min-h-8 items-center gap-1.5 rounded-lg pr-2 hover:bg-accent/60",
+          chosen && "bg-selected ring-1 ring-primary hover:bg-selected",
+        )}
+        style={{ paddingLeft: 8 + depth * INDENT }}
+      >
+        <span aria-hidden className="w-4 flex-none" />
+        {code ? (
+          <PreviewCard.Root>
+            <PreviewCard.Trigger
+              delay={300}
+              render={<button type="button" aria-pressed={chosen} onClick={select} />}
+              className={ACTION_BUTTON}
+            >
+              {content}
+            </PreviewCard.Trigger>
+            <PreviewCard.Portal>
+              <PreviewCard.Positioner
+                side="bottom"
+                align="start"
+                sideOffset={4}
+                collisionPadding={8}
+                className="z-50"
+              >
+                <PreviewCard.Popup className={cn(SURFACE, "max-w-[36rem] p-1.5")}>
+                  <CodeText code={code} className="text-xs" />
+                </PreviewCard.Popup>
+              </PreviewCard.Positioner>
+            </PreviewCard.Portal>
+          </PreviewCard.Root>
+        ) : (
+          <button type="button" aria-pressed={chosen} onClick={select} className={ACTION_BUTTON}>
+            {content}
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** A step folded with more than three actions: a line that sums them up, and unfolds it. */
+function ActionSummary({
+  rows,
+  depth,
+  onOpen,
+}: {
+  rows: readonly ActionRow[];
+  depth: number;
+  onOpen: () => void;
+}) {
+  return (
+    <div
+      className="flex min-h-7 items-center pr-2"
+      style={{ paddingLeft: 8 + depth * INDENT + 22 }}
+    >
+      <button
+        type="button"
+        aria-expanded={false}
+        onClick={onOpen}
+        className="min-w-0 truncate rounded-md text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {actionSummary(rows)}
+      </button>
+    </div>
+  );
+}
+
 /** The Pour défaire of a step: folded under it, its own parts once open. */
 function UndoRow({
   node,
@@ -705,15 +837,28 @@ function Item({
 }) {
   const id = nodeId(node);
   const inner = { ...place, depth: place.depth + 1 };
+  // What a step does, a row each: folded at once beyond three (P11 C).
+  const acting = hasActions(node) ? node : undefined;
+  const acted = acting && actionRows(acting.actions);
   const holds =
     node.kind === "group" ||
     node.kind === "try" ||
     node.kind === "for" ||
     node.kind === "if" ||
-    (node.kind === "step" && node.undo.length > 0);
-  const open = holds ? isOpen(context, id, true) : undefined;
+    (node.kind === "step" && (node.undo.length > 0 || acted !== undefined));
+  const open = holds
+    ? isOpen(context, id, acted === undefined || acted.length <= FOLDED_BEYOND)
+    : undefined;
   const row = <Row node={node} place={place} context={context} open={open} lead={lead} />;
   const content = (() => {
+    if (open === false && acted) {
+      return (
+        <>
+          {row}
+          <ActionSummary rows={acted} depth={place.depth} onOpen={() => context.toggle(id, true)} />
+        </>
+      );
+    }
     if (!open) return row;
     switch (node.kind) {
       case "group":
@@ -803,7 +948,18 @@ function Item({
           <>
             {row}
             <ol className="flex flex-col" style={guide(inner.depth)}>
-              <UndoRow node={node} place={inner} context={context} />
+              {acting &&
+                acted?.map((action, index) => (
+                  <ActionLine
+                    key={actionKey(action)}
+                    step={acting}
+                    row={action}
+                    index={index}
+                    depth={inner.depth}
+                    context={context}
+                  />
+                ))}
+              {node.undo.length > 0 && <UndoRow node={node} place={inner} context={context} />}
             </ol>
           </>
         );
@@ -962,6 +1118,7 @@ export function Pile({
   inputFields,
   drawerOpen = false,
   selected,
+  selectedAction,
   onSelect,
   adds,
   onRename,
@@ -975,7 +1132,9 @@ export function Pile({
   /** The room the drawer takes at the right. */
   drawerOpen?: boolean;
   selected: string | undefined;
-  onSelect: (node: OutlineNode) => void;
+  /** The action of the chosen step chosen from its row, by its place among them. */
+  selectedAction?: number | undefined;
+  onSelect: (node: OutlineNode, action?: number) => void;
   /** Opens the menu that adds a part, at its « + »; none where it is read only. */
   adds?: Adds | undefined;
   /** Renames a part from its row, on a double-click or F2; none where it is read only. */
@@ -1000,6 +1159,7 @@ export function Pile({
   );
   const context: Context = {
     selected,
+    action: selectedAction,
     onSelect,
     text,
     open,

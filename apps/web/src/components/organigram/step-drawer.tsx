@@ -8,6 +8,7 @@ import { CodeBlockField } from "#src/components/organigram/code-block-field";
 import { describe, lines, ofName } from "#src/components/organigram/outline-words";
 import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
 import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
+import { ActionList, actionRows, hasActions } from "#src/components/organigram/step-actions";
 import { Button } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -86,6 +87,7 @@ export function StepDrawer({
   locked = false,
   values,
   text,
+  action,
 }: {
   node: OutlineNode;
   /** It is the step that undoes another: it takes no part after it, and goes only in the code. */
@@ -121,8 +123,12 @@ export function StepDrawer({
   values?: ValuesContext | undefined;
   /** The text the outline was read in: where a block of code takes its code. */
   text?: string | undefined;
+  /** The action chosen from its row in the pile, by its place among the rows of the step. */
+  action?: number | undefined;
 }) {
   const { icon: Icon, type, title, detail } = describe(node);
+  // What a step does, a row each (P11 C): its section says it, in place of its detail.
+  const acted = hasActions(node) ? actionRows(node.actions) : undefined;
   // Supprimer asks first; why it could not be removed.
   const [confirming, setConfirming] = useState(false);
   const size = useDrawerWidth("step");
@@ -224,13 +230,14 @@ export function StepDrawer({
               )}
             </section>
           )}
+        {acted && <ActionList rows={acted} chosen={action} text={text} onShowCode={onShowCode} />}
         <dl className="flex flex-col gap-4">
           {"fullKey" in node && (
             <Row term="Clé dans le journal" mono>
               {node.fullKey}
             </Row>
           )}
-          {detail && node.kind !== "if" && (
+          {detail && node.kind !== "if" && !acted && (
             <Row
               term={
                 node.kind === "step" && node.does === "function" ? "Fonction appelée" : "Détail"

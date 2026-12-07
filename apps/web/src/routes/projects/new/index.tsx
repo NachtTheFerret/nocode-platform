@@ -515,7 +515,9 @@ function NewProjectPage() {
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="col-start-2 row-start-1 mt-6 @lg/page:col-start-3"
+                          // Down by the height of a label and the gap under it: level with the
+                          // fields.
+                          className="col-start-2 row-start-1 mt-[calc(var(--text-sm)*var(--leading-snug)+--spacing(2))] @lg/page:col-start-3"
                           aria-label={`Retirer ${application.name || `l'application ${index + 1}`}`}
                           title={`Retirer ${application.name || `l'application ${index + 1}`}`}
                           onClick={() => remove(application.key)}

@@ -793,6 +793,23 @@ describe("the repository of a project", () => {
     expect(sent).toEqual([{ name: "feature/commandes", from: "main" }]);
   });
 
+  it("lines « Créer la branche » up with the fields beside it", async () => {
+    worker.use(repositoryOf(linkedRepository));
+    const screen = await renderApp(settings);
+    const section = screen.getByRole("region", { name: "Dépôt" });
+    const button = section.getByRole("button", { name: "Créer la branche" });
+    await expect.element(button).toBeVisible();
+
+    const name = section.getByRole("textbox", { name: "Nouvelle branche" }).element();
+    const from = section.getByRole("combobox", { name: "Partir de" }).element();
+    const field = name.getBoundingClientRect();
+    for (const control of [from, button.element()]) {
+      const box = control.getBoundingClientRect();
+      expect(box.top).toBeCloseTo(field.top, 0);
+      expect(box.bottom).toBeCloseTo(field.bottom, 0);
+    }
+  });
+
   it("still shows the remote while the executor does not answer", async () => {
     worker.use(repositoryOf({ ...linkedRepository, workspace: null }));
     const screen = await renderApp(settings);

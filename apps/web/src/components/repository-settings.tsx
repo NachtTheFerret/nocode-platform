@@ -715,7 +715,14 @@ function Branches({
                 ))}
               </Select>
             </Field>
-            <Button type="submit" variant="outline" disabled={sending} className="@lg/page:mt-6">
+            {/* Down by the height of a label and the gap under it: level with the fields, even
+                while the name says its error under it. */}
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={sending}
+              className="@lg/page:mt-[calc(var(--text-sm)*var(--leading-snug)+--spacing(2))]"
+            >
               {sending ? "Création…" : "Créer la branche"}
             </Button>
           </div>

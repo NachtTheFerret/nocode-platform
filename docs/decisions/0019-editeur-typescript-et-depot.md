@@ -398,6 +398,22 @@ accepté de le dire ainsi.
   et en repartir sort la valeur d'une liste d'un seul élément. « Est vide » est `isNull`, et « n'est
   pas vide » `isNotNull`, que le générateur écrit pour `ne: null` ; ils n'ont pas de valeur. Une
   condition sans valeur qui prend une autre comparaison attend sa valeur pour s'écrire.
+- **Les expressions dans les schémas** (P10 A des retours du grand test, le 7 décembre 2026) : la
+  pile et l'organigramme lisent une expression comme son code, sauf ses opérateurs, qui passent en
+  signes ou en mots. `===` et `==` sont « = », `!==` et `!=` « ≠ », `>`, `>=`, `<`, `<=` « > »,
+  « ≥ », « < », « ≤ » (les signes des conditions d'une étape en base) ; `&&` est « et », `||`
+  « ou », `!x` « pas x » ; `x === null` (ou `undefined`, une chaîne vide, `x.length === 0`) est
+  « x est vide », et son contraire « x n'est pas vide » ; `x === true` est « x est vrai »,
+  `x === false` « x est faux » ; `liste.includes(x)` est « liste contient x », et sa négation
+  « liste ne contient pas x ». Un `null` écrit à gauche se lit à droite (`null === x` est « x est
+  vide »), un `&&` et un `||` mêlés prennent des parenthèses, et une valeur seule se lit telle
+  quelle (« Si `payment.declined` »). Les noms et les valeurs restent du code, chacun une pastille
+  aux couleurs de l'éditeur ; un calcul ou un appel (`TRIES - 1`, `isLate(order)`) reste une seule
+  pastille, et une étape appelée dans la condition se lit par sa clé. Ce que la liste ne nomme pas
+  (`typeof`, `instanceof`, `??`, une condition ternaire) reste une pastille entière. Sont lus
+  ainsi la condition d'un Si, ce que parcourt un Pour chaque, ce que rend un Rendre ou un Sortir du
+  groupe, et la valeur avec laquelle une étape continue quand elle échoue. Le tiroir montre le code
+  tel qu'il est écrit, pour le changer.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

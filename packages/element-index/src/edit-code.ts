@@ -51,11 +51,22 @@ export function blockCode(text: string, at: Location): string {
     .join("\n");
 }
 
+/** What a refusal of typed code says, by what it is typed for. */
+interface CodeWords {
+  /** Nothing typed. */
+  empty: string;
+  /** A brace that closes what it goes in. */
+  out: string;
+}
+
+const BLOCK_WORDS: CodeWords = {
+  empty: "Un bloc de code ne peut pas être vide : supprimez-le.",
+  out: "Ce code sort de son bloc (une accolade le ferme) : écrivez-le dans la vue Code.",
+};
+
 /**
- * Writes the code typed for a block in its place: its lines at the indentation of the block, the
- * blank lines around it and the indentation all its lines share taken off. Refused when it is
- * empty (the block is removed, not emptied), when it is not statements alone (a brace that closes
- * the block it goes in), or when it does not read.
+ * Writes the code typed for a block in its place, at the indentation of the block. Refused as
+ * `indented` says; empty, the block is removed, not emptied.
  */
 export function replaceCode(writer: Writer, at: number, typed: string) {
   const { node } = writer.partOfKind(
@@ -64,19 +75,28 @@ export function replaceCode(writer: Writer, at: number, typed: string) {
     "code",
     "Cette partie n'est pas un bloc de code.",
   );
+  const indent = indentOf(writer.lineAt(node.at.from).text);
+  writer.change(node.at.from, node.at.to, indented(typed, indent, BLOCK_WORDS));
+}
+
+/**
+ * Code typed for statements, its lines at the indentation `indent` but the first (it goes where
+ * the statements start): the blank lines around it and the indentation all its lines share taken
+ * off. Refused when it is empty, when it is not statements alone (a brace that closes what it
+ * goes in), or when it does not read.
+ */
+function indented(typed: string, indent: string, words: CodeWords): string {
   const lines = typed.replaceAll("\r\n", "\n").split("\n");
   while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
   while (lines.length > 0 && lines.at(-1)!.trim() === "") lines.pop();
-  if (lines.length === 0) refuse("Un bloc de code ne peut pas être vide : supprimez-le.");
+  if (lines.length === 0) refuse(words.empty);
   const code = lines.join("\n");
   const wrapped = new Source(BEFORE + code + AFTER);
   if (parseErrors(wrapped) > 0) {
     refuse("Ce code ne se lit pas : corrigez-le, ou écrivez-le dans la vue Code.");
   }
   const top = children(wrapped.top);
-  if (top.length !== 1 || top[0]!.to !== wrapped.text.length) {
-    refuse("Ce code sort de son bloc (une accolade le ferme) : écrivez-le dans la vue Code.");
-  }
+  if (top.length !== 1 || top[0]!.to !== wrapped.text.length) refuse(words.out);
   // The lines inside a template keep their spaces: they are text.
   const starts = [0, ...lineStarts(code)];
   const outside = lines.map(
@@ -90,8 +110,7 @@ export function replaceCode(writer: Writer, at: number, typed: string) {
       while (length < common.length && common[length] === own[length]) length += 1;
       return common.slice(0, length);
     });
-  const indent = indentOf(writer.lineAt(node.at.from).text);
-  const written = lines
+  return lines
     .map((line, index) => {
       if (!outside[index]) return line;
       const own = line.slice(shared.length);
@@ -99,5 +118,4 @@ export function replaceCode(writer: Writer, at: number, typed: string) {
       return own.trim() === "" ? "" : indent + own;
     })
     .join("\n");
-  writer.change(node.at.from, node.at.to, written);
 }

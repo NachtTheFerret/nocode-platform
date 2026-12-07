@@ -92,6 +92,28 @@ export function curlOf(route: Route, base: string) {
   return lines.join(" \\\n");
 }
 
+/** The pill of a method, its colour on a tint of it: where a method stands alone, as a route's. */
+const METHOD_PILL: Record<string, string> = {
+  GET: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+  POST: "bg-green-500/15 text-green-800 dark:text-green-300",
+  PUT: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  PATCH: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  DELETE: "bg-red-500/15 text-red-700 dark:text-red-300",
+};
+
+export function MethodPill({ method }: { method: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-5 shrink-0 items-center rounded px-1.5 font-mono text-xs font-semibold",
+        METHOD_PILL[method] ?? "bg-muted text-muted-foreground",
+      )}
+    >
+      {method}
+    </span>
+  );
+}
+
 export function MethodBadge({ method }: { method: string }) {
   return (
     <span

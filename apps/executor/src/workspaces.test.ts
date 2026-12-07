@@ -328,6 +328,32 @@ export class OrdersModule {}
     ]).expect(201);
   });
 
+  it("commits the bytes of a binary file given in base64, as they are", async () => {
+    const id = await newWorkspace();
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0xff]);
+    const first = await commit(id, null, [
+      { path: "logo.png", content: bytes.toString("base64"), encoding: "base64" },
+      { path: "a.txt", content: "QUJD", encoding: "utf-8" },
+    ]).expect(201);
+    const raw = await api("get", `/v1/projects/${id}/raw`)
+      .query({ branch: "main", path: "logo.png" })
+      .expect(200);
+    expect(Buffer.from(raw.body.content, "base64")).toEqual(bytes);
+    // In UTF-8, as before: base64 letters are a text like any other.
+    const text = await api("get", `/v1/projects/${id}/file`)
+      .query({ branch: "main", path: "a.txt" })
+      .expect(200);
+    expect(text.body.content).toBe("QUJD");
+    // The bytes of 2 MB, a third longer in base64, still go through.
+    const big = Buffer.alloc(2 * 1024 * 1024, 7);
+    await commit(id, first.body.commit, [
+      { path: "big.bin", content: big.toString("base64"), encoding: "base64" },
+    ]).expect(201);
+    await commit(id, first.body.commit, [
+      { path: "x.png", content: "AA==", encoding: "latin1" },
+    ]).expect(400);
+  });
+
   it("refuses a commit that changes nothing", async () => {
     const id = await newWorkspace();
     const first = await commit(id, null, [{ path: "a.ts", content: "1" }]).expect(201);

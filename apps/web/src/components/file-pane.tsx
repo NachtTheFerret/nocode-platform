@@ -4,15 +4,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import {
   Binary,
+  Code,
   FileCode,
   FileExclamationPoint,
   FileX,
   GitMerge,
+  List,
   RefreshCw,
   Search,
   Trash2,
   Undo2,
   WandSparkles,
+  Workflow,
 } from "lucide-react";
 import {
   Activity,
@@ -689,10 +692,23 @@ export function FilePane({
           label="Vue du workflow"
           size="sm"
           value={view}
+          // Their icons only in a wide pane: in a narrow one, the names beside them get the room.
           options={[
-            { value: "organigram", label: "Organigramme" },
-            { value: "pile", label: "Pile" },
-            { value: "code", label: "Code" },
+            {
+              value: "organigram",
+              label: "Organigramme",
+              icon: <Workflow aria-hidden className="@max-5xl:hidden" />,
+            },
+            {
+              value: "pile",
+              label: "Pile",
+              icon: <List aria-hidden className="@max-5xl:hidden" />,
+            },
+            {
+              value: "code",
+              label: "Code",
+              icon: <Code aria-hidden className="@max-5xl:hidden" />,
+            },
           ]}
           onChange={(next) => setPreferences({ editorView: next })}
         />

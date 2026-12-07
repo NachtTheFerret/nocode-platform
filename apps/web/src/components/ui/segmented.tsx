@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { pressable } from "#src/components/ui/toggle-chip";
 import { cn } from "#src/lib/utils";
@@ -30,7 +30,8 @@ export function Segmented<Value extends string | number | boolean>({
 }: {
   label: string;
   value: Value;
-  options: { value: Value; label: string }[];
+  /** Each option, its icon before its name when it has one: the name stays what is read. */
+  options: { value: Value; label: string; icon?: ReactNode }[];
   onChange: (value: Value) => void;
   /**
    * The default is 32 px, as tall as a field beside it, its options stretched to it; `sm`, 28 px,
@@ -127,13 +128,14 @@ export function Segmented<Value extends string | number | boolean>({
           className={cn(
             pressable,
             size === "sm" ? "px-2" : "px-2.5",
-            "rounded-md whitespace-nowrap text-muted-foreground aria-pressed:text-foreground",
+            "inline-flex items-center gap-1.5 rounded-md whitespace-nowrap text-muted-foreground aria-pressed:text-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
             // Before the thumb is measured, the chosen one is lifted on its own: a ring of its own
             // (inset, not the one of the focus), white on a white card, read not only by its colour.
             !thumb &&
               "aria-pressed:bg-background aria-pressed:shadow-sm aria-pressed:inset-ring-1 aria-pressed:inset-ring-input dark:aria-pressed:bg-accent forced-colors:aria-pressed:border-2",
           )}
         >
+          {option.icon}
           {option.label}
         </button>
       ))}

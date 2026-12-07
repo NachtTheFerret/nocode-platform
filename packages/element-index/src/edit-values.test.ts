@@ -245,6 +245,26 @@ describe("the values the writer writes", () => {
         value: { reference: "item.product_id" },
       }),
     ).toContain('    headers: { "Idempotency-Key": item.product_id },\n    });');
+    // The whole body as one value (« Champs | JSON »): an object the fields cannot say, nested.
+    expect(
+      apply({
+        kind: "request",
+        at,
+        body: { expression: "{ product: { id: item.product_id }, lines: [1, 2] }" },
+      }),
+    ).toContain("body: { product: { id: item.product_id }, lines: [1, 2] },");
+    expect(apply({ kind: "request", at, body: { reference: "item" } })).toContain("body: item,");
+    expect(FULFILL).toContain("body: { product: item.product_id, quantity: item.quantity },");
+    expect(apply({ kind: "request", at, body: null })).not.toContain(
+      "body: { product: item.product_id, quantity: item.quantity },",
+    );
+    expect(apply({ kind: "request", at, body: { expression: "{ a: 1 " } })).toEqual({
+      refused: "Le corps ne se lit pas comme une expression.",
+    });
+    // A name the method does not see.
+    expect(apply({ kind: "request", at, body: { reference: "input.order_id" } })).toEqual({
+      refused: "Le corps : input n'est pas un nom connu à cet endroit.",
+    });
     // The step that undoes reserveSlot is an HTTP step of its own.
     const undo = apply({ kind: "request", at, undo: true, method: "POST" });
     expect(undo).toContain(
@@ -469,7 +489,7 @@ describe("the values the writer leaves to the code view", () => {
         "Cette correspondance n'est pas écrite champ par champ : modifiez-la dans la vue Code.",
     });
     expect(editIn(text, call, (at) => ({ kind: "request", at }))).toEqual({
-      refused: "Donnez à cette requête une méthode, une adresse ou les deux.",
+      refused: "Donnez à cette requête une méthode, une adresse ou un corps.",
     });
     expect(
       editIn(

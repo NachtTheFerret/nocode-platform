@@ -50,8 +50,8 @@ export function editValue(writer: Writer, edit: ValueEdit) {
       break;
     case "request": {
       const { options, names, workflow } = requestOf(writer, edit.at, edit.undo);
-      if (edit.method === undefined && edit.url === undefined) {
-        refuse("Donnez à cette requête une méthode, une adresse ou les deux.");
+      if (edit.method === undefined && edit.url === undefined && edit.body === undefined) {
+        refuse("Donnez à cette requête une méthode, une adresse ou un corps.");
       }
       // A shorthand `{ method, url }` becomes `method: …`, as a field does.
       if (edit.method !== undefined) {
@@ -62,6 +62,12 @@ export function editValue(writer: Writer, edit: ValueEdit) {
         freeOf(writer, workflow, options, "url");
         const code = codeOf(edit.url, names, "L'adresse");
         setProperty(writer, options, "url", code, keep, { fields: true });
+      }
+      if (edit.body !== undefined) {
+        // A body that calls a step would take the step away with it.
+        freeOf(writer, workflow, options, "body");
+        const code = edit.body === null ? undefined : codeOf(edit.body, names, "Le corps");
+        setProperty(writer, options, "body", code, keep, { fields: true });
       }
       break;
     }

@@ -1,9 +1,15 @@
 // The writes of a file's draft, one after the other: a text typed while a save is on its way
 // waits for it, and only the latest text waiting is sent. A discard goes the same way, never
-// before a save sent earlier, which would bring the draft back once the discard is done.
+// before a save sent earlier, which would bring the draft back once the discard is done. A save
+// the tool did not answer is tried again by itself, until it lands or a later write replaces it.
 
-/** Where the writes of a file's draft stand, as the editor says it. */
-type DraftSaveState = { state: "idle" | "saving" | "saved" } | { state: "failed"; error: unknown };
+/**
+ * Where the writes of a file's draft stand, as the editor says it. A save the tool did not answer
+ * is tried again at `retryAt` (a time of `Date.now()`); one it refused is not.
+ */
+type DraftSaveState =
+  | { state: "idle" | "saving" | "saved" }
+  | { state: "failed"; error: unknown; retryAt?: number };
 
 /** A write of the draft: a save of a text, or the draft given up. */
 type Job = () => Promise<unknown>;
@@ -11,6 +17,8 @@ type Job = () => Promise<unknown>;
 interface Waiting {
   job: Job;
   kind: "save" | "discard" | "merge";
+  /** The save a merge makes first: the text waiting, or one that waits to be tried again. */
+  before?: Job | undefined;
   /** Told once the job ran (true), or once a later one took its place before it ran (false). */
   settle?: (ran: boolean) => void;
   fail?: (error: unknown) => void;
@@ -21,6 +29,22 @@ const SAVING: DraftSaveState = { state: "saving" };
 const SAVED: DraftSaveState = { state: "saved" };
 
 /**
+ * How long a save the tool did not answer waits before it is tried again, after each try that
+ * failed: then every 30 s, with no limit (F-editeur-etats). The text stays in the page meanwhile.
+ */
+const RETRY_DELAYS_MS = [2000, 5000, 10_000, 30_000];
+
+/**
+ * The tool did not answer, as opposed to refusing: no response at all, a gateway with nothing
+ * behind it, or the execution server down. Trying again may work; a refusal would only repeat.
+ */
+function unanswered(error: unknown) {
+  const failed = error as { status?: number; info?: { problem?: string } } | null;
+  if (failed?.status === undefined) return true;
+  return [502, 503, 504].includes(failed.status) || failed.info?.problem === "executor_unavailable";
+}
+
+/**
  * The queue of a file's draft: one write at a time, the latest waiting in place of the others.
  * Its state says « saving » until it drains, then how the last write went.
  */
@@ -29,6 +53,10 @@ class DraftQueue {
   private running = false;
   private state: DraftSaveState = IDLE;
   private locked = false;
+  /** The save that failed unanswered, and the timer that tries it again. */
+  private retry: { job: Job; timer: ReturnType<typeof setTimeout> } | undefined;
+  /** The tries that failed unanswered since the last save that landed. */
+  private failures = 0;
   private readonly listeners = new Set<() => void>();
   private readonly drained: (() => void)[] = [];
 
@@ -37,8 +65,11 @@ class DraftQueue {
     return () => {
       this.listeners.delete(listener);
       // Drained, and nobody shows it: the file opened again starts afresh. A merge on its way
-      // keeps its lock: the file opened again takes no edit either.
-      if (this.listeners.size === 0 && !this.running) this.state = IDLE;
+      // keeps its lock: the file opened again takes no edit either. A save to try again goes on
+      // being tried, and the file opened again says it.
+      if (this.listeners.size === 0 && !this.running && this.retry === undefined) {
+        this.state = IDLE;
+      }
     };
   };
 
@@ -52,6 +83,19 @@ class DraftQueue {
   idle() {
     if (!this.running && this.waiting === undefined) return Promise.resolve();
     return new Promise<void>((resolve) => this.drained.push(resolve));
+  }
+
+  /**
+   * A save failed unanswered and waits to be tried again: the server's draft lacks its text, and
+   * whoever writes the draft elsewhere would have that save write over it once it lands.
+   */
+  readonly unsaved = () => this.retry !== undefined;
+
+  /** Tries at once the save that waits to be tried again, if there is one. */
+  retryNow() {
+    const retry = this.retry;
+    if (retry === undefined) return;
+    this.push({ job: retry.job, kind: "save" });
   }
 
   /** A merge is on its way: no pane of the file takes an edit, the one that merges or another. */
@@ -84,25 +128,27 @@ class DraftQueue {
   }
 
   /**
-   * Merges the draft with `job`, after the write on its way and the save waiting, which goes
-   * first: the server merges a draft that holds it. A save pushed while the server merges runs
-   * after the merge, and would undo it: whoever merges holds the `lock` meanwhile, and no pane of
-   * the file takes an edit, the one that asked or one opened again. True once it ran, false when a
-   * later write took its place; rejects with its error, or with that of the save on its way when
-   * it fails: the server would merge a draft without the text it held.
+   * Merges the draft with `job`, after the write on its way and the save waiting, or the one to
+   * try again, which goes first: the server merges a draft that holds it. A save pushed while the
+   * server merges runs after the merge, and would undo it: whoever merges holds the `lock`
+   * meanwhile, and no pane of the file takes an edit, the one that asked or one opened again. True
+   * once it ran, false when a later write took its place; rejects with its error, or with that of
+   * the save before it when it fails: the server would merge a draft without the text it held.
    */
   merge(job: Job) {
-    const before = this.waiting?.kind === "save" ? this.waiting.job : undefined;
+    const before = this.waiting?.kind === "save" ? this.waiting.job : this.retry?.job;
     return new Promise<boolean>((settle, fail) => {
-      const merge = async () => {
-        await before?.();
-        await job();
-      };
-      this.push({ job: merge, kind: "merge", settle, fail });
+      this.push({ job, kind: "merge", before, settle, fail });
     });
   }
 
   private push(next: Waiting) {
+    // The save to try again: a later save carries the whole text, a discard drops it, and a merge
+    // makes it first.
+    if (this.retry !== undefined) {
+      clearTimeout(this.retry.timer);
+      this.retry = undefined;
+    }
     this.waiting?.settle?.(false);
     this.waiting = next;
     this.set(SAVING);
@@ -112,28 +158,61 @@ class DraftQueue {
   private async drain() {
     this.running = true;
     let outcome = IDLE;
+    /** The save that failed last, to try again if the tool did not answer it. */
+    let failedSave: Job | undefined;
     while (this.waiting !== undefined) {
-      const { job, kind, settle, fail } = this.waiting;
+      const { job, kind, before, settle, fail } = this.waiting;
       this.waiting = undefined;
       // A merge after a save that failed would drop the text it held: refused with its error.
       if (kind === "merge" && outcome.state === "failed") {
         fail?.(outcome.error);
         continue;
       }
+      let saving = kind === "save" ? job : before;
       try {
+        if (before !== undefined) {
+          await before();
+          this.failures = 0;
+        }
+        saving = kind === "save" ? job : undefined;
         await job();
+        if (kind === "save") this.failures = 0;
         // A draft given up is no draft saved: nothing to say of it.
         outcome = kind === "save" ? SAVED : IDLE;
+        failedSave = undefined;
         settle?.(true);
       } catch (error) {
-        // A discard that fails says it to whoever asked for it.
-        outcome = kind === "save" ? { state: "failed", error } : IDLE;
+        // A save that fails, alone or before a merge, says it, and is tried again if the tool did
+        // not answer it. A discard or a merge that fails says it to whoever asked for it.
+        outcome = saving === undefined ? IDLE : { state: "failed", error };
+        failedSave = saving;
         fail?.(error);
       }
     }
     this.running = false;
-    this.set(this.listeners.size > 0 ? outcome : IDLE);
+    if (outcome.state === "failed" && failedSave !== undefined && unanswered(outcome.error)) {
+      outcome = { ...outcome, retryAt: this.tryAgain(failedSave) };
+    }
+    this.set(this.listeners.size > 0 || this.retry !== undefined ? outcome : IDLE);
     for (const resolve of this.drained.splice(0)) resolve();
+  }
+
+  /** Stops trying again the save that waits for it. */
+  forget() {
+    if (this.retry !== undefined) clearTimeout(this.retry.timer);
+    this.retry = undefined;
+  }
+
+  /** Tries `job` again later, the longer the more tries failed; when, as a time of `Date.now()`. */
+  private tryAgain(job: Job) {
+    const delay = RETRY_DELAYS_MS[Math.min(this.failures, RETRY_DELAYS_MS.length - 1)]!;
+    this.failures += 1;
+    const timer = setTimeout(() => {
+      this.retry = undefined;
+      this.push({ job, kind: "save" });
+    }, delay);
+    this.retry = { job, timer };
+    return Date.now() + delay;
   }
 
   private set(state: DraftSaveState) {
@@ -145,6 +224,15 @@ class DraftQueue {
 
 /** The queues of the drafts, by file: few, one per file written in the life of the page. */
 const queues = new Map<string, DraftQueue>();
+
+/**
+ * Forgets every queue, as a page opened afresh has none, and the saves they would try again: for
+ * the tests, where one page renders the app again and again.
+ */
+export function forgetDraftQueues() {
+  for (const queue of queues.values()) queue.forget();
+  queues.clear();
+}
 
 /**
  * The queue of the draft of a file of a branch: the same for whatever writes it, the editor's pane

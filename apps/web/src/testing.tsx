@@ -6,6 +6,7 @@ import { Fragment, StrictMode } from "react";
 import { afterAll, afterEach, beforeAll, expect, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import { forgetDraftQueues } from "#src/lib/draft-queue";
 import {
   applyPreferences,
   getPreferences,
@@ -51,6 +52,8 @@ export function renderApp(
   // Everything at once: what a test reads is there, not on its way (styles.css, « Motion »). A
   // test of motion deletes it.
   document.documentElement.dataset.motionOff = "";
+  // The saves a test left to try again do not land in the next one.
+  onTestFinished(forgetDraftQueues);
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
   const queryClient = createQueryClient();
   queryClient.setDefaultOptions({

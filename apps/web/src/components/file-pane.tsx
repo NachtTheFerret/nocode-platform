@@ -10,12 +10,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import {
   Binary,
+  CloudCheck,
+  CloudOff,
   Code,
   FileCode,
   FileExclamationPoint,
   FileX,
   GitMerge,
   List,
+  LoaderCircle,
   RefreshCw,
   Search,
   Trash2,
@@ -135,6 +138,24 @@ function Notice({ info = false, children }: { info?: boolean; children: ReactNod
   );
 }
 
+/** Whole seconds until `at`, one at least: under a second left, it says 1 s until the try. */
+const secondsUntil = (at: number) => Math.max(1, Math.ceil((at - Date.now()) / 1000));
+
+/** The seconds before a save the tool did not answer is tried again, counted down. */
+function RetryCountdown({ at }: { at: number }) {
+  // Keyed by `at` where it is drawn: a new try starts a countdown afresh.
+  const [seconds, setSeconds] = useState(() => secondsUntil(at));
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds(secondsUntil(at)), 250);
+    return () => clearInterval(timer);
+  }, [at]);
+  return (
+    <span className="shrink-0 text-xs whitespace-nowrap text-status-waiting">
+      · nouvel essai dans {seconds} s
+    </span>
+  );
+}
+
 type LanguageServer = ReturnType<typeof useLanguageServer>;
 
 /** What a workflow shows: its steps, its settings or its documentation (V2-workflow-reglages). */
@@ -246,7 +267,9 @@ export function FilePane({
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
   const queue = draftQueue(project.id, branch, path);
   const save = useSyncExternalStore(queue.subscribe, queue.read);
-  const unsaved = queued || save.state === "saving";
+  // When a save the tool did not answer is tried again: what is typed stays in the page meanwhile.
+  const retryAt = save.state === "failed" ? save.retryAt : undefined;
+  const unsaved = queued || save.state === "saving" || retryAt !== undefined;
   // A draft the server has, or one on its way to it: not what a commit already took.
   const hasDraft = wantsDraft || unsaved;
   // While the server merges, the code takes no key and no edit: the merge would drop them, or a
@@ -732,10 +755,13 @@ export function FilePane({
   };
 
   // Ctrl S saves what waits at once, wherever the focus is in the page: never the browser's « save
-  // the page ».
+  // the page ». With nothing waiting, it tries again at once a save the tool did not answer.
   useShortcut(KEYMAP.save, () => {
     const waiting = pending.current;
-    if (waiting === undefined) return;
+    if (waiting === undefined) {
+      queue.retryNow();
+      return;
+    }
     clearTimeout(timer.current);
     pending.current = undefined;
     setQueued(false);
@@ -908,15 +934,56 @@ export function FilePane({
           onChange={(next) => setPreferences({ eventView: next })}
         />
       )}
-      <p role="status" className="shrink-0 text-xs text-muted-foreground">
-        {save.state === "saving"
-          ? "Enregistrement…"
-          : hasDraft
-            ? save.state === "saved"
-              ? "Brouillon enregistré"
-              : "Brouillon"
-            : ""}
+      {/* The live region says the state once; the countdown beside it is not read out each
+          second (F-editeur-etats). */}
+      <p
+        role="status"
+        className={cn(
+          "flex shrink-0 items-center gap-1 text-xs whitespace-nowrap",
+          retryAt === undefined ? "text-muted-foreground" : "text-status-waiting",
+        )}
+        title={
+          retryAt !== undefined
+            ? "Le brouillon est gardé dans cette page : il s'enregistre dès que l'outil répond"
+            : hasDraft || save.state === "saving"
+              ? "Le brouillon s'enregistre tout seul"
+              : undefined
+        }
+      >
+        {save.state === "saving" ? (
+          <>
+            <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> Enregistrement…
+          </>
+        ) : retryAt !== undefined ? (
+          <>
+            <CloudOff aria-hidden className="size-3.5" /> Non enregistré
+          </>
+        ) : hasDraft ? (
+          save.state === "saved" ? (
+            <>
+              <CloudCheck aria-hidden className="size-3.5" /> Brouillon enregistré
+            </>
+          ) : (
+            "Brouillon"
+          )
+        ) : (
+          ""
+        )}
       </p>
+      {retryAt !== undefined && save.state !== "saving" && (
+        <>
+          <RetryCountdown key={retryAt} at={retryAt} />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0"
+            title="Enregistrer le brouillon maintenant"
+            onClick={() => queue.retryNow()}
+          >
+            Réessayer
+          </Button>
+        </>
+      )}
       {hasDraft && !readOnly && (
         // Its icon alone in a narrow pane, its name kept for a screen reader and on hover: the
         // names beside it get the room.

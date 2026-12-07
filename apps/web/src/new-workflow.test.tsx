@@ -4,6 +4,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
@@ -147,7 +148,7 @@ const draftBody = (path: string, draft: Saved) => ({
   updatedAt: "2026-12-07T10:00:00.000Z",
 });
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
   http.get("*/projects/:projectId/repository/drafts", () =>
@@ -330,6 +331,52 @@ describe("a new workflow", () => {
       'import { orderPaidEvent } from "#src/orders/events/order-paid.event";',
     );
     expect(workflow).toContain('trigger: { type: "event", event: orderPaidEvent.name },');
+  });
+
+  it("creates nothing while a save of its module waits to be tried again: it would write over the new list once it lands", async () => {
+    let down = true;
+    worker.use(
+      http.put("*/projects/:projectId/repository/drafts", () =>
+        down
+          ? HttpResponse.json(
+              { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+              { status: 503 },
+            )
+          : undefined,
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=${MODULE}`);
+    await expect
+      .poll(() => document.querySelector(".cm-content")?.textContent)
+      .toContain("OrdersModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}{End}{/Control}// gardé");
+    await expect.element(screen.getByText("Non enregistré", { exact: true }), SOON).toBeVisible();
+
+    const create = async () => {
+      await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Payer");
+      await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+      await dialog.getByRole("button", { name: "Créer" }).click();
+      return dialog;
+    };
+    const dialog = await create();
+    await expect
+      .element(dialog.getByRole("alert"), SOON)
+      .toHaveTextContent(`Le brouillon de ${MODULE} n'est pas enregistré : rien n'est créé avant.`);
+    expect(batches).toEqual([]);
+    await dialog.getByRole("button", { name: "Annuler" }).click();
+
+    // The tool answers again: the module's save lands, then the workflow goes in its list.
+    down = false;
+    await screen.getByRole("button", { name: "Réessayer" }).click();
+    await expect.element(screen.getByText("Brouillon enregistré"), SOON).toBeVisible();
+    await create();
+    await expect.poll(() => batches.length, SOON).toBe(1);
+    const module = batches[0]!.find((draft) => draft.path === MODULE)!.content;
+    expect(module).toContain("// gardé");
+    expect(module).toContain("providers: [CheckoutWorkflow, PayerWorkflow],");
   });
 
   it("says what stops it, and creates nothing", async () => {

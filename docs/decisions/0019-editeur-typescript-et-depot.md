@@ -570,6 +570,15 @@ accepté de le dire ainsi.
   branche par défaut du dépôt d'abord) et si l'éditeur passe dessus
   (`POST …/repository/branches`, qui existait). L'avance d'une branche sur celle d'où elle part
   (« 2 commits d'avance » de la maquette) n'est pas dite : l'outil ne la lit pas encore.
+- **Un brouillon que l'outil n'enregistre pas** (lot 6 du grand test, maquette F-editeur-etats, le
+  7 décembre 2026) : quand l'outil ne répond pas (le serveur d'exécution arrêté, une passerelle
+  sans rien derrière, pas de réponse du tout), l'en-tête du fichier dit « Non enregistré » et dans
+  combien de secondes vient le nouvel essai, avec « Réessayer » (et Ctrl S) pour essayer tout de
+  suite. La file du brouillon réessaie seule à 2, 5 et 10 s, puis toutes les 30 s, sans limite,
+  même le fichier quitté ; un enregistrement suivant la remplace, un abandon la jette, une fusion
+  la fait d'abord. Un refus (la branche a bougé, une protection) se dit et ne se réessaie pas : il
+  se répéterait. Ce qui est tapé reste dans la page, pas dans le stockage du navigateur : fermer
+  l'onglet ou recharger la page demande d'abord.
 - **Les groupes de champs en JSON** (lot 8 du grand test, maquette V2-organigramme, le
   7 décembre 2026) : le corps et les en-têtes d'un appel HTTP, ce qu'envoie un Émettre et ce
   qu'attend une attente se modifient en « Champs », un par un, ou en « JSON », en entier, pour ce

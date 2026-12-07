@@ -5,9 +5,9 @@ import { usePlace } from "#src/components/environment-state";
 import { MissingEnvironment } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
-import { PageHeading } from "#src/components/page-heading";
-import { type WorkflowsSearch, WorkflowsList } from "#src/components/workflows-list";
+import { WorkflowsList } from "#src/components/workflows-list";
 import type { EnvironmentPlace } from "#src/lib/links";
+import type { WorkflowsSearch } from "#src/lib/workflow-query";
 
 const search = z.object({
   /** Which workflows: all, those that failed lately, those late, those disabled. */
@@ -59,7 +59,6 @@ function WorkflowsPage() {
       <PageTitle parts={["Workflows", environment.name, project.name]} />
       <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody className="gap-4">
-        <PageHeading>Workflows</PageHeading>
         <WorkflowsList
           project={project}
           environment={environment}

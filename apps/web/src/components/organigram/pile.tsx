@@ -1,4 +1,9 @@
-import { conditionInWords, type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
+import {
+  conditionInWords,
+  type IndexedWorkflow,
+  type OutlineNode,
+  type PartPlace,
+} from "@repo/element-index";
 import {
   ChevronDown,
   ChevronRight,
@@ -11,7 +16,7 @@ import {
   Undo2,
   Zap,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   attemptsOf,
@@ -20,16 +25,17 @@ import {
   keyOfCondition,
   lines,
   nodeId,
+  ofName,
+  renamable,
   Sentence,
   stepsIn,
 } from "#src/components/organigram/outline-words";
-import { Button } from "#src/components/ui/button";
 import { cn } from "#src/lib/utils";
 
 // The pile of the final mockup (F-pile): the workflow one part under the other, as its code reads,
 // its blocks indented under their header and folded with a chevron; the trigger at the top and the
-// end at the bottom (ADR 0019). A click opens the drawer, which writes the part's settings; its
-// end adds a part (ADR 0019, revised 2026-11-25).
+// end at the bottom (ADR 0019). A click opens the drawer, which writes the part's settings; a « + »
+// between two rows adds a part there (P8 of the big test).
 
 /** What one level indents: the chevron of the level above. */
 const INDENT = 20;
@@ -48,6 +54,27 @@ const guide = (depth: number) =>
         backgroundRepeat: "no-repeat",
       };
 
+type Branch = Extract<PartPlace, { first: number }>["branch"];
+
+/** What opens the menu that adds a part, at the button that opens it, the place said in words. */
+export interface Adds {
+  /** Next to a part, or first in a part of its block: found again when the part is added. */
+  near: (
+    node: OutlineNode,
+    place: (found: OutlineNode) => PartPlace,
+    where: string,
+    opener: HTMLElement,
+  ) => void;
+  /** First in `run`, or last, before the return or the failure that ends it. */
+  inRun: (place: "first" | "last", where: string, opener: HTMLElement) => void;
+}
+
+/**
+ * The list a row is in, for what is added first in it: `run`, a part of a block, or none (what
+ * undoes a step, which goes only in the code).
+ */
+type Into = { run: true } | { block: OutlineNode; branch?: Branch; label: string } | undefined;
+
 /** What the pile knows as it draws: the chosen part, what is folded, where it is. */
 interface Context {
   selected: string | undefined;
@@ -56,7 +83,21 @@ interface Context {
   /** Whether each foldable row is open, by its id; a row not in it is as it opens. */
   open: ReadonlyMap<string, boolean>;
   toggle: (id: string, opensAs: boolean) => void;
+  /** None where nothing is written. */
+  adds: Adds | undefined;
+  /** Renames a part from its row; why it was refused. None where nothing is written. */
+  rename: ((node: OutlineNode, name: string) => Promise<string | undefined>) | undefined;
+  /**
+   * The part just renamed, by where it starts: its row, drawn afresh under its new name, takes the
+   * focus back once (`take`).
+   */
+  renamed: { mark: (at: number) => void; take: (at: number) => boolean };
+  /** A merge on its way: the « + » stay where they are, disabled, and no row is renamed. */
+  locked: boolean;
 }
+
+/** Nothing runs after a return or a failure: no part is added after it. */
+const ends = (node: OutlineNode) => node.kind === "return" || node.kind === "fail";
 
 /** Where a part is: its depth, the group whose steps `rollback()` undoes, a try that catches. */
 interface Place {
@@ -64,6 +105,8 @@ interface Place {
   group: string | undefined;
   /** A failure here goes to the « En cas d'échec » of a try. */
   caught: boolean;
+  /** In what undoes a step: it goes only in the code, and is renamed in its drawer. */
+  undo?: boolean;
 }
 
 const isOpen = (context: Context, id: string, opensAs: boolean) => context.open.get(id) ?? opensAs;
@@ -266,6 +309,103 @@ function Name({ node }: { node: OutlineNode }) {
   }
 }
 
+/**
+ * Where a part can be added, on the edge between two rows: a line and a round « + » at the indent
+ * of its list, under the pointer, or by the chosen row, which Tab then reaches. Laid over the edge,
+ * it moves no row; a deeper list's lies over its block's, which keeps the room left of its indent.
+ */
+function Gap({
+  edge,
+  depth,
+  where,
+  shown,
+  locked,
+  onOpen,
+}: {
+  edge: "top" | "bottom";
+  depth: number;
+  where: string;
+  /** Beside the chosen row: in sight, and in the order of the keyboard. */
+  shown: boolean;
+  locked: boolean;
+  onOpen: (opener: HTMLElement) => void;
+}) {
+  const label = `Ajouter une partie ${where}`;
+  const live = !locked && "group-hover/gap:opacity-100 group-focus-visible/gap:opacity-100";
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      // Elsewhere it is for the pointer only: the keyboard and a screen reader have those of the
+      // chosen row, not one between every two rows.
+      aria-hidden={shown ? undefined : true}
+      tabIndex={shown ? 0 : -1}
+      disabled={locked}
+      onClick={(click) => onOpen(click.currentTarget)}
+      className={cn(
+        "group/gap absolute right-0 outline-none",
+        shown ? "h-[18px]" : "h-2.5 pointer-coarse:h-4",
+        edge === "top" ? "top-0 -translate-y-1/2" : "bottom-0 translate-y-1/2",
+      )}
+      style={{ left: 8 + depth * INDENT - 2, zIndex: depth + 1 }}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "absolute top-1/2 right-2 left-5 h-0.5 -translate-y-1/2 rounded-full bg-primary opacity-0",
+          live,
+        )}
+      />
+      <span
+        aria-hidden
+        className={cn(
+          "absolute top-1/2 left-0 flex size-[18px] -translate-y-1/2 items-center justify-center rounded-full border border-primary bg-background text-primary opacity-0 group-focus-visible/gap:ring-2 group-focus-visible/gap:ring-ring",
+          live,
+          shown && (locked ? "opacity-50" : "opacity-100"),
+        )}
+      >
+        <Plus className="size-3" />
+      </span>
+    </button>
+  );
+}
+
+/** A part of a block that holds nothing: the « + » takes its place, « Sinon » before it. */
+function EmptyBranch({
+  depth,
+  lead,
+  text,
+  where,
+  locked,
+  onOpen,
+}: {
+  depth: number;
+  lead: ReactNode;
+  text: string;
+  where: string;
+  locked: boolean;
+  onOpen: (opener: HTMLElement) => void;
+}) {
+  return (
+    <li
+      className="flex min-h-9 items-center gap-2 pr-2"
+      style={{ paddingLeft: 8 + depth * INDENT + 22 }}
+    >
+      {lead && <Lead>{lead}</Lead>}
+      <button
+        type="button"
+        aria-label={`Ajouter ${where}`}
+        disabled={locked}
+        onClick={(click) => onOpen(click.currentTarget)}
+        className="inline-flex h-7 items-center gap-1.5 rounded-md border border-dashed border-primary/60 px-2.5 text-xs text-primary outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:h-10"
+      >
+        <Plus aria-hidden className="size-3.5" /> {text}
+      </button>
+    </li>
+  );
+}
+
 /** One row of the pile: its chevron, then the button that opens its drawer. */
 function Row({
   node,
@@ -281,11 +421,29 @@ function Row({
   open: boolean | undefined;
   lead: ReactNode;
 }) {
-  const { icon: Icon, title } = describe(node);
+  const { icon: Icon, title, type } = describe(node);
   const id = nodeId(node);
   const chosen = context.selected === id;
   const failing = node.kind === "fail";
   const code = node.kind === "code" ? firstLine(context.text, node.at) : undefined;
+  const button = useRef<HTMLButtonElement>(null);
+  // A row renamed is drawn afresh under its new name: the focus comes back to it.
+  const { take } = context.renamed;
+  useEffect(() => {
+    if (take(node.at.from)) button.current?.focus();
+  }, [take, node.at.from]);
+  const [naming, setNaming] = useState(false);
+  const { rename } = context;
+  const renames = rename && !context.locked && !place.undo && renamable(node) ? rename : undefined;
+  const icon = (
+    <Icon
+      aria-hidden
+      className={cn(
+        "size-4 flex-none",
+        failing ? "text-destructive" : chosen ? "text-primary" : "text-muted-foreground",
+      )}
+    />
+  );
   return (
     <div
       className={cn(
@@ -295,30 +453,140 @@ function Row({
       style={{ paddingLeft: 8 + place.depth * INDENT }}
     >
       <Chevron open={open} label={title} onToggle={() => context.toggle(id, open === false)} />
-      <button
-        type="button"
-        aria-pressed={chosen}
-        onClick={() => context.onSelect(node)}
-        className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <Icon
-          aria-hidden
-          className={cn(
-            "size-4 flex-none",
-            failing ? "text-destructive" : chosen ? "text-primary" : "text-muted-foreground",
+      {naming && renames ? (
+        <div className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-[13px]">
+          {icon}
+          {lead && <Lead>{lead}</Lead>}
+          <NameField
+            name={title}
+            onRename={async (name) => {
+              const refused = await renames(node, name);
+              if (refused === undefined) context.renamed.mark(node.at.from);
+              return refused;
+            }}
+            onDone={(renamed) => {
+              setNaming(false);
+              if (!renamed) requestAnimationFrame(() => button.current?.focus());
+            }}
+          />
+          <span className="flex-none">{type}</span>
+        </div>
+      ) : (
+        <button
+          ref={button}
+          type="button"
+          aria-pressed={chosen}
+          // The second click of a double-click is the double-click's: it leaves the drawer open.
+          onClick={(click) => {
+            if (click.detail < 2) context.onSelect(node);
+          }}
+          onDoubleClick={() => {
+            if (!renames) return;
+            // A double-click on the chosen row took it off at its first click: it is chosen again.
+            if (context.selected !== id) context.onSelect(node);
+            setNaming(true);
+          }}
+          onKeyDown={(key) => {
+            if (key.key === "F2" && renames) {
+              key.preventDefault();
+              setNaming(true);
+            }
+          }}
+          className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {icon}
+          {lead && <Lead>{lead}</Lead>}
+          <Name node={node} />
+          {node.kind === "code" && code ? (
+            <Detail mono>{code}</Detail>
+          ) : (
+            <NodeDetail node={node} place={place} />
           )}
-        />
-        {lead && <Lead>{lead}</Lead>}
-        <Name node={node} />
-        {node.kind === "code" && code ? (
-          <Detail mono>{code}</Detail>
-        ) : (
-          <NodeDetail node={node} place={place} />
-        )}
-        {failing && place.caught && <After>va dans « En cas d'échec »</After>}
-        {node.kind === "code" && <After>{lines(node.at)}</After>}
-      </button>
+          {failing && place.caught && <After>va dans « En cas d'échec »</After>}
+          {node.kind === "code" && <After>{lines(node.at)}</After>}
+        </button>
+      )}
     </div>
+  );
+}
+
+/**
+ * The name of a row, being renamed: Entrée keeps it, Échap gives it up, leaving it keeps it too; a
+ * name refused is said under it, the field kept.
+ */
+function NameField({
+  name,
+  onRename,
+  onDone,
+}: {
+  name: string;
+  /** Writes the name; why it was refused. */
+  onRename: (name: string) => Promise<string | undefined>;
+  /** The field goes: renamed, or given up. */
+  onDone: (renamed: boolean) => void;
+}) {
+  const id = useId();
+  const [refusal, setRefusal] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  // What was last sent: leaving the field after a refusal sends it no second time.
+  const sent = useRef<string | undefined>(undefined);
+  const gone = useRef(false);
+  // Opened by a double-click or F2 to type in: the focus in it, its text chosen to be typed over.
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+  const keep = async (typed: string) => {
+    const value = typed.trim();
+    if (gone.current || busy || value === sent.current) return;
+    if (value === "" || value === name) {
+      gone.current = true;
+      onDone(false);
+      return;
+    }
+    sent.current = value;
+    setBusy(true);
+    const refused = await onRename(value);
+    setBusy(false);
+    if (refused === undefined) {
+      gone.current = true;
+      onDone(true);
+    } else setRefusal(refused);
+  };
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5 py-1">
+      <input
+        ref={field}
+        aria-label={`Nouveau nom de ${name}`}
+        defaultValue={name}
+        spellCheck={false}
+        readOnly={busy}
+        aria-invalid={refusal !== undefined || undefined}
+        aria-describedby={refusal === undefined ? undefined : `${id}-refusal`}
+        onChange={() => {
+          sent.current = undefined;
+        }}
+        onKeyDown={(key) => {
+          if (key.key === "Enter") {
+            key.preventDefault();
+            void keep(key.currentTarget.value);
+          } else if (key.key === "Escape") {
+            // Its own: the drawer stays open.
+            key.preventDefault();
+            gone.current = true;
+            onDone(false);
+          }
+        }}
+        onBlur={(blur) => void keep(blur.currentTarget.value)}
+        className="h-7 w-52 max-w-full rounded-md border border-input bg-background px-2 font-mono text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
+      />
+      {refusal !== undefined && (
+        <span id={`${id}-refusal`} className="text-xs whitespace-normal text-destructive">
+          {refusal}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -330,6 +598,7 @@ function Section({
   nodes,
   place,
   context,
+  into,
 }: {
   id: string;
   label: string;
@@ -337,6 +606,7 @@ function Section({
   nodes: OutlineNode[];
   place: Place;
   context: Context;
+  into: Into;
 }) {
   const open = isOpen(context, id, true);
   const Icon: LucideIcon = tone === "danger" ? CircleX : RotateCw;
@@ -365,7 +635,12 @@ function Section({
         <span aria-hidden className="ml-2 h-px flex-1 bg-border" />
       </div>
       {open && (
-        <Rows nodes={nodes} place={{ ...place, depth: place.depth + 1 }} context={context} />
+        <Rows
+          nodes={nodes}
+          place={{ ...place, depth: place.depth + 1 }}
+          context={context}
+          into={into}
+        />
       )}
     </li>
   );
@@ -404,23 +679,35 @@ function UndoRow({
         </span>
       </div>
       {open && (
-        <Rows nodes={node.undo} place={{ ...place, depth: place.depth + 1 }} context={context} />
+        <Rows
+          nodes={node.undo}
+          place={{ ...place, depth: place.depth + 1, undo: true }}
+          context={context}
+        />
       )}
     </li>
   );
 }
 
-/** A part and what it holds: the parts of a block under its header, a step's Pour défaire. */
+/**
+ * A part and what it holds: the parts of a block under its header, a step's Pour défaire; the « + »
+ * on its edges lie over it.
+ */
 function Item({
   node,
   place,
   context,
   lead,
+  before,
+  after,
 }: {
   node: OutlineNode;
   place: Place;
   context: Context;
   lead?: ReactNode;
+  /** The « + » on its top edge, first of its list; on its bottom edge, after it and what it holds. */
+  before?: ReactNode;
+  after?: ReactNode;
 }) {
   const id = nodeId(node);
   const inner = { ...place, depth: place.depth + 1 };
@@ -432,104 +719,224 @@ function Item({
     (node.kind === "step" && node.undo.length > 0);
   const open = holds ? isOpen(context, id, true) : undefined;
   const row = <Row node={node} place={place} context={context} open={open} lead={lead} />;
-  if (!open) return <li>{row}</li>;
-  switch (node.kind) {
-    case "group":
-      return (
-        <li>
-          {row}
-          <Rows nodes={node.body} place={{ ...inner, group: node.key }} context={context} />
-        </li>
-      );
-    case "for":
-      return (
-        <li>
-          {row}
-          <Rows nodes={node.body} place={inner} context={context} />
-        </li>
-      );
-    case "try":
-      return (
-        <li>
-          {row}
-          <Rows
-            nodes={node.try}
-            place={{ ...inner, caught: node.catch.length > 0 }}
-            context={context}
-          />
-          {(node.catch.length > 0 || node.finally.length > 0) && (
+  const content = (() => {
+    if (!open) return row;
+    switch (node.kind) {
+      case "group":
+        return (
+          <>
+            {row}
+            <Rows
+              nodes={node.body}
+              place={{ ...inner, group: node.key }}
+              context={context}
+              into={{ block: node, label: "dans le groupe" }}
+            />
+          </>
+        );
+      case "for":
+        return (
+          <>
+            {row}
+            <Rows
+              nodes={node.body}
+              place={inner}
+              context={context}
+              into={{ block: node, label: "dans la boucle" }}
+            />
+          </>
+        );
+      case "try":
+        return (
+          <>
+            {row}
+            <Rows
+              nodes={node.try}
+              place={{ ...inner, caught: node.catch.length > 0 }}
+              context={context}
+              into={{ block: node, branch: "try", label: "dans Essayer" }}
+            />
+            {(node.catch.length > 0 || node.finally.length > 0) && (
+              <ol className="flex flex-col" style={guide(inner.depth)}>
+                {node.catch.length > 0 && (
+                  <Section
+                    id={`catch:${id}`}
+                    label="En cas d'échec"
+                    tone="danger"
+                    nodes={node.catch}
+                    place={inner}
+                    context={context}
+                    into={{ block: node, branch: "catch", label: "dans En cas d'échec" }}
+                  />
+                )}
+                {node.finally.length > 0 && (
+                  <Section
+                    id={`finally:${id}`}
+                    label="Toujours"
+                    tone="muted"
+                    nodes={node.finally}
+                    place={inner}
+                    context={context}
+                    into={{ block: node, branch: "finally", label: "dans Toujours" }}
+                  />
+                )}
+              </ol>
+            )}
+          </>
+        );
+      case "if":
+        return (
+          <>
+            {row}
+            <Rows
+              nodes={node.whenTrue}
+              place={inner}
+              context={context}
+              lead="Alors"
+              into={{ block: node, branch: "then", label: "dans Alors" }}
+            />
+            <Rows
+              nodes={node.whenFalse}
+              place={inner}
+              context={context}
+              lead="Sinon"
+              into={{ block: node, branch: "else", label: "dans Sinon" }}
+            />
+          </>
+        );
+      case "step":
+        return (
+          <>
+            {row}
             <ol className="flex flex-col" style={guide(inner.depth)}>
-              {node.catch.length > 0 && (
-                <Section
-                  id={`catch:${id}`}
-                  label="En cas d'échec"
-                  tone="danger"
-                  nodes={node.catch}
-                  place={inner}
-                  context={context}
-                />
-              )}
-              {node.finally.length > 0 && (
-                <Section
-                  id={`finally:${id}`}
-                  label="Toujours"
-                  tone="muted"
-                  nodes={node.finally}
-                  place={inner}
-                  context={context}
-                />
-              )}
+              <UndoRow node={node} place={inner} context={context} />
             </ol>
-          )}
-        </li>
-      );
-    case "if":
-      return (
-        <li>
-          {row}
-          <Rows nodes={node.whenTrue} place={inner} context={context} lead="Alors" />
-          <Rows nodes={node.whenFalse} place={inner} context={context} lead="Sinon" />
-        </li>
-      );
-    case "step":
-      return (
-        <li>
-          {row}
-          <ol className="flex flex-col" style={guide(inner.depth)}>
-            <UndoRow node={node} place={inner} context={context} />
-          </ol>
-        </li>
-      );
-    default:
-      return <li>{row}</li>;
-  }
+          </>
+        );
+      default:
+        return row;
+    }
+  })();
+  return (
+    <li className={before || after ? "relative" : undefined}>
+      {before}
+      {content}
+      {after}
+    </li>
+  );
 }
 
-/** Parts one under the other; the first of a branch says which one it starts. */
+/**
+ * Parts one under the other; the first of a branch says which one it starts. Where parts can be
+ * added (`into`), a « + » lies on the top edge of the first and on the bottom edge of each, but
+ * after a return or a failure; in `run`, the last before what ends it adds at the end. A list with
+ * no part shows its « + » in its place.
+ */
 function Rows({
   nodes,
   place,
   context,
   lead,
+  into,
+  bare = false,
 }: {
   nodes: OutlineNode[];
   place: Place;
   context: Context;
   lead?: ReactNode;
+  into?: Into;
+  /** Its rows alone, in a list drawn around them. */
+  bare?: boolean;
 }) {
-  if (nodes.length === 0) return null;
-  return (
-    <ol className="flex flex-col" style={guide(place.depth)}>
-      {nodes.map((node, index) => (
-        <Item
-          key={nodeId(node)}
-          node={node}
-          place={place}
-          context={context}
-          lead={index === 0 ? lead : undefined}
-        />
-      ))}
-    </ol>
+  const { adds, locked, selected } = context;
+  const list = (children: ReactNode) =>
+    bare ? (
+      children
+    ) : (
+      <ol className="flex flex-col" style={guide(place.depth)}>
+        {children}
+      </ol>
+    );
+  // First in the list: in `run`, or in a part of a block, said as the drawer says it.
+  const first =
+    adds && into
+      ? "run" in into
+        ? {
+            where: "au début du workflow",
+            open: (opener: HTMLElement) => adds.inRun("first", "au début du workflow", opener),
+          }
+        : {
+            where: `${into.label} ${ofName(describe(into.block).title)}`,
+            open: (opener: HTMLElement) =>
+              adds.near(
+                into.block,
+                (found) => ({
+                  first: found.at.from,
+                  ...(into.branch ? { branch: into.branch } : {}),
+                }),
+                `${into.label} ${ofName(describe(into.block).title)}`,
+                opener,
+              ),
+          }
+      : undefined;
+  if (nodes.length === 0) {
+    if (!first || !into) return null;
+    return list(
+      <EmptyBranch
+        depth={place.depth}
+        lead={lead}
+        text={"run" in into ? "Ajouter une partie" : `Ajouter ${into.label}`}
+        where={first.where}
+        locked={locked}
+        onOpen={first.open}
+      />,
+    );
+  }
+  const chosen = nodes.findIndex((node) => nodeId(node) === selected);
+  const after = (index: number) => {
+    const node = nodes[index];
+    if (!adds || !into || !node || ends(node)) return undefined;
+    const last = "run" in into && nodes.slice(index + 1).every(ends);
+    const where = last ? "à la fin du workflow" : `après ${describe(node).title}`;
+    return (
+      <Gap
+        edge="bottom"
+        depth={place.depth}
+        where={where}
+        shown={chosen === index || chosen === index + 1}
+        locked={locked}
+        onOpen={(opener) =>
+          last
+            ? adds.inRun("last", where, opener)
+            : adds.near(node, (found) => ({ after: found.at.from }), where, opener)
+        }
+      />
+    );
+  };
+  return list(
+    nodes.map((node, index) => (
+      <Item
+        key={nodeId(node)}
+        node={node}
+        place={place}
+        context={context}
+        lead={index === 0 ? lead : undefined}
+        before={
+          index === 0 &&
+          first && (
+            <Gap
+              edge="top"
+              depth={place.depth}
+              where={first.where}
+              shown={chosen === 0}
+              locked={locked}
+              onOpen={first.open}
+            />
+          )
+        }
+        after={after(index)}
+      />
+    )),
   );
 }
 
@@ -578,7 +985,8 @@ function TriggerRow({
 
 /**
  * The pile of a workflow, read from its code (ADR 0019): its trigger, then each part in the order
- * of the code, its blocks indented and folded on demand, down to its end. A click opens the drawer.
+ * of the code, its blocks indented and folded on demand, down to its end. A click opens the drawer;
+ * a « + » between two rows adds a part there.
  */
 export function Pile({
   workflow,
@@ -587,7 +995,8 @@ export function Pile({
   drawerOpen = false,
   selected,
   onSelect,
-  onAddAtEnd,
+  adds,
+  onRename,
   locked = false,
 }: {
   workflow: IndexedWorkflow;
@@ -599,35 +1008,60 @@ export function Pile({
   drawerOpen?: boolean;
   selected: string | undefined;
   onSelect: (node: OutlineNode) => void;
-  /** Opens the menu that adds a part at the end, under its button; none where it is read only. */
-  onAddAtEnd?: ((opener: HTMLElement) => void) | undefined;
-  /** A merge on its way: « Ajouter une partie » stays in its place, disabled, as the drawer's. */
+  /** Opens the menu that adds a part, at its « + »; none where it is read only. */
+  adds?: Adds | undefined;
+  /** Renames a part from its row, on a double-click or F2; none where it is read only. */
+  onRename?: ((node: OutlineNode, name: string) => Promise<string | undefined>) | undefined;
+  /** A merge on its way: the « + » stay in their place, disabled, as the drawer's buttons. */
   locked?: boolean;
 }) {
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const renamedAt = useRef<number | undefined>(undefined);
+  const renamed = useMemo(
+    () => ({
+      mark: (at: number) => {
+        renamedAt.current = at;
+      },
+      take: (at: number) => {
+        if (renamedAt.current !== at) return false;
+        renamedAt.current = undefined;
+        return true;
+      },
+    }),
+    [],
+  );
   const context: Context = {
     selected,
     onSelect,
     text,
     open,
     toggle: (id, opensAs) => setOpen((current) => new Map(current).set(id, opensAs)),
+    adds,
+    rename: onRename,
+    renamed,
+    locked,
   };
   const answers = workflow.trigger.type === "http";
   return (
-    <div className={cn("h-full overflow-auto", drawerOpen && "pr-[25rem]")}>
+    <div className="h-full overflow-auto">
       <ol
         aria-label={`Pile de ${workflow.slug ?? workflow.declaredAs ?? "ce workflow"}`}
-        className="mx-auto flex max-w-[56rem] flex-col px-4 pt-3 pb-16"
+        className="flex max-w-[56rem] flex-col px-4 pt-3 pb-16"
+        // Centred, and left where it is when the drawer opens, which takes its right: a row moves
+        // not from under the pointer, and a double-click on a name renames the part.
+        style={{
+          marginLeft: "max(0px, calc((100% - 56rem) / 2))",
+          ...(drawerOpen ? { marginRight: "25rem" } : {}),
+        }}
       >
         <TriggerRow workflow={workflow} inputFields={inputFields} />
-        {workflow.outline.map((node) => (
-          <Item
-            key={nodeId(node)}
-            node={node}
-            place={{ depth: 0, group: undefined, caught: false }}
-            context={context}
-          />
-        ))}
+        <Rows
+          nodes={workflow.outline}
+          place={{ depth: 0, group: undefined, caught: false }}
+          context={context}
+          into={{ run: true }}
+          bare
+        />
         <li className="flex min-h-10 items-center gap-2 pr-2 pl-[30px] text-[13px]">
           <span
             className="flex items-center gap-2"
@@ -640,18 +1074,6 @@ export function Pile({
             <Flag aria-hidden className="size-4 flex-none text-muted-foreground" />
             {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}
           </span>
-          {onAddAtEnd && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto"
-              title="Ajouter une partie à la fin du workflow, avant ce qu'il rend"
-              disabled={locked}
-              onClick={(click) => onAddAtEnd(click.currentTarget)}
-            >
-              <Plus aria-hidden /> Ajouter une partie
-            </Button>
-          )}
         </li>
       </ol>
     </div>

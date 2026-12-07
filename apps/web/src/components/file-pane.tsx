@@ -858,7 +858,15 @@ export function FilePane({
             {organigram ? (
               <Organigram {...chart} />
             ) : (
-              <Pile {...chart} onAddAtEnd={visual.addAtEnd} locked={mergeLocked} />
+              <Pile
+                {...chart}
+                {...(visual.addInRun && {
+                  adds: { near: visual.add, inRun: visual.addInRun },
+                  onRename: (node: OutlineNode, name: string) =>
+                    visual.edit({ kind: "rename", at: node.at.from, name }),
+                })}
+                locked={mergeLocked}
+              />
             )}
           </Activity>
           {visual.adding && (

@@ -463,12 +463,13 @@ ${methods}
     });
   });
 
-  it("reads the inputs of a function by their place, and gives none to a step that undoes, which the engine calls", () => {
-    const { workflow } = checkout();
-    const send = workflow.outline[5];
+  it("reads the inputs of a function by their place in its file alone, and gives none to a step that undoes, which the engine calls", () => {
+    const read = readFile(CHECKOUT_PATH, CHECKOUT).elements[0] as IndexedWorkflow;
+    const send = read.outline[5];
     expect(send?.kind === "step" && send.inputs).toEqual({
       values: [{ value: { kind: "reference", code: "order.id" } }],
     });
+    const { workflow } = checkout();
     const attempt = workflow.outline[1];
     const charge = attempt?.kind === "try" ? attempt.try[0] : undefined;
     expect(charge?.kind === "step" && charge.inputs).toEqual({
@@ -523,6 +524,65 @@ export class Reminders {
     // A rest parameter takes any number of arguments: none to name.
     expect(log && "parameters" in log).toBe(false);
     expect(cancel?.parameters).toEqual([]);
+  });
+
+  it("names the inputs of a call by the parameters of its method, which only the project knows, and shows those it leaves out", () => {
+    const run = `    await this.reminders.send(input.id);
+    await this.reminders.cancel();
+    await this.reminders.log("a", "b");`;
+    const path = "apps/api/src/billing/workflows/remind.workflow.ts";
+    const text = `import { Reminders } from "#src/billing/functions/reminders.function";
+import { Workflow } from "#src/workflows/workflow.decorator";
+
+@Workflow({ slug: "remind", trigger: { type: "manual" } })
+export class RemindWorkflow {
+  constructor(private readonly reminders: Reminders) {}
+
+  async run(input: { id: string }) {
+${run}
+  }
+}
+`;
+    const project = [
+      { path, text },
+      { path: REMINDERS_PATH, text: REMINDERS },
+    ];
+    const remind = indexProject(project).elements.find(
+      (element): element is IndexedWorkflow => element.kind === "workflow",
+    );
+    const [send, cancel, log] = remind?.outline ?? [];
+
+    expect(send).toMatchObject({ kind: "step", fullKey: "reminders.send" });
+    expect(send?.kind === "step" && send.inputs).toEqual({
+      values: [
+        { name: "orderId", type: "string", value: { kind: "reference", code: "input.id" } },
+        { name: "{ email }", type: "Customer" },
+        { name: "days" },
+      ],
+    });
+    expect(cancel && "inputs" in cancel).toBe(false);
+    // A rest parameter: by their place, as the file alone reads them.
+    expect(log?.kind === "step" && log.inputs).toEqual({
+      values: [
+        { value: { kind: "fixed", code: '"a"', fixed: "a" } },
+        { value: { kind: "fixed", code: '"b"', fixed: "b" } },
+      ],
+    });
+
+    // In the browser, from the elements the API gives: the same names.
+    const read = readFile(path, text).elements[0] as IndexedWorkflow;
+    const elements = indexProject(project).elements.map((element) =>
+      element.kind === "function"
+        ? {
+            kind: element.kind,
+            path: element.path,
+            declaredAs: element.declaredAs,
+            slug: element.slug,
+            steps: element.steps,
+          }
+        : { kind: element.kind, path: element.path },
+    );
+    expect(resolveWorkflow(read, elements).outline[0]).toEqual(send);
   });
 });
 

@@ -1,5 +1,12 @@
 import { placeOf, withoutExtension } from "./places";
-import type { IndexedWorkflow, OutlineNode, Reference, StepAction } from "./types";
+import type {
+  IndexedWorkflow,
+  OutlineNode,
+  Reference,
+  StepAction,
+  StepInputs,
+  StepParameter,
+} from "./types";
 import { walkOutline } from "./workflow";
 
 /** What resolving needs of an element: the index of a branch, or what the API gives of it. */
@@ -9,6 +16,29 @@ export interface KnownElement {
   declaredAs?: string;
   name?: string;
   slug?: string;
+  /** A function's steps: the parameters of each name what a call gives it. */
+  steps?: readonly { method: string; parameters?: readonly StepParameter[] }[];
+}
+
+/**
+ * What a call gives a step of a function, under the parameters of its method, which is in the
+ * function's own file: each argument named, and a parameter the call leaves out shown empty.
+ * As it is when they are written as code, or when the method takes a rest parameter.
+ */
+function namedInputs(
+  inputs: StepInputs | undefined,
+  parameters: readonly StepParameter[] | undefined,
+): StepInputs | undefined {
+  if (!parameters || (inputs && "code" in inputs)) return inputs;
+  const values = inputs?.values ?? [];
+  const count = Math.max(values.length, parameters.length);
+  if (count === 0) return inputs;
+  return {
+    values: Array.from({ length: count }, (_, index) => ({
+      ...parameters[index],
+      ...values[index],
+    })),
+  };
 }
 
 /**
@@ -84,10 +114,17 @@ export function resolveWorkflow<Workflow extends IndexedWorkflow>(
             return event === undefined ? [] : [event];
           });
           const emits = [...new Set([...(node.emits ?? []), ...named])];
-          const slug = node.calls
-            ? functions.get(placeOf(workflow.path, node.calls.reference))?.slug
+          const called = node.calls
+            ? functions.get(placeOf(workflow.path, node.calls.reference))
             : undefined;
-          const called = node.calls ? `${node.calls.field}.${node.calls.method}` : undefined;
+          const slug = called?.slug;
+          const inputs = node.calls
+            ? namedInputs(
+                node.inputs,
+                called?.steps?.find((step) => step.method === node.calls?.method)?.parameters,
+              )
+            : node.inputs;
+          const asWritten = node.calls ? `${node.calls.field}.${node.calls.method}` : undefined;
           const tableName = node.database
             ? tableOf(workflow.path, node.database.table, elements)?.name
             : undefined;
@@ -110,9 +147,10 @@ export function resolveWorkflow<Workflow extends IndexedWorkflow>(
               ? { database: { ...node.database, tableName } }
               : {}),
             ...(actions ? { actions } : {}),
-            ...(slug !== undefined && called !== undefined
+            ...(inputs ? { inputs } : {}),
+            ...(slug !== undefined && asWritten !== undefined
               ? {
-                  fullKey: node.fullKey.replace(called, `${slug}.${node.calls?.method}`),
+                  fullKey: node.fullKey.replace(asWritten, `${slug}.${node.calls?.method}`),
                   detail: slug,
                 }
               : {}),

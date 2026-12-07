@@ -766,19 +766,30 @@ describe("the inputs the writer writes", () => {
     });
   });
 
-  it("writes the inputs of a function by their place, and only those its call gives", () => {
+  it("writes the inputs of a function by their place: those its call gives, and the one after, whose parameter only the index names", () => {
     const text = workflowOf(
-      "    await this.invoices.send(input.id);",
+      `    await this.invoices.send(input.id);
+    await this.invoices.cancel();`,
       `
   constructor(private readonly invoices: Invoices) {}`,
       'import { Invoices } from "#src/billing/functions/invoices.function";\n',
     );
     const sent = (node: OutlineNode) => node.kind === "step" && node.key === "send";
+    const cancelled = (node: OutlineNode) => node.kind === "step" && node.key === "cancel";
     expect(editIn(text, sent, input(0, { expression: "input.id.trim()" }))).toContain(
       "await this.invoices.send(input.id.trim());",
     );
-    // Its parameters are in its own file: the writer knows none past what the call gives.
-    expect(editIn(text, sent, input(1, { fixed: 2 }))).toEqual({
+    // Its parameters are in its own file: the editor offers those the index names.
+    expect(editIn(text, sent, input(1, { fixed: 2 }))).toContain(
+      "await this.invoices.send(input.id, 2);",
+    );
+    expect(editIn(text, cancelled, input(0, { reference: "input.id" }))).toContain(
+      "await this.invoices.cancel(input.id);",
+    );
+    expect(editIn(text, sent, input(2, { fixed: 2 }))).toEqual({
+      refused: "Donnez d'abord les entrées d'avant.",
+    });
+    expect(editIn(text, cancelled, input(-1, { fixed: 2 }))).toEqual({
       refused: "Cette étape n'a pas cette entrée.",
     });
   });

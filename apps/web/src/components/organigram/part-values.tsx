@@ -16,7 +16,16 @@ import type {
   ValueInput,
 } from "@repo/element-index";
 import { Braces, List, Plus, X } from "lucide-react";
-import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  Fragment,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   ANY_FIELD,
@@ -694,7 +703,7 @@ export function FieldsEditor({
 }: {
   label: string;
   fields: Fields | undefined;
-  /** Beside its title: the switch « Champs | JSON » of a body. */
+  /** Beside its title: the switch « Champs | JSON » of its group. */
   action?: ReactNode;
   /** How it names what it holds: fields, unless they are columns. */
   words?: FieldWords;
@@ -1000,38 +1009,95 @@ function RequestValues({
         {...placed(places, (url) => ({ kind: "request", ...part, url }))}
         onCommit={(url) => onEdit({ kind: "request", ...part, url })}
       />
-      <FieldsEditor
+      <FieldsOrJson
         label="En-têtes"
-        fields={request.headers}
-        known={HEADERS}
-        caseInsensitive
-        names={names}
-        inputFields={inputFields}
-        readOnly={readOnly}
-        disabled={disabled}
-        {...fieldsPlaced(places, part, "headers")}
-        onSet={set("headers")}
+        written={request.headers}
+        words={WHOLE_WORDS.headers}
+        editor={{
+          known: HEADERS,
+          caseInsensitive: true,
+          names,
+          inputFields,
+          readOnly,
+          disabled,
+          ...fieldsPlaced(places, part, "headers"),
+          onSet: set("headers"),
+        }}
+        complete={places.completeAt?.((value) => ({
+          kind: "whole",
+          ...part,
+          in: "headers",
+          value,
+        }))}
+        onWrite={(value) => onEdit({ kind: "whole", ...part, in: "headers", value })}
       />
-      <RequestBody
-        body={request.body}
-        part={part}
-        names={names}
-        inputFields={inputFields}
-        readOnly={readOnly}
-        disabled={disabled}
-        places={places}
-        onEdit={onEdit}
-        onSet={set("body")}
+      <FieldsOrJson
+        label="Corps"
+        written={request.body}
+        words={WHOLE_WORDS.body}
+        editor={{
+          known: [],
+          names,
+          inputFields,
+          readOnly,
+          disabled,
+          ...fieldsPlaced(places, part, "body"),
+          onSet: set("body"),
+        }}
+        complete={places.completeAt?.((value) => ({ kind: "request", ...part, body: value }))}
+        onWrite={(body) => onEdit({ kind: "request", ...part, body })}
       />
     </div>
   );
 }
 
-type BodySide = "fields" | "json";
-const BODY_SIDES: { value: BodySide; label: string; icon: ReactNode }[] = [
+type Side = "fields" | "json";
+const SIDES: { value: Side; label: string; icon: ReactNode }[] = [
   { value: "fields", label: "Champs", icon: <List aria-hidden /> },
   { value: "json", label: "JSON", icon: <Braces aria-hidden /> },
 ];
+
+/** How a group of fields speaks of itself on its two sides. */
+interface WholeWords {
+  /** The name of the switch between its sides. */
+  sides: string;
+  /** On the fields side, when it is not written field by field. */
+  notFields: string;
+  /** What the JSON side takes. */
+  takes: string;
+  /** What an empty JSON side does. */
+  empty: string;
+}
+
+const WHOLE_WORDS = {
+  body: {
+    sides: "Édition du corps",
+    notFields: "Le corps n'est pas écrit champ par champ : modifiez-le en JSON.",
+    takes: "Un objet, une liste ou une valeur, avec des références.",
+    empty: "la requête n'envoie pas de corps",
+  },
+  headers: {
+    sides: "Édition des en-têtes",
+    notFields: "Ces en-têtes ne sont pas écrits champ par champ : modifiez-les en JSON.",
+    takes: "Un objet des en-têtes et de leurs valeurs, avec des références.",
+    empty: "la requête n'en envoie pas",
+  },
+  payload: {
+    sides: "Édition des données envoyées",
+    notFields: "Ces données ne sont pas écrites champ par champ : modifiez-les en JSON.",
+    takes: "Un objet des champs de l'événement, avec des références.",
+    empty: "l'Émettre envoie un objet vide",
+  },
+  match: {
+    sides: "Édition de la correspondance",
+    notFields: "Cette correspondance n'est pas écrite champ par champ : modifiez-la en JSON.",
+    takes: "Un objet des champs de l'événement attendu, avec des références.",
+    empty: "le run reprend avec le premier événement qui vient",
+  },
+} satisfies Record<string, WholeWords>;
+
+/** A group of fields as the reader gives it: field by field, in code, or as one value. */
+type Written = Fields | { value: Value } | undefined;
 
 /**
  * Code read at its place in a file, its lines after the first brought to the left edge as the
@@ -1049,93 +1115,69 @@ function atLeftEdge(code: string) {
   );
 }
 
-/** The body as its « JSON » side shows it: an object of fields one per line, or its code. */
-function bodyText(body: HttpRequest["body"]) {
-  if (body === undefined) return "";
-  if ("value" in body) return atLeftEdge(body.value.code);
-  if ("code" in body) return atLeftEdge(body.code);
-  if (body.fields.length === 0) return "{}";
+/** A group as its « JSON » side shows it: an object of fields one per line, or its code. */
+function wholeText(written: Written) {
+  if (written === undefined) return "";
+  if ("value" in written) return atLeftEdge(written.value.code);
+  if ("code" in written) return atLeftEdge(written.code);
+  if (written.fields.length === 0) return "{}";
   const key = (name: string) => (PLAIN_NAME.test(name) ? name : JSON.stringify(name));
-  const lines = body.fields.map(
+  const lines = written.fields.map(
     (field) => `  ${key(field.name)}: ${atLeftEdge(field.value.code).replaceAll("\n", "\n  ")},`,
   );
   return `{\n${lines.join("\n")}\n}`;
 }
 
 /**
- * The body of an HTTP step, on two sides (V2-organigramme, « Champs | JSON »): its fields one by
- * one, or the whole of it as code, for what the fields cannot say, a nested object, a list, a
- * value. It opens on the fields when it is written field by field, or has none yet.
+ * A group of fields on two sides (V2-organigramme, « Champs | JSON »): its fields one by one, or
+ * the whole of it as code, for what the fields cannot say, a nested object, a list, a reference.
+ * It opens on the fields when it is written field by field, or has none yet.
  */
-function RequestBody({
-  body,
-  part,
-  names,
-  inputFields,
-  readOnly,
-  disabled,
-  places,
-  onEdit,
-  onSet,
+function FieldsOrJson({
+  label,
+  written,
+  words,
+  editor,
+  complete,
+  onWrite,
 }: {
-  body: HttpRequest["body"];
-  part: PartAt;
-  names: readonly ScopeName[];
-  inputFields: readonly string[];
-  readOnly: boolean;
-  disabled: boolean;
-  places: ValuePlaces;
-  onEdit: MakeEdit;
-  onSet: (name: string, value: ValueInput | undefined) => Promise<string | undefined>;
+  label: string;
+  written: Written;
+  words: WholeWords;
+  /** The fields side, as the editor of fields takes it. */
+  editor: Omit<ComponentProps<typeof FieldsEditor>, "label" | "fields" | "action">;
+  complete: Complete | undefined;
+  /** Writes the whole group, or takes it off (`null`). */
+  onWrite: (value: ValueInput | null) => Promise<string | undefined>;
 }) {
   const id = useId();
-  const [side, setSide] = useState<BodySide>(() =>
-    body === undefined || "fields" in body ? "fields" : "json",
+  const [side, setSide] = useState<Side>(() =>
+    written === undefined || "fields" in written ? "fields" : "json",
   );
   const action = (
-    <Segmented
-      size="sm"
-      label="Édition du corps"
-      value={side}
-      options={BODY_SIDES}
-      onChange={setSide}
-    />
+    <Segmented size="sm" label={words.sides} value={side} options={SIDES} onChange={setSide} />
   );
-  if (side === "fields" && (body === undefined || "fields" in body)) {
-    return (
-      <FieldsEditor
-        label="Corps"
-        fields={body}
-        known={[]}
-        names={names}
-        inputFields={inputFields}
-        readOnly={readOnly}
-        disabled={disabled}
-        {...fieldsPlaced(places, part, "body")}
-        action={action}
-        onSet={onSet}
-      />
-    );
+  if (side === "fields" && (written === undefined || "fields" in written)) {
+    return <FieldsEditor {...editor} label={label} fields={written} action={action} />;
   }
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
       <div className="flex min-h-6 items-center justify-between gap-2">
         <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
-          Corps
+          {label}
         </h3>
         {action}
       </div>
       {side === "fields" ? (
-        <p className="text-xs text-muted-foreground">
-          Le corps n'est pas écrit champ par champ : modifiez-le en JSON.
-        </p>
+        <p className="text-xs text-muted-foreground">{words.notFields}</p>
       ) : (
-        <BodyCode
-          body={body}
-          part={part}
-          disabled={disabled}
-          complete={places.completeAt?.((value) => ({ kind: "request", ...part, body: value }))}
-          onEdit={onEdit}
+        <WholeCode
+          label={`${label} en JSON`}
+          written={written}
+          words={words}
+          disabled={editor.disabled}
+          complete={complete}
+          onWrite={onWrite}
         />
       )}
     </section>
@@ -1143,31 +1185,33 @@ function RequestBody({
 }
 
 /**
- * The « JSON » side of a body: the whole of it as code, in the colours of the editor, written in
+ * The « JSON » side of a group: the whole of it as code, in the colours of the editor, written in
  * its place when it changes. Entrée starts a line; Ctrl Entrée writes, as leaving the field does;
- * Échap puts the code back, then closes the drawer. Emptied, the request sends no body. The field
- * is the drawer's own, without the folding of the mockup: the drawer does not pull CodeMirror in.
+ * Échap puts the code back, then closes the drawer. Emptied, it is taken off. The field is the
+ * drawer's own, without the folding of the mockup: the drawer does not pull CodeMirror in.
  */
-function BodyCode({
-  body,
-  part,
+function WholeCode({
+  label,
+  written,
+  words,
   disabled,
   complete,
-  onEdit,
+  onWrite,
 }: {
-  body: HttpRequest["body"];
-  part: PartAt;
+  label: string;
+  written: Written;
+  words: WholeWords;
   disabled: boolean;
   complete: Complete | undefined;
-  onEdit: MakeEdit;
+  onWrite: (value: ValueInput | null) => Promise<string | undefined>;
 }) {
   const id = useId();
-  const current = bodyText(body);
+  const current = wholeText(written);
   const [draft, setDraft] = useState(current);
   const { error, setError, commit, putBack, fieldProps } = useCommit<ValueInput | null>({
     current,
     disabled,
-    onCommit: (next) => onEdit({ kind: "request", ...part, body: next }),
+    onCommit: onWrite,
     onSync: () => setDraft(current),
   });
   const field = fieldProps(id, !disabled);
@@ -1178,8 +1222,8 @@ function BodyCode({
       <ExpressionField
         {...field}
         id={id}
-        label="Corps en JSON"
-        aria-label="Corps en JSON"
+        label={label}
+        aria-label={label}
         value={draft}
         complete={complete}
         readOnly={disabled || field.readOnly}
@@ -1202,8 +1246,8 @@ function BodyCode({
       />
       {!disabled && (
         <FieldDescription id={`${id}-hint`} className="text-xs">
-          Un objet, une liste ou une valeur, avec des références. Entrée commence une ligne ; Ctrl
-          Entrée l'écrit, comme quitter le champ ; vide, la requête n'envoie pas de corps.
+          {words.takes} Entrée commence une ligne ; Ctrl Entrée l'écrit, comme quitter le champ ;
+          vide, {words.empty}.
         </FieldDescription>
       )}
       <FieldError id={`${id}-error`} className="text-xs">
@@ -1983,31 +2027,51 @@ export function PartValues({
       ) : null;
     case "emit":
       return (
-        <FieldsEditor
+        <FieldsOrJson
           label="Données envoyées"
-          fields={node.payload}
-          known={context.eventFields(node)}
-          names={names}
-          inputFields={inputFields}
-          readOnly={readOnly}
-          disabled={disabled}
-          {...fieldsPlaced(context, part, "payload")}
-          onSet={(name, value) => onEdit({ kind: "field", ...part, in: "payload", name, value })}
+          written={node.payload}
+          words={WHOLE_WORDS.payload}
+          editor={{
+            known: context.eventFields(node),
+            names,
+            inputFields,
+            readOnly,
+            disabled,
+            ...fieldsPlaced(context, part, "payload"),
+            onSet: (name, value) => onEdit({ kind: "field", ...part, in: "payload", name, value }),
+          }}
+          complete={context.completeAt?.((value) => ({
+            kind: "whole",
+            ...part,
+            in: "payload",
+            value,
+          }))}
+          onWrite={(value) => onEdit({ kind: "whole", ...part, in: "payload", value })}
         />
       );
     case "wait":
       return (
-        <FieldsEditor
+        <FieldsOrJson
           label="Correspondance"
-          fields={node.match}
-          known={context.eventFields(node)}
-          names={names}
-          inputFields={inputFields}
-          hint="Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient."
-          readOnly={readOnly}
-          disabled={disabled}
-          {...fieldsPlaced(context, part, "match")}
-          onSet={(name, value) => onEdit({ kind: "field", ...part, in: "match", name, value })}
+          written={node.match}
+          words={WHOLE_WORDS.match}
+          editor={{
+            known: context.eventFields(node),
+            names,
+            inputFields,
+            hint: "Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient.",
+            readOnly,
+            disabled,
+            ...fieldsPlaced(context, part, "match"),
+            onSet: (name, value) => onEdit({ kind: "field", ...part, in: "match", name, value }),
+          }}
+          complete={context.completeAt?.((value) => ({
+            kind: "whole",
+            ...part,
+            in: "match",
+            value,
+          }))}
+          onWrite={(value) => onEdit({ kind: "whole", ...part, in: "match", value })}
         />
       );
     case "step":

@@ -2750,6 +2750,97 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     expect(formats).toHaveLength(0);
   });
 
+  it("writes what an emission sends and the headers of a request as JSON (V2-organigramme)", async () => {
+    const { screen, sent } = await emission();
+    await sent
+      .getByRole("group", { name: "Édition des données envoyées" })
+      .getByRole("button", { name: "JSON" })
+      .click();
+    const data = sent.getByRole("textbox", { name: "Données envoyées en JSON" });
+    await expect.element(data).toHaveValue("{\n  order_id: input.order_id,\n}");
+    await data.fill('{ order_id: input.order_id, retry: { after: "1h" } }');
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'await emit("shipping.failed", { order_id: input.order_id, retry: { after: "1h" } });',
+      );
+    expect(formats).toHaveLength(1);
+    await expect
+      .element(data, SOON)
+      .toHaveValue('{\n  order_id: input.order_id,\n  retry: { after: "1h" },\n}');
+    // Emptied, then left: an emission still sends something.
+    await data.fill("");
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => formats.at(-1), SOON).toContain('await emit("shipping.failed", {});');
+    expect(formats).toHaveLength(2);
+    await expect.element(data, SOON).toHaveValue("{}");
+
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const headers = screen
+      .getByRole("complementary", { name: "label · Appel HTTP" })
+      .getByRole("region", { name: "En-têtes" });
+    await headers
+      .getByRole("group", { name: "Édition des en-têtes" })
+      .getByRole("button", { name: "JSON" })
+      .click();
+    await headers.getByRole("textbox", { name: "En-têtes en JSON" }).fill('{ Accept: "text/csv" }');
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'httpRequest({ method: "POST", url: "https://carrier.example/labels", headers: { Accept: "text/csv" } })',
+      );
+    expect(formats).toHaveLength(3);
+  });
+
+  it("writes what a wait matches as JSON (V2-organigramme)", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^shipped Attendre/ }).click();
+    const match = screen
+      .getByRole("complementary", { name: "shipped · Attendre" })
+      .getByRole("region", { name: "Correspondance" });
+    await match
+      .getByRole("group", { name: "Édition de la correspondance" })
+      .getByRole("button", { name: "JSON" })
+      .click();
+    const code = match.getByRole("textbox", { name: "Correspondance en JSON" });
+    await expect.element(code).toHaveValue("");
+    await code.fill("{ order_id: input.order_id }");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'await waitFor(orderShippedEvent, { key: "shipped", timeout: 60000, match: { order_id: input.order_id } });',
+      );
+    expect(formats).toHaveLength(1);
+  });
+
+  it("opens what an emission sends on its JSON side when fields cannot say it", async () => {
+    shipOrder = TEXT.replace(
+      'emit("shipping.failed", { order_id: input.order_id })',
+      'emit("shipping.failed", input)',
+    );
+    const screen = await open();
+    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    const sent = screen
+      .getByRole("complementary", { name: "Émettre · Émettre" })
+      .getByRole("region", { name: "Données envoyées" });
+    await expect
+      .element(sent.getByRole("textbox", { name: "Données envoyées en JSON" }))
+      .toHaveValue("input");
+    await sent
+      .getByRole("group", { name: "Édition des données envoyées" })
+      .getByRole("button", { name: "Champs" })
+      .click();
+    await expect
+      .element(
+        sent.getByText("Ces données ne sont pas écrites champ par champ : modifiez-les en JSON."),
+      )
+      .toBeVisible();
+    expect(formats).toHaveLength(0);
+  });
+
   it("writes the inputs of a step's call under its parameters, with the names of the call's place", async () => {
     chargeOrder = CHARGE.replace(
       "await this.charge();",

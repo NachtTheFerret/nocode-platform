@@ -1367,6 +1367,127 @@ describe("adding, removing and renaming parts", () => {
     );
   });
 
+  /** A workflow of the index an event starts, which emits `emits`. */
+  const startedOn = (
+    slug: string,
+    event: string,
+    emits: string[] = [],
+    path = `apps/api/src/orders/workflows/${slug}.workflow.ts`,
+  ) => ({
+    kind: "workflow",
+    path,
+    at: AT,
+    slug,
+    version: 1,
+    trigger: { type: "event", event },
+    emits,
+    waits: [],
+  });
+
+  it("launches another workflow of its application by emitting the event it starts on (V3-ajouter-etape)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          startedOn("notify-carrier", "order.shipped"),
+          startedOn("invoice-order", "order.paid"),
+          // Started by an event of a package, by hand, or written in a package: not offered.
+          startedOn("remind", "invoice.sent"),
+          { ...startedOn("by-hand", "order.paid"), trigger: { type: "manual" } },
+          startedOn("bill", "order.paid", [], "packages/billing/src/bill.workflow.ts"),
+        ]),
+      ),
+    );
+    const screen = await open();
+    await screen
+      .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
+      .click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
+    const project = menu.getByRole("group", { name: "Workflows du projet" });
+    await expect.element(project).toBeVisible();
+    expect(project.getByRole("option").elements().map(label)).toEqual([
+      "invoice-order",
+      "notify-carrier",
+    ]);
+
+    // « Lancer un workflow » chooses it in its preview.
+    await menu.getByRole("option", { name: "Lancer un workflow", exact: true }).hover();
+    const chosen = menu.getByRole("combobox", { name: "Workflow" });
+    expect(
+      [...(chosen.element() as HTMLSelectElement).options].map((option) => option.value),
+    ).toEqual(["invoice-order", "notify-carrier"]);
+    await chosen.selectOptions("notify-carrier");
+    await expect
+      .poll(() => codeIn(menu.getByRole("region", { name: "Aperçu : Lancer un workflow" })))
+      .toBe("await emit(orderShippedEvent, {});");
+
+    // Each one of the project in one click, its event said.
+    const invoice = project.getByRole("option", { name: "invoice-order", exact: true });
+    await invoice.hover();
+    const preview = menu.getByRole("region", { name: "Aperçu : invoice-order" });
+    await expect.element(preview).toMatchTextContent("en émettant order.paid,");
+    await expect.poll(() => codeIn(preview)).toBe("await emit(orderPaidEvent, {});");
+    await invoice.click();
+    await expect.poll(code, SOON).toContain("await emit(orderPaidEvent, {});\n  }");
+    expect(code()).toContain(
+      'import { orderPaidEvent } from "#src/orders/events/order-paid.event";',
+    );
+  });
+
+  it("leaves out a workflow whose event would start this one again, at any depth", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            kind: "event",
+            path: "apps/api/src/orders/events/order-archived.event.ts",
+            at: AT,
+            declaredAs: "orderArchivedEvent",
+            name: "order.archived",
+            fields: ["order_id"],
+          },
+          // This one, as the index knows it: order.shipped starts it.
+          startedOn("ship-order", "order.shipped", [], SHIP_ORDER),
+          startedOn("notify-carrier", "order.shipped"),
+          // order.paid starts it, which emits order.shipped: back to this one.
+          startedOn("invoice-order", "order.paid", ["order.shipped"]),
+          startedOn("archive-order", "order.archived"),
+          // A loop of its own, which never comes back here: offered, and the search ends.
+          startedOn("sweep", "order.archived", ["order.archived"]),
+        ]),
+      ),
+    );
+    const screen = await open();
+    await screen
+      .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
+      .click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
+    const project = menu.getByRole("group", { name: "Workflows du projet" });
+    await expect.element(project).toBeVisible();
+    expect(project.getByRole("option").elements().map(label)).toEqual(["archive-order", "sweep"]);
+  });
+
+  it("says why it launches no workflow when none starts on an event of its application", async () => {
+    const screen = await open();
+    await screen
+      .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
+      .click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
+    await expect.element(menu.getByRole("option", { name: "Dormir", exact: true })).toBeVisible();
+    expect(menu.getByRole("group", { name: "Workflows du projet" }).query()).toBeNull();
+    expect(
+      menu.getByRole("option", { name: "Lancer un workflow", exact: true }).query(),
+    ).toBeNull();
+    await expect
+      .element(
+        menu.getByText(
+          "Pas ici : Lancer un workflow. Aucun autre workflow de l'application ne démarre sur un événement sans revenir à celui-ci.",
+        ),
+      )
+      .toBeVisible();
+  });
+
   it("leaves out what cannot go there, and says why at its foot", async () => {
     worker.use(
       http.get("*/projects/:projectId/repository/index", () =>

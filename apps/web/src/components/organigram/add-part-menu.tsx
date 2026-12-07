@@ -14,6 +14,7 @@ import {
   Shield,
   Split,
   Type,
+  Workflow,
 } from "lucide-react";
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 
@@ -40,6 +41,16 @@ export interface KnownEvent extends Imported {
   fields: readonly string[];
 }
 
+/**
+ * A workflow of the application another one launches (V3-ajouter-etape): one that starts on an
+ * event, launched by emitting it, as ADR 0019 says of « lancer sans attendre ».
+ */
+export interface KnownWorkflow {
+  slug: string;
+  /** The event it starts on. */
+  event: KnownEvent;
+}
+
 /** A kind of part the writer adds. */
 type Kind =
   | "read"
@@ -54,6 +65,7 @@ type Kind =
   | "code"
   | "emit"
   | "wait"
+  | "launch"
   | "fail";
 
 /** The kinds that read or write a row of a table: the menu asks which. */
@@ -63,18 +75,36 @@ interface Item {
   kind: Kind;
   /** Which it is in the menu: its kind, unless several items have it. */
   id?: string;
+  /** The workflow it launches, for an item of « Workflows du projet ». */
+  workflow?: KnownWorkflow;
   label: string;
   icon: LucideIcon;
   does: string;
   when: string;
 }
 
+const LAUNCH_DOES =
+  "Lance un autre workflow de l'application sans attendre sa fin, en émettant l'événement sur lequel il démarre : ce que l'émission envoie est son entrée. Les autres workflows qui démarrent sur cet événement partent aussi.";
+const LAUNCH_WHEN = "pour confier la suite à un autre workflow : expédier une commande payée.";
+
+/** The item of « Workflows du projet » that launches `workflow`. */
+const launching = (workflow: KnownWorkflow): Item => ({
+  kind: "launch",
+  id: `launch:${workflow.slug}`,
+  workflow,
+  label: workflow.slug,
+  icon: Workflow,
+  does: `Lance ${workflow.slug} sans attendre sa fin, en émettant ${workflow.event.name}, l'événement sur lequel il démarre : ce que l'émission envoie est son entrée.`,
+  when: LAUNCH_WHEN,
+});
+
 /** Which an item is in the menu. */
 const idOf = (item: Item) => item.id ?? item.kind;
 
 /**
- * What the menu offers, in the groups of P7: each kind the writer adds. Calling a function or a
- * workflow, a transaction: not yet, the writer does not add them.
+ * What the menu offers, in the groups of P7: each kind the writer adds, and after « Appels » the
+ * workflows of the project, each its own item. Calling a function, a transaction: not yet, the
+ * writer does not add them.
  */
 const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
   {
@@ -160,6 +190,13 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
         does: "Une étape écrite en code, réessayée si elle échoue. Ce qu'elle rend est gardé dans le journal du run.",
         when: "pour ce qu'aucun autre élément ne fait.",
       },
+      {
+        kind: "launch",
+        label: "Lancer un workflow",
+        icon: Workflow,
+        does: LAUNCH_DOES,
+        when: LAUNCH_WHEN,
+      },
     ],
   },
   {
@@ -198,12 +235,14 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
 /**
  * The part a kind adds, before it is named: what the writer needs, each value one the drawer then
  * changes (a condition, an address, a duration), or the code (a list to go through). An event to
- * wait for or emit, a table to read or write: the one chosen, when there is one; why not else.
+ * wait for or emit, a table to read or write, a workflow to launch: the one chosen, when there is
+ * one; why not else.
  */
 function partOf(
   kind: Kind,
   event: KnownEvent | undefined,
   table: KnownTable | undefined,
+  workflow: KnownWorkflow | undefined,
 ): NewPart | string {
   const imported = event ? { local: event.local, from: event.from } : NO_EVENT;
   const row = table ? { local: table.local, from: table.from } : NO_TABLE;
@@ -240,6 +279,11 @@ function partOf(
       return typeof imported === "string"
         ? imported
         : { kind: "wait", key: "waitForEvent", event: imported };
+    // The event it starts on, emitted: what the emission sends is its input.
+    case "launch":
+      return workflow
+        ? { kind: "emit", event: { local: workflow.event.local, from: workflow.event.from } }
+        : NO_WORKFLOW;
     case "fail":
       return { kind: "fail", status: 500, message: "Failed" };
   }
@@ -270,6 +314,8 @@ const folded = (text: string) =>
 
 const NO_EVENT = "l'application n'a pas d'événement.";
 const NO_TABLE = "le projet n'a pas de table.";
+const NO_WORKFLOW =
+  "aucun autre workflow de l'application ne démarre sur un événement sans revenir à celui-ci.";
 
 /** A row of the preview, as the pile draws it: its icon, its key, its type, what it does. */
 function PreviewRow({ node, added = false }: { node: OutlineNode; added?: boolean }) {
@@ -305,6 +351,9 @@ function Preview({
   tables,
   table,
   onTable,
+  workflows,
+  workflow,
+  onWorkflow,
 }: {
   item: Item;
   preview: AddPreview;
@@ -314,6 +363,9 @@ function Preview({
   tables: readonly KnownTable[];
   table: KnownTable | undefined;
   onTable: (name: string) => void;
+  workflows: readonly KnownWorkflow[];
+  workflow: KnownWorkflow | undefined;
+  onWorkflow: (slug: string) => void;
 }) {
   const id = useId();
   const heading = "text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
@@ -377,6 +429,25 @@ function Preview({
               </Select>
             </div>
           )}
+          {item.kind === "launch" && !item.workflow && workflow && (
+            <div className="flex items-center gap-2">
+              <label htmlFor={`${id}-workflow`} className="text-xs text-muted-foreground">
+                Workflow
+              </label>
+              <Select
+                id={`${id}-workflow`}
+                value={workflow.slug}
+                onChange={(change) => onWorkflow(change.target.value)}
+                className="h-7 w-auto font-mono text-xs"
+              >
+                {workflows.map((known) => (
+                  <option key={known.slug} value={known.slug}>
+                    {known.slug}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
           <h3 className={heading}>Le code qu'il écrit</h3>
           <CodeText code={preview.code} className="text-xs" />
           {name !== undefined && (
@@ -405,6 +476,7 @@ export function AddPartMenu({
   where,
   events,
   tables,
+  workflows,
   waiting = false,
   preview,
   onAdd,
@@ -418,6 +490,8 @@ export function AddPartMenu({
   events: readonly KnownEvent[];
   /** The tables of the project a step can read or write. */
   tables: readonly KnownTable[];
+  /** The workflows of the application this one can launch, each an item of its own. */
+  workflows: readonly KnownWorkflow[];
   /** Another edit is on its way: the part is added once it has landed. */
   waiting?: boolean;
   /** What a part would write here, in the code as last read. */
@@ -431,6 +505,7 @@ export function AddPartMenu({
   const [active, setActive] = useState<string>();
   const [eventName, setEventName] = useState<string>();
   const [tableName, setTableName] = useState<string>();
+  const [workflowSlug, setWorkflowSlug] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
@@ -441,40 +516,55 @@ export function AddPartMenu({
       setActive(undefined);
       setEventName(undefined);
       setTableName(undefined);
+      setWorkflowSlug(undefined);
       setError(undefined);
     }
   }
   const event = events.find((known) => known.name === eventName) ?? events[0];
   const table = tables.find((known) => known.name === tableName) ?? tables[0];
+  const workflow = workflows.find((known) => known.slug === workflowSlug) ?? workflows[0];
+  // After « Appels », the workflows of the project, each one click (V3-ajouter-etape).
+  const catalogue = useMemo(
+    () =>
+      CATALOGUE.flatMap((group) =>
+        group.label === "Appels" && workflows.length > 0
+          ? [group, { label: "Workflows du projet", items: workflows.map(launching) }]
+          : [group],
+      ),
+    [workflows],
+  );
 
-  // What each kind would write here: once per reading of the code, and per event or table chosen.
+  // What each item would write here: once per reading of the code, and per event, table or
+  // workflow chosen.
   const previews = useMemo(() => {
     const all = new Map<string, AddPreview>();
-    for (const group of CATALOGUE) {
+    for (const group of catalogue) {
       for (const item of group.items) {
-        const part = partOf(item.kind, event, table);
+        const part = partOf(item.kind, event, table, item.workflow ?? workflow);
         all.set(idOf(item), typeof part === "string" ? { refused: part } : preview(part));
       }
     }
     return all;
-  }, [preview, event, table]);
+  }, [catalogue, preview, event, table, workflow]);
 
-  // The kinds that go here, those the field finds; the others, and why they do not.
+  // The items that go here, those the field finds; the others, and why they do not.
   const words = folded(query.trim());
-  const groups = CATALOGUE.map((group) => ({
-    label: group.label,
-    items: group.items.filter((item) => {
-      const found = previews.get(idOf(item));
-      return (
-        found !== undefined &&
-        !("refused" in found) &&
-        (words === "" || folded(`${item.label} ${item.does}`).includes(words))
-      );
-    }),
-  })).filter((group) => group.items.length > 0);
+  const groups = catalogue
+    .map((group) => ({
+      label: group.label,
+      items: group.items.filter((item) => {
+        const found = previews.get(idOf(item));
+        return (
+          found !== undefined &&
+          !("refused" in found) &&
+          (words === "" || folded(`${item.label} ${item.does}`).includes(words))
+        );
+      }),
+    }))
+    .filter((group) => group.items.length > 0);
   const shown = groups.flatMap((group) => group.items);
   const left = new Map<string, string[]>();
-  for (const group of CATALOGUE) {
+  for (const group of catalogue) {
     for (const item of group.items) {
       const found = previews.get(idOf(item));
       if (found && "refused" in found) {
@@ -642,6 +732,9 @@ export function AddPartMenu({
               tables={tables}
               table={table}
               onTable={setTableName}
+              workflows={workflows}
+              workflow={workflow}
+              onWorkflow={setWorkflowSlug}
             />
           )}
         </div>

@@ -1,5 +1,11 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { kindOfPath, namesAt, type OutlineNode, tableOf } from "@repo/element-index";
+import {
+  type IndexedWorkflow,
+  kindOfPath,
+  namesAt,
+  type OutlineNode,
+  tableOf,
+} from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import {
@@ -50,7 +56,11 @@ import { linkTargets } from "#src/components/element-links";
 import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
-import { AddPartMenu, type KnownEvent } from "#src/components/organigram/add-part-menu";
+import {
+  AddPartMenu,
+  type KnownEvent,
+  type KnownWorkflow,
+} from "#src/components/organigram/add-part-menu";
 import { ConstantsContext, useConstants } from "#src/components/organigram/constants";
 import {
   completerIn,
@@ -482,6 +492,45 @@ export function FilePane({
       )
       .toSorted((a, b) => a.name.localeCompare(b.name));
   }, [index.data, appSource]);
+
+  // The workflows a part can launch from here (V3-ajouter-etape): those of the application that
+  // start on one of its events, launched by emitting it (ADR 0019). Not that of this file, nor one
+  // whose event starts a workflow that leads back to it, at any depth: their runs would launch each
+  // other without end.
+  const workflows = useMemo(() => {
+    const all = (index.data?.elements ?? []).filter(
+      (element): element is IndexedWorkflow => element.kind === "workflow",
+    );
+    const startedBy = (event: string) =>
+      all.filter(({ trigger }) => trigger.type === "event" && trigger.event === event);
+    const leadsBack = (event: string) => {
+      const seen = new Set<IndexedWorkflow>();
+      const queue = startedBy(event);
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        if (next.path === path) return true;
+        if (seen.has(next)) continue;
+        seen.add(next);
+        for (const name of next.emits) queue.push(...startedBy(name));
+      }
+      return false;
+    };
+    return all
+      .flatMap((workflow): KnownWorkflow[] => {
+        const { trigger, slug } = workflow;
+        if (
+          workflow.path === path ||
+          slug === undefined ||
+          trigger.type !== "event" ||
+          appSource === undefined ||
+          !workflow.path.startsWith(appSource)
+        ) {
+          return [];
+        }
+        const event = events.find((known) => known.name === trigger.event);
+        return event && !leadsBack(event.name) ? [{ slug, event }] : [];
+      })
+      .toSorted((a, b) => a.slug.localeCompare(b.slug));
+  }, [index.data, events, path, appSource]);
 
   // The tables a database step can name, as the file would import them: a package's from the
   // package (`@repo/db`, as the reader resolves it), its application's from their file.
@@ -1000,6 +1049,7 @@ export function FilePane({
               where={visual.adding.where}
               events={events}
               tables={tables}
+              workflows={workflows}
               // While it merges, adding waits, as for an edit on its way: no part is refused for
               // it, and no refusal stays once it ends.
               waiting={visual.editing || mergeLocked}

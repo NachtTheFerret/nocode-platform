@@ -204,18 +204,29 @@ test.describe("", owners("desktop"), () => {
 
 // At 1440 px.
 test.describe("", owners("desktop"), () => {
-  test("sets the cards of the projects two to a row on the home page of a desktop", async ({
+  test("sets the cards of the projects three to a row on the home page of a desktop", async ({
     page,
     paths,
     openConsole,
   }) => {
     await openConsole(paths.home);
-    const tops = await page
-      .locator("main li:has(> h2)")
-      .evaluateAll((cards) => cards.map((card) => Math.round(card.getBoundingClientRect().top)));
-    expect(tops.length).toBeGreaterThanOrEqual(3);
-    expect(tops[1], "the second card beside the first").toBe(tops[0]);
-    expect(tops[2], "the third under them").toBeGreaterThan(tops[0]!);
+    const grids = await page.locator("main ul:has(> li > div > :is(h2, h3))").evaluateAll((lists) =>
+      lists.map((list) => ({
+        columns: getComputedStyle(list).gridTemplateColumns.split(" ").length,
+        widths: [...list.children].map((card) => card.getBoundingClientRect().width),
+      })),
+    );
+    // A group of one card, the projects of none: each grid three to a row, a lone card its width.
+    expect(grids.length).toBeGreaterThanOrEqual(2);
+    for (const grid of grids) {
+      expect(grid.columns).toBe(3);
+      expect(new Set(grid.widths.map(Math.round)).size).toBe(1);
+    }
+    // 20rem at least each: 300 px at the console's text of 15 px.
+    const rem = await page.evaluate(() =>
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+    );
+    expect(Math.min(...grids.flatMap((grid) => grid.widths))).toBeGreaterThanOrEqual(20 * rem);
   });
 });
 

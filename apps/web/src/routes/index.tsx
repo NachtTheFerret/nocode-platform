@@ -1,20 +1,33 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, List, Plus } from "lucide-react";
+import { FolderPlus, Plus, Rocket, Search, Tag, Workflow } from "lucide-react";
+import { useId, useState } from "react";
+import { z } from "zod";
 
 import { useListProjects } from "#src/api/generated/api";
-import type { Environment, Project } from "#src/api/generated/api.schemas";
-import { EnvironmentStateLine } from "#src/components/environment-state";
+import type { Project } from "#src/api/generated/api.schemas";
 import { QueryState, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
-import { HeaderAction, PageHeader, ProductionMark } from "#src/components/page-header";
+import { HeaderAction, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
-import { ProjectMark } from "#src/components/place-mark";
-import { useEnvironmentHealth } from "#src/components/sidebar-place";
-import { sentenceLink, textLink } from "#src/components/ui/text-link";
-import { newProjectLink, overviewLink, placeOf, projectLink, runsLink } from "#src/lib/links";
+import { ProjectCard } from "#src/components/project-card";
+import { buttonVariants } from "#src/components/ui/button";
+import { Input } from "#src/components/ui/input";
+import { Select } from "#src/components/ui/select";
+import { sentenceLink } from "#src/components/ui/text-link";
+import { ToggleChip } from "#src/components/ui/toggle-chip";
+import { formatCount, plural } from "#src/lib/format";
+import { newProjectLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
+/** The filters of the home page, in its address: a link or a reload keeps them. */
+const search = z.object({
+  q: z.string().optional().catch(undefined),
+  tags: z.array(z.string()).optional().catch(undefined),
+  group: z.string().optional().catch(undefined),
+});
+
 export const Route = createFileRoute("/")({
+  validateSearch: search,
   component: ProjectsPage,
 });
 
@@ -47,20 +60,9 @@ function ProjectsPage() {
           >
             {(data) =>
               data.projects.length === 0 ? (
-                <p className="text-muted-foreground">
-                  Aucun projet pour l'instant :{" "}
-                  <Link {...newProjectLink()} className={sentenceLink}>
-                    créez le premier
-                  </Link>
-                  .
-                </p>
+                <FirstLaunch />
               ) : (
-                // Side by side when two fit, two to a row on a laptop; one alone fills the row.
-                <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,28rem),1fr))] gap-3">
-                  {data.projects.map((project) => (
-                    <ProjectCard key={project.id} project={project} />
-                  ))}
-                </ul>
+                <ProjectList projects={data.projects} />
               )
             }
           </QueryState>
@@ -70,81 +72,231 @@ function ProjectsPage() {
   );
 }
 
-/**
- * A link of a line of text: 24 px tall at least with a mouse, 44 px on a touch screen. Its colour
- * changes in a moment under the pointer; pressed, at once: a tap has no hover.
- */
-const lineLink =
-  "inline-flex min-h-[max(1.5rem,24px)] items-center transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11 hover:underline active:underline active:transition-none";
+/** The steps of a first project, before there is one (F-projets, « Premier lancement »). */
+const STEPS = [
+  { icon: FolderPlus, text: "Créez un projet, avec ou sans dépôt" },
+  { icon: Workflow, text: "Dessinez vos workflows dans l'éditeur" },
+  { icon: Rocket, text: "Testez sur Local, puis déployez" },
+];
 
-function ProjectCard({ project }: { project: Project }) {
+function FirstLaunch() {
+  const heading = useId();
   return (
-    <li className="min-w-0 rounded-xl border bg-card p-4">
-      <h2 className="flex items-center gap-2 text-base font-semibold">
-        <ProjectMark project={project} />
-        <Link {...projectLink(project.slug)} className={cn(lineLink, textLink, "min-w-0")}>
-          <span className="truncate" title={project.name}>
-            {project.name}
-          </span>
-        </Link>
+    <section
+      aria-labelledby={heading}
+      className="mx-auto flex max-w-[34rem] flex-col items-center gap-5 py-10 text-center text-balance"
+    >
+      <h2 id={heading} className="text-base font-semibold">
+        Créez votre premier projet
       </h2>
-      {project.environments.length === 0 ? (
-        <p className="mt-2 text-sm text-muted-foreground">
-          Aucun environnement : ajoutez-en un sur la page du projet.
+      <ol className="grid w-full gap-4 sm:grid-cols-3">
+        {STEPS.map(({ icon: Icon, text }, index) => (
+          <li key={text} className="flex flex-col items-center gap-2 text-sm">
+            <span
+              aria-hidden
+              className="grid size-16 place-items-center rounded-[14px] bg-primary/10 text-primary"
+            >
+              <Icon className="size-7" />
+            </span>
+            <span>
+              {/* The list says its order to a screen reader. */}
+              <span aria-hidden className="font-mono text-muted-foreground">
+                {index + 1}
+              </span>{" "}
+              {text}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <Link {...newProjectLink()} className={buttonVariants()}>
+        <Plus aria-hidden /> Créer un projet
+      </Link>
+    </section>
+  );
+}
+
+/** Without its accents and its case: « Église » is found by « eglise ». */
+function plain(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** Each word of the search in its name, what it is for, its tags or its group. */
+function matches(project: Project, words: string[]) {
+  const haystack = plain(
+    [project.name, project.description, ...project.tags, project.group ?? ""].join(" "),
+  );
+  return words.every((word) => haystack.includes(word));
+}
+
+function sortedFr(values: Iterable<string>) {
+  return [...values].toSorted((a, b) => a.localeCompare(b, "fr"));
+}
+
+/** The tags of the projects, each once whatever its case, as the first project gives it. */
+function tagsOf(projects: Project[]) {
+  const tags = new Map<string, string>();
+  for (const tag of projects.flatMap((project) => project.tags)) {
+    if (!tags.has(plain(tag))) {
+      tags.set(plain(tag), tag);
+    }
+  }
+  return sortedFr(tags.values());
+}
+
+const sameTag = (a: string, b: string) => plain(a) === plain(b);
+
+/**
+ * The projects, found by a search, their tags and their group; filed by group under a heading of
+ * each when one has a group, those with none last.
+ */
+function ProjectList({ projects }: { projects: Project[] }) {
+  const id = useId();
+  const filters = Route.useSearch();
+  const navigate = Route.useNavigate();
+  // What is typed, at once: the address follows it.
+  const [query, setQuery] = useState(filters.q ?? "");
+  const chosen = filters.tags ?? [];
+  const tags = tagsOf(projects);
+  const groups = sortedFr(new Set(projects.flatMap((project) => project.group ?? [])));
+  const group =
+    filters.group !== undefined && groups.includes(filters.group) ? filters.group : undefined;
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  const shown = projects.filter(
+    (project) =>
+      matches(project, words) &&
+      chosen.every((tag) => project.tags.some((own) => sameTag(own, tag))) &&
+      (group === undefined || project.group === group),
+  );
+
+  const filter = (change: z.infer<typeof search>) =>
+    void navigate({ search: (previous) => ({ ...previous, ...change }), replace: true });
+  const toggleTag = (tag: string, pressed: boolean) => {
+    const next = pressed ? [...chosen, tag] : chosen.filter((other) => !sameTag(other, tag));
+    filter({ tags: next.length > 0 ? next : undefined });
+  };
+  const clear = () => {
+    setQuery("");
+    void navigate({ search: {}, replace: true });
+  };
+
+  // Filed by group once one has a group: each under its heading, those with none last.
+  const sections =
+    groups.length === 0
+      ? undefined
+      : [...groups, null]
+          .map((name) => ({
+            name,
+            projects: shown.filter((project) => project.group === name),
+          }))
+          .filter((section) => section.projects.length > 0);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="relative flex max-w-full min-w-0 flex-[0_1_18rem] items-center">
+          <label htmlFor={`${id}-search`} className="sr-only">
+            Chercher un projet
+          </label>
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground"
+          />
+          <Input
+            id={`${id}-search`}
+            type="search"
+            value={query}
+            placeholder="Chercher un projet"
+            autoComplete="off"
+            spellCheck={false}
+            className="pl-8"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              filter({ q: event.target.value === "" ? undefined : event.target.value });
+            }}
+          />
+        </div>
+        {tags.length > 0 && (
+          <div
+            role="group"
+            aria-label="Filtrer par tag"
+            className="flex min-w-0 flex-wrap items-center gap-1.5"
+          >
+            <Tag aria-hidden className="size-3.5 text-muted-foreground" />
+            {tags.map((tag) => (
+              <ToggleChip
+                key={tag}
+                pressed={chosen.some((other) => sameTag(other, tag))}
+                onPressedChange={(pressed) => toggleTag(tag, pressed)}
+              >
+                {tag}
+              </ToggleChip>
+            ))}
+          </div>
+        )}
+        {groups.length > 0 && (
+          <div className="ml-auto flex items-center gap-2">
+            <label htmlFor={`${id}-group`} className="text-sm text-muted-foreground">
+              Groupe
+            </label>
+            <Select
+              id={`${id}-group`}
+              value={group ?? ""}
+              onChange={(event) =>
+                filter({ group: event.target.value === "" ? undefined : event.target.value })
+              }
+            >
+              <option value="">Tous</option>
+              {groups.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
+      </div>
+      {shown.length === 0 ? (
+        <p className="text-muted-foreground">
+          Aucun projet ne répond à ces filtres.{" "}
+          <button type="button" className={sentenceLink} onClick={clear}>
+            Retirer les filtres
+          </button>
         </p>
+      ) : sections === undefined ? (
+        <CardGrid projects={shown} heading="h2" />
       ) : (
-        <ul className="@container mt-3 divide-y rounded-lg border">
-          {project.environments.map((environment) => (
-            <EnvironmentLine key={environment.id} project={project} environment={environment} />
-          ))}
-        </ul>
+        sections.map((section) => (
+          <section
+            key={section.name ?? ""}
+            aria-label={`Groupe ${section.name ?? "sans groupe"}`}
+            className="flex min-w-0 flex-col gap-2"
+          >
+            <h2 className="flex items-baseline gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+              {section.name ?? "Sans groupe"}
+              <span className="font-mono font-medium tracking-normal">
+                <span className="sr-only">, </span>
+                {formatCount(section.projects.length)}
+                <span className="sr-only"> {plural(section.projects.length, "projet")}</span>
+              </span>
+            </h2>
+            <CardGrid projects={section.projects} heading="h3" />
+          </section>
+        ))
       )}
-    </li>
+    </div>
   );
 }
 
 /**
- * An environment of a card: its name and its runs on the first line, how it is doing between them
- * when the card is wide enough, under them otherwise, where a long state reads on whole lines. The
- * three on the baseline of their text: a box that starts with an icon would take its baseline from
- * the bottom of the icon, its text then a few pixels off the others.
+ * Cards of 20rem at least (300 px at the console's text of 15 px), as many as fit side by side:
+ * three to a row on a laptop, one on a phone; a lone card keeps its width.
  */
-function EnvironmentLine({
-  project,
-  environment,
-}: {
-  project: { id: string; slug: string };
-  environment: Environment;
-}) {
-  const ids = placeOf(project, environment);
-  const health = useEnvironmentHealth(ids);
+function CardGrid({ projects, heading }: { projects: Project[]; heading: "h2" | "h3" }) {
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 px-3 py-1.5 @md:grid-cols-[auto_minmax(0,1fr)_auto]">
-      <span className="col-start-1 row-start-1 inline-flex min-w-0 items-baseline gap-1.5">
-        <Link {...overviewLink(ids)} className={cn(lineLink, textLink, "min-w-0 font-medium")}>
-          <span className="truncate" title={environment.name}>
-            {environment.name}
-          </span>
-        </Link>
-        <ProductionMark name={environment.name} />
-      </span>
-      <EnvironmentStateLine
-        health={health.data}
-        isError={health.isError}
-        className="col-span-2 col-start-1 row-start-2 min-w-0 pb-1 @md:col-span-1 @md:col-start-2 @md:row-start-1 @md:pb-0"
-      />
-      <Link
-        {...runsLink(ids)}
-        aria-label={`Les runs de ${environment.name}`}
-        className={cn(
-          lineLink,
-          // Its text on the baseline, its icons in the middle of the line, the line in the middle
-          // of its target.
-          "col-start-2 row-start-1 flex-wrap content-center items-baseline gap-1 text-sm text-muted-foreground hover:text-foreground active:text-foreground @md:col-start-3 [&_svg]:size-3.5 [&_svg]:self-center",
-        )}
-      >
-        <List aria-hidden /> Runs <ArrowRight aria-hidden />
-      </Link>
-    </li>
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3">
+      {projects.map((project) => (
+        <ProjectCard key={project.id} project={project} heading={heading} />
+      ))}
+    </ul>
   );
 }

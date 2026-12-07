@@ -112,11 +112,11 @@ describe("the icon and the colour of a project and of an environment", () => {
       }),
     );
     const screen = await renderApp("/");
-    /** The mark beside the name of a project, in its card: hidden from a screen reader. */
+    /** The mark over the name of a project, on its card: hidden from a screen reader. */
     const markOf = async (name: string) => {
       const heading = screen.getByRole("heading", { name, level: 2 });
       await expect.element(heading).toBeVisible();
-      return heading.element().querySelector("[aria-hidden]")?.textContent;
+      return heading.element().closest("li")?.querySelector("span[aria-hidden]")?.textContent;
     };
 
     expect(await markOf("🚀 Fusée")).toBe("🚀");

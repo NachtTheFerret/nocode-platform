@@ -27,11 +27,30 @@ export function indexProject(files: { path: string; text: string }[]): ProjectIn
 export function combine(read: IndexedFile[]): ProjectIndex {
   // Copies: a trigger gets the name of its event here, and the files read stay as they were.
   const found = read.flatMap((file) => file.elements);
+  // The modules whose providers list each class, by its place: a workflow can inject what a
+  // module that provides it provides too.
+  const modulesOf = new Map<string, string[]>();
+  for (const file of read) {
+    for (const module of file.modules) {
+      for (const provider of module.providers) {
+        const place = placeOf(file.path, provider);
+        const listed = modulesOf.get(place) ?? [];
+        if (!listed.includes(file.path)) modulesOf.set(place, [...listed, file.path]);
+      }
+    }
+  }
+  const providing = (element: { path: string; declaredAs?: string }) => {
+    const modules = element.declaredAs
+      ? modulesOf.get(`${withoutExtension(element.path)}#${element.declaredAs}`)
+      : undefined;
+    return modules ? { modules } : {};
+  };
   // What only the project knows in an outline: events given by their definition, function slugs.
   const elements = found.map((element) => {
+    if (element.kind === "function") return { ...element, ...providing(element) };
     if (element.kind !== "workflow") return element;
     const resolved = resolveWorkflow(element, found);
-    return { ...resolved, trigger: { ...resolved.trigger } };
+    return { ...resolved, trigger: { ...resolved.trigger }, ...providing(element) };
   });
   const problems: Problem[] = read.flatMap((file) => file.problems);
   const workflows = elements.filter(
@@ -104,16 +123,9 @@ export function combine(read: IndexedFile[]): ProjectIndex {
   }
 
   // A workflow class that no module of its application registers never runs.
-  const registered = new Set(
-    read.flatMap((file) =>
-      file.modules.flatMap((module) =>
-        module.providers.map((provider) => placeOf(file.path, provider)),
-      ),
-    ),
-  );
   for (const workflow of workflows) {
     if (!workflow.declaredAs || appOf(workflow.path) === undefined) continue;
-    if (!registered.has(`${withoutExtension(workflow.path)}#${workflow.declaredAs}`)) {
+    if (!workflow.modules) {
       problems.push({
         severity: "warning",
         code: "workflow-in-no-module",

@@ -368,6 +368,11 @@ export interface IndexedWorkflow {
   emits: string[];
   waits: string[];
   outline: OutlineNode[];
+  /**
+   * The modules whose providers list its class, by the path of their file: what it can inject.
+   * Only the project knows them; none for a file read alone.
+   */
+  modules?: string[];
 }
 
 export interface IndexedFunction {
@@ -377,6 +382,26 @@ export interface IndexedFunction {
   declaredAs?: string;
   slug?: string;
   name?: string;
+  /** Its methods `@Step`, in the order of its class: what a workflow that injects it calls. */
+  steps: FunctionStep[];
+  /** The modules whose providers list it: a workflow they provide too can inject it. */
+  modules?: string[];
+}
+
+/** A step of a function: `send` in `this.invoices.send(order)`, under the key `invoices.send`. */
+export interface FunctionStep {
+  method: string;
+  at: Location;
+  /**
+   * Its parameters, each as written (`orderId`, `{ id, total }`) with its type when it has one;
+   * none when one is a rest parameter, which takes any number of arguments.
+   */
+  parameters?: StepParameter[];
+}
+
+export interface StepParameter {
+  name: string;
+  type?: string;
 }
 
 /**

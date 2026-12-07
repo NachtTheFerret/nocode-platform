@@ -150,8 +150,17 @@ export type ValueEdit =
    * last one taken off leaves `{}`, every column with its default; an update keeps its last one.
    */
   | ({ kind: "field"; in: FieldsIn; name: string; value: ValueInput | undefined } & PartAt)
-  /** The method or the address of an HTTP step: only what is given is written. */
-  | ({ kind: "request"; method?: string; url?: ValueInput } & PartAt)
+  /**
+   * The method, the address or the whole body of an HTTP step: only what is given is written. The
+   * body as one value is the « JSON » side of the drawer (V2-organigramme): an object the fields
+   * cannot say, nested, or another value; `null` takes it off.
+   */
+  | ({
+      kind: "request";
+      method?: string;
+      url?: ValueInput;
+      body?: ValueInput | null;
+    } & PartAt)
   /**
    * What the call of a step written as a method gives one of its inputs, by its place among them
    * (`index`): set, or given when the call leaves it out but gives every input before it.

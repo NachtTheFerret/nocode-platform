@@ -289,7 +289,8 @@ describe("a new workflow", () => {
   it("starts on an event of its application, in the folder chosen in the tree", async () => {
     const screen = await renderApp(editor);
     const tree = screen.getByRole("tree");
-    for (const name of ["apps", "api", "src", "orders"]) {
+    // `apps` is open from the start.
+    for (const name of ["api", "src", "orders"]) {
       await tree.getByRole("treeitem", { name, exact: true }).click();
     }
     await screen.getByRole("button", { name: "Nouveau workflow" }).click();

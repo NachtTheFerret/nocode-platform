@@ -76,8 +76,9 @@ export function EditorWorkspace({
   onBranch: (branch: string) => void;
 }) {
   const drafts = useListDrafts(project.id, { branch }, { query: { staleTime: 10_000 } });
+  // `apps` open from the start: the applications are what one comes to the editor for.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
-    () => new Set(path ? foldersAbove(path) : []),
+    () => new Set(["apps", ...(path ? foldersAbove(path) : [])]),
   );
   const [changes, setChanges] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -227,6 +228,7 @@ export function EditorWorkspace({
             <FileExplorer
               projectId={project.id}
               branch={branch}
+              applications={project.applications}
               selected={path}
               marks={marks}
               expanded={expanded}

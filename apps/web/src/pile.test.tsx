@@ -244,6 +244,23 @@ describe("the pile of a workflow", () => {
     expect(getPreferences().editorView).toBe("code");
   });
 
+  it("says where a part is in the code and the way there on one line", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(SHIP_ORDER);
+    await screen.getByRole("button", { name: /^cool_down Dormir/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "cool_down · Dormir" });
+    const where = drawer.getByText("ligne 12", { exact: true });
+    await expect.element(where).toBeVisible();
+    const line = where.element().getBoundingClientRect();
+    const button = drawer
+      .getByRole("button", { name: "Voir dans le code" })
+      .element()
+      .getBoundingClientRect();
+    // Beside it, not a button alone under the list.
+    expect(button.left).toBeGreaterThan(line.right);
+    expect(Math.abs(button.top + button.height / 2 - (line.top + line.height / 2))).toBeLessThan(4);
+  });
+
   it("is the view a workflow opens in when none was chosen, each view named beside its icon", async () => {
     // A first visit: the preferences at their defaults.
     const screen = await renderApp(`/projects/boutique/editor?path=${SHIP_ORDER}`);

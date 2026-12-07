@@ -962,6 +962,21 @@ describe("adding, removing and renaming parts", () => {
       .not.toBeInTheDocument();
   });
 
+  it("puts adding and removing side by side, Supprimer last", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const add = drawer.getByRole("button", { name: "Ajouter après" });
+    await expect.element(add).toBeVisible();
+    const after = add.element().getBoundingClientRect();
+    const remove = drawer
+      .getByRole("button", { name: "Supprimer" })
+      .element()
+      .getBoundingClientRect();
+    expect(remove.top).toBe(after.top);
+    expect(remove.left).toBeGreaterThan(after.right);
+  });
+
   it("adds a part after another, and first in a part of a block", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();

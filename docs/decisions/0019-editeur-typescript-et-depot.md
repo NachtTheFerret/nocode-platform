@@ -356,7 +356,10 @@ accepté de le dire ainsi.
   l'appel. Ses noms sont ceux de l'endroit de l'appel, pas ceux de la méthode. Un paramètre que
   l'appel laisse se donne après le dernier argument ; un paramètre plus loin attend ceux d'avant.
   Une fonction injectée (`this.invoices.send(…)`) a ses paramètres dans son fichier, que le
-  lecteur d'un fichier ne voit pas : ses entrées vont par leur place, et seules celles que l'appel
+  lecteur d'un fichier ne voit pas : l'index les lit, et le tiroir nomme ses entrées comme celles
+  d'une méthode de la classe, celles que l'appel laisse comprises. L'écrivain, qui ne lit que le
+  fichier du workflow, les prend par leur place : celles que l'appel donne, et la suivante. Une
+  fonction que l'index ne connaît pas a ses entrées par leur place, et seules celles que l'appel
   donne se changent. Des arguments étalés, ou une méthode qui prend un paramètre du reste, restent
   à la vue Code ; l'étape qui en défait une autre n'a pas d'entrées, le moteur l'appelle avec ce
   qu'il lui donne. Il n'y a pas d'appel de workflow : un workflow démarre par un événement

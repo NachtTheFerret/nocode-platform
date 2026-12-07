@@ -37,7 +37,8 @@ export function useElementFile(path: string, text: string | null | undefined) {
 /**
  * An element read in the browser, with what only the index of the branch knows: the name of the
  * event its trigger imports (`orderCreatedEvent.name` in another file), and in its outline the
- * events given by their definition and the slugs of the functions it calls (ADR 0023).
+ * events given by their definition, and the slugs of the functions it calls and the parameters
+ * of their steps (ADR 0023).
  */
 export function withKnownTrigger<T extends IndexedElement>(
   element: T,
@@ -50,6 +51,7 @@ export function withKnownTrigger<T extends IndexedElement>(
           name?: string;
           slug?: string;
           trigger?: { type: string; event?: string };
+          steps?: { method: string; parameters?: { name: string; type?: string }[] }[];
         }[];
       }
     | undefined,

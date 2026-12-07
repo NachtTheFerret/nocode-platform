@@ -3047,6 +3047,60 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     await expect.element(charged.getByRole("group")).not.toBeInTheDocument();
   });
 
+  it("names the inputs of a function's step by the parameters the index knows, and gives one the call leaves out", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            kind: "function",
+            path: "apps/api/src/billing/functions/invoices.function.ts",
+            at: AT,
+            declaredAs: "Invoices",
+            slug: "invoices",
+            steps: [
+              {
+                method: "send",
+                at: AT,
+                parameters: [
+                  { name: "orderId", type: "string" },
+                  { name: "copies", type: "number" },
+                ],
+              },
+            ],
+          },
+        ]),
+      ),
+    );
+    chargeOrder = CHARGE.replace(
+      'import { Step } from "@repo/workflow";',
+      'import { Step } from "@repo/workflow";\nimport { Invoices } from "#src/billing/functions/invoices.function";',
+    )
+      .replace(
+        "  async run(",
+        "  constructor(private readonly invoices: Invoices) {}\n\n  async run(",
+      )
+      .replace("await this.charge();", "await this.invoices.send();");
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^send Fonction/ }).click();
+    const inputs = screen
+      .getByRole("complementary", { name: "send · Fonction" })
+      .getByRole("region", { name: "Entrées" });
+    const orderId = inputs.getByRole("group", { name: "orderId", exact: true });
+    await expect.element(orderId.getByRole("combobox")).toHaveValue("");
+    await expect.element(orderId.getByRole("combobox")).toHaveAccessibleDescription("Type string");
+    await expect
+      .element(inputs.getByRole("group", { name: "copies", exact: true }))
+      .toBeInTheDocument();
+    await expect.element(inputs.getByText(/^Par leur place/)).not.toBeInTheDocument();
+
+    await orderId.getByRole("combobox").fill("input.order_id");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("await this.invoices.send(input.order_id);");
+  });
+
   it("offers the headers a step may send, not those the engine sends", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();

@@ -34,7 +34,16 @@ export const project: Project = {
   tags: [],
   group: null,
   createdAt: "2026-11-10T09:00:00.000Z",
-  applications: [{ id: MAIN_API, slug: "api", name: "API principale", type: "api", group: null }],
+  applications: [
+    {
+      id: MAIN_API,
+      slug: "api",
+      name: "API principale",
+      type: "api",
+      group: null,
+      missingSince: null,
+    },
+  ],
   environments: [
     {
       id: LOCAL,

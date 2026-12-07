@@ -31,6 +31,7 @@ function graphOf(apis: { slug: string; workflows: Workflow[] }[]) {
     name: `Application ${api.slug}`,
     type: "api",
     group: null,
+    missingSince: null,
   }));
   const environment: Environment = {
     id: id(100),

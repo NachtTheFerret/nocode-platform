@@ -26,19 +26,18 @@ import {
   type Environment,
   type environmentDeploymentsSchema,
   freeSlug,
-  MAX_APPLICATIONS,
-  type newApplicationSchema,
   type Project,
   type renameApplicationSchema,
   type renameProjectSchema,
   type saveEnvironmentSchema,
   slugOf,
 } from "@repo/schemas";
-import { and, asc, type Column, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, type Column, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
 import { isCheckViolation, isForeignKeyViolation, isUniqueViolation } from "#src/postgres-errors";
+import { applicationOf } from "#src/projects/applications.service";
 import { bestEffort } from "#src/projects/background";
 import { DEV_BRANCH, DevService } from "#src/projects/dev.service";
 import { KeyVault } from "#src/projects/key-vault";
@@ -360,39 +359,6 @@ export class ProjectsService {
     }
   }
 
-  async addApplication(
-    projectId: string,
-    body: z.output<typeof newApplicationSchema>,
-  ): Promise<Application> {
-    try {
-      const application = await this.db.transaction(async (tx) => {
-        await this.lockProject(tx, projectId);
-        const [{ applications } = { applications: 0 }] = await tx
-          .select({ applications: count() })
-          .from(applicationsTable)
-          .where(eq(applicationsTable.projectId, projectId));
-        if (applications >= MAX_APPLICATIONS) {
-          throw new BadRequestException(`A project has ${MAX_APPLICATIONS} applications at most`);
-        }
-        const [row] = await tx
-          .insert(applicationsTable)
-          .values({ projectId, ...body })
-          .returning();
-        return applicationOf(row!);
-      });
-      // Dev runs each API of the project: a new one too. A web app it does not deploy yet.
-      if (application.type === "api") {
-        this.dev.inBackground(projectId, () => this.dev.redeploy(projectId));
-      }
-      return application;
-    } catch (error) {
-      throw (
-        conflictOf(error, isUniqueViolation(error, APPLICATION_SLUG) ? body.slug : body.name) ??
-        error
-      );
-    }
-  }
-
   /** Its name, and its group when the body says one, or null to take it out of its group. */
   async renameApplication(
     projectId: string,
@@ -413,30 +379,6 @@ export class ProjectsService {
       return applicationOf(row);
     } catch (error) {
       throw conflictOf(error, name) ?? error;
-    }
-  }
-
-  /**
-   * Removes an application: every environment forgets its address and its key. Under the lock of
-   * its project, which the writes that read its applications take too: an environment saved
-   * meanwhile never names one that is gone.
-   */
-  async removeApplication(projectId: string, applicationId: string) {
-    const [deleted] = await this.db.transaction(async (tx) => {
-      await this.lockProject(tx, projectId);
-      return tx
-        .delete(applicationsTable)
-        .where(
-          and(eq(applicationsTable.id, applicationId), eq(applicationsTable.projectId, projectId)),
-        )
-        .returning({ type: applicationsTable.type });
-    });
-    if (!deleted) {
-      throw new NotFoundException("No such application in this project");
-    }
-    // Dev runs each API of the project: one less now. A web app it does not deploy yet.
-    if (deleted.type === "api") {
-      this.dev.inBackground(projectId, () => this.dev.redeploy(projectId));
     }
   }
 
@@ -854,10 +796,6 @@ export class ProjectsService {
     }
     return this.vault.open(row.adminKey, { deploymentId: row.id, url: row.url });
   }
-}
-
-function applicationOf(row: typeof applicationsTable.$inferSelect): Application {
-  return { id: row.id, slug: row.slug, name: row.name, type: row.type, group: row.group };
 }
 
 /**

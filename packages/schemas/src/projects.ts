@@ -314,13 +314,52 @@ export const createProjectSchema = newProjectSchema.extend({
     .optional(),
 });
 
+/**
+ * An application of a project: a folder `apps/<slug>` of the default branch of its repository,
+ * with its name in the console and its group, which the code does not say.
+ */
 export const applicationSchema = z.object({
   id: z.uuid(),
+  /** Its folder in `apps/`. */
   slug: z.string(),
   name: z.string(),
   type: applicationTypeSchema,
   /** The group it is filed in, in its project; none: on its own. */
   group: z.string().nullable(),
+  /**
+   * Since when the default branch has no folder for it that reads as an application, as the
+   * platform last read it; null while it has one, or before its repository is read.
+   */
+  missingSince: z.iso.datetime({ offset: true }).nullable(),
+});
+
+/** A folder of `apps/` the platform does not read as an application, and why, in French. */
+export const unrecognisedFolderSchema = z.object({
+  /** Its name in `apps/`. */
+  folder: z.string(),
+  reason: z.string(),
+});
+
+/**
+ * Why the folders were not read: the project has no repository yet, or the executor did not
+ * answer. The applications are then as last read.
+ */
+export const APPLICATIONS_READ_PROBLEMS = ["no_repository", "executor_unavailable"] as const;
+
+/**
+ * The applications of a project, as the folders `apps/*` of its default branch have them, read
+ * again: the rows follow them, a new folder taking a row, a folder gone leaving its own.
+ */
+export const applicationsReadSchema = z.object({
+  /** The branch read: the default branch of the repository; null when none was read. */
+  branch: z.string().nullable(),
+  problem: z.enum(APPLICATIONS_READ_PROBLEMS).nullable(),
+  /** This read changed the applications: the project read before is out of date. */
+  changed: z.boolean(),
+  /** In the order they were found. */
+  applications: z.array(applicationSchema),
+  /** By name. */
+  unrecognised: z.array(unrecognisedFolderSchema),
 });
 
 /** Where an environment deploys an application: never its key, only when it was given. */
@@ -362,7 +401,7 @@ export const projectSchema = z.object({
   /** The group of the home page it is filed in; none: on its own. */
   group: z.string().nullable(),
   createdAt: z.iso.datetime({ offset: true }),
-  /** In the order they were declared. */
+  /** In the order they were found, or declared at its creation. */
   applications: z.array(applicationSchema),
   environments: z.array(environmentSchema),
 });
@@ -648,6 +687,7 @@ export const environmentErrorSchema = z.object({
 
 export type Project = z.infer<typeof projectSchema>;
 export type Application = z.infer<typeof applicationSchema>;
+export type ApplicationsRead = z.infer<typeof applicationsReadSchema>;
 export type Environment = z.infer<typeof environmentSchema>;
 export type ConnectionResult = z.infer<typeof connectionResultSchema>;
 export type ApplicationHealth = z.infer<typeof applicationHealthSchema>;

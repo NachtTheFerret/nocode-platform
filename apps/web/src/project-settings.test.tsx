@@ -3,13 +3,13 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import {
-  getAddApplicationMockHandler,
   getDeleteApplicationMockHandler,
   getDeleteProjectMockHandler,
   getListProjectsMockHandler,
+  getReadApplicationsMockHandler,
   getRenameProjectMockHandler,
 } from "#src/api/generated/api.msw";
-import type { Project, Repository } from "#src/api/generated/api.schemas";
+import type { ApplicationsRead, Project, Repository } from "#src/api/generated/api.schemas";
 import { linkedRepository, LOCAL, localRepository, MAIN_API, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
@@ -20,7 +20,7 @@ const boutique: Project = {
   ...project,
   applications: [
     ...project.applications,
-    { id: SITE, slug: "site", name: "Site", type: "web", group: null },
+    { id: SITE, slug: "site", name: "Site", type: "web", group: null, missingSince: null },
   ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL
@@ -191,12 +191,12 @@ describe("the settings of a project", () => {
     expect(patches).toBe(0);
   });
 
-  it("says where each application is deployed, its identifier and type fixed", async () => {
+  it("says where each application is deployed, its folder and type fixed", async () => {
     const screen = await renderApp(settings);
     const api = screen.getByRole("form", { name: "API principale" });
     const site = screen.getByRole("form", { name: "Site" });
 
-    await expect.element(api.getByText("api · API")).toBeVisible();
+    await expect.element(api.getByText("apps/api · API")).toBeVisible();
     await expect.element(api.getByText("déployée dans Local, Production")).toBeVisible();
     await expect.element(site.getByText("déployée dans Local")).toBeVisible();
   });
@@ -215,6 +215,7 @@ describe("the settings of a project", () => {
                 name: "Dépôt",
                 type: "api",
                 group: null,
+                missingSince: null,
               },
             ],
           },
@@ -245,7 +246,13 @@ describe("the settings of a project", () => {
       http.patch("*/projects/:projectId/applications/:applicationId", async ({ request }) => {
         const body = (await request.json()) as { name: string; group: string | null };
         sent.push(body);
-        const filed = { id: MAIN_API, slug: "api", type: "api" as const, ...body };
+        const filed = {
+          id: MAIN_API,
+          slug: "api",
+          type: "api" as const,
+          missingSince: null,
+          ...body,
+        };
         projects = [
           {
             ...projects[0]!,
@@ -292,7 +299,14 @@ describe("the settings of a project", () => {
           );
         }
         const { name } = (await request.json()) as { name: string };
-        const renamed = { id: MAIN_API, slug: "api", type: "api" as const, name, group: null };
+        const renamed = {
+          id: MAIN_API,
+          slug: "api",
+          type: "api" as const,
+          name,
+          group: null,
+          missingSince: null,
+        };
         projects = [
           {
             ...boutique,
@@ -322,87 +336,124 @@ describe("the settings of a project", () => {
       .toBeVisible();
   });
 
-  it("adds an application, its identifier proposed by its name", async () => {
-    const sent: unknown[] = [];
+  it("reads the applications in the folders apps/*, and says those that are not, and why", async () => {
+    const gone = "2026-12-07T10:00:00.000Z";
+    const shipping = {
+      id: "0198f0b2-0000-7000-8000-0000000000c4",
+      slug: "shipping",
+      name: "Expéditions",
+      type: "api" as const,
+      group: null,
+      missingSince: gone,
+    };
+    const applications = [
+      boutique.applications[0]!,
+      { ...boutique.applications[1]!, missingSince: gone },
+      shipping,
+    ];
+    const read: ApplicationsRead = {
+      branch: "main",
+      problem: null,
+      changed: false,
+      applications,
+      unrecognised: [
+        { folder: "docs", reason: "Pas de package.json : ce dossier n'est pas une application." },
+        { folder: "shipping", reason: "Son package.json n'est pas un objet JSON." },
+      ],
+    };
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler(read),
+    );
+    const screen = await renderApp(settings);
+    const api = screen.getByRole("form", { name: "API principale" });
+    const site = screen.getByRole("form", { name: "Site" });
+    const unread = screen.getByRole("form", { name: "Expéditions" });
+
+    await expect
+      .element(screen.getByText(/^Lues dans les dossiers apps\/\* de la branche main du dépôt\./))
+      .toBeVisible();
+    await expect
+      .element(
+        site.getByText(
+          "Pas de dossier dans le dépôt : apps/site n'est plus sur la branche main. Ses adresses restent jusqu'à ce que vous la supprimiez.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(unread.getByText("Pas reconnue : Son package.json n'est pas un objet JSON."))
+      .toBeVisible();
+    // Its folder is there: deleted, it would come back at the next read.
+    expect(api.getByRole("button", { name: /^Supprimer/ }).elements()).toEqual([]);
+    await expect
+      .element(site.getByRole("button", { name: "Supprimer l'application Site…" }))
+      .toBeVisible();
+    await expect
+      .element(unread.getByRole("button", { name: "Supprimer l'application Expéditions…" }))
+      .toBeVisible();
+    const others = screen.getByRole("list", { name: "Pas reconnues" });
+    expect(others.getByRole("listitem").elements()).toHaveLength(1);
+    await expect.element(others.getByText("apps/docs")).toBeVisible();
+    await expect
+      .element(others.getByText("Pas de package.json : ce dossier n'est pas une application."))
+      .toBeVisible();
+  });
+
+  it("reads the list of the projects again once a read of apps/* changed the applications", async () => {
+    const shipping = {
+      id: "0198f0b2-0000-7000-8000-0000000000c4",
+      slug: "shipping",
+      name: "shipping",
+      type: "api" as const,
+      group: null,
+      missingSince: null,
+    };
     let projects = [boutique];
     worker.use(
       getListProjectsMockHandler(() => ({ projects })),
-      getAddApplicationMockHandler(async ({ request }) => {
-        const body = (await request.json()) as {
-          slug: string;
-          name: string;
-          type: "api";
-          group: null;
+      getReadApplicationsMockHandler(() => {
+        projects = [{ ...boutique, applications: [...boutique.applications, shipping] }];
+        return {
+          branch: "main",
+          problem: null,
+          changed: true,
+          applications: projects[0]!.applications,
+          unrecognised: [],
         };
-        sent.push(body);
-        const application = { id: "0198f0b2-0000-7000-8000-0000000000c2", ...body };
-        projects = [{ ...boutique, applications: [...boutique.applications, application] }];
-        return application;
       }),
     );
     const screen = await renderApp(settings);
-    const form = screen.getByRole("form", { name: "Ajouter une application" });
 
-    await form.getByRole("textbox", { name: "Nom" }).fill("Expéditions");
-    await expect
-      .element(form.getByRole("textbox", { name: "Identifiant" }))
-      .toHaveValue("expeditions");
-    await form.getByRole("textbox", { name: "Identifiant" }).fill("shipping");
-    await form.getByRole("button", { name: "Ajouter" }).click();
+    await expect.element(screen.getByRole("form", { name: "shipping" })).toBeVisible();
+    await expect.element(screen.getByText("3 applications sur 12 au plus")).toBeVisible();
+  });
 
-    await expect.element(screen.getByRole("form", { name: "Expéditions" })).toBeVisible();
+  it("says the applications are as last read while the repository cannot be read again", async () => {
+    worker.use(
+      getReadApplicationsMockHandler({
+        branch: null,
+        problem: "executor_unavailable",
+        changed: false,
+        applications: boutique.applications,
+        unrecognised: [],
+      }),
+    );
+    const screen = await renderApp(settings);
+
     await expect
       .element(
-        form.getByText(/^Expéditions est ajoutée\. Aucun environnement ne la déploie encore/),
+        screen.getByText(
+          "Le dépôt n'a pas pu être relu : voici les applications telles que lues la dernière fois.",
+        ),
       )
       .toBeVisible();
-    expect(sent).toEqual([{ name: "Expéditions", slug: "shipping", type: "api", group: null }]);
-    await expect.element(form.getByRole("textbox", { name: "Nom" })).toHaveValue("");
-  });
-
-  it("says an identifier another application has", async () => {
-    worker.use(
-      http.post("*/projects/:projectId/applications", () =>
-        HttpResponse.json(
-          { statusCode: 409, message: "The project has an application whose identifier is site" },
-          { status: 409 },
-        ),
-      ),
-    );
-    const screen = await renderApp(settings);
-    const form = screen.getByRole("form", { name: "Ajouter une application" });
-
-    await form.getByRole("textbox", { name: "Nom" }).fill("Site 2");
-    await form.getByRole("textbox", { name: "Identifiant" }).fill("site");
-    await form.getByRole("button", { name: "Ajouter" }).click();
-
-    await expect
-      .element(form.getByRole("alert"))
-      .toHaveTextContent("Ce projet a déjà une application de cet identifiant.");
-    await expect.element(form.getByRole("textbox", { name: "Nom" })).toHaveValue("Site 2");
-  });
-
-  it("adds none past twelve", async () => {
-    worker.use(
-      getListProjectsMockHandler({
-        projects: [
-          {
-            ...boutique,
-            applications: Array.from({ length: 12 }, (_, index) => ({
-              id: `0198f0b2-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
-              slug: `app-${index}`,
-              name: `Application ${index}`,
-              type: "web" as const,
-              group: null,
-            })),
-          },
-        ],
-      }),
-    );
-    const screen = await renderApp(settings);
-
-    await expect.element(screen.getByText(/^Ce projet a ses 12 applications/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Ajouter" }).elements()).toEqual([]);
+    await expect.element(screen.getByRole("form", { name: "API principale" })).toBeVisible();
+    expect(
+      screen
+        .getByRole("form", { name: "API principale" })
+        .getByRole("button", { name: /^Supprimer/ })
+        .elements(),
+    ).toEqual([]);
   });
 
   it("deletes an application in two steps, its addresses and keys forgotten, the focus on the list", async () => {

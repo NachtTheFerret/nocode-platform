@@ -106,6 +106,12 @@ L'outil se lance avec docker compose, de la même façon sur la machine du propr
 
 - **Les applications sont les dossiers `apps/*` du dépôt.** « Nouvelle application » crée le dossier à partir
   du modèle d'API du projet.
+  - L'outil les relit sur la branche par défaut quand une page du projet s'ouvre (révision du 7 décembre
+    2026). Un dossier est une API s'il dépend de `@nestjs/core` et de `@repo/workflow`, un site s'il
+    dépend de `vite`. Les autres sont « Pas reconnue », avec leur raison.
+  - La table `applications` garde ce que le code ne dit pas : le nom dans la console, le groupe, et les
+    adresses et les clés de chaque environnement. Un dossier parti laisse sa ligne, « Pas de dossier
+    dans le dépôt », jusqu'à ce qu'on la supprime. Elle ne se supprime pas tant que son dossier est là.
 - **L'adresse et la clé** de chaque application sont saisies pour Staging et Production. Celles de Dev sont
   automatiques. Pour Local, l'adresse est `localhost` et le port de l'application.
 - **Site reste « À venir »** tant que le type web n'existe pas.

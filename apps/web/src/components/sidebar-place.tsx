@@ -27,6 +27,7 @@ import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { Separator } from "#src/components/ui/separator";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
+import { useApplicationsRead } from "#src/lib/applications-read";
 import { defaultEnvironmentOf } from "#src/lib/environment";
 import { countOf } from "#src/lib/format";
 import {
@@ -99,6 +100,8 @@ export function useSidebarPlace() {
  */
 export function SidebarPlace({ rail }: { rail: boolean }) {
   const { list, project, environment } = useSidebarPlace();
+  // Its applications are its folders apps/*: read again as its pages open.
+  useApplicationsRead(project?.id);
   if (!project) {
     return null;
   }

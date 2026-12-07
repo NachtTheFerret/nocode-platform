@@ -1,0 +1,259 @@
+import { ConflictException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { applicationsTable, type Db, projectsTable, repositoriesTable } from "@repo/db";
+import {
+  type Application,
+  type ApplicationsRead,
+  MAX_APPLICATIONS,
+  type RepositoryTree,
+} from "@repo/schemas";
+import { and, asc, eq } from "drizzle-orm";
+
+import { DB } from "#src/database";
+import { type FolderRead, readFolder, SUBMODULE, SYMLINK } from "#src/projects/application-folders";
+import { DevService } from "#src/projects/dev.service";
+import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type Row = typeof applicationsTable.$inferSelect;
+
+const FULL = `Le projet a déjà ${MAX_APPLICATIONS} applications, le plus que l'outil tient : supprimez-en une qui n'a plus de dossier.`;
+
+export function applicationOf(row: Row): Application {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    type: row.type,
+    group: row.group,
+    missingSince: row.missingSince?.toISOString() ?? null,
+  };
+}
+
+/** The first of `name`, `name 2`, `name 3`… no other application of the project has. */
+function freeName(name: string, taken: ReadonlySet<string>) {
+  let free = name;
+  for (let n = 2; taken.has(free); n += 1) free = `${name} ${n}`;
+  return free;
+}
+
+/**
+ * The applications of a project are the folders `apps/*` of the default branch of its repository
+ * (ADR 0020). Each read takes them again, and the rows follow: a new folder that reads as an
+ * application takes a row, named after it; a row whose folder is gone, or no longer reads as one,
+ * stays with its addresses and keys, said missing, until the settings delete it.
+ */
+@Injectable()
+export class ApplicationsService {
+  private readonly logger = new Logger(ApplicationsService.name);
+  /**
+   * The folders last read of each project, at the head of its default branch: read again only
+   * once the branch moves.
+   */
+  private readonly lastRead = new Map<string, { head: string; folders: FolderRead[] }>();
+
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(ExecutorClient) private readonly executor: ExecutorClient,
+    @Inject(DevService) private readonly dev: DevService,
+  ) {}
+
+  private async rows(db: Db | Tx, projectId: string) {
+    return db
+      .select()
+      .from(applicationsTable)
+      .where(eq(applicationsTable.projectId, projectId))
+      .orderBy(asc(applicationsTable.createdAt), asc(applicationsTable.id));
+  }
+
+  /**
+   * What `apps/` holds on a branch, each folder by its `package.json`: none on a branch without
+   * `apps/`. Files beside the folders are not applications.
+   */
+  private async foldersOf(projectId: string, branch: string): Promise<FolderRead[]> {
+    let tree: RepositoryTree;
+    try {
+      tree = await this.executor.tree(projectId, branch, "apps");
+    } catch (error) {
+      if (error instanceof ExecutorError && error.problem === "not_found") return [];
+      throw error;
+    }
+    const folders = await Promise.all(
+      tree.entries.map(async (entry): Promise<FolderRead | undefined> => {
+        if (entry.type === "submodule") return { folder: entry.name, reason: SUBMODULE };
+        if (entry.type === "symlink") return { folder: entry.name, reason: SYMLINK };
+        if (entry.type !== "folder") return undefined;
+        let manifest: string | null = null;
+        try {
+          const file = await this.executor.file(projectId, branch, `${entry.path}/package.json`);
+          // Bytes that are not text read as no JSON.
+          manifest = file.content ?? "";
+        } catch (error) {
+          if (!(error instanceof ExecutorError && error.problem === "not_found")) throw error;
+        }
+        return readFolder(entry.name, manifest);
+      }),
+    );
+    return folders.filter((folder) => folder !== undefined);
+  }
+
+  /** The folders of the default branch: those last read while its head has not moved. */
+  private async readBranch(projectId: string) {
+    const workspace = await this.executor.describeWorkspace(projectId);
+    const branch = workspace.defaultBranch;
+    const head = workspace.branches.find((candidate) => candidate.name === branch)?.head;
+    // A branch with no commit yet has no folder.
+    if (head === undefined) return { branch, folders: [] };
+    const kept = this.lastRead.get(projectId);
+    if (kept?.head === head) return { branch, folders: kept.folders };
+    const folders = await this.foldersOf(projectId, branch);
+    this.lastRead.set(projectId, { head, folders });
+    return { branch, folders };
+  }
+
+  /**
+   * Makes the rows follow the folders, under the lock of the project, as the writes that read its
+   * applications take it. Says whether a row changed, and which folders are not applications.
+   */
+  private async follow(tx: Tx, projectId: string, folders: FolderRead[]) {
+    await lockProject(tx, projectId);
+    const rows = await this.rows(tx, projectId);
+    const bySlug = new Map(rows.map((row) => [row.slug, row]));
+    const names = new Set(rows.map((row) => row.name));
+    const unrecognised: { folder: string; reason: string }[] = [];
+    const found = new Set<string>();
+    let count = rows.length;
+    let changed = false;
+    let apis = false;
+    const now = new Date();
+    for (const folder of folders) {
+      if ("reason" in folder) {
+        unrecognised.push({ folder: folder.folder, reason: folder.reason });
+        continue;
+      }
+      const row = bySlug.get(folder.folder);
+      if (row) {
+        found.add(row.id);
+        // Its folder back, or of another type now: the row follows its code.
+        if (row.missingSince !== null || row.type !== folder.type) {
+          await tx
+            .update(applicationsTable)
+            .set({ missingSince: null, type: folder.type })
+            .where(eq(applicationsTable.id, row.id));
+          changed = true;
+          apis ||= row.type === "api" || folder.type === "api";
+        }
+        continue;
+      }
+      if (count >= MAX_APPLICATIONS) {
+        unrecognised.push({ folder: folder.folder, reason: FULL });
+        continue;
+      }
+      const name = freeName(folder.folder, names);
+      names.add(name);
+      await tx
+        .insert(applicationsTable)
+        .values({ projectId, slug: folder.folder, name, type: folder.type });
+      count += 1;
+      changed = true;
+      apis ||= folder.type === "api";
+    }
+    for (const row of rows) {
+      if (found.has(row.id) || row.missingSince !== null) continue;
+      await tx
+        .update(applicationsTable)
+        .set({ missingSince: now })
+        .where(eq(applicationsTable.id, row.id));
+      changed = true;
+      apis ||= row.type === "api";
+    }
+    return {
+      changed,
+      apis,
+      unrecognised: unrecognised.toSorted((a, b) => a.folder.localeCompare(b.folder)),
+    };
+  }
+
+  /**
+   * Reads the folders `apps/*` of the default branch again, and makes the rows follow them. With
+   * no repository yet, or no executor answering, the applications are as last read, and the
+   * problem says why.
+   */
+  async read(projectId: string): Promise<ApplicationsRead> {
+    const [project] = await this.db
+      .select({ id: projectsTable.id, repository: repositoriesTable.projectId })
+      .from(projectsTable)
+      .leftJoin(repositoriesTable, eq(repositoriesTable.projectId, projectsTable.id))
+      .where(eq(projectsTable.id, projectId));
+    if (!project) throw new NotFoundException("No such project");
+    const asLastRead = async (problem: ApplicationsRead["problem"]): Promise<ApplicationsRead> => ({
+      branch: null,
+      problem,
+      changed: false,
+      applications: (await this.rows(this.db, projectId)).map(applicationOf),
+      unrecognised: [],
+    });
+    if (project.repository === null) return asLastRead("no_repository");
+    let read: { branch: string; folders: FolderRead[] };
+    try {
+      read = await this.readBranch(projectId);
+    } catch (error) {
+      if (
+        error instanceof ExecutorError &&
+        (error.problem === "executor_unavailable" || error.problem === "not_found")
+      ) {
+        this.logger.warn(`The applications of ${projectId} not read: ${error.message}`);
+        return asLastRead("executor_unavailable");
+      }
+      throw error;
+    }
+    const { changed, apis, unrecognised, rows } = await this.db.transaction(async (tx) => {
+      const followed = await this.follow(tx, projectId, read.folders);
+      return { ...followed, rows: await this.rows(tx, projectId) };
+    });
+    // Dev runs each API the default branch has: one more, or one less now.
+    if (apis) this.dev.inBackground(projectId, () => this.dev.redeploy(projectId));
+    return {
+      branch: read.branch,
+      problem: null,
+      changed,
+      applications: rows.map(applicationOf),
+      unrecognised,
+    };
+  }
+
+  /**
+   * Deletes an application whose folder the default branch no longer has, read again first: every
+   * environment forgets its address and its key. One whose folder is there would come back at the
+   * next read, without them: a 409. Without a repository, none has a folder.
+   */
+  async remove(projectId: string, applicationId: string) {
+    const read = await this.read(projectId);
+    const application = read.applications.find((candidate) => candidate.id === applicationId);
+    if (!application) throw new NotFoundException("No such application in this project");
+    if (application.missingSince === null && read.problem !== "no_repository") {
+      throw new ConflictException(
+        `The default branch has its folder apps/${application.slug}: delete the folder first`,
+      );
+    }
+    // Dev no longer runs it since its folder went, and has nothing to deploy again.
+    const [deleted] = await this.db.transaction(async (tx) => {
+      await lockProject(tx, projectId);
+      return tx
+        .delete(applicationsTable)
+        .where(
+          and(eq(applicationsTable.id, applicationId), eq(applicationsTable.projectId, projectId)),
+        )
+        .returning({ id: applicationsTable.id });
+    });
+    if (!deleted) throw new NotFoundException("No such application in this project");
+  }
+}
+
+async function lockProject(tx: Tx, projectId: string) {
+  const [project] = await tx
+    .select({ id: projectsTable.id })
+    .from(projectsTable)
+    .where(eq(projectsTable.id, projectId))
+    .for("update");
+  if (!project) throw new NotFoundException("No such project");
+}

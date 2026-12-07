@@ -306,6 +306,7 @@ describe("the editor of a project", () => {
                 name: "Site",
                 type: "web",
                 group: null,
+                missingSince: null,
               },
             ],
           },

@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 
+import { CodeTokens } from "#src/components/code-text";
 import {
   type Complete,
   type ExpressionItem,
@@ -19,20 +20,21 @@ import {
   wordStart,
 } from "#src/components/organigram/expression-completion";
 import { KindChip, Matched } from "#src/components/ui/completion";
-import { Input } from "#src/components/ui/input";
 import { menuItem } from "#src/components/ui/menu";
 import { STATUS_TEXT } from "#src/components/use-language-server";
 import { announce } from "#src/lib/announce";
-import { offsetInField, placeUnder } from "#src/lib/text-offset";
+import { placeUnder } from "#src/lib/text-offset";
 import { cn } from "#src/lib/utils";
 
-// The field of an expression in the drawer, with what TypeScript proposes as it is typed (ADR
-// 0019, « La complétion d'une expression »). It is the native input, never remounted, whether a
-// completion is given or not: the focus, the history of the field (Ctrl Z) and the drawer's rules
-// stay. Entrée writes, leaving a touched field writes, Échap puts the value back then closes the
-// drawer; an open list comes first: Échap closes it, Entrée takes the proposition chosen, and a
-// proposition taken only changes the field. The attributes are those CodeMirror puts on its own
-// field, which keeps its role of textbox.
+// The field of an expression in the drawer (V3-valeur): code in the colours of the editor, on as
+// many lines as it has, which grows from one line to eight, then scrolls; with what TypeScript
+// proposes as it is typed (ADR 0019, « La complétion d'une expression »). It is a native textarea,
+// never remounted, whether a completion is given or not: the focus, the history of the field
+// (Ctrl Z) and the drawer's rules stay. Its text is transparent over the same text in colour, laid
+// out alike, character for character. Entrée writes, Maj Entrée starts a line, leaving a touched
+// field writes, Échap puts the value back then closes the drawer; an open list comes first: Échap
+// closes it, Entrée takes the proposition chosen, and a proposition taken only changes the field.
+// The attributes are those CodeMirror puts on its own field, which keeps its role of textbox.
 
 /** At most this many propositions: the others are a letter away. */
 const SHOWN = 100;
@@ -46,16 +48,25 @@ const MAX_HEIGHT = 224;
 const PAGE = 10;
 
 /**
+ * What the textarea and its colours share, so that each character of one lies on the same
+ * character of the other: one cell of a grid, the font of code, its lines (1.25rem each, 20 px at
+ * the largest text size; eight in `max-h-40`), the same wrapping, no box of their own. On a touch
+ * screen, the size every field takes there (styles.css), which no utility beats.
+ */
+const LAYER =
+  "col-start-1 row-start-1 m-0 min-w-0 border-0 p-0 font-mono text-(length:--code-size) leading-5 tracking-normal whitespace-pre-wrap [overflow-wrap:anywhere] pointer-coarse:text-[max(1rem,16px)]";
+
+/**
  * As lib/keymap.ts tells a Mac: there, Ctrl Espace changes the input source. Read at each key, as
  * its `altGraph` is, which a test stands in for.
  */
 const onMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
 /**
- * What a text field holds of a value: a native input drops the line breaks of its value (HTML's
- * value sanitization), as those of a condition the formatter wrapped over several lines.
+ * What a textarea holds of a value: its line breaks as LF, as its `value` gives them. Held as the
+ * code says (CRLF), React would set it again at each render, and the caret would go to the end.
  */
-const heldOf = (value: string) => value.replace(/[\r\n]/g, "");
+const heldOf = (value: string) => value.replace(/\r\n?/g, "\n");
 
 const TRIGGER_SET: ReadonlySet<string> = new Set(TRIGGERS);
 
@@ -129,6 +140,30 @@ function areaOf(element: HTMLElement) {
 }
 
 /**
+ * Where a character of the text drawn in an element stands on the screen: the box of a caret
+ * before it, on its line as the text wraps. Past a line break, the start of the next line.
+ */
+function caretBox(element: HTMLElement, offset: number): DOMRect | undefined {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  let last: Text | undefined;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node as Text;
+    if (left < text.length) return boxIn(text, left);
+    left -= text.length;
+    last = text;
+  }
+  return last && boxIn(last, last.length);
+}
+
+function boxIn(text: Text, offset: number) {
+  const range = document.createRange();
+  range.setStart(text, offset);
+  range.collapse(true);
+  return range.getBoundingClientRect();
+}
+
+/**
  * An expression typed in a field, with what TypeScript proposes there when `complete` is given:
  * a list under the field (above it when the room below is short) that opens only with something
  * in it, nothing chosen. ↓ ↑ go through it, Entrée or a click takes a proposition, Tab never
@@ -143,10 +178,11 @@ export function ExpressionField({
   onBlur,
   readOnly = false,
   id: fieldId,
+  className,
   ...input
 }: Omit<
-  ComponentProps<typeof Input>,
-  "value" | "onChange" | "onKeyDown" | "onBlur" | "onSelect"
+  ComponentProps<"textarea">,
+  "value" | "onChange" | "onKeyDown" | "onBlur" | "onSelect" | "rows"
 > & {
   /** The name of the value: the list is « <label> : propositions ». */
   label: string;
@@ -155,13 +191,15 @@ export function ExpressionField({
   complete: Complete | undefined;
   onValue: (next: string) => void;
   /** The keys the list does not take: Entrée writes, Échap puts back. */
-  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onBlur: () => void;
 }) {
   const own = useId();
   const id = fieldId ?? own;
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const colours = useRef<HTMLDivElement>(null);
   const [offer, setOffer] = useState<Offer>();
   const [active, setActive] = useState(-1);
   // Closed with Échap: the propositions stay, for the typing that goes on.
@@ -198,9 +236,9 @@ export function ExpressionField({
   });
 
   const enabled = complete !== undefined && !readOnly;
-  // The propositions are for what the field holds, which a question was asked about. A value on
-  // several lines is not reported flattened through `onValue`: that would make it touched, and
-  // leaving the field would write it.
+  // The propositions are for what the field holds, which a question was asked about. A value
+  // whose line breaks the field holds otherwise is not reported through `onValue`: that would
+  // make it touched, and leaving the field would write it.
   const held = heldOf(value);
   const shown = useMemo(
     () => (offer && fits(offer, held, caret) ? filtered(offer.items, held, caret) : []),
@@ -293,7 +331,7 @@ export function ExpressionField({
     else cancel();
   };
 
-  const change = (event: ChangeEvent<HTMLInputElement>) => {
+  const change = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const next = event.target.value;
     const at = event.target.selectionStart ?? next.length;
     setReported(next);
@@ -301,11 +339,11 @@ export function ExpressionField({
     setCaret(at);
     const native = event.nativeEvent as InputEvent;
     if (picking.current || !enabled || native.isComposing) return;
-    // A deletion, a paste, a drop, an undo: nothing is asked.
+    // A deletion, a line break, a paste, a drop, an undo: nothing is asked.
     typedIn(next, at, native.inputType === "insertText" ? (native.data ?? "") : undefined);
   };
 
-  const compositionEnd = (event: CompositionEvent<HTMLInputElement>) => {
+  const compositionEnd = (event: CompositionEvent<HTMLTextAreaElement>) => {
     const element = event.currentTarget;
     if (!enabled) return;
     typedIn(element.value, element.selectionStart ?? element.value.length, event.data);
@@ -344,6 +382,27 @@ export function ExpressionField({
   };
 
   /**
+   * Keeps the caret's line in view in the field, once it holds more than eight: the textarea is
+   * as tall as its text, and the box around it scrolls.
+   */
+  const reveal = () => {
+    const element = field.current;
+    const box = scroller.current;
+    if (!element || !box || !colours.current || box.scrollHeight <= box.clientHeight) return;
+    const head =
+      element.selectionDirection === "backward" ? element.selectionStart : element.selectionEnd;
+    const at = caretBox(colours.current, head);
+    if (!at) return;
+    // The caret is as tall as the font, not as its line: the line is counted from the top.
+    const line = Number.parseFloat(getComputedStyle(colours.current).lineHeight);
+    const text = colours.current.getBoundingClientRect();
+    const top = text.top + line * Math.floor(((at.top + at.bottom) / 2 - text.top) / line);
+    const view = box.getBoundingClientRect();
+    if (top < view.top) box.scrollTop -= view.top - top;
+    else if (top + line > view.bottom) box.scrollTop += top + line - view.bottom;
+  };
+
+  /**
    * The selection moved by a means the list does not take (Ctrl A, a Mac's Ctrl A E B F, Select
    * all from the context menu): the propositions were filtered at a caret that is no longer
    * there, and taking one would land at the old place. Only a change is said: a selection made
@@ -355,22 +414,30 @@ export function ExpressionField({
     if (element.selectionStart !== caret || element.selectionEnd !== caret) dismiss();
   };
   const latestSelectionMoved = useRef(selectionMoved);
+  const latestReveal = useRef(reveal);
   useLayoutEffect(() => {
     latestSelectionMoved.current = selectionMoved;
+    latestReveal.current = reveal;
   });
   // React's `onSelect` says a selection moved by a key or the mouse, in any browser; Select all
   // from the context menu, only `selectionchange` says. Chrome fires it at the field, where React
   // does not read it: it is listened at the document, which it bubbles to, and where older
-  // browsers fire it.
+  // browsers fire it. A caret moved to a line out of view brings that line into view.
   useEffect(() => {
     const listener = () => {
-      if (document.activeElement === field.current) latestSelectionMoved.current();
+      if (document.activeElement !== field.current) return;
+      latestSelectionMoved.current();
+      latestReveal.current();
     };
     document.addEventListener("selectionchange", listener);
     return () => document.removeEventListener("selectionchange", listener);
   }, []);
+  // A line typed past the eighth: the field grew at this render, and its last line shows.
+  useLayoutEffect(() => {
+    if (document.activeElement === field.current) latestReveal.current();
+  }, [held]);
 
-  const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const { key } = event;
     const invoked =
       (event.code === "Space" && event.ctrlKey) ||
@@ -378,6 +445,11 @@ export function ExpressionField({
     if (invoked && enabled) {
       event.preventDefault();
       ask(true);
+      return;
+    }
+    if (key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      // A new line, which the textarea makes: never a pick, nor a write.
+      if (open) dismiss();
       return;
     }
     if (!open) {
@@ -455,48 +527,76 @@ export function ExpressionField({
     const maxHeight = Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, (up ? above : below) - 8));
     setPlacement((now) => (now.up === up && now.maxHeight === maxHeight ? now : { up, maxHeight }));
   }, [open, shown.length]);
-  // Under the word being completed, not at the start of the field: the list follows the typing.
+  // Under the word being completed, as it stands on its line, not at the start of the field: the
+  // list follows the typing.
   const listbox = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState(0);
   const wordFrom = offer?.start;
   useLayoutEffect(() => {
-    const element = field.current;
-    if (!open || wordFrom === undefined || !element || !listbox.current) return;
-    setLeft(
-      placeUnder(
-        offsetInField(element, wordFrom),
-        listbox.current.offsetWidth,
-        element.offsetWidth,
-      ),
-    );
+    const box = wrapper.current;
+    if (!open || wordFrom === undefined || !box || !colours.current || !listbox.current) return;
+    const word = caretBox(colours.current, wordFrom);
+    const from = word ? word.left - box.getBoundingClientRect().left : 0;
+    setLeft(placeUnder(from, listbox.current.offsetWidth, box.offsetWidth));
   }, [open, wordFrom, held, shown.length]);
   useLayoutEffect(() => {
     if (!open || active < 0) return;
     document.getElementById(`${id}-proposition-${active}`)?.scrollIntoView({ block: "nearest" });
   }, [open, active, id]);
 
+  const invalid = input["aria-invalid"] === true || input["aria-invalid"] === "true";
   return (
     <div ref={wrapper} className="relative">
-      <Input
-        {...input}
-        ref={field}
-        id={id}
-        value={value}
-        readOnly={readOnly}
-        aria-autocomplete={enabled ? "list" : undefined}
-        aria-haspopup={open ? "listbox" : undefined}
-        aria-controls={open ? `${id}-propositions` : undefined}
-        aria-activedescendant={open && active >= 0 ? `${id}-proposition-${active}` : undefined}
-        onChange={change}
-        onCompositionEnd={compositionEnd}
-        onKeyDown={keyDown}
-        onSelect={selectionMoved}
-        onClick={dismiss}
-        onBlur={() => {
-          dismiss();
-          onBlur();
-        }}
-      />
+      <div
+        className={cn(
+          "flex flex-col gap-0.5 rounded-lg border border-input bg-transparent py-1 pr-2 pl-2.5 transition-[color,background-color,border-color,box-shadow] duration-base hover:border-muted-foreground has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50 dark:bg-input/14",
+          invalid &&
+            "border-destructive ring-3 ring-destructive/20 dark:border-destructive/50 dark:ring-destructive/40",
+          className,
+        )}
+      >
+        <div ref={scroller} className="max-h-40 overflow-y-auto">
+          {/* One column as wide as the field: not as wide as the longest line unwrapped. */}
+          <div className="grid grid-cols-1">
+            <div ref={colours} aria-hidden className={cn(LAYER, "pointer-events-none")}>
+              <CodeTokens code={held} expression />
+              {/* A last line with nothing on it yet is a line: the textarea shows it. */}
+              {held.endsWith("\n") && " "}
+            </div>
+            <textarea
+              {...input}
+              ref={field}
+              id={id}
+              rows={1}
+              value={held}
+              readOnly={readOnly}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoComplete="off"
+              autoCorrect="off"
+              className={cn(
+                LAYER,
+                "resize-none overflow-hidden bg-transparent text-transparent caret-foreground outline-none selection:bg-ring/40 placeholder:text-muted-foreground",
+              )}
+              aria-autocomplete={enabled ? "list" : undefined}
+              aria-haspopup={open ? "listbox" : undefined}
+              aria-controls={open ? `${id}-propositions` : undefined}
+              aria-activedescendant={
+                open && active >= 0 ? `${id}-proposition-${active}` : undefined
+              }
+              onChange={change}
+              onCompositionEnd={compositionEnd}
+              onKeyDown={keyDown}
+              onSelect={selectionMoved}
+              onClick={dismiss}
+              onBlur={() => {
+                dismiss();
+                onBlur();
+              }}
+            />
+          </div>
+        </div>
+      </div>
       {open && (
         <div
           ref={listbox}

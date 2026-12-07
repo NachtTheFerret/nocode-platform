@@ -31,6 +31,7 @@ import {
 import {
   attemptsOf,
   describe,
+  endOf,
   firstLine,
   keyOfCondition,
   lines,
@@ -927,7 +928,7 @@ export function Organigram({
     element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
   }, [shown]);
   const selection = { selected, onSelect, text, adds, locked };
-  const answers = workflow.trigger.type === "http";
+  const end = endOf(workflow.trigger);
   const zoomTo = (next: number) =>
     setZoom(Math.min(1.5, Math.max(0.5, Math.round(next * 10) / 10)));
   return (
@@ -952,15 +953,11 @@ export function Organigram({
             </>
           ) : null}
           <span
-            title={
-              answers
-                ? "Lancé par HTTP : la réponse est ce que le workflow rend."
-                : "Lancé par un événement : personne n'attend de réponse."
-            }
+            title={end.title}
             className={cn(PILL, "border-node-border bg-card text-muted-foreground")}
           >
             <Flag aria-hidden className="size-3.5" />
-            {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}
+            {end.text}
           </span>
         </div>
       </div>

@@ -7,6 +7,7 @@ import {
   type KeyedNode,
   type Location,
   type OutlineNode,
+  type Trigger,
   type Words,
 } from "@repo/element-index";
 import {
@@ -313,6 +314,32 @@ export function describe(node: OutlineNode): {
       };
     case "code":
       return { icon: Code, type: "Code", title: "Code" };
+  }
+}
+
+/** What the end of a workflow says, by what starts it: whether someone waits for what it gives. */
+export function endOf(trigger: Trigger): { text: string; title: string } {
+  switch (trigger.type) {
+    case "http":
+      return {
+        text: "Fin · la réponse part",
+        title: "Lancé par HTTP : la réponse est ce que le workflow rend.",
+      };
+    case "event":
+      return {
+        text: "Fin · pas de réponse (lancé par un événement)",
+        title: "Lancé par un événement : personne n'attend de réponse.",
+      };
+    case "manual":
+      return {
+        text: "Fin · pas de réponse (lancé à la main)",
+        title: "Lancé à la main : ce qu'il rend se lit dans son run.",
+      };
+    default:
+      return {
+        text: "Fin",
+        title: "Son déclencheur n'est pas lu : rien ne dit qui attend sa fin.",
+      };
   }
 }
 

@@ -356,6 +356,17 @@ describe("the organigramme of a workflow", () => {
     await expect.element(screen.getByText("Ln 19, Col 1")).toBeVisible();
   });
 
+  it("ends a workflow started by hand without saying an event started it", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(ROUTE);
+    const organigram = screen.getByRole("group", { name: "Organigramme de route-order" });
+    const end = organigram.getByText(/^Fin · pas de réponse/);
+    await expect.element(end).toHaveTextContent("Fin · pas de réponse (lancé à la main)");
+    await expect
+      .element(end)
+      .toHaveAttribute("title", "Lancé à la main : ce qu'il rend se lit dans son run.");
+  });
+
   it("joins the middles of a Si's branches that go on, the same bar once its steps are shown again", async () => {
     setPreferences({ editorView: "organigram" });
     const screen = await open(ROUTE);

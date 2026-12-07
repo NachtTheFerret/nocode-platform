@@ -483,6 +483,14 @@ accepté de le dire ainsi.
   (`file_exists`), plutôt que d'écrire par-dessus. Le module et le contrôleur sont relus après ce
   que leur volet enregistrait. L'explorateur montre dans leur dossier les fichiers qu'un brouillon
   ajoute.
+- **Le corps d'un appel HTTP en JSON** (lot 8 du grand test, maquette V2-organigramme, le
+  7 décembre 2026) : le corps se modifie en « Champs », un par un, ou en « JSON », en entier, pour
+  ce que les champs ne disent pas (un objet imbriqué, une liste, une référence). Il s'ouvre sur ses
+  champs quand il est écrit champ par champ ou n'en a pas encore, sur son code sinon. Le côté JSON
+  écrit une expression, que le rédacteur vérifie à la lecture seulement, comme partout dans le
+  tiroir : les noms qu'elle lit, c'est le serveur de langage qui les dit. Vide, la requête
+  n'envoie plus de corps. Le champ est celui du tiroir, sans le repli ni les numéros de ligne de
+  la maquette : le tiroir ne charge pas CodeMirror.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

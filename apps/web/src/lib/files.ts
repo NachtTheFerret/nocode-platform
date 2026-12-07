@@ -1,7 +1,18 @@
 // The files of a repository as the editor reads them: their language, why one is read only,
 // their names and folders. Paths are relative to the root of the repository, with `/`.
 
-export type FileLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "json" | "csv" | "text";
+export type FileLanguage =
+  | "typescript"
+  | "tsx"
+  | "javascript"
+  | "jsx"
+  | "json"
+  | "yaml"
+  | "markdown"
+  | "env"
+  | "dockerfile"
+  | "csv"
+  | "text";
 
 /** By extension: a Map, where `constructor` is an extension like any other, not a property. */
 const LANGUAGES = new Map<string, FileLanguage>([
@@ -15,12 +26,27 @@ const LANGUAGES = new Map<string, FileLanguage>([
   ["jsx", "jsx"],
   ["json", "json"],
   ["jsonc", "json"],
+  ["yaml", "yaml"],
+  ["yml", "yaml"],
+  ["md", "markdown"],
+  ["markdown", "markdown"],
   ["csv", "csv"],
 ]);
 
-/** The language of a file, by its extension: plain text for the others. */
+/**
+ * By name, for the files whose extension does not say their language: a Dockerfile
+ * (`Dockerfile.dev`, `api.dockerfile`), a file of environment variables (`.env.example`).
+ */
+const NAMED: [RegExp, FileLanguage][] = [
+  [/^(Dockerfile|Containerfile)(\..+)?$|.\.dockerfile$/i, "dockerfile"],
+  [/^\.env(\..+)?$|.\.env$/, "env"],
+];
+
+/** The language of a file, by its name or its extension: plain text for the others. */
 export function languageOf(path: string): FileLanguage {
   const name = fileName(path);
+  const named = NAMED.find(([pattern]) => pattern.test(name));
+  if (named) return named[1];
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? "text" : (LANGUAGES.get(name.slice(dot + 1).toLowerCase()) ?? "text");
 }
@@ -32,6 +58,10 @@ export const LANGUAGE_NAMES: Record<FileLanguage, string> = {
   javascript: "JavaScript",
   jsx: "JavaScript (JSX)",
   json: "JSON",
+  yaml: "YAML",
+  markdown: "Markdown",
+  env: "Variables d'environnement",
+  dockerfile: "Dockerfile",
   csv: "CSV",
   text: "Texte",
 };

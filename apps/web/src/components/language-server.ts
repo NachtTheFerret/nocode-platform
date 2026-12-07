@@ -108,8 +108,7 @@ function codeDom(code: string, fence: string) {
       }
       const span = document.createElement("span");
       span.textContent = token.text;
-      span.style.color = style.color;
-      if ("fontStyle" in style) span.style.fontStyle = style.fontStyle;
+      Object.assign(span.style, style);
       span.dataset.token = token.classes;
       pre.append(span);
     }

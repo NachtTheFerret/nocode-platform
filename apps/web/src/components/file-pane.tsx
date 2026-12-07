@@ -938,6 +938,7 @@ export function FilePane({
               readOnly={readOnly}
               locked={mergeLocked}
               values={values}
+              text={outline?.text}
             />
           )}
         </div>

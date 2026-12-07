@@ -570,6 +570,12 @@ accepté de le dire ainsi.
   branche par défaut du dépôt d'abord) et si l'éditeur passe dessus
   (`POST …/repository/branches`, qui existait). L'avance d'une branche sur celle d'où elle part
   (« 2 commits d'avance » de la maquette) n'est pas dite : l'outil ne la lit pas encore.
+- **Un fichier CSV** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
+  s'ouvre sur le tableau de ses lignes, la première nommant les colonnes ; « Tableau | Source »
+  bascule vers son texte, où il s'écrit, et le choix est retenu comme celui d'un événement. Le
+  séparateur est celui que porte la première ligne : « , », « ; » ou une tabulation. Le tableau
+  s'arrête à 1 000 lignes. Les images et les autres fichiers binaires attendent : l'API ne rend pas
+  leurs octets (`content` est `null`), et « Remplacer » demanderait des brouillons binaires.
 - **Un brouillon que l'outil n'enregistre pas** (lot 6 du grand test, maquette F-editeur-etats, le
   7 décembre 2026) : quand l'outil ne répond pas (le serveur d'exécution arrêté, une passerelle
   sans rien derrière, pas de réponse du tout), l'en-tête du fichier dit « Non enregistré » et dans

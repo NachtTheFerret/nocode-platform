@@ -1,7 +1,7 @@
 // The files of a repository as the editor reads them: their language, why one is read only,
 // their names and folders. Paths are relative to the root of the repository, with `/`.
 
-export type FileLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "json" | "text";
+export type FileLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "json" | "csv" | "text";
 
 /** By extension: a Map, where `constructor` is an extension like any other, not a property. */
 const LANGUAGES = new Map<string, FileLanguage>([
@@ -15,6 +15,7 @@ const LANGUAGES = new Map<string, FileLanguage>([
   ["jsx", "jsx"],
   ["json", "json"],
   ["jsonc", "json"],
+  ["csv", "csv"],
 ]);
 
 /** The language of a file, by its extension: plain text for the others. */
@@ -31,6 +32,7 @@ export const LANGUAGE_NAMES: Record<FileLanguage, string> = {
   javascript: "JavaScript",
   jsx: "JavaScript (JSX)",
   json: "JSON",
+  csv: "CSV",
   text: "Texte",
 };
 

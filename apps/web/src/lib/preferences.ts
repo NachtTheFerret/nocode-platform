@@ -50,6 +50,8 @@ export const preferencesSchema = z.object({
   editorView: z.enum(["organigram", "pile", "code"]).catch("pile"),
   /** The view an event file opens in (V3-evenement-table): its form by default. */
   eventView: z.enum(["form", "code"]).catch("form"),
+  /** A CSV file opens as a table of its rows, or as its source (V3-fichier-ordinaire). */
+  csvView: z.enum(["table", "source"]).catch("table"),
   /**
    * How the explorer shows the secondary files (`isSecondary`): greyed by default, as the owner
    * chose (P14 A), a taste of reading rather than a rule of the project.

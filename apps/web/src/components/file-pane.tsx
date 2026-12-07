@@ -21,6 +21,7 @@ import {
   LoaderCircle,
   RefreshCw,
   Search,
+  Table,
   Trash2,
   Undo2,
   WandSparkles,
@@ -54,6 +55,7 @@ import {
 } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { CodeContextMenu } from "#src/components/code-context-menu";
+import { CsvTable } from "#src/components/csv-table";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import { linkTargets } from "#src/components/element-links";
 import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
@@ -100,6 +102,7 @@ import {
   STATUS_TEXT,
   type useLanguageServer,
 } from "#src/components/use-language-server";
+import { parseCsv } from "#src/lib/csv";
 import { draftQueue } from "#src/lib/draft-queue";
 import {
   type FileLanguage,
@@ -362,8 +365,11 @@ export function FilePane({
   const pile = workflow !== undefined && view === "pile";
   const eventView = usePreference((preferences) => preferences.eventView);
   const eventForm = event !== undefined && eventView === "form";
+  // A CSV opens on the table of its rows, or on its source (V3-fichier-ordinaire).
+  const csvView = usePreference((preferences) => preferences.csvView);
+  const csvTable = language === "csv" && csvView === "table";
   // The code stays mounted behind the views that read it, with its caret and its history.
-  const codeHidden = organigram || pile || eventForm;
+  const codeHidden = organigram || pile || eventForm || csvTable;
   // The part whose drawer is open, the part being added, and the edits they write (ADR 0019).
   const visual = useVisualEdits({
     projectId: project.id,
@@ -934,6 +940,26 @@ export function FilePane({
           onChange={(next) => setPreferences({ eventView: next })}
         />
       )}
+      {language === "csv" && (
+        <Segmented
+          label="Vue du CSV"
+          size="sm"
+          value={csvView}
+          options={[
+            {
+              value: "table",
+              label: "Tableau",
+              icon: <Table aria-hidden className="@max-5xl:hidden" />,
+            },
+            {
+              value: "source",
+              label: "Source",
+              icon: <Code aria-hidden className="@max-5xl:hidden" />,
+            },
+          ]}
+          onChange={(next) => setPreferences({ csvView: next })}
+        />
+      )}
       {/* The live region says the state once; the countdown beside it is not read out each
           second (F-editeur-etats). */}
       <p
@@ -1120,6 +1146,11 @@ export function FilePane({
           />
         </div>
       )}
+      {csvTable && (
+        <div className="min-h-0 flex-1 overflow-auto" data-scroll="">
+          <CsvTable text={text} name={fileName(path)} />
+        </div>
+      )}
       {codeHidden && chart && (
         <div className="relative min-h-0 flex-1">
           {/* Behind another tab, the chart waits: each write of a setting or of the documentation
@@ -1240,9 +1271,10 @@ export function FilePane({
           }}
         />
       )}
-      {!codeHidden && (
+      {(!codeHidden || csvTable) && (
         <FileStatusBar
           text={text}
+          table={csvTable}
           language={language}
           languageServer={languageId ? languageServer : undefined}
           cursor={cursor}
@@ -1362,6 +1394,7 @@ export function FilePane({
 /** The bar under the editor: the language and its server, the line endings, the caret, the lines. */
 function FileStatusBar({
   text,
+  table = false,
   language,
   languageServer,
   cursor,
@@ -1369,6 +1402,8 @@ function FileStatusBar({
   onReread,
 }: {
   text: string;
+  /** A CSV shown as its table: its rows are counted, and there is no caret to say. */
+  table?: boolean;
   language: FileLanguage;
   /** The language server, for a file of code only. */
   languageServer: LanguageServer | undefined;
@@ -1378,9 +1413,14 @@ function FileStatusBar({
   onReread: () => void;
 }) {
   // Counted once per text, not at each move of the caret.
-  const { lines, endings } = useMemo(
-    () => ({ lines: text.split("\n").length, endings: lineEndings(text) }),
-    [text],
+  const { lines, endings, rows } = useMemo(
+    () => ({
+      lines: text.split("\n").length,
+      endings: lineEndings(text),
+      // The lines of the table: the rows under the one that names the columns.
+      rows: table ? Math.max(0, parseCsv(text).length - 1) : undefined,
+    }),
+    [text, table],
   );
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-1 font-mono text-xs text-muted-foreground">
@@ -1401,12 +1441,18 @@ function FileStatusBar({
         </span>
       )}
       <span>UTF-8 · {endings}</span>
-      <span>
-        Ln {cursor.line}, Col {cursor.column}
-      </span>
-      <span>
-        {lines} {plural(lines, "ligne")}
-      </span>
+      {rows === undefined ? (
+        <>
+          <span>
+            Ln {cursor.line}, Col {cursor.column}
+          </span>
+          <span>
+            {lines} {plural(lines, "ligne")}
+          </span>
+        </>
+      ) : (
+        <span>{countOf(rows, "ligne")}</span>
+      )}
       {readAt !== undefined && (
         <span className="ml-auto" title={readAt}>
           lu à {readAt.slice(0, 7)}

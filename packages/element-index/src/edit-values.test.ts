@@ -275,6 +275,88 @@ describe("the values the writer writes", () => {
     });
   });
 
+  it("writes what an emission sends, what a wait matches and the headers whole, as one value", () => {
+    const emit = atOf(FULFILL, emitted);
+    const whole = (where: "payload" | "match" | "headers", value: ValueInput | null, at = emit) =>
+      apply({ kind: "whole", at, in: where, value });
+    expect(
+      whole("payload", {
+        expression: "{ order_id: input.order_id, item: { id: item.product_id } }",
+      }),
+    ).toContain(
+      "await emit(itemBackorderedEvent, { order_id: input.order_id, item: { id: item.product_id } });",
+    );
+    expect(whole("payload", { reference: "item" })).toContain(
+      "await emit(itemBackorderedEvent, item);",
+    );
+    // Taken off, an emission still sends something.
+    expect(whole("payload", null)).toContain("await emit(itemBackorderedEvent, {});");
+    expect(whole("payload", { expression: "{ a: " })).toEqual({
+      refused: "Les données ne se lisent pas comme une expression.",
+    });
+    expect(whole("payload", { reference: "label.body" })).toEqual({
+      refused: "Les données : label n'est pas un nom connu à cet endroit.",
+    });
+    // An emission that sends nothing gets it; nothing is written when it is taken off.
+    const bare = FULFILL.replace(
+      /await emit\(itemBackorderedEvent, \{[^}]*\}\);/,
+      "await emit(itemBackorderedEvent);",
+    );
+    expect(
+      apply(
+        { kind: "whole", at: atOf(bare, emitted), in: "payload", value: { reference: "item" } },
+        bare,
+      ),
+    ).toContain("await emit(itemBackorderedEvent, item);");
+    expect(
+      apply({ kind: "whole", at: atOf(bare, emitted), in: "payload", value: null }, bare),
+    ).toBe(bare);
+
+    const wait = atOf(FULFILL, waited);
+    expect(
+      whole("match", { expression: '{ order_id: input.order_id, carrier: "dhl" }' }, wait),
+    ).toContain('match: { order_id: input.order_id, carrier: "dhl" },\n      timeout: "10d",');
+    const unmatched = whole("match", null, wait);
+    expect(unmatched).toContain(
+      'const delivered = await waitFor(orderDeliveredEvent, {\n      timeout: "10d",\n    });',
+    );
+    // A wait with no match gets one, beside its other options.
+    expect(
+      apply(
+        {
+          kind: "whole",
+          at: atOf(unmatched as string, waited),
+          in: "match",
+          value: { reference: "input" },
+        },
+        unmatched as string,
+      ),
+    ).toContain('timeout: "10d",\n      match: input,\n    });');
+
+    const reserved = atOf(FULFILL, reserve);
+    const headers = whole(
+      "headers",
+      { expression: '{ "Idempotency-Key": item.product_id, Accept: "application/json" }' },
+      reserved,
+    ) as string;
+    expect(headers).toContain(
+      '    headers: { "Idempotency-Key": item.product_id, Accept: "application/json" },\n    });',
+    );
+    expect(
+      apply({ kind: "whole", at: atOf(headers, reserve), in: "headers", value: null }, headers),
+    ).toBe(FULFILL);
+    // The method sees its parameter, not what run declares.
+    expect(whole("headers", { reference: "input.headers" }, reserved)).toEqual({
+      refused: "Les en-têtes : input n'est pas un nom connu à cet endroit.",
+    });
+    expect(whole("headers", { fixed: 1 }, emit)).toEqual({
+      refused: "Une requête est celle d'une étape HTTP.",
+    });
+    expect(whole("match", { fixed: 1 }, emit)).toEqual({
+      refused: "Une correspondance est celle d'un Attendre.",
+    });
+  });
+
   it("refuses a value it cannot write, and an object not written field by field", () => {
     const at = atOf(FULFILL, emitted);
     expect(
@@ -443,6 +525,13 @@ describe("the values the writer leaves to the code view", () => {
     expect(editIn(text, emitted, field("label", undefined))).toEqual(refused);
     // The other fields are free.
     expect(editIn(text, emitted, field("id", { fixed: "x" }))).toContain('{ id: "x", label:');
+    // Written whole, the step would go with it.
+    expect(
+      editIn(text, emitted, (at) => ({ kind: "whole", at, in: "payload", value: { fixed: 1 } })),
+    ).toEqual(refused);
+    expect(
+      editIn(text, emitted, (at) => ({ kind: "whole", at, in: "payload", value: null })),
+    ).toEqual(refused);
   });
 
   it("turns a shorthand address or method into a property, and leaves shorthand objects and options to the code", () => {
@@ -491,6 +580,22 @@ describe("the values the writer leaves to the code view", () => {
     expect(editIn(text, call, (at) => ({ kind: "request", at }))).toEqual({
       refused: "Donnez à cette requête une méthode, une adresse ou un corps.",
     });
+    // Written whole (« Champs | JSON »), a shorthand becomes a property.
+    expect(
+      editIn(text, call, (at) => ({
+        kind: "whole",
+        at,
+        in: "headers",
+        value: { expression: '{ ...headers, Accept: "x" }' },
+      })),
+    ).toContain('httpRequest({ method, url, headers: { ...headers, Accept: "x" } });');
+    expect(
+      editIn(
+        text,
+        (node) => node.kind === "wait",
+        (at) => ({ kind: "whole", at, in: "match", value: { reference: "input" } }),
+      ),
+    ).toContain('await waitFor(paidEvent, { match: input, timeout: "1d" });');
     expect(
       editIn(
         text,

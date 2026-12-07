@@ -229,7 +229,9 @@ export function checkExpression(code: string, field: string) {
     expression.from === 0 &&
     expression.to === wrapped.length - 1 &&
     children(expression)[0]?.name !== "SequenceExpression";
-  if (!alone) refuse(`${field} ne se lit pas comme une expression.`);
+  // The verb agrees with the name of the field: « Les en-têtes ne se lisent pas … ».
+  const verb = /^(Les|Ces|Des) /.test(field) ? "ne se lisent pas" : "ne se lit pas";
+  if (!alone) refuse(`${field} ${verb} comme une expression.`);
 }
 
 // --- Comments and lines --------------------------------------------------------------------

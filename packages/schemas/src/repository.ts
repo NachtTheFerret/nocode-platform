@@ -260,6 +260,14 @@ export const saveDraftsSchema = z.object({
 
 export const draftRefSchema = z.object({ branch: branchNameSchema, path: repositoryPathSchema });
 
+/**
+ * A file moved or renamed in the editor (F-deplacer), as drafts: `to` gets the text of `from`,
+ * which is deleted. The same move the other way undoes it.
+ */
+export const moveDraftSchema = z
+  .object({ branch: branchNameSchema, from: repositoryPathSchema, to: repositoryPathSchema })
+  .refine((move) => move.from !== move.to, { message: "Un autre chemin", path: ["to"] });
+
 export const draftKindSchema = z.enum(["added", "modified", "deleted"]);
 
 export const draftSummarySchema = z.object({
@@ -293,6 +301,15 @@ export const draftSchema = z.object({
 
 /** The drafts saved together, in the order given. */
 export const savedDraftsSchema = z.object({ drafts: z.array(draftSchema) });
+
+/**
+ * The drafts of the two paths of a move, null where the file is now as the branch has it: `from`
+ * when only a draft added it, `to` when the move put back the file the branch has there.
+ */
+export const movedDraftsSchema = z.object({
+  from: draftSchema.nullable(),
+  to: draftSchema.nullable(),
+});
 
 /** What a merge did to a draft: its conflicts, or that the branch had deleted the file. */
 export const mergedDraftSchema = z.object({

@@ -3780,6 +3780,211 @@ describe("the drafts of a project", () => {
       expect(down.body.problem).toBe("executor_unavailable");
     });
   });
+
+  describe("binary drafts (« Remplacer » an image)", () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1]);
+    const OTHER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 2, 3]);
+    const base64 = (bytes: Buffer) => bytes.toString("base64");
+
+    /** A project whose main has a binary file at `path`, and the head of main then. */
+    async function withBinary(path = "logo.png", bytes = PNG) {
+      const { id, head } = await started();
+      const { commit } = await executor.commit(id, {
+        branch: "main",
+        parent: head,
+        message: "Logo",
+        author,
+        changes: [{ path, content: base64(bytes), encoding: "base64" }],
+      });
+      return { id, head: commit };
+    }
+
+    const listed = async (id: string) => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts`)
+        .query({ branch: "main" })
+        .expect(200);
+      return body as {
+        head: string;
+        drafts: { path: string; kind: string; encoding: string; stale: boolean }[];
+      };
+    };
+
+    it("replaces a binary file by its bytes in base64, lists it, and commits them as they are", async () => {
+      const { id, head } = await withBinary();
+      const file = await api()
+        .get(`/projects/${id}/repository/file`)
+        .query({ branch: "main", path: "logo.png" })
+        .expect(200);
+      expect(file.body).toMatchObject({ encoding: "binary", content: null });
+
+      const saved = await save(id, {
+        path: "logo.png",
+        content: base64(OTHER),
+        encoding: "base64",
+        base: head,
+        baseSha: file.body.sha,
+      }).expect(200);
+      expect(saved.body).toMatchObject({ content: base64(OTHER), encoding: "base64" });
+      expect((await listed(id)).drafts).toMatchObject([
+        { path: "logo.png", kind: "modified", encoding: "base64", stale: false, conflicted: false },
+      ]);
+      const draft = await api()
+        .get(`/projects/${id}/repository/drafts/file`)
+        .query({ branch: "main", path: "logo.png" })
+        .expect(200);
+      expect(draft.body).toMatchObject({ content: base64(OTHER), encoding: "base64" });
+
+      // Its base64 is no text to search: the draft hides its file, as the search leaves out a
+      // binary file.
+      const search = await api()
+        .post(`/projects/${id}/repository/search`)
+        .send({ branch: "main", query: base64(OTHER).slice(0, 8) })
+        .expect(200);
+      expect(search.body.files).toEqual([]);
+
+      const committed = await api()
+        .post(`/projects/${id}/repository/commits`)
+        .send({ branch: "main", message: "Nouveau logo", author, paths: ["logo.png"] })
+        .expect(201);
+      expect(executor.textAt(id, committed.body.commit, "logo.png")).toEqual(OTHER);
+      expect((await listed(id)).drafts).toEqual([]);
+      // A text saved again over it is a text.
+      await save(id, {
+        path: "logo.png",
+        content: "plus une image",
+        base: committed.body.commit,
+        baseSha: FakeExecutor.blob(OTHER),
+      }).expect(200);
+      expect((await listed(id)).drafts).toMatchObject([{ path: "logo.png", encoding: "utf-8" }]);
+    });
+
+    it("refuses bytes that are not base64, or over 2 MB", async () => {
+      const { id, head } = await started();
+      const draft = (content: string) =>
+        save(id, { path: "a.png", content, encoding: "base64", base: head, baseSha: null });
+      for (const content of ["pas du base64", "QUJD=A==", "QUJ"]) {
+        const refused = await draft(content).expect(400);
+        expect(refused.body.message).toEqual(["content: Des octets en base64"]);
+      }
+      await draft(base64(Buffer.alloc(MAX_DRAFT_LENGTH, 1))).expect(200);
+      const over = await draft(base64(Buffer.alloc(MAX_DRAFT_LENGTH + 1, 1))).expect(400);
+      expect(over.body.message).toEqual(["content: 2 Mo au plus"]);
+      await save(id, {
+        path: "a.png",
+        content: "AA==",
+        encoding: "latin1",
+        base: head,
+        baseSha: null,
+      }).expect(400);
+    });
+
+    it("merges by keeping its bytes, whatever the branch made of the file", async () => {
+      const { id, head } = await withBinary();
+      await save(id, {
+        path: "logo.png",
+        content: base64(OTHER),
+        encoding: "base64",
+        base: head,
+        baseSha: FakeExecutor.blob(PNG),
+      }).expect(200);
+      // Someone else replaced the logo meanwhile.
+      const theirs = Buffer.from([1, 2, 3, 0]);
+      const { commit: moved } = await executor.commit(id, {
+        branch: "main",
+        parent: head,
+        message: "Their logo",
+        author,
+        changes: [{ path: "logo.png", content: base64(theirs), encoding: "base64" }],
+      });
+      expect((await listed(id)).drafts).toMatchObject([{ path: "logo.png", stale: true }]);
+      await api()
+        .post(`/projects/${id}/repository/commits`)
+        .send({ branch: "main", message: "Mon logo", author, paths: ["logo.png"] })
+        .expect(409);
+
+      const merged = await api()
+        .post(`/projects/${id}/repository/drafts/merge`)
+        .send({ branch: "main", path: "logo.png" })
+        .expect(200);
+      expect(merged.body).toMatchObject({
+        conflicts: 0,
+        deleted: false,
+        draft: {
+          content: base64(OTHER),
+          encoding: "base64",
+          base: moved,
+          baseSha: FakeExecutor.blob(theirs),
+        },
+      });
+      const committed = await api()
+        .post(`/projects/${id}/repository/commits`)
+        .send({ branch: "main", message: "Mon logo", author, paths: ["logo.png"] })
+        .expect(201);
+      expect(executor.textAt(id, committed.body.commit, "logo.png")).toEqual(OTHER);
+
+      // The branch deleted it: the draft creates it again.
+      await save(id, {
+        path: "logo.png",
+        content: base64(PNG),
+        encoding: "base64",
+        base: committed.body.commit,
+        baseSha: FakeExecutor.blob(OTHER),
+      }).expect(200);
+      await executor.commit(id, {
+        branch: "main",
+        parent: committed.body.commit,
+        message: "No logo",
+        author,
+        changes: [{ path: "logo.png", content: null }],
+      });
+      const again = await api()
+        .post(`/projects/${id}/repository/drafts/merge`)
+        .send({ branch: "main", path: "logo.png" })
+        .expect(200);
+      expect(again.body).toMatchObject({
+        deleted: true,
+        draft: { content: base64(PNG), encoding: "base64", baseSha: null },
+      });
+      expect((await listed(id)).drafts).toMatchObject([{ path: "logo.png", kind: "added" }]);
+    });
+
+    it("moves a binary file with its bytes, and back; one over 2 MB stays where it is", async () => {
+      const { id, head } = await withBinary();
+      const move = (from: string, to: string) =>
+        api().post(`/projects/${id}/repository/drafts/move`).send({ branch: "main", from, to });
+      const { body } = await move("logo.png", "public/logo.png").expect(200);
+      expect(body).toMatchObject({
+        from: { path: "logo.png", content: null, baseSha: FakeExecutor.blob(PNG) },
+        to: { path: "public/logo.png", content: base64(PNG), encoding: "base64", base: head },
+      });
+      expect((await listed(id)).drafts.map((draft) => [draft.path, draft.kind])).toEqual([
+        ["logo.png", "deleted"],
+        ["public/logo.png", "added"],
+      ]);
+      // Back: the branch's bytes, so no draft left.
+      expect((await move("public/logo.png", "logo.png").expect(200)).body).toEqual({
+        from: null,
+        to: null,
+      });
+
+      const big = Buffer.alloc(MAX_DRAFT_LENGTH + 1, 0);
+      const { commit } = await executor.commit(id, {
+        branch: "main",
+        parent: head,
+        message: "Big",
+        author,
+        changes: [{ path: "big.bin", content: base64(big), encoding: "base64" }],
+      });
+      const refused = await move("big.bin", "data/big.bin").expect(413);
+      expect(refused.body).toMatchObject({
+        problem: "too_large",
+        message: "Ce fichier est trop gros pour un brouillon : plus de 2 Mo.",
+      });
+      expect((await listed(id)).drafts).toEqual([]);
+      expect(executor.workspaces.get(id)!.branches.get("main")).toBe(commit);
+    });
+  });
 });
 
 describe("the protected branches of a project", () => {

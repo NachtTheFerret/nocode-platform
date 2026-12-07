@@ -24,7 +24,7 @@ import {
   ApiParam,
   ApiServiceUnavailableResponse,
   ApiTags,
-  ApiUnprocessableEntityResponse,
+  ApiPayloadTooLargeResponse,
 } from "@nestjs/swagger";
 import {
   branchNameSchema,
@@ -150,8 +150,8 @@ export class DraftsController {
       "The branch is the one of a protected environment (branch_protected), or the branch or a draft has a file at `to` (file_exists): nothing moves",
     standardSchema: error,
   })
-  @ApiUnprocessableEntityResponse({
-    description: "The file at `from` is not text: a draft cannot hold it",
+  @ApiPayloadTooLargeResponse({
+    description: "The file at `from` is binary and over the 2 MB a draft holds",
     standardSchema: error,
   })
   moveDraft(

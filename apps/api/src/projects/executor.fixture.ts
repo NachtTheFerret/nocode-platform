@@ -24,9 +24,12 @@ interface FakeWorkspace {
   defaultBranch: string;
   remote: string | null;
   branches: Map<string, string>;
-  /** The files at each commit. */
-  trees: Map<string, Map<string, string>>;
+  /** The files at each commit: a text, or the bytes of a binary file. */
+  trees: Map<string, Map<string, FakeFile>>;
 }
+
+/** A file of the fake: a text, or bytes, which it reads as the executor reads a binary file. */
+type FakeFile = string | Buffer;
 
 type Public<T> = { [K in keyof T]: T[K] };
 
@@ -199,18 +202,19 @@ export class FakeExecutor implements Public<ExecutorClient> {
     const files = this.files(projectId, branch);
     const content = files.get(path);
     if (content === undefined) throw new ExecutorError(404, "not_found", `No file ${path}`);
-    return {
+    const read = {
       branch,
       path,
       sha: FakeExecutor.blob(content),
       size: Buffer.byteLength(content),
       commit: this.workspace(projectId).branches.get(branch)!,
-      encoding: "utf-8" as const,
-      content,
     };
+    return typeof content === "string"
+      ? { ...read, encoding: "utf-8" as const, content }
+      : { ...read, encoding: "binary" as const, content: null };
   }
 
-  /** The bytes of a file: those of its text, as the fake holds only text. */
+  /** The bytes of a file: those of its text, or its bytes. */
   async raw(projectId: string, branch: string, path: string) {
     this.record("raw", projectId);
     const content = this.files(projectId, branch).get(path);
@@ -230,8 +234,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.record("index", projectId);
     const files = this.files(projectId, branch);
     const read = [...files]
-      .filter(([path]) => kindOfPath(path) !== undefined)
-      .map(([path, text]) => ({ path, text }));
+      .filter(([path, text]) => kindOfPath(path) !== undefined && typeof text === "string")
+      .map(([path, text]) => ({ path, text: text as string }));
     const { elements, problems } = indexProject(read);
     return {
       branch,
@@ -250,7 +254,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     const workspace = this.workspace(projectId);
     const head = workspace.branches.get(branch);
     if (head === undefined) throw new ExecutorError(404, "not_found", `No branch ${branch}`);
-    return workspace.trees.get(head) ?? new Map<string, string>();
+    return workspace.trees.get(head) ?? new Map<string, FakeFile>();
   }
 
   async commit(projectId: string, input: ExecutorCommit & { token?: string | undefined }) {
@@ -263,7 +267,9 @@ export class FakeExecutor implements Public<ExecutorClient> {
     const files = new Map(current === null ? [] : workspace.trees.get(current));
     for (const change of input.changes) {
       if (change.content === null) files.delete(change.path);
-      else files.set(change.path, change.content);
+      else if (change.encoding === "base64") {
+        files.set(change.path, Buffer.from(change.content, "base64"));
+      } else files.set(change.path, change.content);
     }
     const commit = sha();
     workspace.trees.set(commit, files);
@@ -414,15 +420,16 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return job;
   }
 
-  /** The text of a file at a commit, or undefined where there is none. */
+  /** The text of a file at a commit, its bytes if it is binary, or undefined where there is none. */
   textAt(projectId: string, commit: string, path: string) {
     return this.workspace(projectId).trees.get(commit)?.get(path);
   }
 
-  /** A blob id for a text: equal texts, equal ids, as git's. */
-  static blob(text: string) {
+  /** A blob id for a text or bytes: equal files, equal ids, as git's. */
+  static blob(file: FakeFile) {
     return createHash("sha1")
-      .update(`blob ${Buffer.byteLength(text)}\0${text}`)
+      .update(`blob ${Buffer.byteLength(file)}\0`)
+      .update(file)
       .digest("hex");
   }
 
@@ -450,10 +457,10 @@ export class FakeExecutor implements Public<ExecutorClient> {
   ) {
     this.record("search", projectId);
     const files = new Map(
-      [...this.files(projectId, input.branch)].map(([path, text]) => [
-        path,
-        { text, draft: false },
-      ]),
+      [...this.files(projectId, input.branch)]
+        // A binary file is never searched, as the executor's NUL rule leaves it out.
+        .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+        .map(([path, text]) => [path, { text, draft: false }]),
     );
     for (const draft of input.drafts) {
       if (draft.content === null) files.delete(draft.path);
@@ -501,7 +508,8 @@ export class FakeExecutor implements Public<ExecutorClient> {
   ) {
     this.record("merge", projectId);
     const head = this.workspace(projectId).branches.get(input.branch)!;
-    const theirs = this.textAt(projectId, head, input.path);
+    const found = this.textAt(projectId, head, input.path);
+    const theirs = typeof found === "string" ? found : found?.toString("latin1");
     if (theirs === undefined) {
       return { head, sha: null, content: input.content, conflicts: 0, deleted: true };
     }

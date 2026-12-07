@@ -138,7 +138,8 @@ export interface ExecutorCommit {
   parent: string | null;
   message: string;
   author: { name: string; email: string };
-  changes: { path: string; content: string | null }[];
+  /** A text, or with `encoding` `base64` the bytes of a binary file; null deletes the file. */
+  changes: { path: string; content: string | null; encoding?: "utf-8" | "base64" }[];
 }
 
 /**

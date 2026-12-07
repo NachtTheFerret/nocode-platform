@@ -2,10 +2,13 @@ import { Link } from "@tanstack/react-router";
 import { AppWindow, Server } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
-import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import {
+  useListEnvironmentWorkflows,
+  useReadEnvironmentPlan,
+  useReadEnvironmentRunFacets,
+} from "#src/api/generated/api";
+import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { overallOf } from "#src/components/environment-switch";
-import { fluxGraph } from "#src/components/flux/graph";
 import type { UpState } from "#src/components/overview/tiles";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
@@ -16,7 +19,6 @@ import {
   applicationLink,
   databaseLink,
   type EnvironmentPlace,
-  fluxLink,
   environmentSettingsLink,
   runsLink,
   workflowsLink,
@@ -296,6 +298,7 @@ export function ApplicationCards({
   health: EnvironmentHealth;
 }) {
   const environment = project.environments.find((candidate) => candidate.id === ids.environmentId);
+  const dayBefore = useDayBefore(ids, health);
   return (
     <section
       id="applications"
@@ -391,33 +394,10 @@ export function ApplicationCards({
                       Régénérez le projet pour la révision 2 de l'API d'administration.
                     </p>
                   ) : (
-                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-                      <dt className="text-muted-foreground">Lancés 24 h</dt>
-                      <dd className="font-mono tabular-nums">
-                        {state?.figures?.recent ? formatCount(state.figures.recent.runs) : "—"}
-                      </dd>
-                      <dt className="text-muted-foreground">Échecs 24 h</dt>
-                      <dd>
-                        <span
-                          className={cn(
-                            "font-mono tabular-nums",
-                            (state?.figures?.recent?.failed ?? 0) > 0 && "text-status-failed",
-                          )}
-                        >
-                          {state?.figures?.recent ? formatCount(state.figures.recent.failed) : "—"}
-                        </span>
-                        {state?.figures?.lastFailedAt && (
-                          <span className="text-xs text-muted-foreground">
-                            {" "}
-                            dernier <Time value={state.figures.lastFailedAt} />
-                          </span>
-                        )}
-                      </dd>
-                      <dt className="text-muted-foreground">Runs actifs</dt>
-                      <dd className="font-mono tabular-nums">
-                        {state?.figures ? formatCount(state.figures.active) : "—"}
-                      </dd>
-                    </dl>
+                    <ApplicationTiles
+                      figures={state?.figures ?? null}
+                      before={dayBefore(application.id)}
+                    />
                   )}
                 </>
               )}
@@ -429,68 +409,149 @@ export function ApplicationCards({
   );
 }
 
+/** What the workflows of an application did, as the project counted them. */
+type Figures = NonNullable<EnvironmentHealth["applications"][number]["figures"]>;
+
 /**
- * What the Flux will draw, counted from its own graph: the APIs deployed here that describe
- * themselves, their workflows, the events between them (a declared event nothing uses is not
- * drawn, nor counted); what comes later.
+ * The runs each API's workflows started in the window before the last `hours` of the project,
+ * and those of them that failed: what its tiles compare with (P6 B of the big test, until the
+ * statistics of the admin API draw them hour by hour). Revision 3 counts the runs of a window by
+ * workflow, which the description of each API gives to it. The window goes back by five minutes
+ * at a time: its counts barely move, and the page does not read them at every check.
  */
-export function FluxAndResources({
-  ids,
-  project,
-  environment,
-}: {
-  ids: EnvironmentPlace;
-  project: Project;
-  environment: Environment;
-}) {
+function useDayBefore(ids: EnvironmentPlace, health: EnvironmentHealth) {
+  const environment = health.environment;
+  const recent = environment.state === "up" ? environment.recent : null;
+  const enabled = environment.state === "up" && environment.revision >= 3 && recent !== null;
+  const hours = (recent?.hours ?? 24) * 3_600_000;
+  const step = 5 * 60_000;
+  const to = Math.floor((Date.parse(health.checkedAt) - hours) / step) * step;
+  const window = { from: new Date(to - hours).toISOString(), to: new Date(to).toISOString() };
+  const options = { query: { enabled, retry: false, staleTime: step } };
+  const started = useReadEnvironmentRunFacets(ids.projectId, ids.environmentId, window, options);
+  const failed = useReadEnvironmentRunFacets(
+    ids.projectId,
+    ids.environmentId,
+    { ...window, status: "failed" },
+    options,
+  );
   const plan = useReadEnvironmentPlan(ids.projectId, ids.environmentId, {
-    query: { retry: false, staleTime: 60_000 },
+    query: { enabled, retry: false, staleTime: 60_000 },
   });
-  const graph = fluxGraph({
-    applications: project.applications,
-    environment,
-    plan: plan.data,
-    workflows: undefined,
-    health: undefined,
-  });
-  const described = graph.boxes.filter((box) => box.kind === "api" && box.described).length;
+  return (applicationId: string) => {
+    const workflows = plan.data?.applications.find(
+      (application) => application.applicationId === applicationId,
+    )?.plan?.workflows;
+    if (!started.data || !failed.data || !workflows) {
+      return undefined;
+    }
+    const sum = (counts: Record<string, number>) =>
+      workflows.reduce((total, workflow) => total + (counts[workflow.slug] ?? 0), 0);
+    return {
+      hours: recent!.hours,
+      runs: sum(started.data.workflow),
+      failed: sum(failed.data.workflow),
+    };
+  };
+}
+
+/** The window before, as a sentence ends with it: « la veille », or « les 6 h d'avant ». */
+function beforeOf(hours: number) {
+  return hours === 24 ? "la veille" : `les ${hours} h d'avant`;
+}
+
+/**
+ * How a count moved from the window before: « +56 sur la veille », « comme la veille ». More
+ * failures than before reads in the colour of a failure, fewer in that of a success; the runs
+ * started are neither good nor bad.
+ */
+function Change({
+  now,
+  before,
+  hours,
+  worse,
+}: {
+  now: number;
+  before: number;
+  hours: number;
+  worse?: boolean;
+}) {
+  const difference = now - before;
+  const sign = difference > 0 ? "+" : "−";
   return (
-    <div className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-2">
-      <section aria-labelledby="flux" className="flex flex-col gap-1 rounded-xl border bg-card p-4">
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 id="flux" className="text-base font-semibold">
-            Flux
-          </h2>
-          <Link {...fluxLink(ids)} className={cn("hit-area text-sm", sentenceLink)}>
-            Ouvrir le flux
-          </Link>
-        </div>
-        <p className="min-h-5 text-sm text-muted-foreground">
-          {plan.data === undefined
-            ? plan.isError
-              ? "Les descriptions des API n'ont pas pu se lire."
-              : "Lecture des descriptions…"
-            : described === 0
-              ? "Aucune API ne se décrit encore : régénérez le projet pour sa révision 2."
-              : `${countOf(described, "application décrite", "applications décrites")} · ${countOf(graph.rows.size, "workflow")} · ${countOf(graph.events.length, "événement")}`}
+    <span
+      className={cn(
+        worse && difference > 0 && "text-status-failed",
+        worse && difference < 0 && "text-status-completed",
+      )}
+    >
+      {difference === 0
+        ? `comme ${beforeOf(hours)}`
+        : `${sign}${formatCount(Math.abs(difference))} sur ${beforeOf(hours)}`}
+    </span>
+  );
+}
+
+/** A tile of an application: a label, its count, and what to compare it with. */
+function SmallTile({
+  label,
+  value,
+  tone,
+  children,
+}: {
+  label: string;
+  value: string;
+  tone?: string | false | undefined;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col rounded-lg border px-2.5 py-2">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className={cn("font-mono text-lg font-semibold tabular-nums", tone)}>{value}</dd>
+      {/* Kept from the start: the tiles keep their height as the counts of the day before come. */}
+      <dd className="min-h-4 text-xs text-muted-foreground">{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * What the workflows of an API did, in three tiles: the runs started and failed in the last hours,
+ * each with how it moved from the window before when the project can count it, and its active
+ * runs. When it last failed, under them.
+ */
+function ApplicationTiles({
+  figures,
+  before,
+}: {
+  figures: Figures | null;
+  before: { hours: number; runs: number; failed: number } | undefined;
+}) {
+  const recent = figures?.recent ?? null;
+  const hours = recent?.hours ?? 24;
+  return (
+    <div className="flex flex-col gap-2">
+      <dl className="grid auto-rows-fr grid-cols-3 gap-2">
+        <SmallTile label={`Lancés ${hours} h`} value={recent ? formatCount(recent.runs) : "—"}>
+          {recent && before && <Change now={recent.runs} before={before.runs} hours={hours} />}
+        </SmallTile>
+        <SmallTile
+          label={`Échecs ${hours} h`}
+          value={recent ? formatCount(recent.failed) : "—"}
+          tone={recent !== null && recent.failed > 0 && "text-status-failed"}
+        >
+          {recent && before && (
+            <Change now={recent.failed} before={before.failed} hours={hours} worse />
+          )}
+        </SmallTile>
+        <SmallTile label="Actifs" value={figures ? formatCount(figures.active) : "—"}>
+          en ce moment
+        </SmallTile>
+      </dl>
+      {figures?.lastFailedAt && (
+        <p className="text-xs text-muted-foreground">
+          Dernier échec <Time value={figures.lastFailedAt} />
         </p>
-      </section>
-      <section
-        aria-labelledby="resources"
-        className="flex flex-col gap-1 rounded-xl border border-dashed p-4"
-      >
-        <div className="flex items-center gap-2">
-          <h2 id="resources" className="text-base font-semibold">
-            Ressources
-          </h2>
-          <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">
-            À venir
-          </span>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Mémoire, processeur, réseau et journaux de chaque application.
-        </p>
-      </section>
+      )}
     </div>
   );
 }

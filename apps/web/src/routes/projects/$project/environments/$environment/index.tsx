@@ -7,7 +7,6 @@ import { LoadError, Loading, MissingEnvironment, StaleNotice } from "#src/compon
 import { LocalLink, useLocalKey } from "#src/components/local-link";
 import {
   ApplicationCards,
-  FluxAndResources,
   HealthBand,
   RunsByApplication,
 } from "#src/components/overview/environment-blocks";
@@ -195,7 +194,6 @@ function EnvironmentPage() {
               environmentName={environment.name}
               health={data}
             />
-            <FluxAndResources ids={ids} project={project} environment={environment} />
           </div>
         )}
       </PageBody>

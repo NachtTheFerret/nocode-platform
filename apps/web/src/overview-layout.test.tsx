@@ -12,10 +12,11 @@ import {
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
   getReadEnvironmentHealthMockHandler,
+  getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
 import type { AdminWorkflows } from "#src/api/generated/api.schemas";
 import { setPreferences } from "#src/lib/preferences";
-import { engine, healthFrom, manyRuns, project, up, workflows } from "#src/test-fixtures";
+import { engine, healthFrom, manyRuns, project, run, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 /** Five workflows, one of them with three kinds of active runs: as wide as a table gets. */
@@ -32,6 +33,9 @@ const five: AdminWorkflows = {
   ],
 };
 
+/** The failed runs: as many as the health counts in its last hours. */
+const failures = manyRuns(9);
+
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   getReadEnvironmentHealthMockHandler(
@@ -43,7 +47,9 @@ const worker = mockApi(
   ),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(five),
-  getListEnvironmentRunsMockHandler(manyRuns(8)),
+  getListEnvironmentRunsMockHandler(failures),
+  // Each failure reads its run, for the step it failed at.
+  getReadEnvironmentRunMockHandler(run),
 );
 
 const page = `/projects/boutique/environments/local`;
@@ -78,6 +84,12 @@ async function overview(textSize?: "large") {
 }
 
 const box = (element: Element) => element.getBoundingClientRect();
+/** Where the text of `element` is drawn: inside its padding. */
+const textBox = (element: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return range.getBoundingClientRect();
+};
 /** How many columns the children of `grid` take: their distinct left edges. */
 const columnsOf = (grid: Element) =>
   new Set([...grid.children].map((child) => Math.round(box(child).left))).size;
@@ -155,7 +167,7 @@ describe("the engine of the database page", () => {
 });
 
 describe("the last failures of the overview", () => {
-  it("take the width of the page, in two columns on a laptop rather than a long line each", async () => {
+  it("take the width of the page, a failure a line", async () => {
     await screenOf(1440);
     const screen = await overview();
     const failures = region(screen, "Derniers échecs");
@@ -163,30 +175,39 @@ describe("the last failures of the overview", () => {
     expect(Math.round(box(failures).width)).toBe(
       Math.round(box(screen.getByRole("region", { name: "Santé" }).element()).width),
     );
-    expect(columnsOf(failures.querySelector("ul")!)).toBe(2);
+    expect(columnsOf(failures.querySelector("ul")!)).toBe(1);
   });
 
   for (const [width, lines] of [
     [390, 2],
     [1440, 1],
   ] as const) {
-    it(`take ${lines} line${lines > 1 ? "s" : ""} each at ${width} px: the workflow, then when and how long`, async () => {
+    it(`take ${lines} line${lines > 1 ? "s" : ""} each at ${width} px: the workflow, its step, its error cut to its room, when`, async () => {
       await screenOf(width);
       const screen = await overview();
       const link = screen
         .getByRole("region", { name: "Derniers échecs" })
         .getByRole("link")
         .first();
+      await expect.element(link.getByTitle("answered 500")).toBeVisible();
       const slug = link.getByText("fulfill-order").element();
+      const error = link.getByTitle("answered 500").element();
       const when = link.element().querySelector("time")!;
 
+      // When it failed, at the end of the workflow's line.
+      expect(Math.abs(box(when).top - box(slug).top)).toBeLessThan(6);
+      expect(box(when).right).toBeGreaterThan(box(slug).right);
       if (lines === 2) {
-        expect(box(when).top).toBeGreaterThanOrEqual(box(slug).bottom);
+        expect(box(error).top).toBeGreaterThanOrEqual(box(slug).bottom);
         // Under the workflow, not under its icon.
-        expect(Math.round(box(when).left)).toBe(Math.round(box(slug).left));
+        expect(Math.round(textBox(error).left)).toBe(Math.round(box(slug).left));
       } else {
-        expect(Math.abs(box(when).top - box(slug).top)).toBeLessThan(6);
+        expect(Math.abs(box(error).top - box(slug).top)).toBeLessThan(6);
+        expect(box(error).left).toBeGreaterThan(box(slug).right);
+        expect(box(error).right).toBeLessThanOrEqual(box(when).left);
       }
+      // One line, whatever its length: the whole of it on hover.
+      expect(getComputedStyle(error).whiteSpace).toBe("nowrap");
     });
   }
 });
@@ -218,7 +239,7 @@ describe("the overview as it loads", () => {
         };
       worker.use(
         http.get("*/projects/:projectId/environments/:environmentId/engine", after(engine)),
-        http.get("*/projects/:projectId/environments/:environmentId/runs", after(manyRuns(8))),
+        http.get("*/projects/:projectId/environments/:environmentId/runs", after(failures)),
       );
       const screen = await renderApp(page);
       const heading = (name: string) => screen.getByRole("heading", { name, level: 2 }).element();
@@ -234,6 +255,32 @@ describe("the overview as it loads", () => {
       for (const [index, top] of now.entries()) {
         expect(Math.abs(top - before[index]!)).toBeLessThanOrEqual(20);
       }
+    });
+
+    it(`keeps each failure as tall as its error comes, at ${width} px`, async () => {
+      await screenOf(width);
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      onTestFinished(() => release());
+      worker.use(
+        http.get("*/projects/:projectId/environments/:environmentId/runs/:runId", async () => {
+          await held;
+          return HttpResponse.json(run);
+        }),
+      );
+      const screen = await overview();
+      const failures = region(screen, "Derniers échecs");
+      const height = Math.round(box(failures).height);
+
+      release();
+      // Every failure with its step and its error.
+      await expect
+        .poll(() => failures.querySelectorAll('[title="answered 500"]').length)
+        .toBe(failures.querySelectorAll("li").length);
+
+      expect(Math.round(box(failures).height)).toBe(height);
     });
   }
 });
@@ -259,7 +306,7 @@ describe("the motion of the overview", () => {
     worker.use(
       http.get("*/projects/:projectId/environments/:environmentId/runs", async () => {
         await held;
-        return HttpResponse.json(manyRuns(8));
+        return HttpResponse.json(failures);
       }),
     );
     /** The blocks whose data fades in now, by their heading: their loading lines left out. */

@@ -9,11 +9,18 @@ import {
   getReadEnvironmentEngineMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
+  getReadEnvironmentRunFacetsMockHandler,
+  getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
-import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import type {
+  AdminRunFacets,
+  EnvironmentHealth,
+  EnvironmentPlan,
+  Project,
+} from "#src/api/generated/api.schemas";
 import { databaseLink } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
-import { engine, health, LOCAL, MAIN_API, project, runs, workflows } from "#src/test-fixtures";
+import { engine, health, LOCAL, MAIN_API, project, run, runs, workflows } from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
 
 const SHIPPING = "0198f0b2-0000-7000-8000-0000000000e1";
@@ -65,12 +72,48 @@ const local: EnvironmentHealth = {
   },
 };
 
+/** Local, read by an API of revision 3: it counts the runs of a window by workflow. */
+const revision3: EnvironmentHealth = {
+  ...local,
+  environment: {
+    ...(local.environment as Extract<typeof local.environment, { state: "up" }>),
+    revision: 3,
+  },
+};
+
+/** What API principale says it runs: two workflows; Expéditions describes none here. */
+const apiPlan: EnvironmentPlan = {
+  applications: [
+    {
+      applicationId: MAIN_API,
+      source: "live",
+      readAt: "2026-11-12T09:00:00.000Z",
+      plan: {
+        id: "api",
+        port: 3000,
+        serves: { root: true, modules: [] },
+        workflows: ["fulfill-order", "ship-order"].map((slug) => ({
+          slug,
+          name: slug,
+          version: 1,
+          inRequest: false,
+          versions: [
+            { version: 1, trigger: { type: "event", event: "order.paid" }, emits: [], waits: [] },
+          ],
+        })),
+        events: [{ name: "order.paid", label: null }],
+      },
+    },
+  ],
+};
+
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [boutique] }),
   getReadEnvironmentHealthMockHandler(local),
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
+  getReadEnvironmentRunMockHandler(run),
 );
 
 const page = "/projects/boutique/environments/local";
@@ -140,53 +183,112 @@ describe("the dashboard of an environment", () => {
     await expect.element(row).toHaveTextContent("API principale3122");
   });
 
-  it("counts what the Flux will draw, from the descriptions of the APIs: not an event nothing uses", async () => {
+  it("leaves the Flux to its own page, and shows no « Ressources » to come", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByRole("region", { name: "Applications" })).toBeVisible();
+
+    expect(screen.getByRole("region", { name: "Flux" }).elements()).toEqual([]);
+    expect(screen.getByRole("region", { name: "Ressources" }).elements()).toEqual([]);
+    expect(screen.getByText("Ouvrir le flux").elements()).toEqual([]);
+  });
+
+  it("counts what each API's workflows did in three tiles, each against the day before", async () => {
+    const asked: URLSearchParams[] = [];
     worker.use(
-      getReadEnvironmentPlanMockHandler({
-        applications: [
-          {
-            applicationId: MAIN_API,
-            source: "live",
-            readAt: "2026-11-12T09:00:00.000Z",
-            plan: {
-              id: "api",
-              port: 3000,
-              serves: { root: true, modules: [] },
-              workflows: [
-                {
-                  slug: "fulfill-order",
-                  name: "Préparer la commande",
-                  version: 1,
-                  inRequest: false,
-                  versions: [
-                    {
-                      version: 1,
-                      trigger: { type: "event", event: "order.paid" },
-                      emits: [],
-                      waits: [],
-                    },
-                  ],
-                },
-              ],
-              // Declared, and used by no workflow: the Flux draws no box for it.
-              events: [
-                { name: "order.created", label: null },
-                { name: "order.paid", label: null },
-              ],
-            },
-          },
-        ],
+      getReadEnvironmentHealthMockHandler(revision3),
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      getReadEnvironmentRunFacetsMockHandler(({ request }): AdminRunFacets => {
+        const search = new URL(request.url).searchParams;
+        asked.push(search);
+        // Another application's workflow counts for it, not for API principale.
+        return search.get("status") === "failed"
+          ? {
+              status: { failed: 9 },
+              workflow: { "fulfill-order": 4, "label-order": 5 },
+              version: {},
+            }
+          : {
+              status: {},
+              workflow: { "fulfill-order": 7, "ship-order": 2, "label-order": 40 },
+              version: {},
+            };
       }),
     );
     const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+    const tile = (label: string) =>
+      api.getByRole("term").filter({ hasText: label }).element().parentElement!;
 
-    await expect
-      .element(
-        screen
-          .getByRole("region", { name: "Flux" })
-          .getByText("1 application décrite · 1 workflow · 1 événement"),
-      )
-      .toBeVisible();
+    // Its 12 runs and 2 failures of the last 24 h: 9 and 4 the 24 h before.
+    await expect.element(api.getByText("+3 sur la veille")).toBeVisible();
+    expect(tile("Lancés 24").textContent).toBe("Lancés 24 h12+3 sur la veille");
+    expect(tile("Échecs 24").textContent).toBe("Échecs 24 h2−2 sur la veille");
+    expect(tile("Actifs").textContent).toBe("Actifs3en ce moment");
+    // Fewer failures than the day before: in the colour of a success.
+    expect(api.getByText("−2 sur la veille").element().className).toContain(
+      "text-status-completed",
+    );
+    await expect.element(api.getByText(/^Dernier échec /)).toBeVisible();
+    // The 24 h before the last 24 h of the check, by their start.
+    for (const search of asked) {
+      expect(search.get("from")).toBe("2026-11-08T10:00:00.000Z");
+      expect(search.get("to")).toBe("2026-11-09T10:00:00.000Z");
+    }
+    // The runs started, and those of them that failed.
+    expect(new Set(asked.map((search) => search.get("status")))).toEqual(new Set(["failed", null]));
+  });
+
+  it("colours more failures than the day before as a failure, and says a count that did not move", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision3),
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      getReadEnvironmentRunFacetsMockHandler(({ request }) => ({
+        status: {},
+        workflow: {
+          "fulfill-order": new URL(request.url).searchParams.get("status") === "failed" ? 1 : 12,
+        },
+        version: {},
+      })),
+    );
+    const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+
+    // The runs started: as many as the day before, in neither colour.
+    await expect.element(api.getByText("comme la veille")).toBeVisible();
+    expect(api.getByText("comme la veille").element().className).not.toContain("status");
+    expect(api.getByText("+1 sur la veille").element().className).toContain("text-status-failed");
+  });
+
+  it("compares with nothing when the project cannot count the runs of a window: before revision 3", async () => {
+    let read = false;
+    worker.use(
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      http.get("*/projects/:projectId/environments/:environmentId/runs/facets", () => {
+        read = true;
+        return HttpResponse.json({ status: {}, workflow: {}, version: {} });
+      }),
+    );
+    const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+
+    await expect.element(api.getByText("en ce moment")).toBeVisible();
+    expect(api.getByText(/la veille/).elements()).toEqual([]);
+    expect(read).toBe(false);
+  });
+
+  it("compares with nothing when the counts of the day before cannot be read", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision3),
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      http.get("*/projects/:projectId/environments/:environmentId/runs/facets", () =>
+        HttpResponse.json({ statusCode: 502, message: "down" }, { status: 502 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+
+    await expect.element(api.getByText("12")).toBeVisible();
+    expect(api.getByText(/la veille/).elements()).toEqual([]);
   });
 
   it("tells the outbox late from the same wait as the page of the database: not at 20 s", async () => {

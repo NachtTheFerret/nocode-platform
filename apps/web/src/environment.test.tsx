@@ -7,9 +7,10 @@ import {
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
   getReadEnvironmentHealthMockHandler,
+  getReadEnvironmentRunMockHandler,
 } from "#src/api/generated/api.msw";
 import { POLL_MS } from "#src/lib/polling";
-import { engine, healthFrom, project, RUN, runs, up, workflows } from "#src/test-fixtures";
+import { engine, healthFrom, project, RUN, run, runs, up, workflows } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const worker = mockApi(
@@ -18,6 +19,8 @@ const worker = mockApi(
   getReadEnvironmentEngineMockHandler(engine),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
+  // Each failure of the dashboard reads its run, for the step it failed at.
+  getReadEnvironmentRunMockHandler(run),
 );
 
 const page = `/projects/boutique/environments/local`;
@@ -149,6 +152,59 @@ describe("the overview of an environment", () => {
       .element(screen.getByRole("region", { name: "Derniers échecs" }).getByRole("link").first())
       .toBeVisible();
     expect(asked).toContain("status=failed");
+  });
+
+  it("lists its last ten failures, each with its workflow, the step it failed at and its error, whole on hover", async () => {
+    let asked = "";
+    worker.use(
+      getListEnvironmentRunsMockHandler(({ request }) => {
+        asked = new URL(request.url).search;
+        return { runs: [runs.runs[0]!], next: null };
+      }),
+    );
+    const screen = await renderApp(page);
+    const line = screen.getByRole("region", { name: "Derniers échecs" }).getByRole("link");
+
+    // Its parts are boxes of their own: a reader may put a space between them.
+    await expect
+      .element(line)
+      .toHaveAccessibleName(/^fulfill-order\s*, à l'étape label\s*:\s*answered 500/);
+    // Cut to its line, the whole of it on hover.
+    await expect.element(line.getByTitle("answered 500")).toHaveTextContent("answered 500");
+    expect(new URLSearchParams(asked).get("limit")).toBe("10");
+  });
+
+  it("takes the error of the run when no step failed", async () => {
+    worker.use(
+      getListEnvironmentRunsMockHandler({ runs: [runs.runs[0]!], next: null }),
+      getReadEnvironmentRunMockHandler({
+        ...run,
+        steps: run.steps.filter((step) => step.status !== "failed"),
+      }),
+    );
+    const screen = await renderApp(page);
+    const line = screen.getByRole("region", { name: "Derniers échecs" }).getByRole("link");
+
+    await expect
+      .element(line)
+      .toHaveAccessibleName(
+        /^fulfill-order\s*:\s*POST https:\/\/carrier\.example\/labels answered 500/,
+      );
+  });
+
+  it("says the workflow and the time of a failure whose run it cannot read, and leads to it", async () => {
+    worker.use(
+      getListEnvironmentRunsMockHandler({ runs: [runs.runs[0]!], next: null }),
+      http.get("*/projects/:projectId/environments/:environmentId/runs/:runId", () =>
+        HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const line = screen.getByRole("region", { name: "Derniers échecs" }).getByRole("link");
+
+    await expect.element(line.getByText("fulfill-order")).toBeVisible();
+    await expect.element(line).toHaveAttribute("href", `${page}/runs/${RUN}`);
+    expect(line.getByText(/answered/).elements()).toEqual([]);
   });
 
   it("says a project with no failure, rather than show an empty block", async () => {

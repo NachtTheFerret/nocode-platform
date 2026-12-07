@@ -21,7 +21,17 @@ const repository: Repository = {
 
 const SHIP_ORDER = "apps/api/src/orders/workflows/ship-order.workflow.ts";
 const EVENT = "apps/api/src/orders/events/order-created.event.ts";
+const CLOSE_ORDER = "apps/api/src/orders/workflows/close-order.workflow.ts";
 const files: Record<string, string> = {
+  [CLOSE_ORDER]: `import { Workflow } from "@repo/workflow";
+
+@Workflow({ slug: "close-order", trigger: { type: "manual" } })
+export class CloseOrderWorkflow {
+  async run(input: { order_id: string }) {
+    return { order_id: input.order_id, closed: true };
+  }
+}
+`,
   [SHIP_ORDER]: `import { emit, group, rollback, sleep, Step } from "@repo/workflow";
 import { httpRequest } from "@repo/workflow/runtime";
 
@@ -259,6 +269,23 @@ describe("the pile of a workflow", () => {
     // Beside it, not a button alone under the list.
     expect(button.left).toBeGreaterThan(line.right);
     expect(Math.abs(button.top + button.height / 2 - (line.top + line.height / 2))).toBeLessThan(4);
+  });
+
+  it("shows what a workflow gives back as code, in the colours of the editor", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(CLOSE_ORDER);
+    await screen.getByRole("button", { name: /^Rendre/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Rendre · Rendre" });
+    await expect.element(drawer).toBeVisible();
+    const value = () => drawer.element().querySelector("dd code");
+    await expect
+      .poll(() => value()?.textContent)
+      .toBe("{ order_id: input.order_id, closed: true }");
+    // Read as an expression, an object and not a block: its names in colour once the highlighter
+    // is loaded.
+    await expect
+      .poll(() => value()?.querySelectorAll("span[style]").length ?? 0, { timeout: 5000 })
+      .toBeGreaterThanOrEqual(3);
   });
 
   it("is the view a workflow opens in when none was chosen, each view named beside its icon", async () => {

@@ -466,6 +466,9 @@ describe("the projects of the platform and their environments", () => {
         name: "Boutique",
         icon: null,
         color: null,
+        description: "",
+        tags: [],
+        group: null,
         createdAt: expect.any(String),
         applications: [
           { id: expect.any(String), slug: "api", name: "API principale", type: "api", group: null },
@@ -1419,6 +1422,68 @@ describe("the projects of the platform and their environments", () => {
         .patch(`/projects/${(project as { id: string }).id}`)
         .send({ name: "Boutique", icon: "skull" })
         .expect(400);
+    });
+
+    it("keeps what the card of a project says, its description, its tags and its group, changed or taken away", async () => {
+      const { body: created } = await api()
+        .post("/projects")
+        .send({ name: "Boutique" })
+        .expect(201);
+      expect(created).toMatchObject({ description: "", tags: [], group: null });
+      const path = `/projects/${(created as { id: string }).id}`;
+
+      const { body: written } = await api()
+        .patch(path)
+        .send({
+          name: "Boutique",
+          description: "  La boutique en ligne.  ",
+          tags: [" client ", "e-commerce"],
+          group: "Clients",
+        })
+        .expect(200);
+      // Left out, they stay; emptied or null, they go.
+      const { body: renamed } = await api().patch(path).send({ name: "Boutique 2" }).expect(200);
+      const { body: cleared } = await api()
+        .patch(path)
+        .send({ name: "Boutique 2", description: "", tags: [], group: null })
+        .expect(200);
+
+      const card = {
+        description: "La boutique en ligne.",
+        tags: ["client", "e-commerce"],
+        group: "Clients",
+      };
+      expect(written).toMatchObject(card);
+      expect(renamed).toMatchObject(card);
+      expect(cleared).toMatchObject({ description: "", tags: [], group: null });
+    });
+
+    it("refuses a description too long, an empty or long tag, two tags alike, a ninth, an empty group", async () => {
+      const { body: project } = await api()
+        .post("/projects")
+        .send({ name: "Boutique" })
+        .expect(201);
+      const path = `/projects/${(project as { id: string }).id}`;
+
+      for (const refused of [
+        { description: "a".repeat(201) },
+        { tags: ["  "] },
+        { tags: ["a".repeat(25)] },
+        { tags: ["Client", "client"] },
+        { tags: Array.from({ length: 9 }, (_, index) => `tag ${index}`) },
+        { group: "  " },
+      ]) {
+        await api()
+          .patch(path)
+          .send({ name: "Boutique", ...refused })
+          .expect(400);
+      }
+      const { body: kept } = await api().get("/projects").expect(200);
+      expect(
+        (kept.projects as { id: string }[]).find(
+          (item) => item.id === (project as { id: string }).id,
+        ),
+      ).toMatchObject({ description: "", tags: [], group: null });
     });
 
     it("makes a project, its applications and its first environment in one go", async () => {

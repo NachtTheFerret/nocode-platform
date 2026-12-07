@@ -202,7 +202,37 @@ export const renameApplicationSchema = z.object({
   name: name("Donnez un nom à l'application"),
   group: applicationGroup.nullable().optional(),
 });
-export const renameProjectSchema = newProjectSchema.extend(appearance);
+/** What a project is for, on its card, where two lines show of it. */
+export const PROJECT_DESCRIPTION_MAX = 200;
+/** The most tags a project takes, each a word or two: chips on its card, not a text. */
+export const MAX_PROJECT_TAGS = 8;
+const TAG_MAX = 24;
+
+/**
+ * What the general settings say of a project besides its name, for its card on the home page:
+ * left out, each stays as it is; an empty description, no tag or a null group take it away.
+ */
+const about = {
+  description: z
+    .string()
+    .trim()
+    .max(PROJECT_DESCRIPTION_MAX, `${PROJECT_DESCRIPTION_MAX} caractères au plus`)
+    .optional(),
+  tags: z
+    .array(
+      z.string().trim().min(1, "Un tag vide").max(TAG_MAX, `${TAG_MAX} caractères au plus par tag`),
+    )
+    .max(MAX_PROJECT_TAGS, `${MAX_PROJECT_TAGS} tags au plus`)
+    // The filter of the home page reads them without case: « Client » and « client » are one.
+    .refine(
+      (tags) => new Set(tags.map((tag) => tag.toLocaleLowerCase("fr"))).size === tags.length,
+      "Deux tags identiques",
+    )
+    .optional(),
+  group: name("Donnez un nom au groupe").nullable().optional(),
+};
+
+export const renameProjectSchema = newProjectSchema.extend({ ...appearance, ...about });
 
 /**
  * What an environment deploys of an application: its address, and for an API its key; or nothing.
@@ -325,6 +355,12 @@ export const projectSchema = z.object({
   name: z.string(),
   icon: placeIconSchema.nullable(),
   color: placeColorSchema.nullable(),
+  /** What it is for, on its card; empty when none was written. */
+  description: z.string(),
+  /** In the order they were given. */
+  tags: z.array(z.string()),
+  /** The group of the home page it is filed in; none: on its own. */
+  group: z.string().nullable(),
   createdAt: z.iso.datetime({ offset: true }),
   /** In the order they were declared. */
   applications: z.array(applicationSchema),

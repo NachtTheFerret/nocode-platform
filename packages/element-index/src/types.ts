@@ -178,6 +178,28 @@ export interface DbOperation {
 }
 
 /**
+ * What a step written as a method does, statement by statement (P11 of the big test): the forms
+ * the reader knows, the rest as code. The engine journals and replays the step whole: an action
+ * has no status of its own in a run.
+ */
+export type StepAction = {
+  /** Its statements: a query and its check after it, or statements of code one after the other. */
+  at: Location;
+} &
+  /** A query of the subset, with what it does when no row comes back (`noRow`). */
+  (
+    | { kind: "database"; database: DbOperation }
+    /** `POST https://carrier.example/labels`, and what it sends. */
+    | { kind: "http"; detail?: string; request: HttpRequest }
+    /** An event given by its definition is a reference until the project names it. */
+    | { kind: "emit"; event?: string; reference?: Reference }
+    /** What the step returns, when the value only reads names. */
+    | { kind: "return"; value: string }
+    /** Statements one after the other that the reader does not know. */
+    | { kind: "code" }
+  );
+
+/**
  * What a workflow does, in the order of its code: its calls to the engine (each with its key),
  * its conditions, loops, failures and answer, and the rest as code. It is written as plain code:
  * steps as methods `@Step`, the rest imported (ADR 0023).
@@ -258,6 +280,11 @@ export type KeyedNode = {
       inputs?: StepInputs;
       /** What a step written as a method does in the database, when it is one query. */
       database?: DbOperation;
+      /**
+       * What its method does, action by action, when it does more than one thing (a check after
+       * a query counts as one); none when its row says it already: one call, one query, code.
+       */
+      actions?: StepAction[];
       /** What its function emits, inside it: a transaction's emissions leave with its writes. */
       emits?: string[];
       /** Events it emits given by their definition, until the project names them. */

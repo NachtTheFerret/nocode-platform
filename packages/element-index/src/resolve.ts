@@ -1,5 +1,5 @@
 import { placeOf, withoutExtension } from "./places";
-import type { IndexedWorkflow, OutlineNode, Reference } from "./types";
+import type { IndexedWorkflow, OutlineNode, Reference, StepAction } from "./types";
 import { walkOutline } from "./workflow";
 
 /** What resolving needs of an element: the index of a branch, or what the API gives of it. */
@@ -91,12 +91,25 @@ export function resolveWorkflow<Workflow extends IndexedWorkflow>(
           const tableName = node.database
             ? tableOf(workflow.path, node.database.table, elements)?.name
             : undefined;
+          // Its actions say their tables and events as its row does (P11).
+          const actions = node.actions?.map((action): StepAction => {
+            if (action.kind === "emit") {
+              const event = action.event ?? eventOf(action.reference);
+              return event === undefined ? action : { ...action, event };
+            }
+            if (action.kind !== "database") return action;
+            const name = tableOf(workflow.path, action.database.table, elements)?.name;
+            return name === undefined
+              ? action
+              : { ...action, database: { ...action.database, tableName: name } };
+          });
           return {
             ...node,
             ...(emits.length > 0 ? { emits } : {}),
             ...(node.database && tableName !== undefined
               ? { database: { ...node.database, tableName } }
               : {}),
+            ...(actions ? { actions } : {}),
             ...(slug !== undefined && called !== undefined
               ? {
                   fullKey: node.fullKey.replace(called, `${slug}.${node.calls?.method}`),

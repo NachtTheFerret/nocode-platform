@@ -108,11 +108,17 @@ export function BranchMenu({
   workspace,
   branch,
   onBranch,
+  change = false,
 }: {
   project: Project;
   workspace: Workspace;
   branch: string;
   onBranch: (branch: string) => void;
+  /**
+   * « Changer de branche » in place of the button that names the branch: the home of the editor
+   * says the branch above it (V3-accueil).
+   */
+  change?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -305,17 +311,23 @@ export function BranchMenu({
           else close();
         }}
       >
-        <Popover.Trigger
-          ref={trigger}
-          render={
-            <Button variant="outline" size="sm" className="w-full justify-start font-normal" />
-          }
-          aria-label={`Branche : ${branch}`}
-        >
-          <GitBranch aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-left font-mono">{branch}</span>
-          <ChevronsUpDown aria-hidden className="text-muted-foreground" />
-        </Popover.Trigger>
+        {change ? (
+          <Popover.Trigger ref={trigger} render={<Button variant="outline" size="sm" />}>
+            <GitBranch aria-hidden /> Changer de branche
+          </Popover.Trigger>
+        ) : (
+          <Popover.Trigger
+            ref={trigger}
+            render={
+              <Button variant="outline" size="sm" className="w-full justify-start font-normal" />
+            }
+            aria-label={`Branche : ${branch}`}
+          >
+            <GitBranch aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-left font-mono">{branch}</span>
+            <ChevronsUpDown aria-hidden className="text-muted-foreground" />
+          </Popover.Trigger>
+        )}
         <PopoverPopup
           label="Branches"
           initialFocus={field}

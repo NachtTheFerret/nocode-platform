@@ -6,6 +6,7 @@ import {
   getPreferences,
   PREFERENCES_KEY,
   preferencesSchema,
+  rememberFile,
   resetPreferences,
   resetTablePreferences,
   setPreferences,
@@ -59,6 +60,28 @@ describe("the preferences", () => {
         tables: { runs: { sizes: { id: 140, workflow: -3, status: "x" } } },
       }).tables.runs?.sizes,
     ).toEqual({ id: 140 });
+  });
+
+  it("keep the files opened last in each project, the latest first, once each, six at most", () => {
+    for (const file of ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "b.ts", "g.ts"]) {
+      rememberFile("shop", file);
+    }
+    rememberFile("blog", "README.md");
+    expect(getPreferences().recentFiles).toEqual({
+      shop: ["g.ts", "b.ts", "f.ts", "e.ts", "d.ts", "c.ts"],
+      blog: ["README.md"],
+    });
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!).recentFiles.blog).toEqual([
+      "README.md",
+    ]);
+  });
+
+  it("drop a list of files that does not read, and keep the others", () => {
+    expect(
+      preferencesSchema.parse({
+        recentFiles: { shop: ["a.ts", 3], blog: "README.md", docs: ["guide.md"] },
+      }).recentFiles,
+    ).toEqual({ docs: ["guide.md"] });
   });
 
   it("keep the layout of each table apart", () => {

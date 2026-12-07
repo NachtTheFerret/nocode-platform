@@ -1,0 +1,292 @@
+// The home of the editor, when no file is open (V3-accueil, P18 of the big test): the branch and
+// what follows it, the changes waiting on it, the files opened last in the project, what one can
+// create there, and the keys to know.
+import "./styles.css";
+import { HttpResponse, http } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
+
+import type { Project, Repository } from "#src/api/generated/api.schemas";
+import { keyLabel, KEYMAP } from "#src/lib/keymap";
+import { getPreferences, PREFERENCES_KEY } from "#src/lib/preferences";
+import { linkedRepository, project as fixture } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+const SHA = "a".repeat(40);
+const SOON = { timeout: 5000 };
+
+const ORDER = "apps/api/src/billing/label-order.ts";
+const ADDED = "apps/api/src/billing/label-print.ts";
+const SHIP = "apps/api/src/orders/ship-order.workflow.ts";
+const PRODUCTS = "packages/db/src/tables/products.table.ts";
+
+const repository: Repository = {
+  ...linkedRepository,
+  workspace: {
+    defaultBranch: "main",
+    branches: [
+      { name: "main", head: HEAD },
+      { name: "feature/notify", head: HEAD },
+    ],
+  },
+};
+
+/** Production runs main, protected or not as a test needs. */
+let project: Project;
+const withProduction = (isProtected: boolean): Project => ({
+  ...fixture,
+  environments: fixture.environments.map((environment) =>
+    environment.slug === "production"
+      ? { ...environment, branch: "main", protected: isProtected }
+      : environment,
+  ),
+});
+
+const file = (path: string) => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  type: "file" as const,
+  size: 12,
+});
+const folder = (path: string) => ({ ...file(path), type: "folder" as const, size: null });
+const trees: Record<string, ReturnType<typeof file | typeof folder>[]> = {
+  "": [folder("apps"), file("README.md")],
+  apps: [folder("apps/api")],
+  "apps/api": [folder("apps/api/src")],
+  "apps/api/src": [folder("apps/api/src/billing")],
+  "apps/api/src/billing": [file(ORDER)],
+};
+
+/** The drafts of each branch, by kind. */
+let drafts: Record<string, { path: string; kind: "added" | "modified" | "deleted" }[]>;
+/** The executor does not answer for the drafts. */
+let draftsDown: boolean;
+
+mockApi(
+  http.get("*/projects", () => HttpResponse.json({ projects: [project] })),
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/drafts", ({ request }) => {
+    if (draftsDown) {
+      return HttpResponse.json(
+        { statusCode: 503, problem: "executor_unavailable", message: "The executor is down" },
+        { status: 503 },
+      );
+    }
+    const branch = new URL(request.url).searchParams.get("branch")!;
+    return HttpResponse.json({
+      branch,
+      head: HEAD,
+      drafts: (drafts[branch] ?? []).map((draft) => ({
+        ...draft,
+        base: HEAD,
+        baseSha: draft.kind === "added" ? null : SHA,
+        updatedAt: "2026-12-07T10:00:00.000Z",
+        stale: false,
+        conflicted: false,
+      })),
+    });
+  }),
+  http.get("*/projects/:projectId/repository/drafts/file", () =>
+    HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 }),
+  ),
+  http.get("*/projects/:projectId/repository/index", () =>
+    HttpResponse.json({ branch: "main", head: HEAD, truncated: false, elements: [], problems: [] }),
+  ),
+  http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path") ?? "";
+    return HttpResponse.json({ branch: "main", path, entries: trees[path] ?? [] });
+  }),
+  http.get("*/projects/:projectId/repository/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    return HttpResponse.json({
+      branch: "main",
+      path,
+      sha: SHA,
+      commit: HEAD,
+      size: 12,
+      encoding: "utf-8",
+      content: "export {};\n",
+    });
+  }),
+);
+
+beforeEach(() => {
+  project = withProduction(false);
+  drafts = {};
+  draftsDown = false;
+});
+
+const editor = "/projects/boutique/editor";
+
+/** The home, opened with these files as the ones opened last in the project. */
+function homeAfter(files: string[]) {
+  localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ recentFiles: { [project.id]: files } }));
+  return renderApp(editor, { keepPreferences: true });
+}
+
+describe("the home of the editor", () => {
+  it("says the branch, by default and followed by Production, and changes it from its button", async () => {
+    const screen = await renderApp(editor);
+    const branch = screen.getByRole("region", { name: "Branche main" });
+    await expect
+      .element(branch.getByText("Branche par défaut du dépôt · suivie par Production"))
+      .toBeVisible();
+
+    await branch.getByRole("button", { name: "Changer de branche" }).click();
+    const list = screen.getByRole("listbox", { name: "Branches" });
+    await expect.element(list).toBeVisible();
+    // The search field has the focus.
+    await userEvent.keyboard("notify");
+    await list.getByRole("option", { name: "feature/notify" }).click();
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({
+        branch: "feature/notify",
+      });
+    const other = screen.getByRole("region", { name: "Branche feature/notify" });
+    await expect.element(other.getByText("Aucun environnement ne la suit.")).toBeVisible();
+  });
+
+  it("lists the changes waiting on the branch, opens them in Changements, and opens each file", async () => {
+    drafts = {
+      main: [
+        { path: ORDER, kind: "modified" },
+        { path: ADDED, kind: "added" },
+      ],
+    };
+    const screen = await renderApp(editor);
+    const changes = screen.getByRole("region", { name: "Changements en attente · 2" });
+    const links = changes.getByRole("link");
+    await expect.element(links.nth(0)).toHaveAccessibleName(/^Modifié : label-order\.ts/);
+    await expect
+      .element(links.nth(0).getByText("apps/api/src/billing", { exact: true }))
+      .toBeVisible();
+    await expect.element(links.nth(1)).toHaveAccessibleName(/^Ajouté : label-print\.ts/);
+
+    await changes.getByRole("button", { name: "Ouvrir les changements" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Changements sur main" });
+    await expect.element(dialog).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    await links.nth(1).click();
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({
+        branch: "main",
+        path: ADDED,
+      });
+  });
+
+  it("says the changes could not be read, rather than none", async () => {
+    draftsDown = true;
+    const screen = await renderApp(editor);
+    const changes = screen.getByRole("region", { name: "Changements en attente", exact: true });
+    await expect
+      .element(changes.getByText(/^Les brouillons de la branche n'ont pas pu se lire\./), SOON)
+      .toBeVisible();
+    await expect.element(changes.getByText("Aucun changement en attente.")).not.toBeInTheDocument();
+  });
+
+  it("says when nothing waits on the branch, nor was opened in the project", async () => {
+    const screen = await renderApp(editor);
+    const changes = screen.getByRole("region", { name: "Changements en attente · 0" });
+    await expect.element(changes.getByText("Aucun changement en attente.")).toBeVisible();
+    await expect
+      .element(changes.getByRole("button", { name: "Ouvrir les changements" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Récemment ouverts" })
+          .getByText("Les fichiers que vous ouvrirez dans ce projet viendront ici."),
+      )
+      .toBeVisible();
+  });
+
+  it("lists the files opened in the project, the latest first", async () => {
+    const screen = await renderApp(`${editor}?path=${ORDER}`);
+    await expect
+      .element(screen.getByRole("heading", { name: "label-order.ts", level: 1 }), SOON)
+      .toBeVisible();
+    await screen.getByRole("treeitem", { name: "README.md", exact: true }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "README.md", level: 1 }), SOON)
+      .toBeVisible();
+    expect(getPreferences().recentFiles[project.id]).toEqual(["README.md", ORDER]);
+
+    screen.router.history.push(editor);
+    const recent = screen.getByRole("region", { name: "Récemment ouverts" });
+    const links = recent.getByRole("link");
+    await expect.element(links).toHaveLength(2);
+    await expect.element(links.nth(0).getByText("README.md", { exact: true })).toBeVisible();
+    await expect.element(links.nth(0).getByText("racine du dépôt", { exact: true })).toBeVisible();
+    await expect.element(links.nth(1).getByText("label-order.ts", { exact: true })).toBeVisible();
+    await expect
+      .element(links.nth(1).getByText("apps/api/src/billing", { exact: true }))
+      .toBeVisible();
+  });
+
+  it("names the kind of an element file opened last, and opens it", async () => {
+    const screen = await homeAfter([SHIP, PRODUCTS]);
+    const recent = screen.getByRole("region", { name: "Récemment ouverts" });
+    const workflow = recent.getByRole("link", { name: /^ship-order\.workflow\.ts/ });
+    await expect.element(workflow.getByText("Workflow", { exact: true })).toBeVisible();
+    const table = recent.getByRole("link", { name: /^products\.table\.ts/ });
+    await expect.element(table.getByText("Table", { exact: true })).toBeVisible();
+
+    await table.click();
+    await expect
+      .poll(() => screen.router.state.location.search)
+      .toEqual({
+        branch: "main",
+        path: PRODUCTS,
+      });
+  });
+
+  it("creates a workflow, and recalls the keys to know", async () => {
+    const screen = await renderApp(editor);
+    await screen
+      .getByRole("region", { name: "Créer" })
+      .getByRole("button", { name: "Nouveau workflow" })
+      .click();
+    await expect.element(screen.getByRole("dialog", { name: "Nouveau workflow" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    const keys = screen.getByRole("region", { name: "Raccourcis" });
+    for (const [shortcut, label] of [
+      [KEYMAP.palette, "Aller à…"],
+      [KEYMAP.searchFiles, "Chercher dans les fichiers"],
+      [KEYMAP.shortcuts, "Tous les raccourcis"],
+    ] as const) {
+      await expect.element(keys.getByText(keyLabel(shortcut.keys), { exact: true })).toBeVisible();
+      await expect.element(keys.getByText(label, { exact: true })).toBeVisible();
+    }
+  });
+
+  it("creates nothing on a protected branch, nor opens its changes", async () => {
+    project = withProduction(true);
+    drafts = { main: [{ path: ORDER, kind: "modified" }] };
+    const screen = await renderApp(editor);
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Branche main" })
+          .getByText(
+            "Branche par défaut du dépôt · suivie par Production · protégée : elle s'ouvre en lecture seule",
+          ),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Créer" })
+          .getByRole("button", { name: "Nouveau workflow" }),
+      )
+      .toBeDisabled();
+    await expect
+      .element(screen.getByRole("button", { name: "Ouvrir les changements" }))
+      .toBeDisabled();
+  });
+});

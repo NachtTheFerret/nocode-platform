@@ -439,6 +439,17 @@ accepté de le dire ainsi.
   en coche un. Des colonnes écrites autrement (sous un autre nom, calculées, étalées) restent à la
   vue Code. Ce que rend une écriture (`returning({ … })`) n'a pas encore ses cases : elles
   viennent ensuite.
+- **Lancer un workflow depuis le menu d'ajout** (V3-ajouter-etape) : « Appels » propose « Lancer
+  un workflow », et « Workflows du projet » chaque workflow de l'application qui démarre sur un de
+  ses événements, en un clic. « Lancer sans attendre » revient à émettre un événement : l'élément
+  écrit l'émission de celui sur lequel le workflow démarre, et son tiroir est celui d'une émission,
+  dont le contenu est l'entrée du workflow. Les autres workflows qui démarrent sur cet événement
+  partent aussi, ce que l'aperçu dit. « Lancer et attendre » attend son ajout au moteur. Les
+  cycles sont refusés : un workflow n'est pas proposé quand son événement ferait démarrer celui du
+  fichier ouvert, directement ou par ce qu'émettent ceux qu'il démarre, à toute profondeur (ce que
+  le code émet, comme l'index le lit). Un workflow qui démarre sur un événement d'un paquet, ou
+  écrit dans un paquet, attend que le menu propose ces événements. Appeler une fonction vient
+  ensuite : il faut que l'index lise les étapes d'une fonction et leurs paramètres.
 - **Les expressions dans les schémas** (P10 A des retours du grand test, le 7 décembre 2026) : la
   pile et l'organigramme lisent une expression comme son code, sauf ses opérateurs, qui passent en
   signes ou en mots. `===` et `==` sont « = », `!==` et `!=` « ≠ », `>`, `>=`, `<`, `<=` « > »,

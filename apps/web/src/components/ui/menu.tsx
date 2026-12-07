@@ -76,9 +76,11 @@ function scrollsThePage(event: KeyboardEvent) {
 function useClosedByPageScroll<
   Actions extends { close: () => void },
   Details extends { isCanceled: boolean },
->(onOpenChange?: (open: boolean, details: Details) => void) {
+>(onOpenChange?: (open: boolean, details: Details) => void, controlled?: boolean) {
   const actionsRef = useRef<Actions>(null);
-  const [open, setOpen] = useState(false);
+  const [opened, setOpen] = useState(false);
+  // Opened by its owner rather than by a trigger: as its owner says.
+  const open = controlled ?? opened;
   useEffect(() => {
     if (!open) {
       return;
@@ -159,15 +161,22 @@ export function MenuRoot<Payload>({
   return <Menu.Root {...props} modal={false} {...closing} />;
 }
 
-/** A `Popover.Root` that is not modal, and closes as the viewer scrolls the page. */
+/**
+ * A `Popover.Root` that is not modal, and closes as the viewer scrolls the page. Opened by a
+ * trigger, or by its owner (`open`), anchored then to what its popup names.
+ */
 export function PopoverRoot<Payload>({
   onOpenChange,
+  open,
   ...props
-}: Omit<Popover.Root.Props<Payload>, Managed>) {
+}: Omit<Popover.Root.Props<Payload>, Exclude<Managed, "open">>) {
   const closing = useClosedByPageScroll<Popover.Root.Actions, Popover.Root.ChangeEventDetails>(
     onOpenChange,
+    open,
   );
-  return <Popover.Root {...props} modal={false} {...closing} />;
+  return (
+    <Popover.Root {...props} {...(open === undefined ? {} : { open })} modal={false} {...closing} />
+  );
 }
 
 interface Placement {
@@ -203,8 +212,26 @@ export function MenuPopup({
   );
 }
 
-/** The popup of a `PopoverRoot`, after its trigger. */
-export function PopoverPopup({ align = "start", sideOffset = 6, className, children }: Placement) {
+/**
+ * The popup of a `PopoverRoot`, after its trigger, or after `anchor` when its owner opens it; the
+ * focus goes into it, or to `initialFocus`, and back to its trigger, or to `finalFocus`.
+ */
+export function PopoverPopup({
+  align = "start",
+  sideOffset = 6,
+  className,
+  anchor,
+  initialFocus,
+  finalFocus,
+  label,
+  children,
+}: Placement & {
+  anchor?: Popover.Positioner.Props["anchor"];
+  initialFocus?: Popover.Popup.Props["initialFocus"];
+  finalFocus?: Popover.Popup.Props["finalFocus"];
+  /** Its name, for a popup with no title. */
+  label?: string;
+}) {
   return (
     <Popover.Portal>
       <Popover.Backdrop className={BACKDROP} />
@@ -213,8 +240,16 @@ export function PopoverPopup({ align = "start", sideOffset = 6, className, child
         align={align}
         collisionPadding={8}
         className="z-50"
+        {...(anchor === undefined ? {} : { anchor })}
       >
-        <Popover.Popup className={cn(SURFACE, "p-2", className)}>{children}</Popover.Popup>
+        <Popover.Popup
+          aria-label={label}
+          className={cn(SURFACE, "p-2", className)}
+          {...(initialFocus === undefined ? {} : { initialFocus })}
+          {...(finalFocus === undefined ? {} : { finalFocus })}
+        >
+          {children}
+        </Popover.Popup>
       </Popover.Positioner>
     </Popover.Portal>
   );

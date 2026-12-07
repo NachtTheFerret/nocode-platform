@@ -364,6 +364,40 @@ ${body}
     ).toBeUndefined();
   });
 
+  it("reads the columns a read keeps of its row (« Champs gardés »), and its code when written otherwise", () => {
+    const read = (select: string) =>
+      databaseOf(
+        workflowWith(
+          `
+  @Step()
+  async order(orderId: string) {
+    const [row] = await this.db.select(${select}).from(ordersTable).where(eq(ordersTable.id, orderId)).limit(1);
+    return row;
+  }`,
+          "    await this.order(input.order_id);",
+        ),
+        "order",
+      );
+    // All of them: nothing more to say.
+    expect(read("")).toEqual(expect.not.objectContaining({ kept: expect.anything() }));
+    expect(read("{ total_cents: ordersTable.total_cents, id: ordersTable.id }")?.kept).toEqual([
+      "total_cents",
+      "id",
+    ]);
+    // Still a read of its table, its columns written otherwise: under another name, of another
+    // table, computed, spread, none at all.
+    for (const select of [
+      "{ orderId: ordersTable.id }",
+      "{ id: productsTable.id }",
+      "{ total: sql`sum(${ordersTable.total_cents})` }",
+      "{ ...columns }",
+      "{}",
+      "columns",
+    ]) {
+      expect(read(select)).toMatchObject({ operation: "read", kept: { code: select } });
+    }
+  });
+
   it("names the table of a step with the project, when one table of the package exports it", () => {
     const table = (path: string, local = "ordersTable") => ({
       path,

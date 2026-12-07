@@ -617,6 +617,62 @@ describe("the failure the writer writes when no row comes back", () => {
   });
 });
 
+describe("the columns a read keeps (« Champs gardés »)", () => {
+  const kept = (columns: readonly string[] | undefined) => (at: number) =>
+    ({ kind: "kept", at, columns }) as const;
+
+  it("keeps the columns chosen of its row, on one line or a line each, and all of them again", () => {
+    // In their order, each once.
+    const two = applied("order", kept(["total_cents", "id", "total_cents"]));
+    expect(lineWith(two, ".select(")).toBe(
+      ".select({ total_cents: ordersTable.total_cents, id: ordersTable.id })",
+    );
+    expect(databaseOf(two, "order")).toMatchObject({
+      operation: "read",
+      kept: ["total_cents", "id"],
+      noRow: { status: 404, message: "Unknown order" },
+    });
+    // Longer than a line, as the formatter writes it.
+    const five = ["id", "customer_email", "total_cents", "status", "created_at"];
+    const many = applied("order", kept(five), two);
+    expect(many).toContain(
+      `      .select({
+        id: ordersTable.id,
+        customer_email: ordersTable.customer_email,
+        total_cents: ordersTable.total_cents,
+        status: ordersTable.status,
+        created_at: ordersTable.created_at,
+      })
+      .from(ordersTable)
+`,
+    );
+    expect(databaseOf(many, "order")?.kept).toEqual(five);
+    expect(apply("order", kept(undefined), many)).toBe(STOCK);
+  });
+
+  it("changes the table of the columns kept with the others, and refuses one that lacks one", () => {
+    const two = applied("order", kept(["id", "total_cents"]));
+    const table = (local: string, columns?: readonly string[]) => (at: number) =>
+      ({ kind: "table", at, table: { local, from: "@repo/db" }, name: "carts", columns }) as const;
+    expect(lineWith(applied("order", table("cartsTable"), two), ".select(")).toBe(
+      ".select({ id: cartsTable.id, total_cents: cartsTable.total_cents })",
+    );
+    expect(apply("order", table("cartsTable", ["id", "total"]), two)).toEqual({
+      refused: "La table carts n'a pas la colonne total_cents : retirez-la d'abord de l'étape.",
+    });
+  });
+
+  it("refuses a read that keeps nothing, a column that is no name, and a step that is no read", () => {
+    expect(apply("order", kept([]))).toEqual({ refused: "Une lecture garde au moins un champ." });
+    expect(apply("order", kept(["total cents"]))).toEqual({
+      refused: "« total cents » n'est pas le nom d'une colonne.",
+    });
+    expect(apply("mark", kept(["id"]))).toEqual({
+      refused: "Les champs gardés sont ceux d'une lecture.",
+    });
+  });
+});
+
 describe("the code of a step written as a method (« Formulaire | Code »)", () => {
   const method = (code: string) => (at: number) => ({ kind: "method", at, code }) as const;
   const methodOf = (text: string, key: string) => stepsOf(text).get(key)!.method!;

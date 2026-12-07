@@ -171,6 +171,12 @@ export interface DbOperation {
   /** Insert and update: the columns it writes, `.values({ … })` or `.set({ … })`. */
   values?: Fields;
   /**
+   * A read: the columns of the row it gives, each under its own name (`select({ id: t.id })`);
+   * none for all of them (`select()`). Its code when written otherwise (a column under another
+   * name, `sql`): the code view changes it.
+   */
+  kept?: string[] | { code: string };
+  /**
    * Read and update: the run fails when no row comes back, its status and its message as a
    * failure has them (`if (!row) throw new WorkflowError(…)`, right after the query).
    */

@@ -423,6 +423,15 @@ accepté de le dire ainsi.
   déclaré dans le fichier l'emporte sur un nom importé. L'infobulle dit son commentaire (celui
   juste au-dessus de la déclaration) et sa ligne ; un clic sur la pastille va à la déclaration.
   Changer la valeur depuis le tiroir viendra plus tard.
+- **Le code d'un bloc de code** (lot 8 du grand test, le 7 décembre 2026) : le tiroir d'un bloc
+  « Code » montre son code aux couleurs de l'éditeur, sans le retrait de son bloc, dans un champ
+  qui grandit jusqu'à huit lignes. Ce qui y est tapé s'écrit à sa place : ses lignes prennent le
+  retrait du bloc, sans les lignes vides qui l'entourent ni le retrait qu'elles partagent toutes ;
+  une ligne qui commence dans un gabarit garde ses espaces, qui sont du texte. Le rédacteur refuse
+  un bloc vidé (on le supprime), du code qui ne se lit pas, et du code qui sortirait de son bloc :
+  lu comme le corps d'une fonction, il doit le rester jusqu'au bout (`}` puis `function more() {`
+  se lit, mais fermerait `run`). Entrée commence une ligne, Ctrl Entrée écrit, comme quitter le
+  champ. Le champ ne propose pas encore de complétion : la vue Code la donne.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

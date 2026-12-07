@@ -132,6 +132,30 @@ export class WatchOrderWorkflow {
 }
 `;
 
+/** A workflow with a block of code: statements that are no part. */
+const COUNT_ORDER = "apps/api/src/orders/workflows/count-order.workflow.ts";
+const COUNT = `import { Step } from "@repo/workflow";
+
+@Workflow({ slug: "count-order", trigger: { type: "manual" } })
+export class CountOrderWorkflow {
+  async run(input: { items: { quantity: number }[] }) {
+    let total = 0;
+    for (const item of input.items) {
+      total += item.quantity;
+    }
+    await this.report();
+  }
+
+  @Step()
+  async report() {}
+}
+`;
+/** The code of its block, as its drawer shows it. */
+const COUNT_CODE = `let total = 0;
+for (const item of input.items) {
+  total += item.quantity;
+}`;
+
 /** What the formatter of the tests adds, once: the formatted text is not the writer's. */
 const FORMATTED = "// formatted\n";
 
@@ -373,6 +397,7 @@ const worker = mockApi(
         [CHARGE_ORDER]: chargeOrder,
         [LEGACY_SYNC]: LEGACY,
         [BILL_ORDER]: BILL,
+        [COUNT_ORDER]: COUNT,
       }[path] ?? shipOrder;
     return HttpResponse.json({
       branch: "main",
@@ -940,6 +965,61 @@ describe("the fields of the drawer", () => {
     await expect.poll(code, SOON).toContain("@Step({ attempts: 9 })\n  async cancelRefund()");
     // The step it undoes is as it was.
     expect(code()).toContain('@Step({ attempts: MAX, undo: "cancelRefund" })');
+  });
+});
+
+describe("the code of a block of code in its drawer", () => {
+  it("shows its code in colour, and writes it in its place at the indentation of its block", async () => {
+    const screen = await open(COUNT_ORDER);
+    await screen.getByRole("button", { name: /^Code let total = 0;/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Code · Code" });
+    const field = drawer.getByRole("textbox", { name: "Code" });
+    await expect.element(field).toHaveValue(COUNT_CODE);
+    // In the colours of the editor, behind the field.
+    await expect
+      .poll(() => field.element().previousElementSibling?.querySelectorAll("span[style]").length)
+      .toBeGreaterThan(3);
+
+    // Entrée starts a line: nothing is written.
+    await field.click();
+    await userEvent.keyboard("{Control>}{End}{/Control}{Enter}total *= 2;");
+    expect(formats).toEqual([]);
+    await expect.element(field).toHaveValue(`${COUNT_CODE}\ntotal *= 2;`);
+    // Ctrl Entrée writes it, its lines at the indentation of the block.
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("      total += item.quantity;\n    }\n    total *= 2;\n    await this.report();");
+    // Read again, the drawer stays on it, and the field keeps the focus.
+    await expect.poll(code, SOON).toContain("    total *= 2;\n    await this.report();");
+    await expect.element(field).toHaveValue(`${COUNT_CODE}\ntotal *= 2;`);
+    expect(document.activeElement).toBe(field.element());
+  });
+
+  it("refuses code that would leave its block, says why, and puts the code back on Échap", async () => {
+    const screen = await open(COUNT_ORDER);
+    await screen.getByRole("button", { name: /^Code let total = 0;/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Code · Code" });
+    const field = drawer.getByRole("textbox", { name: "Code" });
+    await expect.element(field).toHaveValue(COUNT_CODE);
+
+    await field.fill("let total = 0;\n}\nfunction more() {");
+    // Leaving the field writes it, as Ctrl Entrée does.
+    (field.element() as HTMLElement).blur();
+    await expect
+      .element(drawer.getByRole("alert"), SOON)
+      .toHaveTextContent(
+        "Ce code sort de son bloc (une accolade le ferme) : écrivez-le dans la vue Code.",
+      );
+    await expect.element(field).toHaveAttribute("aria-invalid", "true");
+    expect(formats).toEqual([]);
+    // The first Échap puts the code back, the next closes the drawer.
+    await field.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue(COUNT_CODE);
+    await expect.element(drawer.getByRole("alert")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
   });
 });
 
@@ -1794,6 +1874,36 @@ describe("a protected branch", () => {
     expect(test.getByRole("textbox").query()).toBeNull();
     // Nothing to set there: no section that would only say it is read only.
     expect(test.getByRole("region", { name: "Réglages" }).query()).toBeNull();
+  });
+
+  it("shows the code of a block read only, read in full and reached with the keyboard", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await open(COUNT_ORDER);
+    await screen.getByRole("button", { name: /^Code let total = 0;/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "Code · Code" });
+    await expect.element(drawer.getByText(/^Lecture seule : branche protégée/)).toBeVisible();
+    const field = drawer.getByRole("textbox", { name: "Code" });
+    await expect.element(field).toHaveValue(COUNT_CODE);
+    await expect.element(field).toHaveAttribute("readonly");
+    await expect.element(field).not.toBeDisabled();
+    // No word on how to write what cannot be written.
+    expect(drawer.getByText(/Ctrl Entrée/).query()).toBeNull();
+    (field.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
   });
 });
 

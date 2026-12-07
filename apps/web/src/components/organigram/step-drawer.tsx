@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { CodeText } from "#src/components/code-text";
 import { FormError } from "#src/components/form";
+import { CodeBlockField } from "#src/components/organigram/code-block-field";
 import { describe, lines, ofName } from "#src/components/organigram/outline-words";
 import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
 import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
@@ -20,6 +21,7 @@ const SETTINGS = new Set<OutlineNode["kind"]>([
   "fail",
   "rollback",
   "group",
+  "code",
 ]);
 
 type Branch = Extract<PartPlace, { first: number }>["branch"];
@@ -83,6 +85,7 @@ export function StepDrawer({
   readOnly,
   locked = false,
   values,
+  text,
 }: {
   node: OutlineNode;
   /** It is the step that undoes another: it takes no part after it, and goes only in the code. */
@@ -116,6 +119,8 @@ export function StepDrawer({
   locked?: boolean;
   /** What its values can refer to; none: they are only read. */
   values?: ValuesContext | undefined;
+  /** The text the outline was read in: where a block of code takes its code. */
+  text?: string | undefined;
 }) {
   const { icon: Icon, type, title, detail } = describe(node);
   // Supprimer asks first; why it could not be removed.
@@ -203,7 +208,20 @@ export function StepDrawer({
                   onEdit={onEdit}
                 />
               )}
-              <PartSettings node={node} part={part} disabled={disabled} onEdit={onEdit} />
+              {node.kind === "code" ? (
+                text !== undefined && (
+                  // Its code in colour, written in its place (lot 8 of the big test).
+                  <CodeBlockField
+                    text={text}
+                    at={node.at}
+                    part={part}
+                    disabled={disabled}
+                    onEdit={onEdit}
+                  />
+                )
+              ) : (
+                <PartSettings node={node} part={part} disabled={disabled} onEdit={onEdit} />
+              )}
             </section>
           )}
         <dl className="flex flex-col gap-4">

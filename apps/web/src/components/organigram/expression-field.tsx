@@ -170,7 +170,8 @@ function boxIn(text: Text, offset: number) {
  * a list under the field (above it when the room below is short) that opens only with something
  * in it, nothing chosen. ↓ ↑ go through it, Entrée or a click takes a proposition, Tab never
  * does. Ctrl Espace asks (Alt ` or Alt i on a Mac), and says why nothing is offered. « Ouvrir dans
- * le code », under it, opens the Code view at the value when `onShowCode` is given.
+ * le code », under it, opens the Code view at the value when `onShowCode` is given. With
+ * `statements`, it holds statements, coloured as such: the code of a block of code.
  */
 export function ExpressionField({
   label,
@@ -180,6 +181,7 @@ export function ExpressionField({
   onKeyDown,
   onBlur,
   onShowCode,
+  statements = false,
   readOnly = false,
   id: fieldId,
   className,
@@ -199,6 +201,8 @@ export function ExpressionField({
   onBlur: () => void;
   /** Opens the Code view at the value; none: the field has no way there. */
   onShowCode?: (() => void) | undefined;
+  /** Statements, not an expression: read as such to be coloured. */
+  statements?: boolean;
 }) {
   const own = useId();
   const id = fieldId ?? own;
@@ -565,7 +569,7 @@ export function ExpressionField({
           {/* One column as wide as the field: not as wide as the longest line unwrapped. */}
           <div className="grid grid-cols-1">
             <div ref={colours} aria-hidden className={cn(LAYER, "pointer-events-none")}>
-              <CodeTokens code={held} expression />
+              <CodeTokens code={held} expression={!statements} />
               {/* A last line with nothing on it yet is a line: the textarea shows it. */}
               {held.endsWith("\n") && " "}
             </div>

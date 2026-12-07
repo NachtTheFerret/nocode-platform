@@ -72,10 +72,21 @@ export interface ValuesContext {
   eventFields: (node: OutlineNode) => readonly string[];
   /** The columns of the table a database step names, when the index knows it. */
   tableColumns: (node: OutlineNode) => readonly string[];
+  /** The tables a database step can name instead of its own, as the index knows them. */
+  tables?: readonly KnownTable[] | undefined;
   /** What TypeScript proposes in an expression, at the first of its places the writer takes. */
   completeAt?: CompleteAt | undefined;
   /** Opens the Code view at a value, at the first of its places the writer takes. */
   showAt?: ShowAt | undefined;
+}
+
+/** A table of the project, as a file imports it: `ordersTable` from `@repo/db`. */
+export interface KnownTable {
+  /** Its own name, in the database: `orders`. */
+  name: string;
+  local: string;
+  from: string;
+  columns: readonly string[];
 }
 
 /** Opens the Code view at a value, given its places as the writer would write it. */
@@ -1901,6 +1912,7 @@ function DatabaseValues({
   database,
   transaction,
   columns,
+  tables,
   part,
   names,
   inputFields,
@@ -1913,6 +1925,8 @@ function DatabaseValues({
   /** Whether its method is a transaction: its writes and its emissions leave together. */
   transaction: boolean;
   columns: readonly string[];
+  /** The tables it can name instead; read only without them. */
+  tables: readonly KnownTable[] | undefined;
   part: PartAt;
   names: readonly ScopeName[];
   inputFields: readonly string[];
@@ -1922,11 +1936,43 @@ function DatabaseValues({
   onEdit: MakeEdit;
 }) {
   const insert = database.operation === "insert";
+  const table = tableOfStep(database);
+  // Its own table among them, or none: one the index does not know stays as the code names it.
+  const choices =
+    tables && tables.length > 1 && tables.some((known) => known.local === database.table.local)
+      ? tables
+      : undefined;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Table</span>
-        <span className="font-mono text-sm">{tableOfStep(database)}</span>
+        {choices ? (
+          // Picked in the list, written at once: its query names it, the old one is no longer
+          // imported when nothing reads it.
+          <ChoiceSelect
+            label="Table"
+            value={table}
+            options={choices.map((choice) => choice.name)}
+            disabled={disabled}
+            className="w-48"
+            tone={() => "font-mono"}
+            onChoose={(name) => {
+              const next = choices.find((choice) => choice.name === name);
+              if (!next) return Promise.resolve(undefined);
+              return onEdit({
+                kind: "table",
+                ...part,
+                table: { local: next.local, from: next.from },
+                name: next.name,
+                columns: next.columns,
+              });
+            }}
+          />
+        ) : (
+          <>
+            <span className="text-xs font-medium text-muted-foreground">Table</span>
+            <span className="font-mono text-sm">{table}</span>
+          </>
+        )}
         {transaction && database.operation !== "read" && (
           <p className="text-xs text-muted-foreground">
             En transaction : ses écritures et ses émissions partent ensemble.
@@ -2118,6 +2164,7 @@ export function PartValues({
               database={node.database}
               transaction={node.does === "transaction"}
               columns={context.tableColumns(node)}
+              tables={context.tables}
               part={part}
               names={names}
               inputFields={inputFields}

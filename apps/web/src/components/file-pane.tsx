@@ -60,7 +60,7 @@ import {
 } from "#src/components/organigram/expression-completion";
 import { Organigram } from "#src/components/organigram/organigram";
 import { nodeId, undoesStep } from "#src/components/organigram/outline-words";
-import type { ValuesContext } from "#src/components/organigram/part-values";
+import type { KnownTable, ValuesContext } from "#src/components/organigram/part-values";
 import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { useVisualEdits } from "#src/components/organigram/use-visual-edits";
@@ -483,6 +483,28 @@ export function FilePane({
       .toSorted((a, b) => a.name.localeCompare(b.name));
   }, [index.data, appSource]);
 
+  // The tables a database step can name, as the file would import them: a package's from the
+  // package (`@repo/db`, as the reader resolves it), its application's from their file.
+  const tables = useMemo(
+    () =>
+      (index.data?.elements ?? [])
+        .flatMap((element): KnownTable[] => {
+          if (element.kind !== "table" || element.declaredAs === undefined) return [];
+          const inPackage = /^packages\/([^/]+)\//.exec(element.path);
+          const from = inPackage
+            ? `@repo/${inPackage[1]}`
+            : appSource !== undefined && element.path.startsWith(appSource)
+              ? "#src/" + element.path.slice(appSource.length).replace(/\.ts$/, "")
+              : undefined;
+          if (from === undefined) return [];
+          const name = element.name ?? element.declaredAs;
+          const columns = element.columns.map((column) => column.name);
+          return [{ name, local: element.declaredAs, from, columns }];
+        })
+        .toSorted((a, b) => a.name.localeCompare(b.name)),
+    [index.data, appSource],
+  );
+
   // What the values of a part can refer to: the names of the file where it is, the fields of the
   // input and of the event it emits or waits for (V3-valeur); what TypeScript proposes in an
   // expression, for the text the outline was read in, and where a value is in it.
@@ -498,6 +520,7 @@ export function FilePane({
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
       // By the import of the file, as the index names the table: none when it does not know it.
+      tables,
       tableColumns: (node) => {
         const table =
           node.kind === "step" && node.database
@@ -517,7 +540,7 @@ export function FilePane({
           showCodeNow.current(line + 1, character);
         },
     };
-  }, [outline, events, triggerFields, expressions, path, index.data]);
+  }, [outline, events, triggerFields, expressions, path, index.data, tables]);
 
   // What a link of the documentation can name: the workflows, routes and events of the branch.
   const targets = useMemo(() => linkTargets(index.data?.elements ?? []), [index.data]);

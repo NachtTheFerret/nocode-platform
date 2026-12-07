@@ -382,8 +382,8 @@ accepté de le dire ainsi.
   instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
   autrement qu'une par une restent à la vue Code. La maquette séparait « Où » de « Seulement
   si » : une requête Drizzle ne les distingue pas, et toutes ses conditions sont sous « Où », que
-  Postgres vérifie dans la requête. Changer la table, ajouter une étape en base, « Formulaire |
-  Code » et les champs gardés de la sortie viennent ensuite.
+  Postgres vérifie dans la requête. Ajouter une étape en base, « Formulaire | Code » et les
+  champs gardés de la sortie viennent ensuite.
 - **Les groupes de conditions** (lot 2 des étapes en base) : la maquette met un lien « et » ou
   « ou » entre deux conditions, mais un mélange des deux n'y dit pas lequel passe d'abord. Drizzle
   lie des conditions dans un `and(…)` ou un `or(…)` : toutes celles d'un même niveau se lient donc
@@ -405,6 +405,13 @@ accepté de le dire ainsi.
   et en repartir sort la valeur d'une liste d'un seul élément. « Est vide » est `isNull`, et « n'est
   pas vide » `isNotNull`, que le générateur écrit pour `ne: null` ; ils n'ont pas de valeur. Une
   condition sans valeur qui prend une autre comparaison attend sa valeur pour s'écrire.
+- **Changer la table** (F-tiroirs-donnees) : le tiroir d'une étape en base propose les tables du
+  projet que l'index connaît, chacune importée d'où elle est déclarée (`@repo/<dossier>` pour
+  un paquet, `#src/…` pour une application). La nouvelle remplace l'ancienne partout où la
+  requête la lit, ses colonnes dans les conditions comprises, et son import prend la place de
+  l'ancien quand plus rien ne lit celui-ci. Les colonnes restent celles de l'étape : une table à
+  qui manque une colonne que l'étape lit ou écrit est refusée, avec celle qui manque, plutôt que
+  d'en retirer en silence des conditions ou des valeurs.
 - **Les expressions dans les schémas** (P10 A des retours du grand test, le 7 décembre 2026) : la
   pile et l'organigramme lisent une expression comme son code, sauf ses opérateurs, qui passent en
   signes ou en mots. `===` et `==` sont « = », `!==` et `!=` « ≠ », `>`, `>=`, `<`, `<=` « > »,

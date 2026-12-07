@@ -1,5 +1,5 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { namesAt, type OutlineNode, tableOf } from "@repo/element-index";
+import { kindOfPath, namesAt, type OutlineNode, tableOf } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import {
@@ -47,6 +47,7 @@ import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { CodeContextMenu } from "#src/components/code-context-menu";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import { linkTargets } from "#src/components/element-links";
+import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { AddPartMenu, type KnownEvent } from "#src/components/organigram/add-part-menu";
@@ -302,6 +303,10 @@ export function FilePane({
     [read, index.data],
   );
   const workflow = elementFile?.elements.find((element) => element.kind === "workflow");
+  // An event file with no workflow opens on its form (V3-evenement-table), or on its code.
+  const event = workflow
+    ? undefined
+    : elementFile?.elements.find((element) => element.kind === "event");
   // A workflow shows its steps, its settings or its documentation (V2-workflow-reglages): those
   // its entry of the history left, the steps at first.
   const entry = useLocation({ select: (location) => location.state.__TSR_key });
@@ -321,8 +326,10 @@ export function FilePane({
   const view = usePreference((preferences) => preferences.editorView);
   const organigram = workflow !== undefined && view === "organigram";
   const pile = workflow !== undefined && view === "pile";
-  // The code stays mounted behind the two views that read it, with its caret and its history.
-  const codeHidden = organigram || pile;
+  const eventView = usePreference((preferences) => preferences.eventView);
+  const eventForm = event !== undefined && eventView === "form";
+  // The code stays mounted behind the views that read it, with its caret and its history.
+  const codeHidden = organigram || pile || eventForm;
   // The part whose drawer is open, the part being added, and the edits they write (ADR 0019).
   const visual = useVisualEdits({
     projectId: project.id,
@@ -411,6 +418,9 @@ export function FilePane({
     // After the frame the editor was drawn in, as « Voir dans le code » does.
     requestAnimationFrame(() => {
       if (!workflow) {
+        // The form of an event has no place: its code shows. Known by the name of the file, which
+        // the arrival does not wait for the file to be read to know.
+        if (kindOfPath(path) === "event") setPreferences({ eventView: "code" });
         handle.current?.goTo(line, character);
         return;
       }
@@ -441,6 +451,15 @@ export function FilePane({
     const part = partAtCaret();
     if (part) openPartOf(part);
   };
+  // The workflows of the branch an event links, for its form.
+  const linkedWorkflows = useMemo(
+    () =>
+      (index.data?.elements ?? []).filter(
+        (element): element is Extract<typeof element, { kind: "workflow" }> & LinkedWorkflow =>
+          element.kind === "workflow",
+      ),
+    [index.data],
+  );
   // The events of its application it can wait for or emit, as the file would import them: once
   // per index, not at each keystroke.
   const events = useMemo(() => {
@@ -749,6 +768,26 @@ export function FilePane({
           onChange={(next) => setPreferences({ editorView: next })}
         />
       )}
+      {event !== undefined && (
+        <Segmented
+          label="Vue de l'événement"
+          size="sm"
+          value={eventView}
+          options={[
+            {
+              value: "form",
+              label: "Formulaire",
+              icon: <List aria-hidden className="@max-5xl:hidden" />,
+            },
+            {
+              value: "code",
+              label: "Code",
+              icon: <Code aria-hidden className="@max-5xl:hidden" />,
+            },
+          ]}
+          onChange={(next) => setPreferences({ eventView: next })}
+        />
+      )}
       <p role="status" className="shrink-0 text-xs text-muted-foreground">
         {save.state === "saving"
           ? "Enregistrement…"
@@ -884,6 +923,16 @@ export function FilePane({
   // The steps of a workflow, in its views or its code; the code of any other file.
   const steps = (
     <>
+      {eventForm && (
+        <div className="min-h-0 flex-1 overflow-auto" data-scroll="">
+          <EventForm
+            event={event}
+            workflows={linkedWorkflows}
+            applications={project.applications}
+            onOpen={onOpen}
+          />
+        </div>
+      )}
       {codeHidden && chart && (
         <div className="relative min-h-0 flex-1">
           {/* Behind another tab, the chart waits: each write of a setting or of the documentation

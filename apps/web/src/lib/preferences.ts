@@ -48,6 +48,8 @@ export const preferencesSchema = z.object({
    * big test preferred; a view chosen once stays.
    */
   editorView: z.enum(["organigram", "pile", "code"]).catch("pile"),
+  /** The view an event file opens in (V3-evenement-table): its form by default. */
+  eventView: z.enum(["form", "code"]).catch("form"),
   /** The project and the environment visited last: the sidebar of a page with none shows them. */
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /**

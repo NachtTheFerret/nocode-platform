@@ -1,0 +1,247 @@
+// The form of an event in the editor (V3-evenement-table), read only: its description, its payload
+// field by field (G3), and the workflows of the branch that emit it, start on it or wait for it,
+// by application. Its code is a switch away.
+import "./styles.css";
+import { HttpResponse, http } from "msw";
+import { describe, expect, it } from "vitest";
+
+import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
+import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
+import { getPreferences } from "#src/lib/preferences";
+import { linkedRepository, project } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+const repository: Repository = {
+  ...linkedRepository,
+  workspace: { defaultBranch: "main", branches: [{ name: "main", head: HEAD }] },
+};
+const at = (line: number) => ({ from: line * 10, to: line * 10 + 5, line, endLine: line + 3 });
+const SOON = { timeout: 5000 };
+
+const ORDER_PAID = "apps/api/src/orders/events/order-paid.event.ts";
+/** An event whose schema and name the reader does not read. */
+const LOOSE = "apps/api/src/orders/events/loose.event.ts";
+const CHECKOUT = "apps/api/src/orders/workflows/checkout.workflow.ts";
+
+const files: Record<string, string> = {
+  [ORDER_PAID]: `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+export const orderPaidEvent = defineEvent(
+  "order.paid",
+  z.object({
+    order_id: z.uuid(),
+    amount: z.int().positive(),
+    lines: z.array(z.object({ sku: z.string() })).min(1),
+  }),
+  { description: "Commande payée" },
+);
+`,
+  [LOOSE]: `import { defineEvent } from "@repo/workflow";
+
+import { looseSchema } from "#src/orders/loose";
+
+const NAME = "order.loose";
+export const looseEvent = defineEvent(NAME, looseSchema);
+`,
+  [CHECKOUT]: `@Workflow({ slug: "checkout", trigger: { type: "http" } })
+export class CheckoutWorkflow {
+  async run() {}
+}
+`,
+};
+
+/** A workflow of the index, its relations to events given. */
+const workflow = (
+  path: string,
+  slug: string,
+  relations: { event?: string; emits?: string[]; waits?: string[] },
+) => ({
+  kind: "workflow" as const,
+  path,
+  at: at(3),
+  slug,
+  version: 1,
+  trigger:
+    relations.event === undefined
+      ? { type: "http" as const }
+      : { type: "event" as const, event: relations.event },
+  emits: relations.emits ?? [],
+  waits: relations.waits ?? [],
+});
+
+const index: ElementIndex = {
+  branch: "main",
+  head: HEAD,
+  truncated: false,
+  elements: [
+    workflow(CHECKOUT, "checkout", { emits: ["order.paid"] }),
+    workflow("apps/api/src/orders/workflows/send-receipt.workflow.ts", "send-receipt", {
+      event: "order.paid",
+    }),
+    workflow("apps/shipping/src/orders/workflows/ship-order.workflow.ts", "ship-order", {
+      event: "order.paid",
+    }),
+    workflow("packages/billing/src/workflows/invoice.workflow.ts", "invoice", {
+      event: "order.paid",
+    }),
+    workflow("apps/api/src/orders/workflows/fulfill-order.workflow.ts", "fulfill-order", {
+      waits: ["order.paid"],
+    }),
+    // Another event: none of its relations is order.paid's.
+    workflow("apps/api/src/orders/workflows/refund.workflow.ts", "refund", {
+      event: "order.refunded",
+      emits: ["order.cancelled"],
+    }),
+    { kind: "event", path: ORDER_PAID, at: at(4), name: "order.paid", fields: [] },
+  ],
+  problems: [],
+};
+
+mockApi(
+  getListProjectsMockHandler({ projects: [project] }),
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/drafts", () =>
+    HttpResponse.json({ branch: "main", head: HEAD, drafts: [] }),
+  ),
+  http.get("*/projects/:projectId/repository/index", () => HttpResponse.json(index)),
+  http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path") ?? "";
+    return HttpResponse.json({ branch: "main", path, entries: [] });
+  }),
+  http.get("*/projects/:projectId/repository/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const content = files[path];
+    return content === undefined
+      ? HttpResponse.json(
+          { statusCode: 404, problem: "not_found", message: "No file" },
+          { status: 404 },
+        )
+      : HttpResponse.json({
+          branch: "main",
+          path,
+          sha: "a".repeat(40),
+          commit: HEAD,
+          size: content.length,
+          encoding: "utf-8",
+          content,
+        });
+  }),
+);
+
+const editor = "/projects/boutique/editor";
+
+describe("the form of an event", () => {
+  it("opens on its description, its payload field by field, and the workflows it links by application", async () => {
+    // Its form at first: no view chosen yet.
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const view = screen.getByRole("group", { name: "Vue de l'événement" });
+    await expect
+      .element(view.getByRole("button", { name: "Formulaire" }), SOON)
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByText("Commande payée", { exact: true })).toBeVisible();
+
+    // Its payload in the table of G3, read from its code in the browser.
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    const rows = () =>
+      [...payload.element().querySelectorAll("tbody tr")].map((row) => [
+        row.querySelector("th")?.textContent,
+        row.querySelector("td")?.textContent,
+        [...row.querySelectorAll("li")].map((chip) => chip.textContent),
+      ]);
+    await expect.poll(rows, SOON).toEqual([
+      ["order_id", "texte", ["uuid"]],
+      ["amount", "nombre", ["> 0", "entier"]],
+      ["lines", "objet", ["1 élément min."]],
+      ["lines[].sku", "texte", []],
+    ]);
+
+    // The workflows it links, by relation, each counted; an application by its name, the folder
+    // of another, a package after them.
+    const linked = screen.getByRole("region", { name: "Workflows reliés à order.paid" });
+    const tabs = linked.getByRole("tablist", { name: "Relations de order.paid" });
+    await expect
+      .poll(() =>
+        [...tabs.element().querySelectorAll('[role="tab"]')].map((tab) => tab.textContent),
+      )
+      .toEqual(["Émis par1", "Écouté par3", "Attendu par1"]);
+    const groups = () =>
+      [...linked.element().querySelectorAll('[role="tabpanel"]:not([hidden]) section')].map(
+        (group) => [
+          group.getAttribute("aria-label"),
+          [...group.querySelectorAll("li")].map(
+            (item) => item.querySelector(".font-semibold")?.textContent,
+          ),
+        ],
+      );
+    expect(groups()).toEqual([["API principale", ["checkout"]]]);
+    await linked.getByRole("tab", { name: /^Écouté par/ }).click();
+    await expect.poll(groups).toEqual([
+      ["API principale", ["send-receipt"]],
+      ["apps/shipping", ["ship-order"]],
+      ["packages/billing", ["invoice"]],
+    ]);
+    await linked.getByRole("tab", { name: /^Attendu par/ }).click();
+    await expect.poll(groups).toEqual([["API principale", ["fulfill-order"]]]);
+  });
+
+  it("opens a workflow it links in the editor", async () => {
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const linked = screen.getByRole("region", { name: "Workflows reliés à order.paid" });
+    await linked.getByRole("button", { name: /checkout/ }).click();
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "checkout.workflow.ts" }), SOON)
+      .toBeVisible();
+  });
+
+  it("shows its code from the switch, a choice that stays for the next event", async () => {
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const view = screen.getByRole("group", { name: "Vue de l'événement" });
+    await view.getByRole("button", { name: "Code" }).click();
+    await expect
+      .poll(() => document.querySelector(".cm-content")?.textContent, SOON)
+      .toContain('"order.paid"');
+    expect(screen.getByRole("table", { name: "Charge utile" }).query()).toBeNull();
+    expect(getPreferences().eventView).toBe("code");
+    await screen.unmount();
+
+    // As a reload reads it.
+    const again = await renderApp(`${editor}?path=${ORDER_PAID}`, { keepPreferences: true });
+    await expect
+      .element(
+        again.getByRole("group", { name: "Vue de l'événement" }).getByRole("button", {
+          name: "Code",
+        }),
+        SOON,
+      )
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows its code when it is opened at a place: the form has none", async () => {
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}&line=7&column=5`);
+    await expect
+      .element(
+        screen.getByRole("group", { name: "Vue de l'événement" }).getByRole("button", {
+          name: "Code",
+        }),
+        SOON,
+      )
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
+      .toContain("order_id: z.uuid(),");
+  });
+
+  it("says a schema it cannot read field by field, and links nothing to a name it does not read", async () => {
+    const screen = await renderApp(`${editor}?path=${LOOSE}`);
+    await expect
+      .element(
+        screen.getByText("Son schéma ne se lit pas champ par champ : il se lit dans la vue Code."),
+        SOON,
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText("Aucune description")).toBeVisible();
+    expect(screen.getByRole("region", { name: /^Workflows reliés/ }).query()).toBeNull();
+  });
+});

@@ -20,6 +20,14 @@ import {
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import {
+  type AddPlace,
+  type Adds,
+  afterIn,
+  emptyIn,
+  firstIn,
+  type Into,
+} from "#src/components/organigram/adding";
+import {
   attemptsOf,
   describe,
   firstLine,
@@ -45,6 +53,80 @@ function Wire({ height = 18 }: { height?: number }) {
         <path d="M0 0h9L4.5 6z" />
       </svg>
     </span>
+  );
+}
+
+/**
+ * A « + » that adds a part where it is: on the wire between two nodes, above the first of a list or
+ * under its last. Shown to the pointer over it; beside the chosen node, always shown and reached
+ * with Tab. Out of the chosen node, it is out of the tab order and of what a screen reader reads:
+ * one on every wire would double what it reads of the chart.
+ */
+function AddGap({
+  place,
+  edge,
+  shown,
+  locked,
+}: {
+  place: AddPlace;
+  /** On the wire it is in the middle of; above the node it is on, or under it. */
+  edge: "middle" | "top" | "bottom";
+  shown: boolean;
+  locked: boolean;
+}) {
+  const live = !locked && "group-hover/add:opacity-100 group-focus-visible/add:opacity-100";
+  return (
+    <button
+      type="button"
+      aria-label={place.label}
+      title={place.label}
+      aria-hidden={shown ? undefined : true}
+      tabIndex={shown ? 0 : -1}
+      disabled={locked}
+      onClick={(click) => place.open(click.currentTarget)}
+      className={cn(
+        "group/add absolute left-1/2 z-10 flex h-4 w-10 -translate-x-1/2 items-center justify-center outline-none",
+        edge === "middle" && "top-1/2 -translate-y-1/2",
+        edge === "top" && "bottom-full",
+        edge === "bottom" && "top-full",
+      )}
+    >
+      <span
+        className={cn(
+          "flex size-4 items-center justify-center rounded-full border border-primary bg-card text-primary opacity-0 group-focus-visible/add:ring-2 group-focus-visible/add:ring-ring",
+          live,
+          shown && (locked ? "opacity-50" : "opacity-100"),
+        )}
+      >
+        <Plus aria-hidden className="size-3" />
+      </span>
+    </button>
+  );
+}
+
+/** In the place of a list with no part: a dashed box that adds the first. */
+function EmptyAdd({
+  text,
+  label,
+  open,
+  locked,
+}: {
+  text: string;
+  label: string;
+  open: AddPlace["open"];
+  locked: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={locked}
+      onClick={(click) => open(click.currentTarget)}
+      className="inline-flex h-[34px] w-max items-center gap-1.5 rounded-[10px] border border-dashed border-primary/60 px-3 text-xs whitespace-nowrap text-primary outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+    >
+      <Plus aria-hidden className="size-3.5" /> {text}
+    </button>
   );
 }
 
@@ -110,6 +192,10 @@ interface Selection {
   onSelect: (node: OutlineNode) => void;
   /** The text of the file: the first line of a block of code. */
   text: string | undefined;
+  /** None where nothing is written. */
+  adds?: Adds | undefined;
+  /** A merge on its way: the « + » stay where they are, disabled. */
+  locked?: boolean;
 }
 
 const NODE =
@@ -405,6 +491,7 @@ function Branch({
   selection,
   insideTry,
   merges,
+  into,
 }: {
   side: "left" | "right";
   label: string;
@@ -413,7 +500,11 @@ function Branch({
   insideTry: boolean;
   /** Something follows the Si: the branches that go on join it. */
   merges: boolean;
+  into: Into;
 }) {
+  // Where parts are added, a branch with none says where its first goes, and its wire leaves room
+  // for the « + » above its first part.
+  const adding = selection.adds !== undefined;
   return (
     <div
       data-branch={side}
@@ -430,14 +521,20 @@ function Branch({
         )}
       />
       <span aria-hidden className="h-2.5 w-px bg-wire" />
-      {nodes.length === 0 ? (
+      {nodes.length === 0 && !adding ? (
         <span className={cn(LABEL, "border-dashed text-muted-foreground")}>{label} : rien</span>
       ) : (
         <>
           <span className={cn(LABEL, "bg-card")}>{label}</span>
-          <Wire height={8} />
+          <Wire height={adding ? 10 : 8} />
           {/* A Si at the end of a branch that joins: it joins first, then the branch does. */}
-          <Flow nodes={nodes} selection={selection} insideTry={insideTry} continues={merges} />
+          <Flow
+            nodes={nodes}
+            selection={selection}
+            insideTry={insideTry}
+            continues={merges}
+            into={into}
+          />
         </>
       )}
       {/* A branch that goes on joins the other under the Si; one that fails or answers stops. */}
@@ -512,6 +609,7 @@ function Branches({
         selection={selection}
         insideTry={insideTry}
         merges={followed}
+        into={{ block: node, branch: "then", label: "dans Alors" }}
       />
       <Branch
         side="right"
@@ -520,6 +618,7 @@ function Branches({
         selection={selection}
         insideTry={insideTry}
         merges={followed}
+        into={{ block: node, branch: "else", label: "dans Sinon" }}
       />
       {join && (
         <span
@@ -532,32 +631,73 @@ function Branches({
   );
 }
 
-/** A list of nodes, one under the other, joined by wires. */
+/**
+ * A list of nodes, one under the other, joined by wires. Where parts can be added (`into`), a « + »
+ * lies above the first, on each wire, and under the last, but after a return or a failure; in
+ * `run`, the last before what ends it adds at the end. A list with no part shows its « + » in its
+ * place.
+ */
 function Flow({
   nodes,
   selection,
   insideTry = false,
   continues = false,
+  into,
 }: {
   nodes: OutlineNode[];
   selection: Selection;
   insideTry?: boolean;
   /** Something follows the whole list: the end of the workflow, after its own flow. */
   continues?: boolean;
+  /** None in what undoes a step: it goes only in the code. */
+  into?: Into;
 }) {
+  const { adds, locked = false } = selection;
+  const first = firstIn(into, adds);
+  if (nodes.length === 0) {
+    if (!first || !into) return null;
+    const { text, label } = emptyIn(into, first);
+    return <EmptyAdd text={text} label={label} open={first.open} locked={locked} />;
+  }
+  const chosen = nodes.findIndex((node) => nodeId(node) === selection.selected);
   return (
     <div className="flex flex-col items-center">
-      {nodes.map((node, index) => (
-        <div key={nodeId(node)} className="flex flex-col items-center">
-          {index > 0 && <Wire />}
-          <Piece
-            node={node}
-            selection={selection}
-            insideTry={insideTry}
-            followed={index < nodes.length - 1 || continues}
-          />
-        </div>
-      ))}
+      {nodes.map((node, index) => {
+        const before = index > 0 ? afterIn(nodes, index - 1, into, adds) : undefined;
+        const after = index === nodes.length - 1 ? afterIn(nodes, index, into, adds) : undefined;
+        return (
+          <div key={nodeId(node)} className="flex flex-col items-center">
+            {index > 0 &&
+              (before ? (
+                <span className="relative flex flex-col items-center">
+                  <Wire />
+                  <AddGap
+                    place={before}
+                    edge="middle"
+                    shown={chosen === index - 1 || chosen === index}
+                    locked={locked}
+                  />
+                </span>
+              ) : (
+                <Wire />
+              ))}
+            <div className={cn("flex flex-col items-center", (index === 0 || after) && "relative")}>
+              {index === 0 && first && (
+                <AddGap place={first} edge="top" shown={chosen === 0} locked={locked} />
+              )}
+              <Piece
+                node={node}
+                selection={selection}
+                insideTry={insideTry}
+                followed={index < nodes.length - 1 || continues}
+              />
+              {after && (
+                <AddGap place={after} edge="bottom" shown={chosen === index} locked={locked} />
+              )}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -603,7 +743,12 @@ function Piece({
           }
         >
           <div className="flex flex-col items-center px-3 py-4">
-            <Flow nodes={node.body} selection={selection} insideTry={insideTry} />
+            <Flow
+              nodes={node.body}
+              selection={selection}
+              insideTry={insideTry}
+              into={{ block: node, label: "dans la boucle" }}
+            />
           </div>
         </Frame>
       );
@@ -629,7 +774,12 @@ function Piece({
           }
         >
           <div className="flex flex-col items-center px-3 py-4">
-            <Flow nodes={node.body} selection={selection} insideTry={insideTry} />
+            <Flow
+              nodes={node.body}
+              selection={selection}
+              insideTry={insideTry}
+              into={{ block: node, label: "dans le groupe" }}
+            />
           </div>
         </Frame>
       );
@@ -655,18 +805,31 @@ function Piece({
           }
         >
           <div className="flex flex-col items-center px-3 py-4">
-            <Flow nodes={node.try} selection={selection} insideTry={node.catch.length > 0} />
+            <Flow
+              nodes={node.try}
+              selection={selection}
+              insideTry={node.catch.length > 0}
+              into={{ block: node, branch: "try", label: "dans Essayer" }}
+            />
           </div>
           {(node.catch.length > 0 || node.finally.length > 0) && (
             <div className="flex flex-col gap-3 border-t px-3 py-3.5">
               {node.catch.length > 0 && (
                 <Part label="En cas d'échec" tone="danger">
-                  <Flow nodes={node.catch} selection={selection} />
+                  <Flow
+                    nodes={node.catch}
+                    selection={selection}
+                    into={{ block: node, branch: "catch", label: "dans En cas d'échec" }}
+                  />
                 </Part>
               )}
               {node.finally.length > 0 && (
                 <Part label="Toujours" tone="muted">
-                  <Flow nodes={node.finally} selection={selection} />
+                  <Flow
+                    nodes={node.finally}
+                    selection={selection}
+                    into={{ block: node, branch: "finally", label: "dans Toujours" }}
+                  />
                 </Part>
               )}
             </div>
@@ -722,7 +885,8 @@ function TriggerNode({
 
 /**
  * The organigramme of a workflow, read from its code (ADR 0019): its trigger at the top, then each
- * part in the order of the code, down to its end. Read only for now: a click opens the drawer.
+ * part in the order of the code, down to its end. A click opens the drawer; where parts are added,
+ * a « + » on a wire adds one there.
  */
 export function Organigram({
   workflow,
@@ -731,6 +895,8 @@ export function Organigram({
   drawerOpen = false,
   selected,
   onSelect,
+  adds,
+  locked = false,
 }: {
   workflow: IndexedWorkflow;
   /** The text of the file, for the first line of each block of code. */
@@ -741,6 +907,10 @@ export function Organigram({
   drawerOpen?: boolean;
   selected: string | undefined;
   onSelect: (node: OutlineNode) => void;
+  /** None where nothing is written: no « + ». */
+  adds?: Adds | undefined;
+  /** A merge on its way: the « + » stay where they are, disabled. */
+  locked?: boolean;
 }) {
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
@@ -756,7 +926,7 @@ export function Organigram({
     centered.current = shown;
     element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
   }, [shown]);
-  const selection = { selected, onSelect, text };
+  const selection = { selected, onSelect, text, adds, locked };
   const answers = workflow.trigger.type === "http";
   const zoomTo = (next: number) =>
     setZoom(Math.min(1.5, Math.max(0.5, Math.round(next * 10) / 10)));
@@ -774,9 +944,10 @@ export function Organigram({
         >
           <TriggerNode workflow={workflow} inputFields={inputFields} />
           <Wire />
-          {workflow.outline.length > 0 ? (
+          {/* With no part, where parts are added: the « + » in the place of the first. */}
+          {workflow.outline.length > 0 || adds ? (
             <>
-              <Flow nodes={workflow.outline} selection={selection} continues />
+              <Flow nodes={workflow.outline} selection={selection} continues into={{ run: true }} />
               <Wire />
             </>
           ) : null}

@@ -856,7 +856,11 @@ export function FilePane({
               moves the whole outline, which it would draw again for nobody to see. */}
           <Activity mode={stepsHidden ? "hidden" : "visible"}>
             {organigram ? (
-              <Organigram {...chart} />
+              <Organigram
+                {...chart}
+                {...(visual.addInRun && { adds: { near: visual.add, inRun: visual.addInRun } })}
+                locked={mergeLocked}
+              />
             ) : (
               <Pile
                 {...chart}

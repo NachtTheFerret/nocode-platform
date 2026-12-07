@@ -18,6 +18,7 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
+import type { OutlineNode } from "@repo/element-index";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { FRENCH, highlight, theme } from "#src/components/codemirror-look";
@@ -29,7 +30,7 @@ import {
   positionOf,
 } from "#src/components/language-server";
 import { openRename, type RenameRequest, renameFields } from "#src/components/rename-field";
-import { type FramedOutline, setOutline, stepFrames } from "#src/components/step-frames";
+import { setOutline, type StepOutline, stepMarks } from "#src/components/step-marks";
 import { changeBetween } from "#src/lib/change-between";
 import type { TextEdit } from "#src/lib/code-locations";
 import type { Position } from "#src/lib/completion-items";
@@ -156,6 +157,7 @@ export default function FileEditor({
   onCursor,
   onReady,
   onCommand,
+  onOpenPart,
 }: {
   text: string;
   language: FileLanguage;
@@ -164,13 +166,15 @@ export default function FileEditor({
   labelledBy: string;
   /** Completion, errors and hover from the project's TypeScript; none for other files. */
   languageServer?: FileLanguageServer | undefined;
-  /** The outline of the workflow the file declares: its steps are framed in the code. */
-  outline?: FramedOutline | undefined;
+  /** The outline of the workflow the file declares: its steps are marked in the gutter. */
+  outline?: StepOutline | undefined;
   onChange: (text: string) => void;
   onCursor: (cursor: Cursor) => void;
   onReady: (handle: FileEditorHandle) => void;
   /** A command asked by its key, or by Ctrl and a click on a name (its definition). */
   onCommand?: ((command: CodeCommand) => void) | undefined;
+  /** Opens the drawer of a part of the workflow, from its card in the code. */
+  onOpenPart?: ((node: OutlineNode) => void) | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -196,6 +200,7 @@ export default function FileEditor({
     onCursor,
     onReady,
     onCommand,
+    onOpenPart,
   });
   useEffect(() => {
     latest.current = {
@@ -208,6 +213,7 @@ export default function FileEditor({
       onCursor,
       onReady,
       onCommand,
+      onOpenPart,
     };
   });
 
@@ -218,6 +224,8 @@ export default function FileEditor({
       extensions: [
         lock.current.of(lockOf(options.readOnly)),
         FRENCH,
+        // Left of the numbers, as the marks of an IDE: the icon of each part of a workflow.
+        stepMarks((node) => latest.current.onOpenPart?.(node)),
         lineNumbers(),
         foldGutter({
           markerDOM: (open) => {
@@ -236,7 +244,6 @@ export default function FileEditor({
         languageOf(options.language),
         server.current.of(serverOf(options.languageServer)),
         syntaxHighlighting(highlight),
-        stepFrames(),
         searchPanel(),
         renameFields(),
         // The commands of the pane first: F2 and F12 are no keys of CodeMirror's own.

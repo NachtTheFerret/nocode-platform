@@ -1,5 +1,5 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { namesAt, tableOf } from "@repo/element-index";
+import { namesAt, type OutlineNode, tableOf } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import {
@@ -289,7 +289,7 @@ export function FilePane({
   // the branch names the event a trigger imports.
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
   const read = useElementFile(path, shown);
-  // Once per reading: the frames of the code are drawn again only when the outline changes.
+  // Once per reading: the marks of the code are drawn again only when the outline changes.
   const elementFile = useMemo(
     () =>
       read && {
@@ -409,11 +409,14 @@ export function FilePane({
     workflow && handle.current
       ? partAtLine(workflow.outline, handle.current.caretLine())
       : undefined;
-  const openPart = () => {
-    const part = partAtCaret();
-    if (!part) return;
+  /** The drawer of a part, in the Pile. */
+  const openPartOf = (part: OutlineNode) => {
     setPreferences({ editorView: "pile" });
     if (!chosen || nodeId(chosen) !== nodeId(part)) visual.choose(part);
+  };
+  const openPart = () => {
+    const part = partAtCaret();
+    if (part) openPartOf(part);
   };
   // The events of its application it can wait for or emit, as the file would import them: once
   // per index, not at each keystroke.
@@ -920,6 +923,7 @@ export function FilePane({
                   : undefined
               }
               outline={outline}
+              onOpenPart={openPartOf}
               onChange={onChange}
               onCursor={setCursor}
               onReady={(ready) => {

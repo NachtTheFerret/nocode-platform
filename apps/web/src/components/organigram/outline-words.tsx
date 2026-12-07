@@ -31,7 +31,7 @@ import {
 import { cn } from "#src/lib/utils";
 
 // What the views of a workflow say of each part of its outline (ADR 0019): the organigramme, the
-// pile and the frames of the code use the same words.
+// pile and the marks of the code use the same words.
 
 /** A node's identity in the views of a workflow: its key as the journal has it, or its place. */
 export const nodeId = (node: OutlineNode) =>

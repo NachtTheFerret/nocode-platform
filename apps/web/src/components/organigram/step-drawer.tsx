@@ -1,4 +1,4 @@
-import type { OutlineNode, PartPlace } from "@repo/element-index";
+import { blockCode, type OutlineNode, type PartPlace } from "@repo/element-index";
 import { Code, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -218,9 +218,8 @@ export function StepDrawer({
                 text !== undefined && (
                   // Its code in colour, written in its place (lot 8 of the big test).
                   <CodeBlockField
-                    text={text}
-                    at={node.at}
-                    part={part}
+                    current={blockCode(text, node.at)}
+                    editOf={(code) => ({ kind: "code", ...part, code })}
                     disabled={disabled}
                     onEdit={onEdit}
                   />

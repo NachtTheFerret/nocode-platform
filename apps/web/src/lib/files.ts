@@ -102,6 +102,21 @@ export function isMarkdown(path: string) {
   return /\.(md|markdown)$/i.test(path);
 }
 
+/**
+ * Whether a binary file is an image the console draws, as the API serves it (its `IMAGE_TYPES`):
+ * an SVG is text, which opens in the editor.
+ */
+export function isImage(path: string) {
+  return /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path);
+}
+
+/** The format of a file by its extension, as its header says it: « PNG », « ZIP ». */
+export function formatOf(path: string) {
+  const name = fileName(path);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toUpperCase() : undefined;
+}
+
 export function fileName(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
 }

@@ -612,8 +612,19 @@ accepté de le dire ainsi.
   s'ouvre sur le tableau de ses lignes, la première nommant les colonnes ; « Tableau | Source »
   bascule vers son texte, où il s'écrit, et le choix est retenu comme celui d'un événement. Le
   séparateur est celui que porte la première ligne : « , », « ; » ou une tabulation. Le tableau
-  s'arrête à 1 000 lignes. Les images et les autres fichiers binaires attendent : l'API ne rend pas
-  leurs octets (`content` est `null`), et « Remplacer » demanderait des brouillons binaires.
+  s'arrête à 1 000 lignes.
+- **Une image ou un autre fichier binaire** (lot 6 du grand test, maquette V3-fichier-ordinaire,
+  le 7 décembre 2026, la route acceptée par le propriétaire le même jour) s'ouvre au milieu de son
+  panneau : une image se dessine sur un damier, avec son format, sa taille en pixels et en octets ;
+  tout autre fichier dit qu'il ne s'ouvre pas. Tous ont « Télécharger », aussi un fichier texte de
+  plus de 2 Mo. Leurs octets viennent d'une route à eux (`GET …/repository/raw`, jusqu'à 20 Mo),
+  que l'exécuteur rend en base64, son client étant en JSON. Le blob est l'ETag, et le blob lu est
+  dans l'adresse de l'image (`sha`, que la route ne lit pas) : une page garde une image par
+  adresse, quoi que disent ses en-têtes, et une nouvelle version se dessinerait sinon comme
+  l'ancienne. Les octets d'un dépôt ne s'exécutent pas dans la console : seules les images d'une
+  liste fermée se montrent, un SVG (qui peut porter un script) s'enregistre, rien n'est deviné
+  (`nosniff`), et une page ouverte à l'adresse est en bac à sable (CSP `sandbox`). « Remplacer »
+  attend des brouillons binaires.
 - **Un fichier Markdown** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
   s'ouvre avec son aperçu à côté de sa source, comme la documentation d'un workflow, et dessous
   dans un panneau étroit ; « Source | Côte à côte | Aperçu » en montre un seul, et le choix est

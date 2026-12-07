@@ -382,8 +382,7 @@ accepté de le dire ainsi.
   instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
   autrement qu'une par une restent à la vue Code. La maquette séparait « Où » de « Seulement
   si » : une requête Drizzle ne les distingue pas, et toutes ses conditions sont sous « Où », que
-  Postgres vérifie dans la requête. Ajouter une étape en base et les champs gardés de la sortie
-  viennent ensuite.
+  Postgres vérifie dans la requête. Les champs gardés de la sortie viennent ensuite.
 - **Les groupes de conditions** (lot 2 des étapes en base) : la maquette met un lien « et » ou
   « ou » entre deux conditions, mais un mélange des deux n'y dit pas lequel passe d'abord. Drizzle
   lie des conditions dans un `and(…)` ou un `or(…)` : toutes celles d'un même niveau se lient donc
@@ -420,6 +419,18 @@ accepté de le dire ainsi.
   en code. Une étape écrite en méthode qu'aucun formulaire ne dit (ni requête, ni appel HTTP)
   montre donc son code de même, sans le choix : sans quoi le champ disparaîtrait sous la frappe.
   Le choix reste celui du tiroir ouvert : il revient à Formulaire pour une autre étape.
+- **Ajouter une étape en base** (F-tiroirs-donnees) : le menu d'ajout ouvre sur « Données » : Lire
+  une ligne, Insérer une ligne et Mettre à jour, d'une table du projet choisie dans l'aperçu. Le
+  rédacteur les écrit comme le générateur, pour que le tiroir les lise aussitôt : une lecture
+  prend la première ligne (`select().from(t).limit(1)`, puis `return row ?? null`) et son
+  résultat est gardé sous le nom de l'étape ; une insertion prend les valeurs par défaut
+  (`values({})`) ; une mise à jour s'écrit sans colonne ni condition (`set({})`). Drizzle refuse
+  un `set` vide : elle ne change aucune ligne avant qu'on lui donne une colonne, et son tiroir dit
+  qu'il lui faut une condition, sans laquelle elle changerait toute sa table. Une classe sans
+  base la reçoit dans son constructeur (`@Inject(WORKFLOW_DB) private readonly db: Db`), qu'il
+  soit à elle ou ajouté ; un champ `db` d'un autre type la laisse à la vue Code. Les imports
+  d'un même module s'ajoutent en une ligne, et les nouvelles lignes dans l'ordre de leurs
+  modules.
 - **Les expressions dans les schémas** (P10 A des retours du grand test, le 7 décembre 2026) : la
   pile et l'organigramme lisent une expression comme son code, sauf ses opérateurs, qui passent en
   signes ou en mots. `===` et `==` sont « = », `!==` et `!=` « ≠ », `>`, `>=`, `<`, `<=` « > »,

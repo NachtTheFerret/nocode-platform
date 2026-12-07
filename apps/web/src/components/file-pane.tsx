@@ -990,6 +990,7 @@ export function FilePane({
               anchor={visual.adding.opener}
               where={visual.adding.where}
               events={events}
+              tables={tables}
               // While it merges, adding waits, as for an edit on its way: no part is refused for
               // it, and no refusal stays once it ends.
               waiting={visual.editing || mergeLocked}

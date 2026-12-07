@@ -3436,6 +3436,79 @@ return orderRow;`);
       .toHaveTextContent("Le code d'une étape ne peut pas être vide : supprimez-la.");
     expect(formats).toEqual([]);
   });
+
+  it("adds a read of a table of the project from the menu, its drawer open on it (V3-ajouter-etape)", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    expect(
+      menu.getByRole("group", { name: "Données" }).getByRole("option").elements().map(label),
+    ).toEqual(["Lire une ligne", "Insérer une ligne", "Mettre à jour"]);
+    await menu.getByRole("option", { name: "Lire une ligne", exact: true }).hover();
+    const preview = menu.getByRole("region", { name: "Aperçu : Lire une ligne" });
+    // The tables the index knows, by their name in the database.
+    const table = preview.getByRole("combobox", { name: "Table" });
+    await expect.element(table).toHaveValue("orders");
+    expect(codeIn(preview)).toBe(
+      "const row = await this.row();\n\n@Step()\nasync row() {\n  const [row] = await this.db.select().from(ordersTable).limit(1);\n  return row ?? null;\n}",
+    );
+    expect(preview.element().textContent).toContain("Nom donné row");
+    await menu.getByRole("option", { name: "Lire une ligne", exact: true }).click();
+
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("    await this.mark(order.id);\n    const row = await this.row();\n  }");
+    expect(formats.at(-1)).toContain(
+      "  @Step()\n  async row() {\n    const [row] = await this.db.select().from(ordersTable).limit(1);\n    return row ?? null;\n  }\n}",
+    );
+    // Its drawer, where its conditions are given: none yet, the first row comes.
+    const drawer = screen.getByRole("complementary", { name: "row · Lire une ligne" });
+    await expect.element(drawer, SOON).toBeVisible();
+    await expect
+      .element(
+        drawer
+          .getByRole("region", { name: "Où" })
+          .getByRole("button", { name: "Ajouter une condition" }),
+      )
+      .toBeVisible();
+  });
+
+  it("adds an update that changes nothing yet, and says it would change every row with no condition", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    await menu.getByRole("option", { name: "Mettre à jour", exact: true }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("  async updateRows() {\n    await this.db.update(ordersTable).set({});\n  }");
+    const drawer = screen.getByRole("complementary", { name: "updateRows · Mettre à jour" });
+    await expect
+      .element(
+        drawer.getByText(
+          "Sans condition, elle change toutes les lignes de sa table : ajoutez-en une.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+  });
+
+  it("leaves the rows out of the menu when the project has no table, and says why", async () => {
+    worker.use(http.get("*/projects/:projectId/repository/index", () => indexOf(INDEXED)));
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    await screen.getByRole("button", { name: "Ajouter après" }).click();
+    const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    await expect
+      .element(
+        menu.getByText(
+          "Pas ici : Lire une ligne, Insérer une ligne, Mettre à jour. Le projet n'a pas de table.",
+        ),
+      )
+      .toBeVisible();
+    expect(menu.getByRole("group", { name: "Données" }).query()).toBeNull();
+  });
 });
 
 describe("the settings and the documentation of a workflow (V2-workflow-reglages)", () => {

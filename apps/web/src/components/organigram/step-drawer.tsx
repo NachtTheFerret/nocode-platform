@@ -236,52 +236,66 @@ export function StepDrawer({
               {node.over}
             </Row>
           )}
-          <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>{lines(place)}</Row>
+          {/* The way there beside where it is: one line, not a button alone under the list. */}
+          <Row term={place === node.at ? "Dans le code" : "Sa méthode"}>
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>{lines(place)}</span>
+              <Button variant="outline" size="xs" onClick={() => onShowCode(place.line)}>
+                <Code aria-hidden /> Voir dans le code
+              </Button>
+            </span>
+          </Row>
         </dl>
-        <Button
-          variant="outline"
-          size="sm"
-          className="self-start"
-          onClick={() => onShowCode(place.line)}
-        >
-          <Code aria-hidden /> Voir dans le code
-        </Button>
         {onEdit && onAdd && readOnly === undefined && !undoing && (
           <section aria-label="Ajouter et supprimer" className="flex flex-col gap-2 border-t pt-4">
-            {(addsAfter || inside.length > 0) && (
-              <div className="flex flex-wrap gap-2">
-                {addsAfter && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={locked}
-                    onClick={() =>
-                      onAdd(node, (found) => ({ after: found.at.from }), `Après ${title}.`)
-                    }
-                  >
-                    <Plus aria-hidden /> Ajouter après
-                  </Button>
-                )}
-                {inside.map(({ label, branch }) => (
-                  <Button
-                    key={label}
-                    variant="outline"
-                    size="sm"
-                    disabled={locked}
-                    onClick={() =>
-                      onAdd(
-                        node,
-                        (found) => ({ first: found.at.from, ...(branch ? { branch } : {}) }),
-                        `${label} de ${title}.`,
-                      )
-                    }
-                  >
-                    <Plus aria-hidden /> {label}
-                  </Button>
-                ))}
-              </div>
-            )}
-            {confirming ? (
+            {/* Side by side, Supprimer last: the drawer stays short (lot 8 of the big test). */}
+            <div className="flex flex-wrap gap-2">
+              {addsAfter && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={locked}
+                  onClick={() =>
+                    onAdd(node, (found) => ({ after: found.at.from }), `Après ${title}.`)
+                  }
+                >
+                  <Plus aria-hidden /> Ajouter après
+                </Button>
+              )}
+              {inside.map(({ label, branch }) => (
+                <Button
+                  key={label}
+                  variant="outline"
+                  size="sm"
+                  disabled={locked}
+                  onClick={() =>
+                    onAdd(
+                      node,
+                      (found) => ({ first: found.at.from, ...(branch ? { branch } : {}) }),
+                      `${label} de ${title}.`,
+                    )
+                  }
+                >
+                  <Plus aria-hidden /> {label}
+                </Button>
+              ))}
+              {!confirming && (
+                <Button
+                  ref={removeButton}
+                  variant="ghost"
+                  size="sm"
+                  className="text-destructive hover:text-destructive"
+                  disabled={locked}
+                  onClick={() => {
+                    setRemoval(undefined);
+                    setConfirming(true);
+                  }}
+                >
+                  <Trash2 aria-hidden /> Supprimer
+                </Button>
+              )}
+            </div>
+            {confirming && (
               <div
                 role="group"
                 aria-label="Supprimer cette partie"
@@ -317,20 +331,6 @@ export function StepDrawer({
                   </Button>
                 </div>
               </div>
-            ) : (
-              <Button
-                ref={removeButton}
-                variant="ghost"
-                size="sm"
-                className="self-start text-destructive hover:text-destructive"
-                disabled={locked}
-                onClick={() => {
-                  setRemoval(undefined);
-                  setConfirming(true);
-                }}
-              >
-                <Trash2 aria-hidden /> Supprimer
-              </Button>
             )}
             <FormError message={removal} />
           </section>

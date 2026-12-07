@@ -1,9 +1,4 @@
-import {
-  conditionInWords,
-  type IndexedWorkflow,
-  type OutlineNode,
-  type PartPlace,
-} from "@repo/element-index";
+import { conditionInWords, type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
 import {
   ChevronDown,
   ChevronRight,
@@ -19,13 +14,20 @@ import {
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
+  type AddPlace,
+  type Adds,
+  afterIn,
+  emptyIn,
+  firstIn,
+  type Into,
+} from "#src/components/organigram/adding";
+import {
   attemptsOf,
   describe,
   firstLine,
   keyOfCondition,
   lines,
   nodeId,
-  ofName,
   renamable,
   Sentence,
   stepsIn,
@@ -54,27 +56,6 @@ const guide = (depth: number) =>
         backgroundRepeat: "no-repeat",
       };
 
-type Branch = Extract<PartPlace, { first: number }>["branch"];
-
-/** What opens the menu that adds a part, at the button that opens it, the place said in words. */
-export interface Adds {
-  /** Next to a part, or first in a part of its block: found again when the part is added. */
-  near: (
-    node: OutlineNode,
-    place: (found: OutlineNode) => PartPlace,
-    where: string,
-    opener: HTMLElement,
-  ) => void;
-  /** First in `run`, or last, before the return or the failure that ends it. */
-  inRun: (place: "first" | "last", where: string, opener: HTMLElement) => void;
-}
-
-/**
- * The list a row is in, for what is added first in it: `run`, a part of a block, or none (what
- * undoes a step, which goes only in the code).
- */
-type Into = { run: true } | { block: OutlineNode; branch?: Branch; label: string } | undefined;
-
 /** What the pile knows as it draws: the chosen part, what is folded, where it is. */
 interface Context {
   selected: string | undefined;
@@ -95,9 +76,6 @@ interface Context {
   /** A merge on its way: the « + » stay where they are, disabled, and no row is renamed. */
   locked: boolean;
 }
-
-/** Nothing runs after a return or a failure: no part is added after it. */
-const ends = (node: OutlineNode) => node.kind === "return" || node.kind === "fail";
 
 /** Where a part is: its depth, the group whose steps `rollback()` undoes, a try that catches. */
 interface Place {
@@ -317,20 +295,18 @@ function Name({ node }: { node: OutlineNode }) {
 function Gap({
   edge,
   depth,
-  where,
+  place,
   shown,
   locked,
-  onOpen,
 }: {
   edge: "top" | "bottom";
   depth: number;
-  where: string;
+  place: AddPlace;
   /** Beside the chosen row: in sight, and in the order of the keyboard. */
   shown: boolean;
   locked: boolean;
-  onOpen: (opener: HTMLElement) => void;
 }) {
-  const label = `Ajouter une partie ${where}`;
+  const { label } = place;
   const live = !locked && "group-hover/gap:opacity-100 group-focus-visible/gap:opacity-100";
   return (
     <button
@@ -342,7 +318,7 @@ function Gap({
       aria-hidden={shown ? undefined : true}
       tabIndex={shown ? 0 : -1}
       disabled={locked}
-      onClick={(click) => onOpen(click.currentTarget)}
+      onClick={(click) => place.open(click.currentTarget)}
       className={cn(
         "group/gap absolute right-0 outline-none",
         shown ? "h-[18px]" : "h-2.5 pointer-coarse:h-4",
@@ -859,35 +835,16 @@ function Rows({
       </ol>
     );
   // First in the list: in `run`, or in a part of a block, said as the drawer says it.
-  const first =
-    adds && into
-      ? "run" in into
-        ? {
-            where: "au début du workflow",
-            open: (opener: HTMLElement) => adds.inRun("first", "au début du workflow", opener),
-          }
-        : {
-            where: `${into.label} ${ofName(describe(into.block).title)}`,
-            open: (opener: HTMLElement) =>
-              adds.near(
-                into.block,
-                (found) => ({
-                  first: found.at.from,
-                  ...(into.branch ? { branch: into.branch } : {}),
-                }),
-                `${into.label} ${ofName(describe(into.block).title)}`,
-                opener,
-              ),
-          }
-      : undefined;
+  const first = firstIn(into, adds);
   if (nodes.length === 0) {
     if (!first || !into) return null;
+    const { text, label } = emptyIn(into, first);
     return list(
       <EmptyBranch
         depth={place.depth}
         lead={lead}
-        text={"run" in into ? "Ajouter une partie" : `Ajouter ${into.label}`}
-        label={"run" in into ? `Ajouter une partie ${first.where}` : `Ajouter ${first.where}`}
+        text={text}
+        label={label}
         locked={locked}
         onOpen={first.open}
       />,
@@ -895,23 +852,17 @@ function Rows({
   }
   const chosen = nodes.findIndex((node) => nodeId(node) === selected);
   const after = (index: number) => {
-    const node = nodes[index];
-    if (!adds || !into || !node || ends(node)) return undefined;
-    const last = "run" in into && nodes.slice(index + 1).every(ends);
-    const where = last ? "à la fin du workflow" : `après ${describe(node).title}`;
+    const at = afterIn(nodes, index, into, adds);
     return (
-      <Gap
-        edge="bottom"
-        depth={place.depth}
-        where={where}
-        shown={chosen === index || chosen === index + 1}
-        locked={locked}
-        onOpen={(opener) =>
-          last
-            ? adds.inRun("last", where, opener)
-            : adds.near(node, (found) => ({ after: found.at.from }), where, opener)
-        }
-      />
+      at && (
+        <Gap
+          edge="bottom"
+          depth={place.depth}
+          place={at}
+          shown={chosen === index || chosen === index + 1}
+          locked={locked}
+        />
+      )
     );
   };
   return list(
@@ -928,10 +879,9 @@ function Rows({
             <Gap
               edge="top"
               depth={place.depth}
-              where={first.where}
+              place={first}
               shown={chosen === 0}
               locked={locked}
-              onOpen={first.open}
             />
           )
         }

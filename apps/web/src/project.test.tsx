@@ -6,13 +6,13 @@ import { page as browser } from "vitest/browser";
 
 import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
-  getListEnvironmentRunsMockHandler,
   getListProjectsMockHandler,
+  getReadApplicationsMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
-import { health, LOCAL, MAIN_API, project, runs } from "#src/test-fixtures";
+import { health, LOCAL, MAIN_API, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 const SITE = "0198f0b2-0000-7000-8000-0000000000d1";
@@ -73,7 +73,6 @@ const healthOf = (environmentId: string): EnvironmentHealth =>
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [boutique] }),
   getReadEnvironmentHealthMockHandler(({ params }) => healthOf(params.environmentId as string)),
-  getListEnvironmentRunsMockHandler(runs),
 );
 
 const page = `/projects/boutique`;
@@ -150,51 +149,6 @@ describe("the view of a project", () => {
       .toBe("/projects/boutique/environments/production/settings");
   });
 
-  it("lists the last failures of each environment apart, and says one it cannot read", async () => {
-    const asked: string[] = [];
-    worker.use(
-      getListEnvironmentRunsMockHandler(({ params, request }) => {
-        const search = new URL(request.url).searchParams;
-        asked.push(
-          `${params.environmentId as string} ${search.get("status")} ${search.get("limit")}`,
-        );
-        return runs;
-      }),
-    );
-    const screen = await renderApp(page);
-    const failures = screen.getByRole("region", { name: "Derniers échecs" });
-
-    await expect.element(failures.getByRole("link", { name: /fulfill-order/ })).toBeVisible();
-    await expect
-      .element(failures.getByText("Production n'a pas pu être lu : aucune application ne répond."))
-      .toBeVisible();
-    // Only the environment that answers is read, its last five failures.
-    expect(new Set(asked)).toEqual(new Set([`${LOCAL} failed 5`]));
-  });
-
-  it("keeps the last failures of an environment when they cannot be read again, and says so", async () => {
-    let down = false;
-    worker.use(
-      http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
-        down
-          ? HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 })
-          : HttpResponse.json(runs),
-      ),
-    );
-    const screen = await renderApp(page);
-    const failures = screen.getByRole("region", { name: "Derniers échecs" });
-    await expect.element(failures.getByRole("link", { name: /fulfill-order/ })).toBeVisible();
-
-    down = true;
-    // Back to the tab: the failures are read again.
-    focusManager.setFocused(true);
-
-    await expect
-      .element(failures.getByText(/^Les échecs n'ont pas pu être relus : ils sont montrés/))
-      .toBeVisible();
-    await expect.element(failures.getByRole("link", { name: /fulfill-order/ })).toBeVisible();
-  });
-
   it("says an environment it could not check, not that none of its applications answers", async () => {
     worker.use(
       http.get("*/projects/:projectId/environments/:environmentId/health", ({ params }) =>
@@ -204,15 +158,13 @@ describe("the view of a project", () => {
       ),
     );
     const screen = await renderApp(page);
-    const failures = screen.getByRole("region", { name: "Derniers échecs" });
+    const head = screen.getByRole("main").getByRole("columnheader").nth(2);
 
-    await expect
-      .element(failures.getByText("L'outil n'a pas pu vérifier cet environnement."))
-      .toBeVisible();
-    expect(failures.getByText(/aucune application ne répond/).elements()).toEqual([]);
+    await expect.element(head.getByText("Non vérifié")).toBeVisible();
+    expect(head.getByText(/Aucune application ne répond/).elements()).toEqual([]);
   });
 
-  it("lists the applications as declared, with what each API serves and its port", async () => {
+  it("lists the applications of the repository, with their folder, what each API serves and its port", async () => {
     worker.use(
       getReadEnvironmentPlanMockHandler(({ params }) => ({
         applications:
@@ -235,14 +187,46 @@ describe("the view of a project", () => {
       })),
     );
     const screen = await renderApp(page);
-    const declared = screen.getByRole("region", { name: "Applications déclarées" });
+    const declared = screen.getByRole("region", { name: "Applications du dépôt" });
     const api = declared.getByRole("row").nth(1);
 
+    await expect.element(api.getByText("apps/api")).toBeVisible();
     await expect.element(api.getByText("la racine et orders")).toBeVisible();
     await expect.element(api.getByText("3000")).toBeVisible();
     await expect
       .element(declared.getByRole("link", { name: "Modifier les applications" }))
       .toHaveAttribute("href", "/projects/boutique/settings#applications");
+    await expect
+      .element(declared.getByText(/^Ce projet n'a pas encore de dépôt : ses applications/))
+      .toBeVisible();
+  });
+
+  it("says the branch the applications are read in, and one whose folder is gone", async () => {
+    const applications = boutique.applications.map((application) =>
+      application.id === SITE
+        ? { ...application, missingSince: "2026-12-07T10:00:00.000Z" }
+        : application,
+    );
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler({
+        branch: "main",
+        problem: null,
+        changed: false,
+        applications,
+        unrecognised: [],
+      }),
+    );
+    const screen = await renderApp(page);
+    const declared = screen.getByRole("region", { name: "Applications du dépôt" });
+
+    await expect
+      .element(declared.getByText("Lues dans les dossiers apps/* de la branche main du dépôt."))
+      .toBeVisible();
+    await expect
+      .element(declared.getByRole("row").nth(2).getByText("Pas de dossier dans le dépôt"))
+      .toBeVisible();
+    expect(declared.getByRole("row").nth(1).getByText("Pas de dossier").elements()).toEqual([]);
   });
 
   it("files the applications of a group under its name, in the view and in the sidebar", async () => {
@@ -265,7 +249,7 @@ describe("the view of a project", () => {
     await expect
       .element(
         screen
-          .getByRole("region", { name: "Applications déclarées" })
+          .getByRole("region", { name: "Applications du dépôt" })
           .getByRole("cell", { name: "Vitrine" }),
       )
       .toBeVisible();
@@ -285,6 +269,56 @@ describe("the view of a project", () => {
           .getByRole("link", { name: /^API principale/ }),
       )
       .toBeVisible();
+  });
+
+  it("scrolls the table sideways past a few environments, the applications kept at the left", async () => {
+    const more = Array.from({ length: 8 }, (_, index) => ({
+      ...boutique.environments[1]!,
+      id: `0198f0b2-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+      slug: `staging-${index + 1}`,
+      name: `Staging ${index + 1}`,
+    }));
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [{ ...boutique, environments: [...boutique.environments, ...more] }],
+      }),
+    );
+    const screen = await renderApp(page);
+    const table = screen
+      .getByRole("region", { name: "Applications et environnements" })
+      .getByRole("table");
+    await expect.element(table.getByRole("columnheader", { name: /Staging 8/ })).toBeVisible();
+    const scroller = table.element().parentElement!;
+
+    // Each environment keeps a column of 16 rem: the table scrolls rather than squeezing them.
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
+    for (const header of table.getByRole("columnheader").elements().slice(1)) {
+      expect(header.getBoundingClientRect().width).toBeGreaterThanOrEqual(16 * rem);
+    }
+    const application = table.getByRole("rowheader", { name: /^API principale/ }).element();
+    const left = application.getBoundingClientRect().left;
+    scroller.scrollLeft = 600;
+    await expect.poll(() => scroller.scrollLeft).toBe(600);
+    expect(application.getBoundingClientRect().left).toBe(left);
+  });
+
+  it("draws the bottom of the table once, by its frame", async () => {
+    const screen = await renderApp(page);
+    const table = screen
+      .getByRole("region", { name: "Applications et environnements" })
+      .getByRole("table");
+    await expect.element(table.getByRole("rowheader", { name: /^Site/ })).toBeVisible();
+    const frame = getComputedStyle(table.element().parentElement!);
+    expect(frame.borderBottomWidth).toBe("1px");
+
+    const last = table.getByRole("row").last();
+    for (const cell of [
+      ...last.getByRole("rowheader").elements(),
+      ...last.getByRole("cell").elements(),
+    ]) {
+      expect(getComputedStyle(cell).borderBottomWidth).toBe("0px");
+    }
   });
 
   it("shows a card per application on a phone, a line per environment", async () => {

@@ -6,7 +6,7 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
-import type { Project, Repository } from "#src/api/generated/api.schemas";
+import type { DevState, Job, Project, Repository } from "#src/api/generated/api.schemas";
 import { keyLabel, KEYMAP } from "#src/lib/keymap";
 import { getPreferences, PREFERENCES_KEY } from "#src/lib/preferences";
 import { linkedRepository, project as fixture } from "#src/test-fixtures";
@@ -62,6 +62,31 @@ const trees: Record<string, ReturnType<typeof file | typeof folder>[]> = {
 let drafts: Record<string, { path: string; kind: "added" | "modified" | "deleted" }[]>;
 /** The executor does not answer for the drafts. */
 let draftsDown: boolean;
+/** The checks of the branch, the latest first, and what Dev runs. */
+let checks: Job[];
+let dev: DevState;
+/** The executor does not answer for Dev nor the checks. */
+let stateDown: boolean;
+const down = () =>
+  HttpResponse.json(
+    { statusCode: 503, problem: "executor_unavailable", message: "The executor is down" },
+    { status: 503 },
+  );
+
+/** Dev, which the tool deploys (ADR 0020). */
+const DEV: Project["environments"][number] = {
+  id: "0198f0b2-0000-7000-8000-0000000000d1",
+  slug: "dev",
+  name: "Dev",
+  icon: null,
+  color: null,
+  branch: "main",
+  protected: false,
+  deployedByTool: true,
+  readByBrowser: false,
+  createdAt: "2026-11-15T10:00:00.000Z",
+  deployments: [],
+};
 
 mockApi(
   http.get("*/projects", () => HttpResponse.json({ projects: [project] })),
@@ -97,6 +122,12 @@ mockApi(
     const path = new URL(request.url).searchParams.get("path") ?? "";
     return HttpResponse.json({ branch: "main", path, entries: trees[path] ?? [] });
   }),
+  http.get("*/projects/:projectId/repository/jobs", () =>
+    stateDown ? down() : HttpResponse.json({ jobs: checks }),
+  ),
+  http.get("*/projects/:projectId/environments/:environmentId/dev", () =>
+    stateDown ? down() : HttpResponse.json(dev),
+  ),
   http.get("*/projects/:projectId/repository/file", ({ request }) => {
     const path = new URL(request.url).searchParams.get("path")!;
     return HttpResponse.json({
@@ -115,6 +146,8 @@ beforeEach(() => {
   project = withProduction(false);
   drafts = {};
   draftsDown = false;
+  checks = [];
+  stateDown = false;
 });
 
 const editor = "/projects/boutique/editor";
@@ -288,5 +321,111 @@ describe("the home of the editor", () => {
     await expect
       .element(screen.getByRole("button", { name: "Ouvrir les changements" }))
       .toBeDisabled();
+  });
+});
+
+describe("the state on the home of the editor", () => {
+  const ENDED = "2026-12-07T09:00:00.000Z";
+  const step = (name: Job["steps"][number]["name"], status: Job["steps"][number]["status"]) => ({
+    name,
+    status,
+    startedAt: null,
+    endedAt: null,
+    exitCode: status === "failed" ? 1 : null,
+    output: "",
+  });
+  const job = (kind: Job["kind"], status: Job["status"], steps: Job["steps"]): Job => ({
+    id: "0198f0b2-0000-7000-8000-0000000000d2",
+    kind,
+    branch: "main",
+    commit: "b".repeat(40),
+    status,
+    createdAt: ENDED,
+    startedAt: ENDED,
+    endedAt: status === "running" ? null : ENDED,
+    steps,
+  });
+  const deployed = (deploy: Job | null): DevState => ({
+    branch: "main",
+    head: "b".repeat(40),
+    commit: "b".repeat(40),
+    deployedAt: ENDED,
+    job: deploy,
+    applications: [],
+  });
+
+  beforeEach(() => {
+    project = {
+      ...withProduction(false),
+      environments: [...withProduction(false).environments, DEV],
+    };
+  });
+
+  it("says Dev's last deployment, passed and when, the code it runs, and the checks of the branch", async () => {
+    dev = deployed(job("dev", "passed", [step("checkout", "passed"), step("start", "passed")]));
+    checks = [job("checks", "passed", [step("checkout", "passed"), step("checks", "passed")])];
+    const screen = await renderApp(editor);
+    const state = screen.getByRole("region", { name: "État" });
+    await expect.element(state.getByText(/^Dernier déploiement réussi /)).toBeVisible();
+    await expect.element(state.getByText(/^Fait tourner main à bbbbbbb/)).toBeVisible();
+    await expect
+      .element(state.getByRole("link", { name: "Ouvrir Dev" }))
+      .toHaveAttribute("href", "/projects/boutique/environments/dev");
+    await expect.element(state.getByText("Vérifications de main")).toBeVisible();
+    await expect.element(state.getByText(/^Réussies /)).toBeVisible();
+  });
+
+  it("says at which step Dev's deployment and the checks failed, and when", async () => {
+    dev = deployed(job("dev", "failed", [step("checkout", "passed"), step("build", "failed")]));
+    checks = [job("checks", "failed", [step("checkout", "passed"), step("install", "failed")])];
+    const screen = await renderApp(editor);
+    const state = screen.getByRole("region", { name: "État" });
+    await expect
+      .element(state.getByText(/^Dernier déploiement en échec : construction, ./))
+      .toBeVisible();
+    await expect
+      .element(state.getByText(/^En échec : installation \(pnpm install\), ./))
+      .toBeVisible();
+  });
+
+  it("says a deployment and checks under way, at their step", async () => {
+    dev = deployed(job("dev", "running", [step("checkout", "passed"), step("install", "running")]));
+    checks = [job("checks", "running", [step("checkout", "passed"), step("checks", "running")])];
+    const screen = await renderApp(editor);
+    const state = screen.getByRole("region", { name: "État" });
+    await expect
+      .element(state.getByText("Déploiement en cours : installation (pnpm install)"))
+      .toBeVisible();
+    await expect.element(state.getByText("En cours : vérifications (types, lint)")).toBeVisible();
+  });
+
+  it("says when Dev is not deployed yet, nor the branch checked", async () => {
+    dev = { ...deployed(null), commit: null, deployedAt: null };
+    checks = [];
+    const screen = await renderApp(editor);
+    const state = screen.getByRole("region", { name: "État" });
+    await expect.element(state.getByText("Pas encore déployé.")).toBeVisible();
+    await expect.element(state.getByText(/^Fait tourner main · /)).toBeVisible();
+    await expect
+      .element(state.getByText("Pas encore lancées : « Vérifier », dans l'explorateur, les lance."))
+      .toBeVisible();
+  });
+
+  it("says Dev and the checks could not be read, rather than nothing", async () => {
+    stateDown = true;
+    const screen = await renderApp(editor);
+    const state = screen.getByRole("region", { name: "État" });
+    await expect.element(state.getByText(/^Dev n'a pas pu se lire\./), SOON).toBeVisible();
+    await expect.element(state.getByText(/^Elles n'ont pas pu se lire\./), SOON).toBeVisible();
+    expect(state.element().textContent).not.toContain("Pas encore");
+  });
+
+  it("says only the checks in a project without Dev", async () => {
+    project = withProduction(false);
+    checks = [];
+    const screen = await renderApp(editor);
+    const state = screen.getByRole("region", { name: "État" });
+    await expect.element(state.getByText(/^Pas encore lancées/)).toBeVisible();
+    expect(state.element().textContent).not.toContain("Dev");
   });
 });

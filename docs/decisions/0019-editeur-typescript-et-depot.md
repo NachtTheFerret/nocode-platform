@@ -601,8 +601,10 @@ accepté de le dire ainsi.
   fichier ouvert : la branche, si elle est celle par défaut et quels environnements la suivent,
   avec « Changer de branche » ; les changements en attente, chacun ouvrant son fichier, et
   « Ouvrir les changements » ; les six derniers fichiers ouverts dans le projet, gardés par ce
-  navigateur comme ses autres préférences ; « Créer » ; les raccourcis à connaître ; puis les
-  éléments de la branche et leurs problèmes. La maquette disait aussi l'avance de la branche sur
+  navigateur comme ses autres préférences ; l'état : le dernier déploiement de Dev, réussi ou non,
+  quand et à quelle étape, et les dernières vérifications de la branche, que l'explorateur lance ;
+  « Créer » ; les raccourcis à connaître ; puis les éléments de la branche et leurs problèmes. La
+  maquette disait aussi l'avance de la branche sur
   celle dont elle part et les lignes ajoutées et retirées de chaque changement : l'API ne dit pas
   la première, et la seconde demanderait de relire chaque brouillon et sa base. « Créer » n'a que
   « Nouveau workflow » : les fenêtres d'une fonction, d'un événement et d'une table n'existent pas

@@ -1,19 +1,32 @@
 import { kindOfPath } from "@repo/element-index";
 import { Link } from "@tanstack/react-router";
-import { GitBranch, GitCommitHorizontal, Workflow } from "lucide-react";
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  GitBranch,
+  GitCommitHorizontal,
+  LoaderCircle,
+  Workflow,
+} from "lucide-react";
 import { type ReactNode, useId } from "react";
 
-import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
+import { useListJobs, useReadDev } from "#src/api/generated/api";
+import type { DraftsDraftsItem, Job, Project } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
+import { running, STEP_NAMES } from "#src/components/checks-status";
 import { KIND_WORDS } from "#src/components/element-heading";
 import { ElementIndexPanel } from "#src/components/element-index";
 import { fileIconOf } from "#src/components/file-explorer";
 import { PageHeading } from "#src/components/page-heading";
+import { repositoryRefusal } from "#src/components/repository-settings";
+import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Kbd } from "#src/components/ui/kbd";
+import { textLink } from "#src/components/ui/text-link";
 import { fileName, folderOf } from "#src/lib/files";
 import { keyLabel, KEYMAP, type Shortcut } from "#src/lib/keymap";
-import { projectEditorLink } from "#src/lib/links";
+import { overviewLink, projectEditorLink } from "#src/lib/links";
 import { usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
@@ -74,6 +87,179 @@ function Card({
   );
 }
 
+/** The step a job is at, or stopped at, as it reads in a sentence. */
+function stepOf(job: Job, status: "running" | "failed") {
+  const step = job.steps.find((candidate) => candidate.status === status);
+  return step ? STEP_NAMES[step.name].toLowerCase() : undefined;
+}
+
+/** Where a job stands: under way and at which step, passed and when, or failed, where and when. */
+function JobLine({
+  job,
+  words,
+}: {
+  job: Job;
+  words: { running: string; passed: string; failed: string };
+}) {
+  if (running(job)) {
+    return (
+      <p className="flex items-start gap-1.5">
+        <LoaderCircle
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground"
+        />
+        <span role="status">
+          {words.running} : {stepOf(job, "running") ?? STEP_NAMES.checkout.toLowerCase()}
+        </span>
+      </p>
+    );
+  }
+  if (job.status === "passed") {
+    return (
+      <p className="flex items-start gap-1.5">
+        <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-status-completed" />
+        <span>
+          {words.passed} <Time value={job.endedAt} />
+        </span>
+      </p>
+    );
+  }
+  const step = stepOf(job, "failed");
+  return (
+    <p className="flex items-start gap-1.5">
+      <CircleX aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <span>
+        {words.failed}
+        {step ? ` : ${step}` : ""}, <Time value={job.endedAt} />
+      </span>
+    </p>
+  );
+}
+
+/** Nothing to say yet, muted. */
+function Quiet({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-1.5 text-muted-foreground">
+      <CircleDashed aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * The last deployment of Dev (ADR 0020), whatever branch it runs: under way, passed or failed,
+ * and when; the code it runs. Read again as its page reads it: every 2 s while a deploy runs.
+ */
+function DevState({
+  project,
+  environment,
+}: {
+  project: Project;
+  environment: Project["environments"][number];
+}) {
+  const dev = useReadDev(project.id, environment.id, {
+    query: {
+      refetchInterval: (query) => (running(query.state.data?.job) ? 2000 : 15_000),
+    },
+  });
+  const state = dev.data;
+  return (
+    <div className="flex flex-col gap-1">
+      <dt className="text-xs font-medium text-muted-foreground">{environment.name}</dt>
+      <dd className="flex flex-col gap-1">
+        {/* The data first: a read again that fails keeps what Dev ran. */}
+        {state === undefined ? (
+          dev.isError ? (
+            <p className="text-destructive">
+              {environment.name} n'a pas pu se lire. {repositoryRefusal(dev.error)}
+            </p>
+          ) : (
+            <p className="text-muted-foreground">Lecture…</p>
+          )
+        ) : (
+          <>
+            {state.job === null ? (
+              state.commit === null ? (
+                <Quiet>Pas encore déployé.</Quiet>
+              ) : (
+                <p className="flex items-start gap-1.5">
+                  <CircleCheck
+                    aria-hidden
+                    className="mt-0.5 size-4 shrink-0 text-status-completed"
+                  />
+                  <span>
+                    Déployé <Time value={state.deployedAt} />
+                  </span>
+                </p>
+              )
+            ) : (
+              <JobLine
+                job={state.job}
+                words={{
+                  running: "Déploiement en cours",
+                  passed: "Dernier déploiement réussi",
+                  failed: "Dernier déploiement en échec",
+                }}
+              />
+            )}
+            <p className="text-xs text-muted-foreground">
+              Fait tourner <code className="font-mono">{state.branch}</code>
+              {state.commit !== null && (
+                <>
+                  {" "}
+                  à <code className="font-mono">{state.commit.slice(0, 7)}</code>
+                </>
+              )}{" "}
+              ·{" "}
+              <Link
+                {...overviewLink({ project: project.slug, environment: environment.slug })}
+                className={textLink}
+              >
+                Ouvrir {environment.name}
+              </Link>
+            </p>
+          </>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+/**
+ * The latest checks of the branch, the CI of the tool (ADR 0019), said in a line: the explorer
+ * has their detail and runs them, and reads them again while they run.
+ */
+function ChecksState({ projectId, branch }: { projectId: string; branch: string }) {
+  const jobs = useListJobs(projectId, { branch });
+  const latest = jobs.data?.jobs[0];
+  return (
+    <div className="flex flex-col gap-1">
+      <dt className="text-xs font-medium text-muted-foreground">
+        Vérifications de <code className="font-mono">{branch}</code>
+      </dt>
+      <dd>
+        {/* Not read is not none. */}
+        {jobs.data === undefined ? (
+          jobs.isError ? (
+            <p className="text-destructive">
+              Elles n'ont pas pu se lire. {repositoryRefusal(jobs.error)}
+            </p>
+          ) : (
+            <p className="text-muted-foreground">Lecture…</p>
+          )
+        ) : latest === undefined ? (
+          <Quiet>Pas encore lancées : « Vérifier », dans l'explorateur, les lance.</Quiet>
+        ) : (
+          <JobLine
+            job={latest}
+            words={{ running: "En cours", passed: "Réussies", failed: "En échec" }}
+          />
+        )}
+      </dd>
+    </div>
+  );
+}
+
 export function EditorHome({
   project,
   workspace,
@@ -111,6 +297,8 @@ export function EditorHome({
   ].filter((note) => note !== undefined);
   const note = notes.join(" · ");
   const branchId = useId();
+  // The environment the tool deploys itself (ADR 0020), whatever branch it runs.
+  const dev = project.environments.find((environment) => environment.deployedByTool);
 
   return (
     // A page to read, in a column in the middle of the pane, in two columns when it is wide.
@@ -256,6 +444,13 @@ export function EditorHome({
           </div>
 
           <div className="flex min-w-0 flex-col gap-4">
+            <Card title="État">
+              <dl className="flex flex-col gap-3 text-sm">
+                {dev && <DevState project={project} environment={dev} />}
+                <ChecksState projectId={project.id} branch={branch} />
+              </dl>
+            </Card>
+
             <Card title="Créer">
               <div className="flex flex-wrap gap-2">
                 <Button

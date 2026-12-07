@@ -546,6 +546,16 @@ accepté de le dire ainsi.
   (`file_exists`), plutôt que d'écrire par-dessus. Le module et le contrôleur sont relus après ce
   que leur volet enregistrait. L'explorateur montre dans leur dossier les fichiers qu'un brouillon
   ajoute.
+- **Les fichiers secondaires** (lot 6 du grand test, P14 A, le 7 décembre 2026) : la configuration
+  à la racine (`turbo.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `.oxfmtrc.json`,
+  `oxlint.config.ts`, `lefthook.yml`, `.gitignore`, `.npmrc`), les dossiers `tooling/`, `docker/`
+  et `scripts/`, le verrou des paquets, les migrations et les `.d.ts` sont grisés dans
+  l'explorateur, et un lecteur d'écran l'entend (« Fichier secondaire »). C'est un goût de
+  lecture, pas une règle d'équipe : une préférence de chacun, gardée dans le navigateur
+  (Réglages › Éditeur), Normaux, Grisés (par défaut) ou Masqués. Masqués, le fichier ouvert,
+  ceux qui ont un brouillon et leurs dossiers restent, grisés : ce sur quoi l'on travaille ne
+  quitte pas l'arbre. Le même fichier dans une application (`apps/api/tsconfig.json`) est le
+  sien, et n'est pas secondaire.
 - **Les groupes de champs en JSON** (lot 8 du grand test, maquette V2-organigramme, le
   7 décembre 2026) : le corps et les en-têtes d'un appel HTTP, ce qu'envoie un Émettre et ce
   qu'attend une attente se modifient en « Champs », un par un, ou en « JSON », en entier, pour ce

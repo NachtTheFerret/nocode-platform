@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { languageOf, readOnlyReason } from "#src/lib/files";
+import { isSecondary, languageOf, readOnlyReason } from "#src/lib/files";
 
 describe("the files of a repository", () => {
   it("read in the language of their extension, plain text for the others", () => {
@@ -16,6 +16,47 @@ describe("the files of a repository", () => {
     expect(readOnlyReason("apps/web/pnpm-lock.yaml")).toBe("ce fichier est écrit par pnpm");
     expect(readOnlyReason("package.json")).toBeUndefined();
     expect(readOnlyReason("package.json", "symlink")).toBe("c'est un lien symbolique");
+  });
+
+  it("are secondary when they configure the monorepo at its root, tool it, or a tool writes them (P14)", () => {
+    for (const path of [
+      "turbo.json",
+      "pnpm-workspace.yaml",
+      "pnpm-lock.yaml",
+      "tsconfig.json",
+      "tsconfig.base.json",
+      ".oxfmtrc.json",
+      "oxlint.config.ts",
+      "lefthook.yml",
+      ".gitignore",
+      ".npmrc",
+      "tooling",
+      "tooling/tsconfig/base.json",
+      "docker",
+      "docker/compose.yaml",
+      "scripts",
+      "scripts/bootstrap.ts",
+      "packages/db/migrations",
+      "packages/db/migrations/0000_init.sql",
+      "apps/web/src/vite-env.d.ts",
+      "packages/env/src/types.d.mts",
+    ]) {
+      expect(isSecondary(path), path).toBe(true);
+    }
+    for (const path of [
+      "package.json",
+      "README.md",
+      "apps",
+      "apps/api/tsconfig.json",
+      "apps/api/turbo.json",
+      "apps/api/scripts/seed.ts",
+      "apps/api/src/orders/orders.workflow.ts",
+      "packages/db/src/migrations.test.ts",
+      "apps/api/src/address.ts",
+      "docker-compose.yaml",
+    ]) {
+      expect(isSecondary(path), path).toBe(false);
+    }
   });
 
   it("take a name that an object has of itself for a name like any other", () => {

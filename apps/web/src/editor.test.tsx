@@ -5,6 +5,7 @@ import { page as browser, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository, RepositoryTree } from "#src/api/generated/api.schemas";
+import { setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
@@ -353,6 +354,80 @@ describe("the editor of a project", () => {
     await userEvent.keyboard("changed");
     expect(editorText()).not.toContain("changed");
     await expect.element(screen.getByRole("button", { name: "Rétablir" })).not.toBeInTheDocument();
+  });
+
+  it("greys the secondary files, hides them but the open one, those with a draft and their folders, or shows them as the others (P14)", async () => {
+    resetDrafts();
+    onTestFinished(resetDrafts);
+    serverDrafts.set("turbo.json", { content: "{}\n" });
+    const tree: Record<string, RepositoryTree["entries"]> = {
+      "": [
+        folder("folder", "apps"),
+        folder("folder", "docker"),
+        folder("folder", "scripts"),
+        file("package.json"),
+        file("pnpm-lock.yaml"),
+        file("turbo.json"),
+      ],
+      scripts: [file("scripts/bootstrap.ts"), file("scripts/seed.ts")],
+    };
+    worker.use(
+      http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+        const path = new URL(request.url).searchParams.get("path") ?? "";
+        return HttpResponse.json({ branch: "main", path, entries: tree[path] ?? [] });
+      }),
+      http.get("*/projects/:projectId/repository/file", ({ request }) =>
+        HttpResponse.json({
+          branch: "main",
+          path: new URL(request.url).searchParams.get("path"),
+          sha: SHA,
+          commit: HEAD,
+          size: 12,
+          encoding: "utf-8",
+          content: "export {};\n",
+        }),
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=scripts/seed.ts`);
+    const explorer = screen.getByRole("tree");
+    const row = (name: string) => explorer.getByRole("treeitem", { name, exact: true });
+    const greyed = (name: string) =>
+      row(name).element().classList.contains("text-muted-foreground");
+
+    // Greyed at first, and said so; the open file is not greyed, chosen.
+    await expect.element(row("docker")).toBeVisible();
+    expect(greyed("docker")).toBe(true);
+    await expect.element(row("docker")).toHaveAccessibleDescription("Fichier secondaire");
+    await expect.element(row("package.json")).not.toHaveAccessibleDescription("Fichier secondaire");
+    expect(greyed("pnpm-lock.yaml, lecture seule")).toBe(true);
+    expect(greyed("bootstrap.ts")).toBe(true);
+    expect(greyed("package.json")).toBe(false);
+    expect(greyed("apps")).toBe(false);
+    await expect.element(row("seed.ts")).toHaveAttribute("aria-selected", "true");
+    expect(greyed("seed.ts")).toBe(false);
+
+    // Hidden: the open file and its folder stay, and a file with a draft; the rest goes, and the
+    // rows count again.
+    await expect.element(row("turbo.json, modifié")).toBeVisible();
+    setPreferences({ secondaryFiles: "hidden" });
+    await expect.element(row("turbo.json, modifié")).toHaveAttribute("aria-setsize", "4");
+    expect(greyed("turbo.json, modifié")).toBe(true);
+    await expect.element(row("docker")).not.toBeInTheDocument();
+    await expect.element(row("pnpm-lock.yaml, lecture seule")).not.toBeInTheDocument();
+    await expect.element(row("bootstrap.ts")).not.toBeInTheDocument();
+    await expect.element(row("seed.ts")).toHaveAttribute("aria-posinset", "1");
+    await expect.element(row("seed.ts")).toHaveAttribute("aria-setsize", "1");
+    expect(greyed("scripts")).toBe(true);
+    await expect.element(row("package.json")).toHaveAttribute("aria-setsize", "4");
+    await expect.element(row("package.json")).toHaveAttribute("aria-posinset", "3");
+
+    // As the others: no grey, nothing said.
+    setPreferences({ secondaryFiles: "normal" });
+    await expect.element(row("docker")).toBeVisible();
+    expect(greyed("docker")).toBe(false);
+    await expect.element(row("docker")).not.toHaveAccessibleDescription("Fichier secondaire");
+    expect(greyed("turbo.json, modifié")).toBe(false);
+    await expect.element(row("pnpm-lock.yaml, lecture seule")).toBeVisible();
   });
 
   it("says a binary file does not open", async () => {

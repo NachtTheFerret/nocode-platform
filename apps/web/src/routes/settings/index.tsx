@@ -160,6 +160,24 @@ function SettingsPage() {
           </Setting>
         </Section>
 
+        <Section title="Éditeur">
+          <Setting
+            label="Fichiers secondaires"
+            hint="Dans l'explorateur : la configuration à la racine, les dossiers tooling, docker et scripts, le verrou des paquets, les migrations et les fichiers .d.ts. Masqués, le fichier ouvert et ceux qui ont un brouillon restent."
+          >
+            <Segmented
+              label="Fichiers secondaires"
+              value={preferences.secondaryFiles}
+              onChange={set("secondaryFiles")}
+              options={[
+                { value: "normal", label: "Normaux" },
+                { value: "dimmed", label: "Grisés" },
+                { value: "hidden", label: "Masqués" },
+              ]}
+            />
+          </Setting>
+        </Section>
+
         <Section title="Commits">
           <Setting
             label="Votre nom"

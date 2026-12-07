@@ -43,6 +43,28 @@ export function readOnlyReason(path: string, type: "file" | "symlink" = "file") 
   return WRITTEN_BY.get(fileName(path));
 }
 
+/**
+ * The configuration at the root that a reader of the project seldom opens, by name: what the
+ * explorer greys or hides (P14 of the big test), with the folders below.
+ */
+const SECONDARY_AT_ROOT =
+  /^(turbo\.json|pnpm-workspace\.yaml|pnpm-lock\.yaml|tsconfig.*\.json|\.oxfmtrc\.json|oxlint\.config\.ts|lefthook\.yml|\.gitignore|\.npmrc)$/;
+
+/** The folders at the root whose whole content is secondary: the tooling of the monorepo. */
+const SECONDARY_FOLDERS = new Set(["tooling", "docker", "scripts"]);
+
+/**
+ * Whether a file or a folder is secondary: the configuration at the root, the folders of the
+ * tooling, the migrations a tool writes, and the declarations (`.d.ts`). The same file deeper in an
+ * app (`apps/api/tsconfig.json`) is the app's own, and is not.
+ */
+export function isSecondary(path: string) {
+  const parts = path.split("/");
+  if (parts.length === 1 && SECONDARY_AT_ROOT.test(path)) return true;
+  if (SECONDARY_FOLDERS.has(parts[0]!) || parts.includes("migrations")) return true;
+  return /\.d\.[cm]?ts$/.test(path);
+}
+
 export function fileName(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
 }

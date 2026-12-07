@@ -1299,6 +1299,22 @@ describe("adding, removing and renaming parts", () => {
     await expect.poll(code, SOON).toMatch(/\} else \{\n\s+await this\.runCode\(\);\n\s+\}/);
   });
 
+  it("adds in a workflow with no part, from a button whose name holds its words", async () => {
+    chargeOrder = CHARGE.replace("    await this.charge();\n", "");
+    const screen = await open(CHARGE_ORDER);
+    // What a screen reader says holds what is shown, so the button is found by its words too.
+    const add = screen.getByRole("button", { name: "Ajouter une partie au début du workflow" });
+    await expect.element(add).toMatchTextContent("Ajouter une partie");
+    await add.click();
+    await screen
+      .getByRole("dialog", { name: "Ajouter au début du workflow" })
+      .getByRole("option", { name: "Étape de code", exact: true })
+      .click();
+    await expect
+      .poll(code, SOON)
+      .toMatch(/async run\(input: \{ order_id: string \}\) \{\n\s+await this\.runCode\(\);\n\s+\}/);
+  });
+
   it("offers no « + » after a Rendre or an Échouer, nor in what undoes a step", async () => {
     const screen = await open(REFUND_ORDER);
     await expect

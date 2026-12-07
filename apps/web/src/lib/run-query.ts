@@ -3,6 +3,7 @@ import { RUN_ORDERS, RUN_STATUSES, type RunStatus, runStatusSchema } from "@repo
 import { z } from "zod";
 
 import type { ListEnvironmentRunsParams } from "#src/api/generated/api.schemas";
+import { plain, quoted, tokensOf, wordIndex } from "#src/lib/query-words";
 
 // The query of the list of runs (ADR 0018): what the address keeps, a parameter per condition, and
 // the words the query bar shows and reads, `statut:échoué workflow:ship-order depuis:24h dupont`.
@@ -49,30 +50,6 @@ export const ORDER_SAID: Record<RunOrder, string> = {
   longest: "du plus long au plus court",
   shortest: "du plus court au plus long",
 };
-
-/** A word as the bar compares it: without its accents, in lower case. */
-export const plain = (word: string) =>
-  word
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
-
-/**
- * What each word names, as the bar reads it: its own word, its name in the code, and the others it
- * also reads, each without its accents. A Map: `constructor` names nothing.
- */
-function indexOf<T extends string>(
-  words: Record<T, string>,
-  more: Partial<Record<T, string[]>> = {},
-) {
-  const index = new Map<string, T>();
-  for (const [value, word] of Object.entries(words) as [T, string][]) {
-    for (const said of [word, value, ...(more[value] ?? [])]) {
-      index.set(plain(said), value);
-    }
-  }
-  return index;
-}
 
 /**
  * The statuses a project filters on today. `paused` comes with the actions on runs (conception,
@@ -133,9 +110,9 @@ const KEY_WORDS: Record<Exclude<keyof RunQuery, "q">, string> = {
 export const BAR_KEYS = Object.values(KEY_WORDS);
 
 /** The keys of the bar: in French, by their names in the code, and a short name or two. */
-const KEYS = indexOf(KEY_WORDS, { workflow: ["wf"], version: ["v"] });
-const STATUS_BY_WORD = indexOf(STATUS_WORDS);
-const ORDER_BY_WORD = indexOf(ORDER_WORDS);
+const KEYS = wordIndex(KEY_WORDS, { workflow: ["wf"], version: ["v"] });
+const STATUS_BY_WORD = wordIndex(STATUS_WORDS);
+const ORDER_BY_WORD = wordIndex(ORDER_WORDS);
 
 /** A span back from now: `30m`, `24h`, `7j` (or `7d`). */
 const SPAN = /^(\d{1,5})(m|h|j|d)$/i;
@@ -191,17 +168,6 @@ export function instantOf(text: string, now = Date.now()) {
   }
   const time = Date.parse(text);
   return Number.isNaN(time) ? undefined : new Date(time).toISOString();
-}
-
-/** The pieces of a query: `key:value`, `key:"two words"`, words, `"words in quotes"`. */
-function tokensOf(text: string) {
-  const tokens: { key?: string; value: string }[] = [];
-  const pattern = /(?:([\p{L}]+):)?(?:"([^"]*)"|(\S+))/gu;
-  for (const match of text.matchAll(pattern)) {
-    const value = match[2] ?? match[3] ?? "";
-    tokens.push(match[1] === undefined ? { value } : { key: match[1], value });
-  }
-  return tokens;
 }
 
 export interface ParsedQuery {
@@ -296,12 +262,12 @@ export function parseQuery(text: string): ParsedQuery {
   return { query, problems };
 }
 
-/** A value of the bar, in quotes when it holds a space or a quote. */
-const quoted = (value: string) => (/[\s"]/.test(value) ? `"${value.replaceAll('"', "")}"` : value);
-
-/** The words of the bar for a query: each condition by its French key, then the words of the input. */
-export function queryText(query: RunQuery) {
-  const parts: string[] = [];
+/**
+ * The words of the bar for a query, a condition each, by its French key; then the words of the
+ * input, under `q`.
+ */
+export function queryParts(query: RunQuery) {
+  const parts: { key: keyof RunQuery; text: string }[] = [];
   if (query.status) {
     const words = query.status
       .split(",")
@@ -309,28 +275,34 @@ export function queryText(query: RunQuery) {
       .map((status) =>
         Object.hasOwn(STATUS_WORDS, status) ? STATUS_WORDS[status as RunStatus] : status,
       );
-    parts.push(`${KEY_WORDS.status}:${words.join(",")}`);
+    parts.push({ key: "status", text: `${KEY_WORDS.status}:${words.join(",")}` });
   }
   if (query.workflow) {
-    parts.push(`${KEY_WORDS.workflow}:${query.workflow}`);
+    parts.push({ key: "workflow", text: `${KEY_WORDS.workflow}:${query.workflow}` });
   }
   if (query.version !== undefined) {
-    parts.push(`${KEY_WORDS.version}:${query.version}`);
+    parts.push({ key: "version", text: `${KEY_WORDS.version}:${query.version}` });
   }
   for (const key of ["since", "before", "duration", "step", "error"] as const) {
     const value = query[key];
     if (value) {
-      parts.push(`${KEY_WORDS[key]}:${quoted(value)}`);
+      parts.push({ key, text: `${KEY_WORDS[key]}:${quoted(value)}` });
     }
   }
   if (query.sort && query.sort !== "recent") {
-    parts.push(`${KEY_WORDS.sort}:${ORDER_WORDS[query.sort]}`);
+    parts.push({ key: "sort", text: `${KEY_WORDS.sort}:${ORDER_WORDS[query.sort]}` });
   }
   if (query.q) {
-    parts.push(query.q);
+    parts.push({ key: "q", text: query.q });
   }
-  return parts.join(" ");
+  return parts;
 }
+
+/** The words of the bar for a query: each condition by its French key, then the words of the input. */
+export const queryText = (query: RunQuery) =>
+  queryParts(query)
+    .map((part) => part.text)
+    .join(" ");
 
 /** Whether a query asks anything at all. */
 export const isFiltered = (query: RunQuery) =>

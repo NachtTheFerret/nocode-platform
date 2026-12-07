@@ -62,6 +62,8 @@ function languageOf(language: FileLanguage): Extension {
       return javascript({ jsx: true });
     case "json":
       return json();
+    // A CSV is read as a table beside its source (V3-fichier-ordinaire); its source is text.
+    case "csv":
     case "text":
       return [];
   }

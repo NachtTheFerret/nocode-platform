@@ -11,6 +11,11 @@ describe("the files of a repository", () => {
     expect(languageOf(".gitignore")).toBe("text");
   });
 
+  it("read a CSV as CSV, its table beside its source (V3-fichier-ordinaire)", () => {
+    expect(languageOf("packages/db/seed/products.csv")).toBe("csv");
+    expect(languageOf("export.CSV")).toBe("csv");
+  });
+
   it("open read only when a tool writes them, and only then", () => {
     expect(readOnlyReason("pnpm-lock.yaml")).toBe("ce fichier est écrit par pnpm");
     expect(readOnlyReason("apps/web/pnpm-lock.yaml")).toBe("ce fichier est écrit par pnpm");

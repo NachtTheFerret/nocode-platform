@@ -32,7 +32,7 @@ const PARSERS = {
  * comment or a template string is coloured as one. A text that is not code gives each line whole.
  */
 export function highlightLines(text: string, language: FileLanguage): Token[][] {
-  if (language === "text") {
+  if (language === "text" || language === "csv") {
     return text.split("\n").map((line) => (line === "" ? [] : [{ text: line, classes: "" }]));
   }
   const parser = PARSERS[language];

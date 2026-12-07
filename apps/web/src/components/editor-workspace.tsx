@@ -7,6 +7,7 @@ import {
   discardDraft,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
+  moveDraft,
   readRepositoryFile,
   saveDraft,
   saveDrafts,
@@ -247,6 +248,43 @@ export function EditorWorkspace({
     }
   };
 
+  // A file moved or renamed from the explorer (F-deplacer): its text, with what its pane still had
+  // to save, goes to a draft at its new path, and a draft deletes it at the old one. Open, the file
+  // closes first, as for a deletion, and opens again at its new path, or at its old one if the
+  // move is refused.
+  const moveFile = async (from: string, to: string) => {
+    const wasShown = from === path && paneShown;
+    if (wasShown) {
+      const gone = new Promise<void>((resolve) => paneGone.current.push(resolve));
+      onClose();
+      await gone;
+    }
+    try {
+      const ran = await draftQueue(project.id, branch, from).move(async () => {
+        const moved = await moveDraft(project.id, { branch, from, to });
+        for (const [file, draft] of [
+          [from, moved.from],
+          [to, moved.to],
+        ] as const) {
+          const key = getReadDraftQueryKey(project.id, { branch, path: file });
+          if (draft) queryClient.setQueryData(key, draft);
+          else queryClient.removeQueries({ queryKey: key });
+        }
+      });
+      if (!ran) throw new Error("A later write of the draft took the place of the move");
+    } catch (error) {
+      if (wasShown) onOpen(from);
+      throw error;
+    } finally {
+      await queryClient.invalidateQueries({
+        queryKey: getListDraftsQueryKey(project.id, { branch }),
+      });
+    }
+    // Its new folder open in the tree, where its row shows.
+    setExpanded((current) => new Set([...current, ...foldersAbove(to)]));
+    if (wasShown) onOpen(to);
+  };
+
   return (
     <div
       data-fills-screen
@@ -340,6 +378,7 @@ export function EditorWorkspace({
               onPlace={setPlace}
               onCreateFile={createFile}
               onDeleteFile={deleteFile}
+              onMoveFile={moveFile}
               onNewWorkflow={(folder) => {
                 setPlace(folder);
                 setCreating(true);

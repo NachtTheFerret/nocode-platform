@@ -22,6 +22,7 @@ import {
   FileText,
   FlaskConical,
   Folder,
+  FolderInput,
   FolderOpen,
   GitBranch,
   Image,
@@ -32,6 +33,7 @@ import {
   type LucideIcon,
   Package,
   Palette,
+  PencilLine,
   Route,
   Scale,
   Server,
@@ -41,6 +43,7 @@ import {
   Trash2,
   Workflow,
   Wrench,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -56,7 +59,10 @@ import {
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { RepositoryTree } from "#src/api/generated/api.schemas";
 import { DeleteFileDialog } from "#src/components/delete-file-dialog";
+import { MoveFileDialog } from "#src/components/move-file-dialog";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { Button } from "#src/components/ui/button";
+import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { menuItem } from "#src/components/ui/menu";
 import { Separator } from "#src/components/ui/separator";
@@ -78,12 +84,19 @@ const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } a
 
 /**
  * A line of the tree: an entry, what stands for the content of a folder not read yet, or the field
- * that names a new file in a folder, with the names its folder has.
+ * that names a new file in a folder, or a file renamed in place of its row, with the names its
+ * folder has.
  */
 type Row =
   | { kind: "entry"; entry: TreeEntry; level: number; setSize: number; position: number }
   | { kind: "loading" | "failed"; folder: string; level: number }
-  | { kind: "new"; folder: string; level: number; taken: ReadonlyMap<string, TreeEntry["type"]> };
+  | { kind: "new"; folder: string; level: number; taken: ReadonlyMap<string, TreeEntry["type"]> }
+  | {
+      kind: "rename";
+      entry: TreeEntry;
+      level: number;
+      taken: ReadonlyMap<string, TreeEntry["type"]>;
+    };
 
 /**
  * What a file is, by its name, the first that matches: the elements of the tool by their suffix
@@ -198,41 +211,71 @@ function iconOfName(name: string) {
   return <Icon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />;
 }
 
+const FIELD_WORDS = {
+  create: {
+    hint: "Entrée pour créer · Échap pour annuler",
+    sending: "Création…",
+    refused: "Rien n'est créé",
+  },
+  rename: {
+    hint: "Entrée pour renommer · Échap pour annuler",
+    sending: "Renommage…",
+    refused: "Rien n'est renommé",
+  },
+} as const;
+
 /**
- * The field that names a new file, in its folder of the tree (F-deplacer): Enter creates it,
- * Escape gives it up, and so does leaving it empty. Its keys are its own, never the tree's.
+ * The field that names a file in its folder of the tree (F-deplacer): a new one, or one renamed,
+ * its name selected but for its extension. Enter creates or renames it, Escape gives it up, and
+ * so does leaving it empty, or as it was. Its keys are its own, never the tree's.
  */
-function NewFileField({
+function NameField({
   folder,
   level,
   taken,
   input,
-  onCreate,
+  renaming,
+  onSubmit,
   onCancel,
 }: {
   folder: string;
   level: number;
   taken: ReadonlyMap<string, TreeEntry["type"]>;
   input: RefObject<HTMLInputElement | null>;
-  /** Creates the file, by its path: the field goes once it is, and says why if it is refused. */
-  onCreate: (path: string) => Promise<void>;
+  /** The file renamed; none for a new file. */
+  renaming?: TreeEntry | undefined;
+  /** Creates or renames the file, by its path: the field goes once it is, or says why not. */
+  onSubmit: (path: string) => Promise<void>;
   /** Gives the field up; the focus goes back to the tree when the keyboard asked it. */
   onCancel: (refocus: boolean) => void;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(renaming?.name ?? "");
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string>();
   const id = useId();
+  const words = FIELD_WORDS[renaming ? "rename" : "create"];
   const trimmed = name.trim();
+  const unchanged = trimmed === "" || trimmed === renaming?.name;
   const shown = nameProblem(folder, trimmed, taken) ?? refused;
   useEffect(() => {
-    input.current?.focus();
-  }, [input]);
+    const field = input.current;
+    field?.focus();
+    // Renamed, a file keeps its extension, as one types its name over the rest.
+    if (field && renaming) {
+      const dot = renaming.name.lastIndexOf(".");
+      field.setSelectionRange(0, dot > 0 ? dot : renaming.name.length);
+    }
+  }, [input, renaming]);
   const create = () => {
-    if (trimmed === "" || shown !== undefined || sending) return;
+    if (sending) return;
+    if (renaming && trimmed === renaming.name) {
+      onCancel(true);
+      return;
+    }
+    if (unchanged || shown !== undefined) return;
     setSending(true);
-    onCreate(folder === "" ? trimmed : `${folder}/${trimmed}`).catch((error: unknown) => {
-      setRefused(`Rien n'est créé : ${repositoryRefusal(error)}`);
+    onSubmit(folder === "" ? trimmed : `${folder}/${trimmed}`).catch((error: unknown) => {
+      setRefused(`${words.refused} : ${repositoryRefusal(error)}`);
       setSending(false);
     });
   };
@@ -248,7 +291,11 @@ function NewFileField({
           ref={input}
           value={name}
           readOnly={sending}
-          aria-label={`Nom du nouveau fichier dans ${folder === "" ? "la racine de la branche" : folder}`}
+          aria-label={
+            renaming
+              ? `Nouveau nom de ${renaming.name}`
+              : `Nom du nouveau fichier dans ${folder === "" ? "la racine de la branche" : folder}`
+          }
           aria-invalid={shown !== undefined || undefined}
           aria-describedby={`${id}-note`}
           autoComplete="off"
@@ -269,7 +316,7 @@ function NewFileField({
             }
           }}
           onBlur={() => {
-            if (trimmed === "" && !sending) onCancel(false);
+            if (unchanged && !sending) onCancel(false);
           }}
           // The browser's own menu, to paste a name: never that of the explorer.
           onContextMenu={(event) => event.stopPropagation()}
@@ -278,7 +325,7 @@ function NewFileField({
           id={`${id}-note`}
           className={cn("text-xs", shown ? "text-destructive" : "text-muted-foreground")}
         >
-          {shown ?? (sending ? "Création…" : "Entrée pour créer · Échap pour annuler")}
+          {shown ?? (sending ? words.sending : words.hint)}
         </p>
       </div>
     </div>
@@ -293,20 +340,48 @@ const ITEM = cn(
 function MenuItem({
   icon,
   label,
+  shortcut,
   disabled = false,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  /** The key that does it in the tree, shown beside it, not in its name. */
+  shortcut?: string;
   disabled?: boolean;
   onClick: () => void;
 }) {
   return (
-    <ContextMenu.Item className={ITEM} disabled={disabled} onClick={onClick}>
+    <ContextMenu.Item
+      className={ITEM}
+      disabled={disabled}
+      aria-keyshortcuts={shortcut}
+      onClick={onClick}
+    >
       {icon}
       <span className="flex-1">{label}</span>
+      {shortcut && (
+        <kbd aria-hidden className="font-sans text-xs text-muted-foreground">
+          {shortcut}
+        </kbd>
+      )}
     </ContextMenu.Item>
   );
+}
+
+/** A move the explorer made, to undo, or why one, or its undoing, was refused. */
+type MoveNotice =
+  | { branch: string; from: string; to: string; undoing: boolean }
+  | { branch: string; failed: string };
+
+/** What a move did, in a sentence: a file renamed, moved to a folder, or both. */
+function movedSentence(from: string, to: string) {
+  if (folderOf(from) === folderOf(to)) return `${fileName(from)} renommé en ${fileName(to)}.`;
+  if (fileName(from) === fileName(to)) {
+    const folder = folderOf(to);
+    return `${fileName(from)} déplacé dans ${folder === "" ? "la racine de la branche" : folder}.`;
+  }
+  return `${fileName(from)} déplacé vers ${to}.`;
 }
 
 /**
@@ -315,7 +390,8 @@ function MenuItem({
  * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock. The
  * secondary files are greyed, hidden or shown as the others, as the viewer set it. A right click,
  * or the menu key, opens the menu of a row (F-deplacer): a new workflow or file in its folder, its
- * path copied, a file deleted; under the rows, those of the root.
+ * path copied, a file renamed (F2 too), moved or deleted; under the rows, those of the root. A file
+ * dragged onto a folder, or under the rows, moves there; a notice says each move, with « Annuler ».
  */
 export function FileExplorer({
   projectId,
@@ -331,6 +407,7 @@ export function FileExplorer({
   onCreateFile,
   onNewWorkflow,
   onDeleteFile,
+  onMoveFile,
 }: {
   projectId: string;
   branch: string;
@@ -354,6 +431,8 @@ export function FileExplorer({
   onNewWorkflow?: (folder: string) => void;
   /** Deletes a file, by its path: settles once it is deleted, or is refused. */
   onDeleteFile?: (path: string) => Promise<void>;
+  /** Moves a file, from its path to another: settles once it is moved, or is refused. */
+  onMoveFile?: (from: string, to: string) => Promise<void>;
 }) {
   const secondaryFiles = usePreference((preferences) => preferences.secondaryFiles);
   // Hidden, a secondary file still shows when it is open or has a draft, and so do its folders:
@@ -373,9 +452,22 @@ export function FileExplorer({
     ),
   });
   const byFolder = new Map(folders.map((path, index) => [path, queries[index]!]));
+  // The folders read, to move a file to.
+  const knownFolders = [
+    ...new Set(
+      queries.flatMap(
+        (query) =>
+          query.data?.entries.flatMap((entry) => (entry.type === "folder" ? [entry.path] : [])) ??
+          [],
+      ),
+    ),
+  ].toSorted();
   // The folder where a new file is named, on its branch: another branch has its own tree.
   const [naming, setNaming] = useState<{ branch: string; folder: string }>();
   const namingIn = naming?.branch === branch ? naming.folder : undefined;
+  // The file renamed in its row, on its branch.
+  const [renaming, setRenaming] = useState<{ branch: string; path: string }>();
+  const renamingPath = renaming?.branch === branch ? renaming.path : undefined;
 
   const rows: Row[] = [];
   const walk = (folder: string, level: number) => {
@@ -411,6 +503,13 @@ export function FileExplorer({
       rows.push({ kind: "new", folder, level, taken });
     }
     entries.forEach((entry, index) => {
+      if (entry.path === renamingPath) {
+        const taken = new Map(
+          all.flatMap((other) => (other === entry ? [] : [[other.name, other.type] as const])),
+        );
+        rows.push({ kind: "rename", entry, level, taken });
+        return;
+      }
       rows.push({ kind: "entry", entry, level, setSize: entries.length, position: index + 1 });
       if (entry.type === "folder" && expanded.has(entry.path)) walk(entry.path, level + 1);
     });
@@ -425,6 +524,9 @@ export function FileExplorer({
     entries.find((row) => row.entry.path === focused)?.entry.path ??
     entries.find((row) => row.entry.path === selected)?.entry.path ??
     entries[0]?.entry.path;
+
+  const rowOf = (path: string) =>
+    tree.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`) ?? undefined;
 
   const focus = (path: string) => {
     setFocused(path);
@@ -465,10 +567,24 @@ export function FileExplorer({
     menuOn?.type === "file" &&
     readOnlyReason(menuOn.path) === undefined &&
     marks.get(menuOn.path)?.kind !== "deleted";
+  // What can be renamed or moved: the same, on a branch that takes drafts.
+  const movable = (entry: TreeEntry | undefined): entry is TreeEntry =>
+    !readOnly &&
+    onMoveFile !== undefined &&
+    entry?.type === "file" &&
+    readOnlyReason(entry.path) === undefined &&
+    marks.get(entry.path)?.kind !== "deleted";
+  // A file to move, once « Déplacer vers… » asked: kept while its dialog closes.
+  const [moving, setMoving] = useState<{ path: string; open: boolean }>();
+  // The file dragged from its row, and the folder it would go to, the root being "".
+  const [dragging, setDragging] = useState<string>();
+  const [dropOn, setDropOn] = useState<string>();
+  const [notice, setNotice] = useState<MoveNotice>();
+  const shownNotice = notice?.branch === branch ? notice : undefined;
   // What an item of the menu opened, which takes the focus once it closes.
   const opened = useRef<"field" | "dialog">(undefined);
   const field = useRef<HTMLInputElement>(null);
-  // The file just created: its row takes the focus from the field once it shows.
+  // The file just created, moved, or moved back: its row takes the focus once it shows.
   const created = useRef<string>(undefined);
   const shown = entries.map((row) => row.entry.path).join("\n");
   useEffect(() => {
@@ -479,7 +595,7 @@ export function FileExplorer({
     if (!row) return;
     created.current = undefined;
     row.focus();
-  }, [shown]);
+  }, [shown, notice]);
 
   const startNaming = (folder: string) => {
     if (folder !== "" && !expanded.has(folder)) onToggle(folder, true);
@@ -496,6 +612,57 @@ export function FileExplorer({
     await onCreateFile?.(path);
     created.current = path;
     setNaming(undefined);
+  };
+
+  const startRenaming = (path: string) => {
+    setNaming(undefined);
+    setRenaming({ branch, path });
+  };
+  const stopRenaming = (refocus: boolean) => {
+    const path = renamingPath;
+    setRenaming(undefined);
+    // Its row is back once the field goes.
+    if (refocus && path) {
+      setFocused(path);
+      created.current = path;
+    }
+  };
+  // A move, by the field, the dialog or a drop: the notice says it, to undo it.
+  const moveFile = async (from: string, to: string) => {
+    await onMoveFile?.(from, to);
+    created.current = to;
+    setNotice({ branch, from, to, undoing: false });
+  };
+  const renameFile = async (to: string) => {
+    if (renamingPath === undefined) return;
+    await moveFile(renamingPath, to);
+    setRenaming(undefined);
+  };
+  // « Annuler »: the same move the other way, which gives the file back its draft as it was.
+  const undoMove = async (moved: { from: string; to: string }) => {
+    setNotice({ branch, ...moved, undoing: true });
+    try {
+      await onMoveFile?.(moved.to, moved.from);
+      created.current = moved.from;
+      setNotice(undefined);
+    } catch (error) {
+      setNotice({
+        branch,
+        failed: `Le déplacement n'est pas annulé : ${repositoryRefusal(error)}`,
+      });
+    }
+  };
+  /**
+   * Where a file dropped on an element of the tree goes: the folder of its row, that of a file's
+   * row, the root under the rows; none where the file is already.
+   */
+  const dropFolder = (target: EventTarget) => {
+    if (dragging === undefined) return undefined;
+    const row = target instanceof Element ? target.closest<HTMLElement>("[data-path]") : null;
+    const entry = entries.find((candidate) => candidate.entry.path === row?.dataset.path)?.entry;
+    const folder =
+      entry === undefined ? "" : entry.type === "folder" ? entry.path : folderOf(entry.path);
+    return folder === folderOf(dragging) ? undefined : folder;
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -536,6 +703,10 @@ export function FileExplorer({
       case " ":
         activate(entry);
         break;
+      case "F2":
+        if (!movable(entry)) return;
+        startRenaming(entry.path);
+        break;
       default:
         return;
     }
@@ -551,21 +722,64 @@ export function FileExplorer({
       role="tree"
       aria-label={`Fichiers de la branche ${branch}`}
       onKeyDown={onKeyDown}
-      // All the height of the pane: a right click under the rows is one on the root.
-      className="flex min-h-full flex-col py-1 text-sm"
+      // A file of the tree dragged over it: a folder takes it, a file's folder, or the root.
+      onDragOver={(event) => {
+        const folder = dropFolder(event.target);
+        setDropOn(folder);
+        if (folder === undefined) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+      }}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node && tree.current?.contains(event.relatedTarget))) {
+          setDropOn(undefined);
+        }
+      }}
+      onDrop={(event) => {
+        const from = dragging;
+        const folder = dropFolder(event.target);
+        setDragging(undefined);
+        setDropOn(undefined);
+        if (from === undefined || folder === undefined) return;
+        event.preventDefault();
+        moveFile(from, folder === "" ? fileName(from) : `${folder}/${fileName(from)}`).catch(
+          (error: unknown) =>
+            setNotice({ branch, failed: `Rien n'est déplacé : ${repositoryRefusal(error)}` }),
+        );
+      }}
+      // All the height of the pane: a right click under the rows is one on the root, and a file
+      // dropped there goes to the root.
+      className={cn(
+        "flex min-h-full flex-col py-1 text-sm",
+        dropOn === "" && "bg-row-hover ring-2 ring-primary/60 ring-inset",
+      )}
     >
       {rows.map((row) => {
         const indent = { paddingLeft: `${(row.level - 1) * 0.875 + 0.5}rem` };
         if (row.kind === "new") {
           return (
-            <NewFileField
+            <NameField
               key={`new:${row.folder}`}
               folder={row.folder}
               level={row.level}
               taken={row.taken}
               input={field}
-              onCreate={createFile}
+              onSubmit={createFile}
               onCancel={stopNaming}
+            />
+          );
+        }
+        if (row.kind === "rename") {
+          return (
+            <NameField
+              key={`rename:${row.entry.path}`}
+              folder={folderOf(row.entry.path)}
+              level={row.level}
+              taken={row.taken}
+              input={field}
+              renaming={row.entry}
+              onSubmit={renameFile}
+              onCancel={stopRenaming}
             />
           );
         }
@@ -595,6 +809,7 @@ export function FileExplorer({
         const locked = !isFolder && readOnlyReason(entry.path) !== undefined;
         const submodule = entry.type === "submodule";
         const secondary = secondaryFiles !== "normal" && isSecondary(entry.path);
+        const draggable = movable(entry);
         return (
           <div
             key={entry.path}
@@ -621,6 +836,20 @@ export function FileExplorer({
             tabIndex={entry.path === current ? 0 : -1}
             title={submodule ? "Sous-module : son code est dans un autre dépôt" : entry.path}
             style={indent}
+            draggable={draggable || undefined}
+            onDragStart={
+              draggable
+                ? (event) => {
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("text/plain", entry.path);
+                    setDragging(entry.path);
+                  }
+                : undefined
+            }
+            onDragEnd={() => {
+              setDragging(undefined);
+              setDropOn(undefined);
+            }}
             onClick={() => {
               setFocused(entry.path);
               activate(entry);
@@ -632,6 +861,8 @@ export function FileExplorer({
             className={cn(
               "flex cursor-default items-center gap-1.5 py-1 pr-2 outline-none select-none hover:bg-row-hover focus-visible:bg-row-focus focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset pointer-coarse:min-h-11",
               entry.path === selected && "bg-selected font-medium",
+              isFolder && dropOn === entry.path && "bg-row-hover ring-2 ring-primary/60 ring-inset",
+              dragging === entry.path && "opacity-60",
               (submodule || (secondary && entry.path !== selected)) && "text-muted-foreground",
             )}
           >
@@ -717,6 +948,27 @@ export function FileExplorer({
               />
               <Separator className="my-1" />
               <MenuItem
+                icon={<PencilLine aria-hidden />}
+                label="Renommer"
+                shortcut="F2"
+                disabled={!movable(menuOn)}
+                onClick={() => {
+                  if (!menuOn) return;
+                  opened.current = "field";
+                  startRenaming(menuOn.path);
+                }}
+              />
+              <MenuItem
+                icon={<FolderInput aria-hidden />}
+                label="Déplacer vers…"
+                disabled={!movable(menuOn)}
+                onClick={() => {
+                  if (!menuOn) return;
+                  opened.current = "dialog";
+                  setMoving({ path: menuOn.path, open: true });
+                }}
+              />
+              <MenuItem
                 icon={<Copy aria-hidden />}
                 label="Copier le chemin"
                 disabled={menuOn === undefined}
@@ -763,6 +1015,54 @@ export function FileExplorer({
             true
           }
         />
+      )}
+      {moving && onMoveFile && (
+        <MoveFileDialog
+          path={moving.path}
+          branch={branch}
+          folders={knownFolders}
+          open={moving.open}
+          onOpenChange={(open) => setMoving({ ...moving, open })}
+          onMove={(to) => moveFile(moving.path, to)}
+          // The row of the file moved, once it shows; until then, its old one, deleted.
+          finalFocus={() =>
+            (created.current === undefined ? undefined : rowOf(created.current)) ??
+            rowOf(moving.path) ??
+            tree.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
+            true
+          }
+        />
+      )}
+      {shownNotice && (
+        // Under the tree, kept in sight as it scrolls.
+        <div
+          role={"failed" in shownNotice ? "alert" : "status"}
+          className="sticky bottom-0 z-10 mx-2 mb-2 flex items-center gap-2 rounded-md border bg-popover px-2 py-1.5 text-xs text-popover-foreground shadow-md"
+        >
+          <p
+            className={cn(
+              "min-w-0 flex-1 break-words",
+              "failed" in shownNotice && "text-destructive",
+            )}
+          >
+            {"failed" in shownNotice
+              ? shownNotice.failed
+              : movedSentence(shownNotice.from, shownNotice.to)}
+          </p>
+          {!("failed" in shownNotice) && (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={shownNotice.undoing}
+              onClick={() => void undoMove(shownNotice)}
+            >
+              {shownNotice.undoing ? "Annulation…" : "Annuler"}
+            </Button>
+          )}
+          <IconButton label="Fermer l'avis" onClick={() => setNotice(undefined)}>
+            <X aria-hidden />
+          </IconButton>
+        </div>
       )}
     </>
   );

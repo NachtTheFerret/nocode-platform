@@ -572,8 +572,8 @@ accepté de le dire ainsi.
   (« 2 commits d'avance » de la maquette) n'est pas dite : l'outil ne la lit pas encore.
 - **La largeur de l'explorateur** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026)
   suit son bord droit, comme le bord d'un tiroir suit le sien : glissé, aux flèches, gardée dans
-  le navigateur, rendue par un double-clic. Déplacer un fichier (par glisser-déposer ou « Déplacer
-  vers… », la lettre R, les imports réécrits) attend : il touche aux brouillons.
+  le navigateur, rendue par un double-clic. Déplacer un fichier est venu ensuite (« Renommer et
+  déplacer un fichier », plus bas).
 - **Le menu de l'explorateur** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026) :
   le clic droit sur une ligne, ou la touche menu, offre « Nouveau workflow… » et « Nouveau
   fichier » dans le dossier de la ligne (celui d'un fichier ; la racine sous les lignes), puis
@@ -582,14 +582,26 @@ accepté de le dire ainsi.
   tête lue (`PUT …/drafts/batch`, `baseSha` nul : l'API le refuse si la branche ou un brouillon
   l'a déjà), puis l'ouvre. Les autres entrées de la maquette attendent : « Nouvelle fonction… » et
   « Nouvel événement… » leurs fenêtres, « Nouveau dossier » un fichier pour le tenir (git ne garde
-  pas un dossier vide), « En faire un module » sa fenêtre, « Renommer » et « Déplacer vers… » le
-  déplacement en brouillon. « Supprimer… » demande une fois, puis supprime le fichier par un
+  pas un dossier vide), « En faire un module » sa fenêtre. « Supprimer… » demande une fois, puis supprime le fichier par un
   brouillon sans texte, qui part de la tête de la branche et du blob qu'elle tient
   (`PUT …/drafts`) ; un fichier que seul un brouillon ajoute voit ce brouillon abandonné.
   « Garder le fichier », en l'ouvrant, le rend jusqu'au commit. Ouvert, le fichier se ferme
   d'abord, et l'éditeur attend que son panneau soit parti : ce qui y était tapé et attendait
   passe alors avant la suppression dans la file du brouillon, au lieu de réécrire le fichier
   après elle.
+- **Renommer et déplacer un fichier** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026) : « Renommer » (F2) change le nom dans la ligne même, « Déplacer vers… » demande le
+  dossier, et un fichier glissé sur un dossier, ou sous les lignes, y part. Le déplacement est deux
+  brouillons que l'API fait d'un coup, dans une transaction (`POST …/drafts/move`) : le texte du
+  fichier, ou celui de son brouillon, au nouveau chemin, et un brouillon qui le supprime de la tête
+  à l'ancien ; un fichier que seul un brouillon ajoute n'y laisse rien. Un chemin que la branche ou
+  un brouillon a déjà est refusé (409). Le défaire est le même déplacement dans l'autre sens : le
+  brouillon qui supprimait le fichier redevient une modification, ou disparaît si le texte est
+  celui de la branche ; l'avis sous l'arbre le propose (« Annuler »). Ouvert, le fichier se ferme
+  d'abord, comme pour une suppression ; ce qui y attendait passe avant le déplacement dans la file
+  de son brouillon, puis il se rouvre à son nouveau chemin. « Changements » montre une suppression
+  et un ajout : la lettre R de la maquette demanderait que les brouillons sachent d'où ils
+  viennent. Les imports ne sont pas réécrits (TypeScript le ferait, `getEditsForFileRename`), et ni
+  un dossier ni un fichier binaire ne se déplacent (422 : un brouillon ne tient que du texte).
 - **Un fichier CSV** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
   s'ouvre sur le tableau de ses lignes, la première nommant les colonnes ; « Tableau | Source »
   bascule vers son texte, où il s'écrit, et le choix est retenu comme celui d'un événement. Le

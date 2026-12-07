@@ -142,6 +142,15 @@ class DraftQueue {
     });
   }
 
+  /**
+   * Moves the draft to another path with `job` (F-deplacer), in the order of a merge: the write on
+   * its way and the text waiting go first, and the move carries them; when that save fails, the
+   * move is refused with its error, as it would leave the text behind.
+   */
+  move(job: Job) {
+    return this.merge(job);
+  }
+
   private push(next: Waiting) {
     // The save to try again: a later save carries the whole text, a discard drops it, and a merge
     // makes it first.

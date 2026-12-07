@@ -1,6 +1,8 @@
 // The menu of a right click in the explorer (F-deplacer): a new workflow or a new file in the
-// folder of the row, its path copied. A new file is named in a field of the tree, under its
-// folder: Enter creates it as a draft, empty, and opens it; Escape gives it up.
+// folder of the row, its path copied, a file renamed, moved or deleted. A new file is named in a
+// field of the tree, under its folder: Enter creates it as a draft, empty, and opens it; Escape
+// gives it up. A file is renamed in its row, moved by a dialog or dropped on a folder, and a notice
+// undoes it.
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,6 +61,14 @@ const saves: ({ branch: string; path: string } & Saved)[] = [];
 const discards: string[] = [];
 /** The executor does not answer a draft saved one by one. */
 let saveDown = false;
+/** The bodies of the moves, and the API refusing them as it refuses a path taken. */
+const moves: { branch: string; from: string; to: string }[] = [];
+let moveTaken = false;
+/** A file of the branch, by its path, as the tree has it. */
+const onBranch = (path: string) =>
+  Object.values(trees)
+    .flat()
+    .some((entry) => entry.path === path && entry.type === "file");
 
 const draftBody = (path: string, draft: Saved) => ({
   branch: "main",
@@ -125,6 +135,34 @@ const worker = mockApi(
       drafts: body.drafts.map((draft) => draftBody(draft.path, draft)),
     });
   }),
+  // The move as the API makes it: the text of the file, or of its draft, to the new path, the old
+  // one deleted from the head, or its draft given up when only a draft adds it.
+  http.post("*/projects/:projectId/repository/drafts/move", async ({ request }) => {
+    const body = (await request.json()) as (typeof moves)[number];
+    moves.push(body);
+    if (moveTaken) {
+      return HttpResponse.json(
+        { statusCode: 409, problem: "file_exists", message: "It is on main already" },
+        { status: 409 },
+      );
+    }
+    const content = drafts.has(body.from) ? drafts.get(body.from)!.content : "export {};\n";
+    let to: Saved | null = null;
+    if (onBranch(body.to) && content === "export {};\n") drafts.delete(body.to);
+    else {
+      to = { content, base: HEAD, baseSha: onBranch(body.to) ? SHA : null };
+      drafts.set(body.to, to);
+    }
+    let from: Saved | null = null;
+    if (onBranch(body.from)) {
+      from = { content: null, base: HEAD, baseSha: SHA };
+      drafts.set(body.from, from);
+    } else drafts.delete(body.from);
+    return HttpResponse.json({
+      from: from && draftBody(body.from, from),
+      to: to && draftBody(body.to, to),
+    });
+  }),
   http.get("*/projects/:projectId/repository/index", () =>
     HttpResponse.json({ branch: "main", head: HEAD, truncated: false, elements: [], problems: [] }),
   ),
@@ -158,6 +196,8 @@ beforeEach(() => {
   saves.length = 0;
   discards.length = 0;
   saveDown = false;
+  moves.length = 0;
+  moveTaken = false;
 });
 
 const editor = "/projects/boutique/editor";
@@ -202,11 +242,21 @@ describe("the menu of the explorer", () => {
   it("names a new file in the folder clicked, creates it empty as a draft, and opens it", async () => {
     const screen = await renderApp(editor);
     const menu = await menuOf(screen, "billing");
+    // Their labels, without the key shown beside « Renommer ».
     await expect
       .poll(() =>
-        [...menu.element().querySelectorAll('[role="menuitem"]')].map((item) => item.textContent),
+        [...menu.element().querySelectorAll('[role="menuitem"]')].map(
+          (item) => item.querySelector("span")?.textContent,
+        ),
       )
-      .toEqual(["Nouveau workflow…", "Nouveau fichier", "Copier le chemin", "Supprimer…"]);
+      .toEqual([
+        "Nouveau workflow…",
+        "Nouveau fichier",
+        "Renommer",
+        "Déplacer vers…",
+        "Copier le chemin",
+        "Supprimer…",
+      ]);
     await menu.getByRole("menuitem", { name: "Nouveau fichier" }).click();
 
     // A field under the folder, the first of its rows, with the focus.
@@ -569,5 +619,293 @@ describe("« Supprimer » in the menu of the explorer", () => {
     await expect
       .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
       .toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("« Renommer » and « Déplacer vers… » in the explorer", () => {
+  const PDF_ORDER = "apps/api/src/billing/pdf/label-order.ts";
+  const RENAMED = "apps/api/src/billing/label-pdf.ts";
+  /** The row of a file, by its name as the tree says it. */
+  const row = (screen: Screen, name: string) => screen.getByRole("treeitem", { name, exact: true });
+  /** Opens the folders down to `billing`, its rows shown. */
+  async function openBilling(screen: Screen) {
+    const tree = screen.getByRole("tree");
+    for (const step of ["api", "src", "billing"]) {
+      const folderRow = tree.getByRole("treeitem", { name: step, exact: true });
+      await expect.element(folderRow, SOON).toBeVisible();
+      if (folderRow.element().getAttribute("aria-expanded") === "false") await folderRow.click();
+    }
+    await expect.element(row(screen, "label-order.ts"), SOON).toBeVisible();
+  }
+
+  it("renames a file in its row with F2, its name selected but its extension", async () => {
+    const screen = await renderApp(editor);
+    await openBilling(screen);
+    row(screen, "label-order.ts").element().focus();
+    await userEvent.keyboard("{F2}");
+
+    const field = screen.getByRole("textbox", { name: "Nouveau nom de label-order.ts" });
+    await expect.element(field).toHaveFocus();
+    await expect.element(field).toHaveValue("label-order.ts");
+    const input = field.element() as HTMLInputElement;
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, "label-order".length]);
+    await expect
+      .element(screen.getByText("Entrée pour renommer · Échap pour annuler"))
+      .toBeVisible();
+
+    await userEvent.keyboard("label-pdf{Enter}");
+
+    // A draft that moves it: deleted at its old path, added at its new one, its row focused.
+    await expect.element(row(screen, "label-pdf.ts, ajouté"), SOON).toHaveFocus();
+    await expect.element(row(screen, "label-order.ts, supprimé")).toBeVisible();
+    expect(field.query()).toBeNull();
+    expect(moves).toEqual([{ branch: "main", from: ORDER, to: RENAMED }]);
+    await expect.element(screen.getByText("label-order.ts renommé en label-pdf.ts.")).toBeVisible();
+  });
+
+  it("renames from the menu, says a name its folder has, and gives up with Escape", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts");
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Renommer" }))
+      .toHaveAttribute("aria-keyshortcuts", "F2");
+    await menu.getByRole("menuitem", { name: "Renommer" }).click();
+    const field = screen.getByRole("textbox", { name: "Nouveau nom de label-order.ts" });
+    await expect.element(field).toHaveFocus();
+
+    // A name its folder has, a folder's: said, and Enter renames nothing.
+    await userEvent.keyboard("{Control>}a{/Control}pdf{Enter}");
+    await expect.element(screen.getByText("Un dossier porte déjà ce nom.")).toBeVisible();
+    await expect.element(field).toHaveAttribute("aria-invalid", "true");
+    expect(moves).toEqual([]);
+
+    await userEvent.keyboard("{Escape}");
+    expect(field.query()).toBeNull();
+    await expect.element(row(screen, "label-order.ts")).toHaveFocus();
+
+    // Left as it was, Enter gives it up too.
+    await userEvent.keyboard("{F2}");
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(field.query()).toBeNull();
+    await expect.element(row(screen, "label-order.ts")).toHaveFocus();
+    expect(moves).toEqual([]);
+  });
+
+  it("keeps the name and says why when the API refuses it", async () => {
+    moveTaken = true;
+    const screen = await renderApp(editor);
+    await openBilling(screen);
+    row(screen, "label-order.ts").element().focus();
+    await userEvent.keyboard("{F2}label-pdf{Enter}");
+    const field = screen.getByRole("textbox", { name: "Nouveau nom de label-order.ts" });
+    await expect
+      .element(
+        screen.getByText(
+          "Rien n'est renommé : Ce fichier existe déjà sur la branche, ou en brouillon.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    await expect.element(field).toHaveValue("label-pdf.ts");
+    expect(drafts.size).toBe(0);
+  });
+
+  it("undoes a move with « Annuler » in its notice, the file back as it was", async () => {
+    const screen = await renderApp(editor);
+    await openBilling(screen);
+    row(screen, "label-order.ts").element().focus();
+    await userEvent.keyboard("{F2}label-pdf{Enter}");
+    const notice = screen.getByText("label-order.ts renommé en label-pdf.ts.");
+    await expect.element(notice, SOON).toBeVisible();
+
+    await screen.getByRole("button", { name: "Annuler", exact: true }).click();
+
+    // The move the other way: the file at its old path with no draft, as the branch has it.
+    await expect.poll(() => moves.at(-1)).toEqual({ branch: "main", from: RENAMED, to: ORDER });
+    await expect.element(row(screen, "label-order.ts"), SOON).toHaveFocus();
+    await expect
+      .element(screen.getByRole("treeitem", { name: /^label-pdf\.ts/ }))
+      .not.toBeInTheDocument();
+    await expect.element(notice).not.toBeInTheDocument();
+    expect(drafts.size).toBe(0);
+  });
+
+  it("says when the undoing is refused, and closes the notice", async () => {
+    const screen = await renderApp(editor);
+    await openBilling(screen);
+    row(screen, "label-order.ts").element().focus();
+    await userEvent.keyboard("{F2}label-pdf{Enter}");
+    await expect
+      .element(screen.getByText("label-order.ts renommé en label-pdf.ts."), SOON)
+      .toBeVisible();
+    moveTaken = true;
+    await screen.getByRole("button", { name: "Annuler", exact: true }).click();
+    const failed = screen
+      .getByRole("alert")
+      .getByText(
+        "Le déplacement n'est pas annulé : Ce fichier existe déjà sur la branche, ou en brouillon.",
+      );
+    await expect.element(failed, SOON).toBeVisible();
+    await screen.getByRole("button", { name: "Fermer l'avis" }).click();
+    await expect.element(failed).not.toBeInTheDocument();
+    expect(drafts.get(RENAMED)?.content).toBe("export {};\n");
+  });
+
+  it("moves a file to the folder typed in « Déplacer vers… », its new path said", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts");
+    await menu.getByRole("menuitem", { name: "Déplacer vers…" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Déplacer label-order.ts" });
+    const folderField = dialog.getByLabelText("Dossier de destination");
+    await expect.element(folderField).toHaveValue("apps/api/src/billing");
+    await expect.element(dialog.getByText("Le fichier est déjà dans ce dossier.")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Déplacer" })).toBeDisabled();
+
+    await folderField.fill("apps/api/src/billing/../secret");
+    await expect.element(dialog.getByText(/^Ce dossier ne convient pas/)).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Déplacer" })).toBeDisabled();
+
+    // The folders read are offered.
+    const offered = [
+      ...document.querySelectorAll<HTMLOptionElement>(
+        `#${CSS.escape(folderField.element().getAttribute("list")!)} option`,
+      ),
+    ].map((option) => option.value);
+    expect(offered).toContain("apps/api/src/billing/pdf");
+
+    await folderField.fill("apps/api/src/billing/pdf/");
+    await expect.element(dialog.getByText(`Nouveau chemin : ${PDF_ORDER}`)).toBeVisible();
+    moveTaken = true;
+    await dialog.getByRole("button", { name: "Déplacer" }).click();
+    await expect
+      .element(dialog.getByRole("alert").getByText(/^Rien n'est déplacé : Ce fichier existe/), SOON)
+      .toBeVisible();
+
+    moveTaken = false;
+    await dialog.getByRole("button", { name: "Déplacer" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(moves.at(-1)).toEqual({ branch: "main", from: ORDER, to: PDF_ORDER });
+    // In its new folder, opened, its row with the focus.
+    await expect.element(row(screen, "label-order.ts, ajouté"), SOON).toHaveFocus();
+    await expect
+      .element(screen.getByText("label-order.ts déplacé dans apps/api/src/billing/pdf."))
+      .toBeVisible();
+  });
+
+  it("moves a file dropped on a folder, or under the rows to the root", async () => {
+    const screen = await renderApp(editor);
+    await openBilling(screen);
+    await userEvent.dragAndDrop(row(screen, "label-order.ts"), row(screen, "pdf"));
+    await expect.poll(() => moves, SOON).toEqual([{ branch: "main", from: ORDER, to: PDF_ORDER }]);
+    await expect.element(row(screen, "label-order.ts, ajouté"), SOON).toBeVisible();
+
+    // Under the rows, above the notice: the root of the branch.
+    const tree = screen.getByRole("tree");
+    const top = tree.element().getBoundingClientRect().top;
+    const last = [...tree.element().querySelectorAll('[role="treeitem"]')].at(-1)!;
+    await userEvent.dragAndDrop(row(screen, "app.module.ts"), tree, {
+      targetPosition: { x: 20, y: last.getBoundingClientRect().bottom - top + 24 },
+    });
+    await expect
+      .poll(() => moves.at(-1), SOON)
+      .toEqual({ branch: "main", from: "apps/api/src/app.module.ts", to: "app.module.ts" });
+    await expect
+      .element(screen.getByText("app.module.ts déplacé dans la racine de la branche."))
+      .toBeVisible();
+  });
+
+  it("says why a file dropped is not moved", async () => {
+    moveTaken = true;
+    const screen = await renderApp(editor);
+    await openBilling(screen);
+    await userEvent.dragAndDrop(row(screen, "label-order.ts"), row(screen, "pdf"));
+    await expect
+      .element(
+        screen
+          .getByRole("alert")
+          .getByText(
+            "Rien n'est déplacé : Ce fichier existe déjà sur la branche, ou en brouillon.",
+          ),
+        SOON,
+      )
+      .toBeVisible();
+    expect(drafts.size).toBe(0);
+  });
+
+  it("moves the file open with what was typed in it, and opens it at its new path", async () => {
+    const screen = await renderApp(`${editor}?path=${ORDER}`);
+    await expect
+      .poll(() => document.querySelector(".cm-content")?.textContent, SOON)
+      .toBe("export {};");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("typed");
+
+    const menu = await menuOf(screen, "label-order.ts");
+    await menu.getByRole("menuitem", { name: "Renommer" }).click();
+    await userEvent.keyboard("label-pdf{Enter}");
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "label-pdf.ts" }), SOON)
+      .toBeVisible();
+    expect(screen.router.state.location.search).toMatchObject({ path: RENAMED });
+    // What was typed went first, and moved with the file.
+    expect(drafts.get(RENAMED)?.content).toContain("typed");
+    expect(drafts.get(ORDER)?.content).toBeNull();
+    await expect
+      .poll(() => document.querySelector(".cm-content")?.textContent, SOON)
+      .toContain("typed");
+  });
+
+  it("renames or moves no folder, and no file deleted", async () => {
+    drafts.set(ORDER, { content: null, base: HEAD, baseSha: SHA });
+    const screen = await renderApp(editor);
+    let menu = await menuOf(screen, "pdf");
+    for (const name of ["Renommer", "Déplacer vers…"]) {
+      await expect
+        .element(menu.getByRole("menuitem", { name }))
+        .toHaveAttribute("aria-disabled", "true");
+    }
+    await userEvent.keyboard("{Escape}");
+    menu = await menuOf(screen, "label-order.ts, supprimé");
+    for (const name of ["Renommer", "Déplacer vers…"]) {
+      await expect
+        .element(menu.getByRole("menuitem", { name }))
+        .toHaveAttribute("aria-disabled", "true");
+    }
+    await userEvent.keyboard("{Escape}");
+    row(screen, "label-order.ts, supprimé").element().focus();
+    await userEvent.keyboard("{F2}");
+    expect(screen.getByRole("textbox").query()).toBeNull();
+    expect(row(screen, "label-order.ts, supprimé").element().getAttribute("draggable")).toBeNull();
+  });
+
+  it("renames or moves nothing on a protected branch", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, "label-order.ts");
+    for (const name of ["Renommer", "Déplacer vers…"]) {
+      await expect
+        .element(menu.getByRole("menuitem", { name }))
+        .toHaveAttribute("aria-disabled", "true");
+    }
+    await userEvent.keyboard("{Escape}");
+    row(screen, "label-order.ts").element().focus();
+    await userEvent.keyboard("{F2}");
+    expect(screen.getByRole("textbox").query()).toBeNull();
+    expect(row(screen, "label-order.ts").element().getAttribute("draggable")).toBeNull();
   });
 });

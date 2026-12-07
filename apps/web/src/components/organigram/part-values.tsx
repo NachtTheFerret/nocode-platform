@@ -15,7 +15,7 @@ import type {
   Value,
   ValueInput,
 } from "@repo/element-index";
-import { Braces, List, Plus, X } from "lucide-react";
+import { Braces, List, Plus, TriangleAlert, X } from "lucide-react";
 import {
   type ComponentProps,
   Fragment,
@@ -1758,6 +1758,13 @@ function WhereEditor({
         {items.length > 1 &&
           " Celles d'un niveau se lient toutes par « et » ou toutes par « ou » ; un groupe, comme des parenthèses, lie les siennes à sa façon."}
       </p>
+      {/* An update added from the menu starts so: it changes no row before a column is given. */}
+      {update && items.length === 0 && "conditions" in where && (
+        <p className="flex items-start gap-1.5 text-xs text-status-waiting">
+          <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
+          Sans condition, elle change toutes les lignes de sa table : ajoutez-en une.
+        </p>
+      )}
       {"code" in where ? (
         <InCode code={where.code} then="Modifiez-les dans la vue Code." />
       ) : (

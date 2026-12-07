@@ -1,6 +1,7 @@
 import type { Imported, NewPart, OutlineNode } from "@repo/element-index";
 import {
   Code,
+  Database,
   Globe,
   Group,
   Hourglass,
@@ -20,6 +21,7 @@ import { CodeText } from "#src/components/code-text";
 import { FormError } from "#src/components/form";
 import { describe } from "#src/components/organigram/outline-words";
 import { WRITE_FAILED } from "#src/components/organigram/part-settings";
+import type { KnownTable } from "#src/components/organigram/part-values";
 import type { AddPreview } from "#src/components/organigram/use-visual-edits";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
@@ -39,7 +41,23 @@ export interface KnownEvent extends Imported {
 }
 
 /** A kind of part the writer adds. */
-type Kind = "if" | "for" | "try" | "group" | "sleep" | "http" | "code" | "emit" | "wait" | "fail";
+type Kind =
+  | "read"
+  | "insert"
+  | "update"
+  | "if"
+  | "for"
+  | "try"
+  | "group"
+  | "sleep"
+  | "http"
+  | "code"
+  | "emit"
+  | "wait"
+  | "fail";
+
+/** The kinds that read or write a row of a table: the menu asks which. */
+const DATABASE: ReadonlySet<Kind> = new Set(["read", "insert", "update"]);
 
 interface Item {
   kind: Kind;
@@ -50,10 +68,36 @@ interface Item {
 }
 
 /**
- * What the menu offers, in the groups of P7: each kind the writer adds. Reading or writing a row,
- * calling a function or a workflow, a transaction: not yet, the writer does not add them.
+ * What the menu offers, in the groups of P7: each kind the writer adds. Calling a function or a
+ * workflow, a transaction: not yet, the writer does not add them.
  */
 const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
+  {
+    label: "Données",
+    items: [
+      {
+        kind: "read",
+        label: "Lire une ligne",
+        icon: Database,
+        does: "Lit la première ligne d'une table qui remplit ses conditions. Elle est gardée sous le nom de l'étape, pour les étapes suivantes.",
+        when: "pour retrouver une commande, un client, un produit.",
+      },
+      {
+        kind: "insert",
+        label: "Insérer une ligne",
+        icon: Database,
+        does: "Écrit une ligne dans une table ; les colonnes qu'elle ne donne pas prennent leur valeur par défaut.",
+        when: "pour enregistrer une commande, un message reçu.",
+      },
+      {
+        kind: "update",
+        label: "Mettre à jour",
+        icon: Database,
+        does: "Change des colonnes des lignes d'une table qui remplissent ses conditions, que Postgres vérifie dans la requête.",
+        when: "pour marquer une commande payée, diminuer un stock.",
+      },
+    ],
+  },
   {
     label: "Contrôle",
     items: [
@@ -149,11 +193,28 @@ const CATALOGUE: readonly { label: string; items: readonly Item[] }[] = [
 /**
  * The part a kind adds, before it is named: what the writer needs, each value one the drawer then
  * changes (a condition, an address, a duration), or the code (a list to go through). An event to
- * wait for or emit: the one chosen, when the application has one.
+ * wait for or emit, a table to read or write: the one chosen, when there is one; why not else.
  */
-function partOf(kind: Kind, event: KnownEvent | undefined): NewPart | undefined {
-  const imported = event && { local: event.local, from: event.from };
+function partOf(
+  kind: Kind,
+  event: KnownEvent | undefined,
+  table: KnownTable | undefined,
+): NewPart | string {
+  const imported = event ? { local: event.local, from: event.from } : NO_EVENT;
+  const row = table ? { local: table.local, from: table.from } : NO_TABLE;
   switch (kind) {
+    case "read":
+      return typeof row === "string"
+        ? row
+        : { kind: "step", name: "row", does: "read", table: row };
+    case "insert":
+      return typeof row === "string"
+        ? row
+        : { kind: "step", name: "insertRow", does: "insert", table: row };
+    case "update":
+      return typeof row === "string"
+        ? row
+        : { kind: "step", name: "updateRows", does: "update", table: row };
     case "if":
       return { kind: "if", condition: "true" };
     case "for":
@@ -169,9 +230,11 @@ function partOf(kind: Kind, event: KnownEvent | undefined): NewPart | undefined 
     case "code":
       return { kind: "step", name: "runCode", does: "code" };
     case "emit":
-      return imported && { kind: "emit", event: imported };
+      return typeof imported === "string" ? imported : { kind: "emit", event: imported };
     case "wait":
-      return imported && { kind: "wait", key: "waitForEvent", event: imported };
+      return typeof imported === "string"
+        ? imported
+        : { kind: "wait", key: "waitForEvent", event: imported };
     case "fail":
       return { kind: "fail", status: 500, message: "Failed" };
   }
@@ -201,6 +264,7 @@ const folded = (text: string) =>
     .toLowerCase();
 
 const NO_EVENT = "l'application n'a pas d'événement.";
+const NO_TABLE = "le projet n'a pas de table.";
 
 /** A row of the preview, as the pile draws it: its icon, its key, its type, what it does. */
 function PreviewRow({ node, added = false }: { node: OutlineNode; added?: boolean }) {
@@ -233,12 +297,18 @@ function Preview({
   events,
   event,
   onEvent,
+  tables,
+  table,
+  onTable,
 }: {
   item: Item;
   preview: AddPreview;
   events: readonly KnownEvent[];
   event: KnownEvent | undefined;
   onEvent: (name: string) => void;
+  tables: readonly KnownTable[];
+  table: KnownTable | undefined;
+  onTable: (name: string) => void;
 }) {
   const id = useId();
   const heading = "text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
@@ -283,6 +353,25 @@ function Preview({
               </Select>
             </div>
           )}
+          {DATABASE.has(item.kind) && table && (
+            <div className="flex items-center gap-2">
+              <label htmlFor={`${id}-table`} className="text-xs text-muted-foreground">
+                Table
+              </label>
+              <Select
+                id={`${id}-table`}
+                value={table.name}
+                onChange={(change) => onTable(change.target.value)}
+                className="h-7 w-auto font-mono text-xs"
+              >
+                {tables.map((known) => (
+                  <option key={known.name} value={known.name}>
+                    {known.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
           <h3 className={heading}>Le code qu'il écrit</h3>
           <CodeText code={preview.code} className="text-xs" />
           {name !== undefined && (
@@ -310,6 +399,7 @@ export function AddPartMenu({
   anchor,
   where,
   events,
+  tables,
   waiting = false,
   preview,
   onAdd,
@@ -321,6 +411,8 @@ export function AddPartMenu({
   /** Where it adds, in words: « après label », « dans Toujours de shipping ». */
   where: string;
   events: readonly KnownEvent[];
+  /** The tables of the project a step can read or write. */
+  tables: readonly KnownTable[];
   /** Another edit is on its way: the part is added once it has landed. */
   waiting?: boolean;
   /** What a part would write here, in the code as last read. */
@@ -333,6 +425,7 @@ export function AddPartMenu({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<Kind>();
   const [eventName, setEventName] = useState<string>();
+  const [tableName, setTableName] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
@@ -342,22 +435,24 @@ export function AddPartMenu({
       setQuery("");
       setActive(undefined);
       setEventName(undefined);
+      setTableName(undefined);
       setError(undefined);
     }
   }
   const event = events.find((known) => known.name === eventName) ?? events[0];
+  const table = tables.find((known) => known.name === tableName) ?? tables[0];
 
-  // What each kind would write here: once per reading of the code, and per event chosen.
+  // What each kind would write here: once per reading of the code, and per event or table chosen.
   const previews = useMemo(() => {
     const all = new Map<Kind, AddPreview>();
     for (const group of CATALOGUE) {
       for (const item of group.items) {
-        const part = partOf(item.kind, event);
-        all.set(item.kind, part ? preview(part) : { refused: NO_EVENT });
+        const part = partOf(item.kind, event, table);
+        all.set(item.kind, typeof part === "string" ? { refused: part } : preview(part));
       }
     }
     return all;
-  }, [preview, event]);
+  }, [preview, event, table]);
 
   // The kinds that go here, those the field finds; the others, and why they do not.
   const words = folded(query.trim());
@@ -538,6 +633,9 @@ export function AddPartMenu({
               events={events}
               event={event}
               onEvent={setEventName}
+              tables={tables}
+              table={table}
+              onTable={setTableName}
             />
           )}
         </div>

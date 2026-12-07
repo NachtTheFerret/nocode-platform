@@ -376,14 +376,15 @@ function EmptyBranch({
   depth,
   lead,
   text,
-  where,
+  label,
   locked,
   onOpen,
 }: {
   depth: number;
   lead: ReactNode;
   text: string;
-  where: string;
+  /** Its name, which holds its words: what a screen reader says holds what is shown. */
+  label: string;
   locked: boolean;
   onOpen: (opener: HTMLElement) => void;
 }) {
@@ -395,7 +396,7 @@ function EmptyBranch({
       {lead && <Lead>{lead}</Lead>}
       <button
         type="button"
-        aria-label={`Ajouter ${where}`}
+        aria-label={label}
         disabled={locked}
         onClick={(click) => onOpen(click.currentTarget)}
         className="inline-flex h-7 items-center gap-1.5 rounded-md border border-dashed border-primary/60 px-2.5 text-xs text-primary outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 pointer-coarse:h-10"
@@ -886,7 +887,7 @@ function Rows({
         depth={place.depth}
         lead={lead}
         text={"run" in into ? "Ajouter une partie" : `Ajouter ${into.label}`}
-        where={first.where}
+        label={"run" in into ? `Ajouter une partie ${first.where}` : `Ajouter ${first.where}`}
         locked={locked}
         onOpen={first.open}
       />,

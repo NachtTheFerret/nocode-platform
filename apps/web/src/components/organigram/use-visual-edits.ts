@@ -3,13 +3,15 @@ import {
   type Edit,
   type EditResult,
   editWorkflow,
+  freeNamed,
   type NewPart,
   type OutlineNode,
   type PartPlace,
   readFile,
   type TextChange,
+  walkOutline,
 } from "@repo/element-index";
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { formatRepositoryFile } from "#src/api/generated/api";
 import type { FileEditorHandle } from "#src/components/file-editor";
@@ -103,6 +105,92 @@ export function throughFormat(path: string, before: string, after: string): Offs
   };
 }
 
+/**
+ * The part an insertion added, in the outline of the text it left: the one that no part of the
+ * text before it became, known by its key, or by where it starts once moved (`map`).
+ */
+export function insertedPart(
+  path: string,
+  before: string,
+  after: string,
+  map: OffsetMap,
+): OutlineNode | undefined {
+  const was = outlineOf(path, before);
+  const now = outlineOf(path, after);
+  if (!was || !now) return undefined;
+  const known = new Set<string>();
+  walkOutline(was, (node) => {
+    known.add("fullKey" in node ? node.fullKey : `${node.kind}@${map(node.at.from)}`);
+  });
+  let found: OutlineNode | undefined;
+  walkOutline(now, (node) => {
+    if (!found && !known.has(nodeId(node))) found = node;
+  });
+  return found;
+}
+
+/** The code a new part writes, its imports aside: its statement, then its method, unindented. */
+function writtenCode(text: string, changes: readonly TextChange[]) {
+  const imports = [...text.matchAll(/^import\b[^;]*;/gm)].at(-1);
+  const end = imports ? imports.index + imports[0].length : 0;
+  return changes
+    .filter((change) => change.from > end)
+    .map((change) => {
+      const lines = change.insert.split("\n").filter((line) => line.trim() !== "");
+      const indent = Math.min(...lines.map((line) => line.length - line.trimStart().length));
+      return lines.map((line) => line.slice(indent)).join("\n");
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** What adding a part would write where the menu adds: the part named, its row, its code. */
+export type AddPreview =
+  | {
+      part: NewPart;
+      /** The part as the pile will show it, and those around it in its block. */
+      node: OutlineNode | undefined;
+      before: OutlineNode | undefined;
+      next: OutlineNode | undefined;
+      code: string;
+    }
+  | { refused: string };
+
+/**
+ * The parts on either side of a part in its block of the outline, known by its id: the outline may
+ * be another reading of the same text.
+ */
+function besideOf(outline: OutlineNode[], target: OutlineNode) {
+  const id = nodeId(target);
+  let beside: { before: OutlineNode | undefined; next: OutlineNode | undefined } | undefined;
+  const visit = (nodes: OutlineNode[]) => {
+    const index = nodes.findIndex((node) => nodeId(node) === id);
+    if (index >= 0) beside = { before: nodes[index - 1], next: nodes[index + 1] };
+  };
+  visit(outline);
+  walkOutline(outline, (node) => {
+    if (beside) return;
+    switch (node.kind) {
+      case "step":
+        visit(node.undo);
+        break;
+      case "try":
+        for (const nodes of [node.try, node.catch, node.finally]) visit(nodes);
+        break;
+      case "if":
+        for (const nodes of [node.whenTrue, node.whenFalse]) visit(nodes);
+        break;
+      case "for":
+      case "group":
+        visit(node.body);
+        break;
+      default:
+        break;
+    }
+  });
+  return beside ?? { before: undefined, next: undefined };
+}
+
 /** An edit that landed: the text it was made in, the text it left, and how offsets moved. */
 export interface Landed {
   base: string;
@@ -158,11 +246,15 @@ export function moveEdit(edit: Edit, map: OffsetMap): Edit | undefined {
 const samePart = (one: PartRef, other: PartRef) =>
   one.id === other.id && one.path.join() === other.path.join();
 
-/** Where the dialog adds a part: next to a part, found again when it is sent, or at the end. */
+/**
+ * Where the menu adds a part: next to a part, found again when it is sent, or at the end; and what
+ * opened it, which it shows under.
+ */
 interface Adding {
   where: string;
   anchor?: PartRef;
   place: (node: OutlineNode | undefined) => PartPlace;
+  opener?: HTMLElement | undefined;
 }
 
 /**
@@ -194,22 +286,24 @@ export function useVisualEdits({
   /** Saves a text as the draft of the file once the pane is gone. */
   saveDetached: (text: string) => void;
 }) {
-  const [chosenRef, setChosenRef] = useState<PartRef & { serial: number }>();
+  // `awaiting`: a part just added, chosen in the text its edit left, found once that is read.
+  const [chosenRef, setChosenRef] = useState<PartRef & { serial: number; awaiting?: string }>();
   const serial = useRef(0);
   // The text an edit renamed a part in: the chosen part is then found by its place once.
   const [renamedIn, setRenamedIn] = useState<string>();
   const [adding, setAdding] = useState<Adding>();
   const nodes = outline?.nodes;
+  const awaited = chosenRef?.awaiting !== undefined && outline?.text !== chosenRef.awaiting;
   const chosen =
-    nodes && chosenRef
+    nodes && chosenRef && !awaited
       ? findChosen(nodes, chosenRef, unkeyed(chosenRef) || outline?.text === renamedIn)
       : undefined;
   // Each reading: the chosen part as it is known now, or none when it is gone.
-  if (nodes && chosenRef) {
+  if (nodes && chosenRef && !awaited) {
     if (!chosen) setChosenRef(undefined);
     else {
       const now = refOf(nodes, chosen);
-      if (!samePart(now, chosenRef)) {
+      if (!samePart(now, chosenRef) || chosenRef.awaiting !== undefined) {
         setChosenRef({ ...now, serial: chosenRef.serial });
         // The dialog opened from its drawer adds next to it: a rename its click left lands after.
         if (adding?.anchor && samePart(adding.anchor, chosenRef)) {
@@ -235,17 +329,24 @@ export function useVisualEdits({
     setAdding(next);
     setAddOpen(true);
   };
-  const add = (node: OutlineNode, place: (node: OutlineNode) => PartPlace, where: string) => {
+  const add = (
+    node: OutlineNode,
+    place: (node: OutlineNode) => PartPlace,
+    where: string,
+    opener?: HTMLElement,
+  ) => {
     if (!nodes) return;
     startAdding({
       where,
       anchor: refOf(nodes, node),
       place: (found) => place(found ?? node),
+      opener,
     });
   };
   const addAtEnd =
     readOnly === undefined
-      ? () => startAdding({ where: "À la fin du workflow.", place: () => ({ last: "run" }) })
+      ? (opener?: HTMLElement) =>
+          startAdding({ where: "à la fin du workflow", place: () => ({ last: "run" }), opener })
       : undefined;
   const stopAdding = () => setAddOpen(false);
 
@@ -283,7 +384,12 @@ export function useVisualEdits({
     if (!edit) return GONE;
     let result: EditResult;
     try {
-      result = editWorkflow(path, text, edit);
+      // A new part takes the name of its kind, numbered when the code already has it.
+      const named =
+        edit.kind === "insert"
+          ? { ...edit, part: freeNamed(path, text, edit.place, edit.part) }
+          : edit;
+      result = editWorkflow(path, text, named);
     } catch (error) {
       console.error(error);
       return WRITE_FAILED;
@@ -307,17 +413,11 @@ export function useVisualEdits({
     if ((detached.current ?? handle.text()) !== text) return CHANGED_MEANWHILE;
     const byWriter = throughChanges(changes);
     const byFormatter = throughFormat(path, written, next);
-    landed.current = [
-      ...landed.current.slice(-7),
-      {
-        base: text,
-        next,
-        map: (offset) => {
-          const moved = byWriter(offset);
-          return moved === undefined ? undefined : byFormatter(moved);
-        },
-      },
-    ];
+    const moves: OffsetMap = (offset) => {
+      const moved = byWriter(offset);
+      return moved === undefined ? undefined : byFormatter(moved);
+    };
+    landed.current = [...landed.current.slice(-7), { base: text, next, map: moves }];
     if (!mounted.current) {
       detached.current = next;
       latest.current.saveDetached(next);
@@ -327,6 +427,13 @@ export function useVisualEdits({
     if (edit.kind === "rename") setRenamedIn(next);
     setNotice(unformatted === undefined ? undefined : `Écrit sans mise en forme. ${unformatted}`);
     handle.replace(next);
+    // The part added is chosen: its drawer opens on what is left to set, once its text is read.
+    const added = edit.kind === "insert" && insertedPart(path, text, next, moves);
+    const after = added && outlineOf(path, next);
+    if (added && after) {
+      serial.current += 1;
+      setChosenRef({ ...refOf(after, added), serial: serial.current, awaiting: next });
+    }
     return undefined;
   };
 
@@ -364,7 +471,33 @@ export function useVisualEdits({
       .finally(() => setInFlight((count) => count - 1));
   };
 
-  /** Adds the part where the dialog was opened for, found again in the latest reading. */
+  /** What adding a part where the menu adds would write, in the text of the latest reading. */
+  const text = outline?.text;
+  const previewAdd = useCallback(
+    (part: NewPart): AddPreview => {
+      if (!adding || !nodes || text === undefined) return { refused: NOT_READ };
+      const anchor = adding.anchor && findChosen(nodes, adding.anchor);
+      if (adding.anchor && !anchor) return { refused: GONE };
+      const place = adding.place(anchor);
+      const named = freeNamed(path, text, place, part);
+      const result = editWorkflow(path, text, { kind: "insert", place, part: named });
+      if ("refused" in result) return result;
+      const after = applyChanges(text, result.changes);
+      const node = insertedPart(path, text, after, throughChanges(result.changes));
+      const outlineAfter = node && outlineOf(path, after);
+      return {
+        part: named,
+        node,
+        ...(node && outlineAfter
+          ? besideOf(outlineAfter, node)
+          : { before: undefined, next: undefined }),
+        code: writtenCode(text, result.changes),
+      };
+    },
+    [adding, nodes, text, path],
+  );
+
+  /** Adds the part where the menu was opened for, found again in the latest reading. */
   const submitAdd = (part: NewPart): Promise<string | undefined> => {
     if (!adding || !nodes) return Promise.resolve(NOT_READ);
     const anchor = adding.anchor && findChosen(nodes, adding.anchor);
@@ -395,11 +528,12 @@ export function useVisualEdits({
     },
     /** What the formatter said of the last edit, written without it. */
     notice,
-    /** Where the dialog adds a part, kept while it closes. */
-    adding: adding && { where: adding.where, open: addOpen },
+    /** Where the menu adds a part, and what opened it, kept while it closes. */
+    adding: adding && { where: adding.where, open: addOpen, opener: adding.opener },
     add,
     addAtEnd,
     stopAdding,
     submitAdd,
+    previewAdd,
   };
 }

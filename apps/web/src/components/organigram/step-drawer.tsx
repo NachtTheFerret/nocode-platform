@@ -92,11 +92,16 @@ export function StepDrawer({
   /** Writes an edit in the code; none: the drawer only reads. */
   onEdit?: MakeEdit | undefined;
   /**
-   * Opens the dialog that adds a part next to this one, said in words: the place is taken from
-   * the part as it is when the part is added.
+   * Opens the menu that adds a part next to this one, under the button that opens it, said in
+   * words: the place is taken from the part as it is when the part is added.
    */
   onAdd?:
-    | ((node: OutlineNode, place: (found: OutlineNode) => PartPlace, where: string) => void)
+    | ((
+        node: OutlineNode,
+        place: (found: OutlineNode) => PartPlace,
+        where: string,
+        opener: HTMLElement,
+      ) => void)
     | undefined;
   /** An edit is on its way: a removal waits for it. */
   busy?: boolean;
@@ -261,8 +266,13 @@ export function StepDrawer({
                   variant="outline"
                   size="sm"
                   disabled={locked}
-                  onClick={() =>
-                    onAdd(node, (found) => ({ after: found.at.from }), `Après ${title}.`)
+                  onClick={(click) =>
+                    onAdd(
+                      node,
+                      (found) => ({ after: found.at.from }),
+                      `après ${title}`,
+                      click.currentTarget,
+                    )
                   }
                 >
                   <Plus aria-hidden /> Ajouter après
@@ -274,11 +284,12 @@ export function StepDrawer({
                   variant="outline"
                   size="sm"
                   disabled={locked}
-                  onClick={() =>
+                  onClick={(click) =>
                     onAdd(
                       node,
                       (found) => ({ first: found.at.from, ...(branch ? { branch } : {}) }),
-                      `${label} de ${title}.`,
+                      `${label.replace(/^Dans/, "dans")} de ${title}`,
+                      click.currentTarget,
                     )
                   }
                 >

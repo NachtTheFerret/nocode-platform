@@ -452,7 +452,8 @@ accepté de le dire ainsi.
   elle fait. Au-delà de trois, elle est repliée d'office, une ligne de résumé à la place. Un clic
   sur une sous-ligne ouvre le tiroir de l'étape sur cette action, dans sa section « Ses actions »,
   qui mène aux lignes de chacune. Les actions n'ont pas de statut dans un run : le moteur rejoue
-  l'étape entière. Les sous-boîtes de l'organigramme suivent à part.
+  l'étape entière. Dans l'organigramme, ce sont des sous-boîtes dans la carte de l'étape, sous son
+  titre ; repliées, une ligne pointillée les résume, et le chevron à droite du titre les déplie.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

@@ -877,6 +877,7 @@ export function FilePane({
     inputFields: triggerFields,
     drawerOpen: chosen !== undefined,
     selected: chosen ? nodeId(chosen) : undefined,
+    selectedAction: visual.action,
     onSelect: visual.choose,
   };
 
@@ -898,7 +899,6 @@ export function FilePane({
               ) : (
                 <Pile
                   {...chart}
-                  selectedAction={visual.action}
                   {...(visual.addInRun && {
                     adds: { near: visual.add, inRun: visual.addInRun },
                     onRename: (node: OutlineNode, name: string) =>

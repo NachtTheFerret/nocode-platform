@@ -528,6 +528,15 @@ export function FilePane({
             : undefined;
         return table?.kind === "table" ? table.columns.map((column) => column.name) : [];
       },
+      tableTypes: (node) => {
+        const table =
+          node.kind === "step" && node.database
+            ? tableOf(path, node.database.table, elements)
+            : undefined;
+        return table?.kind === "table"
+          ? Object.fromEntries(table.columns.map((column) => [column.name, column.type]))
+          : {};
+      },
       completeAt: expressions ? completerIn(expressions, path, outline.text) : undefined,
       // Found when it is asked for: the writer runs on the file once per click, not per render.
       showAt:

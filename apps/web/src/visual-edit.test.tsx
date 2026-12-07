@@ -3437,6 +3437,81 @@ return orderRow;`);
     expect(formats).toEqual([]);
   });
 
+  it("keeps the fields of a read checked in its drawer, with the shape of its row, and all again (« Champs gardés »)", async () => {
+    const types = { id: "uuid", status: "text", total_cents: "integer" };
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            ...ORDERS,
+            columns: Object.entries(types).map(([name, type]) => ({ name, type, at: AT })),
+          },
+        ]),
+      ),
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^order Lire une ligne/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    const kept = drawer.getByRole("group", { name: "Champs gardés" });
+    // All of them, as `select()` reads.
+    for (const column of Object.keys(types)) {
+      await expect
+        .element(kept.getByRole("checkbox", { name: new RegExp(`^${column}`) }))
+        .toBeChecked();
+    }
+    await expect
+      .element(kept)
+      .toHaveAccessibleDescription("Une ligne : { id: uuid, status: text, total_cents: integer }");
+    await expect.element(kept.getByRole("button", { name: "Tout" })).toBeDisabled();
+
+    await kept.getByRole("checkbox", { name: /^status/ }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".select({ id: ordersTable.id, total_cents: ordersTable.total_cents })");
+    await expect
+      .element(kept, SOON)
+      .toHaveAccessibleDescription("Une ligne : { id: uuid, total_cents: integer }");
+    await expect.element(kept.getByRole("checkbox", { name: /^status/ })).not.toBeChecked();
+
+    await kept.getByRole("button", { name: "Tout" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("      .select()\n");
+    await expect.element(kept.getByRole("checkbox", { name: /^status/ }), SOON).toBeChecked();
+    expect(formats).toHaveLength(2);
+  });
+
+  it("unchecks every field with « Aucun », and writes nothing before one is checked", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^order Lire une ligne/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    const kept = drawer.getByRole("group", { name: "Champs gardés" });
+    await kept.getByRole("button", { name: "Aucun" }).click();
+    for (const column of ["id", "status", "total_cents"]) {
+      await expect
+        .element(kept.getByRole("checkbox", { name: new RegExp(`^${column}`) }))
+        .not.toBeChecked();
+    }
+    await expect
+      .element(kept)
+      .toHaveAccessibleDescription(
+        "Aucun champ coché : cochez ceux à garder. La lecture ne change pas avant.",
+      );
+    expect(formatRequests).toBe(0);
+
+    await kept.getByRole("checkbox", { name: /^status/ }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".select({ status: ordersTable.status })");
+    await expect.element(kept, SOON).toHaveAccessibleDescription("Une ligne : { status: text }");
+    await expect.element(kept.getByRole("checkbox", { name: /^id/ })).not.toBeChecked();
+    // Checked again as the code keeps it: nothing to write, the boxes free at once.
+    await kept.getByRole("button", { name: "Aucun" }).click();
+    await kept.getByRole("checkbox", { name: /^status/ }).click();
+    await expect.element(kept).toHaveAccessibleDescription("Une ligne : { status: text }");
+    await expect.element(kept.getByRole("checkbox", { name: /^id/ })).toBeEnabled();
+    expect(formats).toHaveLength(1);
+  });
+
   it("adds a read of a table of the project from the menu, its drawer open on it (V3-ajouter-etape)", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();

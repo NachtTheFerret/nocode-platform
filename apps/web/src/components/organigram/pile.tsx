@@ -1,4 +1,3 @@
-import { PreviewCard } from "@base-ui/react/preview-card";
 import { conditionInWords, type IndexedWorkflow, type OutlineNode } from "@repo/element-index";
 import {
   ChevronDown,
@@ -14,7 +13,7 @@ import {
 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { CodeChip, CodeText } from "#src/components/code-text";
+import { CodeChip } from "#src/components/code-text";
 import {
   type AddPlace,
   type Adds,
@@ -37,6 +36,7 @@ import {
 } from "#src/components/organigram/outline-words";
 import {
   type ActedStep,
+  ActionButton,
   actionCode,
   actionKey,
   type ActionRow,
@@ -45,7 +45,6 @@ import {
   FOLDED_BEYOND,
   hasActions,
 } from "#src/components/organigram/step-actions";
-import { SURFACE } from "#src/components/ui/menu";
 import { cn } from "#src/lib/utils";
 
 // The pile of the final mockup (F-pile): the workflow one part under the other, as its code reads,
@@ -682,26 +681,6 @@ function ActionLine({
 }) {
   const chosen = context.selected === nodeId(step) && context.action === index;
   const Icon = row.icon;
-  const code = row.kind === "code" ? actionCode(context.text, row.at) : undefined;
-  const content = (
-    <>
-      <Icon
-        aria-hidden
-        className={cn(
-          "size-3.5 flex-none",
-          row.kind === "no-row"
-            ? "text-destructive"
-            : chosen
-              ? "text-primary"
-              : "text-muted-foreground",
-        )}
-      />
-      <span className="flex-none">{row.label}</span>
-      {row.detail && <Detail mono={row.mono}>{row.detail}</Detail>}
-      {row.kind === "code" && <After>{lines(row.at)}</After>}
-    </>
-  );
-  const select = () => context.onSelect(step, index);
   return (
     <li>
       <div
@@ -712,34 +691,27 @@ function ActionLine({
         style={{ paddingLeft: 8 + depth * INDENT }}
       >
         <span aria-hidden className="w-4 flex-none" />
-        {code ? (
-          <PreviewCard.Root>
-            <PreviewCard.Trigger
-              delay={300}
-              render={<button type="button" aria-pressed={chosen} onClick={select} />}
-              className={ACTION_BUTTON}
-            >
-              {content}
-            </PreviewCard.Trigger>
-            <PreviewCard.Portal>
-              <PreviewCard.Positioner
-                side="bottom"
-                align="start"
-                sideOffset={4}
-                collisionPadding={8}
-                className="z-50"
-              >
-                <PreviewCard.Popup className={cn(SURFACE, "max-w-[36rem] p-1.5")}>
-                  <CodeText code={code} className="text-xs" />
-                </PreviewCard.Popup>
-              </PreviewCard.Positioner>
-            </PreviewCard.Portal>
-          </PreviewCard.Root>
-        ) : (
-          <button type="button" aria-pressed={chosen} onClick={select} className={ACTION_BUTTON}>
-            {content}
-          </button>
-        )}
+        <ActionButton
+          code={row.kind === "code" ? actionCode(context.text, row.at) : undefined}
+          chosen={chosen}
+          onSelect={() => context.onSelect(step, index)}
+          className={ACTION_BUTTON}
+        >
+          <Icon
+            aria-hidden
+            className={cn(
+              "size-3.5 flex-none",
+              row.kind === "no-row"
+                ? "text-destructive"
+                : chosen
+                  ? "text-primary"
+                  : "text-muted-foreground",
+            )}
+          />
+          <span className="flex-none">{row.label}</span>
+          {row.detail && <Detail mono={row.mono}>{row.detail}</Detail>}
+          {row.kind === "code" && <After>{lines(row.at)}</After>}
+        </ActionButton>
       </div>
     </li>
   );
@@ -755,6 +727,7 @@ function ActionSummary({
   depth: number;
   onOpen: () => void;
 }) {
+  const summary = actionSummary(rows);
   return (
     <div
       className="flex min-h-7 items-center pr-2"
@@ -766,7 +739,7 @@ function ActionSummary({
         onClick={onOpen}
         className="min-w-0 truncate rounded-md text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {actionSummary(rows)}
+        {summary.more > 0 ? `${summary.shown} · +${summary.more}` : summary.shown}
       </button>
     </div>
   );

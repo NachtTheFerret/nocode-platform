@@ -1,3 +1,4 @@
+import { PreviewCard } from "@base-ui/react/preview-card";
 import type { Location, OutlineNode, StepAction } from "@repo/element-index";
 import {
   Code,
@@ -10,11 +11,12 @@ import {
   Plus,
   Send,
 } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 
 import { CodeText } from "#src/components/code-text";
 import { databaseDetail, lines } from "#src/components/organigram/outline-words";
 import { Button } from "#src/components/ui/button";
+import { SURFACE } from "#src/components/ui/menu";
 import { cn } from "#src/lib/utils";
 
 // The actions of a step written as a method (P11 C of the big test): a row each, in the order of
@@ -145,8 +147,59 @@ export function actionSummary(rows: readonly ActionRow[]) {
           ? `${row.label} ${row.detail}`
           : row.label,
     );
-  const more = rows.length - FOLDED_BEYOND;
-  return more > 0 ? [...words, `+${more}`].join(" · ") : words.join(" · ");
+  return { shown: words.join(" · "), more: Math.max(0, rows.length - FOLDED_BEYOND) };
+}
+
+/**
+ * The button of an action, in the pile or the organigramme: a click chooses it. A block of code
+ * shows its lines in colour under the pointer (P11 A): the code is a block, not a label.
+ */
+export function ActionButton({
+  code,
+  chosen,
+  onSelect,
+  className,
+  children,
+}: {
+  /** The code of an action « Code »; none for the others. */
+  code: string | undefined;
+  chosen: boolean;
+  onSelect: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  if (code === undefined) {
+    return (
+      <button type="button" aria-pressed={chosen} onClick={onSelect} className={className}>
+        {children}
+      </button>
+    );
+  }
+  return (
+    <PreviewCard.Root>
+      {/* Sooner than the 600 ms of Base UI: the code is what the row is hovered for. */}
+      <PreviewCard.Trigger
+        delay={300}
+        render={<button type="button" aria-pressed={chosen} onClick={onSelect} />}
+        className={className}
+      >
+        {children}
+      </PreviewCard.Trigger>
+      <PreviewCard.Portal>
+        <PreviewCard.Positioner
+          side="bottom"
+          align="start"
+          sideOffset={4}
+          collisionPadding={8}
+          className="z-50"
+        >
+          <PreviewCard.Popup className={cn(SURFACE, "max-w-[36rem] p-1.5")}>
+            <CodeText code={code} className="text-xs" />
+          </PreviewCard.Popup>
+        </PreviewCard.Positioner>
+      </PreviewCard.Portal>
+    </PreviewCard.Root>
+  );
 }
 
 /** The code of an action, as written: its lines, the first one whole. */

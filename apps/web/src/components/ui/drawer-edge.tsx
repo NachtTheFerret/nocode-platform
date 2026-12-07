@@ -20,9 +20,9 @@ function holderOf(drawer: HTMLElement) {
 }
 
 /** The widest a drawer gets in what holds it. */
-function widest(drawer: HTMLElement) {
+function widest(drawer: HTMLElement, min: number) {
   const holder = holderOf(drawer)?.getBoundingClientRect().width ?? window.innerWidth;
-  return Math.max(DRAWER_MIN, Math.min(DRAWER_MAX, Math.round(holder - ROOM)));
+  return Math.max(min, Math.min(DRAWER_MAX, Math.round(holder - ROOM)));
 }
 
 /**
@@ -43,18 +43,25 @@ export function useDrawerWidth(id: string) {
 }
 
 /**
- * The left edge of a drawer on the right, inside it: dragged, it sizes the drawer, which keeps that
- * width from one visit to the next; focused, the arrows do; a double click gives the drawer its own
- * width back. A target of 12 px across the edge, which draws a line of 2 px under the pointer. Inert
- * under a finger, as the edges of the columns are: the keyboard still sizes the drawer.
+ * The inner edge of a drawer, inside it: the left edge of a drawer on the right, or the right edge
+ * of a panel on the left (the explorer of the editor). Dragged, it sizes the drawer, which keeps
+ * that width from one visit to the next; focused, the arrows do; a double click gives the drawer
+ * its own width back. A target of 12 px across the edge, which draws a line of 2 px under the
+ * pointer. Inert under a finger, as the edges of the columns are: the keyboard still sizes it.
  */
 export function DrawerEdge({
   label,
   size,
+  side = "left",
+  min = DRAWER_MIN,
 }: {
   /** What it sizes: « Largeur du panneau du run ». */
   label: string;
   size: ReturnType<typeof useDrawerWidth>;
+  /** The side of the drawer the edge is on: left for a drawer on the right. */
+  side?: "left" | "right";
+  /** The narrowest the drawer gets. */
+  min?: number;
 }) {
   const edge = useRef<HTMLSpanElement>(null);
   /** The width of the drawer as drawn, and the widest it may be where it is. */
@@ -66,7 +73,7 @@ export function DrawerEdge({
     const drawer = edge.current?.parentElement;
     if (!drawer) return;
     const measure = () =>
-      setDrawn({ now: Math.round(drawer.getBoundingClientRect().width), max: widest(drawer) });
+      setDrawn({ now: Math.round(drawer.getBoundingClientRect().width), max: widest(drawer, min) });
     measure();
     // Its own width, and that of what holds it, which bounds it.
     const observer = new ResizeObserver(measure);
@@ -74,11 +81,12 @@ export function DrawerEdge({
     const holder = holderOf(drawer);
     if (holder) observer.observe(holder);
     return () => observer.disconnect();
-  }, []);
+  }, [min]);
 
-  const clamp = (width: number) => Math.min(Math.max(width, DRAWER_MIN), drawn.max);
-  // The edge is on the left: away from the drawer widens it.
-  const at = (clientX: number) => start.current!.width + start.current!.x - clientX;
+  const clamp = (width: number) => Math.min(Math.max(width, min), drawn.max);
+  // Away from the drawer widens it: to the left of a left edge, to the right of a right one.
+  const outward = side === "left" ? -1 : 1;
+  const at = (clientX: number) => start.current!.width + outward * (clientX - start.current!.x);
 
   return (
     <span
@@ -87,7 +95,7 @@ export function DrawerEdge({
       aria-orientation="vertical"
       aria-label={label}
       aria-valuenow={drawn.now}
-      aria-valuemin={DRAWER_MIN}
+      aria-valuemin={min}
       aria-valuemax={drawn.max}
       aria-valuetext={`${formatCount(drawn.now)} pixels`}
       title="Glisser pour changer la largeur, double-clic pour la largeur d'origine"
@@ -120,13 +128,18 @@ export function DrawerEdge({
       onDoubleClick={() => size.save(undefined)}
       onKeyDown={(event) => {
         const by =
-          event.key === "ArrowLeft" ? STEP : event.key === "ArrowRight" ? -STEP : undefined;
+          event.key === "ArrowLeft"
+            ? -outward * STEP
+            : event.key === "ArrowRight"
+              ? outward * STEP
+              : undefined;
         if (by === undefined) return;
         event.preventDefault();
         size.save(clamp((size.width ?? drawn.now) + by));
       }}
       className={cn(
-        "absolute inset-y-0 left-0 z-30 w-3 -translate-x-1/2 cursor-col-resize touch-none outline-none pointer-coarse:pointer-events-none",
+        "absolute inset-y-0 z-30 w-3 cursor-col-resize touch-none outline-none pointer-coarse:pointer-events-none",
+        side === "left" ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2",
         "after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:bg-primary/60 after:opacity-0 after:transition-opacity after:duration-fast",
         "hover:after:opacity-100 focus-visible:bg-primary/15 focus-visible:after:bg-primary focus-visible:after:opacity-100",
         active && "after:bg-primary after:opacity-100",

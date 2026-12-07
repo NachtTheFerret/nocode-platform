@@ -18,6 +18,7 @@ import { repositoryRefusal } from "#src/components/repository-settings";
 import { SearchPanel, type SearchRequest } from "#src/components/search-panel";
 import { TestMode } from "#src/components/test-mode/test-mode";
 import { Button } from "#src/components/ui/button";
+import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
 import { textLink } from "#src/components/ui/text-link";
@@ -31,6 +32,9 @@ import { cn } from "#src/lib/utils";
 const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
 
 /** What the lower part of the explorer shows: the tree of the files, or the search in them. */
+/** The narrowest the explorer gets: its own width at the least, 14 rem. */
+const EXPLORER_MIN = 224;
+
 type Side = "files" | "search";
 const SIDES: { value: Side; label: string }[] = [
   { value: "files", label: "Fichiers" },
@@ -88,6 +92,8 @@ export function EditorWorkspace({
   // Each draft of the open file given up in Changements: the pane shows the file as read again.
   const [discards, setDiscards] = useState(0);
   const [side, setSide] = useState<Side>("files");
+  // The width given to the explorer, kept in this browser as the drawers' are (F-deplacer).
+  const explorerWidth = useDrawerWidth("explorer");
   const [searchRequest, setSearchRequest] = useState<SearchRequest>();
   // Ctrl Maj E: the tree takes the focus once it shows.
   const [treeRequest, setTreeRequest] = useState(0);
@@ -150,8 +156,19 @@ export function EditorWorkspace({
     <div
       data-fills-screen
       className="grid h-[calc(100dvh-var(--header-h))] grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)] border-t"
+      style={
+        explorerWidth.width === undefined
+          ? undefined
+          : { gridTemplateColumns: `${explorerWidth.width}px minmax(0, 1fr)` }
+      }
     >
-      <nav aria-label="Explorateur" className="flex min-h-0 flex-col border-r">
+      <nav aria-label="Explorateur" className="relative flex min-h-0 flex-col border-r">
+        <DrawerEdge
+          label="Largeur de l'explorateur"
+          size={explorerWidth}
+          side="right"
+          min={EXPLORER_MIN}
+        />
         <div className="flex flex-col gap-2 border-b p-2">
           <div className="flex flex-col gap-1">
             {/* For the eye: the button says it, with the branch. */}

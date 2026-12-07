@@ -155,6 +155,24 @@ export function slotOf(path: string, text: string, edit: ValueWrite): Slot | und
   };
 }
 
+/**
+ * Where a value starts in the file, at the first of its places the writer takes: its first
+ * character, or where it would go when the code has none there. None taken: where its part starts.
+ */
+export function valueStart(path: string, text: string, places: readonly Place[]) {
+  let at = 0;
+  for (const [index, place] of places.entries()) {
+    const edit = place({ expression: SENTINEL });
+    if (index === 0) at = edit.at;
+    const result = editWorkflow(path, text, edit);
+    if ("refused" in result) continue;
+    const change = result.changes.find((one) => one.insert.includes(SENTINEL));
+    // Replaced, the value starts where the change does; added with its name, where it goes in.
+    if (change) return Math.min(change.from + change.insert.indexOf(SENTINEL), change.to);
+  }
+  return at;
+}
+
 /** The line breaks of the protocol: CRLF, CR and LF. Characters are UTF-16 units, as in JS. */
 const BREAK = /\r\n|\r|\n/g;
 

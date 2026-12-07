@@ -16,7 +16,7 @@ import {
   throughFormat,
   throughText,
 } from "#src/components/organigram/use-visual-edits";
-import { setPreferences } from "#src/lib/preferences";
+import { getPreferences, setPreferences } from "#src/lib/preferences";
 import { linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
@@ -1940,6 +1940,28 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
       .element(drawer.getByText("La condition : order n'est pas un nom connu à cet endroit."), SOON)
       .toBeVisible();
     expect(formats).toHaveLength(1);
+  });
+
+  it("opens the Code view at the condition from « Ouvrir dans le code », and at the value of a field", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^input\.order_id est vide Si/ }).click();
+    const drawer = screen.getByRole("complementary", { name: /· Si$/ });
+    await drawer
+      .getByRole("group", { name: "Condition", exact: true })
+      .getByRole("button", { name: "Ouvrir dans le code" })
+      .click();
+    await expect.element(drawer).not.toBeInTheDocument();
+    // `if (input.order_id === "")`: the caret before `input`.
+    await expect.element(screen.getByText("Ln 16, Col 9")).toBeVisible();
+    expect(getPreferences().editorView).toBe("code");
+
+    await screen.getByRole("button", { name: "Pile", exact: true }).click();
+    const { orderId } = await emission();
+    await orderId.getByRole("button", { name: "Expression" }).click();
+    await orderId.getByRole("button", { name: "Ouvrir dans le code" }).click();
+    // `{ order_id: input.order_id }` of the emission: the caret before its value.
+    await expect.element(screen.getByText("Ln 13, Col 51")).toBeVisible();
+    expect(formatRequests).toBe(0);
   });
 
   it("puts a value back on the first Échap, and closes the drawer on the next", async () => {

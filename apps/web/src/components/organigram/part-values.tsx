@@ -22,6 +22,7 @@ import {
   ANY_FIELD,
   type Complete,
   type CompleteAt,
+  type Place,
   useFieldsOf,
 } from "#src/components/organigram/expression-completion";
 import { ExpressionField } from "#src/components/organigram/expression-field";
@@ -63,7 +64,21 @@ export interface ValuesContext {
   tableColumns: (node: OutlineNode) => readonly string[];
   /** What TypeScript proposes in an expression, at the first of its places the writer takes. */
   completeAt?: CompleteAt | undefined;
+  /** Opens the Code view at a value, at the first of its places the writer takes. */
+  showAt?: ShowAt | undefined;
 }
+
+/** Opens the Code view at a value, given its places as the writer would write it. */
+export type ShowAt = (...places: Place[]) => () => void;
+
+/** What the field of a value has of its places in the file. */
+type ValuePlaces = Pick<ValuesContext, "completeAt" | "showAt">;
+
+/** What TypeScript proposes in the expression of a value, and the way to it in the Code view. */
+const placed = (places: ValuePlaces, ...at: Place[]) => ({
+  complete: places.completeAt?.(...at),
+  onShowCode: places.showAt?.(...at),
+});
 
 type Mode = Value["kind"];
 type FixedType = "text" | "number" | "boolean" | "null";
@@ -377,6 +392,7 @@ export function ValueEditor({
   hint,
   disabled,
   complete,
+  onShowCode,
   onCommit,
 }: {
   label: string;
@@ -389,6 +405,8 @@ export function ValueEditor({
   disabled: boolean;
   /** What TypeScript proposes as an expression is typed; none: nothing is proposed. */
   complete?: Complete | undefined;
+  /** Opens the Code view at the value, from its expression; none: no way there. */
+  onShowCode?: (() => void) | undefined;
   onCommit: (value: ValueInput) => Promise<string | undefined>;
 }) {
   const id = useId();
@@ -594,6 +612,8 @@ export function ValueEditor({
           {...field}
           label={label}
           complete={complete}
+          // Only to a value the code has: one still to give is nowhere yet.
+          onShowCode={value === undefined ? undefined : onShowCode}
           value={drafts.expression}
           placeholder="input.amount > 100"
           onValue={(expression) => draft({ expression })}
@@ -667,6 +687,7 @@ export function FieldsEditor({
   readOnly,
   disabled,
   completeFor,
+  showFor,
   onSet,
 }: {
   label: string;
@@ -686,6 +707,8 @@ export function FieldsEditor({
   disabled: boolean;
   /** What TypeScript proposes in the expression of a field, by its name. */
   completeFor?: ((name: string) => Complete) | undefined;
+  /** Opens the Code view at the value of a field, by its name. */
+  showFor?: ((name: string) => () => void) | undefined;
   /** Sets a field, or takes it off (`value` undefined). */
   onSet: (name: string, value: ValueInput | undefined) => Promise<string | undefined>;
 }) {
@@ -795,6 +818,7 @@ export function FieldsEditor({
                   inputFields={inputFields}
                   disabled={disabled || removing === field.name}
                   complete={completeFor?.(field.name)}
+                  onShowCode={showFor?.(field.name)}
                   onCommit={(value) => onSet(field.name, value)}
                 />
               </div>
@@ -895,15 +919,21 @@ export function FieldsEditor({
 /**
  * What TypeScript proposes in the expression of a field, by its name: where the writer would
  * write the field under that name, or under a placeholder when it has none yet or one the writer
- * refuses (a header name HTTP would not take), so that its value is still completed.
+ * refuses (a header name HTTP would not take), so that its value is still completed. And the way
+ * to the value of a field in the Code view, by its name.
  */
-const fieldsComplete = (completeAt: CompleteAt | undefined, part: PartAt, where: FieldsIn) =>
-  completeAt &&
-  ((name: string) =>
-    completeAt(
-      (value) => ({ kind: "field", ...part, in: where, name: name || ANY_FIELD, value }),
-      (value) => ({ kind: "field", ...part, in: where, name: ANY_FIELD, value }),
-    ));
+const fieldsPlaced = ({ completeAt, showAt }: ValuePlaces, part: PartAt, where: FieldsIn) => ({
+  completeFor:
+    completeAt &&
+    ((name: string) =>
+      completeAt(
+        (value) => ({ kind: "field", ...part, in: where, name: name || ANY_FIELD, value }),
+        (value) => ({ kind: "field", ...part, in: where, name: ANY_FIELD, value }),
+      )),
+  showFor:
+    showAt &&
+    ((name: string) => showAt((value) => ({ kind: "field", ...part, in: where, name, value }))),
+});
 
 /** The method, the address, the headers and the body of an HTTP step. */
 function RequestValues({
@@ -913,7 +943,7 @@ function RequestValues({
   inputFields,
   readOnly,
   disabled,
-  completeAt,
+  places,
   onEdit,
 }: {
   request: HttpRequest;
@@ -922,7 +952,7 @@ function RequestValues({
   inputFields: readonly string[];
   readOnly: boolean;
   disabled: boolean;
-  completeAt?: CompleteAt | undefined;
+  places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
   if (request.code !== undefined) {
@@ -959,7 +989,7 @@ function RequestValues({
         names={names}
         inputFields={inputFields}
         disabled={disabled}
-        complete={completeAt?.((url) => ({ kind: "request", ...part, url }))}
+        {...placed(places, (url) => ({ kind: "request", ...part, url }))}
         onCommit={(url) => onEdit({ kind: "request", ...part, url })}
       />
       <FieldsEditor
@@ -971,7 +1001,7 @@ function RequestValues({
         inputFields={inputFields}
         readOnly={readOnly}
         disabled={disabled}
-        completeFor={fieldsComplete(completeAt, part, "headers")}
+        {...fieldsPlaced(places, part, "headers")}
         onSet={set("headers")}
       />
       {request.body && "value" in request.body ? (
@@ -988,7 +1018,7 @@ function RequestValues({
           inputFields={inputFields}
           readOnly={readOnly}
           disabled={disabled}
-          completeFor={fieldsComplete(completeAt, part, "body")}
+          {...fieldsPlaced(places, part, "body")}
           onSet={set("body")}
         />
       )}
@@ -1034,7 +1064,7 @@ function CallInputs({
   names,
   inputFields,
   disabled,
-  completeAt,
+  places,
   onEdit,
 }: {
   inputs: StepInputs;
@@ -1044,7 +1074,7 @@ function CallInputs({
   names: readonly ScopeName[];
   inputFields: readonly string[];
   disabled: boolean;
-  completeAt?: CompleteAt | undefined;
+  places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
   const id = useId();
@@ -1071,7 +1101,7 @@ function CallInputs({
                 inputFields={inputFields}
                 hint={inputHint(input)}
                 disabled={disabled}
-                complete={completeAt?.((value) => ({ kind: "argument", ...part, index, value }))}
+                {...placed(places, (value) => ({ kind: "argument", ...part, index, value }))}
                 onCommit={(value) => onEdit({ kind: "argument", ...part, index, value })}
               />
             </div>
@@ -1153,7 +1183,7 @@ function WhereEditor({
   inputFields,
   readOnly,
   disabled,
-  completeAt,
+  places,
   onEdit,
 }: {
   where: NonNullable<DbOperation["where"]>;
@@ -1164,7 +1194,7 @@ function WhereEditor({
   inputFields: readonly string[];
   readOnly: boolean;
   disabled: boolean;
-  completeAt?: CompleteAt | undefined;
+  places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
   const id = useId();
@@ -1312,7 +1342,7 @@ function WhereEditor({
             inputFields={inputFields}
             hint={VALUE_HINTS[operator]}
             disabled={disabled || busy}
-            complete={completeAt?.((typed) => ({
+            {...placed(places, (typed) => ({
               kind: "where",
               ...part,
               ...(group === undefined ? {} : { group }),
@@ -1436,7 +1466,7 @@ function WhereEditor({
             inputFields={inputFields}
             hint={VALUE_HINTS[state.operator]}
             disabled={disabled || busy}
-            complete={completeAt?.((typed) => ({
+            complete={places.completeAt?.((typed) => ({
               kind: "where",
               ...part,
               ...place,
@@ -1633,7 +1663,7 @@ function DatabaseValues({
   inputFields,
   readOnly,
   disabled,
-  completeAt,
+  places,
   onEdit,
 }: {
   database: DbOperation;
@@ -1645,7 +1675,7 @@ function DatabaseValues({
   inputFields: readonly string[];
   readOnly: boolean;
   disabled: boolean;
-  completeAt?: CompleteAt | undefined;
+  places: ValuePlaces;
   onEdit: MakeEdit;
 }) {
   const insert = database.operation === "insert";
@@ -1670,7 +1700,7 @@ function DatabaseValues({
           inputFields={inputFields}
           readOnly={readOnly}
           disabled={disabled}
-          completeAt={completeAt}
+          places={places}
           onEdit={onEdit}
         />
       )}
@@ -1685,7 +1715,7 @@ function DatabaseValues({
           inputFields={inputFields}
           readOnly={readOnly}
           disabled={disabled}
-          completeFor={fieldsComplete(completeAt, part, "values")}
+          {...fieldsPlaced(places, part, "values")}
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "values", name, value })}
         />
       )}
@@ -1748,7 +1778,7 @@ export function PartValues({
     () => (call === offset ? names : context.namesAt(call)),
     [context, names, call, offset],
   );
-  const { inputFields, completeAt } = context;
+  const { inputFields } = context;
   if (!hasValues(node)) return null;
   switch (node.kind) {
     case "if":
@@ -1760,7 +1790,7 @@ export function PartValues({
           inputFields={inputFields}
           hint="Vraie : Alors ; fausse : Sinon."
           disabled={disabled}
-          complete={completeAt?.((value) => ({ kind: "condition", ...part, value }))}
+          {...placed(context, (value) => ({ kind: "condition", ...part, value }))}
           onCommit={(value) => onEdit({ kind: "condition", ...part, value })}
         />
       ) : null;
@@ -1774,7 +1804,7 @@ export function PartValues({
           inputFields={inputFields}
           readOnly={readOnly}
           disabled={disabled}
-          completeFor={fieldsComplete(completeAt, part, "payload")}
+          {...fieldsPlaced(context, part, "payload")}
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "payload", name, value })}
         />
       );
@@ -1789,7 +1819,7 @@ export function PartValues({
           hint="Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient."
           readOnly={readOnly}
           disabled={disabled}
-          completeFor={fieldsComplete(completeAt, part, "match")}
+          {...fieldsPlaced(context, part, "match")}
           onSet={(name, value) => onEdit({ kind: "field", ...part, in: "match", name, value })}
         />
       );
@@ -1804,7 +1834,7 @@ export function PartValues({
               names={callNames}
               inputFields={inputFields}
               disabled={disabled}
-              completeAt={completeAt}
+              places={context}
               onEdit={onEdit}
             />
           )}
@@ -1816,7 +1846,7 @@ export function PartValues({
               inputFields={inputFields}
               readOnly={readOnly}
               disabled={disabled}
-              completeAt={completeAt}
+              places={context}
               onEdit={onEdit}
             />
           )}
@@ -1830,7 +1860,7 @@ export function PartValues({
               inputFields={inputFields}
               readOnly={readOnly}
               disabled={disabled}
-              completeAt={completeAt}
+              places={context}
               onEdit={onEdit}
             />
           )}

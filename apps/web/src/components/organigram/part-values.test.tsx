@@ -810,6 +810,43 @@ describe("the field of an expression (V3-valeur)", () => {
     expect(Math.abs(list.left - box.left - widthIn(field.element(), "  input."))).toBeLessThan(1);
     expect(list.top).toBeGreaterThanOrEqual(box.bottom);
   });
+
+  it("opens the Code view at the value from « Ouvrir dans le code », for an expression the code has", async () => {
+    const onShowCode = vi.fn();
+    const shown = (value: Value | undefined, disabled = false) => (
+      <ValueEditor
+        label="Condition"
+        value={value}
+        names={[]}
+        inputFields={[]}
+        disabled={disabled}
+        onCommit={async () => undefined}
+        onShowCode={onShowCode}
+      />
+    );
+    const screen = await render(shown(expression("input.amount > 100")));
+    const group = screen.getByRole("group", { name: "Condition", exact: true });
+    const link = group.getByRole("button", { name: "Ouvrir dans le code" });
+    await link.click();
+    expect(onShowCode).toHaveBeenCalledTimes(1);
+
+    // Read only, the code is still there to read.
+    await screen.rerender(shown(expression("input.amount > 100"), true));
+    await link.click();
+    expect(onShowCode).toHaveBeenCalledTimes(2);
+
+    // A reference has its own field, with no such way.
+    await screen.rerender(shown(expression("input.amount > 100")));
+    await group.getByRole("button", { name: "Référence" }).click();
+    await expect.element(group.getByPlaceholder("Choisir une valeur")).toBeVisible();
+    expect(link.query()).toBeNull();
+
+    // A value still to give is nowhere in the code yet.
+    await screen.rerender(shown(undefined));
+    await group.getByRole("button", { name: "Expression" }).click();
+    await expect.element(group.getByRole("textbox")).toBeVisible();
+    expect(link.query()).toBeNull();
+  });
 });
 
 /** The names of a place after a wait and a step, the input taken whole, and one of the file. */

@@ -7,6 +7,7 @@ import {
   type DraftSummary,
   type RepositorySearch,
   type saveDraftSchema,
+  type saveDraftsSchema,
 } from "@repo/schemas";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -160,6 +161,64 @@ export class DraftsService {
       })
       .returning();
     return draftOf(row!);
+  }
+
+  /**
+   * Saves drafts together, all or none: a new element and the files that list it. A draft that
+   * creates its file is refused when the branch has the file at its head, or a draft has it: the
+   * last save would win, over a file someone else made.
+   */
+  async saveMany(projectId: string, body: z.output<typeof saveDraftsSchema>) {
+    await this.repositories.existing(projectId);
+    await this.refuseProtected(projectId, body.branch);
+    const created = body.drafts
+      .filter((draft) => draft.baseSha === null)
+      .map((draft) => draft.path);
+    if (created.length > 0) {
+      const status = await this.executor.status(projectId, {
+        branch: body.branch,
+        paths: created,
+      });
+      const onBranch = status.files.find((file) => file.sha !== null);
+      if (onBranch) {
+        throw new ExecutorError(
+          409,
+          "file_exists",
+          `${onBranch.path} is on ${body.branch} already`,
+        );
+      }
+    }
+    return this.db.transaction(async (tx) => {
+      const saved: Draft[] = [];
+      for (const draft of body.drafts) {
+        const insert = tx.insert(draftsTable).values({ projectId, branch: body.branch, ...draft });
+        // A file it creates: none of its drafts may be there, even one saved at the same time.
+        const [row] =
+          draft.baseSha === null
+            ? await insert.onConflictDoNothing().returning()
+            : await insert
+                .onConflictDoUpdate({
+                  target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
+                  set: {
+                    content: draft.content,
+                    base: draft.base,
+                    baseSha: draft.baseSha,
+                    updatedAt: sql`now()`,
+                  },
+                })
+                .returning();
+        if (!row) {
+          // Thrown in the transaction: the drafts saved before it go too.
+          throw new ExecutorError(
+            409,
+            "file_exists",
+            `${draft.path} has a draft on ${body.branch} already`,
+          );
+        }
+        saved.push(draftOf(row));
+      }
+      return { drafts: saved };
+    });
   }
 
   /** Gives up a draft: the file is as the branch has it. */

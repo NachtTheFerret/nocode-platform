@@ -161,6 +161,8 @@ export const REPOSITORY_PROBLEMS = [
   "draft_conflicts",
   /** The branch is the one of a protected environment: read only in the tool. */
   "branch_protected",
+  /** A file a draft would create is on the branch already, or has a draft. */
+  "file_exists",
   /** The executor has no Postgres or no Valkey to make the bases of Dev in. */
   "dev_unavailable",
 ] as const;
@@ -226,6 +228,36 @@ export const saveDraftSchema = z.object({
   baseSha: objectIdSchema.nullable(),
 });
 
+/**
+ * The most drafts saved together: what creating an element writes (its file, its module, its
+ * controller). The API reads their body under the limit of one draft (`MAX_BODY`): together they
+ * hold what one long draft does, far more than the files of an element; a longer body gets 413.
+ */
+export const MAX_DRAFTS_TOGETHER = 3;
+
+/**
+ * Drafts saved together, all or none: a new element and the files that list it. A draft with no
+ * `baseSha` creates its file, which neither the branch nor another draft may have.
+ */
+export const saveDraftsSchema = z.object({
+  branch: branchNameSchema,
+  drafts: z
+    .array(
+      z.object({
+        path: repositoryPathSchema,
+        content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+        base: objectIdSchema,
+        baseSha: objectIdSchema.nullable(),
+      }),
+    )
+    .min(1)
+    .max(MAX_DRAFTS_TOGETHER, `${MAX_DRAFTS_TOGETHER} fichiers au plus`)
+    .refine(
+      (drafts) => new Set(drafts.map((draft) => draft.path)).size === drafts.length,
+      "Chaque fichier une fois",
+    ),
+});
+
 export const draftRefSchema = z.object({ branch: branchNameSchema, path: repositoryPathSchema });
 
 export const draftKindSchema = z.enum(["added", "modified", "deleted"]);
@@ -258,6 +290,9 @@ export const draftSchema = z.object({
   baseSha: z.string().nullable(),
   updatedAt: datetime,
 });
+
+/** The drafts saved together, in the order given. */
+export const savedDraftsSchema = z.object({ drafts: z.array(draftSchema) });
 
 /** What a merge did to a draft: its conflicts, or that the branch had deleted the file. */
 export const mergedDraftSchema = z.object({

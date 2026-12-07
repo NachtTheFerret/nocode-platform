@@ -9,6 +9,7 @@ import {
   type NewPart,
   type PartPlace,
 } from "./edit";
+import { blockCode } from "./edit-code";
 import { readFile } from "./read-file";
 import { namesAt } from "./scope";
 import type { IndexedWorkflow, OutlineNode } from "./types";
@@ -1503,6 +1504,86 @@ describe("the name a new part is given", () => {
     const label: NewPart = { kind: "step", name: "label", does: "code" };
     // Nothing runs after a failure: no name would do.
     expect(named(label, { after: at(SHIP_ORDER, "fail") })).toBe(label);
+  });
+});
+
+describe("the code of a block of code", () => {
+  const COUNT = `import { step } from "@repo/workflow";
+
+@Workflow({ slug: "count", trigger: { type: "manual" } })
+export class CountWorkflow {
+  async run(input: Input) {
+    const items = input.items.filter((item) => item.quantity > 0);
+    let total = 0;
+    for (const item of items) {
+      total += item.quantity;
+    }
+    const note = \`\${total} items:
+  counted\`;
+    await step("report", () => ({ total, note }));
+  }
+}
+`;
+  const BLOCK = `const items = input.items.filter((item) => item.quantity > 0);
+    let total = 0;
+    for (const item of items) {
+      total += item.quantity;
+    }
+    const note = \`\${total} items:
+  counted\`;`;
+
+  it("shows the code of a block without the indentation of its block, a template's lines as they are", () => {
+    const code = workflowOf(COUNT).outline[0]!;
+    expect(code.kind).toBe("code");
+    expect(blockCode(COUNT, code.at))
+      .toBe(`const items = input.items.filter((item) => item.quantity > 0);
+let total = 0;
+for (const item of items) {
+  total += item.quantity;
+}
+const note = \`\${total} items:
+  counted\`;`);
+  });
+
+  it("writes the code typed for a block in its place, at the indentation of its block", () => {
+    const typed =
+      "const items = input.items;\nlet total = 0;\nfor (const item of items) {\n  total += 1;\n}";
+    expect(edited(COUNT, { kind: "code", at: at(COUNT, "code"), code: typed })).toBe(
+      COUNT.replace(
+        BLOCK,
+        "const items = input.items;\n    let total = 0;\n    for (const item of items) {\n      total += 1;\n    }",
+      ),
+    );
+  });
+
+  it("gives back the same file for the code it shows, and keeps the spaces of a template", () => {
+    const at0 = at(COUNT, "code");
+    const shown = blockCode(COUNT, workflowOf(COUNT).outline[0]!.at);
+    expect(edited(COUNT, { kind: "code", at: at0, code: shown })).toBe(COUNT);
+  });
+
+  it("takes off the blank lines around the code and the indentation all its lines share", () => {
+    const typed = "\n\n    let total = 0;\n      total += 1;\n\n    total += 2;\n\n";
+    expect(edited(COUNT, { kind: "code", at: at(COUNT, "code"), code: typed })).toBe(
+      COUNT.replace(BLOCK, "let total = 0;\n      total += 1;\n\n    total += 2;"),
+    );
+  });
+
+  it("refuses empty code, code that does not read or closes its block, and a part that is no block of code", () => {
+    const at0 = at(COUNT, "code");
+    expect(refused(COUNT, { kind: "code", at: at0, code: " \n " })).toBe(
+      "Un bloc de code ne peut pas être vide : supprimez-le.",
+    );
+    expect(refused(COUNT, { kind: "code", at: at0, code: "let total = ;" })).toBe(
+      "Ce code ne se lit pas : corrigez-le, ou écrivez-le dans la vue Code.",
+    );
+    // It reads, but it would end run and start a function of its own.
+    expect(
+      refused(COUNT, { kind: "code", at: at0, code: "let total = 0;\n}\nfunction more() {" }),
+    ).toBe("Ce code sort de son bloc (une accolade le ferme) : écrivez-le dans la vue Code.");
+    expect(refused(COUNT, { kind: "code", at: at(COUNT, "report"), code: "let total = 0;" })).toBe(
+      "Cette partie n'est pas un bloc de code.",
+    );
   });
 });
 

@@ -17,6 +17,7 @@ export {
   type ValueInput,
   type WorkflowEdit,
 } from "./edit";
+export { blockCode } from "./edit-code";
 export { combine, indexProject, resolveImport } from "./project";
 export { kindOfPath, readFile } from "./read-file";
 export { type KnownElement, resolveWorkflow, tableOf } from "./resolve";

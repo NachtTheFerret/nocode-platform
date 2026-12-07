@@ -3418,6 +3418,75 @@ describe("the drafts of a project", () => {
     await api().get(`/projects/${body.id}/repository/drafts`).query({ branch: "main" }).expect(404);
   });
 
+  describe("drafts saved together (V3-nouvel-element)", () => {
+    const saveAll = (id: string, drafts: object[]) =>
+      api().put(`/projects/${id}/repository/drafts/batch`).send({ branch: "main", drafts });
+    const listed = async (id: string) => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts`)
+        .query({ branch: "main" })
+        .expect(200);
+      return body.drafts.map((draft: { path: string; kind: string }) => [draft.path, draft.kind]);
+    };
+
+    it("saves a new file and the files that list it, all at once", async () => {
+      const { id, head } = await started();
+      const readme = await read(id, "README.md");
+      const { body } = await saveAll(id, [
+        { path: "src/notify.workflow.ts", content: "export {};\n", base: head, baseSha: null },
+        { path: "README.md", content: "# Listé\n", base: head, baseSha: readme.sha },
+      ]).expect(200);
+      expect(body.drafts).toMatchObject([
+        { path: "src/notify.workflow.ts", content: "export {};\n", base: head, baseSha: null },
+        { path: "README.md", content: "# Listé\n", baseSha: readme.sha },
+      ]);
+      expect(await listed(id)).toEqual([
+        ["README.md", "modified"],
+        ["src/notify.workflow.ts", "added"],
+      ]);
+    });
+
+    it("saves none of them when a file it creates is on the branch, or has a draft", async () => {
+      const { id, head } = await started();
+      const readme = await read(id, "README.md");
+      const listing = { path: "README.md", content: "# Listé\n", base: head, baseSha: readme.sha };
+
+      // On the branch: the last save would write over it.
+      const there = await saveAll(id, [
+        listing,
+        { path: "turbo.json", content: "{}\n", base: head, baseSha: null },
+      ]).expect(409);
+      expect(there.body).toMatchObject({ problem: "file_exists" });
+      expect(there.body.message).toContain("turbo.json");
+      expect(await listed(id)).toEqual([]);
+
+      // Made as a draft meanwhile: the drafts saved before it in the batch go too.
+      await save(id, { path: "src/new.ts", content: "a\n", base: head, baseSha: null }).expect(200);
+      const drafted = await saveAll(id, [
+        listing,
+        { path: "src/new.ts", content: "b\n", base: head, baseSha: null },
+      ]).expect(409);
+      expect(drafted.body).toMatchObject({ problem: "file_exists" });
+      expect(await listed(id)).toEqual([["src/new.ts", "added"]]);
+      const kept = await api()
+        .get(`/projects/${id}/repository/drafts/file`)
+        .query({ branch: "main", path: "src/new.ts" })
+        .expect(200);
+      expect(kept.body.content).toBe("a\n");
+    });
+
+    it("refuses no file, the same file twice, more than three files, or a deletion", async () => {
+      const { id, head } = await started();
+      const draft = (path: string) => ({ path, content: "x\n", base: head, baseSha: null });
+      await saveAll(id, []).expect(400);
+      await saveAll(id, [draft("a.ts"), draft("a.ts")]).expect(400);
+      await saveAll(id, [draft("a.ts"), draft("b.ts"), draft("c.ts"), draft("d.ts")]).expect(400);
+      // Deleting a file is not creating an element.
+      await saveAll(id, [{ ...draft("a.ts"), content: null }]).expect(400);
+      expect(await listed(id)).toEqual([]);
+    });
+  });
+
   describe("the search in the files of a branch", () => {
     const search = (id: string, body: object) =>
       api()
@@ -3636,6 +3705,27 @@ describe("the protected branches of a project", () => {
       .put(`/projects/${id}/repository/drafts`)
       .send({ branch: "dev", path: "README.md", content: "z\n", base: head, baseSha: sha })
       .expect(200);
+  });
+
+  it("refuses drafts saved together on the branch of a protected environment", async () => {
+    const { id, head } = await started();
+    await api()
+      .post(`/projects/${id}/environments`)
+      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
+      .expect(201);
+    const { body } = await api()
+      .put(`/projects/${id}/repository/drafts/batch`)
+      .send({
+        branch: "main",
+        drafts: [{ path: "src/new.workflow.ts", content: "x\n", base: head, baseSha: null }],
+      })
+      .expect(409);
+    expect(body).toMatchObject({ problem: "branch_protected" });
+    const { body: drafts } = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(drafts.drafts).toEqual([]);
   });
 });
 

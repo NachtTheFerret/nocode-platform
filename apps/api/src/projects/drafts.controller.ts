@@ -37,6 +37,8 @@ import {
   repositorySearchResultSchema,
   repositorySearchSchema,
   saveDraftSchema,
+  saveDraftsSchema,
+  savedDraftsSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -112,6 +114,23 @@ export class DraftsController {
     @Body({ schema: saveDraftSchema }) body: z.output<typeof saveDraftSchema>,
   ) {
     return this.drafts.save(projectId, body);
+  }
+
+  /** A new element and the files that list it, saved all or none (V3-nouvel-element). */
+  @Put("drafts/batch")
+  @OnTheDrafts()
+  @SerializeOptions({ schema: savedDraftsSchema })
+  @ApiOkResponse({ standardSchema: savedDraftsSchema.meta({ id: "SavedDrafts" }) })
+  @ApiConflictResponse({
+    description:
+      "The branch is the one of a protected environment (branch_protected), or a file a draft creates is there already (file_exists): nothing is saved",
+    standardSchema: error,
+  })
+  saveDrafts(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: saveDraftsSchema }) body: z.output<typeof saveDraftsSchema>,
+  ) {
+    return this.drafts.saveMany(projectId, body);
   }
 
   @Delete("drafts")

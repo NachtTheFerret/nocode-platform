@@ -114,6 +114,26 @@ const commitSchema = z.object({
   token: z.string().min(1).max(4096).optional(),
 });
 
+const searchSchema = z.object({
+  branch: z.string().min(1).max(200),
+  query: z.string().min(1).max(200),
+  caseSensitive: z.boolean().default(false),
+  wholeWord: z.boolean().default(false),
+  regex: z.boolean().default(false),
+  drafts: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(1024),
+        content: z
+          .string()
+          .max(2 * 1024 * 1024)
+          .nullable(),
+      }),
+    )
+    .max(1000)
+    .default([]),
+});
+
 const statusSchema = z.object({
   branch: z.string().min(1).max(200),
   paths: z.array(z.string().min(1).max(1024)).max(1000),
@@ -236,6 +256,16 @@ export class WorkspacesController {
     @Body({ schema: commitSchema }) body: z.output<typeof commitSchema>,
   ) {
     return this.workspaces.commit(projectId, body);
+  }
+
+  /** The lines of the text files of a branch that match, its drafts in place of their files. */
+  @Post("search")
+  @HttpCode(200)
+  search(
+    @Param("projectId") projectId: string,
+    @Body({ schema: searchSchema }) body: z.output<typeof searchSchema>,
+  ) {
+    return this.workspaces.search(projectId, body);
   }
 
   /** The blob of each path at the head of a branch: which drafts the branch went past. */

@@ -237,12 +237,12 @@ export class Repository {
   /**
    * The files of a branch that `keep` keeps, as text, never under `node_modules`. Read in one
    * `git cat-file --batch`; a file over `limits.bytes`, one that is not UTF-8, and those past
-   * `limits.files` are left out.
+   * `limits.files`, or past `limits.total` bytes in all, are left out.
    */
   async textFiles(
     branch: string,
     keep: (path: string) => boolean,
-    limits: { files: number; bytes: number },
+    limits: { files: number; bytes: number; total?: number },
   ) {
     const head = await this.requireHead(branch);
     const { stdout } = await this.git(["ls-tree", "-r", "-z", "--long", head], {
@@ -260,7 +260,14 @@ export class Repository {
           return [];
         return [{ path, sha: objectId(sha!), size: Number(size) }];
       });
-    const kept = listed.filter((file) => file.size <= limits.bytes).slice(0, limits.files);
+    const kept: typeof listed = [];
+    let bytes = 0;
+    for (const file of listed) {
+      if (file.size > limits.bytes) continue;
+      if (kept.length === limits.files || bytes + file.size > (limits.total ?? Infinity)) break;
+      kept.push(file);
+      bytes += file.size;
+    }
     const truncated = kept.length < listed.length;
     const files: { path: string; text: string }[] = [];
     if (kept.length > 0) {

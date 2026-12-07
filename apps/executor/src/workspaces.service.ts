@@ -32,6 +32,8 @@ import {
   Repository,
   type Change,
 } from "#src/repository";
+import { patternOf, type SearchQuery } from "#src/search";
+import { runSearch } from "#src/searcher";
 import { defaultWorkspacesDir, repositoryAround } from "#src/workspaces-dir";
 
 /** The largest file the editor gets: larger ones are refused. */
@@ -43,6 +45,24 @@ const MAX_MIGRATION_FILES = 1000;
 const INDEX_LIMITS = { files: 2000, bytes: 512 * 1024 };
 /** The indexes kept, by project and commit: a commit's index never changes. */
 const KEPT_INDEXES = 32;
+/**
+ * What a search reads of a branch: its text files, each up to 1 MiB, the first 5,000 by path and
+ * 32 MiB in all. A larger file is rarely code, and a project past these is left partly unread.
+ */
+const SEARCH_LIMITS = { files: 5000, bytes: 1024 * 1024, total: 32 * 1024 * 1024 };
+/** The most lines a search finds: past them it says there are more. */
+const SEARCH_RESULTS = 2000;
+/** How long a search has to match, the start of its process included. */
+const SEARCH_TIMEOUT_MS = 5000;
+/** How much of a text a NUL byte makes it binary in, as git and the editor read it. */
+const BINARY_PREFIX = 8000;
+
+/** A search in the files of a branch, with the drafts that stand for their files. */
+export type SearchRequest = SearchQuery & {
+  branch: string;
+  /** `content` null: a draft that deletes its file. */
+  drafts: { path: string; content: string | null }[];
+};
 
 export type RemoteInput = { url: string; token?: string | undefined };
 
@@ -1019,6 +1039,50 @@ ${read}`,
       const { repository } = await this.repository(projectId);
       return { branch, ...(await repository.readFile(branch, path, MAX_FILE_BYTES)) };
     });
+  }
+
+  /**
+   * Searches the text files of a branch (Ctrl Maj F in the editor), each draft the API sends in
+   * place of its file. Read under the project's lock, matched after it in a process apart, which
+   * has SEARCH_TIMEOUT_MS: a pattern that backtracks without end holds neither the project nor
+   * the executor. A regular expression that does not read is refused before anything is read.
+   */
+  async search(projectId: string, input: SearchRequest) {
+    try {
+      patternOf(input);
+    } catch (error) {
+      throw new InvalidRequest(`The pattern does not read: ${(error as Error).message}`);
+    }
+    const read = await this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      return repository.textFiles(branchName(input.branch), () => true, SEARCH_LIMITS);
+    });
+    const drafted = new Set(input.drafts.map((draft) => draft.path));
+    const files = [
+      ...read.files
+        .filter((file) => !drafted.has(file.path))
+        .map((file) => ({ ...file, draft: false })),
+      ...input.drafts.flatMap((draft) =>
+        draft.content === null ? [] : [{ path: draft.path, text: draft.content, draft: true }],
+      ),
+    ]
+      .filter((file) => !file.text.slice(0, BINARY_PREFIX).includes("\0"))
+      // By code point, as git sorts paths.
+      .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const { query, caseSensitive, wholeWord, regex } = input;
+    const found = await runSearch(
+      { query, caseSensitive, wholeWord, regex, files, limit: SEARCH_RESULTS },
+      SEARCH_TIMEOUT_MS,
+    );
+    return {
+      branch: input.branch,
+      head: read.head,
+      files: found?.files ?? [],
+      total: found?.total ?? 0,
+      truncated: found?.truncated ?? false,
+      partial: read.truncated,
+      timedOut: found === undefined,
+    };
   }
 
   /**

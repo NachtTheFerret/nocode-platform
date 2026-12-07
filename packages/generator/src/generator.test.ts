@@ -1513,6 +1513,19 @@ describe("generateMonorepo", () => {
     expect(generated.some((file) => file.content.includes("{{APP_"))).toBe(false);
   });
 
+  it("writes each app a short README: what it is, how to start it, its admin API in a line", () => {
+    const readme = contentOf(generateMonorepo(withShipping()).files, "apps/shipping/README.md");
+
+    expect(readme.startsWith("# shipping\n")).toBe(true);
+    expect(readme).toContain("`.workflow.ts`, `.function.ts`, `.event.ts`");
+    expect(readme).toContain("pnpm turbo run dev --filter=shipping");
+    expect(readme).toContain("pnpm turbo run openapi --filter=shipping");
+    expect(readme.match(/^.*\/admin\/v1.*$/gm)).toHaveLength(1);
+    // The conventions before ADR 0020 and 0023 are gone: no blocks, no folder per kind of element.
+    expect(readme).not.toMatch(/blocks\/|blocs|workflows\/|events\//);
+    expect(readme.split("\n").length).toBeLessThanOrEqual(25);
+  });
+
   it("copies the model for each app whatever its name, and leaves the model out", () => {
     const documents = withShipping();
     documents.apps[0].id = "shop";

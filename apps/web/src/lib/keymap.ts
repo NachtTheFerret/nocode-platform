@@ -39,6 +39,8 @@ export const KEYMAP = {
   // The editor's: CodeMirror binds those of the code (F-raccourcis), the pane Ctrl S.
   save: { keys: "mod+s", label: "Enregistrer le brouillon tout de suite" },
   find: { keys: "mod+f", label: "Chercher dans le fichier" },
+  searchFiles: { keys: "mod+shift+f", label: "Chercher dans les fichiers de la branche" },
+  explorer: { keys: "mod+shift+e", label: "Revenir à l'explorateur des fichiers" },
   format: { keys: "shift+alt+f", label: "Formater le fichier" },
   comment: { keys: "mod+/", label: "Commenter ou décommenter les lignes" },
   definition: { keys: "f12", label: "Aller à la définition (ou Ctrl et un clic sur le nom)" },
@@ -70,7 +72,17 @@ export const KEYMAP_GROUPS: { title: string; keys: (keyof typeof KEYMAP)[] }[] =
   },
   {
     title: "Éditeur",
-    keys: ["save", "find", "format", "comment", "definition", "references", "rename"],
+    keys: [
+      "save",
+      "find",
+      "searchFiles",
+      "explorer",
+      "format",
+      "comment",
+      "definition",
+      "references",
+      "rename",
+    ],
   },
 ];
 

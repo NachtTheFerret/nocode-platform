@@ -40,6 +40,16 @@ import {
   stepsIn,
   stops,
 } from "#src/components/organigram/outline-words";
+import {
+  ActionButton,
+  actionCode,
+  actionKey,
+  type ActionRow,
+  actionRows,
+  actionSummary,
+  FOLDED_BEYOND,
+  hasActions,
+} from "#src/components/organigram/step-actions";
 import { cn } from "#src/lib/utils";
 
 // The organigramme of the final mockup (V2-organigramme, FINAL-RULES 24 to 27): 300 px nodes, an
@@ -191,7 +201,10 @@ function HttpLine({ detail }: { detail: string }) {
 
 interface Selection {
   selected: string | undefined;
-  onSelect: (node: OutlineNode) => void;
+  /** The action of the chosen step chosen from its box, by its place among them. */
+  action?: number | undefined;
+  /** Chooses a part, or an action of a step: its drawer opens on it. */
+  onSelect: (node: OutlineNode, action?: number) => void;
   /** The text of the file: the first line of a block of code. */
   text: string | undefined;
   /** None where nothing is written. */
@@ -208,6 +221,14 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
   const [unfolded, setUnfolded] = useState(false);
   const { icon, type, title, detail } = describe(node);
   const chosen = selection.selected === nodeId(node);
+  // What a step does, a box each: folded at once beyond three (P11 C), until it is folded by hand.
+  const acted = hasActions(node) ? actionRows(node.actions) : undefined;
+  const [actionsOpenAs, setActionsOpenAs] = useState<boolean>();
+  const actionsOpen = actionsOpenAs ?? (acted !== undefined && acted.length <= FOLDED_BEYOND);
+  // A card that holds more than its button: its actions, its Pour défaire.
+  const framed = node.kind === "step" && (node.undo.length > 0 || acted !== undefined);
+  // Its detail says how many actions it does, not a query.
+  const counted = node.kind === "step" && acted !== undefined && node.database === undefined;
   // The key in mono, or the condition of a Si in words; the type at the right.
   const keyed = "key" in node || node.kind === "if";
   const words = node.kind === "if" ? conditionInWords(node.condition) : undefined;
@@ -219,14 +240,10 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
       onClick={() => selection.onSelect(node)}
       className={cn(
         NODE,
-        node.kind === "step" &&
-          node.undo.length > 0 &&
-          "w-full rounded-b-none border-0 hover:bg-accent",
-        chosen && node.kind !== "step" && "border-primary bg-selected ring-1 ring-primary",
-        chosen &&
-          node.kind === "step" &&
-          node.undo.length === 0 &&
-          "border-primary bg-selected ring-1 ring-primary",
+        framed && "w-full rounded-b-none border-0 hover:bg-accent",
+        // Room for the chevron of its actions, at the right of its title.
+        acted && "pr-10",
+        chosen && !framed && "border-primary bg-selected ring-1 ring-primary",
       )}
     >
       <span className="flex items-center gap-2">
@@ -262,7 +279,8 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
         </>
       ) : (
         detail && (
-          <Line mono={node.kind !== "fail"} title={detail}>
+          // « 3 actions » is words, not code.
+          <Line mono={node.kind !== "fail" && !counted} title={detail}>
             {detail}
           </Line>
         )
@@ -283,39 +301,91 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
         )}
     </button>
   );
-  if (node.kind !== "step" || node.undo.length === 0) return main;
+  if (node.kind !== "step" || !framed) return main;
   const [undo] = node.undo;
   const undoKey = undo && "key" in undo ? undo.key : "défaire";
   const undoAttempts = undo?.kind === "step" && undo.attempts ? ` · ${undo.attempts} essais` : "";
   const undoDetail = undo?.kind === "step" && undo.detail ? ` · ${undo.detail}` : "";
+  const summary = acted && actionSummary(acted);
   return (
     <div className="flex flex-col items-center">
       <div
         className={cn(
-          "w-[300px] max-w-full overflow-hidden rounded-[10px] border border-node-border bg-card",
+          "relative w-[300px] max-w-full overflow-hidden rounded-[10px] border border-node-border bg-card",
           chosen && "border-primary bg-selected ring-1 ring-primary",
         )}
       >
         {main}
-        <button
-          type="button"
-          aria-expanded={unfolded}
-          title={`Pour défaire : ${undoKey}${undoDetail}${undoAttempts}`}
-          onClick={() => setUnfolded(!unfolded)}
-          className={cn(
-            "flex h-[30px] w-full items-center gap-1.5 border-t px-3 text-left text-xs whitespace-nowrap text-muted-foreground hover:bg-accent",
-            chosen ? "border-primary/40" : "border-border",
-          )}
-        >
-          {unfolded ? (
-            <ChevronDown aria-hidden className="size-3" />
-          ) : (
-            <ChevronRight aria-hidden className="size-3" />
-          )}
-          <Undo2 aria-hidden className="size-3" />
-          Pour défaire : <span className="font-mono text-foreground/85">{undoKey}</span>
-          {undoAttempts}
-        </button>
+        {acted && (
+          <>
+            {/* At the right of its title, out of its button: what the step does folds there. */}
+            <button
+              type="button"
+              aria-expanded={actionsOpen}
+              aria-label={`${actionsOpen ? "Replier" : "Déplier"} les actions de ${title}`}
+              onClick={() => setActionsOpenAs(!actionsOpen)}
+              className="absolute top-[9px] right-2 flex size-[22px] items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {actionsOpen ? (
+                <ChevronDown aria-hidden className="size-3.5" />
+              ) : (
+                <ChevronRight aria-hidden className="size-3.5" />
+              )}
+            </button>
+            {actionsOpen ? (
+              <ol aria-label={`Actions de ${title}`} className="flex flex-col gap-1 px-2.5 pb-2.5">
+                {acted.map((row, index) => (
+                  <ActionBox
+                    key={actionKey(row)}
+                    step={node}
+                    row={row}
+                    index={index}
+                    selection={selection}
+                  />
+                ))}
+              </ol>
+            ) : (
+              summary && (
+                <div className="px-2.5 pb-2.5">
+                  <button
+                    type="button"
+                    aria-expanded={false}
+                    onClick={() => setActionsOpenAs(true)}
+                    className="flex h-[26px] w-full min-w-0 items-center gap-1.5 rounded-md border border-dashed border-node-border px-2 text-left text-xs whitespace-nowrap text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="min-w-0 truncate">{summary.shown}</span>
+                    {summary.more > 0 && (
+                      <span className="ml-auto h-[18px] flex-none rounded bg-secondary px-[5px] font-mono text-[11px] leading-[18px] text-foreground/85">
+                        +{summary.more}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )
+            )}
+          </>
+        )}
+        {undo && (
+          <button
+            type="button"
+            aria-expanded={unfolded}
+            title={`Pour défaire : ${undoKey}${undoDetail}${undoAttempts}`}
+            onClick={() => setUnfolded(!unfolded)}
+            className={cn(
+              "flex h-[30px] w-full items-center gap-1.5 border-t px-3 text-left text-xs whitespace-nowrap text-muted-foreground hover:bg-accent",
+              chosen ? "border-primary/40" : "border-border",
+            )}
+          >
+            {unfolded ? (
+              <ChevronDown aria-hidden className="size-3" />
+            ) : (
+              <ChevronRight aria-hidden className="size-3" />
+            )}
+            <Undo2 aria-hidden className="size-3" />
+            Pour défaire : <span className="font-mono text-foreground/85">{undoKey}</span>
+            {undoAttempts}
+          </button>
+        )}
       </div>
       {/* Unfolded, it leaves the card: a frame of its own under the step, as wide as it needs. */}
       {unfolded && (
@@ -327,6 +397,62 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * An action of a step, a box in its card (P11 C), in the order of its code: a click opens the
+ * step's drawer on it. A block of code shows its lines in colour under the pointer.
+ */
+function ActionBox({
+  step,
+  row,
+  index,
+  selection,
+}: {
+  step: OutlineNode;
+  row: ActionRow;
+  index: number;
+  selection: Selection;
+}) {
+  const chosen = selection.selected === nodeId(step) && selection.action === index;
+  const Icon = row.icon;
+  return (
+    <li>
+      <ActionButton
+        code={row.kind === "code" ? actionCode(selection.text, row.at) : undefined}
+        chosen={chosen}
+        onSelect={() => selection.onSelect(step, index)}
+        className={cn(
+          "flex h-[26px] w-full min-w-0 items-center gap-1.5 rounded-md border border-node-border bg-canvas px-2 text-left text-xs whitespace-nowrap outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+          chosen && "border-primary bg-selected ring-1 ring-primary hover:bg-selected",
+        )}
+      >
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-3.5 flex-none",
+            row.kind === "no-row"
+              ? "text-destructive"
+              : chosen
+                ? "text-primary"
+                : "text-muted-foreground",
+          )}
+        />
+        <span className="flex-none">{row.label}</span>
+        {row.detail && (
+          <span
+            className={cn("min-w-0 truncate text-muted-foreground", row.mono && "font-mono")}
+            title={row.detail}
+          >
+            {row.detail}
+          </span>
+        )}
+        {row.kind === "code" && (
+          <span className="ml-auto flex-none pl-2 text-muted-foreground">{lines(row.at)}</span>
+        )}
+      </ActionButton>
+    </li>
   );
 }
 
@@ -895,6 +1021,7 @@ export function Organigram({
   inputFields,
   drawerOpen = false,
   selected,
+  selectedAction,
   onSelect,
   adds,
   locked = false,
@@ -907,7 +1034,9 @@ export function Organigram({
   /** The room the drawer takes at the right: the chart centres in what it leaves. */
   drawerOpen?: boolean;
   selected: string | undefined;
-  onSelect: (node: OutlineNode) => void;
+  /** The action of the chosen step chosen from its box, by its place among them. */
+  selectedAction?: number | undefined;
+  onSelect: (node: OutlineNode, action?: number) => void;
   /** None where nothing is written: no « + ». */
   adds?: Adds | undefined;
   /** A merge on its way: the « + » stay where they are, disabled. */
@@ -927,7 +1056,7 @@ export function Organigram({
     centered.current = shown;
     element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
   }, [shown]);
-  const selection = { selected, onSelect, text, adds, locked };
+  const selection = { selected, action: selectedAction, onSelect, text, adds, locked };
   const end = endOf(workflow.trigger);
   const zoomTo = (next: number) =>
     setZoom(Math.min(1.5, Math.max(0.5, Math.round(next * 10) / 10)));

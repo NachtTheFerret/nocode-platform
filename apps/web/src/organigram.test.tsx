@@ -3,7 +3,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { type Locator, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
@@ -26,7 +26,55 @@ const DELIVERED = "apps/api/src/orders/events/order-delivered.event.ts";
 const ROUTE = "apps/api/src/orders/workflows/route-order.workflow.ts";
 /** Expressions the schemas read (P10 A): a condition, a loop, values given back or gone on with. */
 const SETTLE = "apps/api/src/orders/workflows/settle-order.workflow.ts";
+/** Steps that do several things (P11 C): a read and its check, code, an update, an emission. */
+const RESERVE = "apps/api/src/orders/workflows/reserve-stock.workflow.ts";
 const files: Record<string, string> = {
+  [RESERVE]: `import { Inject } from "@nestjs/common";
+import { type Db, orderItemsTable, ordersTable } from "@repo/db";
+import { emit, Step, WorkflowError } from "@repo/workflow";
+import { httpRequest } from "@repo/workflow/runtime";
+import { eq } from "drizzle-orm";
+
+import { Workflow } from "#src/workflows/workflow.decorator";
+import { WORKFLOW_DB } from "#src/workflows/workflows.module";
+
+@Workflow({ slug: "reserve-stock", trigger: { type: "manual" } })
+export class ReserveStockWorkflow {
+  constructor(@Inject(WORKFLOW_DB) private readonly db: Db) {}
+
+  async run(input: { order_id: string }) {
+    const order = await this.order(input.order_id);
+    await this.reserve(order.id);
+    await this.notify(order.id);
+  }
+
+  @Step()
+  async order(orderId: string) {
+    const [order] = await this.db
+      .select()
+      .from(ordersTable)
+      .where(eq(ordersTable.id, orderId))
+      .limit(1);
+    if (!order) throw new WorkflowError(404, "Order not found");
+    return order;
+  }
+
+  @Step()
+  async reserve(orderId: string) {
+    const count = orderId.length;
+    const left = count - 1;
+    await this.db.update(orderItemsTable).set({ quantity: left }).where(eq(orderItemsTable.order_id, orderId));
+    await emit("stock.reserved", { order_id: orderId });
+    return left;
+  }
+
+  @Step()
+  async notify(orderId: string) {
+    const response = await httpRequest({ method: "POST", url: "https://mail.example/send" });
+    return response.status;
+  }
+}
+`,
   [SETTLE]: `import { Step, Workflow } from "@repo/workflow";
 
 const RISK_REVIEW = 70;
@@ -125,6 +173,19 @@ export class ShipOrderWorkflow {
   [EVENT]: `export const orderCreatedEvent = defineEvent("order.created", z.object({ order_id: z.uuid() }));\n`,
 };
 
+/** A table as the index of the branch knows it: the name its file declares, its columns. */
+const tableOf = (declaredAs: string, name: string, columns: string[]) => {
+  const at = { from: 0, to: 10, line: 1, endLine: 1 };
+  return {
+    kind: "table",
+    path: `packages/db/src/tables/${name}.table.ts`,
+    at,
+    declaredAs,
+    name,
+    columns: columns.map((column) => ({ name: column, type: "text", at })),
+  };
+};
+
 mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
@@ -157,6 +218,9 @@ mockApi(
           name: "order.delivered",
           fields: [],
         },
+        // The tables the steps of reserve-stock read and write, by their names.
+        tableOf("ordersTable", "orders", ["id", "status"]),
+        tableOf("orderItemsTable", "order_items", ["order_id", "quantity"]),
       ],
     }),
   ),
@@ -411,5 +475,122 @@ describe("the organigramme of a workflow", () => {
 
     await expect.element(screen.getByText("Ln 1, Col 1")).toBeVisible();
     expect(screen.getByRole("button", { name: "Organigramme" }).query()).toBeNull();
+  });
+});
+
+describe("the actions of a step in the organigramme", () => {
+  /** Whether each row of « Ses actions » is the one chosen. */
+  const marks = (drawer: Locator) =>
+    drawer
+      .getByRole("region", { name: "Ses actions" })
+      .getByRole("listitem")
+      .elements()
+      .map((item) => item.getAttribute("aria-current") === "true");
+
+  it("draws what a step does as boxes in its card, in the order of its code", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(RESERVE);
+    const chart = screen.getByRole("group", { name: "Organigramme de reserve-stock" });
+    // The card keeps its key, its type and its query; its actions are boxes under them.
+    const step = chart.getByRole("button", {
+      name: "order Lire une ligne orders · où id = orderId",
+      exact: true,
+    });
+    await expect.element(step).toBeVisible();
+    const actions = chart.getByRole("list", { name: "Actions de order" });
+    const boxes = [
+      "Lire orders · où id = orderId",
+      "Si absent Échouer 404 « Order not found »",
+      "Rendre order",
+    ].map((name) => actions.getByRole("button", { name, exact: true }));
+    for (const box of boxes) await expect.element(box).toBeVisible();
+    const tops = boxes.map((box) => box.element().getBoundingClientRect().top);
+    expect(tops).toEqual(tops.toSorted((a, b) => a - b));
+    // Inside the card, under its title.
+    const card = step.element().getBoundingClientRect();
+    const first = boxes[0]!.element().getBoundingClientRect();
+    expect(first.top).toBeGreaterThanOrEqual(card.bottom);
+    expect(first.left).toBeGreaterThanOrEqual(card.left);
+    expect(first.right).toBeLessThanOrEqual(card.right);
+
+    // An HTTP call among other things: a step of code, which says how many it does.
+    await expect
+      .element(chart.getByRole("button", { name: "notify Étape de code 2 actions", exact: true }))
+      .toBeVisible();
+    const notify = chart.getByRole("list", { name: "Actions de notify" });
+    for (const name of ["Appel HTTP POST https://mail.example/send", "Rendre response.status"]) {
+      await expect.element(notify.getByRole("button", { name, exact: true })).toBeVisible();
+    }
+  });
+
+  it("folds a step of more than three actions, a line summing them up, and opens it from its chevron or that line", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(RESERVE);
+    const chart = screen.getByRole("group", { name: "Organigramme de reserve-stock" });
+    await expect
+      .element(chart.getByRole("button", { name: "reserve Étape de code 4 actions", exact: true }))
+      .toBeVisible();
+    // Three are shown whole; four are folded.
+    await expect
+      .element(chart.getByRole("button", { name: "Replier les actions de order", exact: true }))
+      .toHaveAttribute("aria-expanded", "true");
+    const chevron = chart.getByRole("button", {
+      name: "Déplier les actions de reserve",
+      exact: true,
+    });
+    await expect.element(chevron).toHaveAttribute("aria-expanded", "false");
+    const summary = chart.getByRole("button", {
+      name: "Code · Mettre à jour order_items · Émettre stock.reserved +1",
+      exact: true,
+    });
+    await expect.element(summary).toBeVisible();
+    const actions = chart.getByRole("list", { name: "Actions de reserve" });
+    expect(actions.query()).toBeNull();
+
+    await summary.click();
+    for (const name of [
+      "Code lignes 33–34",
+      "Mettre à jour order_items · où order_id = orderId",
+      "Émettre stock.reserved",
+      "Rendre left",
+    ]) {
+      await expect.element(actions.getByRole("button", { name, exact: true })).toBeVisible();
+    }
+    await expect.element(summary).not.toBeInTheDocument();
+    await chart
+      .getByRole("button", { name: "Replier les actions de reserve", exact: true })
+      .click();
+    await expect.element(summary).toBeVisible();
+    await chevron.click();
+    await expect.element(actions).toBeVisible();
+  });
+
+  it("opens the drawer of the step on an action chosen from its box, its code under the pointer", async () => {
+    setPreferences({ editorView: "organigram" });
+    const screen = await open(RESERVE);
+    const chart = screen.getByRole("group", { name: "Organigramme de reserve-stock" });
+    const check = chart.getByRole("button", {
+      name: "Si absent Échouer 404 « Order not found »",
+      exact: true,
+    });
+    await check.click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    await expect.poll(() => marks(drawer)).toEqual([false, true, false]);
+    await expect.element(check).toHaveAttribute("aria-pressed", "true");
+    // Another of its actions: the same drawer, on it.
+    const opened = drawer.element();
+    await chart.getByRole("button", { name: "Rendre order", exact: true }).click();
+    await expect.poll(() => marks(drawer)).toEqual([false, false, true]);
+    expect(drawer.element()).toBe(opened);
+
+    // A block of code shows its lines in colour under the pointer.
+    await chart.getByRole("button", { name: /^Code · Mettre à jour/ }).click();
+    const LINES = "const count = orderId.length;\nconst left = count - 1;";
+    const shown = () =>
+      [...document.querySelectorAll("code")].find((element) => element.textContent === LINES);
+    await userEvent.hover(chart.getByRole("button", { name: "Code lignes 33–34", exact: true }));
+    await expect
+      .poll(() => shown()?.querySelectorAll("span[style]").length ?? 0, { timeout: 5000 })
+      .toBeGreaterThanOrEqual(3);
   });
 });

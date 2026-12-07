@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyChanges, type Edit, editWorkflow, readFile } from "./index";
+import { applyChanges, type Edit, editWorkflow, methodCode, readFile } from "./index";
 import type { IndexedWorkflow, OutlineNode } from "./types";
 import { walkOutline } from "./workflow";
 
@@ -613,6 +613,73 @@ describe("the failure the writer writes when no row comes back", () => {
     });
     expect(apply("order", noRow({ status: 99 }))).toEqual({
       refused: "Le code d'un échec est un statut HTTP, de 100 à 599.",
+    });
+  });
+});
+
+describe("the code of a step written as a method (« Formulaire | Code »)", () => {
+  const method = (code: string) => (at: number) => ({ kind: "method", at, code }) as const;
+  const methodOf = (text: string, key: string) => stepsOf(text).get(key)!.method!;
+
+  it("shows the statements of its method without their indentation, and writes them back as they were", () => {
+    const shown = methodCode(STOCK, methodOf(STOCK, "order"));
+    expect(shown).toBe(`const [orderRow] = await this.db
+  .select()
+  .from(ordersTable)
+  .where(eq(ordersTable.id, orderId))
+  .limit(1);
+if (!orderRow) {
+  throw new WorkflowError(404, "Unknown order");
+}
+return orderRow;`);
+    expect(applied("order", method(shown!))).toBe(STOCK);
+    // A method that is not there any more has no code to show.
+    expect(methodCode(STOCK, { from: 0, to: 0, line: 1, endLine: 1 })).toBeUndefined();
+  });
+
+  it("writes the code typed in the body of the method, read again as a query or as code", () => {
+    // Still one query: the drawer reads it as « Mettre à jour » again.
+    const query = applied(
+      "mark",
+      method(
+        "const rows = await this.db\n  .update(productsTable)\n  .set({ status })\n  .where(eq(productsTable.id, orderId))\n  .returning();\nreturn rows;",
+      ),
+    );
+    expect(query).toContain(
+      "  async mark(orderId: string, status: Status) {\n    const rows = await this.db\n      .update(productsTable)\n      .set({ status })\n      .where(eq(productsTable.id, orderId))\n      .returning();\n    return rows;\n  }\n",
+    );
+    expect(databaseOf(query, "mark")).toMatchObject({ operation: "update" });
+    // Code the reader knows as no query: the step stays, its code is what was typed.
+    const code = applied("mark", method("console.log(orderId, status);"));
+    expect(code).toContain(
+      "  async mark(orderId: string, status: Status) {\n    console.log(orderId, status);\n  }\n",
+    );
+    expect(databaseOf(code, "mark")).toBeUndefined();
+    // Its decorator stays: still a transaction.
+    expect(stepsOf(code).get("mark")).toMatchObject({ kind: "step", does: "transaction" });
+    // An empty method takes its code at one level more than itself.
+    const empty = code.replace("{\n    console.log(orderId, status);\n  }", "{}");
+    expect(applied("mark", method("return status;"), empty)).toContain(
+      "  async mark(orderId: string, status: Status) {\n    return status;\n  }\n",
+    );
+  });
+
+  it("refuses empty code, code that leaves its method, and a part that is no step", () => {
+    expect(apply("order", method(" \n "))).toEqual({
+      refused: "Le code d'une étape ne peut pas être vide : supprimez-la.",
+    });
+    expect(apply("order", method("return 1;\n}\nfunction more() {"))).toEqual({
+      refused: "Ce code sort de sa méthode (une accolade la ferme) : écrivez-le dans la vue Code.",
+    });
+    expect(apply("order", method("return ;;("))).toEqual({
+      refused: "Ce code ne se lit pas : corrigez-le, ou écrivez-le dans la vue Code.",
+    });
+    let check = -1;
+    walkOutline((readFile(PATH, STOCK).elements[0] as IndexedWorkflow).outline, (node) => {
+      if (node.kind === "if") check = node.at.from;
+    });
+    expect(editWorkflow(PATH, STOCK, method("return 1;")(check))).toEqual({
+      refused: "Cette partie n'est pas une étape.",
     });
   });
 });

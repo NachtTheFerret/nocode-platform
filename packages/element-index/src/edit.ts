@@ -1,4 +1,4 @@
-import { replaceCode } from "./edit-code";
+import { replaceCode, replaceMethod } from "./edit-code";
 import { editDatabase, setColumn } from "./edit-database";
 import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
@@ -100,6 +100,11 @@ export type Edit =
    * lines at the indentation of the block (edit-code.ts).
    */
   | ({ kind: "code"; code: string } & PartAt)
+  /**
+   * The code of a step written as a method, as its drawer shows it (`methodCode`): the statements
+   * of its body, at their indentation (edit-code.ts).
+   */
+  | ({ kind: "method"; code: string } & PartAt)
   | { kind: "insert"; place: PartPlace; part: NewPart }
   | ValueEdit
   | DatabaseEdit
@@ -228,7 +233,10 @@ export type DatabaseEdit =
 /** An edit of a setting of a part, made in edit-options.ts. */
 export type SettingEdit = Exclude<
   Edit,
-  { kind: "remove" | "rename" | "code" | "insert" } | ValueEdit | DatabaseEdit | WorkflowEdit
+  | { kind: "remove" | "rename" | "code" | "method" | "insert" }
+  | ValueEdit
+  | DatabaseEdit
+  | WorkflowEdit
 >;
 
 const BREAKS_CODE = "Cette modification casserait le code : faites-la dans la vue Code.";
@@ -253,6 +261,9 @@ function make(writer: Writer, edit: Edit) {
       break;
     case "code":
       replaceCode(writer, edit.at, edit.code);
+      break;
+    case "method":
+      replaceMethod(writer, edit.at, edit.undo, edit.code);
       break;
     case "insert":
       insertPart(writer, edit.place, edit.part);

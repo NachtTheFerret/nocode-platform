@@ -79,6 +79,71 @@ export function replaceCode(writer: Writer, at: number, typed: string) {
   writer.change(node.at.from, node.at.to, indented(typed, indent, BLOCK_WORDS));
 }
 
+// The code of a step written as a method (F-tiroirs-donnees, « Formulaire | Code »): the
+// statements of its body, between its braces, shown and typed as a block's are. The method
+// itself, its decorator and its parameters stay: what calls it gives them.
+
+const METHOD_WORDS: CodeWords = {
+  empty: "Le code d'une étape ne peut pas être vide : supprimez-la.",
+  out: "Ce code sort de sa méthode (une accolade la ferme) : écrivez-le dans la vue Code.",
+};
+
+/** The body of the method that starts at `from`, its two braces read; none else. */
+function methodBody(top: SyntaxNode, from: number) {
+  for (let node: SyntaxNode | null = top.resolveInner(from, 1); node; node = node.parent) {
+    if (node.name !== "MethodDeclaration" || node.from !== from) continue;
+    const body = node.getChild("Block");
+    return body?.firstChild?.name === "{" && body.lastChild?.name === "}" ? body : undefined;
+  }
+  return undefined;
+}
+
+/** The code between the braces of a body, from its first character to its last; none if blank. */
+function insideOf(text: string, body: SyntaxNode) {
+  const open = body.firstChild!.to;
+  const inner = text.slice(open, body.lastChild!.from);
+  const start = inner.search(/\S/);
+  return start === -1 ? undefined : { from: open + start, to: open + inner.trimEnd().length };
+}
+
+/**
+ * The code of a step written as a method, as its drawer shows it: the statements of its body
+ * without their indentation, "" for an empty one; none when the method is not there any more.
+ */
+export function methodCode(text: string, method: Location): string | undefined {
+  const body = methodBody(new Source(text).top, method.from);
+  if (!body) return undefined;
+  const inside = insideOf(text, body);
+  return inside ? blockCode(text, { ...method, ...inside }) : "";
+}
+
+/**
+ * Writes the code typed for a step written as a method in its body, at the indentation of its
+ * statements. Refused as `indented` says: a step is removed, not emptied.
+ */
+export function replaceMethod(
+  writer: Writer,
+  at: number,
+  undo: boolean | undefined,
+  typed: string,
+) {
+  const { node } = writer.partOfKind(at, undo, "step", "Cette partie n'est pas une étape.");
+  if (!node.method)
+    refuse("Cette étape n'est pas écrite en méthode : modifiez-la dans la vue Code.");
+  const body = methodBody(writer.source.top, node.method.from);
+  if (!body) refuse("Cette méthode ne se lit plus : modifiez-la dans la vue Code.");
+  const inside = insideOf(writer.text, body);
+  const outer = indentOf(writer.lineAt(node.method.from).text);
+  if (inside) {
+    const indent = indentOf(writer.lineAt(inside.from).text);
+    writer.change(inside.from, inside.to, indented(typed, indent, METHOD_WORDS));
+    return;
+  }
+  const indent = outer + writer.unit;
+  const code = indented(typed, indent, METHOD_WORDS);
+  writer.change(body.firstChild!.to, body.lastChild!.from, `\n${indent}${code}\n${outer}`);
+}
+
 /**
  * Code typed for statements, its lines at the indentation `indent` but the first (it goes where
  * the statements start): the blank lines around it and the indentation all its lines share taken

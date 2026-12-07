@@ -382,7 +382,7 @@ accepté de le dire ainsi.
   instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
   autrement qu'une par une restent à la vue Code. La maquette séparait « Où » de « Seulement
   si » : une requête Drizzle ne les distingue pas, et toutes ses conditions sont sous « Où », que
-  Postgres vérifie dans la requête. Les champs gardés de la sortie viennent ensuite.
+  Postgres vérifie dans la requête.
 - **Les groupes de conditions** (lot 2 des étapes en base) : la maquette met un lien « et » ou
   « ou » entre deux conditions, mais un mélange des deux n'y dit pas lequel passe d'abord. Drizzle
   lie des conditions dans un `and(…)` ou un `or(…)` : toutes celles d'un même niveau se lient donc
@@ -431,6 +431,14 @@ accepté de le dire ainsi.
   soit à elle ou ajouté ; un champ `db` d'un autre type la laisse à la vue Code. Les imports
   d'un même module s'ajoutent en une ligne, et les nouvelles lignes dans l'ordre de leurs
   modules.
+- **Les champs gardés** (F-tiroirs-donnees) : le tiroir d'une lecture coche les colonnes de sa
+  table qu'elle garde, toutes par défaut (`select()`), et montre dessous la forme d'une ligne
+  avec le type de chaque colonne. En décocher écrit les autres, chacune sous son nom
+  (`select({ id: ordersTable.id })`), dans l'ordre de la table ; « Tout » revient à `select()`.
+  Une lecture garde un champ au moins : « Aucun » décoche tout sans rien écrire, jusqu'à ce qu'on
+  en coche un. Des colonnes écrites autrement (sous un autre nom, calculées, étalées) restent à la
+  vue Code. Ce que rend une écriture (`returning({ … })`) n'a pas encore ses cases : elles
+  viennent ensuite.
 - **Les expressions dans les schémas** (P10 A des retours du grand test, le 7 décembre 2026) : la
   pile et l'organigramme lisent une expression comme son code, sauf ses opérateurs, qui passent en
   signes ou en mots. `===` et `==` sont « = », `!==` et `!=` « ≠ », `>`, `>=`, `<`, `<=` « > »,

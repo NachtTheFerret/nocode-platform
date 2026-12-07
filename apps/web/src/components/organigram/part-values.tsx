@@ -72,6 +72,8 @@ export interface ValuesContext {
   eventFields: (node: OutlineNode) => readonly string[];
   /** The columns of the table a database step names, when the index knows it. */
   tableColumns: (node: OutlineNode) => readonly string[];
+  /** The type of each of those columns, by name: `uuid`. */
+  tableTypes?: ((node: OutlineNode) => Readonly<Record<string, string>>) | undefined;
   /** The tables a database step can name instead of its own, as the index knows them. */
   tables?: readonly KnownTable[] | undefined;
   /** What TypeScript proposes in an expression, at the first of its places the writer takes. */
@@ -1912,13 +1914,169 @@ function NoRowSettings({
 }
 
 /**
+ * The columns a read keeps of its row (F-tiroirs-donnees, « Champs gardés »): a box each, in the
+ * order of its table, all of them by default (`select()`), each box written as it is checked.
+ * A read keeps one at least: « Aucun » unchecks them here only, until one is checked again.
+ */
+function KeptFields({
+  kept,
+  columns,
+  types,
+  part,
+  readOnly,
+  disabled,
+  onEdit,
+}: {
+  kept: DbOperation["kept"];
+  /** The columns of its table, as the index knows them: none when it does not. */
+  columns: readonly string[];
+  /** The type of each, by name: `uuid`. */
+  types: Readonly<Record<string, string>>;
+  part: PartAt;
+  readOnly: boolean;
+  disabled: boolean;
+  onEdit: MakeEdit;
+}) {
+  const id = useId();
+  const [error, setError] = useState<string>();
+  // « Aucun »: nothing checked, nothing written yet.
+  const [none, setNone] = useState(false);
+  // What is being written, shown until the code is read again with it: no box flashes back.
+  const key = JSON.stringify(kept ?? null);
+  const [pending, setPending] = useState<readonly string[]>();
+  const [seen, setSeen] = useState(key);
+  if (seen !== key) {
+    setSeen(key);
+    setPending(undefined);
+    setNone(false);
+  }
+  if (kept && "code" in kept) {
+    return (
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-muted-foreground">Champs gardés</span>
+        <InCode code={kept.code} then="Modifiez-les dans la vue Code." />
+      </div>
+    );
+  }
+  // The columns the code keeps that the index does not know are shown too, after the others.
+  const shown = [...columns, ...(kept ?? []).filter((column) => !columns.includes(column))];
+  const checked = new Set(pending ?? (none ? [] : (kept ?? columns)));
+  const locked = readOnly || disabled || pending !== undefined;
+  const write = async (next: readonly string[]) => {
+    // All the columns of the table: `select()`, as the generator writes it.
+    const all =
+      columns.length > 0 &&
+      columns.every((column) => next.includes(column)) &&
+      next.every((column) => columns.includes(column));
+    // What the code keeps already: nothing to write, and no write to wait for.
+    const current = kept ?? columns;
+    const same =
+      next.length === current.length && next.every((column, at) => current[at] === column);
+    if (same || (all && kept === undefined)) {
+      setNone(false);
+      return;
+    }
+    setError(undefined);
+    setPending(next);
+    const why = await onEdit({ kind: "kept", ...part, columns: all ? undefined : next });
+    if (why !== undefined) {
+      setPending(undefined);
+      setError(why);
+    }
+  };
+  const toggle = (column: string, on: boolean) => {
+    const next = shown.filter((other) => (other === column ? on : checked.has(other)));
+    if (next.length === 0) {
+      setNone(true);
+      return;
+    }
+    void write(next);
+  };
+  const shape = shown
+    .filter((column) => checked.has(column))
+    .map((column) => (types[column] ? `${column}: ${types[column]}` : column));
+  return (
+    <div
+      role="group"
+      aria-labelledby={`${id}-label`}
+      aria-describedby={`${id}-shape`}
+      className="flex flex-col gap-1.5"
+    >
+      <div className="flex items-center gap-2">
+        <span id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
+          Champs gardés
+        </span>
+        {!readOnly && shown.length > 0 && (
+          <span className="ml-auto flex items-center gap-1">
+            <Button
+              variant="link"
+              size="xs"
+              disabled={locked || (kept === undefined && !none)}
+              onClick={() => void write(columns)}
+            >
+              Tout
+            </Button>
+            <Button
+              variant="link"
+              size="xs"
+              disabled={locked || none}
+              onClick={() => setNone(true)}
+            >
+              Aucun
+            </Button>
+          </span>
+        )}
+      </div>
+      {shown.length > 0 ? (
+        <ul className="flex flex-col">
+          {shown.map((column) => (
+            <li key={column}>
+              <label className="flex min-h-6 cursor-pointer items-center gap-2 font-mono text-sm has-disabled:cursor-default">
+                <input
+                  type="checkbox"
+                  checked={checked.has(column)}
+                  disabled={locked}
+                  onChange={(event) => toggle(column, event.target.checked)}
+                  className="size-4 shrink-0 accent-primary"
+                />
+                {column}
+                {types[column] && (
+                  <span className="text-xs text-muted-foreground">{types[column]}</span>
+                )}
+              </label>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Toutes les colonnes : le projet ne dit pas celles de sa table.
+        </p>
+      )}
+      <p id={`${id}-shape`} className="text-xs text-muted-foreground">
+        {shape.length > 0 ? (
+          <>
+            Une ligne :{" "}
+            <code className="font-mono text-foreground">{`{ ${shape.join(", ")} }`}</code>
+          </>
+        ) : (
+          "Aucun champ coché : cochez ceux à garder. La lecture ne change pas avant."
+        )}
+      </p>
+      {error && <FieldError>{error}</FieldError>}
+    </div>
+  );
+}
+
+/**
  * What a step that reads or writes the database does (F-tiroirs-donnees): its table, the
- * conditions a row must meet, the columns it writes, and what it does when no row comes back.
+ * conditions a row must meet, the columns it writes, what it does when no row comes back, and
+ * the columns a read keeps.
  */
 function DatabaseValues({
   database,
   transaction,
   columns,
+  types,
   tables,
   part,
   names,
@@ -1932,6 +2090,8 @@ function DatabaseValues({
   /** Whether its method is a transaction: its writes and its emissions leave together. */
   transaction: boolean;
   columns: readonly string[];
+  /** The type of each column, by name. */
+  types: Readonly<Record<string, string>>;
   /** The tables it can name instead; read only without them. */
   tables: readonly KnownTable[] | undefined;
   part: PartAt;
@@ -2017,6 +2177,18 @@ function DatabaseValues({
       )}
       {!insert && (
         <NoRowSettings database={database} part={part} disabled={disabled} onEdit={onEdit} />
+      )}
+      {database.operation === "read" && (
+        <KeptFields
+          key={part.at}
+          kept={database.kept}
+          columns={columns}
+          types={types}
+          part={part}
+          readOnly={readOnly}
+          disabled={disabled}
+          onEdit={onEdit}
+        />
       )}
     </div>
   );
@@ -2175,6 +2347,7 @@ export function PartValues({
                 database={node.database}
                 transaction={node.does === "transaction"}
                 columns={context.tableColumns(node)}
+                types={context.tableTypes?.(node) ?? {}}
                 tables={context.tables}
                 part={part}
                 names={names}

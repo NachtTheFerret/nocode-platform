@@ -261,6 +261,19 @@ describe("a new project", () => {
     expect(third.getByText("Donnez un nom à l'application").elements()).toEqual([]);
   });
 
+  it("lines the button that removes an application up with its fields", async () => {
+    const screen = await renderApp("/projects/new");
+    await screen.getByRole("textbox", { name: "Nom" }).fill("Support");
+    await screen.getByRole("button", { name: "Suivant : applications" }).click();
+    const remove = screen.getByRole("button", { name: "Retirer API principale" });
+    await expect.element(remove).toBeVisible();
+
+    const field = screen.getByRole("textbox", { name: "Nom" }).first().element();
+    const box = remove.element().getBoundingClientRect();
+    expect(box.top).toBeCloseTo(field.getBoundingClientRect().top, 0);
+    expect(box.bottom).toBeCloseTo(field.getBoundingClientRect().bottom, 0);
+  });
+
   it("says a refused name of its first environment by its field", async () => {
     const screen = await renderApp("/projects/new");
     await screen.getByRole("textbox", { name: "Nom" }).fill("Support");

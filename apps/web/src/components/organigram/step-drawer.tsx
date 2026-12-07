@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { CodeText } from "#src/components/code-text";
 import { FormError } from "#src/components/form";
-import { describe, lines } from "#src/components/organigram/outline-words";
+import { describe, lines, ofName } from "#src/components/organigram/outline-words";
 import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
 import { hasValues, PartValues, type ValuesContext } from "#src/components/organigram/part-values";
 import { Button } from "#src/components/ui/button";
@@ -288,7 +288,7 @@ export function StepDrawer({
                     onAdd(
                       node,
                       (found) => ({ first: found.at.from, ...(branch ? { branch } : {}) }),
-                      `${label.replace(/^Dans/, "dans")} de ${title}`,
+                      `${label.replace(/^Dans/, "dans")} ${ofName(title)}`,
                       click.currentTarget,
                     )
                   }

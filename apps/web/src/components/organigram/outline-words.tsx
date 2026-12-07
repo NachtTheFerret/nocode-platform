@@ -204,6 +204,10 @@ function databaseDetail(database: DbOperation) {
 export const lines = (at: Location) =>
   at.line === at.endLine ? `ligne ${at.line}` : `lignes ${at.line}–${at.endLine}`;
 
+/** « de label », « d'Essayer »: « de » before a name, elided before a vowel. */
+export const ofName = (name: string) =>
+  /^[aeiouyàâäéèêëîïôöùûü]/i.test(name) ? `d'${name}` : `de ${name}`;
+
 /** What a node is, in the editor's words, and its icon (FINAL-RULES 27, 41). */
 export function describe(node: OutlineNode): {
   icon: LucideIcon;

@@ -58,6 +58,9 @@ const common = {
   declaredAs: z.string().optional(),
 };
 
+/** The modules whose providers list a class, by the path of their file: what it can inject. */
+const modulesSchema = z.array(z.string()).optional();
+
 export const indexedElementSchema = z.discriminatedUnion("kind", [
   z.object({
     ...common,
@@ -70,12 +73,23 @@ export const indexedElementSchema = z.discriminatedUnion("kind", [
     /** What its code emits and waits for. */
     emits: z.array(z.string()),
     waits: z.array(z.string()),
+    modules: modulesSchema,
   }),
   z.object({
     ...common,
     kind: z.literal("function"),
     slug: z.string().optional(),
     name: z.string().optional(),
+    /** Its methods `@Step`: what a workflow that injects it calls, `this.invoices.send(order)`. */
+    steps: z.array(
+      z.object({
+        method: z.string(),
+        at: locationSchema,
+        /** As written, with their types; none when one is a rest parameter. */
+        parameters: z.array(z.object({ name: z.string(), type: z.string().optional() })).optional(),
+      }),
+    ),
+    modules: modulesSchema,
   }),
   z.object({
     ...common,

@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import type { AdminRunFacets } from "#src/api/generated/api.schemas";
 import { FacetMenu, type FacetOption } from "#src/components/facet-menu";
 import { PageHeading } from "#src/components/page-heading";
-import { QueryBar } from "#src/components/runs/query-bar";
+import { QueryBar } from "#src/components/query-bar";
+import { runBar } from "#src/components/runs/run-bar";
 import { ViewsMenu } from "#src/components/runs/views-menu";
 import { RunStatusIcon } from "#src/components/status";
 import { Button } from "#src/components/ui/button";
@@ -88,7 +89,13 @@ export function RunsToolbar({
           <PageHeading className="mr-2">Runs</PageHeading>
           {aside && <div className="ml-auto">{aside}</div>}
         </div>
-        <QueryBar query={query} workflows={workflows.slugs} onApply={onQuery} />
+        <QueryBar
+          label="Requête des runs"
+          placeholder="statut:échoué workflow:… depuis:24h, ou des mots de l'entrée"
+          language={runBar(workflows.slugs)}
+          query={query}
+          onApply={onQuery}
+        />
         <ViewsMenu projectId={projectId} query={query} onApply={onQuery} />
       </div>
       <div className="flex flex-wrap items-center gap-2">

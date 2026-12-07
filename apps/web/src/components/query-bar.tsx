@@ -1,71 +1,34 @@
-import {
-  ArrowDownUp,
-  CalendarClock,
-  CircleDot,
-  Clock,
-  type LucideIcon,
-  ListOrdered,
-  Search,
-  Tag,
-  Timer,
-  TriangleAlert,
-  Workflow,
-} from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { type LucideIcon, Search } from "lucide-react";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { RunStatusIcon } from "#src/components/status";
 import { Matched } from "#src/components/ui/completion";
-import {
-  BAR_KEYS,
-  DURATIONS,
-  FILTERED_STATUSES,
-  ORDER_WORDS,
-  parseQuery,
-  PERIODS,
-  plain,
-  queryText,
-  type RunQuery,
-  STATUS_WORDS,
-} from "#src/lib/run-query";
+import { plain } from "#src/lib/query-words";
 import { offsetInField, placeUnder } from "#src/lib/text-offset";
 import { cn } from "#src/lib/utils";
 
-/** What each key of the bar filters on, and its icon: the list says it beside the key. */
-const KEY_HINTS: Record<string, { icon: LucideIcon; hint: string }> = {
-  statut: { icon: CircleDot, hint: "Statut du run" },
-  workflow: { icon: Workflow, hint: "Workflow lancé" },
-  version: { icon: Tag, hint: "Version du workflow" },
-  depuis: { icon: Clock, hint: "Démarré depuis" },
-  avant: { icon: CalendarClock, hint: "Démarré avant" },
-  durée: { icon: Timer, hint: "Durée du run" },
-  étape: { icon: ListOrdered, hint: "Étape du run" },
-  erreur: { icon: TriangleAlert, hint: "Texte de l'erreur" },
-  tri: { icon: ArrowDownUp, hint: "Ordre de la liste" },
-};
-
-/** A value the bar proposes after a key, what it means, and the status it is, for its icon. */
-interface Value {
+/** A key of a bar: the word it writes, its icon, and what it filters on, said beside it. */
+export interface BarKey {
   word: string;
-  hint?: string;
-  status?: string;
+  icon: LucideIcon;
+  hint: string;
 }
 
-/** What the bar proposes after a key: its values, or examples of them. */
-function valuesOf(key: string, workflows: string[]): Value[] {
-  switch (key) {
-    case "statut":
-      return FILTERED_STATUSES.map((status) => ({ word: STATUS_WORDS[status], status }));
-    case "workflow":
-      return workflows.map((word) => ({ word }));
-    case "tri":
-      return Object.values(ORDER_WORDS).map((word) => ({ word }));
-    case "depuis":
-      return PERIODS.map((period) => ({ word: period.value, hint: period.label }));
-    case "durée":
-      return DURATIONS.map((duration) => ({ word: duration.value, hint: duration.label }));
-    default:
-      return [];
-  }
+/** A value a bar proposes after a key, what it means, and its own icon (a status). */
+export interface BarValue {
+  word: string;
+  hint?: string | undefined;
+  icon?: ReactNode;
+}
+
+/**
+ * What a bar reads and writes for the list it filters: its keys, the values it proposes after
+ * each, the query its words say, and the words of a query, a condition each.
+ */
+export interface BarLanguage<Query> {
+  keys: readonly BarKey[];
+  values: (key: string) => BarValue[];
+  parse: (text: string) => { query: Query; problems: string[] };
+  parts: (query: Query) => { key: keyof Query; text: string }[];
 }
 
 /** The word being typed, before the caret, and where it starts. */
@@ -80,50 +43,13 @@ interface Suggestion {
   text: string;
   label: string;
   typed: string;
-  key: string;
-  hint?: string;
-  status?: string;
+  icon: ReactNode;
+  hint?: string | undefined;
 }
 
-/** What the word being typed may become: a key, or a value of its key. */
-function suggestionsFor(word: string, workflows: string[]): Suggestion[] {
-  const colon = word.indexOf(":");
-  if (colon < 0) {
-    return BAR_KEYS.filter((key) => plain(key).startsWith(plain(word))).map((key) => ({
-      text: `${key}:`,
-      label: `${key}:`,
-      typed: word,
-      key,
-      hint: KEY_HINTS[key]?.hint,
-    }));
-  }
-  const key = word.slice(0, colon);
-  const value = word.slice(colon + 1);
-  const comma = value.lastIndexOf(",");
-  const done = value.slice(0, comma + 1);
-  const typing = value.slice(comma + 1);
-  const known = BAR_KEYS.find((candidate) => plain(candidate) === plain(key));
-  if (!known) {
-    return [];
-  }
-  return valuesOf(known, workflows)
-    .filter(
-      ({ word: candidate }) => plain(candidate).startsWith(plain(typing)) && candidate !== typing,
-    )
-    .map(({ word: candidate, hint, status }) => ({
-      text: `${key}:${done}${candidate}`,
-      label: candidate,
-      typed: typing,
-      key: known,
-      hint,
-      status,
-    }));
-}
-
-/** The icon of a proposition: the status it is, or the icon of its key. */
-function SuggestionIcon({ suggestion }: { suggestion: Suggestion }) {
-  if (suggestion.status) return <RunStatusIcon status={suggestion.status} className="size-3.5" />;
-  const Icon = KEY_HINTS[suggestion.key]?.icon;
+/** The icon of a key, or room for one. */
+function KeyIcon({ bar }: { bar: BarKey | undefined }) {
+  const Icon = bar?.icon;
   return Icon ? (
     <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
   ) : (
@@ -131,25 +57,69 @@ function SuggestionIcon({ suggestion }: { suggestion: Suggestion }) {
   );
 }
 
+/** What the word being typed may become: a key, or a value of its key. */
+function suggestionsFor<Query>(word: string, language: BarLanguage<Query>): Suggestion[] {
+  const colon = word.indexOf(":");
+  if (colon < 0) {
+    return language.keys
+      .filter((key) => plain(key.word).startsWith(plain(word)))
+      .map((key) => ({
+        text: `${key.word}:`,
+        label: `${key.word}:`,
+        typed: word,
+        icon: <KeyIcon bar={key} />,
+        hint: key.hint,
+      }));
+  }
+  const key = word.slice(0, colon);
+  const value = word.slice(colon + 1);
+  const comma = value.lastIndexOf(",");
+  const done = value.slice(0, comma + 1);
+  const typing = value.slice(comma + 1);
+  const known = language.keys.find((candidate) => plain(candidate.word) === plain(key));
+  if (!known) {
+    return [];
+  }
+  return language
+    .values(known.word)
+    .filter(
+      ({ word: candidate }) => plain(candidate).startsWith(plain(typing)) && candidate !== typing,
+    )
+    .map(({ word: candidate, hint, icon }) => ({
+      text: `${key}:${done}${candidate}`,
+      label: candidate,
+      typed: typing,
+      icon: icon ?? <KeyIcon bar={known} />,
+      hint,
+    }));
+}
+
 /**
- * The query of the list in words, `statut:échoué workflow:ship-order depuis:24h dupont`: Enter
+ * The query of a list in words, `statut:échoué workflow:ship-order depuis:24h dupont`: Enter
  * applies it, and says what it could not read; the words being typed are completed (a key, then
  * its values) from a list the arrows go through. It shows the query of the page, whatever wrote it
  * (the facets, a link, a view), until something is typed in it.
  */
-export function QueryBar({
+export function QueryBar<Query>({
+  label,
+  placeholder,
+  language,
   query,
-  workflows,
   onApply,
 }: {
-  query: RunQuery;
-  /** The slugs the bar completes `workflow:` with. */
-  workflows: string[];
-  onApply: (query: RunQuery) => void;
+  /** The name of the field. */
+  label: string;
+  placeholder: string;
+  language: BarLanguage<Query>;
+  query: Query;
+  onApply: (query: Query) => void;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const shown = queryText(query);
+  const shown = language
+    .parts(query)
+    .map((part) => part.text)
+    .join(" ");
   const [typed, setTyped] = useState<string>();
   const [caret, setCaret] = useState(0);
   const [open, setOpen] = useState(false);
@@ -157,7 +127,7 @@ export function QueryBar({
   const [problems, setProblems] = useState<string[]>([]);
   const text = typed ?? shown;
   const { start, word } = wordAt(text, caret);
-  const suggestions = open ? suggestionsFor(word, workflows).slice(0, 8) : [];
+  const suggestions = open ? suggestionsFor(word, language).slice(0, 8) : [];
   const list = useRef<HTMLUListElement>(null);
   // Under the word being typed, not at the start of the field: the list follows the typing.
   const [left, setLeft] = useState(0);
@@ -169,7 +139,7 @@ export function QueryBar({
   }, [listed, start, text]);
 
   const apply = () => {
-    const parsed = parseQuery(text);
+    const parsed = language.parse(text);
     setProblems(parsed.problems);
     setTyped(undefined);
     setOpen(false);
@@ -190,7 +160,7 @@ export function QueryBar({
   return (
     <div className="relative flex min-w-0 flex-1 basis-80 flex-col gap-1">
       <label className="relative flex items-center">
-        <span className="sr-only">Requête des runs</span>
+        <span className="sr-only">{label}</span>
         <Search
           aria-hidden
           className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground"
@@ -204,7 +174,7 @@ export function QueryBar({
           aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
           aria-describedby={`${id}-hint ${id}-problems`}
           value={text}
-          placeholder="statut:échoué workflow:… depuis:24h, ou des mots de l'entrée"
+          placeholder={placeholder}
           spellCheck={false}
           autoComplete="off"
           className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent py-1 pr-2.5 pl-8 font-mono text-[0.8rem] transition-[color,background-color,border-color,box-shadow] duration-base outline-none placeholder:font-sans placeholder:text-muted-foreground hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/14 pointer-coarse:h-11"
@@ -276,7 +246,7 @@ export function QueryBar({
             }}
             className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 font-mono text-[0.8rem] hover:bg-row-hover aria-selected:bg-accent pointer-coarse:min-h-11"
           >
-            <SuggestionIcon suggestion={suggestion} />
+            {suggestion.icon}
             <span className="min-w-0 truncate">
               <Matched label={suggestion.label} typed={suggestion.typed} />
             </span>

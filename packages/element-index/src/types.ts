@@ -351,6 +351,11 @@ export interface IndexedWorkflow {
    * type of another file), is left to the Code view, with its event.
    */
   inputOf?: "event";
+  /**
+   * Its input, when it is a schema of its own: a `z.object({ … })` written in its settings, or
+   * in a constant of its file (`input: checkoutInput`). The schema of an event is that event's.
+   */
+  input?: SchemaShape;
   /** What it says it emits and waits for, in its decorator. */
   declared: { emits: string[]; waits: string[] };
   /** What its code emits and waits for. */
@@ -368,6 +373,76 @@ export interface IndexedFunction {
   name?: string;
 }
 
+/**
+ * A bound of a number (its value), of a text (its length) or of a list (how many elements it
+ * holds): inclusive (`min(1)`, ≥ 1), or not (`gt(0)`, `positive()`, > 0).
+ */
+export interface Bound {
+  value: number;
+  exclusive?: true;
+}
+
+/**
+ * A rule the code checks that no setting says: `.refine(isWorkday)`, a method the reader does not
+ * read as a constraint (`.trim()`, `.nullable()`). Named by the function it is given, else by its
+ * method.
+ */
+export interface CodeRule {
+  name: string;
+  /** As written, from its dot: `.refine(isWorkday, "Un jour ouvré")`. */
+  code: string;
+}
+
+/**
+ * What a field holds (G3). `code` is a schema the reader does not read (a union, a literal, a
+ * record, a schema of another file): its zod says what it is.
+ */
+export type FieldType = "text" | "number" | "boolean" | "date" | "enum" | "object" | "code";
+
+/**
+ * A field of a zod schema, read without running it (G3, the field tables): its type, whether it
+ * is a list of them (`z.array(…)`, « Tableau ») or may be left out (`.optional()`), and its
+ * constraints. The fields of an object follow it, each saying where it is (`parent`): flat, as a
+ * table shows them, and as the API gives them, whose schema holds no recursion.
+ */
+export interface SchemaField {
+  name: string;
+  /** The object it is in, as a path: `items[]`, `address`, `items[].options`. */
+  parent?: string;
+  type: FieldType;
+  /** A list of values of its type: the bounds of `items` count its elements. */
+  array?: true;
+  optional?: true;
+  /** For a text: `email`, `url`, `uuid`, `date`, `datetime`, `ip`, or the zod name of another. */
+  format?: string;
+  /** A number's value, a text's length. */
+  min?: Bound;
+  max?: Bound;
+  int?: true;
+  multipleOf?: number;
+  /** A text's regular expression, as written: `/^[A-Z]{3}$/`. */
+  pattern?: string;
+  /** How many elements a list holds. */
+  items?: { min?: number; max?: number };
+  /** The values of a list of values (`z.enum([…])`), when written as strings. */
+  values?: string[];
+  rules?: CodeRule[];
+  /** Its value when it is left out: the code of `.default(…)`. */
+  defaultCode?: string;
+  /** Its zod, as written: `z.int().min(1).max(20)`. */
+  code: string;
+  at: Location;
+}
+
+/**
+ * A schema written as `z.object({ … })`, of plain properties: its fields, and what it checks on
+ * all of them (`.refine(…)` after the object, « Contraintes sur l'ensemble »).
+ */
+export interface SchemaShape {
+  fields: SchemaField[];
+  rules?: CodeRule[];
+}
+
 export interface IndexedEvent {
   kind: "event";
   path: string;
@@ -376,6 +451,8 @@ export interface IndexedEvent {
   name?: string;
   description?: string;
   fields: string[];
+  /** Its schema read field by field; none when it is not written as a `z.object({ … })`. */
+  schema?: SchemaShape;
 }
 
 export interface IndexedTable {

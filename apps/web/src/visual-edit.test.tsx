@@ -1497,6 +1497,186 @@ describe("adding, removing and renaming parts", () => {
   });
 });
 
+/** The editor at a workflow, in the organigramme. */
+const openChart = (path = SHIP_ORDER) => {
+  setPreferences({ editorView: "organigram" });
+  return renderApp(`/projects/boutique/editor?path=${path}`, { keepPreferences: true });
+};
+
+/** The middle of a box, from left to right. */
+const middleOf = (box: DOMRect) => box.left + box.width / 2;
+
+describe("the « + » of the organigramme (P8)", () => {
+  it("adds between two nodes from the « + » on their wire, and under the last of a frame", async () => {
+    const screen = await openChart();
+    const between = screen.getByRole("button", {
+      name: "Ajouter une partie après label",
+      includeHidden: true,
+    });
+    await expect.element(between).toBeInTheDocument();
+    // Out of sight until the pointer comes, and out of the way of the keyboard and of a screen
+    // reader: they have the « + » of the chosen node.
+    const plus = () => getComputedStyle(between.element().lastElementChild as Element).opacity;
+    expect(plus()).toBe("0");
+    expect(between.element().getAttribute("tabindex")).toBe("-1");
+    expect(
+      screen.getByRole("button", { name: "Ajouter une partie après label" }).query(),
+    ).toBeNull();
+    // On the wire between the two nodes, in its middle.
+    const above = screen
+      .getByRole("button", { name: /^label Appel HTTP/ })
+      .element()
+      .getBoundingClientRect();
+    const below = screen
+      .getByRole("button", { name: /^cool_down Dormir/ })
+      .element()
+      .getBoundingClientRect();
+    const gap = between.element().getBoundingClientRect();
+    expect(gap.top).toBeGreaterThanOrEqual(above.bottom);
+    expect(gap.bottom).toBeLessThanOrEqual(below.top);
+    expect(Math.abs(middleOf(gap) - middleOf(above))).toBeLessThan(2);
+    await between.hover();
+    await expect.poll(plus).toBe("1");
+    await between.click();
+    await screen
+      .getByRole("dialog", { name: "Ajouter après label" })
+      .getByRole("option", { name: "Dormir", exact: true })
+      .click();
+    await expect
+      .poll(code, SOON)
+      .toContain(
+        'await this.label();\n        await sleep("1h", { key: "pause" });\n        await sleep("1h", { key: "cool_down" });',
+      );
+
+    // Under the last node of a frame: in it.
+    await screen
+      .getByRole("button", { name: "Ajouter une partie après cool_down", includeHidden: true })
+      .click();
+    await screen
+      .getByRole("dialog", { name: "Ajouter après cool_down" })
+      .getByRole("option", { name: "Étape de code", exact: true })
+      .click();
+    await expect
+      .poll(code, SOON)
+      .toContain(
+        'await sleep("1h", { key: "cool_down" });\n        await this.runCode();\n      } catch {',
+      );
+  });
+
+  it("shows the two « + » of the chosen node, which Tab reaches, and Entrée opens the menu", async () => {
+    const screen = await openChart();
+    const node = screen.getByRole("button", { name: /^label Appel HTTP/ });
+    await node.click();
+    const above = screen.getByRole("button", {
+      name: "Ajouter une partie dans Essayer d'Essayer",
+    });
+    const below = screen.getByRole("button", { name: "Ajouter une partie après label" });
+    for (const plus of [above, below]) {
+      await expect.element(plus).toHaveAttribute("tabindex", "0");
+      await expect
+        .poll(() => getComputedStyle(plus.element().lastElementChild as Element).opacity)
+        .toBe("1");
+    }
+    // The others stay out of the way of the keyboard.
+    expect(
+      screen
+        .getByRole("button", { name: "Ajouter une partie après cool_down", includeHidden: true })
+        .element()
+        .getAttribute("tabindex"),
+    ).toBe("-1");
+    (node.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(above).toHaveFocus();
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(below).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    const menu = screen.getByRole("dialog", { name: "Ajouter après label" });
+    await expect
+      .element(menu.getByRole("combobox", { name: "Filtrer les éléments" }))
+      .toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect.element(below).toHaveFocus();
+  });
+
+  it("adds in a branch with no part from the box in its place, « Sinon » above it", async () => {
+    const screen = await openChart();
+    const sinon = screen.getByRole("button", { name: /^Ajouter dans Sinon d/ });
+    await expect.element(sinon).toMatchTextContent("Ajouter dans Sinon");
+    // Where parts are added, the branch says where its first goes rather than « rien ».
+    expect(screen.getByText("Sinon : rien").query()).toBeNull();
+    await sinon.click();
+    await screen
+      .getByRole("dialog", { name: /^Ajouter dans Sinon d/ })
+      .getByRole("option", { name: "Étape de code", exact: true })
+      .click();
+    await expect.poll(code, SOON).toMatch(/\} else \{\n\s+await this\.runCode\(\);\n\s+\}/);
+  });
+
+  it("adds in a workflow with no part from the box in its place, named with its words", async () => {
+    chargeOrder = CHARGE.replace("    await this.charge();\n", "");
+    const screen = await openChart(CHARGE_ORDER);
+    const add = screen.getByRole("button", { name: "Ajouter une partie au début du workflow" });
+    await expect.element(add).toMatchTextContent("Ajouter une partie");
+    await add.click();
+    await screen
+      .getByRole("dialog", { name: "Ajouter au début du workflow" })
+      .getByRole("option", { name: "Étape de code", exact: true })
+      .click();
+    await expect
+      .poll(code, SOON)
+      .toMatch(/async run\(input: \{ order_id: string \}\) \{\n\s+await this\.runCode\(\);\n\s+\}/);
+  });
+
+  it("offers no « + » after a Rendre or an Échouer, nor in what undoes a step", async () => {
+    const screen = await openChart(REFUND_ORDER);
+    await expect
+      .element(
+        screen.getByRole("button", {
+          name: "Ajouter une partie à la fin du workflow",
+          includeHidden: true,
+        }),
+      )
+      .toBeInTheDocument();
+    for (const name of ["Ajouter une partie après Rendre", "Ajouter une partie après 404"]) {
+      expect(screen.getByRole("button", { name, includeHidden: true }).query()).toBeNull();
+    }
+    await screen.getByRole("button", { name: /^Pour défaire : cancelRefund/ }).click();
+    await expect.element(screen.getByRole("group", { name: "Pour défaire" })).toBeVisible();
+    expect(
+      screen
+        .getByRole("button", { name: "Ajouter une partie après cancelRefund", includeHidden: true })
+        .query(),
+    ).toBeNull();
+  });
+
+  it("has no « + » on a protected branch", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.name === "Production"
+                ? { ...environment, branch: "main", protected: true }
+                : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await openChart();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    await expect.element(drawer.getByText(/^Lecture seule : branche protégée/)).toBeVisible();
+    await expect.element(screen.getByText("Sinon : rien")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Ajouter une partie", includeHidden: true }).query(),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: /^Ajouter dans/ }).query()).toBeNull();
+  });
+});
+
 describe("an edit on its way when the pane goes", () => {
   it("is saved in the draft of its file, and said", async () => {
     const release = holdFormat();

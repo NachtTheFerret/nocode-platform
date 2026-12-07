@@ -1,11 +1,10 @@
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AppWindow, CircleX, Layers, Server, Settings } from "lucide-react";
+import { AppWindow, Layers, Server, Settings } from "lucide-react";
 
 import {
   getReadEnvironmentHealthQueryOptions,
   getReadEnvironmentPlanQueryOptions,
-  useListEnvironmentRuns,
 } from "#src/api/generated/api";
 import type {
   Application,
@@ -15,15 +14,13 @@ import type {
   Project,
 } from "#src/api/generated/api.schemas";
 import { FailureCount, overallOf } from "#src/components/environment-switch";
-import { StaleNotice } from "#src/components/load-state";
 import { ProductionMark } from "#src/components/page-header";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
-import { RunStatusIcon } from "#src/components/status";
 import { Time } from "#src/components/time";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
-import { UNVERIFIED } from "#src/lib/environment";
+import { useApplicationsRead } from "#src/lib/applications-read";
 import { countOf, ofName } from "#src/lib/format";
 import {
   applicationLink,
@@ -31,7 +28,6 @@ import {
   overviewLink,
   placeOf,
   projectSettingsLink,
-  runLink,
 } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
@@ -84,12 +80,13 @@ const deploymentOf = (environment: Environment, applicationId: string) =>
 
 /**
  * The view of a project: its applications (rows, in the order declared) by its environments
- * (columns), each cell how that application does there; then the last failures of each
- * environment, and the applications as declared. On a phone, one card per application.
+ * (columns), each cell how that application does there; then the applications as the repository
+ * has them. On a phone, one card per application.
  */
 export function ProjectMatrix({ project }: { project: Project }) {
   const healths = useHealths(project);
   const plans = usePlans(project);
+  const read = useApplicationsRead(project.id).data;
   // Those on their own, then each group under its name: in the table and in the cards.
   const groups = byGroup(project.applications);
   return (
@@ -101,7 +98,8 @@ export function ProjectMatrix({ project }: { project: Project }) {
         {project.environments.length === 0 ? null : (
           <>
             <div className="hidden min-w-0 overflow-x-auto overscroll-x-contain rounded-xl border @2xl/page:block">
-              <table className="w-full border-separate border-spacing-0 text-sm">
+              {/* The frame draws the bottom line: the last row draws none of its own. */}
+              <table className="w-full border-separate border-spacing-0 text-sm [&>tbody:last-child>tr:last-child>*]:border-b-0">
                 <thead>
                   <tr>
                     <th
@@ -115,8 +113,9 @@ export function ProjectMatrix({ project }: { project: Project }) {
                         key={environment.id}
                         scope="col"
                         // On a touch screen, room above for the target of 44 px of its gear: the
-                        // scroller of the table would cut it.
-                        className="min-w-56 border-b border-l bg-card px-3 py-2 text-left align-top font-normal pointer-coarse:pt-4"
+                        // scroller of the table would cut it. Its width holds an address on one
+                        // line: past a few environments, the table scrolls rather than squeezing.
+                        className="min-w-64 border-b border-l bg-card px-3 py-2 text-left align-top font-normal pointer-coarse:pt-4"
                       >
                         <EnvironmentHead
                           project={project}
@@ -214,28 +213,10 @@ export function ProjectMatrix({ project }: { project: Project }) {
         )}
       </section>
 
-      {project.environments.length > 0 && (
-        <section aria-labelledby="failures" className="flex flex-col gap-3">
-          <h2 id="failures" className="text-base font-semibold">
-            Derniers échecs
-          </h2>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] items-start gap-3">
-            {project.environments.map((environment, index) => (
-              <EnvironmentFailures
-                key={environment.id}
-                project={project}
-                environment={environment}
-                health={healths[index]!}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
       <section aria-labelledby="declared" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
           <h2 id="declared" className="text-base font-semibold">
-            Applications déclarées
+            Applications du dépôt
           </h2>
           <Link
             {...projectSettingsLink(project.slug, "applications")}
@@ -252,7 +233,7 @@ export function ProjectMatrix({ project }: { project: Project }) {
                   Nom
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
-                  Id
+                  Dossier
                 </th>
                 <th scope="col" className="border-b px-3 py-2 font-medium">
                   Type
@@ -277,7 +258,14 @@ export function ProjectMatrix({ project }: { project: Project }) {
                     <th scope="row" className="px-3 py-2 text-left font-medium">
                       {application.name}
                     </th>
-                    <td className="px-3 py-2 font-mono text-xs">{application.slug}</td>
+                    <td className="px-3 py-2">
+                      <span className="font-mono text-xs">apps/{application.slug}</span>
+                      {application.missingSince !== null && (
+                        <span className="block text-xs text-status-waiting">
+                          Pas de dossier dans le dépôt
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-2">{application.type === "web" ? "Web" : "API"}</td>
                     <td className="px-3 py-2">{application.group ?? "—"}</td>
                     <td className="px-3 py-2">{described?.serves ?? "—"}</td>
@@ -289,7 +277,9 @@ export function ProjectMatrix({ project }: { project: Project }) {
           </table>
         </div>
         <p className="text-sm text-muted-foreground">
-          Déclarées à la main pour l'instant ; plus tard, lues dans la définition du projet.
+          {read?.problem === "no_repository"
+            ? "Ce projet n'a pas encore de dépôt : ses applications viendront de ses dossiers apps/*."
+            : `Lues dans les dossiers apps/* de la branche ${read?.branch ?? "par défaut"} du dépôt.`}
         </p>
       </section>
     </div>
@@ -459,82 +449,6 @@ function Cell({
           PROBLEM[state.state]
         ) : null}
       </span>
-    </div>
-  );
-}
-
-function EnvironmentFailures({
-  project,
-  environment,
-  health,
-}: {
-  project: Project;
-  environment: Environment;
-  health: Health;
-}) {
-  const place = placeOf(project, environment);
-  const up = !health.failed && health.data?.environment.state === "up";
-  const runs = useListEnvironmentRuns(
-    project.id,
-    environment.id,
-    { status: "failed", limit: 5 },
-    { query: { enabled: up, retry: false, refetchInterval: POLL_MS.environment } },
-  );
-  return (
-    <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
-      <h3 className="flex items-center gap-2 text-sm font-medium">
-        <CircleX aria-hidden className="size-4 text-muted-foreground" />
-        {environment.name}
-      </h3>
-      {/* The room of five failures from the start, whatever comes: the page does not move as each
-          environment answers. */}
-      <div className="min-h-40 pointer-coarse:min-h-[13.75rem]">
-        {health.failed ? (
-          // The check itself failed: what it found before no longer holds.
-          <p className="text-sm text-muted-foreground">{UNVERIFIED}.</p>
-        ) : !up ? (
-          <p className="text-sm text-muted-foreground">
-            {health.data === undefined
-              ? "Vérification…"
-              : health.data.environment.state === "none"
-                ? "Aucune API déployée : pas de runs."
-                : `${environment.name} n'a pas pu être lu : aucune application ne répond.`}
-          </p>
-        ) : runs.data ? (
-          // The data first: a later read that fails keeps the list, and says so.
-          <div className="flex flex-col gap-2">
-            <StaleNotice query={runs}>
-              Les échecs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
-            </StaleNotice>
-            {runs.data.runs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Aucun run échoué.</p>
-            ) : (
-              <ul className="flex flex-col">
-                {runs.data.runs.map((run) => (
-                  <li key={run.id}>
-                    <Link
-                      {...runLink({ ...place, runId: run.id })}
-                      className="flex flex-wrap items-center gap-x-2 rounded px-1 py-1.5 text-sm hover:bg-row-hover pointer-coarse:min-h-11"
-                    >
-                      <RunStatusIcon status={run.status} />
-                      <span className="min-w-0 font-mono text-[0.8rem] wrap-anywhere">
-                        {run.workflow}
-                      </span>
-                      <span className="ml-auto text-xs text-muted-foreground">
-                        <Time value={run.finishedAt ?? run.createdAt} />
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ) : runs.isError ? (
-          <p className="text-sm text-muted-foreground">Les échecs n'ont pas pu se lire.</p>
-        ) : (
-          <p className="text-sm text-muted-foreground">Chargement des échecs…</p>
-        )}
-      </div>
     </div>
   );
 }

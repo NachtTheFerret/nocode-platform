@@ -161,9 +161,10 @@ describe("the navigation on a phone", () => {
     const screen = await renderApp(`/projects/boutique`);
     const heading = screen.getByRole("heading", { name: "Boutique", level: 1 });
     await expect.element(heading).toBeVisible();
-    // Down the page: the drawer must not take it back to its top.
-    window.scrollTo(0, 150);
-    await expect.poll(() => window.scrollY).toBe(150);
+    // Down the page: the drawer must not take it back to its top. The view of a project scrolls
+    // 142 px here, since its last failures went.
+    window.scrollTo(0, 100);
+    await expect.poll(() => window.scrollY).toBe(100);
     // Read from the page: behind the modal drawer, it is out of reach of the roles.
     const at = () => document.querySelector("main h1")!.getBoundingClientRect().top;
     const top = at();
@@ -178,7 +179,7 @@ describe("the navigation on a phone", () => {
     expect(at()).toBeCloseTo(top, 0);
     await userEvent.keyboard("{Escape}");
     await expect.element(drawer).not.toBeInTheDocument();
-    expect(window.scrollY).toBe(150);
+    expect(window.scrollY).toBe(100);
   });
 
   it("shows everything, whatever fold of the sidebar the viewer keeps", async () => {

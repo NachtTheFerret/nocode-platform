@@ -3,7 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { commitDraftsSchema } from "@repo/schemas";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Check, GitCommitHorizontal, Undo2 } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import {
   commitDrafts,
@@ -28,6 +28,7 @@ import { fileName, folderOf, languageOf } from "#src/lib/files";
 import { countOf, sizeOf } from "#src/lib/format";
 import type { Token } from "#src/lib/highlight-code";
 import { setPreferences, usePreference } from "#src/lib/preferences";
+import { useHighlighter } from "#src/lib/use-highlighter";
 import { cn } from "#src/lib/utils";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
@@ -57,29 +58,6 @@ function compare(draft: Draft, before: string, make: boolean) {
   const made: Compared = { before, after, lines, counts: lines ? countChanges(lines) : undefined };
   compared.set(draft, made);
   return made;
-}
-
-type Highlighter = typeof import("#src/lib/highlight-code");
-
-/**
- * The highlighter of code, loaded with the dialog's first diff (the parsers of the editor's
- * languages): undefined until then, or if it fails to load, and the text shows plain.
- */
-function useHighlighter() {
-  const [highlighter, setHighlighter] = useState<Highlighter>();
-  useEffect(() => {
-    let live = true;
-    void import("#src/lib/highlight-code").then(
-      (loaded) => {
-        if (live) setHighlighter(loaded);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return highlighter;
 }
 
 /** A line of the diff in the colours of its code, or plain while the highlighter loads. */

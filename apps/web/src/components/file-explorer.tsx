@@ -93,11 +93,16 @@ const KINDS: [name: RegExp, icon: LucideIcon][] = [
   [/.(csv|tsv)$/, FileSpreadsheet],
 ];
 
+/** The icon of a file by its name, as the explorer draws it. */
+export function fileIconOf(name: string) {
+  return KINDS.find(([pattern]) => pattern.test(name))?.[1] ?? File;
+}
+
 function iconOf(entry: TreeEntry, expanded: boolean) {
   if (entry.type === "folder") return expanded ? FolderOpen : Folder;
   if (entry.type === "symlink") return Link2;
   if (entry.type === "submodule") return Package;
-  return KINDS.find(([name]) => name.test(entry.name))?.[1] ?? File;
+  return fileIconOf(entry.name);
 }
 
 /**

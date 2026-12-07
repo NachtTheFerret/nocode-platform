@@ -198,6 +198,10 @@ describe("the width of the pane", () => {
     await expect
       .element(pane(screen).getByRole("heading", { name: "fulfill-order" }))
       .toBeVisible();
+    // The pane and the list are two requests: the run may be read before the list is.
+    await expect
+      .element(screen.getByRole("table", { name: "Runs" }).getByRole("row").nth(2))
+      .toBeVisible();
     const width = (pane: Element) => pane.getBoundingClientRect().width;
     const own = width(pane(screen).element());
     const list = width(listBox());

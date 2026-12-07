@@ -27,6 +27,7 @@ import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { Separator } from "#src/components/ui/separator";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { byGroup } from "#src/lib/application-groups";
+import { defaultEnvironmentOf } from "#src/lib/environment";
 import { countOf } from "#src/lib/format";
 import {
   applicationLink,
@@ -70,19 +71,6 @@ export function useEnvironmentHealth(place: EnvironmentPlace | undefined) {
 }
 
 /**
- * The environment a project opens on when none was visited: Dev, the one the tool deploys (ADR
- * 0020), else one named so, else the first.
- */
-export function defaultEnvironmentOf(project: Project | undefined) {
-  const environments = project?.environments ?? [];
-  return (
-    environments.find((candidate) => candidate.deployedByTool) ??
-    environments.find((candidate) => candidate.slug === "dev") ??
-    environments[0]
-  );
-}
-
-/**
  * The project and the environment the sidebar is about: those of the page, else the last ones
  * visited, else the first project and its Dev. A page with no environment keeps the one visited
  * last.
@@ -101,7 +89,7 @@ export function useSidebarPlace() {
     (last?.project === project?.slug
       ? project?.environments.find((candidate) => candidate.slug === last?.environment)
       : undefined) ??
-    defaultEnvironmentOf(project);
+    (project && defaultEnvironmentOf(project));
   return { list, project, environment };
 }
 

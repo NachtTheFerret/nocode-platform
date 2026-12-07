@@ -9,6 +9,7 @@ import {
   SettingField,
   usePendingChoice,
 } from "#src/components/organigram/part-settings";
+import { MethodPill } from "#src/components/routes";
 import { Button } from "#src/components/ui/button";
 import { FieldError } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
@@ -334,20 +335,37 @@ export function WorkflowSettings({
  * the admin API, and the controller of its module serves it. Both change together, in code.
  */
 function RouteOf({ trigger }: { trigger: { method?: string; path?: string } }) {
+  const id = useId();
   const whole = trigger.method !== undefined && trigger.path !== undefined;
+  // Read, not a field: its method as a pill of its colour, its path as code (lot 8 of the big test).
   return (
-    <ReadOnlyField
-      label="Route"
-      value={[trigger.method, trigger.path].filter(Boolean).join(" ")}
-      hint={
-        <>
-          {!whole &&
-            "Elle n'est pas lue en entier dans ses réglages : elle se lit dans la vue Code. "}
-          La route se change dans la vue Code, dans ce workflow et dans le contrôleur de son module,
-          qui la sert : changée d'un seul côté, celle que dit la console répondrait 404.
-        </>
-      }
-    />
+    <div
+      role="group"
+      aria-labelledby={`${id}-label`}
+      aria-describedby={`${id}-badge ${id}-hint`}
+      className="flex flex-col gap-1"
+    >
+      <span id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
+        Route
+      </span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex min-w-0 items-center gap-2">
+          {trigger.method !== undefined && <MethodPill method={trigger.method} />}
+          {trigger.path !== undefined && (
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm break-all">
+              {trigger.path}
+            </code>
+          )}
+        </span>
+        <ReadOnlyBadge id={`${id}-badge`} />
+      </div>
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        {!whole &&
+          "Elle n'est pas lue en entier dans ses réglages : elle se lit dans la vue Code. "}
+        La route se change dans la vue Code, dans ce workflow et dans le contrôleur de son module,
+        qui la sert : changée d'un seul côté, celle que dit la console répondrait 404.
+      </p>
+    </div>
   );
 }
 

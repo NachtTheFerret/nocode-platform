@@ -3388,9 +3388,11 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
   it("shows the route that calls it read only: the controller of its module serves it, both change in code", async () => {
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();
-    const route = screen.getByRole("textbox", { name: "Route" });
-    await expect.element(route).toHaveValue("POST /charge");
-    await expect.element(route).toHaveAttribute("readonly");
+    // Read, not a field: its method as a pill, its path as code (lot 8 of the big test).
+    const route = screen.getByRole("group", { name: "Route", exact: true });
+    await expect.element(route.getByText("POST", { exact: true })).toBeVisible();
+    await expect.element(route.getByText("/charge", { exact: true })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Route" }).query()).toBeNull();
     // Changed on one side only, the route the console names would answer 404: both are named.
     await expect
       .element(route)
@@ -3405,8 +3407,9 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     chargeOrder = CHARGE.replace('path: "/charge"', "path: PATH");
     let screen = await open(CHARGE_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();
-    const route = screen.getByRole("textbox", { name: "Route" });
-    await expect.element(route).toHaveValue("POST");
+    const route = screen.getByRole("group", { name: "Route", exact: true });
+    await expect.element(route.getByText("POST", { exact: true })).toBeVisible();
+    expect(route.element().querySelector("code")).toBeNull();
     await expect.element(route).toHaveAccessibleDescription(/pas lue en entier/);
     await screen.unmount();
 

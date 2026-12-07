@@ -151,6 +151,13 @@ export type ValueEdit =
    */
   | ({ kind: "field"; in: FieldsIn; name: string; value: ValueInput | undefined } & PartAt)
   /**
+   * What an emission sends, what a wait matches or the headers of an HTTP step, whole, as one
+   * value: the « JSON » side of the drawer (V2-organigramme), for what fields cannot say, a nested
+   * object, a reference. `null` takes it off; what an emission sends then stays `{}`. The body of a
+   * request is written whole by `request`, with its other options.
+   */
+  | ({ kind: "whole"; in: "payload" | "match" | "headers"; value: ValueInput | null } & PartAt)
+  /**
    * The method, the address or the whole body of an HTTP step: only what is given is written. The
    * body as one value is the « JSON » side of the drawer (V2-organigramme): an object the fields
    * cannot say, nested, or another value; `null` takes it off.
@@ -242,6 +249,7 @@ function make(writer: Writer, edit: Edit) {
       else editValue(writer, edit);
       break;
     case "condition":
+    case "whole":
     case "request":
     case "argument":
       editValue(writer, edit);

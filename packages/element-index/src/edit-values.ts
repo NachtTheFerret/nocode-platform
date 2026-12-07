@@ -48,6 +48,9 @@ export function editValue(writer: Writer, edit: ValueEdit) {
     case "field":
       setField(writer, edit);
       break;
+    case "whole":
+      setWhole(writer, edit);
+      break;
     case "request": {
       const { options, names, workflow } = requestOf(writer, edit.at, edit.undo);
       if (edit.method === undefined && edit.url === undefined && edit.body === undefined) {
@@ -169,6 +172,74 @@ function setField(writer: Writer, edit: Extract<ValueEdit, { kind: "field" }>) {
       // checked, so that a header the runtime could not send can still be fixed here.
       const adds = edit.in === "headers" ? () => checkHeaderName(name) : undefined;
       nested(writer, workflow, call, 0, edit.in, { name, code: value(names), written, adds });
+      return;
+    }
+  }
+}
+
+/**
+ * What an emission sends, what a wait matches or the headers of a request, replaced as a whole,
+ * whatever it was written as: a value that calls a step is refused, since the step would go with
+ * it.
+ */
+function setWhole(writer: Writer, edit: Extract<ValueEdit, { kind: "whole" }>) {
+  const code = (names: readonly ScopeName[], what: string) =>
+    edit.value === null ? undefined : codeOf(edit.value, names, what);
+  switch (edit.in) {
+    case "payload": {
+      const { workflow } = writer.partOfKind(
+        edit.at,
+        edit.undo,
+        "emit",
+        "Ces données sont celles d'un Émettre.",
+      );
+      const call = writer.syntaxAt(edit.at, "CallExpression");
+      const [event, payload] = argumentsOf(call);
+      if (payload && callsAPart(writer, workflow, payload)) refuse(CALLS_A_STEP);
+      // Taken off, an emission still sends something: `{}`, as when its last field goes.
+      const data = code(scopeAt(writer.source, edit.at), "Les données") ?? (payload ? "{}" : "");
+      if (payload) {
+        writer.change(payload.from, payload.to, data);
+        return;
+      }
+      if (data === "") return;
+      if (!event) refuse("Cet Émettre n'a pas d'événement.");
+      writer.change(event.to, event.to, `, ${data}`);
+      return;
+    }
+    case "match": {
+      const { workflow } = writer.partOfKind(
+        edit.at,
+        edit.undo,
+        "wait",
+        "Une correspondance est celle d'un Attendre.",
+      );
+      const call = writer.syntaxAt(edit.at, "CallExpression");
+      const match = code(scopeAt(writer.source, edit.at), "La correspondance");
+      const options = argumentsOf(call)[1];
+      if (options?.name !== "ObjectExpression") {
+        // None yet, or not an object: setOption adds them, or refuses them.
+        setOption(writer, call, 1, "match", match);
+        return;
+      }
+      freeOf(writer, workflow, options, "match");
+      // `{ match }` becomes `match: …`; the options go with their last one, as setOption does.
+      setProperty(
+        writer,
+        options,
+        "match",
+        match,
+        () => setOption(writer, call, 1, "match", undefined),
+        {
+          fields: true,
+        },
+      );
+      return;
+    }
+    case "headers": {
+      const { options, names, workflow } = requestOf(writer, edit.at, edit.undo);
+      freeOf(writer, workflow, options, "headers");
+      setProperty(writer, options, "headers", code(names, "Les en-têtes"), keep, { fields: true });
       return;
     }
   }

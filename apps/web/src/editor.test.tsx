@@ -814,6 +814,126 @@ describe("the drafts of the editor", () => {
     expect((saves.at(-1) as { content: string }).content).toMatch(/^ab/);
   });
 
+  it("says a save the tool did not answer, keeps what was typed, and tries it again by itself (F-editeur-etats)", async () => {
+    resetDrafts();
+    let down = 1;
+    worker.use(
+      http.put("*/projects/:projectId/repository/drafts", () =>
+        down-- > 0
+          ? HttpResponse.json(
+              { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+              { status: 503 },
+            )
+          : undefined,
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("// essai");
+
+    const state = screen.getByText("Non enregistré", { exact: true });
+    await expect.element(state).toBeVisible();
+    await expect
+      .element(state)
+      .toHaveAttribute(
+        "title",
+        "Le brouillon est gardé dans cette page : il s'enregistre dès que l'outil répond",
+      );
+    const countdown = screen.getByText(/^· nouvel essai dans [12] s$/);
+    await expect.element(countdown).toBeVisible();
+    // Said once in the live region; the countdown beside it is not read out each second.
+    expect(state.element().closest('[role="status"]')).not.toBeNull();
+    expect(countdown.element().closest('[role="status"]')).toBeNull();
+    await expect
+      .element(
+        screen.getByText(
+          "Brouillon non enregistré : Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+        ),
+      )
+      .toBeVisible();
+    expect(editorText()).toContain("// essai");
+    // What is typed is only in the page: closing the tab asks first.
+    const leaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leaving()).toBe(true);
+
+    // 2 s later, tried again: it lands.
+    await expect.element(screen.getByText("Brouillon enregistré"), { timeout: 5000 }).toBeVisible();
+    expect(saves).toHaveLength(1);
+    expect((saves[0] as { content: string }).content).toContain("// essai");
+    expect(state.query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Réessayer" }).query()).toBeNull();
+    expect(screen.getByText(/Brouillon non enregistré/).query()).toBeNull();
+    await expect.poll(leaving).toBe(false);
+  });
+
+  it("tries a save again at once with « Réessayer » or Ctrl S, each try that fails waiting longer", async () => {
+    resetDrafts();
+    let tries = 0;
+    let down = 2;
+    worker.use(
+      http.put("*/projects/:projectId/repository/drafts", () => {
+        tries += 1;
+        return down-- > 0
+          ? HttpResponse.json(
+              { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+              { status: 503 },
+            )
+          : undefined;
+      }),
+    );
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("x");
+    await expect.element(screen.getByText(/^· nouvel essai dans [12] s$/)).toBeVisible();
+
+    const retry = screen.getByRole("button", { name: "Réessayer" });
+    await expect.element(retry).toHaveAttribute("title", "Enregistrer le brouillon maintenant");
+    await retry.click();
+    await expect.element(screen.getByText(/^· nouvel essai dans [45] s$/)).toBeVisible();
+    expect(tries).toBe(2);
+
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}s{/Control}");
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+    expect(tries).toBe(3);
+    expect((saves.at(-1) as { content: string }).content).toMatch(/^x/);
+  });
+
+  it("says a save the server refused, and does not try it again", async () => {
+    resetDrafts();
+    let tries = 0;
+    worker.use(
+      http.put("*/projects/:projectId/repository/drafts", () => {
+        tries += 1;
+        return HttpResponse.json(
+          { statusCode: 409, problem: "branch_moved", message: "Moved" },
+          { status: 409 },
+        );
+      }),
+    );
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("x");
+    await expect
+      .element(
+        screen.getByText(
+          "Brouillon non enregistré : La branche a changé entre-temps : rechargez la page.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.getByText("Non enregistré", { exact: true }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Réessayer" }).query()).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(tries).toBe(1);
+  });
+
   it("keeps the editor and its history when the text goes back to the file", async () => {
     resetDrafts();
     const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);

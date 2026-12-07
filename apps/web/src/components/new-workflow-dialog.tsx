@@ -249,7 +249,14 @@ export function NewWorkflowDialog({
     try {
       // Read again as they are now, once what their panes save is saved: the module may have
       // changed since the window opened, and a save landing after would write over the new list.
-      await draftQueue(projectId, branch, modulePath).idle();
+      const moduleQueue = draftQueue(projectId, branch, modulePath);
+      await moduleQueue.idle();
+      // A save of the module that waits to be tried again would write over the new list once it
+      // lands: nothing is created before it does.
+      if (moduleQueue.unsaved()) {
+        setFailure(`Le brouillon de ${modulePath} n'est pas enregistré : rien n'est créé avant.`);
+        return;
+      }
       const moduleNow = await readShown(projectId, branch, modulePath);
       if (!moduleNow) {
         setFailure(`${modulePath} ne se lit plus : rien n'est créé.`);
@@ -261,7 +268,14 @@ export function NewWorkflowDialog({
         setFailure(place.refused);
         return;
       }
-      if (place) await draftQueue(projectId, branch, place.path).idle();
+      if (place) {
+        const controllerQueue = draftQueue(projectId, branch, place.path);
+        await controllerQueue.idle();
+        if (controllerQueue.unsaved()) {
+          setFailure(`Le brouillon de ${place.path} n'est pas enregistré : rien n'est créé avant.`);
+          return;
+        }
+      }
       const controllerNow = place ? await readShown(projectId, branch, place.path) : null;
       const created = createWorkflow(
         workflow,

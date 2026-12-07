@@ -198,6 +198,9 @@ export class ProjectsService {
       name: project.name,
       icon: project.icon as Project["icon"],
       color: project.color as Project["color"],
+      description: project.description,
+      tags: project.tags,
+      group: project.group,
       createdAt: project.createdAt.toISOString(),
       applications: (applicationsOf.get(project.id) ?? []).map(applicationOf),
       environments: (environmentsOf.get(project.id) ?? []).map((row) => {
@@ -309,10 +312,13 @@ export class ProjectsService {
     return this.project(id);
   }
 
-  /** Its name, and its icon and colour when the form gives them (null takes them away). */
+  /**
+   * Its name, and what the form gives besides: its icon and colour (null takes them away), its
+   * description, its tags and its group (null: none).
+   */
   async rename(
     projectId: string,
-    { name, icon, color }: z.output<typeof renameProjectSchema>,
+    { name, icon, color, description, tags, group }: z.output<typeof renameProjectSchema>,
   ): Promise<Project> {
     const renamed = await this.db
       .update(projectsTable)
@@ -320,6 +326,9 @@ export class ProjectsService {
         name,
         ...(icon === undefined ? {} : { icon }),
         ...(color === undefined ? {} : { color }),
+        ...(description === undefined ? {} : { description }),
+        ...(tags === undefined ? {} : { tags }),
+        ...(group === undefined ? {} : { group }),
       })
       .where(eq(projectsTable.id, projectId))
       .returning({ id: projectsTable.id });

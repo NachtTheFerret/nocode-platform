@@ -20,6 +20,9 @@ const created: Project = {
   name: "Support",
   icon: null,
   color: null,
+  description: "",
+  tags: [],
+  group: null,
   createdAt: "2026-11-12T09:00:00.000Z",
   applications: [
     {

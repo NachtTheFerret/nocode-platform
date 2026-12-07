@@ -43,6 +43,13 @@ export type NewPart =
    * insert takes the defaults; an update changes nothing yet. Its drawer gives the rest.
    */
   | { kind: "step"; name: string; does: "read" | "insert" | "update"; table: Imported }
+  /**
+   * A call to a step of a function of the project (`await this.invoices.send();`, ADR 0023): the
+   * function's class, the field of the workflow's class that holds it, and the step's method. A
+   * field typed with that class is called when the class has one; `field` is injected by its
+   * constructor else. The call gives nothing yet: its drawer gives the inputs.
+   */
+  | { kind: "call"; function: Imported; field: string; method: string }
   | { kind: "sleep"; key: string; duration: string }
   | { kind: "wait"; key: string; event: Imported; timeout?: string }
   | { kind: "emit"; event: Imported }
@@ -327,12 +334,14 @@ export function editWorkflow(path: string, text: string, edit: Edit): EditResult
 
 /**
  * The name a new part gives: the method of a step, the key of a sleep, a wait or a group, the item
- * of a loop.
+ * of a loop, the field that holds the function a call calls.
  */
 function nameOf(part: NewPart): string | undefined {
   switch (part.kind) {
     case "step":
       return part.name;
+    case "call":
+      return part.field;
     case "sleep":
     case "wait":
     case "group":
@@ -348,6 +357,8 @@ function named(part: NewPart, name: string): NewPart {
   switch (part.kind) {
     case "step":
       return { ...part, name };
+    case "call":
+      return { ...part, field: name };
     case "sleep":
     case "wait":
     case "group":

@@ -1604,3 +1604,97 @@ describe("the guard on what the writer writes", () => {
     ).toEqual({ refused: "Cette modification casserait le code : faites-la dans la vue Code." });
   });
 });
+
+describe("a call to a function's step the writer adds (V3-ajouter-etape)", () => {
+  const invoices = { local: "Invoices", from: "#src/billing/functions/invoices.function" };
+  const call = (field = "invoices", method = "send"): NewPart => ({
+    kind: "call",
+    function: invoices,
+    field,
+    method,
+  });
+  const IMPORT = 'import { Invoices } from "#src/billing/functions/invoices.function";\n';
+
+  it("calls the step, the function injected by a constructor added before run and imported as a value", () => {
+    const text = edited(SHIP_ORDER, {
+      kind: "insert",
+      place: { after: at(SHIP_ORDER, "cool_down") },
+      part: call(),
+    });
+    expect(text).toContain(
+      '        await sleep("1h", { key: "cool_down" });\n        await this.invoices.send();\n',
+    );
+    expect(text).toContain(
+      "export class ShipOrderWorkflow {\n  constructor(private readonly invoices: Invoices) {}\n\n  async run(input: Input) {\n",
+    );
+    // Nest reads the class of the parameter when the code runs: not an `import type`.
+    expect(text).toContain(
+      `\n${IMPORT}import { orderDeliveredEvent } from "#src/orders/events/order-delivered.event";\n`,
+    );
+    let read: OutlineNode | undefined;
+    walkOutline(workflowOf(text).outline, (node) => {
+      if (node.kind === "step" && node.calls) read = node;
+    });
+    expect(read).toMatchObject({
+      kind: "step",
+      does: "function",
+      fullKey: "shipping.invoices.send",
+      calls: { field: "invoices", method: "send", reference: invoices },
+    });
+  });
+
+  it("calls through the field the class already holds the function in, and adds a parameter to its own constructor", () => {
+    const holding = SHIP_ORDER.replace(
+      "import { orderDeliveredEvent }",
+      `${IMPORT}import { orderDeliveredEvent }`,
+    ).replace(
+      "  async run(input: Input) {",
+      "  constructor(private readonly billing: Invoices) {}\n\n  async run(input: Input) {",
+    );
+    const through = edited(holding, { kind: "insert", place: { first: "run" }, part: call() });
+    expect(through).toContain("  async run(input: Input) {\n    await this.billing.send();\n");
+    expect(through).toContain("  constructor(private readonly billing: Invoices) {}\n");
+    expect(through.split(IMPORT)).toHaveLength(2);
+
+    const other = SHIP_ORDER.replace(
+      "  async run(input: Input) {",
+      "  constructor(private readonly mailer: Mailer) {}\n\n  async run(input: Input) {",
+    );
+    expect(edited(other, { kind: "insert", place: { first: "run" }, part: call() })).toContain(
+      "  constructor(private readonly mailer: Mailer, private readonly invoices: Invoices) {}\n",
+    );
+  });
+
+  it("numbers a field whose name the class has for something else, and refuses a step that is no name and a workflow of defineWorkflow", () => {
+    expect(
+      refused(SHIP_ORDER, { kind: "insert", place: { first: "run" }, part: call("notify") }),
+    ).toBe("La classe a déjà une méthode notify.");
+    expect(freeNamed(PATH, SHIP_ORDER, { first: "run" }, call("notify"))).toMatchObject({
+      field: "notify2",
+    });
+    expect(
+      refused(SHIP_ORDER, {
+        kind: "insert",
+        place: { first: "run" },
+        part: call("invoices", "send-it"),
+      }),
+    ).toBe("« Invoices.send-it » n'est pas une étape de fonction.");
+    const path = "apps/api/src/ops/workflows/sync.workflow.ts";
+    const sync = `import { defineWorkflow, step } from "@repo/workflow";
+
+export const syncWorkflow = defineWorkflow({
+  slug: "sync",
+  trigger: { type: "manual" },
+  async run(_ctx, input) {
+    await step("export", () => input);
+  },
+});
+`;
+    expect(
+      editWorkflow(path, sync, { kind: "insert", place: { first: "run" }, part: call() }),
+    ).toEqual({
+      refused:
+        "Une fonction s'appelle depuis un workflow écrit en classe, pas depuis defineWorkflow.",
+    });
+  });
+});

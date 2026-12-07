@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import type { NewPart, PartPlace } from "./edit";
+import type { Imported, NewPart, PartPlace } from "./edit";
 import { ensureImport, importsFor, syncImports } from "./edit-imports";
 import { checkMethodName, checkSiblings, checkVariable, prefixAt } from "./edit-names";
 import {
@@ -37,7 +37,8 @@ const BRANCHES: Partial<Record<OutlineNode["kind"], readonly string[]>> = {
 
 export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
   let workflow: WorkflowIn;
-  const lines = statementLines(part);
+  // A call goes through the field of its function, which the class may have already.
+  const lines = (workflow: WorkflowIn) => statementLines(part, workflow);
   if ("after" in place) {
     if (place.undo) {
       writer.part(place.after, true);
@@ -54,7 +55,7 @@ export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
       run,
       at: statement.to,
     });
-    insertAfter(writer, statement, lines);
+    insertAfter(writer, statement, lines(workflow));
   } else if ("last" in place || place.first === "run") {
     // `run` itself: that of the first workflow of the file.
     workflow = writer.workflows[0] ?? refuse("Ce fichier ne déclare aucun workflow.");
@@ -62,8 +63,8 @@ export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
     const block = writer.bodyOf(run);
     checkPart(writer, workflow, part, { scope: block, run, at: block.from + 1 });
     const outer = indentOf(writer.lineAt(run.from).text);
-    if ("last" in place) insertLast(writer, block, outer, lines);
-    else insertFirst(writer, block, outer, lines);
+    if ("last" in place) insertLast(writer, block, outer, lines(workflow));
+    else insertFirst(writer, block, outer, lines(workflow));
   } else {
     const found = writer.part(place.first);
     workflow = found.workflow;
@@ -71,13 +72,16 @@ export function insertPart(writer: Writer, place: PartPlace, part: NewPart) {
     const target = blockFor(writer, place.first, place.branch, found.node);
     const at = target.block ? target.block.from + 1 : target.after;
     checkPart(writer, workflow, part, { scope: target.scope, run, at });
-    if (target.block) insertFirst(writer, target.block, target.outer, lines);
-    else addClause(writer, target.clause, target.after, target.outer, lines);
+    if (target.block) insertFirst(writer, target.block, target.outer, lines(workflow));
+    else addClause(writer, target.clause, target.after, target.outer, lines(workflow));
   }
   const imports = importsFor(part);
   if (part.kind === "step" && workflow.body) {
     const field = isDatabaseStep(part) ? databaseField(writer, workflow, imports) : undefined;
     addStepMethod(writer, workflow, part, field);
+  }
+  if (part.kind === "call" && fieldOf(workflow, part.function) === undefined) {
+    inject(writer, workflow, `private readonly ${part.field}: ${part.function.local}`);
   }
   // The names of one module in one change: two changes of the same braces would overlap. In the
   // order of their modules: new lines at one place are written in the order they are made.
@@ -149,10 +153,19 @@ function inject(writer: Writer, workflow: WorkflowIn, parameter: string) {
   }
 }
 
+/** The field of the class that holds `type`, injected by its constructor; none if none does. */
+function fieldOf(workflow: WorkflowIn, type: Imported) {
+  for (const [name, held] of workflow.klass.fields) if (held.local === type.local) return name;
+  return undefined;
+}
+
 /** The `run` a new part goes in; a step written as a method goes only in a class. */
 function runFor(writer: Writer, workflow: WorkflowIn, part: NewPart) {
   if (part.kind === "step" && !workflow.body) {
     refuse("Une étape en méthode s'ajoute à un workflow écrit en classe, pas à defineWorkflow.");
+  }
+  if (part.kind === "call" && !workflow.body) {
+    refuse("Une fonction s'appelle depuis un workflow écrit en classe, pas depuis defineWorkflow.");
   }
   return writer.runOf(workflow);
 }
@@ -208,14 +221,25 @@ function checkPart(
     case "fail":
       checkStatus(part.status);
       break;
+    case "call":
+      if (!IDENTIFIER.test(part.function.local) || !IDENTIFIER.test(part.method)) {
+        refuse(`« ${part.function.local}.${part.method} » n'est pas une étape de fonction.`);
+      }
+      // A new field of the class: a name no member has.
+      if (fieldOf(workflow, part.function) === undefined) {
+        checkMethodName(writer, workflow, part.field);
+      }
+      break;
     default:
       break;
   }
 }
 
 /** The lines of the statement a new part is, without their indentation. */
-function statementLines(part: NewPart): string[] {
+function statementLines(part: NewPart, workflow: WorkflowIn): string[] {
   switch (part.kind) {
+    case "call":
+      return [`await this.${fieldOf(workflow, part.function) ?? part.field}.${part.method}();`];
     case "step":
       return part.does === "read"
         ? [`const ${part.name} = await this.${part.name}();`]

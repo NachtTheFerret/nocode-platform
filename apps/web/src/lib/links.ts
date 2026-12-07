@@ -106,6 +106,13 @@ export const workflowsLink = (
     search,
   });
 
+/** The events of an environment: what emits each, what it starts, what waits for it. */
+export const eventsLink = ({ project, environment }: EnvironmentSlugs) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/events",
+    params: { project, environment },
+  });
+
 /** A workflow of an environment, by its slug: what it does, what it did, its versions. */
 export const workflowLink = ({ project, environment }: EnvironmentSlugs, workflow: string) =>
   linkOptions({

@@ -464,6 +464,26 @@ describe("a workspace with a remote", () => {
     await api("get", `/v1/projects/${id}/file`)
       .query({ branch: "main", path: "big.txt" })
       .expect(413);
+
+    // Their bytes, as they are, in base64: an image to show, a file to download, past the
+    // editor's 2 MB.
+    const raw = await api("get", `/v1/projects/${id}/raw`)
+      .query({ branch: "main", path: "logo.png" })
+      .expect(200);
+    expect(raw.body).toMatchObject({
+      branch: "main",
+      path: "logo.png",
+      size: 7,
+      content: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]).toString("base64"),
+    });
+    expect(raw.body.sha).toMatch(/^[0-9a-f]{40}$/);
+    const big = await api("get", `/v1/projects/${id}/raw`)
+      .query({ branch: "main", path: "big.txt" })
+      .expect(200);
+    expect(Buffer.from(big.body.content, "base64").length).toBe(2 * 1024 * 1024 + 1);
+    await api("get", `/v1/projects/${id}/raw`)
+      .query({ branch: "main", path: "none.png" })
+      .expect(404);
   });
 
   it("pushes each commit, keeps an executable file executable", async () => {

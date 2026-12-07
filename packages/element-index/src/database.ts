@@ -110,8 +110,6 @@ function argumentsFit(calls: Map<string, SyntaxNode>, source: Source) {
     if (args.some((arg) => arg.name === "Spread")) return false;
     switch (name) {
       case "select":
-        if (count(name) !== 0) return false;
-        break;
       case "returning":
         if (count(name) > 1) return false;
         break;
@@ -422,6 +420,30 @@ function whereOf(
   return { code: source.of(where).trim() };
 }
 
+/**
+ * The columns `select({ id: ordersTable.id })` keeps, in its order, each a column of the table
+ * under its own name; undefined for any other object (a column renamed, `sql`, a spread, none).
+ */
+function keptOf(node: SyntaxNode, table: string, source: Source) {
+  if (node.name !== "ObjectExpression") return undefined;
+  const kept: string[] = [];
+  for (const property of node.getChildren("Property")) {
+    const entry = source.entry(property);
+    const path = entry?.colon && entry.value ? source.path(entry.value) : undefined;
+    if (
+      !entry ||
+      path?.length !== 2 ||
+      path[0] !== table ||
+      path[1] !== entry.key ||
+      kept.includes(entry.key)
+    ) {
+      return undefined;
+    }
+    kept.push(entry.key);
+  }
+  return kept.length > 0 ? kept : undefined;
+}
+
 /** What a database step does, read from its syntax. */
 export function dbOperationOf(
   syntax: DbSyntax,
@@ -437,6 +459,8 @@ export function dbOperationOf(
   const where = calls.get("where");
   const written = calls.get(operation === "insert" ? "values" : "set");
   const values = written ? argumentsOf(written)[0] : undefined;
+  const select = calls.get("select");
+  const selected = select ? argumentsOf(select)[0] : undefined;
   const [status, message] = thrown ? argumentsOf(thrown) : [];
   const code = source.literal(status);
   const text = source.string(message);
@@ -448,6 +472,9 @@ export function dbOperationOf(
       ? {}
       : { where: whereOf(where ? argumentsOf(where)[0] : undefined, local, source, imports) }),
     ...(values ? { values: fieldsOrCode(values, source) } : {}),
+    ...(selected
+      ? { kept: keptOf(selected, local, source) ?? { code: source.of(selected).trim() } }
+      : {}),
     ...(thrown
       ? {
           noRow: {

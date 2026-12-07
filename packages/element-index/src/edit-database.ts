@@ -10,7 +10,13 @@ import {
   NO_VALUE,
 } from "./database";
 import type { DatabaseEdit, DbConditionInput, ValueEdit } from "./edit";
-import { dropUnusedImports, ensureImport, swapImport, syncImports } from "./edit-imports";
+import {
+  dropUnusedImports,
+  ensureImport,
+  LINE_WIDTH,
+  swapImport,
+  syncImports,
+} from "./edit-imports";
 import { setProperty, writeFailure } from "./edit-options";
 import { codeOf } from "./edit-values";
 import {
@@ -49,7 +55,42 @@ export function editDatabase(writer: Writer, edit: DatabaseEdit) {
     case "table":
       setTable(writer, edit);
       break;
+    case "kept":
+      setKept(writer, edit);
+      break;
   }
+}
+
+const KEPT_BY_A_READ = "Les champs gardés sont ceux d'une lecture.";
+
+/**
+ * The columns a read keeps, in its `select`: `select({ id: ordersTable.id })`, each under its own
+ * name, or `select()` for all of them. On one line when it fits there, a column a line else, as
+ * the formatter writes them.
+ */
+function setKept(writer: Writer, edit: Extract<DatabaseEdit, { kind: "kept" }>) {
+  const { database, syntax } = databaseStep(writer, edit.at, edit.undo, KEPT_BY_A_READ);
+  const list = syntax.calls.get("select")?.getChild("ArgList");
+  if (syntax.operation !== "read" || !list) refuse(KEPT_BY_A_READ);
+  let written = "";
+  if (edit.columns) {
+    const columns = [...new Set(edit.columns)];
+    if (columns.length === 0) refuse("Une lecture garde au moins un champ.");
+    for (const column of columns) {
+      if (!IDENTIFIER.test(column)) refuse(`« ${column} » n'est pas le nom d'une colonne.`);
+    }
+    const table = database.table.local;
+    const properties = columns.map((column) => `${column}: ${table}.${column}`);
+    const single = `{ ${properties.join(", ")} }`;
+    const line = writer.lineAt(list.from);
+    const indent = indentOf(line.text);
+    const width = line.text.length - (list.to - list.from - 2) + single.length;
+    written =
+      width <= LINE_WIDTH
+        ? single
+        : `{\n${properties.map((property) => `${indent}${writer.unit}${property},`).join("\n")}\n${indent}}`;
+  }
+  writer.change(list.from + 1, list.to - 1, written);
 }
 
 /**

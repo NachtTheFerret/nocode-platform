@@ -11,7 +11,7 @@ import { ENGINE_MODULE } from "./workflow";
 // writes it, in its place among the others.
 
 /** The longest line the formatter keeps on one line. */
-const LINE_WIDTH = 100;
+export const LINE_WIDTH = 100;
 /** Where `httpRequest` comes from. */
 const RUNTIME_MODULE = "@repo/workflow/runtime";
 

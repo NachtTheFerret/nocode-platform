@@ -234,7 +234,13 @@ export type DatabaseEdit =
    * fails with this status and message, only what is given written (a status is needed to add
    * it); or it goes on (`fail` undefined).
    */
-  | ({ kind: "no-row"; fail: { status?: number; message?: string } | undefined } & PartAt);
+  | ({ kind: "no-row"; fail: { status?: number; message?: string } | undefined } & PartAt)
+  /**
+   * The columns a read keeps of its row (F-tiroirs-donnees), in their order, each under its own
+   * name: `select({ id: ordersTable.id })`; all of them (`select()`) when undefined. A read keeps
+   * one at least.
+   */
+  | ({ kind: "kept"; columns: readonly string[] | undefined } & PartAt);
 
 /** An edit of a setting of a part, made in edit-options.ts. */
 export type SettingEdit = Exclude<
@@ -288,6 +294,7 @@ function make(writer: Writer, edit: Edit) {
     case "connective":
     case "no-row":
     case "table":
+    case "kept":
       editDatabase(writer, edit);
       break;
     case "workflow-name":

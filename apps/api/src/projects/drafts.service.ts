@@ -5,6 +5,7 @@ import {
   type commitDraftsSchema,
   type Draft,
   type DraftSummary,
+  type RepositorySearch,
   type saveDraftSchema,
 } from "@repo/schemas";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -121,6 +122,19 @@ export class DraftsService {
         conflicted: row.content?.includes(CONFLICT_MARKER) ?? false,
       })),
     };
+  }
+
+  /**
+   * A search in the files of a branch, as the editor shows them: each draft of the branch in
+   * place of its file, a deleted one hiding it. The executor reads and matches (Ctrl Maj F).
+   */
+  async search(projectId: string, query: RepositorySearch) {
+    await this.repositories.existing(projectId);
+    const drafts = await this.db
+      .select({ path: draftsTable.path, content: draftsTable.content })
+      .from(draftsTable)
+      .where(and(eq(draftsTable.projectId, projectId), eq(draftsTable.branch, query.branch)));
+    return this.executor.search(projectId, { ...query, drafts });
   }
 
   async get(projectId: string, branch: string, path: string) {

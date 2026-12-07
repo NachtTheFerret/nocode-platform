@@ -298,6 +298,58 @@ export type Draft = z.infer<typeof draftSchema>;
 export type DraftSummary = z.infer<typeof draftSummarySchema>;
 
 /**
+ * A search in the files of a branch (Ctrl Maj F in the editor), its drafts in place of their
+ * files: a text as it is, or a regular expression of JavaScript.
+ */
+export const repositorySearchSchema = z.object({
+  branch: branchNameSchema,
+  query: z.string().min(1, "Un texte à chercher").max(200, "200 caractères au plus"),
+  /** « Aa »: the case counts. */
+  caseSensitive: z.boolean().default(false),
+  /** « ab »: only a whole word, which letters, digits, `_` and `$` continue. */
+  wholeWord: z.boolean().default(false),
+  /** « .* »: a regular expression of JavaScript. */
+  regex: z.boolean().default(false),
+});
+
+export const repositorySearchResultSchema = z.object({
+  branch: z.string(),
+  /** The commit read. */
+  head: z.string(),
+  /** By path, those with a line that matches. */
+  files: z.array(
+    z.object({
+      path: z.string(),
+      /** The text searched is the file's draft. */
+      draft: z.boolean(),
+      lines: z.array(
+        z.object({
+          /** From 1. */
+          line: z.int(),
+          /** The line, or a part of it around its first match when it is long. */
+          text: z.string(),
+          /** Where `text` starts in the line, in UTF-16 units: 0 unless the line was cut. */
+          offset: z.int(),
+          /** The matches in `text`, in UTF-16 units, `to` excluded. */
+          ranges: z.array(z.object({ from: z.int(), to: z.int() })),
+        }),
+      ),
+    }),
+  ),
+  /** The lines found. */
+  total: z.int(),
+  /** The search stopped at its limit of lines, with more left. */
+  truncated: z.boolean(),
+  /** Some files were not read: too large, or past the most a search reads. */
+  partial: z.boolean(),
+  /** The search ran out of time (a regular expression that backtracks): nothing is shown. */
+  timedOut: z.boolean(),
+});
+
+export type RepositorySearch = z.infer<typeof repositorySearchSchema>;
+export type RepositorySearchResult = z.infer<typeof repositorySearchResultSchema>;
+
+/**
  * What a job does, step after step. The checks: the folder of the branch, its install, its
  * checks. A deploy of Dev: the same folder and install, the build, its database and Valkey, then
  * the start of its applications.

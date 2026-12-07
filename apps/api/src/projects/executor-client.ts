@@ -10,6 +10,8 @@ import type {
   Job,
   RepositoryFile,
   RepositoryProblem,
+  RepositorySearch,
+  RepositorySearchResult,
   RepositoryTree,
 } from "@repo/schemas";
 
@@ -239,6 +241,17 @@ export class ExecutorClient {
       "commits",
       { body: input },
     );
+  }
+
+  /**
+   * The lines of the text files of a branch that match a search, each draft sent in place of its
+   * file (`content` null: a draft that deletes it).
+   */
+  search(
+    projectId: string,
+    input: RepositorySearch & { drafts: { path: string; content: string | null }[] },
+  ) {
+    return this.call<RepositorySearchResult>("POST", projectId, "search", { body: input });
   }
 
   /** The blob of each path at the head of a branch, and the head. */

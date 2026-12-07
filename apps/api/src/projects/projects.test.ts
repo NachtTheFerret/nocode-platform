@@ -3355,6 +3355,107 @@ describe("the drafts of a project", () => {
       .expect(201);
     await api().get(`/projects/${body.id}/repository/drafts`).query({ branch: "main" }).expect(404);
   });
+
+  describe("the search in the files of a branch", () => {
+    const search = (id: string, body: object) =>
+      api()
+        .post(`/projects/${id}/repository/search`)
+        .send({ branch: "main", ...body });
+
+    it("searches the files of the branch, each of its drafts in place of its file", async () => {
+      const { id, head } = await started();
+      const { commit } = await executor.commit(id, {
+        branch: "main",
+        parent: head,
+        message: "Files",
+        author,
+        changes: [
+          { path: "src/a.ts", content: "const zebra = 1;\nconst other = 2;\n" },
+          { path: "src/b.ts", content: "zebra.id\n" },
+          { path: "docs/zebra.md", content: "A zebra\n" },
+        ],
+      });
+      await save(id, {
+        path: "src/b.ts",
+        content: "nothing\n",
+        base: commit,
+        baseSha: null,
+      }).expect(200);
+      await save(id, {
+        path: "src/c.ts",
+        content: "Zebra again\n",
+        base: commit,
+        baseSha: null,
+      }).expect(200);
+      await save(id, { path: "docs/zebra.md", content: null, base: commit, baseSha: null }).expect(
+        200,
+      );
+      const asked = vi.spyOn(executor, "search");
+      onTestFinished(() => asked.mockRestore());
+
+      const { body } = await search(id, { query: "zebra" }).expect(200);
+      expect(body).toEqual({
+        branch: "main",
+        head: commit,
+        files: [
+          {
+            path: "src/a.ts",
+            draft: false,
+            lines: [
+              { line: 1, text: "const zebra = 1;", offset: 0, ranges: [{ from: 6, to: 11 }] },
+            ],
+          },
+          {
+            path: "src/c.ts",
+            draft: true,
+            lines: [{ line: 1, text: "Zebra again", offset: 0, ranges: [{ from: 0, to: 5 }] }],
+          },
+        ],
+        total: 2,
+        truncated: false,
+        partial: false,
+        timedOut: false,
+      });
+      // The query as asked, its switches off by default, and the drafts of the branch with it.
+      expect(asked).toHaveBeenCalledWith(id, {
+        branch: "main",
+        query: "zebra",
+        caseSensitive: false,
+        wholeWord: false,
+        regex: false,
+        drafts: expect.arrayContaining([
+          { path: "src/b.ts", content: "nothing\n" },
+          { path: "src/c.ts", content: "Zebra again\n" },
+          { path: "docs/zebra.md", content: null },
+        ]),
+      });
+      expect(asked.mock.calls[0]![1].drafts).toHaveLength(3);
+
+      const cased = await search(id, { query: "Zebra", caseSensitive: true }).expect(200);
+      expect(cased.body.files.map((file: { path: string }) => file.path)).toEqual(["src/c.ts"]);
+    });
+
+    it("refuses a search that does not read, and says what stops it", async () => {
+      const { id } = await started();
+      const invalid = await search(id, { query: "(", regex: true }).expect(400);
+      expect(invalid.body.problem).toBe("invalid");
+      for (const body of [
+        { query: "" },
+        { query: "x".repeat(201) },
+        { query: "x", regex: "yes" },
+      ]) {
+        await search(id, body).expect(400);
+      }
+      await search(id, { query: "x", branch: "nope" }).expect(404);
+      await api()
+        .post(`/projects/${randomUUID()}/repository/search`)
+        .send({ branch: "main", query: "x" })
+        .expect(404);
+      executor.down = true;
+      const down = await search(id, { query: "x" }).expect(503);
+      expect(down.body.problem).toBe("executor_unavailable");
+    });
+  });
 });
 
 describe("the protected branches of a project", () => {

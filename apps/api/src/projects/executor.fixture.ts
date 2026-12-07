@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { indexProject, kindOfPath } from "@repo/element-index";
-import { CONFLICT_MARKER, type Job } from "@repo/schemas";
+import { CONFLICT_MARKER, type Job, type RepositorySearch } from "@repo/schemas";
 
+import { messageOf } from "#src/projects/background";
 import {
   type ExecutorClient,
   type ExecutorCommit,
@@ -421,6 +422,60 @@ export class FakeExecutor implements Public<ExecutorClient> {
         const text = this.textAt(projectId, head, path);
         return { path, sha: text === undefined ? null : FakeExecutor.blob(text) };
       }),
+    };
+  }
+
+  /**
+   * A search as the executor makes it, without its limits nor its process apart: the files of the
+   * branch, each draft in place of its file, by path.
+   */
+  async search(
+    projectId: string,
+    input: RepositorySearch & { drafts: { path: string; content: string | null }[] },
+  ) {
+    this.record("search", projectId);
+    const files = new Map(
+      [...this.files(projectId, input.branch)].map(([path, text]) => [
+        path,
+        { text, draft: false },
+      ]),
+    );
+    for (const draft of input.drafts) {
+      if (draft.content === null) files.delete(draft.path);
+      else files.set(draft.path, { text: draft.content, draft: true });
+    }
+    const word = String.raw`[\p{L}\p{N}_$]`;
+    const source = input.regex
+      ? input.query
+      : input.query.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+    let pattern: RegExp;
+    try {
+      pattern = new RegExp(
+        input.wholeWord ? `(?<!${word})(?:${source})(?!${word})` : source,
+        input.caseSensitive ? "gu" : "giu",
+      );
+    } catch (error) {
+      throw new ExecutorError(400, "invalid", `The pattern does not read: ${messageOf(error)}`);
+    }
+    const found = [...files]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .flatMap(([path, { text, draft }]) => {
+        const lines = text.split("\n").flatMap((line, index) => {
+          const ranges = [...line.matchAll(pattern)]
+            .filter((match) => match[0] !== "")
+            .map((match) => ({ from: match.index, to: match.index + match[0].length }));
+          return ranges.length > 0 ? [{ line: index + 1, text: line, offset: 0, ranges }] : [];
+        });
+        return lines.length > 0 ? [{ path, draft, lines }] : [];
+      });
+    return {
+      branch: input.branch,
+      head: this.workspace(projectId).branches.get(input.branch)!,
+      files: found,
+      total: found.reduce((sum, file) => sum + file.lines.length, 0),
+      truncated: false,
+      partial: false,
+      timedOut: false,
     };
   }
 

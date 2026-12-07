@@ -59,6 +59,7 @@ import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import {
   AddPartMenu,
   type KnownEvent,
+  type KnownFunctionStep,
   type KnownWorkflow,
 } from "#src/components/organigram/add-part-menu";
 import { ConstantsContext, useConstants } from "#src/components/organigram/constants";
@@ -531,6 +532,44 @@ export function FilePane({
       })
       .toSorted((a, b) => a.slug.localeCompare(b.slug));
   }, [index.data, events, path, appSource]);
+
+  // The steps of the functions a part can call from here (V3-ajouter-etape): those of the
+  // application that a module of this workflow provides too, which Nest injects in its class
+  // without more. A function of another module would need that module's exports and imports,
+  // which the index does not read.
+  const functions = useMemo(() => {
+    const elements = index.data?.elements ?? [];
+    const modules = new Set(
+      elements.flatMap((element) =>
+        element.kind === "workflow" && element.path === path ? (element.modules ?? []) : [],
+      ),
+    );
+    return elements
+      .flatMap((element): KnownFunctionStep[] => {
+        if (
+          element.kind !== "function" ||
+          element.slug === undefined ||
+          element.declaredAs === undefined ||
+          appSource === undefined ||
+          !element.path.startsWith(appSource) ||
+          !element.modules?.some((module) => modules.has(module))
+        ) {
+          return [];
+        }
+        const { slug, declaredAs } = element;
+        const from = "#src/" + element.path.slice(appSource.length).replace(/.ts$/, "");
+        // `notify-carrier` is held in `notifyCarrier`.
+        const field = slug.replaceAll(/-([a-z0-9])/g, (_, next: string) => next.toUpperCase());
+        return element.steps.map((step) => ({
+          slug,
+          method: step.method,
+          local: declaredAs,
+          from,
+          field,
+        }));
+      })
+      .toSorted((a, b) => `${a.slug}.${a.method}`.localeCompare(`${b.slug}.${b.method}`));
+  }, [index.data, path, appSource]);
 
   // The tables a database step can name, as the file would import them: a package's from the
   // package (`@repo/db`, as the reader resolves it), its application's from their file.
@@ -1050,6 +1089,7 @@ export function FilePane({
               events={events}
               tables={tables}
               workflows={workflows}
+              functions={functions}
               // While it merges, adding waits, as for an edit on its way: no part is refused for
               // it, and no refusal stays once it ends.
               waiting={visual.editing || mergeLocked}

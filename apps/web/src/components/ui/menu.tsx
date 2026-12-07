@@ -13,7 +13,8 @@ import { cn } from "#src/lib/utils";
 // popup takes a click outside it instead, which only closes it: never a row of the list under it.
 // The page still scrolls under it: the viewer scrolling it closes it, as it does a native select.
 
-const SURFACE =
+/** What a popup is drawn on: a menu, a popover, the code of an action at its row (P11). */
+export const SURFACE =
   "max-w-[calc(100vw-1rem)] rounded-lg border bg-popover text-sm text-popover-foreground shadow-xl outline-none motion-popup origin-(--transform-origin)";
 
 /**

@@ -315,13 +315,31 @@ export function useVisualEdits({
   // What the formatter said of the last edit, written as the writer wrote it.
   const [notice, setNotice] = useState<string>();
 
+  // The action of the chosen step chosen from its row (P11), by its place among its rows.
+  const [action, setAction] = useState<number>();
+
   const pick = (node: OutlineNode | undefined) => {
     setNotice(undefined);
+    setAction(undefined);
     serial.current += 1;
     setChosenRef(node && nodes ? { ...refOf(nodes, node), serial: serial.current } : undefined);
   };
-  const choose = (node: OutlineNode) =>
-    pick(chosen && nodeId(chosen) === nodeId(node) ? undefined : node);
+  /**
+   * Chooses a part, or takes it off when it is chosen; an action of a step chosen from its row opens
+   * the step's drawer on it, which stays as it is for another of its actions. The step's own row,
+   * an action of it chosen, chooses the step alone.
+   */
+  const choose = (node: OutlineNode, row?: number) => {
+    const same = chosen !== undefined && nodeId(chosen) === nodeId(node);
+    if (row === undefined) {
+      if (same && action !== undefined) setAction(undefined);
+      else pick(same ? undefined : node);
+    } else if (same && action === row) pick(undefined);
+    else {
+      if (!same) pick(node);
+      setAction(row);
+    }
+  };
   const close = () => pick(undefined);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -514,6 +532,8 @@ export function useVisualEdits({
     chosen,
     /** Changes only when another part is chosen: its drawer is drawn afresh. */
     serial: chosenRef?.serial,
+    /** The action of the chosen step chosen from its row, by its place among its rows. */
+    action: chosen ? action : undefined,
     choose,
     close,
     edit,

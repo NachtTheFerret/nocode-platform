@@ -7,6 +7,7 @@ import {
   type KeyedNode,
   type Location,
   type OutlineNode,
+  type StepAction,
   type Trigger,
   type Words,
 } from "@repo/element-index";
@@ -182,7 +183,7 @@ const conditionWords = ({ column, operator, value }: DbCondition) =>
  * What a database step says on its card: its table, then what a row must hold (`où id =
  * orderId et (status = "paid" ou total < 3)`) or how many columns an insert writes.
  */
-function databaseDetail(database: DbOperation) {
+export function databaseDetail(database: DbOperation) {
   const { where, values } = database;
   const conditions =
     where && "conditions" in where && where.conditions.length > 0
@@ -200,6 +201,15 @@ function databaseDetail(database: DbOperation) {
       ? `${count} ${count === 1 ? "valeur" : "valeurs"}`
       : undefined;
   return [tableOfStep(database), conditions ?? written].filter(Boolean).join(" · ");
+}
+
+/** « 3 actions »: what a step does, a query's check counted as an action of its own (P11). */
+export function actionCount(actions: readonly StepAction[]) {
+  const count = actions.reduce(
+    (total, action) => total + (action.kind === "database" && action.database.noRow ? 2 : 1),
+    0,
+  );
+  return `${count} action${count > 1 ? "s" : ""}`;
 }
 
 /** « ligne 12 », « lignes 12–18 ». */
@@ -234,6 +244,12 @@ export function describe(node: OutlineNode): {
           title: node.key,
           detail,
         };
+      }
+      if (node.actions?.length) {
+        // It does more than one thing (P11): an HTTP call among them makes it no « Appel HTTP ».
+        const [icon, type] =
+          node.does === "transaction" ? [Layers, "Transaction"] : [Code, "Étape de code"];
+        return { icon, type, title: node.key, detail: actionCount(node.actions) };
       }
       const [icon, type] =
         node.does === "http"

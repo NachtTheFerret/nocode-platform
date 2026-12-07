@@ -245,7 +245,7 @@ function NodeCard({ node, selection }: { node: OutlineNode; selection: Selection
           <span className="ml-auto flex-none text-[11.5px] text-muted-foreground">{type}</span>
         )}
       </span>
-      {node.kind === "step" && node.does === "http" && detail ? (
+      {node.kind === "step" && node.does === "http" && !node.actions && detail ? (
         <HttpLine detail={detail} />
       ) : node.kind === "if" && words ? (
         !inWords && (

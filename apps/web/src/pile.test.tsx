@@ -296,6 +296,16 @@ describe("the pile of a workflow", () => {
     expect(Math.abs(button.top + button.height / 2 - (line.top + line.height / 2))).toBeLessThan(4);
   });
 
+  it("ends a workflow started by hand without saying an event started it", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(CLOSE_ORDER);
+    const end = screen.getByText(/^Fin · pas de réponse/);
+    await expect.element(end).toHaveTextContent("Fin · pas de réponse (lancé à la main)");
+    await expect
+      .element(end)
+      .toHaveAttribute("title", "Lancé à la main : ce qu'il rend se lit dans son run.");
+  });
+
   it("shows what a workflow gives back as code, in the colours of the editor", async () => {
     setPreferences({ editorView: "pile" });
     const screen = await open(CLOSE_ORDER);

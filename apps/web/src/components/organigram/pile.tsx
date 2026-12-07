@@ -25,6 +25,7 @@ import {
 import {
   attemptsOf,
   describe,
+  endOf,
   firstLine,
   keyOfCondition,
   lines,
@@ -1008,7 +1009,7 @@ export function Pile({
     renamed,
     locked,
   };
-  const answers = workflow.trigger.type === "http";
+  const end = endOf(workflow.trigger);
   return (
     <div className="h-full overflow-auto">
       <ol
@@ -1030,16 +1031,9 @@ export function Pile({
           bare
         />
         <li className="flex min-h-10 items-center gap-2 pr-2 pl-[30px] text-[13px]">
-          <span
-            className="flex items-center gap-2"
-            title={
-              answers
-                ? "Lancé par HTTP : la réponse est ce que le workflow rend."
-                : "Lancé par un événement : personne n'attend de réponse."
-            }
-          >
+          <span className="flex items-center gap-2" title={end.title}>
             <Flag aria-hidden className="size-4 flex-none text-muted-foreground" />
-            {answers ? "Fin · la réponse part" : "Fin · pas de réponse (lancé par un événement)"}
+            {end.text}
           </span>
         </li>
       </ol>

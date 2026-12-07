@@ -2,6 +2,7 @@ import type { OutlineNode, PartPlace } from "@repo/element-index";
 import { Code, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { CodeText } from "#src/components/code-text";
 import { FormError } from "#src/components/form";
 import { describe, lines } from "#src/components/organigram/outline-words";
 import { type MakeEdit, type PartAt, PartSettings } from "#src/components/organigram/part-settings";
@@ -213,7 +214,12 @@ export function StepDrawer({
               }
               mono
             >
-              {detail}
+              {/* What it gives back is code: in the colours of the editor (lot 8 of the big test). */}
+              {node.kind === "return" && node.value ? (
+                <CodeText code={node.value} expression />
+              ) : (
+                detail
+              )}
             </Row>
           )}
           {!onEdit && node.kind === "step" && node.attempts !== undefined && (

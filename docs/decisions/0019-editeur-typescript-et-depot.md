@@ -259,6 +259,13 @@ accepté de le dire ainsi.
     lirait le mauvais événement sans que tsc le dise toujours : la liste est dans le README de
     `@repo/element-index`. L'onglet montre les champs de l'entrée, qui se changent dans le fichier
     de l'événement, et, après un changement, ceux de l'ancien que le nouveau n'a pas.
+  - **Les champs de l'entrée** (G3 du grand test, le 7 décembre 2026) : un tableau Champ, Type,
+    Tableau, Facultatif, Contraintes, une puce par contrainte, celles sur l'ensemble dessous. Ils
+    se lisent dans le zod du schéma, celui de l'événement ou celui du workflow, sans l'exécuter :
+    ce que le lecteur ne lit pas garde son code, un type `code` ou une règle nommée par sa
+    méthode. Les champs d'un objet le suivent à plat, chacun avec son chemin (`items[]`), pour que
+    le contrat de l'index, qui donne le schéma d'un événement, n'ait pas de récursion. En lecture
+    seule pour l'instant : le popover « Contraintes · champ » viendra avec un rédacteur de zod.
   - **En lecture seule** : le slug, par lequel les runs en cours et le journal connaissent le
     workflow ; la route d'un workflow HTTP, car dans une app générée `route` ne fait que la dire à
     l'API d'admin, et c'est le contrôleur de son module qui la sert. Changée dans les réglages

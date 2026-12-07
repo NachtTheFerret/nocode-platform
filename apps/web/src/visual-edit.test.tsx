@@ -3185,6 +3185,121 @@ describe("the settings and the documentation of a workflow (V2-workflow-reglages
     await expect.element(event).toHaveValue("order.shipped");
   });
 
+  it("shows each field of its own input: its type, whether a list or left out, its constraints (G3)", async () => {
+    chargeOrder = CHARGE.replace(
+      'import { Step } from "@repo/workflow";',
+      `import { Step } from "@repo/workflow";
+import { z } from "zod";
+
+const chargeInput = z
+  .object({
+    order_id: z.uuid(),
+    amount_cents: z.int().positive().max(500),
+    note: z.string().min(3).max(80).optional(),
+    lines: z
+      .array(z.object({ sku: z.string().regex(/^[A-Z]{3}$/), quantity: z.int().min(1) }))
+      .min(2),
+    priority: z.enum(["low", "high", "urgent"]),
+    day: z.iso.date().refine(isWorkday),
+    meta: z.record(z.string(), z.string()),
+  })
+  .refine((input) => input.lines.length < 100);`,
+    ).replace(
+      'route: { method: "POST", path: "/charge" },',
+      'route: { method: "POST", path: "/charge" },\n  input: chargeInput,',
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const fields = screen.getByRole("table", { name: "Champs de l'entrée" });
+    // Each row as its cells read: the constraints one by one.
+    const rows = () =>
+      [...fields.element().querySelectorAll("tbody tr")].map((row) =>
+        [...row.querySelectorAll("th, td")].map((cell, index) =>
+          index === 4
+            ? [...cell.querySelectorAll("li")].map((chip) => chip.textContent)
+            : cell.textContent,
+        ),
+      );
+    await expect
+      .poll(
+        () => [...fields.element().querySelectorAll("thead th")].map((th) => th.textContent),
+        SOON,
+      )
+      .toEqual(["Champ", "Type", "Tableau", "Facultatif", "Contraintes"]);
+    expect(rows()).toEqual([
+      ["order_id", "texte", "non", "non", ["uuid"]],
+      ["amount_cents", "nombre", "non", "non", ["> 0", "≤ 500", "entier"]],
+      ["note", "texte", "non", "oui", ["3–80 car."]],
+      ["lines", "objet", "oui", "non", ["2 éléments min."]],
+      // The fields of its objects, under its path.
+      ["lines[].sku", "texte", "non", "non", ["motif"]],
+      ["lines[].quantity", "nombre", "non", "non", ["≥ 1", "entier"]],
+      ["priority", "liste · 3 valeurs", "non", "non", []],
+      ["day", "texte", "non", "non", ["date", "code : isWorkday"]],
+      // What the reader does not read: its zod says what it is.
+      ["meta", "z.record(z.string(), z.string())", "non", "non", []],
+    ]);
+    // A chip that names code shows it on hover.
+    await expect.element(fields.getByText("motif")).toHaveAttribute("title", "/^[A-Z]{3}$/");
+    await expect
+      .element(fields.getByText("code : isWorkday"))
+      .toHaveAttribute("title", ".refine(isWorkday)");
+    // A rule on all of them, under the table.
+    const whole = screen.getByRole("group", { name: "Contraintes sur l'ensemble · 1" });
+    await expect.element(whole.getByText("code : refine")).toBeVisible();
+    // Read only: it still changes in the Code view.
+    await expect
+      .poll(() => screen.getByRole("region", { name: "Entrée" }).element().textContent, SOON)
+      .toContain("Son entrée se modifie dans la vue Code pour l'instant.");
+    expect(formatRequests).toBe(0);
+  });
+
+  it("shows the fields of the event that starts it with their type and constraints, when the index read its schema", async () => {
+    const at = { from: 0, to: 10, line: 1, endLine: 1 };
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf(
+          INDEXED.map((element) =>
+            element.kind === "event" && element.name === "order.paid"
+              ? {
+                  ...element,
+                  schema: {
+                    fields: [
+                      { name: "order_id", type: "text", format: "uuid", code: "z.uuid()", at },
+                      {
+                        name: "amount",
+                        type: "number",
+                        int: true,
+                        min: { value: 0, exclusive: true },
+                        code: "z.int().positive()",
+                        at,
+                      },
+                    ],
+                  },
+                }
+              : element,
+          ),
+        ),
+      ),
+    );
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const fields = screen.getByRole("table", { name: "Champs de l'entrée" });
+    const rows = () =>
+      [...fields.element().querySelectorAll("tbody tr")].map((row) => [
+        ...[...row.querySelectorAll("th, td")].slice(0, 4).map((cell) => cell.textContent),
+        [...row.querySelectorAll("li")].map((chip) => chip.textContent),
+      ]);
+    await expect.poll(rows, SOON).toEqual([
+      ["order_id", "texte", "non", "non", ["uuid"]],
+      ["amount", "nombre", "non", "non", ["> 0", "entier"]],
+    ]);
+    // Read only here: they change in the event's file.
+    await expect
+      .poll(() => screen.getByRole("region", { name: "Entrée" }).element().textContent, SOON)
+      .toContain("ses champs se changent dans son fichier");
+  });
+
   it("says the fields of the old event the new one has not: the code that reads them is to change", async () => {
     const screen = await open(PAY_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();

@@ -61,11 +61,16 @@ const DATABASE: ReadonlySet<Kind> = new Set(["read", "insert", "update"]);
 
 interface Item {
   kind: Kind;
+  /** Which it is in the menu: its kind, unless several items have it. */
+  id?: string;
   label: string;
   icon: LucideIcon;
   does: string;
   when: string;
 }
+
+/** Which an item is in the menu. */
+const idOf = (item: Item) => item.id ?? item.kind;
 
 /**
  * What the menu offers, in the groups of P7: each kind the writer adds. Calling a function or a
@@ -423,7 +428,7 @@ export function AddPartMenu({
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState<Kind>();
+  const [active, setActive] = useState<string>();
   const [eventName, setEventName] = useState<string>();
   const [tableName, setTableName] = useState<string>();
   const [error, setError] = useState<string>();
@@ -444,11 +449,11 @@ export function AddPartMenu({
 
   // What each kind would write here: once per reading of the code, and per event or table chosen.
   const previews = useMemo(() => {
-    const all = new Map<Kind, AddPreview>();
+    const all = new Map<string, AddPreview>();
     for (const group of CATALOGUE) {
       for (const item of group.items) {
         const part = partOf(item.kind, event, table);
-        all.set(item.kind, typeof part === "string" ? { refused: part } : preview(part));
+        all.set(idOf(item), typeof part === "string" ? { refused: part } : preview(part));
       }
     }
     return all;
@@ -459,7 +464,7 @@ export function AddPartMenu({
   const groups = CATALOGUE.map((group) => ({
     label: group.label,
     items: group.items.filter((item) => {
-      const found = previews.get(item.kind);
+      const found = previews.get(idOf(item));
       return (
         found !== undefined &&
         !("refused" in found) &&
@@ -471,18 +476,18 @@ export function AddPartMenu({
   const left = new Map<string, string[]>();
   for (const group of CATALOGUE) {
     for (const item of group.items) {
-      const found = previews.get(item.kind);
+      const found = previews.get(idOf(item));
       if (found && "refused" in found) {
         left.set(found.refused, [...(left.get(found.refused) ?? []), item.label]);
       }
     }
   }
-  const current = shown.find((item) => item.kind === active) ?? shown[0];
-  const currentPreview = current && previews.get(current.kind);
-  const optionId = (kind: Kind) => `${id}-${kind}`;
+  const current = shown.find((item) => idOf(item) === active) ?? shown[0];
+  const currentPreview = current && previews.get(idOf(current));
+  const optionId = (item: Item) => `${id}-${idOf(item)}`;
 
   const add = async (item: Item | undefined) => {
-    const found = item && previews.get(item.kind);
+    const found = item && previews.get(idOf(item));
     if (!found || "refused" in found || busy || waiting) return;
     setBusy(true);
     setError(undefined);
@@ -503,8 +508,8 @@ export function AddPartMenu({
     const index = current ? shown.indexOf(current) : -1;
     const next = shown[(index + by + shown.length) % shown.length];
     if (next) {
-      setActive(next.kind);
-      document.getElementById(optionId(next.kind))?.scrollIntoView({ block: "nearest" });
+      setActive(idOf(next));
+      document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" });
     }
   };
   const onKeyDown = (keyed: KeyboardEvent<HTMLInputElement>) => {
@@ -548,7 +553,7 @@ export function AddPartMenu({
               aria-label="Filtrer les éléments"
               aria-expanded
               aria-controls={`${id}-list`}
-              aria-activedescendant={current ? optionId(current.kind) : undefined}
+              aria-activedescendant={current ? optionId(current) : undefined}
               aria-autocomplete="list"
               value={query}
               placeholder="Filtrer : un nom, ou ce qu'il fait"
@@ -593,12 +598,12 @@ export function AddPartMenu({
                   return (
                     // A press on an option adds it; the field keeps the focus, and the keys.
                     <div
-                      key={item.kind}
-                      id={optionId(item.kind)}
+                      key={idOf(item)}
+                      id={optionId(item)}
                       role="option"
                       aria-selected={chosen}
                       aria-disabled={busy || waiting || undefined}
-                      onPointerMove={() => setActive(item.kind)}
+                      onPointerMove={() => setActive(idOf(item))}
                       onMouseDown={(press) => press.preventDefault()}
                       onClick={() => void add(item)}
                       className={cn(

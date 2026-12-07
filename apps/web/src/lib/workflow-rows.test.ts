@@ -220,6 +220,7 @@ describe("the groups of the workflows", () => {
       trigger: "Planifié",
       version: 3,
       older: 1,
+      versions: [3, 1],
       enabled: false,
     });
   });

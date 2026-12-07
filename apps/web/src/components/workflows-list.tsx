@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Activity, AppWindow, Server } from "lucide-react";
+import { Activity as ActivityIcon, AppWindow, CodeXml, Server } from "lucide-react";
 import { Fragment, useId } from "react";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
@@ -8,15 +8,16 @@ import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
 import { type BarLanguage, QueryBar } from "#src/components/query-bar";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
-import { STATUS_TEXT } from "#src/components/status";
+import { statusClass } from "#src/components/status";
 import { Time } from "#src/components/time";
+import { buttonVariants } from "#src/components/ui/button";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { byGroup, filedBy } from "#src/lib/application-groups";
 import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
-import { countOf, formatCount } from "#src/lib/format";
-import { type EnvironmentPlace, runsLink, workflowLink } from "#src/lib/links";
+import { countOf } from "#src/lib/format";
+import { type EnvironmentPlace, projectEditorLink, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
 import {
@@ -52,7 +53,7 @@ function workflowBar(applications: { slug: string; name: string }[]): BarLanguag
   return {
     keys: [
       { word: "application", icon: AppWindow, hint: "Application qui le décrit" },
-      { word: "état", icon: Activity, hint: "Ce qu'il a fait" },
+      { word: "état", icon: ActivityIcon, hint: "Ce qu'il a fait" },
     ],
     values: (key) =>
       key === "application"
@@ -268,6 +269,7 @@ export function WorkflowsList({
           <WorkflowRows
             groups={shown}
             place={place}
+            editor={{ project: project.slug, branch: environment.branch ?? undefined }}
             heads={
               described ? { environment, health: health.data, failed: health.isError } : undefined
             }
@@ -295,15 +297,18 @@ export function WorkflowRows({
   groups,
   place,
   heads,
+  editor,
 }: {
   groups: WorkflowGroup[];
   place: EnvironmentPlace;
   heads?: GroupHeads | undefined;
+  /** Where each row opens its file; no editor column without it. */
+  editor?: EditorPlace | undefined;
 }) {
   return (
     <>
-      <WorkflowsTable groups={groups} place={place} heads={heads} />
-      <WorkflowCards groups={groups} place={place} headed={heads !== undefined} />
+      <WorkflowsTable groups={groups} place={place} heads={heads} editor={editor} />
+      <WorkflowCards groups={groups} place={place} headed={heads !== undefined} editor={editor} />
     </>
   );
 }
@@ -343,55 +348,100 @@ function GroupHead({
   );
 }
 
-/** Its runs of 24 h, its failures and the last one, or « dans la requête ». */
-function RunsCells({ row, place }: { row: WorkflowRow; place: EnvironmentPlace }) {
+/** A count of the activity of a workflow: a pill in the colours of a status. */
+const PILL =
+  "inline-flex h-5 items-center rounded-full px-2 text-xs whitespace-nowrap tabular-nums underline-offset-4";
+const RUNS = statusClass("running");
+const FAILED = statusClass("failed");
+const ZERO = "bg-muted text-muted-foreground";
+
+/**
+ * What it did in the last hours (P13 B of the big test, until the statistics of the admin API draw
+ * them hour by hour): its runs and its failures as two pills, each leading to them, and when it
+ * last failed; « dans la requête » for a workflow that runs in the request that calls it.
+ */
+function Activity({ row, place }: { row: WorkflowRow; place: EnvironmentPlace }) {
   if (row.inRequest) {
-    return (
-      <>
-        <td className="px-3 py-2 text-right text-xs text-muted-foreground">dans la requête</td>
-        <td className="px-3 py-2 text-right text-muted-foreground">—</td>
-      </>
-    );
+    return <span className="text-xs text-muted-foreground">dans la requête</span>;
   }
+  if (!row.recent) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  const { hours, runs, failed } = row.recent;
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <Link
+        {...runsLink(place, { workflow: row.slug })}
+        aria-label={`${countOf(runs, "run")} de ${row.slug} en ${hours} h`}
+        className={cn(PILL, "hit-area hover:underline", runs > 0 ? [RUNS.tint, RUNS.text] : ZERO)}
+      >
+        {countOf(runs, "run")}
+      </Link>
+      {failed > 0 ? (
+        <>
+          <Link
+            {...runsLink(place, { workflow: row.slug, status: "failed" })}
+            aria-label={`${countOf(failed, "échec")} de ${row.slug} en ${hours} h`}
+            className={cn(PILL, "hit-area hover:underline", FAILED.tint, FAILED.text)}
+          >
+            {countOf(failed, "échec")}
+          </Link>
+          {row.lastFailedAt && (
+            <span className="text-xs whitespace-nowrap text-muted-foreground">
+              dernier <Time value={row.lastFailedAt} />
+            </span>
+          )}
+        </>
+      ) : (
+        <span className={cn(PILL, ZERO)}>0 échec</span>
+      )}
+    </span>
+  );
+}
+
+/** Its version, and how many more it has: which, on hover. */
+function Version({ row }: { row: WorkflowRow }) {
+  const others = row.versions
+    .filter((version) => version !== row.version)
+    .map((version) => `v${version}`)
+    .join(", ");
   return (
     <>
-      <td className="px-3 py-2 text-right font-mono">
-        {row.recent ? (
-          <Link
-            {...runsLink(place, { workflow: row.slug })}
-            aria-label={`${countOf(row.recent.runs, "run")} de ${row.slug} en ${row.recent.hours} h`}
-            className={cn("hit-area", textLink)}
-          >
-            {formatCount(row.recent.runs)}
-          </Link>
-        ) : (
-          "—"
-        )}
-      </td>
-      <td className="px-3 py-2 text-right">
-        {row.recent && row.recent.failed > 0 ? (
-          <span className="inline-flex flex-wrap items-baseline justify-end gap-x-1.5">
-            {row.lastFailedAt && (
-              <span className="text-xs text-muted-foreground">
-                <Time value={row.lastFailedAt} />
-              </span>
-            )}
-            <Link
-              {...runsLink(place, { workflow: row.slug, status: "failed" })}
-              aria-label={`${countOf(row.recent.failed, "échec")} de ${row.slug} en ${row.recent.hours} h`}
-              className={cn(
-                "hit-area font-mono underline-offset-4 hover:underline",
-                STATUS_TEXT.failed,
-              )}
-            >
-              {formatCount(row.recent.failed)}
-            </Link>
-          </span>
-        ) : (
-          <span className="font-mono">{row.recent ? "0" : "—"}</span>
-        )}
-      </td>
+      v{row.version}
+      {row.older > 0 && (
+        <span
+          title={`Autres versions : ${others}`}
+          className="ml-1 cursor-help text-xs text-muted-foreground underline decoration-dotted underline-offset-2"
+        >
+          <span aria-hidden>+{row.older}</span>
+          <span className="sr-only"> (autres versions : {others})</span>
+        </span>
+      )}
     </>
+  );
+}
+
+/** Where a row opens the file of its workflow in the editor: the project, the branch. */
+export interface EditorPlace {
+  project: string;
+  /** The branch the environment runs, when the tool knows it; the default branch otherwise. */
+  branch: string | undefined;
+}
+
+/** The icon that opens the file of a workflow in the editor, on the branch of the environment. */
+function EditorLink({ row, editor }: { row: WorkflowRow; editor: EditorPlace }) {
+  return (
+    <Link
+      {...projectEditorLink(editor.project, { branch: editor.branch, workflow: row.slug })}
+      aria-label={`Ouvrir ${row.slug} dans l'éditeur`}
+      title="Ouvrir dans l'éditeur"
+      className={cn(
+        buttonVariants({ variant: "ghost", size: "icon-xs" }),
+        "hit-area text-muted-foreground",
+      )}
+    >
+      <CodeXml aria-hidden className="size-4" />
+    </Link>
   );
 }
 
@@ -429,12 +479,15 @@ function WorkflowsTable({
   groups,
   place,
   heads,
+  editor,
 }: {
   groups: WorkflowGroup[];
   place: EnvironmentPlace;
   heads: GroupHeads | undefined;
+  editor: EditorPlace | undefined;
 }) {
   const wide = "hidden @5xl/page:table-cell";
+  const columns = editor ? 7 : 6;
   return (
     <div className="hidden min-w-0 overflow-x-auto rounded-xl border @3xl/page:block">
       <table aria-label="Workflows" className="w-full text-sm">
@@ -449,11 +502,8 @@ function WorkflowsTable({
             <th scope="col" className={cn("px-3 py-2 font-medium", wide)}>
               Version
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">
-              Runs 24 h
-            </th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">
-              Échecs 24 h
+            <th scope="col" className="px-3 py-2 font-medium">
+              Activité 24 h
             </th>
             <th scope="col" className={cn("px-3 py-2 font-medium", wide)}>
               Dernier run
@@ -461,6 +511,11 @@ function WorkflowsTable({
             <th scope="col" className="px-3 py-2 font-medium">
               État
             </th>
+            {editor && (
+              <th scope="col" className="w-0 px-3 py-2">
+                <span className="sr-only">Éditeur</span>
+              </th>
+            )}
           </tr>
         </thead>
         {groups.map((group) => {
@@ -469,7 +524,11 @@ function WorkflowsTable({
             <tbody key={group.application?.id ?? "rest"}>
               {heads && (
                 <tr className="border-b bg-muted/30">
-                  <th scope="colgroup" colSpan={7} className="px-4 py-2 text-left font-normal">
+                  <th
+                    scope="colgroup"
+                    colSpan={columns}
+                    className="px-4 py-2 text-left font-normal"
+                  >
                     <GroupHead group={group} heads={heads} />
                   </th>
                 </tr>
@@ -480,7 +539,7 @@ function WorkflowsTable({
                     <tr className="border-b">
                       <th
                         scope="colgroup"
-                        colSpan={7}
+                        colSpan={columns}
                         className="px-4 pt-3 pb-1 text-left font-mono text-xs font-normal text-muted-foreground"
                       >
                         {module ?? "racine"}
@@ -502,12 +561,11 @@ function WorkflowsTable({
                       </th>
                       <td className="px-3 py-2 text-muted-foreground">{row.trigger}</td>
                       <td className={cn("px-3 py-2 font-mono whitespace-nowrap", wide)}>
-                        v{row.version}
-                        {row.older > 0 && (
-                          <span className="ml-1 text-xs text-muted-foreground">+{row.older}</span>
-                        )}
+                        <Version row={row} />
                       </td>
-                      <RunsCells row={row} place={place} />
+                      <td className="px-3 py-2">
+                        <Activity row={row} place={place} />
+                      </td>
                       <td className={cn("px-3 py-2 whitespace-nowrap text-muted-foreground", wide)}>
                         {row.inRequest ? (
                           "—"
@@ -520,6 +578,11 @@ function WorkflowsTable({
                       <td className="px-3 py-2">
                         <State row={row} />
                       </td>
+                      {editor && (
+                        <td className="px-3 py-2 text-right">
+                          <EditorLink row={row} editor={editor} />
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </Fragment>
@@ -537,10 +600,12 @@ function WorkflowCards({
   groups,
   place,
   headed,
+  editor,
 }: {
   groups: WorkflowGroup[];
   place: EnvironmentPlace;
   headed: boolean;
+  editor: EditorPlace | undefined;
 }) {
   return (
     <div className="flex flex-col gap-4 @3xl/page:hidden">
@@ -578,39 +643,17 @@ function WorkflowCards({
                         >
                           {row.slug}
                         </Link>
-                        <span className="font-mono">v{row.version}</span>
+                        <span className="font-mono">
+                          <Version row={row} />
+                        </span>
                         <span className="ml-auto">
                           <State row={row} />
                         </span>
+                        {editor && <EditorLink row={row} editor={editor} />}
                       </span>
                       {row.name !== row.slug && <span>{row.name}</span>}
                       <span>{row.trigger}</span>
-                      {row.inRequest ? (
-                        <span>dans la requête</span>
-                      ) : row.recent ? (
-                        <span>
-                          <Link
-                            {...runsLink(place, { workflow: row.slug })}
-                            className={cn("hit-area", sentenceLink)}
-                          >
-                            {countOf(row.recent.runs, "run")} en {row.recent.hours} h
-                          </Link>
-                          {row.recent.failed > 0 && (
-                            <>
-                              {", "}
-                              <Link
-                                {...runsLink(place, { workflow: row.slug, status: "failed" })}
-                                className={cn(
-                                  "hit-area underline underline-offset-4",
-                                  STATUS_TEXT.failed,
-                                )}
-                              >
-                                {countOf(row.recent.failed, "échec")}
-                              </Link>
-                            </>
-                          )}
-                        </span>
-                      ) : null}
+                      <Activity row={row} place={place} />
                     </li>
                   ))}
                 </Fragment>

@@ -67,6 +67,10 @@ export function triggerText(trigger: Trigger | string | undefined) {
   }
 }
 
+/** The numbers of versions, the newest first. */
+const newestFirst = (versions: { version: number }[]) =>
+  versions.map((item) => item.version).toSorted((a, b) => b - a);
+
 /** A workflow of the environment, as a row of the page says it. */
 export interface WorkflowRow {
   slug: string;
@@ -77,6 +81,8 @@ export interface WorkflowRow {
   version: number;
   /** Versions besides the current one. */
   older: number;
+  /** Its versions, the newest first. */
+  versions: number[];
   /** Runs inside the request that triggers it: none to count. */
   inRequest: boolean;
   /** Its runs of the last hours, and those that failed; null when the reader does not count them. */
@@ -188,6 +194,7 @@ export function workflowGroups({
             trigger: triggerText(current?.trigger),
             version: workflow.version,
             older: Math.max(0, workflow.versions.length - 1),
+            versions: newestFirst(workflow.versions),
             inRequest: workflow.inRequest,
             ...factsOf(workflow.slug),
           } satisfies WorkflowRow,
@@ -221,6 +228,7 @@ export function workflowGroups({
       trigger: triggerText(currentReadTriggerOf(item)),
       version: item.currentVersion,
       older: Math.max(0, item.versions.length - 1),
+      versions: newestFirst(item.versions),
       inRequest: false,
       ...factsOf(item.slug),
     }));

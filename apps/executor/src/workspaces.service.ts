@@ -39,6 +39,12 @@ import { defaultWorkspacesDir, repositoryAround } from "#src/workspaces-dir";
 /** The largest file the editor gets: larger ones are refused. */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
+/**
+ * The largest file whose bytes the console gets, to show an image or download a file: more than
+ * the editor's, as a binary file is not typed in. Sent in base64, a third larger.
+ */
+export const MAX_RAW_BYTES = 20 * 1024 * 1024;
+
 /** The most files a migrations job commits at once: drizzle-kit writes two per migration. */
 const MAX_MIGRATION_FILES = 1000;
 /** What the element index reads of a branch: its element files and modules, each this small. */
@@ -1038,6 +1044,15 @@ ${read}`,
     return this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       return { branch, ...(await repository.readFile(branch, path, MAX_FILE_BYTES)) };
+    });
+  }
+
+  /** The bytes of a file of a branch, whatever they hold, in base64: an image, a download. */
+  raw(projectId: string, branch: string, path: string) {
+    return this.locks.run(projectId, async () => {
+      const { repository } = await this.repository(projectId);
+      const { bytes, ...blob } = await repository.readBlob(branch, path, MAX_RAW_BYTES);
+      return { branch, ...blob, content: bytes.toString("base64") };
     });
   }
 

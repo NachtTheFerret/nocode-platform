@@ -249,6 +249,15 @@ export class WorkspacesController {
     return this.workspaces.file(projectId, query.branch, query.path);
   }
 
+  /** The bytes of a file, in base64, for the console to show an image or download a file. */
+  @Get("raw")
+  readRaw(
+    @Param("projectId") projectId: string,
+    @Query({ schema: readSchema }) query: z.output<typeof readSchema>,
+  ) {
+    return this.workspaces.raw(projectId, query.branch, query.path);
+  }
+
   @Post("commits")
   @HttpCode(201)
   commit(

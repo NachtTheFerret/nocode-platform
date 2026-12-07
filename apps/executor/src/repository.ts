@@ -311,6 +311,27 @@ export class Repository {
    * the repository in the image; the answers hold all the same.
    */
   async readFile(branch: string, path: string, maxBytes: number) {
+    const { bytes, ...blob } = await this.readBlob(branch, path, maxBytes);
+    let content: string | null = null;
+    if (!bytes.subarray(0, 8000).includes(0)) {
+      try {
+        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        content = null;
+      }
+    }
+    return {
+      ...blob,
+      encoding: content === null ? ("binary" as const) : ("utf-8" as const),
+      content,
+    };
+  }
+
+  /**
+   * The bytes of a file on a branch, whatever they hold, with its blob, its size and the head's
+   * commit: read as `readFile` reads them, in one git process, never past `maxBytes`.
+   */
+  async readBlob(branch: string, path: string, maxBytes: number) {
     const file = repoPath(path);
     const ref = `refs/heads/${branchName(branch)}^{commit}`;
     let read: { head: string; sha: string; size: number; bytes: Buffer } | undefined;
@@ -340,22 +361,7 @@ export class Repository {
     });
     if (read === undefined) throw new Error(`git cat-file did not read ${file}`);
     const { head, sha, size, bytes } = read;
-    let content: string | null = null;
-    if (!bytes.subarray(0, 8000).includes(0)) {
-      try {
-        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      } catch {
-        content = null;
-      }
-    }
-    return {
-      path: file,
-      sha,
-      size,
-      commit: head,
-      encoding: content === null ? ("binary" as const) : ("utf-8" as const),
-      content,
-    };
+    return { path: file, sha, size, commit: head, bytes };
   }
 
   /**

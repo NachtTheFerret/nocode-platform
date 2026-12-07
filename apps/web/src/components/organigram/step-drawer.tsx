@@ -1,6 +1,6 @@
-import { blockCode, type OutlineNode, type PartPlace } from "@repo/element-index";
+import { blockCode, methodCode, type OutlineNode, type PartPlace } from "@repo/element-index";
 import { Code, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CodeText } from "#src/components/code-text";
 import { FormError } from "#src/components/form";
@@ -12,6 +12,7 @@ import { ActionList, actionRows, hasActions } from "#src/components/organigram/s
 import { Button } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
 import { IconButton } from "#src/components/ui/icon-button";
+import { Segmented } from "#src/components/ui/segmented";
 import { cn } from "#src/lib/utils";
 
 /** The parts whose settings the drawer writes. */
@@ -24,6 +25,14 @@ const SETTINGS = new Set<OutlineNode["kind"]>([
   "group",
   "code",
 ]);
+
+/** How the drawer shows a database step: the form of its query, or the code of its method. */
+type View = "form" | "code";
+
+const VIEWS: { value: View; label: string }[] = [
+  { value: "form", label: "Formulaire" },
+  { value: "code", label: "Code" },
+];
 
 type Branch = Extract<PartPlace, { first: number }>["branch"];
 
@@ -165,6 +174,30 @@ export function StepDrawer({
   const addsAfter = !undoing && node.kind !== "return" && node.kind !== "fail";
   const inside = placesIn(node);
   const disabled = readOnly !== undefined || locked;
+  // The code of a step written as a method (F-tiroirs-donnees): a database step shows it in
+  // place of the form of its query, on its « Code » side; a step whose method no form says shows
+  // it as a block of code. An HTTP step keeps its form alone.
+  const methodAt = node.kind === "step" ? node.method : undefined;
+  const shown = useMemo(
+    () => (text !== undefined && methodAt ? methodCode(text, methodAt) : undefined),
+    [text, methodAt],
+  );
+  const [view, setView] = useState<View>("form");
+  const query = node.kind === "step" && node.database !== undefined && shown !== undefined;
+  const noForm =
+    node.kind === "step" &&
+    shown !== undefined &&
+    node.database === undefined &&
+    !(node.request && !node.calls);
+  const methodField =
+    onEdit && shown !== undefined ? (
+      <CodeBlockField
+        current={shown}
+        editOf={(code) => ({ kind: "method", ...part, code })}
+        disabled={disabled}
+        onEdit={onEdit}
+      />
+    ) : undefined;
   const remove = async () => {
     if (!onEdit) return;
     setRemoving(true);
@@ -201,6 +234,16 @@ export function StepDrawer({
           (SETTINGS.has(node.kind) ||
             (values && hasValues(node) && !(node.kind === "if" && readOnly !== undefined))) && (
             <section aria-label="Réglages" className="flex flex-col gap-4">
+              {query && (
+                <Segmented
+                  label="Vue de l'étape"
+                  size="sm"
+                  value={view}
+                  options={VIEWS}
+                  className="self-start"
+                  onChange={setView}
+                />
+              )}
               {readOnly !== undefined && (
                 <p className="text-xs text-muted-foreground">Lecture seule : {readOnly}.</p>
               )}
@@ -212,8 +255,10 @@ export function StepDrawer({
                   readOnly={readOnly !== undefined}
                   disabled={disabled}
                   onEdit={onEdit}
+                  queryCode={query && view === "code" ? methodField : undefined}
                 />
               )}
+              {noForm && methodField}
               {node.kind === "code" ? (
                 text !== undefined && (
                   // Its code in colour, written in its place (lot 8 of the big test).

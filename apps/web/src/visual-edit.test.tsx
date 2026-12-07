@@ -3358,6 +3358,84 @@ export class ChargeOrderWorkflow {
     expect(formats.at(-1)).toContain('import { and, eq } from "drizzle-orm";');
     expect(formats).toHaveLength(4);
   });
+
+  it("shows a step as its form or as its code, and writes the code of its method", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    const views = drawer.getByRole("group", { name: "Vue de l'étape" });
+    await expect
+      .element(views.getByRole("button", { name: "Formulaire" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(drawer.getByRole("region", { name: "Où" })).toBeVisible();
+
+    // Its code is that of its method, between its braces, in place of the form.
+    await views.getByRole("button", { name: "Code" }).click();
+    const field = drawer.getByRole("textbox", { name: "Code" });
+    await expect
+      .element(field)
+      .toHaveValue(
+        'await this.db.update(ordersTable).set({ status: "paid" }).where(eq(ordersTable.id, orderId));',
+      );
+    expect(drawer.getByRole("region", { name: "Où" }).query()).toBeNull();
+    await field.fill(
+      'await this.db.update(ordersTable).set({ status: "shipped" }).where(eq(ordersTable.id, orderId));',
+    );
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        '  async mark(orderId: string) {\n    await this.db.update(ordersTable).set({ status: "shipped" }).where(eq(ordersTable.id, orderId));\n  }',
+      );
+    // Still a query the form reads: back on it, the value written is there.
+    await views.getByRole("button", { name: "Formulaire" }).click();
+    await expect
+      .element(
+        drawer
+          .getByRole("region", { name: "Valeurs" })
+          .getByRole("group", { name: "status", exact: true })
+          .getByRole("textbox"),
+        SOON,
+      )
+      .toHaveValue("shipped");
+
+    // Code that is no query: the step is code, and its drawer keeps its code, with no form.
+    await views.getByRole("button", { name: "Code" }).click();
+    await field.fill("console.log(orderId);");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    const code = screen.getByRole("complementary", { name: "mark · Transaction" });
+    await expect.element(code, SOON).toBeVisible();
+    await expect
+      .element(code.getByRole("textbox", { name: "Code" }))
+      .toHaveValue("console.log(orderId);");
+    expect(code.getByRole("group", { name: "Vue de l'étape" }).query()).toBeNull();
+  });
+
+  it("refuses an empty method, and says why", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^order Lire une ligne/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "order · Lire une ligne" });
+    await drawer
+      .getByRole("group", { name: "Vue de l'étape" })
+      .getByRole("button", { name: "Code" })
+      .click();
+    const field = drawer.getByRole("textbox", { name: "Code" });
+    await expect.element(field).toHaveValue(`const [orderRow] = await this.db
+  .select()
+  .from(ordersTable)
+  .where(eq(ordersTable.id, orderId))
+  .limit(1);
+if (!orderRow) {
+  throw new WorkflowError(404, "Unknown order");
+}
+return orderRow;`);
+    await field.fill("  ");
+    (field.element() as HTMLElement).blur();
+    await expect
+      .element(drawer.getByRole("alert"), SOON)
+      .toHaveTextContent("Le code d'une étape ne peut pas être vide : supprimez-la.");
+    expect(formats).toEqual([]);
+  });
 });
 
 describe("the settings and the documentation of a workflow (V2-workflow-reglages)", () => {

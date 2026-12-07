@@ -1006,7 +1006,7 @@ describe("adding, removing and renaming parts", () => {
     await screen.getByRole("button", { name: /^Essayer/ }).click();
     await screen.getByRole("button", { name: "Dans Toujours" }).click();
     await screen
-      .getByRole("dialog", { name: "Ajouter dans Toujours de Essayer" })
+      .getByRole("dialog", { name: "Ajouter dans Toujours d'Essayer" })
       .getByRole("option", { name: "Étape de code", exact: true })
       .click();
     await expect.poll(code, SOON).toContain("} finally {\n        await this.runCode();\n      }");

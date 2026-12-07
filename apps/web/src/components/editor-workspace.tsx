@@ -1,6 +1,7 @@
+import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
 import { GitCommitHorizontal } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useListDrafts } from "#src/api/generated/api";
 import type { Project, Repository } from "#src/api/generated/api.schemas";
@@ -12,17 +13,37 @@ import { FilePane } from "#src/components/file-pane";
 import { QueryState } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
 import { repositoryRefusal } from "#src/components/repository-settings";
+import { SearchPanel, type SearchRequest } from "#src/components/search-panel";
 import { TestMode } from "#src/components/test-mode/test-mode";
 import { Button } from "#src/components/ui/button";
+import { TabList } from "#src/components/ui/page-tabs";
 import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
 import { foldersAbove, languageOf } from "#src/lib/files";
+import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { projectEditorLink } from "#src/lib/links";
 import { cn } from "#src/lib/utils";
 
 const WORDS = { added: "ajouté", modified: "modifié", deleted: "supprimé" } as const;
+
+/** What the lower part of the explorer shows: the tree of the files, or the search in them. */
+type Side = "files" | "search";
+const SIDES: { value: Side; label: string }[] = [
+  { value: "files", label: "Fichiers" },
+  { value: "search", label: "Rechercher" },
+];
+
+/** The text selected in the code, if it is one line a search takes; undefined otherwise. */
+function selectedInCode() {
+  const selection = window.getSelection();
+  const node = selection?.anchorNode;
+  const element = node instanceof Element ? node : node?.parentElement;
+  if (!selection || !element?.closest(".cm-editor")) return undefined;
+  const text = selection.toString();
+  return text !== "" && !text.includes("\n") && text.length <= 200 ? text : undefined;
+}
 
 /**
  * The editor of a branch: the tree of its files beside the file open, its drafts marked, and the
@@ -60,6 +81,24 @@ export function EditorWorkspace({
   // Each draft of the open file given up in Changements: the pane shows the file as read again.
   const [discards, setDiscards] = useState(0);
   const branchId = useId();
+  const [side, setSide] = useState<Side>("files");
+  const [searchRequest, setSearchRequest] = useState<SearchRequest>();
+  // Ctrl Maj E: the tree takes the focus once it shows.
+  const [treeRequest, setTreeRequest] = useState(0);
+  const filesPanel = useRef<HTMLDivElement>(null);
+  useShortcut(KEYMAP.searchFiles, () => {
+    const text = selectedInCode();
+    setSide("search");
+    setSearchRequest((current) => ({ id: (current?.id ?? 0) + 1, text }));
+  });
+  useShortcut(KEYMAP.explorer, () => {
+    setSide("files");
+    setTreeRequest((count) => count + 1);
+  });
+  useEffect(() => {
+    if (treeRequest === 0) return;
+    filesPanel.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus();
+  }, [treeRequest]);
   // From the first file of code opened: one TypeScript for the files of the branch.
   const languageServer = useLanguageServer(
     project.id,
@@ -84,6 +123,10 @@ export function EditorWorkspace({
       { kind: draft.kind, attention: draft.stale || draft.conflicted },
     ]),
   );
+  // The drafts as they stand, and the head under them: the search is done again when they change.
+  const stamp = drafts.data
+    ? [drafts.data.head, ...list.map((draft) => `${draft.path}@${draft.updatedAt}`)].join("|")
+    : "";
   const workspace = repository.workspace!;
   // A protected environment's branch: read only, as git hosts make it.
   const protectedBy = project.environments.find(
@@ -146,24 +189,52 @@ export function EditorWorkspace({
             <p className="text-xs text-destructive">{draftsFailed}</p>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          <FileExplorer
-            projectId={project.id}
-            branch={branch}
-            selected={path}
-            marks={marks}
-            expanded={expanded}
-            onToggle={(folder, open) =>
-              setExpanded((current) => {
-                const next = new Set(current);
-                if (open) next.add(folder);
-                else next.delete(folder);
-                return next;
-              })
-            }
-            onOpen={onOpen}
-          />
-        </div>
+        <Tabs.Root
+          value={side}
+          onValueChange={(next) => setSide(next as Side)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <TabList label="Volets de l'explorateur" tabs={SIDES} className="shrink-0 px-1" />
+          {/* Both stay mounted: the tree keeps its place, the search its text and its lines. */}
+          <Tabs.Panel
+            ref={filesPanel}
+            value="files"
+            keepMounted
+            tabIndex={-1}
+            className="min-h-0 flex-1 overflow-auto outline-none"
+          >
+            <FileExplorer
+              projectId={project.id}
+              branch={branch}
+              selected={path}
+              marks={marks}
+              expanded={expanded}
+              onToggle={(folder, open) =>
+                setExpanded((current) => {
+                  const next = new Set(current);
+                  if (open) next.add(folder);
+                  else next.delete(folder);
+                  return next;
+                })
+              }
+              onOpen={onOpen}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel
+            value="search"
+            keepMounted
+            tabIndex={-1}
+            className="flex min-h-0 flex-1 flex-col outline-none"
+          >
+            <SearchPanel
+              projectId={project.id}
+              branch={branch}
+              stamp={stamp}
+              request={searchRequest}
+              onOpen={onOpen}
+            />
+          </Tabs.Panel>
+        </Tabs.Root>
       </nav>
       <section
         aria-label={test ? "Mode test" : "Éditeur"}

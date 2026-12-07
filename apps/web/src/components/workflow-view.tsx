@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Ban, Hourglass } from "lucide-react";
+import { Ban, CodeXml, Hourglass } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
@@ -17,6 +17,7 @@ import { RouteDoc, routeOf } from "#src/components/routes";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { RunStatusLabel, STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
+import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
 import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
@@ -26,6 +27,7 @@ import {
   applicationLink,
   type EnvironmentPlace,
   fluxLink,
+  projectEditorLink,
   runLink,
   runsLink,
   workflowLink,
@@ -379,37 +381,50 @@ export function WorkflowView({
 
   return (
     <>
-      <div className="flex flex-col gap-1">
-        <PageHeading className="font-mono">{slug}</PageHeading>
-        {name !== slug && <p className="text-muted-foreground">{name}</p>}
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          {row && (
-            <Link
-              {...applicationLink(place, row.application.slug)}
-              className={cn("hit-area", textLink)}
-            >
-              {row.application.name}
-            </Link>
-          )}
-          {described?.module && (
-            <span className="font-mono text-xs text-muted-foreground">
-              module {described.module}
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+          <PageHeading className="font-mono">{slug}</PageHeading>
+          {name !== slug && <p className="text-muted-foreground">{name}</p>}
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {row && (
+              <Link
+                {...applicationLink(place, row.application.slug)}
+                className={cn("hit-area", textLink)}
+              >
+                {row.application.name}
+              </Link>
+            )}
+            {described?.module && (
+              <span className="font-mono text-xs text-muted-foreground">
+                module {described.module}
+              </span>
+            )}
+            <span className="text-muted-foreground">
+              {durable ? "Durable : chaque lancement est un run" : "Dans la requête qui l'appelle"}
             </span>
-          )}
-          <span className="text-muted-foreground">
-            {durable ? "Durable : chaque lancement est un run" : "Dans la requête qui l'appelle"}
-          </span>
-          {(row?.disabled || read?.enabled === false) && (
-            <span className="inline-flex items-center gap-1 text-muted-foreground">
-              <Ban aria-hidden className="size-3.5" /> Désactivé
-            </span>
-          )}
-          {late && (
-            <span className="inline-flex items-center gap-1 text-status-waiting">
-              <Hourglass aria-hidden className="size-3.5" /> En retard
-            </span>
-          )}
-        </p>
+            {(row?.disabled || read?.enabled === false) && (
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <Ban aria-hidden className="size-3.5" /> Désactivé
+              </span>
+            )}
+            {late && (
+              <span className="inline-flex items-center gap-1 text-status-waiting">
+                <Hourglass aria-hidden className="size-3.5" /> En retard
+              </span>
+            )}
+          </p>
+        </div>
+        {/* What the page of a workflow is for, most often: its code (lot 4 of the big test). */}
+        <Link
+          {...projectEditorLink(project.slug, {
+            branch: environment.branch ?? undefined,
+            workflow: slug,
+          })}
+          className={cn(buttonVariants(), "hit-area")}
+        >
+          <CodeXml aria-hidden data-icon="inline-start" />
+          Ouvrir dans l'éditeur
+        </Link>
       </div>
       {stale}
       <StaleNotice query={plan}>

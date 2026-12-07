@@ -167,6 +167,33 @@ describe("the page of a workflow", () => {
     expect(asked?.get("limit")).toBe("10");
   });
 
+  it("opens the workflow in the editor from its main button, on the branch of the environment", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...boutique,
+            environments: boutique.environments.map((environment) =>
+              environment.slug === "local" ? { ...environment, branch: "release" } : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(`${local}/workflows/ship-order`);
+
+    const editor = screen.getByRole("link", { name: "Ouvrir dans l'éditeur" });
+    await expect
+      .element(editor)
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=release&workflow=ship-order");
+    // The main action of the page: in the colour of a primary button, beside the heading.
+    expect(getComputedStyle(editor.element()).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    const heading = screen.getByRole("heading", { level: 1, name: "ship-order" }).element();
+    expect(
+      Math.abs(editor.element().getBoundingClientRect().top - heading.getBoundingClientRect().top),
+    ).toBeLessThan(8);
+  });
+
   it("says what a workflow in the request emits and who hears it, and keeps no runs", async () => {
     const screen = await renderApp(`${local}/workflows/pay-order`);
 

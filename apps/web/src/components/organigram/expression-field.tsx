@@ -1,3 +1,4 @@
+import { Code } from "lucide-react";
 import {
   type ChangeEvent,
   type ComponentProps,
@@ -21,6 +22,7 @@ import {
 } from "#src/components/organigram/expression-completion";
 import { KindChip, Matched } from "#src/components/ui/completion";
 import { menuItem } from "#src/components/ui/menu";
+import { textLink } from "#src/components/ui/text-link";
 import { STATUS_TEXT } from "#src/components/use-language-server";
 import { announce } from "#src/lib/announce";
 import { placeUnder } from "#src/lib/text-offset";
@@ -167,7 +169,8 @@ function boxIn(text: Text, offset: number) {
  * An expression typed in a field, with what TypeScript proposes there when `complete` is given:
  * a list under the field (above it when the room below is short) that opens only with something
  * in it, nothing chosen. ↓ ↑ go through it, Entrée or a click takes a proposition, Tab never
- * does. Ctrl Espace asks (Alt ` or Alt i on a Mac), and says why nothing is offered.
+ * does. Ctrl Espace asks (Alt ` or Alt i on a Mac), and says why nothing is offered. « Ouvrir dans
+ * le code », under it, opens the Code view at the value when `onShowCode` is given.
  */
 export function ExpressionField({
   label,
@@ -176,6 +179,7 @@ export function ExpressionField({
   onValue,
   onKeyDown,
   onBlur,
+  onShowCode,
   readOnly = false,
   id: fieldId,
   className,
@@ -193,6 +197,8 @@ export function ExpressionField({
   /** The keys the list does not take: Entrée writes, Échap puts back. */
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onBlur: () => void;
+  /** Opens the Code view at the value; none: the field has no way there. */
+  onShowCode?: (() => void) | undefined;
 }) {
   const own = useId();
   const id = fieldId ?? own;
@@ -596,6 +602,20 @@ export function ExpressionField({
             />
           </div>
         </div>
+        {onShowCode && (
+          <button
+            type="button"
+            title="Ouvrir la vue Code à cette valeur"
+            className={cn(
+              textLink,
+              "inline-flex h-[18px] items-center gap-1 self-end rounded-sm text-[11.5px] whitespace-nowrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+            )}
+            onClick={onShowCode}
+          >
+            <Code aria-hidden className="size-3.5" />
+            Ouvrir dans le code
+          </button>
+        )}
       </div>
       {open && (
         <div

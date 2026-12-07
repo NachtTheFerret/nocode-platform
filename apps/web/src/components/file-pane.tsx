@@ -52,7 +52,9 @@ import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { AddPartMenu, type KnownEvent } from "#src/components/organigram/add-part-menu";
 import {
   completerIn,
+  positionAt,
   useExpressionDocument,
+  valueStart,
 } from "#src/components/organigram/expression-completion";
 import { Organigram } from "#src/components/organigram/organigram";
 import { nodeId, undoesStep } from "#src/components/organigram/outline-words";
@@ -382,6 +384,12 @@ export function FilePane({
     // The editor stays mounted behind the organigramme: it only has to show, then move.
     requestAnimationFrame(() => handle.current?.goTo(line, character));
   };
+  // What « Ouvrir dans le code » of a value calls: the latest, not the one of the render that read
+  // the outline.
+  const showCodeNow = useRef(showCode);
+  useEffect(() => {
+    showCodeNow.current = showCode;
+  });
   // Opened at a place (a definition, a reference): the code shows, its caret there. Once the text
   // is in the editor, as the file and its draft are read; once per place asked.
   const arriveAt = useEffectEvent(({ line, character }: CodeTarget) => {
@@ -443,7 +451,7 @@ export function FilePane({
 
   // What the values of a part can refer to: the names of the file where it is, the fields of the
   // input and of the event it emits or waits for (V3-valeur); what TypeScript proposes in an
-  // expression, for the text the outline was read in.
+  // expression, for the text the outline was read in, and where a value is in it.
   const values = useMemo<ValuesContext | undefined>(() => {
     if (!outline) return undefined;
     // By its name, as the index resolved it from its import: two events of the application
@@ -464,6 +472,16 @@ export function FilePane({
         return table?.kind === "table" ? table.columns.map((column) => column.name) : [];
       },
       completeAt: expressions ? completerIn(expressions, path, outline.text) : undefined,
+      // Found when it is asked for: the writer runs on the file once per click, not per render.
+      showAt:
+        (...places) =>
+        () => {
+          const { line, character } = positionAt(
+            outline.text,
+            valueStart(path, outline.text, places),
+          );
+          showCodeNow.current(line + 1, character);
+        },
     };
   }, [outline, events, triggerFields, expressions, path, index.data]);
 

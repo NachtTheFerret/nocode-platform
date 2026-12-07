@@ -1,10 +1,11 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
 import { GitCommitHorizontal, Plus } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useListDrafts } from "#src/api/generated/api";
 import type { Project, Repository } from "#src/api/generated/api.schemas";
+import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
 import { ChecksStatus } from "#src/components/checks-status";
 import { ElementIndexPanel } from "#src/components/element-index";
@@ -19,7 +20,6 @@ import { TestMode } from "#src/components/test-mode/test-mode";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
-import { Select } from "#src/components/ui/select";
 import { textLink } from "#src/components/ui/text-link";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
@@ -87,7 +87,6 @@ export function EditorWorkspace({
   const [place, setPlace] = useState<string>();
   // Each draft of the open file given up in Changements: the pane shows the file as read again.
   const [discards, setDiscards] = useState(0);
-  const branchId = useId();
   const [side, setSide] = useState<Side>("files");
   const [searchRequest, setSearchRequest] = useState<SearchRequest>();
   // Ctrl Maj E: the tree takes the focus once it shows.
@@ -141,11 +140,6 @@ export function EditorWorkspace({
   const protectedBy = project.environments.find(
     (environment) => environment.protected && environment.branch === branch,
   );
-  const protectedNames = new Set(
-    project.environments
-      .filter((environment) => environment.protected && environment.branch !== null)
-      .map((environment) => environment.branch),
-  );
   // A file opens once the drafts are read, as what is typed before would be saved over its draft:
   // until then, the pane says why it waits, and the explorer need not.
   const draftsFailed = drafts.isError
@@ -160,27 +154,16 @@ export function EditorWorkspace({
       <nav aria-label="Explorateur" className="flex min-h-0 flex-col border-r">
         <div className="flex flex-col gap-2 border-b p-2">
           <div className="flex flex-col gap-1">
-            <label htmlFor={branchId} className="text-xs font-medium text-muted-foreground">
+            {/* For the eye: the button says it, with the branch. */}
+            <span aria-hidden className="text-xs font-medium text-muted-foreground">
               Branche
-            </label>
-            <Select
-              id={branchId}
-              value={branch}
-              className="font-mono"
-              onChange={(event) => onBranch(event.target.value)}
-            >
-              {workspace.branches.map((known) => {
-                const notes = [
-                  known.name === workspace.defaultBranch ? "par défaut" : undefined,
-                  protectedNames.has(known.name) ? "protégée" : undefined,
-                ].filter((note) => note !== undefined);
-                return (
-                  <option key={known.name} value={known.name}>
-                    {notes.length > 0 ? `${known.name} (${notes.join(", ")})` : known.name}
-                  </option>
-                );
-              })}
-            </Select>
+            </span>
+            <BranchMenu
+              project={project}
+              workspace={workspace}
+              branch={branch}
+              onBranch={onBranch}
+            />
           </div>
           {protectedBy && (
             <p className="text-xs">Lecture seule : branche protégée ({protectedBy.name}).</p>

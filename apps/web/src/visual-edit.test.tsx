@@ -3968,8 +3968,11 @@ describe("the documentation of a workflow, written as it is typed (V2-workflow-r
     await expect.poll(() => document.activeElement).toBe(search.element());
     await userEvent.keyboard("order");
     // After a press on a group's label, or on the heading, what is typed goes in the search,
-    // after what it holds.
-    await screen.getByText("Événements", { exact: true }).click();
+    // after what it holds. The label of the menu, not the page of the sidebar of that name.
+    await screen
+      .getByRole("menu", { name: "Lien" })
+      .getByText("Événements", { exact: true })
+      .click();
     await userEvent.keyboard("x");
     await expect.element(search).toHaveValue("orderx");
     await expect.poll(rows).toEqual(["Adresse web…"]);

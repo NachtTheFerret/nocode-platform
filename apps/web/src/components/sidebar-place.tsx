@@ -13,8 +13,10 @@ import {
   Plus,
   Server,
   Settings2,
+  SlidersHorizontal,
   Waypoints,
   Workflow,
+  Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -30,6 +32,8 @@ import {
   applicationLink,
   databaseLink,
   type EnvironmentPlace,
+  environmentSettingsLink,
+  eventsLink,
   fluxLink,
   homeLink,
   newProjectLink,
@@ -66,8 +70,22 @@ export function useEnvironmentHealth(place: EnvironmentPlace | undefined) {
 }
 
 /**
+ * The environment a project opens on when none was visited: Dev, the one the tool deploys (ADR
+ * 0020), else one named so, else the first.
+ */
+export function defaultEnvironmentOf(project: Project | undefined) {
+  const environments = project?.environments ?? [];
+  return (
+    environments.find((candidate) => candidate.deployedByTool) ??
+    environments.find((candidate) => candidate.slug === "dev") ??
+    environments[0]
+  );
+}
+
+/**
  * The project and the environment the sidebar is about: those of the page, else the last ones
- * visited, else the first ones. A page with no environment keeps the one visited last.
+ * visited, else the first project and its Dev. A page with no environment keeps the one visited
+ * last.
  */
 export function useSidebarPlace() {
   const projects = useListProjects();
@@ -83,7 +101,7 @@ export function useSidebarPlace() {
     (last?.project === project?.slug
       ? project?.environments.find((candidate) => candidate.slug === last?.environment)
       : undefined) ??
-    project?.environments[0];
+    defaultEnvironmentOf(project);
   return { list, project, environment };
 }
 
@@ -133,6 +151,7 @@ export function PlaceLink({
   exact = false,
   icon,
   label,
+  name,
   rail,
 }: {
   link: LinkProps;
@@ -140,13 +159,16 @@ export function PlaceLink({
   exact?: boolean;
   icon: ReactNode;
   label: string;
+  /** Its name, when the label alone would be another place's: it starts with the label. */
+  name?: string;
   rail: boolean;
 }) {
   return (
     <Link
       {...link}
       activeOptions={{ exact, includeSearch: false }}
-      title={rail ? label : undefined}
+      aria-label={name}
+      title={rail ? (name ?? label) : undefined}
       className={cn(ROW, CURRENT, rail ? RAIL_ITEM : "px-2 py-1.5")}
     >
       {icon}
@@ -209,7 +231,90 @@ function ProjectPicker({
   );
 }
 
-/** The pages of an environment, then its applications. */
+/**
+ * The environment of the console, and a menu to go to another one: to the same page there on a
+ * page of an environment (to its runs from a run, which is in one environment only), else to its
+ * dashboard.
+ */
+function EnvironmentPicker({
+  project,
+  environment,
+  rail,
+}: {
+  project: Project;
+  environment: Environment;
+  rail: boolean;
+}) {
+  const params = useParams({ strict: false }) as { environment?: string; runId?: string };
+  const accent = accentOf(environment);
+  const linkTo = (other: Environment) => {
+    const place = placeOf(project, other);
+    if (params.runId) {
+      return <Link {...runsLink(place)} />;
+    }
+    if (params.environment) {
+      return (
+        <Link
+          to="."
+          params={(previous: Record<string, string>) => ({
+            ...previous,
+            environment: other.slug,
+          })}
+          search={(previous: Record<string, unknown>) => ({
+            ...previous,
+            run: undefined,
+            after: undefined,
+          })}
+        />
+      );
+    }
+    return <Link {...overviewLink(place)} />;
+  };
+  return (
+    <MenuRoot>
+      <Menu.Trigger
+        // Its name starts with what it shows (WCAG 2.5.3).
+        aria-label={`${environment.name}, environnement de la console`}
+        title="Changer d'environnement"
+        className={cn(
+          "flex items-center gap-2 rounded-md font-medium hover:bg-sidebar-accent active:bg-sidebar-accent pointer-coarse:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0",
+          rail ? RAIL_ITEM : "w-full px-2 py-1.5 text-left",
+          accent?.text,
+        )}
+      >
+        <EnvironmentIcon environment={environment} />
+        {/* Cut in a narrow sidebar: whole in its tooltip. */}
+        <span
+          title={environment.name}
+          className={cn("min-w-0 flex-1 truncate text-foreground", rail && "sr-only")}
+        >
+          {environment.name}
+        </span>
+        {!rail && <ChevronsUpDown aria-hidden className="text-muted-foreground" />}
+      </Menu.Trigger>
+      <MenuPopup className="w-60">
+        {project.environments.map((item) => (
+          <Menu.Item key={item.id} className={menuItem} render={linkTo(item)}>
+            <span className={cn("flex [&_svg]:size-4", accentOf(item)?.text)}>
+              <EnvironmentIcon environment={item} />
+            </span>
+            <span title={item.name} className="min-w-0 flex-1 truncate">
+              {item.name}
+            </span>
+            {item.id === environment.id && (
+              <Check aria-label="Environnement courant" className="size-4" />
+            )}
+          </Menu.Item>
+        ))}
+      </MenuPopup>
+    </MenuRoot>
+  );
+}
+
+/**
+ * The console of an environment: its picker, its pages, then its applications. « Console » over
+ * them, the environment chosen under it: the project's pages above are those of every environment.
+ */
 function EnvironmentGroup({
   project,
   environment,
@@ -223,18 +328,14 @@ function EnvironmentGroup({
   const health = useEnvironmentHealth(place);
   return (
     <>
-      {!rail && (
-        <p
-          title={`Environnement ${environment.name} : changez-le avec la bascule en haut`}
-          className={cn(
-            "mt-3 flex items-center gap-1.5 truncate px-2 text-[0.7rem] font-medium tracking-wider uppercase [&_svg]:size-3 [&_svg]:shrink-0",
-            accentOf(environment)?.text ?? "text-muted-foreground",
-          )}
-        >
-          {environment.icon && <EnvironmentIcon environment={environment} />}
-          <span className="truncate">{environment.name}</span>
+      {rail ? (
+        <Separator className="my-1" />
+      ) : (
+        <p className="mt-3 px-2 text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase">
+          Console
         </p>
       )}
+      <EnvironmentPicker project={project} environment={environment} rail={rail} />
       <PlaceLink
         link={overviewLink(place)}
         exact
@@ -251,9 +352,22 @@ function EnvironmentGroup({
       />
       <PlaceLink link={runsLink(place)} icon={<List aria-hidden />} label="Runs" rail={rail} />
       <PlaceLink
+        link={eventsLink(place)}
+        icon={<Zap aria-hidden />}
+        label="Événements"
+        rail={rail}
+      />
+      <PlaceLink
         link={databaseLink(place)}
         icon={<Database aria-hidden />}
         label="Base de données"
+        rail={rail}
+      />
+      <PlaceLink
+        link={environmentSettingsLink(place)}
+        icon={<SlidersHorizontal aria-hidden />}
+        label="Réglages"
+        name={`Réglages de ${environment.name}`}
         rail={rail}
       />
       {project.applications.length > 0 && (

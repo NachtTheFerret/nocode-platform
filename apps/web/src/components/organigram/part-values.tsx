@@ -1439,10 +1439,22 @@ function WhereEditor({
     group?: number;
     operator: DbOperator;
   }>();
-  const [busy, setBusy] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [error, setError] = useState<string>();
   const items = "conditions" in where ? where.conditions : [];
   const connective = "conditions" in where ? where.connective : "and";
+  const count = items.reduce(
+    (sum, item) => sum + ("conditions" in item ? item.conditions.length : 1),
+    0,
+  );
+  // The number of conditions before one was added, until the code is read again with it: its
+  // form stays until then, or the condition would vanish from the drawer and come back.
+  const [added, setAdded] = useState<number>();
+  if (added !== undefined && ("code" in where || count !== added)) {
+    setAdded(undefined);
+    setAdding(undefined);
+  }
+  const busy = writing || added !== undefined;
   // « Groupe 1 » is the first group, whatever its place among the conditions.
   const groupNumbers = items.map(
     (_, at) => items.slice(0, at + 1).filter((item) => "connective" in item).length,
@@ -1475,7 +1487,7 @@ function WhereEditor({
   const takeOff = async (index: number, group?: number) => {
     // The places of the conditions after it change: one on its way would be another's.
     setChoosing(undefined);
-    setBusy(true);
+    setWriting(true);
     setError(undefined);
     try {
       const why = await edit(index, undefined, group);
@@ -1485,7 +1497,7 @@ function WhereEditor({
       console.error(failure);
       setError(WRITE_FAILED);
     } finally {
-      setBusy(false);
+      setWriting(false);
     }
   };
   const start = (into?: number | "new") => {
@@ -1611,16 +1623,16 @@ function WhereEditor({
     /** Writes the condition, with its value or none; says why it could not be. */
     const write = async (typed?: ValueInput) => {
       if (state.column.trim() === "") return "Choisissez d'abord une colonne.";
-      setBusy(true);
+      setWriting(true);
       try {
         const why = await onEdit({ kind: "where", ...part, ...place, condition: condition(typed) });
         if (why === undefined) {
-          setAdding(undefined);
+          setAdded(count);
           refocus.current = true;
         }
         return why;
       } finally {
-        setBusy(false);
+        setWriting(false);
       }
     };
     return (

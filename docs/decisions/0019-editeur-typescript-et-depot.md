@@ -469,6 +469,20 @@ accepté de le dire ainsi.
   slug), puis par paquet. Ouvert à une ligne (une recherche, un problème), l'événement montre son
   code, car le formulaire n'a pas de lignes. Son nom et sa charge utile se changent dans la vue
   Code, en attendant le rédacteur de zod.
+- **Créer un workflow** (lot 8 du grand test, maquette V3-nouvel-element, le 7 décembre 2026) :
+  « Nouveau workflow », dans l'explorateur, écrit le fichier `<slug>.workflow.ts` dans le dossier
+  choisi (le dernier dossier ou fichier choisi dans l'arbre, sinon celui du fichier ouvert), sa
+  classe dans les providers du module le plus proche en remontant jusqu'à `apps/<application>/src`
+  (dans un dossier, le module qui porte son nom, sinon le premier), et, pour une requête, sa route
+  dans le contrôleur de ce module : celui qui porte le nom du module, sinon le premier listé, et
+  s'il n'y en a aucun, un contrôleur créé et ajouté aux `controllers`. Le workflow naît sans
+  entrée ni partie ; un paramètre de chemin s'ajoute ensuite dans la vue Code. Sur un événement,
+  il prend la charge de l'événement en entrée, et seuls ceux de son application sont proposés. Les
+  fichiers partent en brouillons ensemble, tous ou aucun (`PUT …/repository/drafts/batch`, trois
+  au plus) : un fichier créé que la branche a déjà, ou qu'un brouillon a déjà, refuse le tout
+  (`file_exists`), plutôt que d'écrire par-dessus. Le module et le contrôleur sont relus après ce
+  que leur volet enregistrait. L'explorateur montre dans leur dossier les fichiers qu'un brouillon
+  ajoute.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

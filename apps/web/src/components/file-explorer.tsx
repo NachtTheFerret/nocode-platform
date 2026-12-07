@@ -37,7 +37,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { RepositoryTree } from "#src/api/generated/api.schemas";
-import { readOnlyReason } from "#src/lib/files";
+import { fileName, folderOf, readOnlyReason } from "#src/lib/files";
 import { cn } from "#src/lib/utils";
 
 type TreeEntry = RepositoryTree["entries"][number];
@@ -118,6 +118,7 @@ export function FileExplorer({
   expanded,
   onToggle,
   onOpen,
+  onPlace,
 }: {
   projectId: string;
   branch: string;
@@ -129,6 +130,8 @@ export function FileExplorer({
   onToggle: (folder: string, open: boolean) => void;
   /** Opens a file, by its path. */
   onOpen: (path: string) => void;
+  /** The folder of the row the keyboard or the pointer went to: where a new element goes. */
+  onPlace?: (folder: string) => void;
 }) {
   const folders = ["", ...expanded];
   const queries = useQueries({
@@ -149,7 +152,23 @@ export function FileExplorer({
       rows.push({ kind: query?.isError ? "failed" : "loading", folder, level });
       return;
     }
-    const { entries } = query.data;
+    // A file a draft creates is not on the branch yet: it shows in its folder all the same.
+    const read = query.data.entries;
+    const known = new Set(read.map((entry) => entry.path));
+    const added: TreeEntry[] = [...marks].flatMap(([path, mark]) =>
+      mark.kind === "added" && folderOf(path) === folder && !known.has(path)
+        ? [{ name: fileName(path), path, type: "file", size: null }]
+        : [],
+    );
+    // In the order of the executor: folders first, then files, by name.
+    const entries =
+      added.length === 0
+        ? read
+        : [...read, ...added].toSorted(
+            (a, b) =>
+              Number(b.type === "folder") - Number(a.type === "folder") ||
+              a.name.localeCompare(b.name),
+          );
     entries.forEach((entry, index) => {
       rows.push({ kind: "entry", entry, level, setSize: entries.length, position: index + 1 });
       if (entry.type === "folder" && expanded.has(entry.path)) walk(entry.path, level + 1);
@@ -299,7 +318,10 @@ export function FileExplorer({
               setFocused(entry.path);
               activate(entry);
             }}
-            onFocus={() => setFocused(entry.path)}
+            onFocus={() => {
+              setFocused(entry.path);
+              onPlace?.(isFolder ? entry.path : folderOf(entry.path));
+            }}
             className={cn(
               "flex cursor-default items-center gap-1.5 py-1 pr-2 outline-none select-none hover:bg-row-hover focus-visible:bg-row-focus focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset pointer-coarse:min-h-11",
               entry.path === selected && "bg-selected font-medium",

@@ -1,0 +1,387 @@
+// « Nouveau workflow » from the explorer (V3-nouvel-element): its file in the folder last gone to,
+// its class in the providers of the nearest module, its route in that module's controller, all
+// saved as drafts together; then it opens, marked added in the tree.
+import "./styles.css";
+import { HttpResponse, http } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
+import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
+import { linkedRepository, project } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+const SHA = "a".repeat(40);
+const repository: Repository = {
+  ...linkedRepository,
+  workspace: { defaultBranch: "main", branches: [{ name: "main", head: HEAD }] },
+};
+const at = { from: 0, to: 10, line: 1, endLine: 1 };
+const SOON = { timeout: 5000 };
+
+const MODULE = "apps/api/src/orders/orders.module.ts";
+const CONTROLLER = "apps/api/src/orders/orders.controller.ts";
+const CHECKOUT = "apps/api/src/orders/workflows/checkout.workflow.ts";
+const ORDER_PAID = "apps/api/src/orders/events/order-paid.event.ts";
+
+const files: Record<string, string> = {
+  [MODULE]: `import { Module } from "@nestjs/common";
+
+import { orderPaidEvent } from "#src/orders/events/order-paid.event";
+import { OrdersController } from "#src/orders/orders.controller";
+import { CheckoutWorkflow } from "#src/orders/workflows/checkout.workflow";
+import { WorkflowsModule } from "#src/workflows/workflows.module";
+
+@Module({
+  imports: [WorkflowsModule.forFeature({ events: [orderPaidEvent] })],
+  controllers: [OrdersController],
+  providers: [CheckoutWorkflow],
+})
+export class OrdersModule {}
+`,
+  [CONTROLLER]: `import { Body, Controller, Inject, Post } from "@nestjs/common";
+import { ApiTags } from "@nestjs/swagger";
+import { z } from "zod";
+
+import { checkoutInput, CheckoutWorkflow } from "#src/orders/workflows/checkout.workflow";
+import { Workflows } from "#src/workflows/workflows.module";
+
+@ApiTags("orders")
+@Controller()
+export class OrdersController {
+  constructor(@Inject(Workflows) private readonly workflows: Workflows) {}
+
+  @Post("/checkout")
+  async checkout(@Body({ schema: checkoutInput }) body: z.output<typeof checkoutInput>) {
+    return this.workflows.run(CheckoutWorkflow, body);
+  }
+}
+`,
+  [CHECKOUT]: `@Workflow({ slug: "checkout", trigger: { type: "http" }, route: { method: "POST", path: "/checkout" } })
+export class CheckoutWorkflow {
+  async run() {}
+}
+`,
+  [ORDER_PAID]: `export const orderPaidEvent = defineEvent("order.paid", z.object({ order_id: z.uuid(), amount: z.int() }));\n`,
+};
+
+const folder = (path: string) => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  type: "folder" as const,
+  size: null,
+});
+const file = (path: string) => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  type: "file" as const,
+  size: files[path]?.length ?? 0,
+});
+const trees: Record<string, ReturnType<typeof folder | typeof file>[]> = {
+  "": [folder("apps")],
+  apps: [folder("apps/api")],
+  "apps/api": [folder("apps/api/src")],
+  "apps/api/src": [folder("apps/api/src/orders"), file("apps/api/src/app.module.ts")],
+  "apps/api/src/orders": [
+    folder("apps/api/src/orders/events"),
+    folder("apps/api/src/orders/workflows"),
+    file(CONTROLLER),
+    file(MODULE),
+  ],
+  "apps/api/src/orders/events": [file(ORDER_PAID)],
+  "apps/api/src/orders/workflows": [file(CHECKOUT)],
+};
+
+const index: ElementIndex = {
+  branch: "main",
+  head: HEAD,
+  truncated: false,
+  problems: [],
+  elements: [
+    {
+      kind: "workflow",
+      path: CHECKOUT,
+      at,
+      slug: "checkout",
+      version: 1,
+      trigger: { type: "http", method: "POST", path: "/checkout" },
+      emits: [],
+      waits: [],
+    },
+    {
+      kind: "event",
+      path: ORDER_PAID,
+      at,
+      declaredAs: "orderPaidEvent",
+      name: "order.paid",
+      fields: ["order_id", "amount"],
+    },
+    // An event of another application: a workflow of this one cannot start on it.
+    {
+      kind: "event",
+      path: "apps/shipping/src/shipment-sent.event.ts",
+      at,
+      declaredAs: "shipmentSentEvent",
+      name: "shipment.sent",
+      fields: [],
+    },
+  ],
+};
+
+interface Saved {
+  content: string | null;
+  base: string;
+  baseSha: string | null;
+}
+/** The drafts of the branch, as the API keeps them. */
+const drafts = new Map<string, Saved>();
+/** The bodies of the drafts saved together. */
+const batches: { path: string; content: string; base: string; baseSha: string | null }[][] = [];
+/** The batch is refused as the API refuses a file that is there already. */
+let fileExists = false;
+
+const draftBody = (path: string, draft: Saved) => ({
+  branch: "main",
+  path,
+  ...draft,
+  updatedAt: "2026-12-07T10:00:00.000Z",
+});
+
+mockApi(
+  getListProjectsMockHandler({ projects: [project] }),
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/drafts", () =>
+    HttpResponse.json({
+      branch: "main",
+      head: HEAD,
+      drafts: [...drafts].map(([path, draft]) => ({
+        path,
+        kind: draft.content === null ? "deleted" : draft.baseSha === null ? "added" : "modified",
+        base: draft.base,
+        baseSha: draft.baseSha,
+        updatedAt: "2026-12-07T10:00:00.000Z",
+        stale: false,
+        conflicted: false,
+      })),
+    }),
+  ),
+  http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const draft = drafts.get(path);
+    return draft === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json(draftBody(path, draft));
+  }),
+  http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+    const body = (await request.json()) as Saved & { path: string };
+    drafts.set(body.path, body);
+    return HttpResponse.json(draftBody(body.path, body));
+  }),
+  http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
+    const body = (await request.json()) as { drafts: (typeof batches)[number] };
+    batches.push(body.drafts);
+    if (fileExists) {
+      return HttpResponse.json(
+        { statusCode: 409, problem: "file_exists", message: "It is on main already" },
+        { status: 409 },
+      );
+    }
+    for (const draft of body.drafts) drafts.set(draft.path, draft);
+    return HttpResponse.json({
+      drafts: body.drafts.map((draft) => draftBody(draft.path, draft)),
+    });
+  }),
+  http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+    const body = (await request.json()) as { content: string };
+    return HttpResponse.json({ content: body.content });
+  }),
+  http.get("*/projects/:projectId/repository/index", () => HttpResponse.json(index)),
+  http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path") ?? "";
+    return HttpResponse.json({ branch: "main", path, entries: trees[path] ?? [] });
+  }),
+  http.get("*/projects/:projectId/repository/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const content = files[path];
+    return content === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json({
+          branch: "main",
+          path,
+          sha: SHA,
+          commit: HEAD,
+          size: content.length,
+          encoding: "utf-8",
+          content,
+        });
+  }),
+);
+
+beforeEach(() => {
+  drafts.clear();
+  batches.length = 0;
+  fileExists = false;
+});
+
+const editor = "/projects/boutique/editor";
+
+describe("a new workflow", () => {
+  it("writes its file, its provider and its route as drafts, then opens it, added in the tree", async () => {
+    const screen = await renderApp(`${editor}?path=${CHECKOUT}`);
+    await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    // The folder of the file open; the module, two folders up, named after its folder.
+    await expect.element(dialog.getByText("apps/api/src/orders/workflows/")).toBeVisible();
+
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Prévenir le transporteur");
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Slug" }))
+      .toHaveValue("prevenir-le-transporteur");
+    await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Chemin" }))
+      .toHaveValue("/prevenir-le-transporteur");
+    await expect.element(dialog.getByRole("combobox", { name: "Méthode" })).toHaveValue("POST");
+    await expect
+      .element(dialog.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée prevenir-le-transporteur.workflow.ts et l'ajoute aux providers de orders.module.ts. Sa route va dans orders.controller.ts. En brouillon, jusqu'au commit.",
+      );
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    // Its file opens, marked added among the files of its folder.
+    const created = "apps/api/src/orders/workflows/prevenir-le-transporteur.workflow.ts";
+    await expect
+      .element(
+        screen.getByRole("heading", { level: 1, name: "prevenir-le-transporteur.workflow.ts" }),
+        SOON,
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("treeitem", { name: "prevenir-le-transporteur.workflow.ts, ajouté" }),
+      )
+      .toBeVisible();
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    // The three files in one request: the new one from the head, the others from their file.
+    expect(batches).toHaveLength(1);
+    const [batch] = batches;
+    expect(batch!.map(({ path, base, baseSha }) => [path, base, baseSha])).toEqual([
+      [created, HEAD, null],
+      [MODULE, HEAD, SHA],
+      [CONTROLLER, HEAD, SHA],
+    ]);
+    const [workflow, module, controller] = batch!.map((draft) => draft.content);
+    expect(workflow).toContain('slug: "prevenir-le-transporteur",');
+    expect(workflow).toContain('route: { method: "POST", path: "/prevenir-le-transporteur" },');
+    expect(module).toContain(
+      'import { PrevenirLeTransporteurWorkflow } from "#src/orders/workflows/prevenir-le-transporteur.workflow";',
+    );
+    expect(module).toContain("providers: [CheckoutWorkflow, PrevenirLeTransporteurWorkflow],");
+    expect(controller).toContain('@Post("/prevenir-le-transporteur")');
+    expect(controller).toContain(
+      "return this.workflows.run(PrevenirLeTransporteurWorkflow, body);",
+    );
+  });
+
+  it("starts on an event of its application, in the folder chosen in the tree", async () => {
+    const screen = await renderApp(editor);
+    const tree = screen.getByRole("tree");
+    for (const name of ["apps", "api", "src", "orders"]) {
+      await tree.getByRole("treeitem", { name, exact: true }).click();
+    }
+    await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    await expect.element(dialog.getByText("apps/api/src/orders/")).toBeVisible();
+
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Envoyer le reçu");
+    await dialog.getByRole("button", { name: "Événement" }).click();
+    const event = dialog.getByRole("combobox", { name: "Événement" });
+    // Only those of its application.
+    await expect
+      .poll(
+        () => [...event.element().querySelectorAll("option")].map((option) => option.textContent),
+        SOON,
+      )
+      .toEqual(["order.paid"]);
+    await expect
+      .element(dialog.getByText("Le workflow reçoit la charge de l'événement : order_id, amount."))
+      .toBeVisible();
+    // No route: no controller.
+    await expect
+      .element(dialog.getByRole("note"))
+      .toHaveTextContent(
+        "Crée envoyer-le-recu.workflow.ts et l'ajoute aux providers de orders.module.ts. En brouillon, jusqu'au commit.",
+      );
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "envoyer-le-recu.workflow.ts" }), SOON)
+      .toBeVisible();
+    expect(batches[0]!.map((draft) => draft.path)).toEqual([
+      "apps/api/src/orders/envoyer-le-recu.workflow.ts",
+      MODULE,
+    ]);
+    const workflow = batches[0]![0]!.content;
+    expect(workflow).toContain(
+      'import { orderPaidEvent } from "#src/orders/events/order-paid.event";',
+    );
+    expect(workflow).toContain('trigger: { type: "event", event: orderPaidEvent.name },');
+  });
+
+  it("says what stops it, and creates nothing", async () => {
+    // At the root: no application.
+    const root = await renderApp(editor);
+    await root.getByRole("button", { name: "Nouveau workflow" }).click();
+    const outside = root.getByRole("dialog", { name: "Nouveau workflow" });
+    await expect
+      .element(outside.getByRole("alert"))
+      .toHaveTextContent(
+        "Choisissez dans l'explorateur un dossier d'une application : apps/<application>/src, ou un dossier en dessous.",
+      );
+    await expect.element(outside.getByRole("button", { name: "Créer" })).toBeDisabled();
+    await outside.getByRole("button", { name: "Annuler" }).click();
+    await root.unmount();
+
+    const screen = await renderApp(`${editor}?path=${CHECKOUT}`);
+    await screen.getByRole("button", { name: "Nouveau workflow" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+    const create = dialog.getByRole("button", { name: "Créer" });
+
+    // A slug taken, said as it is typed, and again on Créer.
+    await name.fill("Checkout");
+    await expect
+      .element(dialog.getByText("Déjà le slug de checkout.workflow.ts"), SOON)
+      .toBeVisible();
+    await create.click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Le slug checkout est déjà celui de apps/api/src/orders/workflows/checkout.workflow.ts.",
+      );
+
+    // A route taken in its application.
+    await name.fill("Payer");
+    await dialog.getByRole("textbox", { name: "Chemin" }).fill("/checkout");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("POST /checkout est déjà la route de checkout.");
+    expect(batches).toEqual([]);
+
+    // A file the branch got meanwhile: the API refuses them all, the window stays.
+    await dialog.getByRole("textbox", { name: "Chemin" }).fill("/payer");
+    fileExists = true;
+    await create.click();
+    await expect
+      .element(dialog.getByRole("alert"), SOON)
+      .toHaveTextContent(
+        "Rien n'est créé : Ce fichier existe déjà sur la branche, ou en brouillon.",
+      );
+    expect(batches).toHaveLength(1);
+    expect(drafts.size).toBe(0);
+    await expect.element(dialog).toBeVisible();
+  });
+});

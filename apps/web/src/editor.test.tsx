@@ -1043,6 +1043,8 @@ describe("a protected branch", () => {
       .element(screen.getByText("Lecture seule : branche protégée (Production)."))
       .toBeVisible();
     await expect.element(screen.getByRole("button", { name: /^Changements/ })).toBeDisabled();
+    // Nothing is created on it either (V3-nouvel-element).
+    await expect.element(screen.getByRole("button", { name: "Nouveau workflow" })).toBeDisabled();
     await expect
       .element(screen.getByRole("option", { name: "main (par défaut, protégée)" }))
       .toBeInTheDocument();

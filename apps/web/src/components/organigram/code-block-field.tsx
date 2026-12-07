@@ -1,8 +1,8 @@
-import { blockCode, type Location } from "@repo/element-index";
+import type { Edit } from "@repo/element-index";
 import { useId, useState } from "react";
 
 import { ExpressionField } from "#src/components/organigram/expression-field";
-import { type MakeEdit, type PartAt, useCommit } from "#src/components/organigram/part-settings";
+import { type MakeEdit, useCommit } from "#src/components/organigram/part-settings";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 
 // The code of a block of code in its drawer (lot 8 of the big test): in the colours of the
@@ -13,27 +13,25 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components
 
 /** The code of a block, which the drawer writes. */
 export function CodeBlockField({
-  text,
-  at,
-  part,
+  current,
+  editOf,
   disabled,
   onEdit,
 }: {
-  /** The text the outline was read in. */
-  text: string;
-  at: Location;
-  part: PartAt;
+  /** Its code, as its drawer shows it: `blockCode`. */
+  current: string;
+  /** The edit that writes the code typed. */
+  editOf: (code: string) => Edit;
   /** A protected branch, a generated file, a merge on its way: nothing is written. */
   disabled: boolean;
   onEdit: MakeEdit;
 }) {
   const id = useId();
-  const current = blockCode(text, at);
   const [draft, setDraft] = useState(current);
   const { error, setError, commit, putBack, fieldProps } = useCommit<string>({
     current,
     disabled,
-    onCommit: (code) => onEdit({ kind: "code", ...part, code }),
+    onCommit: (code) => onEdit(editOf(code)),
     onSync: () => setDraft(current),
   });
   const field = fieldProps(id, !disabled);

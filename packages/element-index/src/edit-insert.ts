@@ -115,7 +115,23 @@ function databaseField(writer: Writer, workflow: WorkflowIn, imports: [string, s
   if (klass.fields.has(name) || klass.methods.has(name)) {
     refuse("La classe a déjà un champ db : ajoutez l'étape dans la vue Code.");
   }
-  const parameter = `@Inject(WORKFLOW_DB) private readonly ${name}: ${DATABASE_TYPE}`;
+  inject(writer, workflow, `@Inject(WORKFLOW_DB) private readonly ${name}: ${DATABASE_TYPE}`);
+  imports.push(["Inject", "@nestjs/common"], ["WORKFLOW_DB", WORKFLOWS_MODULE]);
+  // A type only: the file may import it already, unused until now.
+  const typed = writer.source.top
+    .getChildren("ImportDeclaration")
+    .some((declaration) =>
+      importedBy(declaration).some((node) => writer.source.of(node) === DATABASE_TYPE),
+    );
+  if (!typed) imports.push([`type ${DATABASE_TYPE}`, DATABASE_MODULE]);
+  return name;
+}
+
+/**
+ * A parameter of the constructor of a workflow's class, which Nest injects: one more after those
+ * it has, or a constructor added before `run`.
+ */
+function inject(writer: Writer, workflow: WorkflowIn, parameter: string) {
   const body = writer.classOf(workflow);
   const constructor = body.getChildren("MethodDeclaration").find((method) => {
     const named = method.getChild("PropertyDefinition");
@@ -131,15 +147,6 @@ function databaseField(writer: Writer, workflow: WorkflowIn, imports: [string, s
     const line = writer.lineAt(run.from);
     writer.change(line.from, line.from, `${indentOf(line.text)}constructor(${parameter}) {}\n\n`);
   }
-  imports.push(["Inject", "@nestjs/common"], ["WORKFLOW_DB", WORKFLOWS_MODULE]);
-  // A type only: the file may import it already, unused until now.
-  const typed = writer.source.top
-    .getChildren("ImportDeclaration")
-    .some((declaration) =>
-      importedBy(declaration).some((node) => writer.source.of(node) === DATABASE_TYPE),
-    );
-  if (!typed) imports.push([`type ${DATABASE_TYPE}`, DATABASE_MODULE]);
-  return name;
 }
 
 /** The `run` a new part goes in; a step written as a method goes only in a class. */

@@ -1299,7 +1299,8 @@ function inputHint(input: StepInput): ReactNode {
 
 /**
  * What the call of a step written as a method gives it, input by input, under the parameters of
- * its method; a function's are in its own file, so its inputs go by their place.
+ * its method. A function's are in its own file: named when the index knows them, by their place
+ * else.
  */
 function CallInputs({
   inputs,
@@ -1312,7 +1313,7 @@ function CallInputs({
   onEdit,
 }: {
   inputs: StepInputs;
-  /** A function the class injects: the names of its parameters are not read. */
+  /** A function the class injects: the names of its parameters come from the index, if at all. */
   ofFunction: boolean;
   part: PartAt;
   names: readonly ScopeName[];
@@ -1331,7 +1332,7 @@ function CallInputs({
         <InCode code={inputs.code} then="Modifiez-les dans la vue Code." />
       ) : (
         <>
-          {ofFunction && (
+          {ofFunction && inputs.values.every((input) => input.name === undefined) && (
             <p className="-mt-1 text-xs text-muted-foreground">
               Par leur place : les noms des paramètres sont dans le fichier de la fonction.
             </p>

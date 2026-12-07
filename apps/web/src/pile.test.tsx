@@ -244,6 +244,19 @@ describe("the pile of a workflow", () => {
     expect(getPreferences().editorView).toBe("code");
   });
 
+  it("is the view a workflow opens in when none was chosen, each view named beside its icon", async () => {
+    // A first visit: the preferences at their defaults.
+    const screen = await renderApp(`/projects/boutique/editor?path=${SHIP_ORDER}`);
+    await expect.element(screen.getByRole("list", { name: "Pile de ship-order" })).toBeVisible();
+    const views = screen.getByRole("group", { name: "Vue du workflow" });
+    await expect
+      .element(views.getByRole("button", { name: "Pile", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    // An icon each, which is not read: the names stay what the buttons are called.
+    expect(views.element().querySelectorAll("button > svg[aria-hidden='true']")).toHaveLength(3);
+    expect(getPreferences().editorView).toBe("pile");
+  });
+
   it("is the view chosen last, kept from the code", async () => {
     setPreferences({ editorView: "code" });
     const screen = await open(SHIP_ORDER);

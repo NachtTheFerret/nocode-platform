@@ -43,8 +43,11 @@ export const preferencesSchema = z.object({
   shortcuts: z.boolean().catch(true),
   pageSize: z.union([z.literal(25), z.literal(50), z.literal(100)]).catch(50),
   sidebar: z.enum(["open", "closed"]).catch("open"),
-  /** The view a workflow file opens in, in the editor: the organigramme by default (ADR 0019). */
-  editorView: z.enum(["organigram", "pile", "code"]).catch("organigram"),
+  /**
+   * The view a workflow file opens in, in the editor (ADR 0019): the Pile by default, the one the
+   * big test preferred; a view chosen once stays.
+   */
+  editorView: z.enum(["organigram", "pile", "code"]).catch("pile"),
   /** The project and the environment visited last: the sidebar of a page with none shows them. */
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /**

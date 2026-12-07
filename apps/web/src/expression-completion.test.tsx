@@ -563,7 +563,7 @@ describe("the completion of an expression in the drawer", () => {
       await userEvent.keyboard("{Escape}{Escape}");
     };
 
-    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    await screen.getByRole("button", { name: /^Alors Émettre/ }).click();
     const emission = screen
       .getByRole("complementary", { name: "Émettre · Émettre" })
       .getByRole("region", { name: "Données envoyées" });
@@ -827,7 +827,7 @@ describe("the completion of an expression in the drawer", () => {
 
   it('offers the members after `input["` in a field followed by another: the copy closes the string with its bracket', async () => {
     const screen = await open();
-    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    await screen.getByRole("button", { name: /^Alors Émettre/ }).click();
     const orderId = screen
       .getByRole("complementary", { name: "Émettre · Émettre" })
       .getByRole("region", { name: "Données envoyées" })
@@ -858,7 +858,7 @@ describe("the completion of an expression in the drawer", () => {
 
   it('offers the members after `input["` typed before a string that holds a space, and the pick deletes nothing: the copy closes the string with its bracket', async () => {
     const screen = await open();
-    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    await screen.getByRole("button", { name: /^Alors Émettre/ }).click();
     const orderId = screen
       .getByRole("complementary", { name: "Émettre · Émettre" })
       .getByRole("region", { name: "Données envoyées" })
@@ -911,7 +911,7 @@ describe("the completion of an expression in the drawer", () => {
     await expect.poll(options, SOON).toEqual(["delivered_at", "order_id"]);
     await userEvent.keyboard("{Escape}{Escape}");
     // Another part.
-    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    await screen.getByRole("button", { name: /^Alors Émettre/ }).click();
     await expect
       .poll(() => methodsOf(COPY).slice(2))
       .toEqual(["textDocument/didOpen", "textDocument/didClose"]);
@@ -1173,7 +1173,7 @@ describe("the completion of an expression in the drawer", () => {
 
   it("lists the fields of a result under its name in the list of references, asked in the copy at the place of the value, and writes the one picked", async () => {
     const screen = await open();
-    await screen.getByRole("button", { name: /^Émettre/ }).click();
+    await screen.getByRole("button", { name: /^Alors Émettre/ }).click();
     const field = screen
       .getByRole("complementary", { name: "Émettre · Émettre" })
       .getByRole("group", { name: "order_id", exact: true })

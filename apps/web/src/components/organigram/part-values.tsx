@@ -15,7 +15,7 @@ import type {
   Value,
   ValueInput,
 } from "@repo/element-index";
-import { Plus, X } from "lucide-react";
+import { Braces, List, Plus, X } from "lucide-react";
 import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -689,10 +689,13 @@ export function FieldsEditor({
   disabled,
   completeFor,
   showFor,
+  action,
   onSet,
 }: {
   label: string;
   fields: Fields | undefined;
+  /** Beside its title: the switch « Champs | JSON » of a body. */
+  action?: ReactNode;
   /** How it names what it holds: fields, unless they are columns. */
   words?: FieldWords;
   /** The names the fields can take, offered first: those of the event. */
@@ -797,9 +800,12 @@ export function FieldsEditor({
   const waiting = addBusy || added !== undefined || removing !== undefined;
   return (
     <section ref={section} aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
-      <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
-        {label}
-      </h3>
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
+          {label}
+        </h3>
+        {action}
+      </div>
       {hint !== undefined && <p className="-mt-1 text-xs text-muted-foreground">{hint}</p>}
       {fields && "code" in fields ? (
         <InCode code={fields.code} then="Modifiez-le dans la vue Code." />
@@ -1006,24 +1012,203 @@ function RequestValues({
         {...fieldsPlaced(places, part, "headers")}
         onSet={set("headers")}
       />
-      {request.body && "value" in request.body ? (
+      <RequestBody
+        body={request.body}
+        part={part}
+        names={names}
+        inputFields={inputFields}
+        readOnly={readOnly}
+        disabled={disabled}
+        places={places}
+        onEdit={onEdit}
+        onSet={set("body")}
+      />
+    </div>
+  );
+}
+
+type BodySide = "fields" | "json";
+const BODY_SIDES: { value: BodySide; label: string; icon: ReactNode }[] = [
+  { value: "fields", label: "Champs", icon: <List aria-hidden /> },
+  { value: "json", label: "JSON", icon: <Braces aria-hidden /> },
+];
+
+/**
+ * Code read at its place in a file, its lines after the first brought to the left edge as the
+ * first is: `{` at the end of `body: {`, then its properties at the indentation of the file.
+ */
+function atLeftEdge(code: string) {
+  const lines = code.split("\n");
+  const indents = lines
+    .slice(1)
+    .filter((line) => line.trim() !== "")
+    .map((line) => /^[ \t]*/.exec(line)![0].length);
+  const cut = indents.length === 0 ? 0 : Math.min(...indents);
+  return [lines[0], ...lines.slice(1).map((line) => line.slice(Math.min(cut, line.length)))].join(
+    "\n",
+  );
+}
+
+/** The body as its « JSON » side shows it: an object of fields one per line, or its code. */
+function bodyText(body: HttpRequest["body"]) {
+  if (body === undefined) return "";
+  if ("value" in body) return atLeftEdge(body.value.code);
+  if ("code" in body) return atLeftEdge(body.code);
+  if (body.fields.length === 0) return "{}";
+  const key = (name: string) => (PLAIN_NAME.test(name) ? name : JSON.stringify(name));
+  const lines = body.fields.map(
+    (field) => `  ${key(field.name)}: ${atLeftEdge(field.value.code).replaceAll("\n", "\n  ")},`,
+  );
+  return `{\n${lines.join("\n")}\n}`;
+}
+
+/**
+ * The body of an HTTP step, on two sides (V2-organigramme, « Champs | JSON »): its fields one by
+ * one, or the whole of it as code, for what the fields cannot say, a nested object, a list, a
+ * value. It opens on the fields when it is written field by field, or has none yet.
+ */
+function RequestBody({
+  body,
+  part,
+  names,
+  inputFields,
+  readOnly,
+  disabled,
+  places,
+  onEdit,
+  onSet,
+}: {
+  body: HttpRequest["body"];
+  part: PartAt;
+  names: readonly ScopeName[];
+  inputFields: readonly string[];
+  readOnly: boolean;
+  disabled: boolean;
+  places: ValuePlaces;
+  onEdit: MakeEdit;
+  onSet: (name: string, value: ValueInput | undefined) => Promise<string | undefined>;
+}) {
+  const id = useId();
+  const [side, setSide] = useState<BodySide>(() =>
+    body === undefined || "fields" in body ? "fields" : "json",
+  );
+  const action = (
+    <Segmented
+      size="sm"
+      label="Édition du corps"
+      value={side}
+      options={BODY_SIDES}
+      onChange={setSide}
+    />
+  );
+  if (side === "fields" && (body === undefined || "fields" in body)) {
+    return (
+      <FieldsEditor
+        label="Corps"
+        fields={body}
+        known={[]}
+        names={names}
+        inputFields={inputFields}
+        readOnly={readOnly}
+        disabled={disabled}
+        {...fieldsPlaced(places, part, "body")}
+        action={action}
+        onSet={onSet}
+      />
+    );
+  }
+  return (
+    <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <h3 id={`${id}-title`} className="text-xs font-medium text-muted-foreground">
+          Corps
+        </h3>
+        {action}
+      </div>
+      {side === "fields" ? (
         <p className="text-xs text-muted-foreground">
-          Le corps est la valeur <code className="font-mono">{request.body.value.code}</code> :
-          modifiez-le dans la vue Code.
+          Le corps n'est pas écrit champ par champ : modifiez-le en JSON.
         </p>
       ) : (
-        <FieldsEditor
-          label="Corps"
-          fields={request.body}
-          known={[]}
-          names={names}
-          inputFields={inputFields}
-          readOnly={readOnly}
+        <BodyCode
+          body={body}
+          part={part}
           disabled={disabled}
-          {...fieldsPlaced(places, part, "body")}
-          onSet={set("body")}
+          complete={places.completeAt?.((value) => ({ kind: "request", ...part, body: value }))}
+          onEdit={onEdit}
         />
       )}
+    </section>
+  );
+}
+
+/**
+ * The « JSON » side of a body: the whole of it as code, in the colours of the editor, written in
+ * its place when it changes. Entrée starts a line; Ctrl Entrée writes, as leaving the field does;
+ * Échap puts the code back, then closes the drawer. Emptied, the request sends no body. The field
+ * is the drawer's own, without the folding of the mockup: the drawer does not pull CodeMirror in.
+ */
+function BodyCode({
+  body,
+  part,
+  disabled,
+  complete,
+  onEdit,
+}: {
+  body: HttpRequest["body"];
+  part: PartAt;
+  disabled: boolean;
+  complete: Complete | undefined;
+  onEdit: MakeEdit;
+}) {
+  const id = useId();
+  const current = bodyText(body);
+  const [draft, setDraft] = useState(current);
+  const { error, setError, commit, putBack, fieldProps } = useCommit<ValueInput | null>({
+    current,
+    disabled,
+    onCommit: (next) => onEdit({ kind: "request", ...part, body: next }),
+    onSync: () => setDraft(current),
+  });
+  const field = fieldProps(id, !disabled);
+  // The key of a write is the code itself, as `current` is.
+  const write = () => commit(draft.trim() === "" ? null : { expression: draft }, draft);
+  return (
+    <div data-invalid={error ? true : undefined} className="flex flex-col gap-1">
+      <ExpressionField
+        {...field}
+        id={id}
+        label="Corps en JSON"
+        aria-label="Corps en JSON"
+        value={draft}
+        complete={complete}
+        readOnly={disabled || field.readOnly}
+        onValue={(next) => {
+          setDraft(next);
+          setError(undefined);
+        }}
+        onBlur={write}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            write();
+          } else if (event.key === "Escape" && draft !== current) {
+            // The first Échap puts the code back; the next closes the drawer.
+            event.preventDefault();
+            event.stopPropagation();
+            putBack();
+          }
+        }}
+      />
+      {!disabled && (
+        <FieldDescription id={`${id}-hint`} className="text-xs">
+          Un objet, une liste ou une valeur, avec des références. Entrée commence une ligne ; Ctrl
+          Entrée l'écrit, comme quitter le champ ; vide, la requête n'envoie pas de corps.
+        </FieldDescription>
+      )}
+      <FieldError id={`${id}-error`} className="text-xs">
+        {error}
+      </FieldError>
     </div>
   );
 }

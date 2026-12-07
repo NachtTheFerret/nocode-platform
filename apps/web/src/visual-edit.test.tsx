@@ -2681,6 +2681,75 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     expect(formats).toHaveLength(3);
   });
 
+  it("writes the body of an HTTP step as JSON, nested, then takes it off (V2-organigramme)", async () => {
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "label · Appel HTTP" });
+    const body = drawer.getByRole("region", { name: "Corps" });
+    const sides = body.getByRole("group", { name: "Édition du corps" });
+    // No body yet: it opens on its fields.
+    await expect
+      .element(sides.getByRole("button", { name: "Champs" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await sides.getByRole("button", { name: "JSON" }).click();
+    const code = body.getByRole("textbox", { name: "Corps en JSON" });
+    await expect.element(code).toHaveValue("");
+
+    // Not closed: said by the writer, and nothing is written.
+    await code.fill("{ parcel: { weight: 2.5 }");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .element(body.getByText("Le corps ne se lit pas comme une expression."), SOON)
+      .toBeVisible();
+    expect(formats).toHaveLength(0);
+
+    await code.fill('{ parcel: { weight: 2.5 }, tags: ["fragile"] }');
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('body: { parcel: { weight: 2.5 }, tags: ["fragile"] }');
+    expect(formats).toHaveLength(1);
+    // Read again: one field a line, as the fields side has them.
+    await expect
+      .element(code, SOON)
+      .toHaveValue('{\n  parcel: { weight: 2.5 },\n  tags: ["fragile"],\n}');
+    await sides.getByRole("button", { name: "Champs" }).click();
+    await expect.element(body.getByRole("group", { name: "parcel", exact: true })).toBeVisible();
+    await expect.element(body.getByRole("group", { name: "tags", exact: true })).toBeVisible();
+
+    // Emptied, then left: the request sends no body.
+    await sides.getByRole("button", { name: "JSON" }).click();
+    await code.fill("");
+    await userEvent.keyboard("{Tab}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('httpRequest({ method: "POST", url: "https://carrier.example/labels" })');
+    expect(formats).toHaveLength(2);
+  });
+
+  it("opens the body of an HTTP step on its JSON side when fields cannot say it", async () => {
+    shipOrder = TEXT.replace(
+      'url: "https://carrier.example/labels" }',
+      'url: "https://carrier.example/labels", body: ["fragile"] }',
+    );
+    const screen = await open();
+    await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
+    const body = screen
+      .getByRole("complementary", { name: "label · Appel HTTP" })
+      .getByRole("region", { name: "Corps" });
+    await expect
+      .element(body.getByRole("textbox", { name: "Corps en JSON" }))
+      .toHaveValue('["fragile"]');
+    await body
+      .getByRole("group", { name: "Édition du corps" })
+      .getByRole("button", { name: "Champs" })
+      .click();
+    await expect
+      .element(body.getByText("Le corps n'est pas écrit champ par champ : modifiez-le en JSON."))
+      .toBeVisible();
+    expect(formats).toHaveLength(0);
+  });
+
   it("writes the inputs of a step's call under its parameters, with the names of the call's place", async () => {
     chargeOrder = CHARGE.replace(
       "await this.charge();",

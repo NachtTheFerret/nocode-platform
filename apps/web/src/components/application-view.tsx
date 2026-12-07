@@ -360,7 +360,11 @@ export function ApplicationView({
                 : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
             </p>
           ) : (
-            <WorkflowRows groups={groups} place={place} />
+            <WorkflowRows
+              groups={groups}
+              place={place}
+              editor={{ project: project.slug, branch: environment.branch ?? undefined }}
+            />
           )}
         </>
       )}

@@ -1,7 +1,7 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { page as browser, userEvent } from "vitest/browser";
 
 import {
   getListEnvironmentWorkflowsMockHandler,
@@ -154,6 +154,74 @@ describe("the workflows of an environment", () => {
         "href",
         "/projects/boutique/environments/local/runs?workflow=fulfill-order&status=failed",
       );
+  });
+
+  it("shows what each did in 24 h as two pills of their colours, and when it last failed", async () => {
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Workflows" });
+    const runs = table.getByRole("link", { name: "767 runs de fulfill-order en 24 h" });
+    const failed = table.getByRole("link", { name: "192 échecs de fulfill-order en 24 h" });
+
+    await expect.element(runs).toHaveTextContent("767 runs");
+    await expect.element(failed).toHaveTextContent("192 échecs");
+    const background = (pill: Element) => getComputedStyle(pill).backgroundColor;
+    expect(background(runs.element())).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background(failed.element())).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background(failed.element())).not.toBe(background(runs.element()));
+    const cell = failed.element().closest("td")!;
+    expect(cell.textContent).toMatch(/dernier /);
+    // No chart: the statistics of the admin API do not count them hour by hour yet.
+    expect(cell.querySelector("svg, canvas")).toBeNull();
+    // A workflow that did not fail says so, with no link to no runs.
+    await expect.element(table.getByText("0 échec", { exact: true })).toBeVisible();
+    expect(table.getByRole("link", { name: /échecs? de old-sync/ }).elements()).toEqual([]);
+  });
+
+  it("names the other versions of a workflow under its +1", async () => {
+    const screen = await renderApp(page);
+    const more = screen
+      .getByRole("row")
+      .filter({ hasText: "fulfill-order" })
+      .getByTitle("Autres versions : v1");
+
+    await expect.element(more).toBeVisible();
+    // The sign for the eye, the versions for a screen reader.
+    expect(more.element().textContent).toBe("+1 (autres versions : v1)");
+  });
+
+  it("opens each workflow in the editor, on the branch its environment runs", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) =>
+              environment.slug === "local" ? { ...environment, branch: "release" } : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir fulfill-order dans l'éditeur" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=release&workflow=fulfill-order");
+  });
+
+  it("gives a phone a card a workflow, its pills and its editor in it", async () => {
+    await browser.viewport(390, 844);
+    onTestFinished(() => browser.viewport(1280, 800));
+    const screen = await renderApp(page);
+    const card = screen.getByRole("listitem").filter({ hasText: "fulfill-order" });
+
+    await expect
+      .element(card.getByRole("link", { name: "192 échecs de fulfill-order en 24 h" }))
+      .toBeVisible();
+    await expect
+      .element(card.getByRole("link", { name: "Ouvrir fulfill-order dans l'éditeur" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?workflow=fulfill-order");
+    expect(screen.getByRole("table", { name: "Workflows" }).elements()).toEqual([]);
   });
 
   it("counts each filter on the whole list, and keeps what it asks for", async () => {

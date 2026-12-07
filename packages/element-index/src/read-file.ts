@@ -63,7 +63,7 @@ function constants(source: Source) {
  * The classes of a file with the decorators before them. A decorator before `export class` is not
  * in the class for the parser: it stands on its own just before, and is joined to the next class.
  */
-function classes(source: Source) {
+export function classes(source: Source) {
   const found: {
     name?: string;
     decorators: SyntaxNode[];
@@ -100,7 +100,7 @@ function classes(source: Source) {
  * `@Name({ … })`: the settings of the decorator called `name`, if the class has it, and the
  * object it is given.
  */
-function decoratorSettings(decorators: SyntaxNode[], name: string, source: Source) {
+export function decoratorSettings(decorators: SyntaxNode[], name: string, source: Source) {
   for (const decorator of decorators) {
     const call = decorator.getChild("CallExpression");
     const callee = call?.firstChild;

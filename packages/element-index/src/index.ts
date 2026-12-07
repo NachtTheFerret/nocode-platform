@@ -1,6 +1,22 @@
 export { conditionInWords, type Words } from "./condition";
 export { type Constant, constantsOf, type ImportedName, importedNames } from "./constants";
 export {
+  checkNewWorkflow,
+  type ControllerPlace,
+  controllerOf,
+  type Creation,
+  createWorkflow,
+  isSlug,
+  NEW_ROUTE_METHODS,
+  type NewRouteMethod,
+  type NewTrigger,
+  type NewWorkflow,
+  namesOf,
+  slugOf,
+  workflowPathOf,
+  type WrittenFile,
+} from "./create-workflow";
+export {
   applyChanges,
   type DatabaseEdit,
   type DbConditionInput,

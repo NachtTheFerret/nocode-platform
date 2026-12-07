@@ -159,6 +159,17 @@ function workerOf(leaseOwner: string) {
 }
 
 /**
+ * Where a failed run failed and why: its last failed step, and that step's message or else the
+ * run's. Either may be missing: a run can fail outside its steps, an error can have no message.
+ */
+export function failureIn(run: Pick<AdminRun, "steps" | "error">) {
+  const step = run.steps.findLast((candidate) => candidate.status === "failed");
+  const message: string | undefined =
+    step?.error?.message ?? (run.error as { message?: string } | null)?.message ?? undefined;
+  return { step, message };
+}
+
+/**
  * Why a run that is not finished is where it is, from what the admin API returns: the first thing
  * an operator looks for. `now` is the clock of Postgres when it can be had, which every delay
  * follows. Null for a run that completed.
@@ -215,11 +226,7 @@ export function diagnosis(
     case "paused":
       return { tone: "warning", text: "En pause : il reprend quand on le relance." };
     case "failed": {
-      const failed = run.steps.findLast((step) => step.status === "failed");
-      const message =
-        failed?.error?.message ??
-        (run.error as { message?: string } | null)?.message ??
-        "sans message";
+      const { step: failed, message = "sans message" } = failureIn(run);
       return {
         tone: "danger",
         text: failed

@@ -486,6 +486,68 @@ describe("the columns the writer writes", () => {
   });
 });
 
+describe("the table the writer changes", () => {
+  const table =
+    (local: string, columns?: readonly string[], from = "@repo/db") =>
+    (at: number) =>
+      ({ kind: "table", at, table: { local, from }, name: "orders", columns }) as const;
+
+  it("names the new table where the query reads the old one, and imports it", () => {
+    // The old table is read nowhere else: its import becomes the new one's.
+    const update = applied("mark", table("ordersTable"));
+    expect(lineWith(update, ".update(")).toBe(
+      "await this.db.update(ordersTable).set({ status }).where(eq(ordersTable.id, orderId));",
+    );
+    expect(lineWith(update, '"@repo/db"')).toBe('import { type Db, ordersTable } from "@repo/db";');
+    expect(databaseOf(update, "mark")).toMatchObject({
+      operation: "update",
+      table: { local: "ordersTable", from: "@repo/db" },
+    });
+    // The old table is still read by another step: both stay imported.
+    const insert = applied("save", table("productsTable"));
+    expect(lineWith(insert, ".insert(")).toBe(
+      "await this.db.insert(productsTable).values({ customer_email: email, total_cents: total });",
+    );
+    expect(lineWith(insert, '"@repo/db"')).toBe(
+      'import { type Db, ordersTable, productsTable } from "@repo/db";',
+    );
+    // Its conditions too; a table not imported yet is.
+    const read = applied("order", table("customersTable"));
+    expect(read).toContain(
+      "      .from(customersTable)\n      .where(eq(customersTable.id, orderId))\n",
+    );
+    expect(lineWith(read, '"@repo/db"')).toBe(
+      'import { customersTable, type Db, ordersTable, productsTable } from "@repo/db";',
+    );
+    // A table of the application, from its own file.
+    const local = applied("mark", table("auditTable", undefined, "#src/audit/audit.table"));
+    expect(lineWith(local, "audit.table")).toBe(
+      'import { auditTable } from "#src/audit/audit.table";',
+    );
+    expect(lineWith(local, '"@repo/db"')).toBe('import { type Db, ordersTable } from "@repo/db";');
+    // The same table: nothing to write.
+    expect(apply("order", table("ordersTable"))).toBe(STOCK);
+  });
+
+  it("refuses a table that lacks a column the query reads or writes, and a name that is not one", () => {
+    const orders = ["id", "customer_email", "total_cents"];
+    // The update writes `status`, which orders does not have.
+    expect(apply("mark", table("ordersTable", orders))).toEqual({
+      refused: "La table orders n'a pas la colonne status : retirez-la d'abord de l'étape.",
+    });
+    expect(lineWith(applied("mark", table("ordersTable", [...orders, "status"])), ".update(")).toBe(
+      "await this.db.update(ordersTable).set({ status }).where(eq(ordersTable.id, orderId));",
+    );
+    // A column its conditions read.
+    expect(apply("order", table("productsTable", ["name", "stock"]))).toEqual({
+      refused: "La table orders n'a pas la colonne id : retirez-la d'abord de l'étape.",
+    });
+    expect(apply("order", table("orders table"))).toEqual({
+      refused: "« orders table » n'est pas le nom d'une table.",
+    });
+  });
+});
+
 describe("the failure the writer writes when no row comes back", () => {
   it("changes, takes off and adds back the failure of a read", () => {
     const changed = applied("order", noRow({ status: 410 }));

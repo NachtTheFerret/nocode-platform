@@ -10,7 +10,7 @@ import {
   NO_VALUE,
 } from "./database";
 import type { DatabaseEdit, DbConditionInput, ValueEdit } from "./edit";
-import { dropUnusedImports, ensureImport, syncImports } from "./edit-imports";
+import { dropUnusedImports, ensureImport, swapImport, syncImports } from "./edit-imports";
 import { setProperty, writeFailure } from "./edit-options";
 import { codeOf } from "./edit-values";
 import {
@@ -46,7 +46,52 @@ export function editDatabase(writer: Writer, edit: DatabaseEdit) {
     case "no-row":
       setNoRow(writer, edit);
       break;
+    case "table":
+      setTable(writer, edit);
+      break;
   }
+}
+
+/**
+ * The table of a query changed where the query reads it, and only there: the code after it reads
+ * what comes back, whatever its table. The columns the query reads (`ordersTable.id`) and writes
+ * (the keys of its values) are checked against those of the new table when they are given.
+ */
+function setTable(writer: Writer, edit: Extract<DatabaseEdit, { kind: "table" }>) {
+  const { database, syntax } = databaseStep(
+    writer,
+    edit.at,
+    edit.undo,
+    "Une table est celle d'une étape en base.",
+  );
+  const { local, from } = edit.table;
+  if (!IDENTIFIER.test(local)) refuse(`« ${local} » n'est pas le nom d'une table.`);
+  const old = database.table.local;
+  if (local === old) return;
+  const { source } = writer;
+  const reads = findAll(syntax.query, (node) => readsName(node) && source.of(node) === old);
+  if (edit.columns) {
+    const used = new Set<string>();
+    for (const read of reads) {
+      const member = read.parent;
+      const column = member?.lastChild;
+      // Lezer gives a new node at each visit: the old table is the object by its place.
+      if (member?.name === "MemberExpression" && member.from === read.from) {
+        if (column?.name === "PropertyName") used.add(source.of(column));
+      }
+    }
+    if (database.values && "fields" in database.values) {
+      for (const field of database.values.fields) used.add(field.name);
+    }
+    const missing = [...used].find((column) => !edit.columns?.includes(column));
+    if (missing !== undefined) {
+      refuse(
+        `La table ${edit.name ?? local} n'a pas la colonne ${missing} : retirez-la d'abord de l'étape.`,
+      );
+    }
+  }
+  for (const read of reads) writer.change(read.from, read.to, local);
+  swapImport(writer, old, local, from, reads);
 }
 
 /** The database step at `at`: what the reader read of it, its syntax, the names its query reads. */

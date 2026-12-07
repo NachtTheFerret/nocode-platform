@@ -206,6 +206,19 @@ export type DatabaseEdit =
   /** How the conditions of its `where`, or of one of its groups, hold together: `and`, `or`. */
   | ({ kind: "connective"; group?: number; connective: DbConnective } & PartAt)
   /**
+   * Its table (F-tiroirs-donnees): every read of the old one in its query (`from`, `insert` or
+   * `update`, its columns in the conditions, the values, what it returns) names the new one,
+   * imported, and the old import goes when nothing reads it any more. Given `columns`, the new
+   * table's, the change is refused when the query reads or writes a column it does not have;
+   * `name` is the table's own name, for that refusal.
+   */
+  | ({
+      kind: "table";
+      table: Imported;
+      name?: string;
+      columns?: readonly string[];
+    } & PartAt)
+  /**
    * What it does when no row comes back (a read finds none, an update changes none): the run
    * fails with this status and message, only what is given written (a status is needed to add
    * it); or it goes on (`fail` undefined).
@@ -257,6 +270,7 @@ function make(writer: Writer, edit: Edit) {
     case "where":
     case "connective":
     case "no-row":
+    case "table":
       editDatabase(writer, edit);
       break;
     case "workflow-name":

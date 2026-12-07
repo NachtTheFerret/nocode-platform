@@ -2,6 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { checkClass, checkDefinedRun } from "./checks";
 import { runFollows } from "./event-schema";
+import { shapeOf } from "./schema-fields";
 import { argumentsOf, children, importedBy, initializerOf, type Source, sourceOf } from "./syntax";
 import type {
   ElementKind,
@@ -282,6 +283,14 @@ function workflowFrom(
   const input = trigger.type === "event" ? startingEvent(source, found.object)?.input : undefined;
   const inputOf =
     input !== undefined && (found.form === "define" || runFollows(source, found.run, input));
+  // A schema of its own, in its settings or in a constant of its file: `input: checkoutInput`.
+  const inputNode = settingOf(source, found.object, "input");
+  const ownInput = shapeOf(
+    inputNode?.name === "VariableName"
+      ? constants(source).find(({ name }) => name === source.of(inputNode))?.value
+      : inputNode,
+    source,
+  );
   return {
     kind: "workflow",
     path,
@@ -303,6 +312,7 @@ function workflowFrom(
     }),
     ...(inCodeOnly.length > 0 ? { inCodeOnly } : {}),
     ...(inputOf ? { inputOf: "event" as const } : {}),
+    ...(ownInput ? { input: ownInput } : {}),
     declared: {
       emits: source.strings(settings.get("emits")),
       waits: source.strings(settings.get("waits")),
@@ -467,6 +477,7 @@ function readEvents(path: string, source: Source, problems: Problem[]) {
     }
     const shape = schema?.name === "CallExpression" ? argumentsOf(schema)[0] : undefined;
     const description = source.string(source.properties(options).get("description"));
+    const read = shapeOf(schema, source);
     events.push({
       kind: "event",
       path,
@@ -475,6 +486,7 @@ function readEvents(path: string, source: Source, problems: Problem[]) {
       ...(eventName === undefined ? {} : { name: eventName }),
       ...(description === undefined ? {} : { description }),
       fields: [...source.properties(shape).keys()],
+      ...(read ? { schema: read } : {}),
     });
   }
   if (events.length === 0) {

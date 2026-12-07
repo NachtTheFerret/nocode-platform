@@ -50,6 +50,20 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
     l'entrée. `defineWorkflow` type son `run` sur son entrée, et tsc le vérifie.
   - `inputOf` est le test du rédacteur pour changer l'événement (`startingEvent` de `read-file.ts`,
     `runFollows` de `event-schema.ts`).
+  - `input` donne, champ par champ, une entrée qui est un schéma à lui : un `z.object({ … })` écrit
+    dans ses réglages ou dans une constante de son fichier (`input: checkoutInput`). Le schéma
+    d'un événement est dans l'événement.
+- **Les champs d'un schéma zod** (`schema-fields.ts`, G3 du grand test), celui d'un événement
+  (`schema`) et l'entrée à lui d'un workflow (`input`) : le type de chaque champ (texte, nombre,
+  booléen, date, liste de valeurs, objet), tableau ou non, facultatif ou non (`.optional()`,
+  `.default(…)`), et ses contraintes : le format d'un texte (`z.email()`, `z.uuid()`,
+  `z.iso.datetime()`…), sa longueur et son motif, les bornes d'un nombre (incluses ou non), entier
+  ou multiple, le nombre d'éléments d'un tableau. Une autre méthode est une règle en code, nommée
+  par la fonction qu'elle reçoit (`.refine(isWorkday)`) ou par son nom (`.trim()`) ; après l'objet,
+  elle porte sur l'ensemble. Les champs d'un objet le suivent, à plat, avec leur chemin
+  (`items[]`). Un champ d'une autre sorte (union, littéral, record) a le type `code` et garde son
+  zod ; un objet avec un `...`, refait (`.extend(…)`) ou tiré d'un nom qui ne vient pas de zod
+  n'a pas de schéma : ses champs lus ne seraient pas tous.
 - **Le plan d'un workflow**, dans l'ordre de son code : chaque appel au contexte (`step`, `sleep`,
   `waitFor`, `emit`, `try`, `rollback`) avec sa clé telle que le journal la garde
   (`shipping.try.label`, `undo:shipping.try.label.cancel_label`, `survey.*.ask` dans une boucle), ce

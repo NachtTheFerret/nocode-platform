@@ -114,6 +114,26 @@ describe("the settings", () => {
     expect(html.classList.contains("dark")).toBe(false);
   });
 
+  it("greys the secondary files of the explorer at first, and shows or hides them as chosen", async () => {
+    let screen = await renderApp("/settings");
+    await expect.element(screen.getByRole("heading", { name: "Éditeur", level: 2 })).toBeVisible();
+    expect(pressed(screen, "Fichiers secondaires")).toEqual(["Grisés"]);
+    await expect
+      .element(screen.getByRole("group", { name: "Fichiers secondaires" }))
+      .toHaveAccessibleDescription(/^Dans l'explorateur : la configuration à la racine/);
+
+    await choose(screen, "Fichiers secondaires", "Masqués");
+    expect(JSON.parse(localStorage.getItem(PREFERENCES_KEY)!)).toMatchObject({
+      secondaryFiles: "hidden",
+    });
+    await screen.unmount();
+    screen = await renderApp("/settings", { keepPreferences: true });
+    await expect.element(screen.getByRole("heading", { name: "Éditeur", level: 2 })).toBeVisible();
+    expect(pressed(screen, "Fichiers secondaires")).toEqual(["Masqués"]);
+    await choose(screen, "Fichiers secondaires", "Normaux");
+    expect(getPreferences().secondaryFiles).toBe("normal");
+  });
+
   it("shows the example date in the format and the zone chosen", async () => {
     vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-11-10T12:00:00.000Z"));

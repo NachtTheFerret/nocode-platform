@@ -28,6 +28,12 @@ describe("the preferences", () => {
     });
   });
 
+  it("grey the secondary files of the explorer for a new viewer, and for a value that does not read", () => {
+    expect(DEFAULT_PREFERENCES.secondaryFiles).toBe("dimmed");
+    expect(preferencesSchema.parse({ secondaryFiles: "hidden" }).secondaryFiles).toBe("hidden");
+    expect(preferencesSchema.parse({ secondaryFiles: "faint" }).secondaryFiles).toBe("dimmed");
+  });
+
   it("keep what reads of a stored value, and take the default for the rest", () => {
     expect(
       preferencesSchema.parse({ theme: "light", density: "huge", live: 7, pageSize: 25 }),

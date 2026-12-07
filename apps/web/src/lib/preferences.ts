@@ -50,6 +50,11 @@ export const preferencesSchema = z.object({
   editorView: z.enum(["organigram", "pile", "code"]).catch("pile"),
   /** The view an event file opens in (V3-evenement-table): its form by default. */
   eventView: z.enum(["form", "code"]).catch("form"),
+  /**
+   * How the explorer shows the secondary files (`isSecondary`): greyed by default, as the owner
+   * chose (P14 A), a taste of reading rather than a rule of the project.
+   */
+  secondaryFiles: z.enum(["normal", "dimmed", "hidden"]).catch("dimmed"),
   /** The project and the environment visited last: the sidebar of a page with none shows them. */
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /**

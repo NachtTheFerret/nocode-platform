@@ -37,7 +37,8 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { RepositoryTree } from "#src/api/generated/api.schemas";
-import { fileName, folderOf, readOnlyReason } from "#src/lib/files";
+import { fileName, folderOf, isSecondary, readOnlyReason } from "#src/lib/files";
+import { usePreference } from "#src/lib/preferences";
 import { cn } from "#src/lib/utils";
 
 type TreeEntry = RepositoryTree["entries"][number];
@@ -108,7 +109,8 @@ function iconOf(entry: TreeEntry, expanded: boolean) {
 /**
  * The files of a branch, as a tree that reads each folder once it is opened. The keyboard moves
  * in it as in any tree: up and down, right to open or go in, left to close or go up, Enter to open
- * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock.
+ * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock. The
+ * secondary files are greyed, hidden or shown as the others, as the viewer set it.
  */
 export function FileExplorer({
   projectId,
@@ -133,6 +135,13 @@ export function FileExplorer({
   /** The folder of the row the keyboard or the pointer went to: where a new element goes. */
   onPlace?: (folder: string) => void;
 }) {
+  const secondaryFiles = usePreference((preferences) => preferences.secondaryFiles);
+  // Hidden, a secondary file still shows when it is open or has a draft, and so do its folders:
+  // what the viewer works on never goes out of the tree.
+  const kept = (path: string) =>
+    [selected, ...marks.keys()].some(
+      (held) => held !== undefined && (held === path || held.startsWith(`${path}/`)),
+    );
   const folders = ["", ...expanded];
   const queries = useQueries({
     queries: folders.map((path) =>
@@ -161,7 +170,7 @@ export function FileExplorer({
         : [],
     );
     // In the order of the executor: folders first, then files, by name.
-    const entries =
+    const all =
       added.length === 0
         ? read
         : [...read, ...added].toSorted(
@@ -169,6 +178,10 @@ export function FileExplorer({
               Number(b.type === "folder") - Number(a.type === "folder") ||
               a.name.localeCompare(b.name),
           );
+    const entries =
+      secondaryFiles === "hidden"
+        ? all.filter((entry) => !isSecondary(entry.path) || kept(entry.path))
+        : all;
     entries.forEach((entry, index) => {
       rows.push({ kind: "entry", entry, level, setSize: entries.length, position: index + 1 });
       if (entry.type === "folder" && expanded.has(entry.path)) walk(entry.path, level + 1);
@@ -290,6 +303,7 @@ export function FileExplorer({
         const mark = marks.get(entry.path);
         const locked = !isFolder && readOnlyReason(entry.path) !== undefined;
         const submodule = entry.type === "submodule";
+        const secondary = secondaryFiles !== "normal" && isSecondary(entry.path);
         return (
           <div
             key={entry.path}
@@ -311,6 +325,8 @@ export function FileExplorer({
             ]
               .filter(Boolean)
               .join(", ")}
+            // Greyed, it says so to a screen reader too, apart from its name.
+            aria-description={secondary ? "Fichier secondaire" : undefined}
             tabIndex={entry.path === current ? 0 : -1}
             title={submodule ? "Sous-module : son code est dans un autre dépôt" : entry.path}
             style={indent}
@@ -325,7 +341,7 @@ export function FileExplorer({
             className={cn(
               "flex cursor-default items-center gap-1.5 py-1 pr-2 outline-none select-none hover:bg-row-hover focus-visible:bg-row-focus focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset pointer-coarse:min-h-11",
               entry.path === selected && "bg-selected font-medium",
-              submodule && "text-muted-foreground",
+              (submodule || (secondary && entry.path !== selected)) && "text-muted-foreground",
             )}
           >
             <ChevronRight

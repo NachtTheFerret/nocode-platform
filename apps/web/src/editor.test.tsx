@@ -547,7 +547,10 @@ describe("the editor of a project", () => {
     asked.length = 0;
     const screen = await renderApp(editor);
     await expect.element(screen.getByRole("treeitem", { name: "package.json" })).toBeVisible();
-    await screen.getByRole("combobox", { name: "Branche" }).selectOptions("feature/notify");
+    // In the menu of the branch (F-branches), its folder closed at first.
+    await screen.getByRole("button", { name: "Branche : main" }).click();
+    await screen.getByRole("option", { name: "Dossier feature/, 1 branche" }).click();
+    await screen.getByRole("option", { name: "feature/notify" }).click();
 
     await expect
       .element(screen.getByRole("tree", { name: "Fichiers de la branche feature/notify" }))
@@ -1196,9 +1199,19 @@ describe("a protected branch", () => {
     await expect.element(screen.getByRole("button", { name: /^Changements/ })).toBeDisabled();
     // Nothing is created on it either (V3-nouvel-element).
     await expect.element(screen.getByRole("button", { name: "Nouveau workflow" })).toBeDisabled();
+    // The menu of the branch says it too (F-branches).
+    await screen.getByRole("button", { name: "Branche : main" }).click();
     await expect
-      .element(screen.getByRole("option", { name: "main (par défaut, protégée)" }))
-      .toBeInTheDocument();
+      .element(
+        screen
+          .getByRole("option", {
+            name: "main, branche de travail, par défaut, Production, protégée : elle s'ouvre en lecture seule",
+          })
+          .first(),
+      )
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByRole("listbox", { name: "Branches" })).not.toBeInTheDocument();
 
     document.querySelector<HTMLElement>(".cm-content")!.focus();
     await userEvent.keyboard("changed");

@@ -1,8 +1,10 @@
 import type { Edit, OutlineNode } from "@repo/element-index";
+import { Minus, Plus } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 
 import { renamable } from "#src/components/organigram/outline-words";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
+import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
@@ -20,8 +22,30 @@ export interface PartAt {
   undo?: true;
 }
 
-/** The durations the engine reads, said under each field that takes one. */
-export const DURATION_HINT = "500ms, 5s, 10m, 2h ou 7d.";
+/** A duration as the engine reads it: a number, then its unit. */
+const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/;
+
+/** The units of a duration, as the drawer names them: « min » and « j » for the engine's m and d. */
+const UNITS = [
+  { value: "ms", label: "ms" },
+  { value: "s", label: "s" },
+  { value: "m", label: "min" },
+  { value: "h", label: "h" },
+  { value: "d", label: "j" },
+];
+
+/**
+ * What a duration field writes: its number in its unit. A duration typed whole in the number
+ * (« 2h »), or anything else, is written as it is: the writer refuses what the engine would not
+ * read, and says why.
+ */
+function durationOf(number: string, unit: string) {
+  const typed = number.trim();
+  if (typed === "") return "";
+  // A comma, as French writes a decimal.
+  const decimal = typed.replace(",", ".");
+  return /^\d+(?:\.\d+)?$/.test(decimal) ? `${decimal}${unit}` : typed;
+}
 
 /**
  * Said of a setting written in another form than the one the drawer reads: the code is shown, not
@@ -271,6 +295,7 @@ export function ChoiceSelect({
   className,
   hideLabel = false,
   title,
+  tone,
   onChoose,
 }: {
   label: string;
@@ -282,6 +307,8 @@ export function ChoiceSelect({
   /** Its label for a screen reader only: the select says enough where it stands. */
   hideLabel?: boolean;
   title?: string;
+  /** The classes of the text of a choice: a method in its colour (P15). */
+  tone?: (choice: string) => string | undefined;
   onChoose: (next: string) => Promise<string | undefined>;
 }) {
   const id = useId();
@@ -309,6 +336,7 @@ export function ChoiceSelect({
         value={browsed ?? choice}
         disabled={disabled}
         title={title}
+        className={tone?.(browsed ?? choice)}
         wrapperClassName={className}
         aria-describedby={error ? `${id}-error` : undefined}
         {...select}
@@ -339,6 +367,7 @@ export function SettingField({
   hint,
   mono = false,
   inputMode,
+  stepper,
   disabled,
   onCommit,
 }: {
@@ -355,6 +384,11 @@ export function SettingField({
   hint?: ReactNode;
   mono?: boolean;
   inputMode?: "numeric" | "text";
+  /**
+   * A count (P15): − and + beside the field, which write at once, the names of the two buttons
+   * given. − stops at `min`; neither moves a setting written as code, nor what is no count.
+   */
+  stepper?: { min: number; less: string; more: string };
   disabled: boolean;
   onCommit: (next: string) => Promise<string | undefined>;
 }) {
@@ -370,36 +404,203 @@ export function SettingField({
     onSync: () => setDraft(current),
   });
   const hasHint = written !== undefined || hint !== undefined;
+  // What − and + start from: the count typed, else the one that applies when the code says none.
+  const counted =
+    draft.trim() === ""
+      ? written === undefined && placeholder !== undefined
+        ? integer(placeholder)
+        : Number.NaN
+      : integer(draft.trim());
+  const step = (by: number) => {
+    const next = String(counted + by);
+    setDraft(next);
+    setError(undefined);
+    commit(next, next);
+  };
+  const input = (
+    <Input
+      id={id}
+      value={draft}
+      placeholder={value === undefined && asCode === undefined ? placeholder : undefined}
+      inputMode={inputMode}
+      disabled={disabled}
+      {...fieldProps(id, hasHint)}
+      className={cn(mono && "font-mono", stepper && "w-20 text-center")}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        setError(undefined);
+      }}
+      onBlur={() => commit(draft.trim(), draft.trim())}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit(draft.trim(), draft.trim());
+        } else if (event.key === "Escape" && draft !== current) {
+          // The first Échap puts the field back; the next closes the drawer.
+          event.preventDefault();
+          event.stopPropagation();
+          putBack();
+        }
+      }}
+    />
+  );
   return (
     <Field data-invalid={error ? true : undefined} className="gap-1">
       <FieldLabel htmlFor={id} className="text-xs text-muted-foreground">
         {label}
       </FieldLabel>
-      <Input
-        id={id}
-        value={draft}
-        placeholder={value === undefined && asCode === undefined ? placeholder : undefined}
-        inputMode={inputMode}
-        disabled={disabled}
-        {...fieldProps(id, hasHint)}
-        className={cn(mono && "font-mono")}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setError(undefined);
-        }}
-        onBlur={() => commit(draft.trim(), draft.trim())}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            commit(draft.trim(), draft.trim());
-          } else if (event.key === "Escape" && draft !== current) {
-            // The first Échap puts the field back; the next closes the drawer.
-            event.preventDefault();
-            event.stopPropagation();
-            putBack();
+      {stepper ? (
+        <div className="flex items-center gap-1">
+          <IconButton
+            label={stepper.less}
+            variant="outline"
+            size="icon"
+            disabled={disabled || !Number.isInteger(counted) || counted - 1 < stepper.min}
+            onClick={() => step(-1)}
+          >
+            <Minus />
+          </IconButton>
+          {input}
+          <IconButton
+            label={stepper.more}
+            variant="outline"
+            size="icon"
+            disabled={disabled || !Number.isInteger(counted)}
+            onClick={() => step(1)}
+          >
+            <Plus />
+          </IconButton>
+        </div>
+      ) : (
+        input
+      )}
+      {hasHint && (
+        <FieldDescription id={`${id}-hint`} className="text-xs">
+          {written !== undefined && writtenInCode(written, "Une valeur ici le remplace.")}
+          {written !== undefined && hint !== undefined && " "}
+          {hint}
+        </FieldDescription>
+      )}
+      <FieldError id={`${id}-error`} className="text-xs">
+        {error}
+      </FieldError>
+    </Field>
+  );
+}
+
+/** A duration's props: those of a field of text, which shows one the engine would not read. */
+type DurationProps = Omit<Parameters<typeof SettingField>[0], "mono" | "inputMode" | "stepper">;
+
+/**
+ * A duration in a drawer (P15): a number and its unit side by side, the field named by `label`
+ * and its unit « label : unité ». A duration written in the code that the engine would not read
+ * shows as it is, in a field of text.
+ */
+export function DurationField(props: DurationProps) {
+  const written = props.value?.trim() ?? "";
+  if (written !== "" && !DURATION.test(written)) return <SettingField {...props} mono />;
+  return <NumberAndUnit {...props} />;
+}
+
+function NumberAndUnit({
+  label,
+  value,
+  asCode,
+  placeholder,
+  hint,
+  disabled,
+  onCommit,
+}: DurationProps) {
+  const id = useId();
+  const written = value === undefined ? asCode : undefined;
+  const current = value?.trim() ?? "";
+  // What applies when the code says nothing, read the same way: the number is its placeholder,
+  // and its unit the one offered first.
+  const fallback = placeholder === undefined ? null : DURATION.exec(placeholder);
+  const read = () => {
+    const parts = DURATION.exec(current);
+    return parts
+      ? { number: parts[1]!, unit: parts[2]! }
+      : { number: "", unit: fallback?.[2] ?? "s" };
+  };
+  const [drafts, setDrafts] = useState(read);
+  const { error, setError, commit, putBack, fieldProps } = useCommit<string>({
+    current,
+    disabled,
+    onCommit,
+    onSync: () => setDrafts(read()),
+  });
+  const write = (next: { number: string; unit: string }) => {
+    const duration = durationOf(next.number, next.unit);
+    commit(duration, duration);
+  };
+  const changed = () => {
+    const shown = read();
+    return drafts.number !== shown.number || drafts.unit !== shown.unit;
+  };
+  // The first Échap puts the field back; the next closes the drawer.
+  const escape = (event: React.KeyboardEvent) => {
+    if (event.key !== "Escape" || !changed()) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    putBack();
+    return true;
+  };
+  const select = useSelectChoice((unit, written) => {
+    const next = { ...drafts, unit };
+    setDrafts(next);
+    setError(undefined);
+    if (written) write(next);
+  });
+  const hasHint = written !== undefined || hint !== undefined;
+  const field = fieldProps(id, hasHint);
+  return (
+    <Field data-invalid={error ? true : undefined} className="gap-1">
+      <FieldLabel htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </FieldLabel>
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          value={drafts.number}
+          placeholder={
+            value === undefined && asCode === undefined ? (fallback?.[1] ?? placeholder) : undefined
           }
-        }}
-      />
+          inputMode="decimal"
+          disabled={disabled}
+          {...field}
+          className="w-24 font-mono"
+          onChange={(event) => {
+            setDrafts({ ...drafts, number: event.target.value });
+            setError(undefined);
+          }}
+          onBlur={() => write(drafts)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              write(drafts);
+            } else escape(event);
+          }}
+        />
+        <Select
+          aria-label={`${label} : unité`}
+          value={drafts.unit}
+          disabled={disabled}
+          wrapperClassName="w-24 shrink-0"
+          aria-invalid={field["aria-invalid"]}
+          aria-describedby={error ? `${id}-error` : undefined}
+          {...select}
+          onKeyDown={(event) => {
+            if (!escape(event)) select.onKeyDown(event);
+          }}
+        >
+          {UNITS.map((unit) => (
+            <option key={unit.value} value={unit.value}>
+              {unit.label}
+            </option>
+          ))}
+        </Select>
+      </div>
       {hasHint && (
         <FieldDescription id={`${id}-hint`} className="text-xs">
           {written !== undefined && writtenInCode(written, "Une valeur ici le remplace.")}
@@ -523,6 +724,7 @@ function Settings({
             asCode={node.asCode?.attempts}
             placeholder="1"
             inputMode="numeric"
+            stepper={{ min: 1, less: "Un essai de moins", more: "Un essai de plus" }}
             hint="Combien de fois l'étape est tentée avant d'échouer pour de bon."
             disabled={disabled}
             onCommit={(next) =>
@@ -533,13 +735,12 @@ function Settings({
               })
             }
           />
-          <SettingField
+          <DurationField
             label="Délai entre les essais"
             value={node.backoff}
             asCode={node.asCode?.backoff}
             placeholder="1s"
-            mono
-            hint={`Doublé à chaque essai : ${DURATION_HINT}`}
+            hint="Doublé à chaque essai."
             disabled={disabled}
             onCommit={(next) =>
               onEdit({ kind: "backoff", ...part, backoff: next === "" ? undefined : next })
@@ -576,12 +777,10 @@ function Settings({
     }
     case "sleep":
       return (
-        <SettingField
+        <DurationField
           label="Durée"
           value={node.duration}
           asCode={node.asCode?.duration}
-          mono
-          hint={DURATION_HINT}
           disabled={disabled}
           onCommit={(next) => onEdit({ kind: "duration", ...part, duration: next })}
         />
@@ -589,13 +788,12 @@ function Settings({
     case "wait": {
       const absent = node.timeout === undefined && node.asCode?.timeout === undefined;
       return (
-        <SettingField
+        <DurationField
           label="Délai"
           value={node.timeout}
           asCode={node.asCode?.timeout}
           placeholder="aucun"
-          mono
-          hint={`Passé ce délai, la valeur est vide (null).${absent ? " Vide : il attend sans fin." : ""} ${DURATION_HINT}`}
+          hint={`Passé ce délai, la valeur est vide (null).${absent ? " Vide : il attend sans fin." : ""}`}
           disabled={disabled}
           onCommit={(next) =>
             onEdit({ kind: "timeout", ...part, timeout: next === "" ? undefined : next })

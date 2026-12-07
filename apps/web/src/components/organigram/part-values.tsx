@@ -39,6 +39,7 @@ import {
   useSelectChoice,
   WRITE_FAILED,
 } from "#src/components/organigram/part-settings";
+import { methodTone } from "#src/components/routes";
 import { Button } from "#src/components/ui/button";
 import { FieldDescription, FieldError } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -980,6 +981,7 @@ function RequestValues({
           options={METHODS}
           disabled={disabled}
           className="w-32"
+          tone={(method) => cn("font-mono font-semibold", methodTone(method))}
           onChoose={(method) => onEdit({ kind: "request", ...part, method })}
         />
       )}

@@ -432,6 +432,16 @@ accepté de le dire ainsi.
   lu comme le corps d'une fonction, il doit le rester jusqu'au bout (`}` puis `function more() {`
   se lit, mais fermerait `run`). Entrée commence une ligne, Ctrl Entrée écrit, comme quitter le
   champ. Le champ ne propose pas encore de complétion : la vue Code la donne.
+- **Les champs spécialisés** (P15 du grand test, le 7 décembre 2026) : une durée (Dormir, délai
+  d'une attente, délai entre les essais) est un nombre et son unité côte à côte, les unités dites
+  en français (ms, s, min, h, j, écrites `ms`, `s`, `m`, `h`, `d`). L'unité choisie s'écrit
+  aussitôt ; un nombre à virgule s'écrit avec un point ; une durée tapée entière dans le nombre
+  (« 2h ») s'écrit telle quelle, et ce que le moteur ne lirait pas, le rédacteur le refuse. Une
+  durée du code que le moteur ne lirait pas se montre telle quelle, dans un champ de texte. Les
+  essais ont − et +, qui s'écrivent aussitôt ; − s'arrête à un essai, et aucun des deux ne bouge
+  des essais écrits en code. La méthode d'un appel HTTP prend sa couleur, celle des routes. Le
+  reste de P15 (un interrupteur pour un booléen, une date, la liste des valeurs d'un enum,
+  l'horloge en mots) suit à part : il dépend du type des champs que le tiroir sait lire.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

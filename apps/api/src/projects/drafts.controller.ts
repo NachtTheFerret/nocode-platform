@@ -34,6 +34,8 @@ import {
   draftsSchema,
   mergedDraftSchema,
   repositoryErrorSchema,
+  repositorySearchResultSchema,
+  repositorySearchSchema,
   saveDraftSchema,
 } from "@repo/schemas";
 import { z } from "zod";
@@ -134,6 +136,25 @@ export class DraftsController {
     @Body({ schema: draftRefSchema }) body: z.output<typeof draftRefSchema>,
   ) {
     return this.drafts.merge(projectId, body.branch, body.path);
+  }
+
+  /**
+   * Searches the text files of a branch, each of its drafts in place of its file (Ctrl Maj F in
+   * the editor): the lines that match, by file.
+   */
+  @Post("search")
+  @HttpCode(200)
+  @OnTheDrafts()
+  @SerializeOptions({ schema: repositorySearchResultSchema })
+  @ApiOkResponse({
+    standardSchema: repositorySearchResultSchema.meta({ id: "RepositorySearchResult" }),
+  })
+  searchRepository(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: repositorySearchSchema.meta({ id: "RepositorySearch" }) })
+    body: z.output<typeof repositorySearchSchema>,
+  ) {
+    return this.drafts.search(projectId, body);
   }
 
   /** Commits drafts of a branch with the author the tool's settings give, and pushes them. */

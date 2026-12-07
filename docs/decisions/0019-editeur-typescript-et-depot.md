@@ -461,6 +461,14 @@ accepté de le dire ainsi.
   qui mène aux lignes de chacune. Les actions n'ont pas de statut dans un run : le moteur rejoue
   l'étape entière. Dans l'organigramme, ce sont des sous-boîtes dans la carte de l'étape, sous son
   titre ; repliées, une ligne pointillée les résume, et le chevron à droite du titre les déplie.
+- **Le formulaire d'un événement** (lot 8 du grand test, maquette V3-evenement-table, le 7 décembre 2026) : un fichier d'événement s'ouvre sur son formulaire, en lecture seule, et son code est à
+  une bascule ; le choix est retenu pour chaque personne, comme la vue d'un workflow. Le formulaire
+  montre la description, la charge utile dans le tableau de G3, relue dans le navigateur depuis le
+  fichier ouvert, et les workflows de la branche qui l'émettent, qu'il lance ou qui l'attendent,
+  d'après l'index : par application (le dossier `apps/<slug>` prend le nom de l'application de ce
+  slug), puis par paquet. Ouvert à une ligne (une recherche, un problème), l'événement montre son
+  code, car le formulaire n'a pas de lignes. Son nom et sa charge utile se changent dans la vue
+  Code, en attendant le rédacteur de zod.
 - **La fin de `run`** : « Ajouter une partie », au bas de la pile, écrit la partie avant le `return`
   ou l'échec qui termine `run`, et avant le commentaire au-dessus de lui. Rien ne s'ajoute après un
   `return` ou un échec, ni après du code qui finit par l'un d'eux, un `break` ou un `continue` : la

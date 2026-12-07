@@ -470,7 +470,8 @@ describe("the organigramme of a workflow", () => {
   });
 
   it("has no organigramme for a file that is not a workflow", async () => {
-    setPreferences({ editorView: "organigram" });
+    // An event opens on its form unless its code was chosen (V3-evenement-table).
+    setPreferences({ editorView: "organigram", eventView: "code" });
     const screen = await open(EVENT);
 
     await expect.element(screen.getByText("Ln 1, Col 1")).toBeVisible();

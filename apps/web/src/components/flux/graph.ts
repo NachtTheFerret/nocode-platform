@@ -190,6 +190,28 @@ export function fluxGraph({
   };
 }
 
+/**
+ * Every event of an environment, by name: those of the graph, and those an API declares that
+ * nothing emits or waits for yet, which the Flux leaves out but a list of the events must show.
+ */
+export function eventsOf(graph: FluxGraph, plan: EnvironmentPlan | undefined): FluxEvent[] {
+  const events = new Map(graph.events.map((event) => [event.name, event]));
+  for (const item of plan?.applications ?? []) {
+    for (const event of item.plan?.events ?? []) {
+      if (!events.has(event.name)) {
+        events.set(event.name, {
+          name: event.name,
+          label: event.label,
+          emitters: [],
+          listeners: [],
+          waiters: [],
+        });
+      }
+    }
+  }
+  return [...events.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+}
+
 /** What `?sel` names, as it is in the graph. */
 export type FluxChoice =
   | { kind: "workflow"; key: string; row: FluxRow }

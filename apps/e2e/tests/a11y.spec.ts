@@ -42,6 +42,7 @@ const CHECKED: PageName[] = [
   "flux",
   "flux with a workflow chosen",
   "flux as a list",
+  "events",
   "workflow",
   "api with its routes",
   "runs of revision 3, filtered",

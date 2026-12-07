@@ -382,8 +382,8 @@ accepté de le dire ainsi.
   instruction de plus) se lit comme une étape de code ; des conditions ou des valeurs écrites
   autrement qu'une par une restent à la vue Code. La maquette séparait « Où » de « Seulement
   si » : une requête Drizzle ne les distingue pas, et toutes ses conditions sont sous « Où », que
-  Postgres vérifie dans la requête. Ajouter une étape en base, « Formulaire | Code » et les
-  champs gardés de la sortie viennent ensuite.
+  Postgres vérifie dans la requête. Ajouter une étape en base et les champs gardés de la sortie
+  viennent ensuite.
 - **Les groupes de conditions** (lot 2 des étapes en base) : la maquette met un lien « et » ou
   « ou » entre deux conditions, mais un mélange des deux n'y dit pas lequel passe d'abord. Drizzle
   lie des conditions dans un `and(…)` ou un `or(…)` : toutes celles d'un même niveau se lient donc
@@ -412,6 +412,14 @@ accepté de le dire ainsi.
   l'ancien quand plus rien ne lit celui-ci. Les colonnes restent celles de l'étape : une table à
   qui manque une colonne que l'étape lit ou écrit est refusée, avec celle qui manque, plutôt que
   d'en retirer en silence des conditions ou des valeurs.
+- **« Formulaire | Code »** (F-tiroirs-donnees) : en tête du tiroir d'une étape en base, Code
+  montre, à la place du formulaire de sa requête, le code de sa méthode : ses instructions entre
+  ses accolades, sans leur indentation, écrites comme celles d'un bloc de code (les mêmes refus).
+  La méthode, son décorateur et ses paramètres restent : ce qui l'appelle les donne, et ses
+  réglages ont leurs champs. Du code qui n'est plus une requête que le tiroir lit laisse l'étape
+  en code. Une étape écrite en méthode qu'aucun formulaire ne dit (ni requête, ni appel HTTP)
+  montre donc son code de même, sans le choix : sans quoi le champ disparaîtrait sous la frappe.
+  Le choix reste celui du tiroir ouvert : il revient à Formulaire pour une autre étape.
 - **Les expressions dans les schémas** (P10 A des retours du grand test, le 7 décembre 2026) : la
   pile et l'organigramme lisent une expression comme son code, sauf ses opérateurs, qui passent en
   signes ou en mots. `===` et `==` sont « = », `!==` et `!=` « ≠ », `>`, `>=`, `<`, `<=` « > »,

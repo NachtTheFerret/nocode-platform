@@ -2048,6 +2048,7 @@ export function PartValues({
   readOnly,
   disabled,
   onEdit,
+  queryCode,
 }: {
   node: OutlineNode;
   part: PartAt;
@@ -2057,6 +2058,8 @@ export function PartValues({
   /** Nothing written: read only, or a merge on its way, which keeps what is typed. */
   disabled: boolean;
   onEdit: MakeEdit;
+  /** The code of a database step's method, shown in place of the form of its query. */
+  queryCode?: ReactNode;
 }) {
   const offset = placeOfValues(node);
   const names = useMemo(() => context.namesAt(offset), [context, offset]);
@@ -2159,21 +2162,22 @@ export function PartValues({
               onEdit={onEdit}
             />
           )}
-          {node.database && (
-            <DatabaseValues
-              database={node.database}
-              transaction={node.does === "transaction"}
-              columns={context.tableColumns(node)}
-              tables={context.tables}
-              part={part}
-              names={names}
-              inputFields={inputFields}
-              readOnly={readOnly}
-              disabled={disabled}
-              places={context}
-              onEdit={onEdit}
-            />
-          )}
+          {node.database &&
+            (queryCode ?? (
+              <DatabaseValues
+                database={node.database}
+                transaction={node.does === "transaction"}
+                columns={context.tableColumns(node)}
+                tables={context.tables}
+                part={part}
+                names={names}
+                inputFields={inputFields}
+                readOnly={readOnly}
+                disabled={disabled}
+                places={context}
+                onEdit={onEdit}
+              />
+            ))}
         </>
       );
     default:

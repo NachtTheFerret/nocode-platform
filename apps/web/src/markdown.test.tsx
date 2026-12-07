@@ -36,6 +36,68 @@ describe("the documentation of a project, in Markdown", () => {
     ]);
   });
 
+  it("reads a table as GitHub writes it: its head, the side of each column, its rows", () => {
+    expect(
+      blocksOf(
+        [
+          "Les tâches :",
+          "| Tâche | Fait | Durée |",
+          "| :--- | :-: | ---: |",
+          "| `lint` | **oui** | 3 s |",
+          // Its ends without pipes, a pipe of the text escaped, a cell missing, one too many.
+          "`a \\| b` | non",
+          "| check | oui | 2 min | de trop |",
+          "",
+          "Après.",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      { kind: "paragraph", text: "Les tâches :" },
+      {
+        kind: "table",
+        head: ["Tâche", "Fait", "Durée"],
+        align: ["left", "center", "right"],
+        rows: [
+          ["`lint`", "**oui**", "3 s"],
+          ["`a | b`", "non", ""],
+          ["check", "oui", "2 min"],
+        ],
+      },
+      { kind: "paragraph", text: "Après." },
+    ]);
+  });
+
+  it("ends a table at the start of another block, with no blank line before it", () => {
+    expect(blocksOf("| a |\n| - |\n| 1 |\n- un point\n| b |\n| - |\n## Suite")).toEqual([
+      { kind: "table", head: ["a"], align: [undefined], rows: [["1"]] },
+      { kind: "list", ordered: false, items: ["un point"] },
+      { kind: "table", head: ["b"], align: [undefined], rows: [] },
+      { kind: "heading", level: 2, text: "Suite" },
+    ]);
+  });
+
+  it("reads a line of pipes as text when the line under it is not that of the columns", () => {
+    expect(blocksOf("a | b\n| --- |\n\nx | y\n---")).toEqual([
+      { kind: "paragraph", text: "a | b | --- |" },
+      { kind: "paragraph", text: "x | y ---" },
+    ]);
+  });
+
+  it("draws a table, its head as column headers, the marks of its cells", async () => {
+    const screen = await render(
+      <Markdown source={"| Tâche | Fait |\n| --- | ---: |\n| `lint` | **oui** |"} />,
+    );
+    const table = screen.getByRole("table");
+    await expect.element(table).toBeVisible();
+    await expect.element(table.getByRole("columnheader", { name: "Tâche" })).toBeVisible();
+    const done = table.getByRole("cell", { name: "oui" });
+    expect(done.element().classList).toContain("text-right");
+    expect(done.element().querySelector("strong")?.textContent).toBe("oui");
+    expect(
+      table.getByRole("cell", { name: "lint" }).element().querySelector("code"),
+    ).not.toBeNull();
+  });
+
   it("draws bold, italic, code and links, its headings under the one of its section", async () => {
     const screen = await render(
       <Markdown

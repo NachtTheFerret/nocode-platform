@@ -591,6 +591,12 @@ accepté de le dire ainsi.
   séparateur est celui que porte la première ligne : « , », « ; » ou une tabulation. Le tableau
   s'arrête à 1 000 lignes. Les images et les autres fichiers binaires attendent : l'API ne rend pas
   leurs octets (`content` est `null`), et « Remplacer » demanderait des brouillons binaires.
+- **Un fichier Markdown** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
+  s'ouvre avec son aperçu à côté de sa source, comme la documentation d'un workflow, et dessous
+  dans un panneau étroit ; « Source | Côte à côte | Aperçu » en montre un seul, et le choix est
+  retenu. L'aperçu est le Markdown de la documentation, qui lit désormais les tableaux comme GitHub
+  les écrit : les README que le générateur écrit en ont. Il reste un Markdown de quelques choses :
+  une citation ou un titre au-delà de ### restent du texte, une image le lien de son adresse.
 - **Un brouillon que l'outil n'enregistre pas** (lot 6 du grand test, maquette F-editeur-etats, le
   7 décembre 2026) : quand l'outil ne répond pas (le serveur d'exécution arrêté, une passerelle
   sans rien derrière, pas de réponse du tout), l'en-tête du fichier dit « Non enregistré » et dans

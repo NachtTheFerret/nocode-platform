@@ -13,6 +13,8 @@ import {
   CloudCheck,
   CloudOff,
   Code,
+  Columns2,
+  Eye,
   FileCode,
   FileExclamationPoint,
   FileX,
@@ -61,6 +63,7 @@ import { linkTargets } from "#src/components/element-links";
 import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
+import { MarkdownPreview } from "#src/components/markdown-preview";
 import {
   AddPartMenu,
   type KnownEvent,
@@ -108,6 +111,7 @@ import {
   type FileLanguage,
   fileName,
   folderOf,
+  isMarkdown,
   LANGUAGE_NAMES,
   languageOf,
   lineEndings,
@@ -368,8 +372,13 @@ export function FilePane({
   // A CSV opens on the table of its rows, or on its source (V3-fichier-ordinaire).
   const csvView = usePreference((preferences) => preferences.csvView);
   const csvTable = language === "csv" && csvView === "table";
+  // A Markdown file opens with its preview beside its source, or one of them alone.
+  const markdownView = usePreference((preferences) => preferences.markdownView);
+  const markdown = isMarkdown(path);
+  const markdownOnly = markdown && markdownView === "preview";
+  const markdownBeside = markdown && markdownView === "split";
   // The code stays mounted behind the views that read it, with its caret and its history.
-  const codeHidden = organigram || pile || eventForm || csvTable;
+  const codeHidden = organigram || pile || eventForm || csvTable || markdownOnly;
   // The part whose drawer is open, the part being added, and the edits they write (ADR 0019).
   const visual = useVisualEdits({
     projectId: project.id,
@@ -960,6 +969,31 @@ export function FilePane({
           onChange={(next) => setPreferences({ csvView: next })}
         />
       )}
+      {markdown && (
+        <Segmented
+          label="Vue du Markdown"
+          size="sm"
+          value={markdownView}
+          options={[
+            {
+              value: "source",
+              label: "Source",
+              icon: <Code aria-hidden className="@max-5xl:hidden" />,
+            },
+            {
+              value: "split",
+              label: "Côte à côte",
+              icon: <Columns2 aria-hidden className="@max-5xl:hidden" />,
+            },
+            {
+              value: "preview",
+              label: "Aperçu",
+              icon: <Eye aria-hidden className="@max-5xl:hidden" />,
+            },
+          ]}
+          onChange={(next) => setPreferences({ markdownView: next })}
+        />
+      )}
       {/* The live region says the state once; the countdown beside it is not read out each
           second (F-editeur-etats). */}
       <p
@@ -1151,6 +1185,7 @@ export function FilePane({
           <CsvTable text={text} name={fileName(path)} />
         </div>
       )}
+      {markdownOnly && <MarkdownPreview text={text} className="flex-1" />}
       {codeHidden && chart && (
         <div className="relative min-h-0 flex-1">
           {/* Behind another tab, the chart waits: each write of a setting or of the documentation
@@ -1219,43 +1254,55 @@ export function FilePane({
         className={cn(
           // No ceiling here: the editor takes the whole height of the pane (the shared look stops
           // a block of code at 32 rem, which cut the code half way down a tall screen).
-          "min-h-0 flex-1 [--code-leading:1.5] [--code-max-h:none] [--code-size:0.8125rem]",
+          "@container min-h-0 flex-1 [--code-leading:1.5] [--code-max-h:none] [--code-size:0.8125rem]",
           codeHidden && "hidden",
         )}
       >
-        <Suspense fallback={<Loading>Chargement de l'éditeur…</Loading>}>
-          <CodeContextMenu
-            editor={handle}
-            readOnly={locked}
-            named={languageId !== undefined}
-            formats={language === "typescript" && path.endsWith(".ts")}
-            partAtCaret={() => partAtCaret() !== undefined}
-            onCommand={commands.run}
-            onOpenPart={openPart}
-            onNotice={commands.say}
-          >
-            <FileEditor
+        {/* The preview of a Markdown file beside its source, under it in a narrow pane. The code
+            keeps its place in the tree whatever the view: it is never mounted again. */}
+        <div className="flex h-full flex-col @2xl:flex-row">
+          <div className="min-h-0 min-w-0 flex-1">
+            <Suspense fallback={<Loading>Chargement de l'éditeur…</Loading>}>
+              <CodeContextMenu
+                editor={handle}
+                readOnly={locked}
+                named={languageId !== undefined}
+                formats={language === "typescript" && path.endsWith(".ts")}
+                partAtCaret={() => partAtCaret() !== undefined}
+                onCommand={commands.run}
+                onOpenPart={openPart}
+                onNotice={commands.say}
+              >
+                <FileEditor
+                  text={text}
+                  language={language}
+                  readOnly={locked}
+                  labelledBy={titleId}
+                  languageServer={
+                    languageId && languageServer?.client
+                      ? { client: languageServer.client, path, languageId }
+                      : undefined
+                  }
+                  outline={outline}
+                  onOpenPart={openPartOf}
+                  onChange={onChange}
+                  onCursor={setCursor}
+                  onReady={(ready) => {
+                    handle.current = ready;
+                    setEditorReady(true);
+                  }}
+                  onCommand={commands.run}
+                />
+              </CodeContextMenu>
+            </Suspense>
+          </div>
+          {markdownBeside && (
+            <MarkdownPreview
               text={text}
-              language={language}
-              readOnly={locked}
-              labelledBy={titleId}
-              languageServer={
-                languageId && languageServer?.client
-                  ? { client: languageServer.client, path, languageId }
-                  : undefined
-              }
-              outline={outline}
-              onOpenPart={openPartOf}
-              onChange={onChange}
-              onCursor={setCursor}
-              onReady={(ready) => {
-                handle.current = ready;
-                setEditorReady(true);
-              }}
-              onCommand={commands.run}
+              className="flex-1 border-t @2xl:border-t-0 @2xl:border-l"
             />
-          </CodeContextMenu>
-        </Suspense>
+          )}
+        </div>
       </div>
       {!codeHidden && commands.references && (
         <ReferencesPanel

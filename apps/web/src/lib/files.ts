@@ -67,6 +67,11 @@ export function isSecondary(path: string) {
   return /\.d\.[cm]?ts$/.test(path);
 }
 
+/** Whether a file is Markdown (a README, a document), which shows beside its preview. */
+export function isMarkdown(path: string) {
+  return /\.(md|markdown)$/i.test(path);
+}
+
 export function fileName(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
 }

@@ -1481,6 +1481,14 @@ describe("generateMonorepo", () => {
     expect(readme.split("\n")[0]).toBe("# Prix $& $$ $' $`");
   });
 
+  it("says in the README what the package of a module holds, by its folders", () => {
+    const readme = contentOf(generateMonorepo(withShipping()).files, "README.md");
+    const row = readme.split("\n").find((line) => line.startsWith("| `packages/<module>`"));
+
+    expect(row).toContain("événements (`src/events`)");
+    expect(row).toContain("blocs écrits à la main (`src/blocks`)");
+  });
+
   it("refuses a project whose name gives no name for its folders", () => {
     const documents = boutique();
     documents.project.name = "!!!";

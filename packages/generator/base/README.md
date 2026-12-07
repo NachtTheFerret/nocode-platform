@@ -35,15 +35,15 @@ La CI de GitHub fait la même chose à chaque push.
 
 ## Organisation
 
-| Dossier                  | Contenu                                                                   |
-| ------------------------ | ------------------------------------------------------------------------- |
-| `apps/<app>`             | Les API : un dossier par module, avec son contrôleur et ses workflows     |
-| `packages/<module>`      | Ce que plusieurs API utilisent d'un module : événements, blocs            |
-| `packages/db`            | Les tables (`src/tables`), leurs migrations et le client de la base       |
-| `packages/workflow`      | Le moteur des workflows durables : étapes, reprises, attentes, événements |
-| `packages/queue`         | La connexion à Valkey, qui réveille les workflows                         |
-| `packages/env`, `logger` | La configuration et les logs                                              |
-| `tooling/`               | Les configurations partagées de TypeScript, Vitest et Rspack              |
+| Dossier                  | Contenu                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `apps/<app>`             | Les API : un dossier par module, avec son contrôleur et ses workflows                                                 |
+| `packages/<module>`      | Ce que plusieurs API utilisent d'un module : ses événements (`src/events`), ses blocs écrits à la main (`src/blocks`) |
+| `packages/db`            | Les tables (`src/tables`), leurs migrations et le client de la base                                                   |
+| `packages/workflow`      | Le moteur des workflows durables : étapes, reprises, attentes, événements                                             |
+| `packages/queue`         | La connexion à Valkey, qui réveille les workflows                                                                     |
+| `packages/env`, `logger` | La configuration et les logs                                                                                          |
+| `tooling/`               | Les configurations partagées de TypeScript, Vitest et Rspack                                                          |
 
 Le package d'un sous-module joint son chemin par des tirets (`orders/shipping` →
 `packages/orders-shipping`) ; ce que plusieurs API utilisent de la racine va dans `packages/shared`.

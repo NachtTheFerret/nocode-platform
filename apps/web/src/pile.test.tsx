@@ -25,7 +25,37 @@ const EVENT = "apps/api/src/orders/events/order-created.event.ts";
 const CLOSE_ORDER = "apps/api/src/orders/workflows/close-order.workflow.ts";
 /** Expressions the schemas read (P10 A): a condition, a loop, values given back or gone on with. */
 const SETTLE = "apps/api/src/orders/workflows/settle-order.workflow.ts";
+/** Constants a condition names (P12 A): declared in the file, imported, or computed. */
+const HOLD = "apps/api/src/orders/workflows/hold-order.workflow.ts";
+const LIMITS = "apps/api/src/orders/limits.ts";
 const files: Record<string, string> = {
+  [HOLD]: `import { Workflow } from "@repo/workflow";
+
+import { MINIMUM } from "#src/orders/limits";
+
+/** The risk score over which a person checks the payment. */
+const RISK_REVIEW = 70;
+const DAY = 24 * 3600;
+
+@Workflow({ slug: "hold-order", trigger: { type: "manual" } })
+export class HoldOrderWorkflow {
+  async run(input: { score: number; count: number; waited: number }) {
+    if (input.score >= RISK_REVIEW) {
+      return "review";
+    }
+    if (input.count < MINIMUM) {
+      return "wait";
+    }
+    if (input.waited > DAY) {
+      return "late";
+    }
+    return "paid";
+  }
+}
+`,
+  [LIMITS]: `// Under it, the order waits.
+export const MINIMUM = 5;
+`,
   [SETTLE]: `import { Step, Workflow } from "@repo/workflow";
 
 const RISK_REVIEW = 70;
@@ -296,6 +326,56 @@ describe("the pile of a workflow", () => {
     expect(Math.abs(button.top + button.height / 2 - (line.top + line.height / 2))).toBeLessThan(4);
   });
 
+  it("carries the value of a simple constant in its pill, its comment and its line on hover", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(HOLD);
+    const pile = screen.getByRole("list", { name: "Pile de hold-order" });
+
+    // Declared in the file: its value in grey, its comment and its line in the tooltip.
+    const declared = pile.getByRole("button", { name: /^input\.score ≥ RISK_REVIEW = 70 Si/ });
+    await expect.element(declared).toBeVisible();
+    const risk = declared.element().querySelectorAll("code")[1]!;
+    expect(risk.title).toBe(
+      "The risk score over which a person checks the payment. · hold-order.workflow.ts, ligne 6",
+    );
+    const value = risk.lastElementChild!;
+    expect(value.textContent).toBe(" = 70");
+    // Against the pill's own colour: its name's tokens wait for the highlighter.
+    expect(getComputedStyle(value).color).not.toBe(getComputedStyle(risk).color);
+    // Imported from a file of the project, read from the branch.
+    const imported = pile.getByRole("button", { name: /^input\.count < MINIMUM = 5 Si/ });
+    await expect.element(imported).toBeVisible();
+    expect(imported.element().querySelectorAll("code")[1]!.title).toBe(
+      "Under it, the order waits. · limits.ts, ligne 2",
+    );
+    // A computed value is no simple constant: its name alone.
+    await expect
+      .element(pile.getByRole("button", { name: /^input\.waited > DAY Si/ }))
+      .toBeVisible();
+  });
+
+  it("goes to the declaration of a constant from a click on its pill, in its file or the one it comes from", async () => {
+    setPreferences({ editorView: "pile" });
+    const screen = await open(HOLD);
+    const pile = screen.getByRole("list", { name: "Pile de hold-order" });
+    const declared = pile.getByRole("button", { name: /^input\.score ≥ RISK_REVIEW = 70 Si/ });
+    await expect.element(declared).toBeVisible();
+
+    await userEvent.click(declared.element().querySelectorAll("code")[1]!);
+    await expect.element(screen.getByText("Ln 6, Col 7")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Code", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+
+    // Imported: its file opens at its line.
+    await screen.getByRole("button", { name: "Pile", exact: true }).click();
+    const imported = pile.getByRole("button", { name: /^input\.count < MINIMUM = 5 Si/ });
+    await expect.element(imported).toBeVisible();
+    await userEvent.click(imported.element().querySelectorAll("code")[1]!);
+    await expect.element(screen.getByText("Ln 2, Col 14")).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: /limits\.ts/ })).toBeVisible();
+  });
+
   it("ends a workflow started by hand without saying an event started it", async () => {
     setPreferences({ editorView: "pile" });
     const screen = await open(CLOSE_ORDER);
@@ -332,10 +412,10 @@ describe("the pile of a workflow", () => {
 
     // `>=` is ≥, `&&` et, `!….includes(…)` ne contient pas: P10 A.
     const condition = pile.getByRole("button", {
-      name: /^input\.score ≥ RISK_REVIEW et input\.tags ne contient pas "vip" Si Sinon : rien$/,
+      name: /^input\.score ≥ RISK_REVIEW = 70 et input\.tags ne contient pas "vip" Si Sinon : rien$/,
     });
     await expect.element(condition).toBeVisible();
-    expect(pills(condition)).toEqual(["input.score", "RISK_REVIEW", "input.tags", '"vip"']);
+    expect(pills(condition)).toEqual(["input.score", "RISK_REVIEW = 70", "input.tags", '"vip"']);
     // A pill stands out of its row, in the colours of the editor once they are loaded.
     const vip = condition.element().querySelectorAll("code")[3]!;
     expect(getComputedStyle(vip).backgroundColor).not.toBe(

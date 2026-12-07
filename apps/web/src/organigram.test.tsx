@@ -291,12 +291,12 @@ describe("the organigramme of a workflow", () => {
       [...element.querySelectorAll("code")].map((code) => code.textContent);
 
     const condition = organigram.getByRole("button", {
-      name: /^input\.score ≥ RISK_REVIEW et input\.tags ne contient pas "vip" Si$/,
+      name: /^input\.score ≥ RISK_REVIEW = 70 et input\.tags ne contient pas "vip" Si$/,
     });
     await expect.element(condition).toBeVisible();
     expect(pills(condition.element())).toEqual([
       "input.score",
-      "RISK_REVIEW",
+      "RISK_REVIEW = 70",
       "input.tags",
       '"vip"',
     ]);

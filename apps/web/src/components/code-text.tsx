@@ -1,3 +1,6 @@
+import { useContext } from "react";
+
+import { BARE_NAME, ConstantsContext } from "#src/components/organigram/constants";
 import { styleOf } from "#src/lib/code-tokens";
 import type { Token } from "#src/lib/highlight-code";
 import { useHighlighter } from "#src/lib/use-highlighter";
@@ -36,16 +39,47 @@ export function CodeTokens({ code, expression = false }: { code: string; express
 /**
  * Some TypeScript in a sentence of a schema (P10 A): a name, a value or a computation, as a pill
  * in the colours of the editor. A pill cut at the end of a line keeps its ends on both lines.
+ *
+ * The name of a simple constant carries its value in grey (P12 A, `RISK_REVIEW = 70`); hovered, it
+ * says its comment and where it is declared, and a click goes there. A pill is in the button of
+ * its row: the click is the pill's alone, and the keyboard opens the row (the Code view's F12 goes
+ * to the declaration).
  */
 export function CodeChip({ code, className }: { code: string; className?: string }) {
+  const { constants, open } = useContext(ConstantsContext);
+  const constant = BARE_NAME.test(code) ? constants.get(code) : undefined;
+  const pill = cn(
+    "rounded-[4px] bg-muted box-decoration-clone px-1 py-px font-mono text-foreground",
+    className,
+  );
+  if (!constant) {
+    return (
+      <code className={pill}>
+        <CodeTokens code={code} expression />
+      </code>
+    );
+  }
+  const where = `${constant.path.slice(constant.path.lastIndexOf("/") + 1)}, ligne ${constant.line}`;
   return (
     <code
+      // A name and its value are read together: never cut between them.
       className={cn(
-        "rounded-[4px] bg-muted box-decoration-clone px-1 py-px font-mono text-foreground",
-        className,
+        pill,
+        "whitespace-nowrap",
+        open && "cursor-pointer hover:underline hover:decoration-dotted",
       )}
+      title={[constant.comment, where].filter(Boolean).join(" · ")}
+      onClick={
+        open &&
+        ((event) => {
+          // The pill, not the row it is in.
+          event.stopPropagation();
+          open(constant);
+        })
+      }
     >
       <CodeTokens code={code} expression />
+      <span className="text-muted-foreground"> = {constant.value}</span>
     </code>
   );
 }

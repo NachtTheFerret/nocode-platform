@@ -10,9 +10,23 @@ export interface Words {
 
 const EMPTY = new Set(["null", "undefined", '""', "''", "``"]);
 
+/** A comparison as the drawer writes the conditions of a database step: `>=` is `≥`. */
+const SYMBOLS: Record<string, string> = {
+  "===": "=",
+  "==": "=",
+  "!==": "≠",
+  "!=": "≠",
+  ">": ">",
+  ">=": "≥",
+  "<": "<",
+  "<=": "≤",
+};
+
 /**
- * A condition as a sentence: `delivered === null` is « delivered est vide », `a && b` is « … et … ».
- * What has no words of its own stays code, so the sentence says no more than the code does.
+ * A condition as the schemas read it (P10 A, ADR 0019): only its operators turn into words or
+ * signs, `&&` « et », `||` « ou », `!x` « pas x », `>=` « ≥ », `x === null` « x est vide »,
+ * `list.includes(x)` « list contient x ». The names and values it speaks of stay code, and a
+ * computation or a call stays one piece of code, so the sentence says no more than the code does.
  */
 export function conditionInWords(condition: string): Words[] {
   const source = new Source(`(${condition});`);
@@ -33,9 +47,17 @@ function sentence(source: Source, node: SyntaxNode): Words[] {
       return node.lastChild ? sentence(source, node.lastChild) : code(source, node);
     case "UnaryExpression":
       if (source.of(first!) === "!" && operator) {
+        const included = includesOf(source, operator);
+        if (included) {
+          return [
+            ...value(source, included.list),
+            { text: " ne contient pas " },
+            ...value(source, included.item),
+          ];
+        }
         return isQuestion(unwrapped(operator))
-          ? [{ text: "non (" }, ...sentence(source, operator), { text: ")" }]
-          : [...value(source, operator), { text: " est faux ou vide" }];
+          ? [{ text: "pas (" }, ...sentence(source, operator), { text: ")" }]
+          : [{ text: "pas " }, ...value(source, operator)];
       }
       return code(source, node);
     case "BinaryExpression": {
@@ -48,9 +70,38 @@ function sentence(source: Source, node: SyntaxNode): Words[] {
       if (operator.name === "CompareOp") return comparison(source, node, first, op, second);
       return code(source, node);
     }
-    default:
-      return [...value(source, node), { text: " est vrai" }];
+    default: {
+      const included = includesOf(source, node);
+      if (included) {
+        return [
+          ...value(source, included.list),
+          { text: " contient " },
+          ...value(source, included.item),
+        ];
+      }
+      // A value alone reads as it is: « Si `payment.declined` ».
+      return value(source, node);
+    }
   }
+}
+
+/** `list.includes(item)`, one item asked: what it asks of what. */
+function includesOf(source: Source, node: SyntaxNode) {
+  const call = unwrapped(node);
+  const callee = call.name === "CallExpression" ? call.firstChild : null;
+  const [item, ...more] = call.name === "CallExpression" ? argumentsOf(call) : [];
+  if (
+    callee?.name !== "MemberExpression" ||
+    callee.lastChild?.name !== "PropertyName" ||
+    source.of(callee.lastChild) !== "includes" ||
+    !callee.firstChild ||
+    !item ||
+    more.length > 0 ||
+    item.name === "Spread"
+  ) {
+    return undefined;
+  }
+  return { list: callee.firstChild, item };
 }
 
 /** `a === b`, `a > b`: what is empty, and the order of the sides, read as one would say it. */
@@ -81,18 +132,9 @@ function comparison(
     const yes = (other === "true") === equal;
     return [...value(source, left), { text: yes ? " est vrai" : " est faux" }];
   }
-  const words = {
-    "===": " vaut ",
-    "==": " vaut ",
-    "!==": " ne vaut pas ",
-    "!=": " ne vaut pas ",
-    ">": " est plus grand que ",
-    ">=": " est au moins ",
-    "<": " est plus petit que ",
-    "<=": " est au plus ",
-  }[op];
-  if (!words) return code(source, node);
-  return [...value(source, left), { text: words }, ...value(source, right)];
+  const symbol = SYMBOLS[op];
+  if (!symbol) return code(source, node);
+  return [...value(source, left), { text: ` ${symbol} ` }, ...value(source, right)];
 }
 
 /** One side of `&&` or `||`: in parentheses when it joins with the other word. */
@@ -127,7 +169,7 @@ function lengthOf(source: Source, node: SyntaxNode) {
   return bare.firstChild ?? undefined;
 }
 
-/** A comparison or a `&&`/`||`: what `!` cannot put a word after. */
+/** A comparison or a `&&`/`||`: what « pas » takes in parentheses. */
 function isQuestion(node: SyntaxNode) {
   return node.name === "BinaryExpression";
 }

@@ -53,6 +53,11 @@ export const preferencesSchema = z.object({
   /** A CSV file opens as a table of its rows, or as its source (V3-fichier-ordinaire). */
   csvView: z.enum(["table", "source"]).catch("table"),
   /**
+   * A Markdown file opens with its preview beside its source, as a workflow's documentation does
+   * (V3-fichier-ordinaire), or with one of them alone.
+   */
+  markdownView: z.enum(["split", "source", "preview"]).catch("split"),
+  /**
    * How the explorer shows the secondary files (`isSecondary`): greyed by default, as the owner
    * chose (P14 A), a taste of reading rather than a rule of the project.
    */

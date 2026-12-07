@@ -6,7 +6,8 @@ import { sentenceLink } from "#src/components/ui/text-link";
 import { cn } from "#src/lib/utils";
 
 // The documentation a project writes, in a Markdown of a few things: headings (#, ##, ###),
-// paragraphs, lists (- or 1.), code blocks (```), and in a line **bold**, *italic*, `code` and
+// paragraphs, lists (- or 1.), code blocks (```), tables as GitHub writes them (the READMEs of a
+// project hold some), and in a line **bold**, *italic*, `code` and
 // [links](https://…). Drawn as React nodes, never as HTML: a tag in the text stays text, and a
 // link goes to http(s) or mailto only. A link to an element of the project (`workflow:create-order`,
 // `route:POST:/orders`, `event:order.paid`, written by the editor's documentation) is drawn as the
@@ -16,7 +17,47 @@ type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
   | { kind: "paragraph"; text: string }
   | { kind: "list"; ordered: boolean; items: string[] }
-  | { kind: "code"; text: string };
+  | { kind: "code"; text: string }
+  | { kind: "table"; head: string[]; align: Align[]; rows: string[][] };
+
+type Align = "left" | "center" | "right" | undefined;
+
+/** A line that starts another block, and ends a table as GitHub reads it: a heading, an item, code. */
+const STARTS_BLOCK = /^(#{1,6}\s|[-*]\s|\d+[.)]\s|```|>)/;
+
+/** The line under the head of a table: a dash or more per column, `:` at the side it aligns to. */
+const COLUMNS = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
+
+/**
+ * The cells of a row of a table, between its `|`: those at its ends open and close it. A `\|` is a
+ * `|` of the text, in code too, as GitHub reads it.
+ */
+export function cellsOf(row: string) {
+  const cells: string[] = [];
+  let cell = "";
+  for (let at = 0; at < row.length; at++) {
+    const char = row[at]!;
+    if (char === "\\" && row[at + 1] === "|") {
+      cell += "|";
+      at++;
+    } else if (char === "|") {
+      cells.push(cell);
+      cell = "";
+    } else {
+      cell += char;
+    }
+  }
+  cells.push(cell);
+  if (row.startsWith("|")) cells.shift();
+  if (row.endsWith("|") && !row.endsWith("\\|")) cells.pop();
+  return cells.map((text) => text.trim());
+}
+
+function alignOf(cell: string): Align {
+  const left = cell.startsWith(":");
+  const right = cell.endsWith(":");
+  return left && right ? "center" : right ? "right" : left ? "left" : undefined;
+}
 
 /** The blocks of a text, line by line. */
 export function blocksOf(source: string): Block[] {
@@ -42,6 +83,30 @@ export function blocksOf(source: string): Block[] {
       }
       blocks.push({ kind: "code", text: code.join("\n") });
       continue;
+    }
+    // A table: its head, the line of its columns, as many cells, then its rows up to a blank line.
+    const under = lines[index + 1]?.trim() ?? "";
+    if (trimmed.includes("|") && under.includes("|") && COLUMNS.test(under)) {
+      const head = cellsOf(trimmed);
+      const align = cellsOf(under).map(alignOf);
+      if (align.length === head.length) {
+        flush();
+        const rows: string[][] = [];
+        index += 2;
+        while (
+          index < lines.length &&
+          lines[index]!.trim() !== "" &&
+          !STARTS_BLOCK.test(lines[index]!.trim())
+        ) {
+          const cells = cellsOf(lines[index]!.trim());
+          rows.push(head.map((_, at) => cells[at] ?? ""));
+          index++;
+        }
+        blocks.push({ kind: "table", head, align, rows });
+        // The line that ended it is read next, as the loop moves on by one.
+        index--;
+        continue;
+      }
     }
     const heading = /^(#{1,3})\s+(.+)$/.exec(trimmed);
     if (heading) {
@@ -80,6 +145,8 @@ export function blocksOf(source: string): Block[] {
   flush();
   return blocks;
 }
+
+const ALIGN = { left: "text-left", center: "text-center", right: "text-right" } as const;
 
 /** Where a link of the text may go. */
 function safeHref(href: string) {
@@ -210,6 +277,47 @@ export const Markdown = memo(function Markdown({
               </List>
             );
           }
+          case "table":
+            return (
+              // Wider than the text, it scrolls on its own, and the page stays.
+              <div key={key} className="overflow-x-auto rounded-lg border" data-scroll="">
+                <table className="w-full border-collapse">
+                  <thead className="bg-muted/40">
+                    <tr className="border-b">
+                      {block.head.map((cell, at) => (
+                        <th
+                          key={`${key}-h${at}`}
+                          scope="col"
+                          className={cn(
+                            "px-3 py-1.5 font-semibold",
+                            ALIGN[block.align[at] ?? "left"],
+                          )}
+                        >
+                          {inline(cell, `${key}-h${at}`)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, line) => (
+                      <tr key={`${key}-${line}`} className="border-b last:border-b-0">
+                        {row.map((cell, at) => (
+                          <td
+                            key={`${key}-${line}-${at}`}
+                            className={cn(
+                              "px-3 py-1.5 align-top",
+                              ALIGN[block.align[at] ?? "left"],
+                            )}
+                          >
+                            {inline(cell, `${key}-${line}-${at}`)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
           case "code":
             return (
               <pre

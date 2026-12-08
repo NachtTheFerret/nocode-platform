@@ -223,7 +223,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(6);
+    expect(meta.revision).toBe(7);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.
@@ -258,6 +258,11 @@ describe("the admin API, as the platform reads it", () => {
     expect(gadgets?.foreignKeys).toEqual([
       { columns: ["parent_id"], table: "gadgets", foreignColumns: ["id"] },
     ]);
+    // Revision 7: an enum of the definition gives its values, a column without any gives none.
+    const orders = described.tables.find((table) => table.name === "orders");
+    const status = orders?.columns.find((column) => column.name === "status");
+    expect(status?.values).toEqual(["pending", "confirmed", "rejected"]);
+    expect(gadgets?.columns.find((column) => column.name === "title")).not.toHaveProperty("values");
 
     const title = `contract-probe-${randomUUID()}`;
     const added = adminRowSchema.parse(

@@ -100,7 +100,7 @@ const engine: AdminEngine = {
   workers: [{ worker: "worker-1", running: 1 }],
   openWaits: 1,
 };
-/** Revision 6: the tables of the code, and a page of rows. */
+/** Revision 6: the tables of the code, and a page of rows; revision 7, the values of an enum. */
 const tables: AdminTables = {
   writes: true,
   tables: [
@@ -109,6 +109,14 @@ const tables: AdminTables = {
       columns: [
         { name: "id", type: "uuid", notNull: true, hasDefault: true, primaryKey: true },
         { name: "product_id", type: "uuid", notNull: false, hasDefault: false, primaryKey: false },
+        {
+          name: "status",
+          type: "text",
+          notNull: true,
+          hasDefault: true,
+          primaryKey: false,
+          values: ["pending", "paid"],
+        },
       ],
       primaryKey: ["id"],
       foreignKeys: [{ columns: ["product_id"], table: "products", foreignColumns: ["id"] }],
@@ -2201,7 +2209,7 @@ describe("the projects of the platform and their environments", () => {
       ).toEqual(["?status=failed"]);
     });
 
-    it("relays the tables of revision 6, and a page of rows with its query as it is", async () => {
+    it("relays the tables of revision 6, the values of an enum too, and a page of rows with its query as it is", async () => {
       const { projectId, environmentId } = await deployedAt([
         { slug: "api", url: `${adminUrl}/r2/api` },
       ]);

@@ -56,6 +56,12 @@ export interface TableColumn {
   notNull: boolean;
   hasDefault: boolean;
   primaryKey: boolean;
+  /**
+   * Revision 7: the values it takes, where its code lists them: a `pgEnum`, or a `text` given
+   * `{ enum }`, as the generator writes an enum of a definition. Postgres keeps the list only
+   * for the first: for the second, the code alone knows it, and does not check it on a write.
+   */
+  values?: string[];
 }
 
 export interface TableDescription {
@@ -100,6 +106,8 @@ export function describeTable(table: PgTable): TableDescription {
       notNull: column.notNull,
       hasDefault: column.hasDefault,
       primaryKey: primaryKey.includes(column.name),
+      ...(column.enumValues !== undefined &&
+        column.enumValues.length > 0 && { values: [...column.enumValues] }),
     })),
     primaryKey,
     foreignKeys: config.foreignKeys.map((key) => {

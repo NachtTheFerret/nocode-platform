@@ -641,9 +641,9 @@ accepté de le dire ainsi.
   « Copier le chemin », et « Supprimer… » sur un fichier. Le nouveau fichier se nomme dans un champ en tête de son dossier ; un nom
   pris, ou que le dépôt refuse, se dit en tapant. Entrée le crée vide, en brouillon qui part de la
   tête lue (`PUT …/drafts/batch`, `baseSha` nul : l'API le refuse si la branche ou un brouillon
-  l'a déjà), puis l'ouvre. Les autres entrées de la maquette attendent : « Nouvelle fonction… » et
-  « Nouvel événement… » leurs fenêtres, « En faire un module » la sienne. « Nouveau dossier » vient
-  plus bas. « Supprimer… » demande une fois, puis supprime le fichier par un
+  l'a déjà), puis l'ouvre. Les autres entrées de la maquette sont venues ensuite : « Nouvelle
+  fonction… » et « Nouvel événement… » avec leurs fenêtres, « Nouveau dossier » et « En faire un
+  module… » plus bas. « Supprimer… » demande une fois, puis supprime le fichier par un
   brouillon sans texte, qui part de la tête de la branche et du blob qu'elle tient
   (`PUT …/drafts`) ; un fichier que seul un brouillon ajoute voit ce brouillon abandonné.
   « Garder le fichier », en l'ouvrant, le rend jusqu'au commit. Ouvert, le fichier se ferme
@@ -686,6 +686,20 @@ accepté de le dire ainsi.
   seuls des brouillons font, avec ce qu'ils y ajoutent : la branche ne les a pas, et leur lecture
   répond 404, qui n'est pas une erreur pour eux. Un fichier déplacé, ou créé, dans un dossier
   nouveau y paraît donc aussi.
+- **Faire d'un dossier un module** (lot 6 du grand test, maquette V3-explorateur, le 8 décembre 2026) : « En faire un module… », dans le menu d'un dossier sous le `src` d'une application,
+  écrit son module NestJS, nommé comme le générateur nomme un module (`orders/shipping` donne
+  `shipping.module.ts` et `OrdersShippingModule`), vide (`@Module({})`), et ajoute sa classe à la
+  fin des imports du module le plus proche au-dessus, avec l'import de son fichier. Les deux
+  fichiers s'enregistrent en brouillons ensemble. Ce qui se crée ensuite dans le dossier va dans
+  ce module : le module le plus proche d'un nouvel élément compte ceux que des brouillons
+  ajoutent, et laisse ceux qu'ils suppriment, comme l'explorateur les montre. Les providers du
+  module au-dessus restent les siens : déplacés, ils quitteraient les classes qui les injectent,
+  et Nest ne les trouverait plus. Les imports d'un module tiennent des appels
+  (`LoggerModule.forRootAsync(…)`, `WorkflowsModule.forFeature(…)`) : la classe s'ajoute à côté,
+  et seuls des imports qui ne sont pas une liste écrite (une constante, un `...`) sont refusés.
+  Le dossier qui a déjà son module ne l'offre pas, ou le dit dans la fenêtre quand l'arbre ne
+  l'a pas encore lu ; ce que le module au-dessus refuse se dit dès qu'elle s'ouvre, puisqu'il n'y
+  a rien à taper.
 - **Un fichier CSV** (lot 6 du grand test, maquette V3-fichier-ordinaire, le 7 décembre 2026)
   s'ouvre sur le tableau de ses lignes, la première nommant les colonnes ; « Tableau | Source »
   bascule vers son texte, où il s'écrit, et le choix est retenu comme celui d'un événement. Le

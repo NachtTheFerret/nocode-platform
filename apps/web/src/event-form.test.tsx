@@ -300,6 +300,49 @@ describe("the form of an event", () => {
       .toEqual(["amount", "lines", "lines[].ref", "currency"]);
   });
 
+  it("adds a field to an object of its payload, under its path, and gives a field the type « objet » (G3)", async () => {
+    const formats = formatsKept();
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    const names = () => [...payload.element().querySelectorAll("tbody tr")].map(nameIn);
+
+    // The objects of a list: the new field follows the others of the object, its name to type.
+    await payload.getByRole("button", { name: "Ajouter un champ à lines" }).click(SOON);
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("lines: z.array(z.object({ sku: z.string(), field: z.string() })).min(1),");
+    const name = payload.getByRole("textbox", { name: "Nom du champ 5" });
+    await expect.element(name, SOON).toHaveFocus();
+    await userEvent.keyboard("qty{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("lines: z.array(z.object({ sku: z.string(), qty: z.string() })).min(1),");
+    await expect
+      .poll(names, SOON)
+      .toEqual(["order_id", "amount", "lines", "lines[].sku", "lines[].qty"]);
+
+    // A field made an object, given a field of its own; with it, it keeps its type.
+    await payload.getByRole("combobox", { name: "Type de amount" }).selectOptions("objet");
+    await expect.poll(() => formats.at(-1), SOON).toContain("amount: z.object({}),");
+    await payload.getByRole("button", { name: "Ajouter un champ à amount" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("amount: z.object({ field: z.string() }),");
+    await expect
+      .element(payload.getByRole("textbox", { name: "Nom du champ 3" }), SOON)
+      .toHaveFocus();
+    expect(names().slice(0, 3)).toEqual(["order_id", "amount", "amount.field"]);
+    const written = formats.length;
+    await payload.getByRole("combobox", { name: "Type de amount" }).selectOptions("texte");
+    await expect
+      .element(
+        payload.getByText("Ce champ est un objet : son type se change dans la vue Code."),
+        SOON,
+      )
+      .toBeVisible();
+    expect(formats).toHaveLength(written);
+  });
+
   it("opens a workflow it links in the editor", async () => {
     const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
     const linked = screen.getByRole("region", { name: "Workflows reliés à order.paid" });

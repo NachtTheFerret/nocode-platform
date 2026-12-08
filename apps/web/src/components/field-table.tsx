@@ -25,7 +25,8 @@ import { cn } from "#src/lib/utils";
 // chips, as element-index reads them from its zod. Where the file is written, each field is
 // renamed, typed, made a list or optional, and taken off in its row, and the button after its
 // chips opens the popover « Contraintes · <champ> », which writes them (field-constraints.tsx);
-// « Ajouter un champ » adds one. Each change is written in its zod by element-index's writer.
+// « Ajouter un champ » adds one, and the « + » beside the type of an object adds one to it, under
+// its path. Each change is written in its zod by element-index's writer.
 
 /** Writes an edit of a field in its file: why it could not, or nothing. */
 export type EditField = (edit: FieldEdit) => Promise<string | undefined>;
@@ -141,11 +142,15 @@ const YesNo = ({ yes }: { yes: boolean | undefined }) =>
   yes ? <span>oui</span> : <span className="text-muted-foreground">non</span>;
 
 /** The types a row gives a field, in the order of its menu, as the table says them. */
-const KINDS: readonly FieldKind[] = ["text", "number", "boolean", "date", "enum"];
+const KINDS: readonly FieldKind[] = ["text", "number", "boolean", "date", "enum", "object"];
 
-/** The type of a field its row changes: none for an object or code, which keep theirs. */
+/** The type of a field its row changes: none for one in code, which keeps its zod. */
 const kindOf = (field: SchemaField): FieldKind | undefined =>
-  field.type === "object" || field.type === "code" ? undefined : field.type;
+  field.type === "code" ? undefined : field.type;
+
+/** The path the fields of an object have, as the reader writes it: `address`, `items[]`. */
+const pathIn = (field: SchemaField) =>
+  `${field.parent === undefined ? "" : `${field.parent}.`}${field.name}${field.array ? "[]" : ""}`;
 
 /** A type in the words of the menu: a list of values with its count once it has values. */
 function kindWords(kind: FieldKind, field: SchemaField) {
@@ -153,10 +158,13 @@ function kindWords(kind: FieldKind, field: SchemaField) {
   return field.type === "enum" && field.values ? (typeWords(field) ?? "") : "liste de valeurs";
 }
 
-/** The name a new field takes: `field`, numbered from 2 when the schema has it (P7). */
-function freeName(shape: SchemaShape) {
+/**
+ * The name a new field takes: `field`, numbered from 2 when the schema, or the object it goes in
+ * (`parent`), has it (P7).
+ */
+function freeName(shape: SchemaShape, parent?: string) {
   const taken = new Set(
-    shape.fields.filter((field) => field.parent === undefined).map((field) => field.name),
+    shape.fields.filter((field) => field.parent === parent).map((field) => field.name),
   );
   for (let number = 1; ; number++) {
     const name = number === 1 ? "field" : `field${number}`;
@@ -278,6 +286,7 @@ function EditRow({
   focus,
   onFocused,
   onEdit,
+  onAddIn,
   onConstrain,
 }: {
   field: SchemaField;
@@ -288,6 +297,8 @@ function EditRow({
   focus: boolean;
   onFocused: () => void;
   onEdit: EditField;
+  /** For an object: adds a field to it, why it could not, or nothing. */
+  onAddIn?: (() => Promise<string | undefined>) | undefined;
   onConstrain?: Constrain | undefined;
 }) {
   const id = useId();
@@ -359,6 +370,16 @@ function EditRow({
     onEdit({ kind: "field-optional", ...where, optional }),
   );
 
+  const [addingIn, setAddingIn] = useState(false);
+  const [addInError, setAddInError] = useState<string>();
+  const addIn = async () => {
+    if (!onAddIn) return;
+    setAddingIn(true);
+    const why = await onAddIn();
+    setAddingIn(false);
+    setAddInError(why);
+  };
+
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string>();
   const remove = async () => {
@@ -369,7 +390,13 @@ function EditRow({
   };
 
   const error =
-    naming.error ?? typing.error ?? firstError ?? listing.error ?? leaving.error ?? removeError;
+    naming.error ??
+    typing.error ??
+    firstError ??
+    addInError ??
+    listing.error ??
+    leaving.error ??
+    removeError;
   const described = (own: string | undefined) => (own ? errorId : undefined);
   // The reader does not tell a field in code a list, nor one that may be left out.
   const inCode = field.type === "code";
@@ -419,21 +446,35 @@ function EditRow({
             </div>
           ) : (
             <div className="flex w-36 flex-col gap-1">
-              <Select
-                aria-label={`Type de ${name}`}
-                value={browsed ?? typing.choice}
-                disabled={disabled}
-                aria-describedby={described(typing.error)}
-                wrapperClassName="w-full"
-                className="h-7 pl-2 text-xs md:text-xs"
-                {...select}
-              >
-                {KINDS.map((each) => (
-                  <option key={each} value={each}>
-                    {kindWords(each, field)}
-                  </option>
-                ))}
-              </Select>
+              <div className="flex items-center gap-1">
+                <Select
+                  aria-label={`Type de ${name}`}
+                  value={browsed ?? typing.choice}
+                  disabled={disabled}
+                  aria-describedby={described(typing.error)}
+                  wrapperClassName="min-w-0 flex-1"
+                  className="h-7 pl-2 text-xs md:text-xs"
+                  {...select}
+                >
+                  {KINDS.map((each) => (
+                    <option key={each} value={each}>
+                      {kindWords(each, field)}
+                    </option>
+                  ))}
+                </Select>
+                {/* Beside « objet »: its fields follow its row, under its path. */}
+                {onAddIn && (
+                  <IconButton
+                    label={`Ajouter un champ à ${name}`}
+                    className="size-6 shrink-0"
+                    disabled={disabled || addingIn}
+                    aria-describedby={described(addInError)}
+                    onClick={() => void addIn()}
+                  >
+                    <Plus className="size-3.5" />
+                  </IconButton>
+                )}
+              </div>
               {asking && (
                 <form onSubmit={createList} className="flex items-center gap-1">
                   <Input
@@ -556,9 +597,17 @@ export function FieldTable({
   disabled?: boolean;
 }) {
   const id = useId();
-  // The field just added, until its name field has the focus.
-  const [added, setAdded] = useState<string>();
+  // The field just added, by the object it is in and its name, until its name field has the focus.
+  const [added, setAdded] = useState<{ parent?: string | undefined; name: string }>();
   const focused = useCallback(() => setAdded(undefined), []);
+  // A field added to an object of the schema, named as a new one is, under its path.
+  const addIn = async (edit: EditField, object: SchemaField) => {
+    const parent = pathIn(object);
+    const name = freeName(shape, parent);
+    const why = await edit({ kind: "field-add-in", at: object.at.from, code: object.code, name });
+    if (why === undefined) setAdded({ parent, name });
+    return why;
+  };
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string>();
   const add = async () => {
@@ -568,7 +617,7 @@ export function FieldTable({
     const why = await onAdd(name);
     setAdding(false);
     setAddError(why);
-    if (why === undefined) setAdded(name);
+    if (why === undefined) setAdded({ name });
   };
   return (
     <>
@@ -612,10 +661,13 @@ export function FieldTable({
                     number={index + 1}
                     disabled={disabled}
                     focus={
-                      added !== undefined && field.parent === undefined && field.name === added
+                      added !== undefined &&
+                      field.parent === added.parent &&
+                      field.name === added.name
                     }
                     onFocused={focused}
                     onEdit={onEdit}
+                    onAddIn={field.type === "object" ? () => addIn(onEdit, field) : undefined}
                     onConstrain={onConstrain}
                   />
                 ) : (

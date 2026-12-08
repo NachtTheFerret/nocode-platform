@@ -45,7 +45,7 @@ import {
 } from "#src/lib/workflow-rows";
 
 /** The runs a workflow keeps that are not finished. */
-const ACTIVE = ["pending", "running", "sleeping", "waiting", "paused"] as const;
+export const ACTIVE = ["pending", "running", "sleeping", "waiting", "paused"] as const;
 
 /** The parts of the page of a workflow. */
 export const WORKFLOW_TABS = ["overview", "documentation", "runs", "versions"] as const;

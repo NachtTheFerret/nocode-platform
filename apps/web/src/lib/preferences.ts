@@ -65,6 +65,21 @@ export const preferencesSchema = z.object({
    * chose (P14 A), a taste of reading rather than a rule of the project.
    */
   secondaryFiles: z.enum(["normal", "dimmed", "hidden"]).catch("dimmed"),
+  /**
+   * The chains and the groups of the Flux folded, by project id (R-flux-chaines): a way of reading
+   * kept in this browser. A list that does not read is dropped alone.
+   */
+  fluxFolded: z
+    .record(z.string(), z.unknown())
+    .transform((lists) =>
+      Object.fromEntries(
+        Object.entries(lists).filter(
+          (entry): entry is [string, string[]] =>
+            Array.isArray(entry[1]) && entry[1].every((key) => typeof key === "string"),
+        ),
+      ),
+    )
+    .catch({}),
   /** The project and the environment visited last: the sidebar of a page with none shows them. */
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /**
@@ -234,6 +249,14 @@ export function setTablePreferences(table: string, change: Partial<ColumnPrefere
 export function resetTablePreferences(table: string) {
   setPreferences({
     tables: Object.fromEntries(Object.entries(current.tables).filter(([id]) => id !== table)),
+  });
+}
+
+/** What is folded in the Flux of a project; nothing: its entry goes. */
+export function setFluxFolded(project: string, keys: string[]) {
+  const others = Object.entries(current.fluxFolded).filter(([id]) => id !== project);
+  setPreferences({
+    fluxFolded: Object.fromEntries(keys.length === 0 ? others : [...others, [project, keys]]),
   });
 }
 

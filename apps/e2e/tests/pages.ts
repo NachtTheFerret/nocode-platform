@@ -26,7 +26,7 @@ export const PAGES = {
   database: (paths) => paths.database(),
   flux: (paths) => paths.flux(),
   "flux with a workflow chosen": (paths) => paths.flux("?sel=wf%3Ashipping%2Fship-order"),
-  "flux as a list": (paths) => paths.flux("?view=list"),
+  "flux filtered": (paths) => paths.flux("?q=label"),
   events: (paths) => paths.fluxEvents(),
   workflow: (paths) => paths.workflow(),
   "api with its routes": (paths) => `${paths.fluxApplication()}?tab=routes`,

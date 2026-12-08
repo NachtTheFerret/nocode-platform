@@ -1,7 +1,6 @@
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
 
 import { getReadApplicationRoutesQueryKey } from "#src/api/generated/api";
 import {
@@ -492,7 +491,7 @@ describe("the page of a workflow", () => {
     expect(activity.getByText(/Aucune API ne répond/).elements()).toEqual([]);
   });
 
-  it("opens from the list of the workflows, and with Enter on a workflow chosen in the Flux", async () => {
+  it("opens from the list of the workflows, and from the drawer of a workflow chosen in the Flux", async () => {
     const list = await renderApp(`${local}/workflows`);
     await expect
       .element(list.getByRole("link", { name: "pay-order" }).first())
@@ -501,10 +500,13 @@ describe("the page of a workflow", () => {
     const flux = await renderApp(
       `${local}/flux?sel=${encodeURIComponent("wf:shipping/ship-order")}`,
     );
-    const row = flux.getByRole("button", { name: /^ship-order/ });
-    await expect.element(row).toHaveAttribute("aria-pressed", "true");
-    (row.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(flux.getByRole("button", { name: /^ship-order/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    await flux
+      .getByRole("region", { name: /^ship-order/ })
+      .getByRole("link", { name: "ship-order" })
+      .click();
 
     await expect
       .poll(() => flux.router.state.location.pathname)

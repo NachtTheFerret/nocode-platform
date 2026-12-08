@@ -8,6 +8,14 @@ import type {
 import { lastUpOf } from "#src/lib/environment";
 import { currentVersionOf, triggerText } from "#src/lib/workflow-rows";
 
+/** What starts a workflow, as its API describes it: its type, an HTTP route, an event. */
+export interface FluxTrigger {
+  type: string;
+  method?: string;
+  path?: string;
+  event?: string;
+}
+
 /** A workflow, a row of the box of its application. Its key is what `?sel` names it by. */
 export interface FluxRow {
   key: string;
@@ -15,6 +23,8 @@ export interface FluxRow {
   name: string;
   application: Application;
   trigger: string;
+  /** Its trigger as described, which the start of a chain draws (`POST /orders`). */
+  origin?: FluxTrigger;
   /** The event that starts it, when one does. */
   listens: string | undefined;
   /** Started over HTTP: its application starts a chain. */
@@ -59,13 +69,6 @@ export const rowKey = (application: Application, slug: string) => `wf:${applicat
 export const boxKey = (application: Application) => `app:${application.slug}`;
 export const eventKey = (name: string) => `event:${name}`;
 export const DATABASE = "db";
-
-/**
- * The key a box is kept by in the layout of the project: its application's id, which a new slug
- * does not change, or the database.
- */
-export const keptKey = (box: FluxBox) =>
-  box.application ? `app:${box.application.id}` : "database";
 
 /**
  * The graph of an environment, from what each API describes of itself: a box per application
@@ -130,6 +133,7 @@ export function fluxGraph({
         name: workflow.name,
         application,
         trigger: triggerText(current?.trigger),
+        origin: current?.trigger,
         listens: current?.trigger.type === "event" ? current.trigger.event : undefined,
         http: current?.trigger.type === "http",
         emits: current?.emits ?? [],
@@ -242,69 +246,4 @@ export function choiceOf(graph: FluxGraph, key: string | undefined): FluxChoice 
   return box?.application
     ? { kind: "application", key, box, application: box.application }
     : undefined;
-}
-
-/** What a choice lights: its rows, its boxes, its events. */
-export interface Related {
-  rows: Set<string>;
-  boxes: Set<string>;
-  events: Set<string>;
-}
-
-/**
- * What is linked to the choice: a workflow, the events it listens to, emits and waits for, and
- * the workflows at their other ends; an application, its workflows and theirs; an event, its ends;
- * the database, the APIs that use it. Nothing, with no choice: nothing is dimmed then.
- */
-export function relatedTo(graph: FluxGraph, choice: FluxChoice | undefined): Related | undefined {
-  if (!choice) {
-    return undefined;
-  }
-  const related: Related = { rows: new Set(), boxes: new Set(), events: new Set() };
-  const take = (row: FluxRow) => {
-    related.rows.add(row.key);
-    related.boxes.add(boxKey(row.application));
-  };
-  const around = (row: FluxRow) => {
-    take(row);
-    for (const name of [...row.emits, ...(row.listens ? [row.listens] : []), ...row.waits]) {
-      const event = graph.events.find((candidate) => candidate.name === name);
-      if (event) {
-        related.events.add(event.name);
-        for (const other of [...event.emitters, ...event.listeners, ...event.waiters]) {
-          take(other);
-        }
-      }
-    }
-  };
-  switch (choice.kind) {
-    case "database":
-      related.boxes.add(choice.key);
-      for (const box of graph.boxes) {
-        if (box.kind === "api") {
-          related.boxes.add(box.key);
-        }
-      }
-      break;
-    case "workflow":
-      around(choice.row);
-      break;
-    case "application":
-      related.boxes.add(choice.key);
-      for (const row of choice.box.rows) {
-        around(row);
-      }
-      break;
-    case "event":
-      related.events.add(choice.event.name);
-      for (const row of [
-        ...choice.event.emitters,
-        ...choice.event.listeners,
-        ...choice.event.waiters,
-      ]) {
-        take(row);
-      }
-      break;
-  }
-  return related;
 }

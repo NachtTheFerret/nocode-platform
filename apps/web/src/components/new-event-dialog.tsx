@@ -64,6 +64,7 @@ export function NewEventDialog({
     projectId,
     branch,
     folder,
+    drafts,
     open,
     nothing: "rien ne déclarerait l'événement",
   });

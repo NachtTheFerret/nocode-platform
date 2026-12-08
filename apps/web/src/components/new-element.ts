@@ -56,19 +56,21 @@ function foldersUpToSource(folder: string) {
 
 /**
  * The nearest module of `folder`, from it up to the source of its application, by the trees the
- * explorer reads too: in a folder, the module named after it, or else the first. `nothing` ends
- * what is said when there is none: « rien ne fournirait le workflow ».
+ * explorer reads too and the drafts it shows: in a folder, the module named after it, or else the
+ * first. `nothing` ends what is said when there is none: « rien ne fournirait le workflow ».
  */
 export function useNearestModule({
   projectId,
   branch,
   folder,
+  drafts,
   open,
   nothing,
 }: {
   projectId: string;
   branch: string;
   folder: string;
+  drafts: Drafts;
   open: boolean;
   nothing: string;
 }) {
@@ -82,17 +84,38 @@ export function useNearestModule({
       ),
     ),
   });
-  const treesFailed = trees.some((tree) => tree.data === undefined && tree.isError);
-  const treesRead = trees.every((tree) => tree.data !== undefined);
+  // A module only a draft adds counts as the explorer shows it (« En faire un module » writes
+  // one), and one a draft deletes does not. A folder only drafts make is not on the branch (404):
+  // what they add is all it holds.
+  const added = drafts.drafts.filter((draft) => draft.kind === "added");
+  const deleted = new Set(
+    drafts.drafts.filter((draft) => draft.kind === "deleted").map((draft) => draft.path),
+  );
+  const read = trees.map((tree, at) =>
+    tree.data !== undefined
+      ? tree.data.entries
+      : (tree.error as { status?: number } | null)?.status === 404 &&
+          added.some((draft) => draft.path.startsWith(`${folders[at]}/`))
+        ? []
+        : undefined,
+  );
+  const treesFailed = trees.some((tree, at) => read[at] === undefined && tree.isError);
+  const treesRead = read.every((entries) => entries !== undefined);
   let modulePath: string | undefined;
-  for (const [at, tree] of trees.entries()) {
-    const modules = (tree.data?.entries ?? []).filter(
-      (entry) => entry.type === "file" && entry.name.endsWith(".module.ts"),
-    );
-    const own = `${fileName(folders[at]!)}.module.ts`;
-    const found = modules.find((entry) => entry.name === own) ?? modules[0];
+  for (const [at, entries] of read.entries()) {
+    // Not one above a folder not read yet: the nearest may be in it.
+    if (entries === undefined) break;
+    const here = folders[at]!;
+    const modules = [
+      ...entries.flatMap((entry) => (entry.type === "file" ? [entry.path] : [])),
+      ...added.flatMap((draft) => (folderOf(draft.path) === here ? [draft.path] : [])),
+    ]
+      .filter((path) => path.endsWith(".module.ts") && !deleted.has(path))
+      .toSorted((a, b) => fileName(a).localeCompare(fileName(b)));
+    const own = `${here}/${fileName(here)}.module.ts`;
+    const found = modules.find((path) => path === own) ?? modules[0];
     if (found) {
-      modulePath = found.path;
+      modulePath = found;
       break;
     }
   }

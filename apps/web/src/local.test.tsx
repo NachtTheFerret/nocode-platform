@@ -1,14 +1,13 @@
 import "./styles.css";
-import { delay, http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
 import { getListProjectsQueryKey } from "#src/api/generated/api";
 import {
-  getAddEnvironmentMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentPlanMockHandler,
 } from "#src/api/generated/api.msw";
-import type { AdminMeta, Environment, Project } from "#src/api/generated/api.schemas";
+import type { AdminMeta, Project } from "#src/api/generated/api.schemas";
 import { forgetLocal, forgetLocalHealth, localAnswer } from "#src/lib/local/relay";
 import { createQueryClient } from "#src/query-client";
 import {
@@ -442,57 +441,5 @@ describe("Local, read by this browser", () => {
       expect.objectContaining({ state: "refused" }),
     ]);
     expect(toTool).toEqual([]);
-  });
-
-  it("asks the tool nothing of a Local just made, while the list of the projects is read again", async () => {
-    const made: Environment = {
-      id: "0198f0b2-0000-7000-8000-0000000000ab",
-      slug: "mon-poste",
-      name: "Mon poste",
-      icon: null,
-      color: null,
-      branch: null,
-      protected: false,
-      deployedByTool: false,
-      readByBrowser: true,
-      createdAt: "2026-11-22T09:00:00.000Z",
-      deployments: [{ applicationId: MAIN_API, url: "http://localhost:3000", keySetAt: null }],
-    };
-    const asked: string[] = [];
-    let added = false;
-    let listedAgain = false;
-    worker.use(
-      // Boutique has no environment on this machine yet; once made, the list says it, slowly.
-      http.get("*/projects", async () => {
-        if (!added) {
-          return HttpResponse.json({ projects: [project] });
-        }
-        await delay(400);
-        listedAgain = true;
-        return HttpResponse.json({
-          projects: [{ ...project, environments: [...project.environments, made] }],
-        });
-      }),
-      getAddEnvironmentMockHandler(() => {
-        added = true;
-        return made;
-      }),
-      http.get(`*/projects/:projectId/environments/${made.id}/*`, ({ request }) => {
-        asked.push(new URL(request.url).pathname);
-        return HttpResponse.json({ statusCode: 409 }, { status: 409 });
-      }),
-    );
-    const screen = await renderApp("/projects/boutique/environments/new");
-    await screen.getByRole("textbox", { name: "Nom" }).fill("Mon poste");
-    await screen.getByRole("switch", { name: "Sur votre machine" }).click();
-    await screen.getByRole("textbox", { name: "Adresse" }).first().fill("http://localhost:3000");
-    await screen.getByRole("button", { name: "Créer l'environnement" }).click();
-
-    // Its dashboard reads it from the list the form wrote, before the API says it again.
-    await expect
-      .element(screen.getByRole("region", { name: "Relier votre projet local" }))
-      .toBeVisible();
-    await expect.poll(() => listedAgain).toBe(true);
-    expect(asked).toEqual([]);
   });
 });

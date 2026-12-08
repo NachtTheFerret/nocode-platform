@@ -25,21 +25,22 @@ export const PREFERENCES_KEY = "nocode.preferences";
 
 /** The pages of the console over what the global setup created. */
 function pathsOf(fixture: E2eFixture) {
-  const environment = (name: ShopEnvironment = "local") =>
-    `/projects/${fixture.shop.id}/environments/${fixture.shop.environments[name]}`;
+  const environment = (name: ShopEnvironment = "staging") => {
+    const { projectId, environmentId } = fixture.shop.environments[name];
+    return `/projects/${projectId}/environments/${environmentId}`;
+  };
   return {
     home: "/",
     newProject: "/projects/new",
     settings: "/settings",
     shop: `/projects/${fixture.shop.id}`,
     projectSettings: `/projects/${fixture.shop.id}/settings`,
-    newEnvironment: `/projects/${fixture.shop.id}/environments/new`,
-    environmentSettings: (name: ShopEnvironment = "local") => `${environment(name)}/settings`,
+    environmentSettings: (name: ShopEnvironment = "staging") => `${environment(name)}/settings`,
     long: `/projects/${fixture.long.id}`,
     longEnvironment: `/projects/${fixture.long.id}/environments/${fixture.long.environment}`,
     environment,
-    workflows: (name: ShopEnvironment = "local") => `${environment(name)}/workflows`,
-    database: (name: ShopEnvironment = "local") => `${environment(name)}/database`,
+    workflows: (name: ShopEnvironment = "staging") => `${environment(name)}/workflows`,
+    database: (name: ShopEnvironment = "staging") => `${environment(name)}/database`,
     flux: (search = "") =>
       `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/flux${search}`,
     fluxDatabase: (search = "") =>
@@ -52,13 +53,13 @@ function pathsOf(fixture: E2eFixture) {
       `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/apps/${app}`,
     workflow: (slug = "ship-order") =>
       `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/workflows/${slug}`,
-    application: (app = "api", name: ShopEnvironment = "local") =>
+    application: (app = "api", name: ShopEnvironment = "staging") =>
       `${environment(name)}/apps/${app}`,
-    runs: (search: Record<string, string> = {}, name: ShopEnvironment = "local") => {
+    runs: (search: Record<string, string> = {}, name: ShopEnvironment = "staging") => {
       const query = new URLSearchParams(search).toString();
       return `${environment(name)}/runs${query ? `?${query}` : ""}`;
     },
-    run: (runId: string, step?: string, name: ShopEnvironment = "local") =>
+    run: (runId: string, step?: string, name: ShopEnvironment = "staging") =>
       `${environment(name)}/runs/${runId}${step === undefined ? "" : `?step=${encodeURIComponent(step)}`}`,
   };
 }

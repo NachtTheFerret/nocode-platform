@@ -206,12 +206,13 @@ beforeEach(() => {
 });
 
 describe("the test mode of the editor", () => {
-  it("asks for an environment « Sur votre machine » when the project has none", async () => {
+  it("says the project has no Local when it has none, and offers no way to add one", async () => {
     worker.use(getListProjectsMockHandler({ projects: [project] }));
     const screen = await renderApp(page);
     await expect
-      .element(screen.getByRole("link", { name: "Ajouter un environnement" }))
+      .element(screen.getByText(/Ce projet n'a pas d'environnement Local\./))
       .toBeVisible();
+    await expect.element(screen.getByRole("link", { name: /Ajouter/ })).not.toBeInTheDocument();
   });
 
   it("sends to the dashboard of Local to link it, until this browser has its key", async () => {

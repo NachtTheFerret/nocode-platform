@@ -475,6 +475,46 @@ function sealedInVersion1(key: string) {
   ].join(".");
 }
 
+type Api = () => ReturnType<typeof request>;
+
+/**
+ * Saves one of the four environments of a project as its form does, Production unless said: what
+ * `body` says, and each application not deployed unless it says otherwise. The answer, with
+ * `status`.
+ */
+async function saveFixed(
+  api: Api,
+  projectId: string,
+  body: object,
+  { slug = "production", status = 200 }: { slug?: string; status?: number } = {},
+) {
+  const { body: listed } = await api().get("/projects").expect(200);
+  const project = (
+    listed.projects as {
+      id: string;
+      applications: { id: string }[];
+      environments: { id: string; slug: string }[];
+    }[]
+  ).find((item) => item.id === projectId)!;
+  const environment = project.environments.find((item) => item.slug === slug)!;
+  const deployments = project.applications.map((application) => ({
+    application: application.id,
+    deployed: false,
+  }));
+  return api()
+    .put(`/projects/${projectId}/environments/${environment.id}`)
+    .send({ deployments, ...body })
+    .expect(status);
+}
+
+/**
+ * Production protects `main` from the start (ADR 0020): taken off for the tests that write on it
+ * as a developer writes on `dev`, which are not about the protection.
+ */
+async function openMain(api: Api, projectId: string) {
+  await saveFixed(api, projectId, { name: "Production", protected: false });
+}
+
 describe("the projects of the platform and their environments", () => {
   let app: INestApplication;
   let db: Db;
@@ -486,6 +526,10 @@ describe("the projects of the platform and their environments", () => {
 
   /** The API of each project of a test, by project. */
   const apis = new Map<string, string>();
+  /** The four environments of each project of a test, by their identifier, by project. */
+  const fixed = new Map<string, Record<string, string>>();
+  /** How many environments of each project `environment` saved. */
+  const saved = new Map<string, number>();
 
   async function project(name = "Boutique") {
     const { body } = await api()
@@ -493,16 +537,26 @@ describe("the projects of the platform and their environments", () => {
       .send({ name, applications: [MAIN_API] })
       .expect(201);
     apis.set(body.id, body.applications[0].id);
+    fixed.set(
+      body.id,
+      Object.fromEntries(
+        body.environments.map((item: { slug: string; id: string }) => [item.slug, item.id]),
+      ),
+    );
     return body.id as string;
   }
 
-  /** An environment that deploys the API of its project at `url`, with `key`. */
+  /** The id of one of the four environments of a project, Staging unless said. */
+  const fixedOf = (projectId: string, slug = "staging") =>
+    fixed.get(projectId)?.[slug] ?? "0198f0b2-0000-7000-8000-000000000002";
+
+  /** The body that saves an environment deploying the API of its project at `url`, with `key`. */
   const environmentBody = (
     projectId: string,
     {
       url = adminUrl,
       key = KEY,
-      name = "Local",
+      name = "Staging",
     }: { url?: string; key?: string; name?: string } = {},
   ) => ({
     name,
@@ -516,15 +570,31 @@ describe("the projects of the platform and their environments", () => {
     ],
   });
 
+  /**
+   * Staging, then Production at the next call for the same project, saved to deploy the API of
+   * the project at `url`, with `key`: the two environments the platform reads by their key.
+   */
   async function environment(
     projectId: string,
     options: { url?: string; key?: string; name?: string } = {},
   ) {
-    const { body } = await api()
-      .post(`/projects/${projectId}/environments`)
-      .send(environmentBody(projectId, options))
-      .expect(201);
-    return body.id as string;
+    const count = saved.get(projectId) ?? 0;
+    const slot = (["staging", "production"] as const)[count];
+    if (slot === undefined) {
+      throw new Error("A project has two environments the platform reads by their key");
+    }
+    saved.set(projectId, count + 1);
+    const id = fixedOf(projectId, slot);
+    await api()
+      .put(`/projects/${projectId}/environments/${id}`)
+      .send(
+        environmentBody(projectId, {
+          name: slot === "staging" ? "Staging" : "Production",
+          ...options,
+        }),
+      )
+      .expect(200);
+    return id;
   }
 
   /** The health of an environment, read now. */
@@ -569,9 +639,14 @@ describe("the projects of the platform and their environments", () => {
     }
   });
 
-  it("creates a project and its environments, and never gives back a key", async () => {
+  it("creates a project with its four environments, and never gives back a key", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId, { url: `${adminUrl}/admin/v1/` });
+    const unsaved = {
+      icon: null,
+      createdAt: expect.any(String),
+      deployments: [],
+    };
 
     const { body } = await api().get("/projects").expect(200);
 
@@ -597,15 +672,38 @@ describe("the projects of the platform and their environments", () => {
             upcoming: false,
           },
         ],
+        // ADR 0020, in this order: Local and Dev on `dev`, Staging and Production protected.
         environments: [
           {
-            id: environmentId,
+            ...unsaved,
+            id: fixedOf(projectId, "local"),
             slug: "local",
             name: "Local",
-            icon: null,
-            color: null,
-            branch: null,
+            color: "green",
+            branch: "dev",
             protected: false,
+            deployedByTool: false,
+            readByBrowser: true,
+          },
+          {
+            ...unsaved,
+            id: fixedOf(projectId, "dev"),
+            slug: "dev",
+            name: "Dev",
+            color: "teal",
+            branch: "dev",
+            protected: false,
+            deployedByTool: true,
+            readByBrowser: false,
+          },
+          {
+            id: environmentId,
+            slug: "staging",
+            name: "Staging",
+            icon: null,
+            color: "slate",
+            branch: "staging",
+            protected: true,
             deployedByTool: false,
             readByBrowser: false,
             createdAt: expect.any(String),
@@ -616,6 +714,17 @@ describe("the projects of the platform and their environments", () => {
                 keySetAt: expect.any(String),
               },
             ],
+          },
+          {
+            ...unsaved,
+            id: fixedOf(projectId, "production"),
+            slug: "production",
+            name: "Production",
+            color: null,
+            branch: "main",
+            protected: true,
+            deployedByTool: false,
+            readByBrowser: false,
           },
         ],
       },
@@ -634,7 +743,7 @@ describe("the projects of the platform and their environments", () => {
 
     const { body } = await api().get("/projects").expect(200);
 
-    expect(body.projects[0].environments[0].deployments[0].url).toBe(adminUrl);
+    expect(body.projects[0].environments[2].deployments[0].url).toBe(adminUrl);
   });
 
   it.each([
@@ -642,43 +751,43 @@ describe("the projects of the platform and their environments", () => {
     [
       "an environment whose key is too short",
       "environments",
-      { name: "Local", url: "http://localhost:3000", key: "short" },
+      { name: "Staging", url: "http://localhost:3000", key: "short" },
     ],
     [
       "an environment whose key holds a line break",
       "environments",
-      { name: "Local", url: "http://localhost:3000", key: `${KEY}\n${KEY}` },
+      { name: "Staging", url: "http://localhost:3000", key: `${KEY}\n${KEY}` },
     ],
     [
       "an environment whose key is too long",
       "environments",
-      { name: "Local", url: "http://localhost:3000", key: "k".repeat(513) },
+      { name: "Staging", url: "http://localhost:3000", key: "k".repeat(513) },
     ],
     [
       "an environment at an address that is no http",
       "environments",
-      { name: "Local", url: "ftp://host", key: KEY },
+      { name: "Staging", url: "ftp://host", key: KEY },
     ],
     [
       "an environment at an address with credentials",
       "environments",
-      { name: "Local", url: "http://user:password@localhost:3000", key: KEY },
+      { name: "Staging", url: "http://user:password@localhost:3000", key: KEY },
     ],
     [
       // The suffix /admin/v1/<what is read> would go in the query, and the path be anything.
       "an environment at an address with a query",
       "environments",
-      { name: "Local", url: "http://localhost:3000/latest/meta-data?", key: KEY },
+      { name: "Staging", url: "http://localhost:3000/latest/meta-data?", key: KEY },
     ],
     [
       "an environment at an address with a fragment",
       "environments",
-      { name: "Local", url: "http://169.254.169.254/latest/meta-data/#", key: KEY },
+      { name: "Staging", url: "http://169.254.169.254/latest/meta-data/#", key: KEY },
     ],
     [
       "an environment at an address too long",
       "environments",
-      { name: "Local", url: `http://localhost:3000/${"a".repeat(2048)}`, key: KEY },
+      { name: "Staging", url: `http://localhost:3000/${"a".repeat(2048)}`, key: KEY },
     ],
     [
       "an environment without a name",
@@ -693,7 +802,7 @@ describe("the projects of the platform and their environments", () => {
     const projectId = await project();
 
     await api()
-      .post(`/projects/${projectId}/environments`)
+      .put(`/projects/${projectId}/environments/${fixedOf(projectId)}`)
       .send(environmentBody(projectId, payload as { name: string; url: string; key: string }))
       .expect(400);
   });
@@ -704,7 +813,7 @@ describe("the projects of the platform and their environments", () => {
       const projectId = await project();
 
       const { body } = await api()
-        .post(`/projects/${projectId}/environments`)
+        .put(`/projects/${projectId}/environments/${fixedOf(projectId)}`)
         .send(environmentBody(projectId, { url }))
         .expect(400);
 
@@ -716,20 +825,40 @@ describe("the projects of the platform and their environments", () => {
     const projectId = await project();
 
     await api()
-      .post(`/projects/${projectId}/environments`)
-      .send({ name: "Local", url: adminUrl, key: KEY })
+      .put(`/projects/${projectId}/environments/${fixedOf(projectId)}`)
+      .send({ name: "Staging", url: adminUrl, key: KEY })
       .expect(400);
     expect(received).toEqual([]);
   });
 
   it("refuses two environments of one name in a project", async () => {
     const projectId = await project();
-    await environment(projectId);
+
+    await api()
+      .put(`/projects/${projectId}/environments/${fixedOf(projectId)}`)
+      .send(environmentBody(projectId, { name: "Production" }))
+      .expect(409);
+  });
+
+  // The four environments come and go with their project (G6).
+  it("adds no environment to a project, and deletes none alone", async () => {
+    const projectId = await project();
 
     await api()
       .post(`/projects/${projectId}/environments`)
       .send(environmentBody(projectId))
-      .expect(409);
+      .expect(404);
+    await api()
+      .delete(`/projects/${projectId}/environments/${fixedOf(projectId)}`)
+      .expect(404);
+
+    const { body } = await api().get("/projects").expect(200);
+    expect(body.projects[0].environments.map((item: { slug: string }) => item.slug)).toEqual([
+      "local",
+      "dev",
+      "staging",
+      "production",
+    ]);
   });
 
   it("says an environment is up, with all its runs by status, and calls it with its key", async () => {
@@ -914,7 +1043,7 @@ describe("the projects of the platform and their environments", () => {
     },
   );
 
-  it("reads the health again once its environment is saved with another key, or removed", async () => {
+  it("reads the health again once its environment is saved with another key", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId, {
       key: "another-key-of-the-admin-api-entirely",
@@ -925,11 +1054,9 @@ describe("the projects of the platform and their environments", () => {
     await api().put(path).send(environmentBody(projectId)).expect(200);
     // Within the 5 s the first one is shared: read again, with the key given now.
     const after = await healthOf(projectId, environmentId).expect(200);
-    await api().delete(path).expect(204);
 
     expect(before.body.applications[0]).toMatchObject({ state: "refused" });
     expect(after.body.applications[0]).toMatchObject({ state: "up" });
-    await healthOf(projectId, environmentId).expect(404);
   });
 
   it("does not follow a redirect, which could carry the key elsewhere, and says where it leads", async () => {
@@ -1117,7 +1244,10 @@ describe("the projects of the platform and their environments", () => {
       .expect(404);
     await healthOf(projectId, other).expect(404);
     await healthOf(other, environmentId).expect(404);
-    await api().post(`/projects/${other}/environments`).send(environmentBody(other)).expect(404);
+    await api()
+      .put(`/projects/${other}/environments/${environmentId}`)
+      .send(environmentBody(other))
+      .expect(404);
   });
 
   it("never puts a key in what it answers, even one that cannot be sent", async () => {
@@ -1146,8 +1276,10 @@ describe("the projects of the platform and their environments", () => {
   it("opens a key for the deployment and the address it was sealed for, and no other", async () => {
     const projectId = await project();
     const moved = await environment(projectId);
-    const production = await environment(projectId, { name: "Production" });
-    const other = await environment(projectId, { name: "Staging" });
+    const production = await environment(projectId);
+    // In another project: a key copied from one project to another.
+    const atelier = await project("Atelier");
+    const other = await environment(atelier);
     // Someone who can write the table, without the secret: an address changed, a key copied.
     await db
       .update(deploymentsTable)
@@ -1159,7 +1291,7 @@ describe("the projects of the platform and their environments", () => {
       .where(eq(deploymentsTable.environmentId, other));
 
     await healthOf(projectId, moved).expect(500);
-    await healthOf(projectId, other).expect(500);
+    await healthOf(atelier, other).expect(500);
 
     expect(elsewhere).toEqual([]);
     expect(received).toEqual([]);
@@ -1342,13 +1474,10 @@ describe("the projects of the platform and their environments", () => {
     await api().delete(`/projects/${projectId}/views/${other}`).expect(404);
   });
 
-  it("removes an environment, and a project with its environments", async () => {
+  it("removes a project with its environments", async () => {
     const projectId = await project();
-    const kept = await environment(projectId, { name: "Production" });
-    const removed = await environment(projectId);
+    const kept = await environment(projectId);
 
-    await api().delete(`/projects/${projectId}/environments/${removed}`).expect(204);
-    await healthOf(projectId, removed).expect(404);
     await api().delete(`/projects/${projectId}`).expect(204);
 
     await healthOf(projectId, kept).expect(404);
@@ -1360,9 +1489,9 @@ describe("the projects of the platform and their environments", () => {
 
   it("deploys the API of the project in each environment, which it declares once", async () => {
     const projectId = await project();
-    const [local, production] = await Promise.all([
+    const [staging, production] = await Promise.all([
       environment(projectId),
-      environment(projectId, { name: "Production" }),
+      environment(projectId),
     ]);
 
     const applications = await db
@@ -1377,7 +1506,7 @@ describe("the projects of the platform and their environments", () => {
     ]);
     const mainApi = applications[0]!.id;
     expect(new Set(deployments.map((row) => `${row.environmentId} ${row.applicationId}`))).toEqual(
-      new Set([`${local} ${mainApi}`, `${production} ${mainApi}`]),
+      new Set([`${staging} ${mainApi}`, `${production} ${mainApi}`]),
     );
     expect(deployments).toHaveLength(2);
     for (const row of deployments) {
@@ -1388,30 +1517,38 @@ describe("the projects of the platform and their environments", () => {
     }
   });
 
-  it("gives each project and each environment an identifier of its own, from its name", async () => {
+  it("gives each project an identifier of its own from its name, and its environments the same four", async () => {
     const first = await project("Café");
     const second = await project("Cafe");
     const reserved = await project("New");
-    const [local, again] = [
-      await environment(first, { name: "Pré-prod" }),
-      await environment(first, { name: "Pre prod" }),
-    ];
-    // Within its project only: another project may use it.
-    const elsewhere = await environment(second, { name: "Pré-prod" });
+    // Renamed, an environment keeps its identifier: it is in the addresses.
+    await environment(first, { name: "Pré-prod" });
 
-    const slugOf = async (table: typeof projectsTable | typeof environmentsTable, id: string) =>
-      (await db.select({ slug: table.slug }).from(table).where(eq(table.id, id)))[0]?.slug;
+    const slugOf = async (id: string) =>
+      (
+        await db
+          .select({ slug: projectsTable.slug })
+          .from(projectsTable)
+          .where(eq(projectsTable.id, id))
+      )[0]?.slug;
+    const environmentsOf = async (id: string) =>
+      (
+        await db
+          .select({ slug: environmentsTable.slug })
+          .from(environmentsTable)
+          .where(eq(environmentsTable.projectId, id))
+      )
+        .map((row) => row.slug)
+        .toSorted();
 
-    expect([
-      await slugOf(projectsTable, first),
-      await slugOf(projectsTable, second),
-      await slugOf(projectsTable, reserved),
-    ]).toEqual(["cafe", "cafe-2", "new-2"]);
-    expect([
-      await slugOf(environmentsTable, local),
-      await slugOf(environmentsTable, again),
-      await slugOf(environmentsTable, elsewhere),
-    ]).toEqual(["pre-prod", "pre-prod-2", "pre-prod"]);
+    expect([await slugOf(first), await slugOf(second), await slugOf(reserved)]).toEqual([
+      "cafe",
+      "cafe-2",
+      "new-2",
+    ]);
+    for (const id of [first, second]) {
+      expect(await environmentsOf(id)).toEqual(["dev", "local", "production", "staging"]);
+    }
   });
 
   it("gives two projects made at once identifiers of their own", async () => {
@@ -1434,19 +1571,26 @@ describe("the projects of the platform and their environments", () => {
     expect(slugs.toSorted()).toEqual(["boutique", "boutique-2", "boutique-3"]);
   });
 
-  it("removes an environment from its own project only, and answers 404 for what is not there", async () => {
+  it("saves an environment of its own project only, and answers 404 for what is not there", async () => {
     const projectId = await project();
     const otherId = await project("Atelier");
     const environmentId = await environment(projectId);
     const missing = "0198f0b2-7f1c-7a3e-9b2d-000000000000";
 
-    await api().delete(`/projects/${otherId}/environments/${environmentId}`).expect(404);
-    await api().delete(`/projects/${projectId}/environments/${missing}`).expect(404);
+    await api()
+      .put(`/projects/${otherId}/environments/${environmentId}`)
+      .send(environmentBody(otherId, { name: "Ailleurs" }))
+      .expect(404);
+    await api()
+      .put(`/projects/${projectId}/environments/${missing}`)
+      .send(environmentBody(projectId))
+      .expect(404);
     await api().delete(`/projects/${missing}`).expect(404);
 
-    expect((await db.select().from(environmentsTable)).map((row) => row.id)).toEqual([
-      environmentId,
-    ]);
+    expect(
+      (await db.select().from(environmentsTable)).filter((row) => row.name === "Ailleurs"),
+    ).toEqual([]);
+    expect(await db.select().from(environmentsTable)).toHaveLength(8);
     expect((await db.select().from(projectsTable)).map((row) => row.id).toSorted()).toEqual(
       [projectId, otherId].toSorted(),
     );
@@ -1456,19 +1600,51 @@ describe("the projects of the platform and their environments", () => {
     const apiApp = (slug: string, name = slug) => ({ slug, name, type: "api" as const });
     const webApp = (slug: string, name = slug) => ({ slug, name, type: "web" as const });
 
-    /** A project made in one go, with its applications and maybe its first environment. */
-    async function projectWith(body: object) {
+    /** What a form saves of an environment, each application named by its identifier. */
+    interface Saved {
+      name: string;
+      icon?: string;
+      color?: string;
+      deployments: ({ application: string } & Record<string, unknown>)[];
+    }
+
+    /**
+     * A project made in one go with its applications, and its Staging saved with what `staging`
+     * deploys of each application, when it says it.
+     */
+    async function projectWith(body: object, staging?: Saved) {
       const { body: created } = await api().post("/projects").send(body).expect(201);
-      return created as {
+      const project = created as {
         id: string;
         slug: string;
         applications: { id: string; slug: string; type: string; group: string | null }[];
         environments: { id: string; slug: string; url: string | null; deployments: object[] }[];
       };
+      if (staging) {
+        const id = stagingOf(project);
+        const { body: saved } = await api()
+          .put(`/projects/${project.id}/environments/${id}`)
+          .send({
+            ...staging,
+            deployments: staging.deployments.map((item) => ({
+              ...item,
+              application: idOf(project, item.application),
+            })),
+          })
+          .expect(200);
+        project.environments = project.environments.map((item) => (item.id === id ? saved : item));
+      }
+      return project;
     }
 
     const idOf = (project: { applications: { id: string; slug: string }[] }, slug: string) =>
       project.applications.find((application) => application.slug === slug)!.id;
+
+    /** The id of one of the four environments of a project made here, Staging unless said. */
+    const stagingOf = (
+      project: { environments: { id: string; slug: string }[] },
+      slug = "staging",
+    ) => project.environments.find((item) => item.slug === slug)!.id;
 
     async function deploymentOf(environmentId: string, applicationId: string) {
       const [row] = await db
@@ -1484,25 +1660,19 @@ describe("the projects of the platform and their environments", () => {
     }
 
     it("keeps the icon and the colour of a project and of an environment, changed or taken away", async () => {
-      const created = await projectWith({
-        name: "Boutique",
-        icon: "store",
-        color: "teal",
-        applications: [webApp("site", "Site")],
-        environment: {
-          name: "Production",
+      const created = await projectWith(
+        { name: "Boutique", icon: "store", color: "teal", applications: [webApp("site", "Site")] },
+        {
+          name: "Staging",
           icon: "shield",
           color: "pink",
           deployments: [{ application: "site", deployed: true, url: "http://localhost:5173" }],
         },
-      });
-      const environment = created.environments[0]!.id;
+      );
+      const environment = stagingOf(created);
       const site = idOf(created, "site");
-      expect(created).toMatchObject({
-        icon: "store",
-        color: "teal",
-        environments: [{ icon: "shield", color: "pink" }],
-      });
+      expect(created).toMatchObject({ icon: "store", color: "teal" });
+      expect(created.environments[2]).toMatchObject({ icon: "shield", color: "pink" });
 
       // Left out, they stay; null, they go.
       const { body: renamed } = await api()
@@ -1517,16 +1687,16 @@ describe("the projects of the platform and their environments", () => {
       const deployments = [{ application: site, deployed: true, url: "http://localhost:5173" }];
       const { body: kept } = await api()
         .put(path)
-        .send({ name: "Production", deployments })
+        .send({ name: "Staging", deployments })
         .expect(200);
       const { body: changed } = await api()
         .put(path)
-        .send({ name: "Production", icon: "rocket", color: null, deployments })
+        .send({ name: "Staging", icon: "rocket", color: null, deployments })
         .expect(200);
       const { body: added } = await api()
-        .post(`/projects/${created.id}/environments`)
-        .send({ name: "Staging", color: "amber", deployments })
-        .expect(201);
+        .put(`/projects/${created.id}/environments/${stagingOf(created, "production")}`)
+        .send({ name: "Production", color: "amber", deployments })
+        .expect(200);
 
       expect(renamed).toMatchObject({ icon: "store", color: "teal" });
       expect(cleared).toMatchObject({ icon: null, color: "violet" });
@@ -1610,18 +1780,20 @@ describe("the projects of the platform and their environments", () => {
       ).toMatchObject({ description: "", tags: [], group: null });
     });
 
-    it("makes a project, its applications and its first environment in one go", async () => {
-      const created = await projectWith({
-        name: "Boutique",
-        applications: [apiApp("api", "API principale"), webApp("site", "Site")],
-        environment: {
-          name: "Local",
+    it("makes a project and its applications in one go, which an environment then deploys", async () => {
+      const created = await projectWith(
+        {
+          name: "Boutique",
+          applications: [apiApp("api", "API principale"), webApp("site", "Site")],
+        },
+        {
+          name: "Staging",
           deployments: [
             { application: "api", deployed: true, url: `${adminUrl}/admin/v1`, key: KEY },
             { application: "site", deployed: true, url: "http://localhost:5173" },
           ],
         },
-      });
+      );
 
       expect(created).toMatchObject({
         slug: "boutique",
@@ -1630,8 +1802,10 @@ describe("the projects of the platform and their environments", () => {
           { slug: "site", name: "Site", type: "web" },
         ],
         environments: [
+          { slug: "local", deployments: [] },
+          { slug: "dev", deployments: [] },
           {
-            slug: "local",
+            slug: "staging",
             deployments: [
               { applicationId: idOf(created, "api"), url: adminUrl, keySetAt: expect.any(String) },
               {
@@ -1641,42 +1815,12 @@ describe("the projects of the platform and their environments", () => {
               },
             ],
           },
+          { slug: "production", deployments: [] },
         ],
       });
-      const site = await deploymentOf(created.environments[0]!.id, idOf(created, "site"));
+      const site = await deploymentOf(stagingOf(created), idOf(created, "site"));
       expect(site?.adminKey).toBeNull();
       expect(JSON.stringify(created)).not.toContain(KEY);
-    });
-
-    it("makes nothing when the first environment does not say what it does of each application", async () => {
-      await api()
-        .post("/projects")
-        .send({
-          name: "Boutique",
-          applications: [apiApp("api"), webApp("site")],
-          environment: { name: "Local", deployments: [{ application: "api", deployed: false }] },
-        })
-        .expect(400);
-
-      expect(await db.select().from(projectsTable)).toEqual([]);
-    });
-
-    it("makes nothing when the first environment names an application twice", async () => {
-      const deployed = { application: "api", deployed: true, url: adminUrl, key: KEY };
-
-      await api()
-        .post("/projects")
-        .send({
-          name: "Boutique",
-          applications: [apiApp("api")],
-          environment: {
-            name: "Local",
-            deployments: [deployed, { ...deployed, url: elsewhereUrl }],
-          },
-        })
-        .expect(400);
-
-      expect(await db.select().from(projectsTable)).toEqual([]);
     });
 
     it("takes the identifier given, answers 409 when it is taken, and refuses one of a page", async () => {
@@ -1709,17 +1853,16 @@ describe("the projects of the platform and their environments", () => {
     // Applications come from the folders apps/* of the repository: the platform adds none by hand
     // (the folders are read in « the repository of a project › the applications read in apps/* »).
     it("renames an application, and removes one without a folder, which every environment then forgets", async () => {
-      const created = await projectWith({
-        name: "Boutique",
-        applications: [apiApp("api"), apiApp("shipping", "Expéditions")],
-        environment: {
-          name: "Local",
+      const created = await projectWith(
+        { name: "Boutique", applications: [apiApp("api"), apiApp("shipping", "Expéditions")] },
+        {
+          name: "Staging",
           deployments: [
             { application: "api", deployed: true, url: adminUrl, key: KEY },
             { application: "shipping", deployed: true, url: elsewhereUrl, key: KEY },
           ],
         },
-      });
+      );
       const shipping = idOf(created, "shipping");
 
       const { body: renamed } = await api()
@@ -1740,8 +1883,8 @@ describe("the projects of the platform and their environments", () => {
         type: "api",
         missingSince: null,
       });
-      expect(await deploymentOf(created.environments[0]!.id, shipping)).toBeUndefined();
-      expect(await deploymentOf(created.environments[0]!.id, idOf(created, "api"))).toBeDefined();
+      expect(await deploymentOf(stagingOf(created), shipping)).toBeUndefined();
+      expect(await deploymentOf(stagingOf(created), idOf(created, "api"))).toBeDefined();
     });
 
     it("files an application in a group, keeps it when only renamed, and takes it out with null", async () => {
@@ -1777,15 +1920,17 @@ describe("the projects of the platform and their environments", () => {
       expect(alone).toMatchObject({ slug: "api", group: null });
     });
 
-    it("adds an environment with what it deploys of each application, and refuses a form out of date", async () => {
+    it("saves what an environment deploys of each application, and refuses a form out of date", async () => {
       const created = await projectWith({
         name: "Boutique",
         applications: [apiApp("api"), webApp("site")],
       });
       const [main, site] = [idOf(created, "api"), idOf(created, "site")];
+      const staging = `/projects/${created.id}/environments/${stagingOf(created)}`;
 
+      // Its identifier stays the one it was made with: it is in the addresses.
       const { body } = await api()
-        .post(`/projects/${created.id}/environments`)
+        .put(`/projects/${created.id}/environments/${stagingOf(created, "production")}`)
         .send({
           name: "Production",
           slug: "prod",
@@ -1794,14 +1939,14 @@ describe("the projects of the platform and their environments", () => {
             { application: site, deployed: false },
           ],
         })
-        .expect(201);
+        .expect(200);
       // A form that knew one application only, or none of the right ones.
       await api()
-        .post(`/projects/${created.id}/environments`)
+        .put(staging)
         .send({ name: "Staging", deployments: [{ application: main, deployed: false }] })
         .expect(409);
       await api()
-        .post(`/projects/${created.id}/environments`)
+        .put(staging)
         .send({
           name: "Staging",
           deployments: [
@@ -1811,7 +1956,7 @@ describe("the projects of the platform and their environments", () => {
         })
         .expect(400);
       await api()
-        .post(`/projects/${created.id}/environments`)
+        .put(staging)
         .send({
           name: "Staging",
           deployments: [
@@ -1822,26 +1967,25 @@ describe("the projects of the platform and their environments", () => {
         .expect(400);
 
       expect(body).toMatchObject({
-        slug: "prod",
+        slug: "production",
         name: "Production",
         deployments: [{ applicationId: main, url: adminUrl }],
       });
-      expect(await db.select().from(environmentsTable)).toHaveLength(1);
+      expect(await db.select().from(deploymentsTable)).toHaveLength(1);
     });
 
     it("saves an environment: a key left out stays at its address, and never goes to another", async () => {
-      const created = await projectWith({
-        name: "Boutique",
-        applications: [apiApp("api"), webApp("site")],
-        environment: {
-          name: "Local",
+      const created = await projectWith(
+        { name: "Boutique", applications: [apiApp("api"), webApp("site")] },
+        {
+          name: "Staging",
           deployments: [
             { application: "api", deployed: true, url: adminUrl, key: KEY },
             { application: "site", deployed: true, url: "http://localhost:5173" },
           ],
         },
-      });
-      const environment = created.environments[0]!.id;
+      );
+      const environment = stagingOf(created);
       const [main, site] = [idOf(created, "api"), idOf(created, "site")];
       const path = `/projects/${created.id}/environments/${environment}`;
       const before = await deploymentOf(environment, main);
@@ -1849,7 +1993,7 @@ describe("the projects of the platform and their environments", () => {
       const kept = await api()
         .put(path)
         .send({
-          name: "Local renamed",
+          name: "Staging renamed",
           deployments: [
             { application: main, deployed: true, url: adminUrl },
             { application: site, deployed: false },
@@ -1859,7 +2003,7 @@ describe("the projects of the platform and their environments", () => {
       await api()
         .put(path)
         .send({
-          name: "Local",
+          name: "Staging",
           deployments: [
             { application: main, deployed: true, url: elsewhereUrl },
             { application: site, deployed: false },
@@ -1870,7 +2014,7 @@ describe("the projects of the platform and their environments", () => {
       await api()
         .put(path)
         .send({
-          name: "Local",
+          name: "Staging",
           deployments: [
             { application: main, deployed: true, url: elsewhereUrl, key: KEY },
             { application: site, deployed: false },
@@ -1880,7 +2024,7 @@ describe("the projects of the platform and their environments", () => {
       const moved = await deploymentOf(environment, main);
 
       expect(kept.body).toMatchObject({
-        name: "Local renamed",
+        name: "Staging renamed",
         deployments: [{ applicationId: main }],
       });
       expect(await deploymentOf(environment, site)).toBeUndefined();
@@ -1896,7 +2040,7 @@ describe("the projects of the platform and their environments", () => {
       await api()
         .put(`/projects/${created.id}/environments/${randomUUID()}`)
         .send({
-          name: "Local",
+          name: "Staging",
           deployments: [
             { application: main, deployed: false },
             { application: site, deployed: false },
@@ -1932,17 +2076,16 @@ describe("the projects of the platform and their environments", () => {
     });
 
     it("tests with the key it keeps at its own address only, and sends nothing elsewhere", async () => {
-      const created = await projectWith({
-        name: "Boutique",
-        applications: [apiApp("api")],
-        environment: {
-          name: "Local",
+      const created = await projectWith(
+        { name: "Boutique", applications: [apiApp("api")] },
+        {
+          name: "Staging",
           deployments: [{ application: "api", deployed: true, url: adminUrl, key: KEY }],
         },
-      });
+      );
       const stored = {
         projectId: created.id,
-        environmentId: created.environments[0]!.id,
+        environmentId: stagingOf(created),
         applicationId: idOf(created, "api"),
       };
 
@@ -1990,32 +2133,36 @@ describe("the projects of the platform and their environments", () => {
       return url;
     }
 
-    /** A project whose environment deploys these applications at these addresses. */
+    /** A project whose Staging deploys these applications at these addresses. */
     async function deployedAt(applications: { slug: string; type?: "api" | "web"; url: string }[]) {
       const { body } = await api()
         .post("/projects")
         .send({
           name: "Boutique",
           applications: applications.map(({ slug, type = "api" }) => ({ slug, name: slug, type })),
-          environment: {
-            name: "Local",
-            deployments: applications.map(({ slug, type = "api", url }) => ({
-              application: slug,
-              deployed: true,
-              url,
-              ...(type === "api" ? { key: KEY } : {}),
-            })),
-          },
         })
         .expect(201);
       const idOf = (slug: string) =>
         body.applications.find((application: { slug: string }) => application.slug === slug)
           .id as string;
-      return {
-        projectId: body.id as string,
-        environmentId: body.environments[0].id as string,
-        idOf,
-      };
+      const environmentId = body.environments.find(
+        (environment: { slug: string }) => environment.slug === "staging",
+      ).id as string;
+      // Open, as its rows are written here: the protection has its own test.
+      await api()
+        .put(`/projects/${body.id}/environments/${environmentId}`)
+        .send({
+          name: "Staging",
+          protected: false,
+          deployments: applications.map(({ slug, type = "api", url }) => ({
+            application: idOf(slug),
+            deployed: true,
+            url,
+            ...(type === "api" ? { key: KEY } : {}),
+          })),
+        })
+        .expect(200);
+      return { projectId: body.id as string, environmentId, idOf };
     }
 
     beforeEach(() => {
@@ -2572,20 +2719,23 @@ describe("the addresses of environments the platform connects to", () => {
     server.close();
   });
 
-  /** An environment at `url`, added through `app`: the state of its API, and its runs. */
+  /** An environment at `url`, saved through `app`: the state of its API, and its runs. */
   async function read(app: INestApplication, url: string) {
     const api = () => request(app.getHttpServer());
     const { body: project } = await api()
       .post("/projects")
       .send({ name: "Boutique", applications: [MAIN_API] })
       .expect(201);
-    const { body: environment } = await api()
-      .post(`/projects/${project.id}/environments`)
+    const environment = project.environments.find(
+      (item: { slug: string }) => item.slug === "staging",
+    );
+    await api()
+      .put(`/projects/${project.id}/environments/${environment.id}`)
       .send({
-        name: "Local",
+        name: "Staging",
         deployments: [{ application: project.applications[0].id, deployed: true, url, key: KEY }],
       })
-      .expect(201);
+      .expect(200);
     const base = `/projects/${project.id}/environments/${environment.id}`;
     const { body: health } = await api().get(`${base}/health`).expect(200);
     const state = health.applications[0];
@@ -3437,6 +3587,7 @@ export const parcelsTable = snakeCase.table("parcels", {
     async function started(applications?: object[]) {
       const id = await newProject(applications);
       await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+      await openMain(api, id);
       return id;
     }
 
@@ -3515,9 +3666,10 @@ export const parcelsTable = snakeCase.table("parcels", {
     it("says an application missing while its folder is gone, and keeps its addresses until it comes back", async () => {
       const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
       const [shop] = (await read(id)).applications;
-      const { body: environment } = await api()
-        .post(`/projects/${id}/environments`)
-        .send({
+      const { body: environment } = await saveFixed(
+        api,
+        id,
+        {
           name: "Staging",
           deployments: [
             {
@@ -3527,8 +3679,9 @@ export const parcelsTable = snakeCase.table("parcels", {
               key: KEY,
             },
           ],
-        })
-        .expect(201);
+        },
+        { slug: "staging" },
+      );
 
       await push(executor, id, { "apps/shop/package.json": null });
       const gone = await read(id);
@@ -3694,10 +3847,7 @@ export const parcelsTable = snakeCase.table("parcels", {
         .post(`/projects/${id}/applications`)
         .send({ ...billing, branch: "main" })
         .expect(201);
-      await api()
-        .post(`/projects/${id}/repository/branches`)
-        .send({ name: "dev", from: "main" })
-        .expect(201);
+      // dev, which Dev made from main at its first deploy.
       const head = executor.workspaces.get(id)!.branches.get("dev")!;
       await api()
         .put(`/projects/${id}/repository/drafts`)
@@ -3718,10 +3868,12 @@ export const parcelsTable = snakeCase.table("parcels", {
         application: application.id,
         deployed: false,
       }));
-      await api()
-        .post(`/projects/${id}/environments`)
-        .send({ name: "Production", branch: "release", protected: true, deployments })
-        .expect(201);
+      await saveFixed(api, id, {
+        name: "Production",
+        branch: "release",
+        protected: true,
+        deployments,
+      });
       const before = await read(id);
       const create = (body: object) =>
         api()
@@ -4047,6 +4199,7 @@ describe("the drafts of a project", () => {
       .expect(201);
     const id = body.id as string;
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    await openMain(api, id);
     const head = executor.workspaces.get(id)!.branches.get("main")!;
     return { id, head };
   }
@@ -5049,10 +5202,10 @@ describe("the protected branches of a project", () => {
 
   it("keeps the branch and the protection of an environment, unchanged when left out", async () => {
     const { id } = await started();
-    const { body: created } = await api()
-      .post(`/projects/${id}/environments`)
-      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
-      .expect(201);
+    const { body: listed } = await api().get("/projects").expect(200);
+    const [local, , , created] = listed.projects[0].environments;
+    // Made so with the project (ADR 0020): Local on dev, open; Production on main, protected.
+    expect(local).toMatchObject({ branch: "dev", protected: false });
     expect(created).toMatchObject({ branch: "main", protected: true });
 
     const renamed = await api()
@@ -5067,15 +5220,7 @@ describe("the protected branches of a project", () => {
       .expect(200);
     expect(opened.body).toMatchObject({ branch: null, protected: false });
 
-    const local = await api()
-      .post(`/projects/${id}/environments`)
-      .send({ name: "Local", deployments: [] })
-      .expect(201);
-    expect(local.body).toMatchObject({ branch: null, protected: false });
-    await api()
-      .post(`/projects/${id}/environments`)
-      .send({ name: "Staging", branch: "-x", deployments: [] })
-      .expect(400);
+    await saveFixed(api, id, { name: "Staging", branch: "-x" }, { slug: "staging", status: 400 });
   });
 
   it("refuses drafts, merges and commits on the branch of a protected environment", async () => {
@@ -5086,14 +5231,12 @@ describe("the protected branches of a project", () => {
       .expect(200);
     const sha = JSON.parse(text).sha as string;
     // A draft saved before the protection: it stays readable, and can be given up.
+    await openMain(api, id);
     await api()
       .put(`/projects/${id}/repository/drafts`)
       .send({ branch: "main", path: "README.md", content: "x\n", base: head, baseSha: sha })
       .expect(200);
-    await api()
-      .post(`/projects/${id}/environments`)
-      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
-      .expect(201);
+    await saveFixed(api, id, { name: "Production", protected: true });
 
     const saved = await api()
       .put(`/projects/${id}/repository/drafts`)
@@ -5118,11 +5261,7 @@ describe("the protected branches of a project", () => {
       .query({ branch: "main", path: "README.md" })
       .expect(204);
 
-    // Another branch takes drafts as before.
-    await api()
-      .post(`/projects/${id}/repository/branches`)
-      .send({ name: "dev", from: "main" })
-      .expect(201);
+    // Another branch takes drafts as before: dev, which Dev made from main at its first deploy.
     await api()
       .put(`/projects/${id}/repository/drafts`)
       .send({ branch: "dev", path: "README.md", content: "z\n", base: head, baseSha: sha })
@@ -5130,11 +5269,8 @@ describe("the protected branches of a project", () => {
   });
 
   it("refuses drafts saved together on the branch of a protected environment", async () => {
+    // Production protects main from the start.
     const { id, head } = await started();
-    await api()
-      .post(`/projects/${id}/environments`)
-      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
-      .expect(201);
     const { body } = await api()
       .put(`/projects/${id}/repository/drafts/batch`)
       .send({
@@ -5151,11 +5287,8 @@ describe("the protected branches of a project", () => {
   });
 
   it("moves no file on the branch of a protected environment", async () => {
+    // Production protects main from the start.
     const { id } = await started();
-    await api()
-      .post(`/projects/${id}/environments`)
-      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
-      .expect(201);
     const { body } = await api()
       .post(`/projects/${id}/repository/drafts/move`)
       .send({ branch: "main", from: "README.md", to: "docs/README.md" })
@@ -5182,6 +5315,7 @@ describe("the checks of a project", () => {
       .expect(201);
     const id = body.id as string;
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    await openMain(api, id);
     return { id, head: executor.workspaces.get(id)!.branches.get("main")! };
   }
 
@@ -5478,10 +5612,7 @@ describe("the checks of a project", () => {
     await refused({ branch: "nope" }, 404);
     expect(executor.migrations.length).toBe(before);
 
-    await api()
-      .post(`/projects/${id}/environments`)
-      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
-      .expect(201);
+    await saveFixed(api, id, { name: "Production", protected: true });
     const locked = await refused({ hints: [rename] }, 409);
     expect(locked).toMatchObject({ problem: "branch_protected" });
     expect(locked.message).toContain("Production");
@@ -5522,7 +5653,6 @@ describe("the Dev of a project", () => {
   let app: INestApplication;
   let db: Db;
   const api = () => request(app.getHttpServer());
-  const DEV = { name: "Dev", deployedByTool: true, deployments: [] };
   const SITE = { slug: "site", name: "Site", type: "web" } as const;
   const author = { name: "Ada", email: "ada@example.com" };
 
@@ -5542,6 +5672,22 @@ describe("the Dev of a project", () => {
   async function read(id: string) {
     const { body } = await api().get("/projects").expect(200);
     return body.projects.find((item: { id: string }) => item.id === id);
+  }
+
+  /** The Dev of a project as the list gives it. */
+  async function devIn(id: string) {
+    return (await read(id)).environments.find(
+      (item: { deployedByTool: boolean }) => item.deployedByTool,
+    );
+  }
+
+  /**
+   * The Dev of a project once deployed: its repository, once made, deploys it in the background,
+   * and its API has then an address.
+   */
+  async function devOf(id: string) {
+    await vi.waitFor(async () => expect((await devIn(id)).deployments).not.toEqual([]));
+    return devIn(id);
   }
 
   const deploys = (id: string) =>
@@ -5588,13 +5734,15 @@ describe("the Dev of a project", () => {
     await app.close();
   });
 
-  it("deploys each API with an address and a key of the tool's own, its branch made from the default one", async () => {
+  it("deploys once the project has its code, each API with an address and a key of the tool's own, its branch made from the default one", async () => {
     const { id, applications } = await project();
-    const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
-      .send(DEV)
-      .expect(201);
-    expect(environment).toMatchObject({ name: "Dev", deployedByTool: true, branch: null });
+    const environment = await devOf(id);
+    expect(environment).toMatchObject({
+      slug: "dev",
+      name: "Dev",
+      deployedByTool: true,
+      branch: "dev",
+    });
     // The API only: a web app is not deployed by Dev yet.
     expect(environment.deployments).toEqual([
       {
@@ -5603,6 +5751,7 @@ describe("the Dev of a project", () => {
         keySetAt: expect.any(String),
       },
     ]);
+    expect(deploys(id)).toBe(1);
     expect(executor.workspaces.get(id)!.branches.has("dev")).toBe(true);
     const deployed = executor.devs.get(id)!;
     expect(deployed.branch).toBe("dev");
@@ -5631,6 +5780,26 @@ describe("the Dev of a project", () => {
     // Saved again on the same branch: nothing to deploy.
     await api().put(path).send({ name: "Dev", branch: "main", deployments: [] }).expect(200);
     expect(deploys(id)).toBe(2);
+  });
+
+  it("waits for the code of the project to deploy, on the branch saved meanwhile", async () => {
+    const { id } = await project({ repository: false });
+    const waiting = await devIn(id);
+    expect(waiting).toMatchObject({ slug: "dev", branch: "dev", deployments: [] });
+    const path = `/projects/${id}/environments/${waiting.id}`;
+
+    // Saved before the code: nothing to deploy yet, and « Redéployer » says why.
+    await api().put(path).send({ name: "Dev", branch: "main", deployments: [] }).expect(200);
+    const { body: refused } = await api().post(`${path}/dev/deploy`).expect(409);
+    expect(refused.message).toBe("Dev needs the repository of the project: give it its code first");
+    expect(deploys(id)).toBe(0);
+
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const deployed = await devOf(id);
+    expect(executor.devs.get(id)).toMatchObject({ branch: "main" });
+    expect(deployed.deployments.map((item: { url: string }) => item.url)).toEqual([
+      "http://127.0.0.1:4100",
+    ]);
   });
 
   it("asks the executor for the first migration after the starter, and not for a remote's code", async () => {
@@ -5667,7 +5836,8 @@ describe("the Dev of a project", () => {
 
   it("deploys again at each commit on its branch, and not on another one", async () => {
     const { id } = await project();
-    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    await devOf(id);
+    await openMain(api, id);
     expect(deploys(id)).toBe(1);
     await commit(id, "dev");
     await vi.waitFor(() => expect(deploys(id)).toBe(2));
@@ -5691,7 +5861,7 @@ describe("the Dev of a project", () => {
       .put(`/projects/${id}/repository`)
       .send({ start: "empty", remote: { url: remote } })
       .expect(201);
-    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    await devOf(id);
     expect(deploys(id)).toBe(1);
     // A developer pushed on dev.
     executor.remotes.get(remote)!.branches.set("dev", "f".repeat(40));
@@ -5704,12 +5874,9 @@ describe("the Dev of a project", () => {
     expect(deploys(id)).toBe(2);
   });
 
-  it("deploys again when the default branch gets a new API, and leaves a project without Dev alone", async () => {
+  it("deploys again when the default branch gets a new API", async () => {
     const { id } = await project();
-    const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
-      .send(DEV)
-      .expect(201);
+    const environment = await devOf(id);
     await push(executor, id, { "apps/shipping/package.json": AN_API });
     await api().get(`/projects/${id}/applications`).expect(200);
     await vi.waitFor(() =>
@@ -5721,17 +5888,11 @@ describe("the Dev of a project", () => {
       "http://127.0.0.1:4100",
       "http://127.0.0.1:4101",
     ]);
-
-    const other = await project();
-    await push(executor, other.id, { "apps/shipping/package.json": AN_API });
-    await api().get(`/projects/${other.id}/applications`).expect(200);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(deploys(other.id)).toBe(0);
   });
 
   it("deploys again when an API's folder goes, and leaves Dev alone when a site comes or goes", async () => {
     const { id } = await project();
-    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    await devOf(id);
     const applications = async () =>
       (await api().get(`/projects/${id}/applications`).expect(200)).body.applications as {
         id: string;
@@ -5776,7 +5937,7 @@ describe("the Dev of a project", () => {
       .put(`/projects/${id}/repository`)
       .send({ start: "empty", remote: { url: remote, token: "ghp_old-token-1111" } })
       .expect(201);
-    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    await devOf(id);
     expect(deploys(id)).toBe(1);
 
     // The owner of the remote replaced the token, and a developer pushed on dev.
@@ -5791,108 +5952,12 @@ describe("the Dev of a project", () => {
     expect(executor.devs.get(id)!.commit).toBe("e".repeat(40));
   });
 
-  it("refuses a Dev without repository, a second one, and addresses given by hand", async () => {
-    const bare = await project({ repository: false });
-    await api().post(`/projects/${bare.id}/environments`).send(DEV).expect(409);
-    const after = await read(bare.id);
-    expect(after.environments).toEqual([]);
-
+  it("stays Dev: addresses given by hand are refused, and it goes with its project only", async () => {
     const { id, applications } = await project();
-    await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
-    const second = await api()
-      .post(`/projects/${id}/environments`)
-      .send({ ...DEV, name: "Dev 2" })
-      .expect(409);
-    expect(second.body.message).toBe(
-      "The project has an environment that the tool deploys already",
-    );
-    await api()
-      .post(`/projects/${id}/environments`)
-      .send({
-        name: "Autre",
-        deployedByTool: true,
-        deployments: [
-          { application: applications[0]!.id, deployed: true, url: "http://127.0.0.1:9", key: KEY },
-        ],
-      })
-      .expect(400);
-  });
-
-  it("answers 503 when the executor cannot make the bases of Dev, and keeps no environment", async () => {
-    const { id } = await project();
-    executor.devUnavailable = true;
-    const { body } = await api().post(`/projects/${id}/environments`).send(DEV).expect(503);
-    expect(body.problem).toBe("dev_unavailable");
-    const after = await read(id);
-    expect(after.environments).toEqual([]);
-  });
-
-  it("drops Dev with its environment, or when the environment stops being Dev", async () => {
-    const { id, applications } = await project();
-    const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
-      .send(DEV)
-      .expect(201);
-    // No longer Dev: its addresses are those of the form, an API with its key.
-    const { body: manual } = await api()
-      .put(`/projects/${id}/environments/${environment.id}`)
-      .send({
-        name: "Dev",
-        deployedByTool: false,
-        deployments: [
-          { application: applications[0]!.id, deployed: true, url: "http://dev.test", key: KEY },
-          { application: applications[1]!.id, deployed: false },
-        ],
-      })
-      .expect(200);
-    expect(manual).toMatchObject({ deployedByTool: false });
-    expect(manual.deployments.map((item: { url: string }) => item.url)).toEqual([
-      "http://dev.test",
-    ]);
-    expect(executor.devs.has(id)).toBe(false);
-
-    const { body: again } = await api()
-      .put(`/projects/${id}/environments/${environment.id}`)
-      .send({ name: "Dev", deployedByTool: true, deployments: [] })
-      .expect(200);
-    expect(again.deployments.map((item: { url: string }) => item.url)).toEqual([
-      "http://127.0.0.1:4100",
-    ]);
-    // Dev again: the key typed for http://dev.test never reaches the executor, Dev has its own.
-    expect(executor.devs.get(id)!.apps[0]!.adminKey).not.toBe(KEY);
-    expect(again.deployments[0].keySetAt).not.toBe(manual.deployments[0].keySetAt);
-    const [row] = await db
-      .select()
-      .from(deploymentsTable)
-      .where(eq(deploymentsTable.environmentId, environment.id));
-    expect(app.get(KeyVault).open(row!.adminKey!, { deploymentId: row!.id, url: row!.url })).toBe(
-      executor.devs.get(id)!.apps[0]!.adminKey,
-    );
-    await api().delete(`/projects/${id}/environments/${environment.id}`).expect(204);
-    expect(executor.devs.has(id)).toBe(false);
-  });
-
-  it("stays Dev when the form that would end it is refused, and tells the executor nothing", async () => {
-    const { id, applications } = await project();
-    const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
-      .send(DEV)
-      .expect(201);
+    const environment = await devOf(id);
     const path = `/projects/${id}/environments/${environment.id}`;
 
-    // An API at a new address, without its key.
-    await api()
-      .put(path)
-      .send({
-        name: "Dev",
-        deployedByTool: false,
-        deployments: [
-          { application: applications[0]!.id, deployed: true, url: "http://dev.test" },
-          { application: applications[1]!.id, deployed: false },
-        ],
-      })
-      .expect(400);
-    // A form that knew one application of the two.
+    // A form that would make it an environment of addresses given by hand.
     await api()
       .put(path)
       .send({
@@ -5900,24 +5965,40 @@ describe("the Dev of a project", () => {
         deployedByTool: false,
         deployments: [
           { application: applications[0]!.id, deployed: true, url: "http://dev.test", key: KEY },
+          { application: applications[1]!.id, deployed: false },
         ],
       })
-      .expect(409);
-
-    expect(executor.devs.has(id)).toBe(true);
+      .expect(400);
+    const { body: kept } = await api()
+      .put(path)
+      .send({ name: "Dev", deployedByTool: false, deployments: [] })
+      .expect(200);
+    expect(kept).toMatchObject({ deployedByTool: true, deployments: environment.deployments });
     expect(executor.calls.filter((call) => call.action === "deleteDev")).toEqual([]);
-    const after = await read(id);
-    expect(after.environments).toEqual([
-      expect.objectContaining({ id: environment.id, deployedByTool: true }),
-    ]);
+    await api().delete(path).expect(404);
+    expect(executor.devs.has(id)).toBe(true);
+
+    await api().delete(`/projects/${id}`).expect(204);
+    expect(executor.devs.has(id)).toBe(false);
+  });
+
+  it("makes the repository even when the executor cannot make the bases of Dev, which says so when asked to deploy", async () => {
+    executor.devUnavailable = true;
+    const { id } = await project();
+    await vi.waitFor(() => expect(deploys(id)).toBe(1));
+    const dev = await devIn(id);
+    expect(dev.deployments).toEqual([]);
+
+    const { body } = await api()
+      .post(`/projects/${id}/environments/${dev.id}/dev/deploy`)
+      .expect(503);
+    expect(body.problem).toBe("dev_unavailable");
+    await api().get(`/projects/${id}/repository`).expect(200);
   });
 
   it("says what Dev runs: its commit, the head of its branch, its latest deploy, each API", async () => {
     const { id, applications } = await project();
-    const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
-      .send(DEV)
-      .expect(201);
+    const environment = await devOf(id);
     const { body: state } = await api()
       .get(`/projects/${id}/environments/${environment.id}/dev`)
       .expect(200);
@@ -5945,16 +6026,17 @@ describe("the Dev of a project", () => {
 
   it("deploys Dev again when asked, and only an environment the tool deploys", async () => {
     const { id, applications } = await project();
-    const { body: dev } = await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
+    const dev = await devOf(id);
     const { body: job } = await api()
       .post(`/projects/${id}/environments/${dev.id}/dev/deploy`)
       .expect(202);
     expect(job).toMatchObject({ kind: "dev", branch: "dev", status: "queued" });
     expect(deploys(id)).toBe(2);
 
-    const { body: staging } = await api()
-      .post(`/projects/${id}/environments`)
-      .send({
+    const { body: staging } = await saveFixed(
+      api,
+      id,
+      {
         name: "Staging",
         deployments: [
           {
@@ -5965,8 +6047,9 @@ describe("the Dev of a project", () => {
           },
           { application: applications[1]!.id, deployed: false },
         ],
-      })
-      .expect(201);
+      },
+      { slug: "staging" },
+    );
     await api().get(`/projects/${id}/environments/${staging.id}/dev`).expect(404);
     await api().post(`/projects/${id}/environments/${staging.id}/dev/deploy`).expect(404);
     await api().get(`/projects/${id}/environments/${randomUUID()}/dev`).expect(404);
@@ -5980,10 +6063,11 @@ describe("the Dev of a project", () => {
 
   it("reads the routes of an API of Dev as those of Dev, and of another environment as its own", async () => {
     const { id, applications } = await project();
-    const { body: dev } = await api().post(`/projects/${id}/environments`).send(DEV).expect(201);
-    const { body: staging } = await api()
-      .post(`/projects/${id}/environments`)
-      .send({
+    const dev = await devOf(id);
+    const { body: staging } = await saveFixed(
+      api,
+      id,
+      {
         name: "Staging",
         deployments: [
           {
@@ -5994,8 +6078,9 @@ describe("the Dev of a project", () => {
           },
           { application: applications[1]!.id, deployed: false },
         ],
-      })
-      .expect(201);
+      },
+      { slug: "staging" },
+    );
     const document = { openapi: "3.1.0", info: { title: "api", version: "1" }, paths: {} };
     const openApi = vi
       .spyOn(app.get(AdminClient), "openApi")
@@ -6196,19 +6281,19 @@ describe("Local, read by the browser", () => {
   const api = () => request(app.getHttpServer());
   const SITE = { slug: "site", name: "Site", type: "web" } as const;
 
-  /** A project with an API and a web app, as the list of the projects gives it. */
+  /** A project with an API and a web app, and the id of its Local. */
   async function project() {
     const { body } = await api()
       .post("/projects")
       .send({ name: "Avec Local", applications: [MAIN_API, SITE] })
       .expect(201);
-    return body as { id: string; applications: { id: string; slug: string }[] };
+    const local = body.environments.find((item: { slug: string }) => item.slug === "local");
+    return { ...(body as { id: string; applications: { id: string; slug: string }[] }), local };
   }
 
   /** Local: each application at its address on the machine, and no key. */
   const local = (applications: { id: string }[], more: Record<string, unknown> = {}) => ({
     name: "Local",
-    readByBrowser: true,
     deployments: [
       { application: applications[0]!.id, deployed: true, url: "http://localhost:3000" },
       { application: applications[1]!.id, deployed: true, url: "http://localhost:5173" },
@@ -6231,11 +6316,11 @@ describe("Local, read by the browser", () => {
   });
 
   it("keeps its addresses on the machine of the developer, and no key", async () => {
-    const { id, applications } = await project();
+    const { id, applications, local: made } = await project();
     const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
+      .put(`/projects/${id}/environments/${made.id}`)
       .send(local(applications))
-      .expect(201);
+      .expect(200);
     expect(environment).toMatchObject({
       name: "Local",
       readByBrowser: true,
@@ -6253,11 +6338,11 @@ describe("Local, read by the browser", () => {
   });
 
   it("never calls it: each route that reads an environment answers 409", async () => {
-    const { id, applications } = await project();
+    const { id, applications, local: made } = await project();
     const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
+      .put(`/projects/${id}/environments/${made.id}`)
       .send(local(applications))
-      .expect(201);
+      .expect(200);
     const base = `/projects/${id}/environments/${environment.id}`;
     for (const path of [
       "meta",
@@ -6289,74 +6374,22 @@ describe("Local, read by the browser", () => {
     }
   });
 
-  it("refuses a key, a second Local, and a Local the tool deploys", async () => {
-    const { id, applications } = await project();
+  it("refuses a key, and stays Local whatever the form says", async () => {
+    const { id, applications, local: made } = await project();
+    const path = `/projects/${id}/environments/${made.id}`;
     const withKey = local(applications);
     withKey.deployments[0] = { ...withKey.deployments[0]!, key: KEY } as never;
-    await api().post(`/projects/${id}/environments`).send(withKey).expect(400);
-    await api()
-      .post(`/projects/${id}/environments`)
-      .send(local(applications, { deployedByTool: true, deployments: [] }))
-      .expect(400);
-    await api().post(`/projects/${id}/environments`).send(local(applications)).expect(201);
+
+    await api().put(path).send(withKey).expect(400);
     const { body } = await api()
-      .post(`/projects/${id}/environments`)
-      .send(local(applications, { name: "Local 2" }))
-      .expect(409);
-    expect(body.message).toMatch(/browser reads already/);
-  });
-
-  it("forgets the keys it kept once it becomes Local, and takes them again after", async () => {
-    const { id, applications } = await project();
-    const { body: environment } = await api()
-      .post(`/projects/${id}/environments`)
-      .send({
-        name: "Local",
-        deployments: [
-          {
-            application: applications[0]!.id,
-            deployed: true,
-            url: "http://localhost:3000",
-            key: KEY,
-          },
-          { application: applications[1]!.id, deployed: false },
-        ],
-      })
-      .expect(201);
-    expect(environment.deployments[0].keySetAt).not.toBeNull();
-
-    const { body: saved } = await api()
-      .put(`/projects/${id}/environments/${environment.id}`)
-      .send(local(applications))
+      .put(path)
+      .send(local(applications, { readByBrowser: false, deployedByTool: true }))
       .expect(200);
-    expect(saved).toMatchObject({ readByBrowser: true });
-    expect(saved.deployments.map((item: { keySetAt: unknown }) => item.keySetAt)).toEqual([
+
+    expect(body).toMatchObject({ readByBrowser: true, deployedByTool: false });
+    expect(body.deployments.map((item: { keySetAt: unknown }) => item.keySetAt)).toEqual([
       null,
       null,
     ]);
-
-    // Read by the platform again: an API needs its key.
-    await api()
-      .put(`/projects/${id}/environments/${environment.id}`)
-      .send(local(applications, { readByBrowser: false }))
-      .expect(400);
-    const { body: back } = await api()
-      .put(`/projects/${id}/environments/${environment.id}`)
-      .send({
-        name: "Local",
-        readByBrowser: false,
-        deployments: [
-          {
-            application: applications[0]!.id,
-            deployed: true,
-            url: "http://localhost:3000",
-            key: KEY,
-          },
-          { application: applications[1]!.id, deployed: false },
-        ],
-      })
-      .expect(200);
-    expect(back).toMatchObject({ readByBrowser: false });
-    expect(back.deployments[0].keySetAt).not.toBeNull();
   });
 });

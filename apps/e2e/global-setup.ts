@@ -5,21 +5,23 @@ import {
   type E2eFixture,
   FIXTURE_VARIABLE,
   FLUX,
-  fluxProject,
+  fluxDeployments,
   LIVE,
   LONG,
   liveEnvironment,
   type PlannedEnvironment,
   SHOP,
   type ShopEnvironment,
+  type ShopProject,
+  type Slot,
 } from "#fixtures/environments";
 import { call } from "#fixtures/platform";
 import { ADMIN_ORIGIN } from "#fixtures/servers";
 
-// Runs once, after the servers are up and before the tests: registers the projects and the
-// environments of the e2e through the platform API (which seals their keys), checks that the
-// platform reads the fake as it should, and hands the ids to the workers. Its teardown removes
-// what it created.
+// Runs once, after the servers are up and before the tests: registers the projects of the e2e
+// through the platform API, gives their environments the addresses and keys of the fake (which the
+// platform seals), checks that the platform reads the fake as it should, and hands the ids to the
+// workers. Its teardown removes what it created.
 
 interface Created {
   id: string;
@@ -32,32 +34,46 @@ interface Planned {
   environment: PlannedEnvironment;
 }
 
-/** The project of the Flux, as the platform created it. */
-type FluxProject = Created & {
+/** A project as the platform created it: its applications, and its four environments. */
+type CreatedProject = Created & {
   applications: { id: string; slug: string; type: string }[];
-  environments: Created[];
+  environments: (Created & { slug: string })[];
 };
 
-/** A project of one API, as most tests use: its id, and that of its API. */
+/** A project of one API, as most tests use: its id, that of its API, and its environments. */
 async function projectOfOneApi(name: string) {
-  const created = await call<Created & { applications: Created[] }>("POST", "/projects", {
+  const created = await call<CreatedProject>("POST", "/projects", {
     name,
     applications: [{ slug: "api", name: "API principale", type: "api" }],
   });
-  return { id: created.id, api: created.applications[0]!.id };
+  return {
+    id: created.id,
+    api: created.applications[0]!.id,
+    environments: environmentsOf(created),
+  };
 }
 
-/** An environment that deploys the API of its project where `environment` says. */
-async function addEnvironment(
-  project: { id: string; api: string },
+/** The ids of the environments of a project, by their identifier. */
+function environmentsOf(project: CreatedProject) {
+  const ids = Object.fromEntries(
+    project.environments.map((environment) => [environment.slug, environment.id]),
+  );
+  return { staging: ids.staging!, production: ids.production! } satisfies Record<Slot, string>;
+}
+
+/** Its environment `slot`, named as `environment` says, deploys the API of `project` there. */
+async function deploy(
+  project: { id: string; api: string; environments: Record<Slot, string> },
+  slot: Slot,
   environment: PlannedEnvironment,
 ): Promise<Planned> {
   const { name, url, key } = environment;
-  const created = await call<Created>("POST", `/projects/${project.id}/environments`, {
+  const id = project.environments[slot];
+  await call("PUT", `/projects/${project.id}/environments/${id}`, {
     name,
     deployments: [{ application: project.api, deployed: true, url, key }],
   });
-  return { project: project.id, id: created.id, environment };
+  return { project: project.id, id, environment };
 }
 
 /** At most `size` calls at once: enough to be quick, few enough for the pool of the API. */
@@ -109,10 +125,11 @@ async function check(fixture: E2eFixture, planned: readonly Planned[]) {
       );
     }
   }
-  for (const environment of ["local", "old"] as const) {
-    const base = `/projects/${fixture.shop.id}/environments/${fixture.shop.environments[environment]}`;
+  for (const environment of ["staging", "old"] as const) {
+    const { projectId, environmentId } = fixture.shop.environments[environment];
+    const base = `/projects/${projectId}/environments/${environmentId}`;
     await call("GET", `${base}/workflows`);
-    if (environment === "local") {
+    if (environment === "staging") {
       await call("GET", `${base}/meta`);
       await call("GET", `${base}/engine`);
     }
@@ -149,8 +166,8 @@ async function check(fixture: E2eFixture, planned: readonly Planned[]) {
  * workflows of the fake leave out `label-order`, which `shipping` describes, and the Flux says so
  * on purpose (`notInDatabase`).
  */
-async function checkFlux(flux: FluxProject) {
-  const base = `/projects/${flux.id}/environments/${flux.environments[0]!.id}`;
+async function checkFlux(flux: CreatedProject) {
+  const base = `/projects/${flux.id}/environments/${environmentsOf(flux).staging}`;
   const health = await call<{
     environment: { state: string; message?: string; revision?: number };
     applications: {
@@ -240,40 +257,60 @@ export default async function globalSetup(config: FullConfig) {
   }
 
   const planned: Planned[] = [];
-  const shop = await projectOfOneApi(SHOP.name);
-  const shopEnvironments = {} as Record<ShopEnvironment, string>;
+  const created: string[] = [];
+  const shops = {} as Record<ShopProject, Awaited<ReturnType<typeof projectOfOneApi>>>;
+  for (const [key, name] of Object.entries(SHOP.projects) as [ShopProject, string][]) {
+    shops[key] = await projectOfOneApi(name);
+    created.push(shops[key].id);
+  }
+  const shopEnvironments = {} as E2eFixture["shop"]["environments"];
   for (const [name, environment] of Object.entries(SHOP.environments) as [
     ShopEnvironment,
-    PlannedEnvironment,
+    (typeof SHOP.environments)[ShopEnvironment],
   ][]) {
-    const added = await addEnvironment(shop, environment);
-    shopEnvironments[name] = added.id;
-    planned.push(added);
+    const project = shops[environment.project];
+    const deployed = await deploy(project, environment.slot, environment);
+    shopEnvironments[name] = { projectId: project.id, environmentId: deployed.id };
+    planned.push(deployed);
   }
   const long = await projectOfOneApi(LONG.name);
+  created.push(long.id);
   await call("PATCH", `/projects/${long.id}`, { name: LONG.name, ...LONG.card });
-  const longEnvironment = await addEnvironment(long, LONG.environment);
+  const longEnvironment = await deploy(long, "staging", LONG.environment);
   planned.push(longEnvironment);
-  const live = await projectOfOneApi(LIVE.name);
   const liveEnvironments: E2eFixture["live"] = {};
   for (const { name } of config.projects) {
-    const added = await addEnvironment(live, liveEnvironment(name));
+    const live = await projectOfOneApi(LIVE.name(name));
+    created.push(live.id);
+    const deployed = await deploy(live, "staging", liveEnvironment(name));
     liveEnvironments[name] = {
       projectId: live.id,
-      environmentId: added.id,
+      environmentId: deployed.id,
       control: `${ADMIN_ORIGIN}/live/${encodeURIComponent(name)}/control`,
+      production: live.environments.production,
     };
-    planned.push(added);
+    planned.push(deployed);
   }
 
-  // The Flux: two APIs of revision 3 that describe themselves, and a site.
-  const flux = await call<FluxProject>("POST", "/projects", fluxProject(FLUX.name));
+  // The Flux: two APIs of revision 3 that describe themselves, and a site, in its Staging.
+  const flux = await call<CreatedProject>("POST", "/projects", {
+    name: FLUX.name,
+    applications: FLUX.applications,
+  });
+  created.push(flux.id);
+  const fluxIds = Object.fromEntries(flux.applications.map(({ slug, id }) => [slug, id]));
+  await call("PUT", `/projects/${flux.id}/environments/${environmentsOf(flux).staging}`, {
+    name: "Staging",
+    // Open: the tests write its rows, which a protected environment refuses.
+    protected: false,
+    deployments: fluxDeployments(fluxIds),
+  });
 
   const fixture: E2eFixture = {
-    shop: { id: shop.id, environments: shopEnvironments },
+    shop: { id: shops.shop.id, environments: shopEnvironments },
     long: { id: long.id, environment: longEnvironment.id },
     live: liveEnvironments,
-    flux: { id: flux.id, environment: flux.environments[0]!.id },
+    flux: { id: flux.id, environment: environmentsOf(flux).staging },
   };
   await check(fixture, planned);
   await checkFlux(flux);
@@ -281,7 +318,7 @@ export default async function globalSetup(config: FullConfig) {
   process.env[FIXTURE_VARIABLE] = JSON.stringify(fixture);
 
   return async () => {
-    for (const id of [shop.id, long.id, live.id, flux.id]) {
+    for (const id of created) {
       await call("DELETE", `/projects/${id}`).catch((error: unknown) => {
         // The API may be the reason the tests failed: its error says more than this one.
         console.warn(`The project ${id} of the e2e stays: ${String(error)}`);

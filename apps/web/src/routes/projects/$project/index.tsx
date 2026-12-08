@@ -1,5 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { Plus, Settings2 } from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
+import { Settings2 } from "lucide-react";
 
 import { useProjectOf } from "#src/components/environment-state";
 import { MissingProject, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
@@ -8,10 +8,8 @@ import { HeaderAction, PageHeader, projectCrumb } from "#src/components/page-hea
 import { PageHeading } from "#src/components/page-heading";
 import { ProjectMark } from "#src/components/place-mark";
 import { ProjectMatrix } from "#src/components/project-matrix";
-import { InlineCode } from "#src/components/ui/inline-code";
-import { sentenceLink } from "#src/components/ui/text-link";
 import { countOf } from "#src/lib/format";
-import { homeLink, newEnvironmentLink, projectSettingsLink } from "#src/lib/links";
+import { homeLink, projectSettingsLink } from "#src/lib/links";
 
 export const Route = createFileRoute("/projects/$project/")({
   component: ProjectPage,
@@ -44,18 +42,11 @@ function ProjectPage() {
       <PageHeader
         crumbs={crumbs}
         actions={
-          <>
-            <HeaderAction
-              icon={<Plus aria-hidden />}
-              label="Nouvel environnement"
-              link={newEnvironmentLink(project.slug)}
-            />
-            <HeaderAction
-              icon={<Settings2 aria-hidden />}
-              label="Réglages du projet"
-              link={projectSettingsLink(project.slug)}
-            />
-          </>
+          <HeaderAction
+            icon={<Settings2 aria-hidden />}
+            label="Réglages du projet"
+            link={projectSettingsLink(project.slug)}
+          />
         }
       />
       <PageBody className="gap-6">
@@ -76,16 +67,6 @@ function ProjectPage() {
         <StaleNotice query={projects} why={TOOL_FAILED}>
           Le projet n'a pas pu être relu : il est montré tel qu'il était.
         </StaleNotice>
-        {project.environments.length === 0 && (
-          <p>
-            Ce projet n'a pas encore d'environnement.{" "}
-            <Link {...newEnvironmentLink(project.slug)} className={sentenceLink}>
-              Ajoutez celui où il tourne
-            </Link>{" "}
-            : l'adresse de chaque application, et la clé <InlineCode>ADMIN_API_KEY</InlineCode> de
-            chaque API.
-          </p>
-        )}
         <ProjectMatrix project={project} />
       </PageBody>
     </>

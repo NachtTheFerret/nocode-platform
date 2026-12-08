@@ -14,7 +14,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
-import { inBackground } from "#src/projects/background";
+import { bestEffort, inBackground } from "#src/projects/background";
 import {
   ExecutorClient,
   ExecutorError,
@@ -169,6 +169,18 @@ export class DevService {
       if (branch !== undefined && (environment.branch ?? DEV_BRANCH) !== branch) return undefined;
       return this.deploy(tx, environment);
     });
+  }
+
+  /**
+   * Dev came with its project and waited for its code: once the repository is made, its deploy
+   * starts, its job after the first migration of the starter. Awaited until the job is queued,
+   * as that migration is; a failure takes nothing from the repository made, « Redéployer » tries
+   * again.
+   */
+  async afterRepository(projectId: string) {
+    await bestEffort(this.logger, `Dev of ${projectId} not deployed`, () =>
+      this.redeploy(projectId),
+    );
   }
 
   /**

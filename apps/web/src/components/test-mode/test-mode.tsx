@@ -17,13 +17,7 @@ import { useLocalAction } from "#src/components/test-mode/use-local-action";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
-import {
-  newEnvironmentLink,
-  overviewLink,
-  placeOf,
-  runLink,
-  type EnvironmentPlace,
-} from "#src/lib/links";
+import { overviewLink, placeOf, runLink, type EnvironmentPlace } from "#src/lib/links";
 import {
   advanceRun,
   type LocalApi,
@@ -40,13 +34,13 @@ import { cn } from "#src/lib/utils";
 /** The runs of Local the test mode lists: the last ones, the newest first. */
 const RECENT_RUNS = 20;
 
-/** Why the test mode is not there yet, and the way to what it needs. */
-function TestModeNotice({ children, action }: { children: ReactNode; action: ReactNode }) {
+/** Why the test mode is not there yet, and the way to what it needs when there is one. */
+function TestModeNotice({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex max-w-prose flex-col gap-3 p-6 text-sm">
       <h2 className="text-base font-semibold">Mode test</h2>
       <p>{children}</p>
-      <div>{action}</div>
+      {action !== undefined && <div>{action}</div>}
     </div>
   );
 }
@@ -59,21 +53,13 @@ function TestModeNotice({ children, action }: { children: ReactNode; action: Rea
  */
 export function TestMode({ project }: { project: Project }) {
   const local = project.environments.find((environment) => environment.readByBrowser);
+  // Every project comes with its Local (ADR 0020): one made before has none.
   if (!local) {
     return (
-      <TestModeNotice
-        action={
-          <Link
-            {...newEnvironmentLink(project.slug)}
-            className={buttonVariants({ variant: "outline" })}
-          >
-            Ajouter un environnement
-          </Link>
-        }
-      >
+      <TestModeNotice>
         Le mode test tourne sur Local, le projet que <code className="font-mono">pnpm dev</code>{" "}
-        lance sur votre machine, et que ce navigateur lit directement. Ce projet n'a pas encore
-        d'environnement « Sur votre machine ».
+        lance sur votre machine, et que ce navigateur lit directement. Ce projet n'a pas
+        d'environnement Local.
       </TestModeNotice>
     );
   }

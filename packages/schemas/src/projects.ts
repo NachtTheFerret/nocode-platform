@@ -15,7 +15,7 @@ export const SLUG_MAX = 50;
  */
 export const SLUG_PATTERN = /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
 
-/** Taken by pages of the console: `/projects/new`, `…/environments/new`. */
+/** Taken by a page of the console: `/projects/new`. */
 export const RESERVED_SLUGS: readonly string[] = ["new"];
 
 const trimDashes = (text: string) => text.replace(/^-+|-+$/g, "");
@@ -259,33 +259,77 @@ const deploymentsInput = z
   .max(MAX_APPLICATIONS)
   .refine(onePerApplication, "Une application à la fois");
 
-/** An environment and what it deploys of each application of its project. */
-export const environmentDeploymentsSchema = z.object({
+/**
+ * The four environments of every project (ADR 0020), made with it in this order; none is added
+ * or deleted. Local is read by the browser on the developer's machine, Dev deployed by the tool,
+ * Staging and Production by the developer, their branch read only in the tool. Production takes
+ * the accent its name gives (`accentOf` in the console).
+ */
+export const FIXED_ENVIRONMENTS = [
+  {
+    slug: "local",
+    name: "Local",
+    color: "green",
+    branch: "dev",
+    protected: false,
+    deployedByTool: false,
+    readByBrowser: true,
+  },
+  {
+    slug: "dev",
+    name: "Dev",
+    color: "teal",
+    branch: "dev",
+    protected: false,
+    deployedByTool: true,
+    readByBrowser: false,
+  },
+  {
+    slug: "staging",
+    name: "Staging",
+    color: "slate",
+    branch: "staging",
+    protected: true,
+    deployedByTool: false,
+    readByBrowser: false,
+  },
+  {
+    slug: "production",
+    name: "Production",
+    color: null,
+    branch: "main",
+    protected: true,
+    deployedByTool: false,
+    readByBrowser: false,
+  },
+] as const satisfies readonly {
+  slug: string;
+  name: string;
+  color: PlaceColor | null;
+  branch: string;
+  protected: boolean;
+  deployedByTool: boolean;
+  readByBrowser: boolean;
+}[];
+
+export type FixedEnvironment = (typeof FIXED_ENVIRONMENTS)[number]["slug"];
+
+/**
+ * An environment as its form saves it: its name, its look, its branch, and what it deploys of
+ * each application. What it is stays as the project was made: Dev names no address, the executor
+ * gives them; Local names no key, the browser keeps it.
+ */
+export const saveEnvironmentSchema = z.object({
   name: environmentName,
-  slug: slug(true).optional(),
   ...appearance,
   /** The branch it runs; null: none. Left out, it stays as it is. */
   branch: branchNameSchema.nullable().optional(),
   /** Its branch read only in the tool. Left out, it stays as it is. */
   protected: z.boolean().optional(),
-  /**
-   * Dev (ADR 0020): the executor deploys each API of the project at each commit on its branch,
-   * at addresses and with keys of the tool's own; `deployments` then names none. Left out, it
-   * stays as it is.
-   */
-  deployedByTool: z.boolean().optional(),
-  /**
-   * Local (ADR 0020): the browser reads it on the machine of the developer, with a key it keeps;
-   * `deployments` then gives addresses only, no key. Not with `deployedByTool`. Left out, it stays
-   * as it is.
-   */
-  readByBrowser: z.boolean().optional(),
   deployments: deploymentsInput,
 });
 
-export const saveEnvironmentSchema = environmentDeploymentsSchema.omit({ slug: true });
-
-/** A new project, with its applications and its first environment, which name them by their id. */
+/** A new project, with its applications; its four environments come with it. */
 export const createProjectSchema = newProjectSchema.extend({
   slug: slug(true).optional(),
   ...appearance,
@@ -300,17 +344,6 @@ export const createProjectSchema = newProjectSchema.extend({
       (list) => new Set(list.map((item) => item.name)).size === list.length,
       "Deux applications ont le même nom",
     )
-    .optional(),
-  environment: z
-    .object({
-      name: environmentName,
-      slug: slug(true).optional(),
-      ...appearance,
-      deployments: z
-        .array(deploymentInput(slug(false)))
-        .max(MAX_APPLICATIONS)
-        .refine(onePerApplication, "Une application à la fois"),
-    })
     .optional(),
 });
 

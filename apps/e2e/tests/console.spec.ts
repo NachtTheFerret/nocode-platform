@@ -39,7 +39,7 @@ test("the overview shows the counts the project gave, as the platform relayed th
 }) => {
   const { environment: state } = (await (
     await page.request.get(
-      `/api/projects/${fixture.shop.id}/environments/${fixture.shop.environments.local}/health`,
+      `/api/projects/${fixture.shop.environments.staging.projectId}/environments/${fixture.shop.environments.staging.environmentId}/health`,
     )
   ).json()) as {
     environment: {
@@ -47,7 +47,7 @@ test("the overview shows the counts the project gave, as the platform relayed th
       recent: { hours: number; runs: number; failed: number };
     };
   };
-  await openConsole(paths.environment("local"));
+  await openConsole(paths.environment("staging"));
   const shown = await tiles(page);
   const count = (status: string) => String(state.runs[status] ?? 0);
   expect(shown).toMatchObject({
@@ -153,7 +153,9 @@ for (const [name, problem] of PROBLEMS) {
     // tooltip.
     const said = `${SHOP.environments[name].name} : ${problem}`;
     const pill = page
-      .getByRole("list", { name: `Environnements de ${SHOP.name}` })
+      .getByRole("list", {
+        name: `Environnements de ${SHOP.projects[SHOP.environments[name].project]}`,
+      })
       .getByRole("link", { name: said, exact: true });
     await expect(pill).toBeVisible();
     await expect(pill).toHaveAttribute("title", said);
@@ -180,50 +182,42 @@ test("an environment of revision 0 says what it does not give, and shows its run
   await expect(page.locator("[data-run]").first()).toBeVisible();
 });
 
-test("makes an environment on its page, tests it, changes it and deletes it", async ({
+test("gives Production its address and key on its settings, tests them, and reads it with the key sealed", async ({
   page,
   fixture,
   openConsole,
 }, testInfo) => {
-  // In the project of the live runs, which no other test counts the environments of.
-  const { projectId } = fixture.live[testInfo.project.name]!;
-  const name = `Essai ${testInfo.project.name}`;
-  // Left by a run that stopped halfway: gone first, as at the end.
+  // In the project of the live runs of this width, whose Production no other test reads.
+  const { projectId, production } = fixture.live[testInfo.project.name]!;
+  const settings = `/projects/${projectId}/environments/${production}/settings`;
+  // Left by a run that stopped halfway: back as the project made it, as at the end.
   const forget = async () => {
     const { projects } = await call<{
-      projects: { id: string; environments: { id: string; name: string }[] }[];
+      projects: { id: string; applications: { id: string }[] }[];
     }>("GET", "/projects");
-    const environment = projects
-      .find((project) => project.id === projectId)
-      ?.environments.find((candidate) => candidate.name.startsWith(name));
-    if (environment) {
-      await call("DELETE", `/projects/${projectId}/environments/${environment.id}`);
-    }
+    const applications = projects.find((project) => project.id === projectId)!.applications;
+    await call("PUT", `/projects/${projectId}/environments/${production}`, {
+      name: "Production",
+      deployments: applications.map(({ id }) => ({ application: id, deployed: false })),
+    });
   };
   await cleaning(forget, async () => {
-    await openConsole(`/projects/${projectId}/environments/new`);
-    await page.getByRole("textbox", { name: "Nom" }).fill(name);
+    await openConsole(settings);
+    await page.getByRole("switch", { name: "API principale : Déployée dans Production" }).click();
     await page.getByRole("textbox", { name: "Adresse" }).fill(`${ADMIN_ORIGIN}/ok`);
     await page.getByLabel("Clé d'administration").fill(ADMIN_KEY);
     await page.getByRole("button", { name: "Tester la connexion d'API principale" }).click();
     await expect(page.getByText(/^Répond · révision 1 · \d+ ms$/)).toBeVisible();
-    await page.getByRole("button", { name: "Créer l'environnement" }).click();
-
-    // Its dashboard, which reads it through the key just sealed; the switch names it.
-    await expect(page).toHaveURL(/\/environments\/essai-/);
-    await expect(page.getByRole("heading", { level: 1, name: "Tableau de bord" })).toBeFocused();
-    await page.locator("main header").getByRole("link", { name: "Réglages", exact: true }).click();
-    await expect(page.getByText(/^Clé enregistrée/)).toBeVisible();
-    await page.getByRole("textbox", { name: "Nom" }).fill(`${name} 2`);
     await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
     await expect(page.getByText("Enregistré.")).toBeVisible();
+    // Sealed: said, never shown.
+    await expect(page.getByText(/^Clé enregistrée/)).toBeVisible();
 
-    await page.getByRole("button", { name: "Supprimer l'environnement…" }).click();
-    await page.getByRole("button", { name: `Je veux supprimer ${name} 2` }).click();
-    await page.keyboard.type(`${name} 2`);
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { level: 1, name: "Direct" })).toBeFocused();
-    await expect(page.getByRole("heading", { level: 2, name: `${name} 2` })).toHaveCount(0);
+    // Its dashboard, which reads it through the key just sealed.
+    await page.getByRole("link", { name: "Annuler" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Tableau de bord" })).toBeFocused();
+    // Its runs counted: what only an answer to the key gives.
+    await expect(page.locator("main dl dt").filter({ hasText: "Lancés en 24 h" })).toBeVisible();
   });
 });
 

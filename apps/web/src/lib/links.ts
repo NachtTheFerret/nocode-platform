@@ -71,8 +71,6 @@ export const projectSettingsLink = (project: string, part?: "applications" | "re
   });
 
 /** The guided page of a new environment of a project. */
-export const newEnvironmentLink = (project: string) =>
-  linkOptions({ to: "/projects/$project/environments/new", params: { project } });
 
 /** The settings of an environment: its name, its deployments, its deletion. */
 export const environmentSettingsLink = ({ project, environment }: EnvironmentSlugs) =>

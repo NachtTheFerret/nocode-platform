@@ -435,7 +435,7 @@ test("loops nothing at rest, but the one spinner of a run that runs", async ({
   openConsole,
 }) => {
   // Runs that run are on these pages; only what is polled may turn, and none is at rest.
-  for (const path of [paths.home, paths.environment("local"), paths.runs()]) {
+  for (const path of [paths.home, paths.environment("staging"), paths.runs()]) {
     await openConsole(path);
     expect(await looping(page), path).toEqual([]);
   }
@@ -488,7 +488,7 @@ const shifted = (page: Page) =>
 const LOADS = [
   ["the home page", (paths: Paths) => paths.home],
   ["the page of a project", (paths: Paths) => paths.shop],
-  ["the overview", (paths: Paths) => paths.environment("local")],
+  ["the overview", (paths: Paths) => paths.environment("staging")],
   ["the runs", (paths: Paths) => paths.runs()],
   ["the page of a run", (paths: Paths) => paths.run(RUN.failed)],
 ] as const;

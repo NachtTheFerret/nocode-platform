@@ -49,7 +49,6 @@ import {
   createdApplicationSchema,
   createProjectSchema,
   deleteRowsSchema,
-  environmentDeploymentsSchema,
   environmentErrorSchema,
   environmentHealthSchema,
   environmentPlanSchema,
@@ -210,8 +209,9 @@ export class ProjectsController {
   }
 
   /**
-   * A project, and if the form gives them its applications and its first environment, in one
-   * transaction. Without an identifier, the platform computes one from the name.
+   * A project, its applications if the form gives them, and its four environments (Local, Dev,
+   * Staging, Production), in one transaction. Without an identifier, the platform computes one from
+   * the name.
    */
   @Post()
   @SerializeOptions({ schema: projectSchema })
@@ -312,31 +312,14 @@ export class ProjectsController {
     await this.projects.remove(projectId);
   }
 
-  @Post(":projectId/environments")
-  @OnAProject("No such project", "projectId")
-  @SerializeOptions({ schema: environmentSchema })
-  @ApiCreatedResponse({ standardSchema: environmentSchema.meta({ id: "Environment" }) })
-  @ApiConflictResponse({
-    description:
-      "The project has an environment of that name or identifier, or its applications changed",
-  })
-  @ApiServiceUnavailableResponse({
-    description:
-      "Dev: the executor does not answer, or has no bases for it (dev_unavailable); nothing is saved",
-  })
-  addEnvironment(
-    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
-    @Body({ schema: environmentDeploymentsSchema })
-    body: z.output<typeof environmentDeploymentsSchema>,
-  ) {
-    return this.projects.addEnvironment(projectId, body);
-  }
-
-  /** Its name, and what it deploys of each application: a key left out stays, at its address. */
+  /**
+   * Its name, and what it deploys of each application: a key left out stays, at its address. The
+   * four environments of a project come and go with it: none is added or deleted alone.
+   */
   @Put(":projectId/environments/:environmentId")
   @OnAProject("No such environment in this project", "projectId", "environmentId")
   @SerializeOptions({ schema: environmentSchema })
-  @ApiOkResponse({ standardSchema: environmentSchema })
+  @ApiOkResponse({ standardSchema: environmentSchema.meta({ id: "Environment" }) })
   @ApiConflictResponse({
     description: "The project has an environment of that name, or its applications changed",
   })
@@ -351,22 +334,8 @@ export class ProjectsController {
     try {
       return await this.projects.saveEnvironment(params.projectId, params.environmentId, body);
     } finally {
-      // Another key, address or Dev: the health read with the old ones is not shared again. After
-      // a failure too, which may come once the save is committed.
-      this.health.forgetHealth(params.environmentId);
-    }
-  }
-
-  @Delete(":projectId/environments/:environmentId")
-  @HttpCode(204)
-  @OnAProject("No such environment in this project", "projectId", "environmentId")
-  @ApiNoContentResponse({ description: "Removed: the platform forgets its key" })
-  async deleteEnvironment(
-    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
-  ) {
-    try {
-      await this.projects.removeEnvironment(params.projectId, params.environmentId);
-    } finally {
+      // Another key, address or branch: the health read with the old ones is not shared again.
+      // After a failure too, which may come once the save is committed.
       this.health.forgetHealth(params.environmentId);
     }
   }

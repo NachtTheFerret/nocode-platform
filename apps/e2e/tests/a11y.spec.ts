@@ -1,6 +1,7 @@
 import { type Page } from "@playwright/test";
 
 import { FIRST_ORDER } from "#fixtures/data";
+import { SHOP } from "#fixtures/environments";
 import { expectAccessible } from "#tests/accessibility";
 import { expect, type Paths, still, test } from "#tests/fixtures";
 import { type PageName, PAGES } from "#tests/pages";
@@ -35,7 +36,6 @@ const CHECKED: PageName[] = [
   "project settings",
   "project editor settings",
   "project repository settings",
-  "new environment",
   "environment settings",
   "overview",
   "overview of a refused key",
@@ -120,28 +120,11 @@ const OPENED: Opened[] = [
   },
   {
     name: "the navigation drawer",
-    path: (paths) => paths.environment("local"),
+    path: (paths) => paths.environment("staging"),
     applies: (width) => width < 1024,
     open: async (page) => {
       await press(page, "Ouvrir la navigation");
       await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
-    },
-  },
-  {
-    name: "the first step of a deletion",
-    path: (paths) => paths.environmentSettings(),
-    open: async (page) => {
-      await press(page, "Supprimer l'environnement…");
-      await expect(page.getByRole("alertdialog")).toBeVisible();
-    },
-  },
-  {
-    name: "the second step of a deletion",
-    path: (paths) => paths.environmentSettings(),
-    open: async (page) => {
-      await press(page, "Supprimer l'environnement…");
-      await press(page, "Je veux supprimer Local");
-      await expect(page.getByRole("textbox", { name: "Nom de l'environnement" })).toBeFocused();
     },
   },
   {
@@ -150,6 +133,15 @@ const OPENED: Opened[] = [
     open: async (page) => {
       await press(page, "Supprimer le projet…");
       await expect(page.getByRole("alertdialog")).toBeVisible();
+    },
+  },
+  {
+    name: "the second step of a deletion",
+    path: (paths) => paths.projectSettings,
+    open: async (page) => {
+      await press(page, "Supprimer le projet…");
+      await press(page, `Je veux supprimer ${SHOP.name}`);
+      await expect(page.getByRole("textbox", { name: "Nom du projet" })).toBeFocused();
     },
   },
   {

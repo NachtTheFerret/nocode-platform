@@ -162,6 +162,22 @@ export class EnvironmentReader {
     throw last;
   }
 
+  /**
+   * Calls `write` once, with the API a read would use: found as a read finds it, by its meta, the
+   * next API when one does not answer. The write itself goes to that API alone, never again to it
+   * or another: one that did not answer may have been made, and sent again it would be made twice.
+   */
+  async write<T>(
+    params: EnvironmentParams,
+    write: (target: AdminTarget) => Promise<T>,
+  ): Promise<T> {
+    const target = await this.read(params, async (target) => {
+      await this.admin.meta(target);
+      return target;
+    });
+    return write(target);
+  }
+
   /** The health of the environment, shared by the callers of the same 5 s. */
   async health(params: EnvironmentParams): Promise<EnvironmentHealth> {
     const known = this.healths.get(params.environmentId);

@@ -9,6 +9,7 @@ export {
   isTimeout,
   type Reading,
   requestOf,
+  type Sent,
   type Transport,
 } from "./admin-reader";
 export { type Deployed, type EnvironmentParams, EnvironmentReader } from "./environment-reader";

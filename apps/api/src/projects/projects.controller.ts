@@ -20,6 +20,7 @@ import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -35,6 +36,8 @@ import {
   applicationRoutesSchema,
   adminMetaSchema,
   adminRunSchema,
+  adminDeletedSchema,
+  adminRowSchema,
   adminRowsSchema,
   adminRunsSchema,
   adminStepSchema,
@@ -45,11 +48,13 @@ import {
   createApplicationSchema,
   createdApplicationSchema,
   createProjectSchema,
+  deleteRowsSchema,
   environmentDeploymentsSchema,
   environmentErrorSchema,
   environmentHealthSchema,
   environmentPlanSchema,
   environmentSchema,
+  insertRowSchema,
   newSavedViewSchema,
   projectSchema,
   projectsSchema,
@@ -65,6 +70,7 @@ import {
   savedViewsSchema,
   saveViewSchema,
   tableNameSchema,
+  updateRowSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -151,6 +157,32 @@ const RelaysAnEnvironment = (schema: z.ZodType, id: string, ...more: string[]) =
       standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),
     }),
     ApiOkResponse({ standardSchema: schema.meta({ id }) }),
+  );
+
+/**
+ * A route that sends a write to the admin API of an environment (revision 6, the rows of a table):
+ * refused in a protected environment before the project is asked.
+ */
+const WritesAnEnvironment = (schema: z.ZodType, id: string, created = false) =>
+  applyDecorators(
+    readByBrowser,
+    OnAProject(
+      "No such project or environment, or no such table or row in it",
+      "projectId",
+      "environmentId",
+    ),
+    ApiParam({ name: "table", required: true, schema: { type: "string" } }),
+    ApiForbiddenResponse({
+      description:
+        "The environment is protected, or its API does not write its data (ADMIN_DATA_WRITES)",
+    }),
+    ApiBadGatewayResponse({
+      description: "The environment does not answer, refuses the key, or answers otherwise",
+      standardSchema: environmentErrorSchema.meta({ id: "EnvironmentError" }),
+    }),
+    created
+      ? ApiCreatedResponse({ standardSchema: schema.meta({ id }) })
+      : ApiOkResponse({ standardSchema: schema.meta({ id }) }),
   );
 
 /**
@@ -480,6 +512,41 @@ export class ProjectsController {
   }
 
   /**
+   * Revision 6: a row added to a table, a column left out taking its default. Refused in a
+   * protected environment (403) before the project is asked, and by a project whose API does not
+   * write its data (ADMIN_DATA_WRITES). Sent once, as every write: EnvironmentReader.write.
+   */
+  @Post(":projectId/environments/:environmentId/tables/:table/rows")
+  @HttpCode(201)
+  @WritesAnEnvironment(adminRowSchema, "AdminRow", true)
+  insertEnvironmentRow(
+    @Param({ schema: tableParams }) params: z.output<typeof tableParams>,
+    @Body({ schema: insertRowSchema }) body: z.output<typeof insertRowSchema>,
+  ) {
+    return this.writeRows(params, "POST", body, adminRowSchema);
+  }
+
+  /** Revision 6: a row changed, named by its primary key: none such is a 404. */
+  @Patch(":projectId/environments/:environmentId/tables/:table/rows")
+  @WritesAnEnvironment(adminRowSchema, "AdminRow")
+  updateEnvironmentRow(
+    @Param({ schema: tableParams }) params: z.output<typeof tableParams>,
+    @Body({ schema: updateRowSchema }) body: z.output<typeof updateRowSchema>,
+  ) {
+    return this.writeRows(params, "PATCH", body, adminRowSchema);
+  }
+
+  /** Revision 6: rows deleted, each named by its primary key, and how many were. */
+  @Delete(":projectId/environments/:environmentId/tables/:table/rows")
+  @WritesAnEnvironment(adminDeletedSchema, "AdminDeleted")
+  deleteEnvironmentRows(
+    @Param({ schema: tableParams }) params: z.output<typeof tableParams>,
+    @Body({ schema: deleteRowsSchema }) body: z.output<typeof deleteRowsSchema>,
+  ) {
+    return this.writeRows(params, "DELETE", body, adminDeletedSchema);
+  }
+
+  /**
    * How each application of the environment answers, and its runs split between them: read by
    * one API, the next one when it fails. Never a 502: what failed is the state of each.
    */
@@ -567,5 +634,19 @@ export class ProjectsController {
   @ApiNoContentResponse({ description: "Removed" })
   async deleteSavedView(@Param({ schema: viewParams }) params: z.output<typeof viewParams>) {
     await this.views.remove(params.projectId, params.viewId);
+  }
+
+  /** A write of the rows of a table: refused in a protected environment, then sent once. */
+  private async writeRows<Schema extends z.ZodType>(
+    params: z.output<typeof tableParams>,
+    method: "POST" | "PATCH" | "DELETE",
+    body: unknown,
+    schema: Schema,
+  ): Promise<z.output<Schema>> {
+    await this.projects.refuseProtected(params);
+    return this.health.write(params, async (target) => {
+      await this.admin.require(target, "tables");
+      return this.admin.send(target, method, `tables/${params.table}/rows`, body, schema);
+    });
   }
 }

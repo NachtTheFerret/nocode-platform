@@ -11,6 +11,7 @@ import {
   RelayRefusal,
   requestOf,
   routesOf,
+  type Sent,
 } from "@repo/environment-reader";
 // The relay of the browser (ADR 0020): the routes of an environment the browser reads, Local,
 // answered here as the API of the tool answers them for the others, by the same reader
@@ -18,18 +19,23 @@ import {
 // it keeps. Neither the data of Local nor its key reach the server of the tool.
 import {
   type AdminApp,
+  adminDeletedSchema,
   adminEngineSchema,
+  adminRowSchema,
   adminRowsSchema,
   adminRunFacetsSchema,
   adminRunSchema,
   adminRunsSchema,
   adminStepSchema,
   adminTablesSchema,
+  deleteRowsSchema,
   type EnvironmentHealth,
+  insertRowSchema,
   rowsQuerySchema,
   RUN_SORTS,
   runConditionsSchema,
   tableNameSchema,
+  updateRowSchema,
 } from "@repo/schemas";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
@@ -58,6 +64,7 @@ interface ListedApplication {
 interface ListedEnvironment {
   id: string;
   readByBrowser?: boolean;
+  protected?: boolean;
   deployments: { applicationId: string; url: string }[];
 }
 
@@ -71,6 +78,8 @@ interface ListedProject {
 interface LocalEnvironment {
   projectId: string;
   environmentId: string;
+  /** Its rows are read only here, as in the API of the tool. */
+  protected: boolean;
   deployed: Omit<Deployed, "target" | "kept">[];
 }
 
@@ -191,13 +200,15 @@ function keepPlan(deploymentId: string, url: string, app: AdminApp) {
  * development (CORS); the page of a web app does not: it is asked without CORS, and an answer
  * that cannot be read says only that the app answers.
  */
-async function transport(target: AdminTarget, url: URL): Promise<Answer> {
+async function transport(target: AdminTarget, url: URL, sent?: Sent): Promise<Answer> {
   const page = target.key === "" && !url.pathname.endsWith("/docs-json");
-  const { headers, signal, redirect } = requestOf(target);
+  const { method, headers, body, signal, redirect } = requestOf(target, undefined, sent);
   let response: Response;
   try {
     response = await fetch(url, {
+      method,
       headers: page ? {} : (headers as Record<string, string>),
+      body,
       signal,
       // A request without CORS must follow redirects, or it fails; the page carries no key, which
       // a redirect could take elsewhere.
@@ -284,6 +295,7 @@ function rememberProjects(data: unknown) {
       registry.set(environment.id, {
         projectId: project.id,
         environmentId: environment.id,
+        protected: environment.protected === true,
         deployed: environment.deployments.flatMap((deployment) => {
           const application = project.applications.find(
             (item) => item.id === deployment.applicationId,
@@ -342,7 +354,7 @@ function answerOf(error: unknown) {
     return json(error.status, {
       statusCode: error.status,
       message: error.message,
-      error: error.status === 404 ? "Not Found" : "Bad Request",
+      error: { 403: "Forbidden", 404: "Not Found" }[error.status as number] ?? "Bad Request",
     });
   }
   if (error instanceof z.ZodError) {
@@ -354,16 +366,64 @@ function answerOf(error: unknown) {
 const ROUTE =
   /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes|tables|tables\/([^/]+)\/rows)$/;
 
+/** The writes of the rows of a table, and what each sends, as the API of the tool checks it. */
+const WRITES = {
+  POST: insertRowSchema,
+  PATCH: updateRowSchema,
+  DELETE: deleteRowsSchema,
+} as const;
+
+type WriteMethod = keyof typeof WRITES;
+
+const isWrite = (method: string): method is WriteMethod => Object.hasOwn(WRITES, method);
+
+/** The JSON a request of the generated client sends; none for a body that is not. */
+function jsonOf(body: RequestInit["body"]): unknown {
+  try {
+    return typeof body === "string" ? (JSON.parse(body) as unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A write of the rows of `table` in Local, as the API of the tool makes it for the others: its
+ * body checked first, refused in a protected environment, then sent once (EnvironmentReader.write).
+ */
+async function written(
+  params: { projectId: string; environmentId: string },
+  table: string,
+  method: WriteMethod,
+  body: RequestInit["body"],
+) {
+  const name = tableNameSchema.parse(decodeURIComponent(table));
+  const given = WRITES[method].parse(jsonOf(body));
+  if (registry.get(params.environmentId)?.protected) {
+    throw new RelayRefusal(
+      403,
+      "This environment is protected: its data is read only here, and changes in Local and in the environments that are not protected",
+    );
+  }
+  const schema = method === "DELETE" ? adminDeletedSchema : adminRowSchema;
+  const answer = await reader.write(params, async (target) => {
+    await admin.require(target, "tables");
+    return admin.send(target, method, `tables/${name}/rows`, given, schema);
+  });
+  return json(method === "POST" ? 201 : 200, answer);
+}
+
 /**
  * The answer to a request of the generated client, when it asks a route of an environment this
  * browser reads; undefined for any other, which the API of the tool answers. A route of an
- * environment asked before the relay has a list of the projects waits for it.
+ * environment asked before the relay has a list of the projects waits for it. Of the writes, only
+ * those of the rows of a table are answered here.
  */
 export async function localAnswer(
   url: string,
   options: RequestInit,
 ): Promise<Response | undefined> {
-  if ((options.method ?? "GET").toUpperCase() !== "GET") {
+  const method = (options.method ?? "GET").toUpperCase();
+  if (method !== "GET" && !isWrite(method)) {
     return undefined;
   }
   const address = new URL(url, window.location.origin);
@@ -379,6 +439,16 @@ export async function localAnswer(
     match as unknown as (string | undefined)[];
   const params = { projectId: projectId!, environmentId: environmentId! };
   const query = Object.fromEntries(address.searchParams);
+  if (isWrite(method)) {
+    if (table === undefined) {
+      return undefined;
+    }
+    try {
+      return await written(params, table, method, options.body);
+    } catch (error) {
+      return answerOf(error);
+    }
+  }
   try {
     switch (route) {
       case "meta":

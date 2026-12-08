@@ -1,4 +1,4 @@
-import type { AdminApp, AdminMeta, AdminWorkflows } from "@repo/schemas";
+import { type AdminApp, type AdminMeta, adminRowSchema, type AdminWorkflows } from "@repo/schemas";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AdminReader, type AdminTarget } from "./admin-reader";
@@ -215,3 +215,69 @@ function workflow(slug: string): AdminApp["workflows"][number] {
     ],
   };
 }
+
+describe("a write an environment reader sends", () => {
+  const first = "http://localhost:3001";
+  const second = "http://localhost:3002";
+
+  /**
+   * An environment of two APIs of the same app: what each was asked, the first one down
+   * (`down`), or answering its meta and never a write (`mute`), as one whose time runs out.
+   */
+  function twoApis(firstIs: "down" | "mute") {
+    const asked: string[] = [];
+    const admin = new AdminReader({
+      transport: async (to, url, sent) => {
+        asked.push(`${sent?.method ?? "GET"} ${url.href}`);
+        if (to.url === first && (firstIs === "down" || sent)) {
+          throw new EnvironmentError("unreachable", `${first} did not answer within 5 s`);
+        }
+        return sent ? Response.json({ row: { id: 1 } }, { status: 201 }) : Response.json(meta);
+      },
+    });
+    const deployments: Deployed[] = [first, second].map((url, index) => ({
+      deploymentId: `deployment-${index}`,
+      applicationId: APPLICATION,
+      slug: "api",
+      name: "API",
+      type: "api",
+      url,
+      target: async () => ({ url, key: "key" }),
+      kept: async () => null,
+    }));
+    const reader = new EnvironmentReader({
+      admin,
+      deployed: async () => deployments,
+      keepPlan: async () => {},
+    });
+    const write = () =>
+      reader.write(params, (target) =>
+        admin.send(target, "POST", "tables/orders/rows", { values: {} }, adminRowSchema),
+      );
+    return { asked, write };
+  }
+
+  it("goes to the API a read finds: the next one when the first does not answer", async () => {
+    const { asked, write } = twoApis("down");
+
+    await expect(write()).resolves.toEqual({ row: { id: 1 } });
+
+    expect(asked).toEqual([
+      `GET ${first}/admin/v1/meta`,
+      `GET ${second}/admin/v1/meta`,
+      `POST ${second}/admin/v1/tables/orders/rows`,
+    ]);
+  });
+
+  it("is never sent again, to another API either, once sent without an answer", async () => {
+    const { asked, write } = twoApis("mute");
+
+    await expect(write()).rejects.toThrow(`${first} did not answer within 5 s`);
+
+    // It may have been made: sent again, it would be made twice.
+    expect(asked).toEqual([
+      `GET ${first}/admin/v1/meta`,
+      `POST ${first}/admin/v1/tables/orders/rows`,
+    ]);
+  });
+});

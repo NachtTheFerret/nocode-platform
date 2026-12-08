@@ -12,12 +12,13 @@ export class EnvironmentError extends Error {
 }
 
 /**
- * A request the reader does not relay: nothing at what was asked (404), or a request the admin
- * API refuses (400). The API answers it with this status and message.
+ * A request the reader does not relay: nothing at what was asked (404), a request the admin API
+ * refuses (400), or a write it does not make in this environment (403). The API answers it with
+ * this status and message.
  */
 export class RelayRefusal extends Error {
   constructor(
-    readonly status: 400 | 404,
+    readonly status: 400 | 403 | 404,
     message: string,
   ) {
     super(message);

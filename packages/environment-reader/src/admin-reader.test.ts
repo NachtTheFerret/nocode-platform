@@ -1,7 +1,7 @@
-import { adminMetaSchema } from "@repo/schemas";
+import { adminMetaSchema, adminRowSchema } from "@repo/schemas";
 import { describe, expect, it } from "vitest";
 
-import { AdminReader, problemOf } from "./admin-reader";
+import { AdminReader, problemOf, requestOf } from "./admin-reader";
 
 const asked = new URL("http://localhost:3000/admin/v1/meta");
 
@@ -78,5 +78,66 @@ describe("the body of an answer", () => {
     await expect(answering(bytes).get(target, "meta", adminMetaSchema)).rejects.toMatchObject({
       problem: "incompatible",
     });
+  });
+});
+
+describe("a write sent to an environment", () => {
+  it("sends its method and its JSON with the key, once for each call: never shared", async () => {
+    const sent: unknown[] = [];
+    const reader = new AdminReader({
+      transport: async (to, url, write) => {
+        const { method, headers, body } = requestOf(to, undefined, write);
+        sent.push({ method, url: url.href, headers, body });
+        return Response.json({ row: { id: 1, status: "paid" } }, { status: 201 });
+      },
+    });
+    const write = () =>
+      reader.send(
+        target,
+        "POST",
+        "tables/orders/rows",
+        { values: { status: "paid" } },
+        adminRowSchema,
+      );
+
+    const answers = await Promise.all([write(), write()]);
+
+    expect(answers).toEqual([
+      { row: { id: 1, status: "paid" } },
+      { row: { id: 1, status: "paid" } },
+    ]);
+    const one = {
+      method: "POST",
+      url: "http://localhost:3000/admin/v1/tables/orders/rows",
+      headers: {
+        authorization: "Bearer key",
+        accept: "application/json",
+        "content-type": "application/json",
+      },
+      body: '{"values":{"status":"paid"}}',
+    };
+    expect(sent).toEqual([one, one]);
+  });
+
+  it.each([
+    [
+      403,
+      "Writing the data is closed here",
+      /^The admin API does not write the data in this environment: Writing the data is closed here$/,
+    ],
+    [
+      400,
+      'invalid input syntax for type integer: "two"',
+      /^The admin API refuses this request: invalid input syntax/,
+    ],
+  ])("tells a %i apart, with what the project says", async (status, message, said) => {
+    const reader = new AdminReader({
+      transport: async () => Response.json({ statusCode: status, message }, { status }),
+    });
+
+    const refused = reader.send(target, "PATCH", "tables/orders/rows", {}, adminRowSchema);
+
+    await expect(refused).rejects.toMatchObject({ name: "RelayRefusal", status });
+    await expect(refused).rejects.toThrow(said);
   });
 });

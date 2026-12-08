@@ -17,6 +17,7 @@ import {
   LOCAL,
   MAIN_API,
   meta,
+  ORDER,
   orderRows,
   PROJECT,
   project,
@@ -328,6 +329,100 @@ describe("Local, read by this browser", () => {
       { limit: "50", offset: "50", filter },
     ]);
     expect([notJson.status, notAName.status]).toEqual([400, 400]);
+    expect(toTool).toEqual([]);
+  });
+
+  /**
+   * Local of revision 6, whose writes of the orders are kept as they came; `protect` marks it
+   * protected in the list of the projects.
+   */
+  function writableLocal({ protect = false } = {}) {
+    createQueryClient().setQueryData(getListProjectsQueryKey(), {
+      projects: [
+        {
+          ...boutique,
+          environments: boutique.environments.map((environment) =>
+            environment.id === LOCAL ? { ...environment, protected: protect } : environment,
+          ),
+        },
+      ],
+    });
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const sent: unknown[] = [];
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 6,
+          features: [...localMeta.features, "tables"],
+        }),
+      ),
+      http.all(`${ADMIN}/tables/orders/rows`, async ({ request }) => {
+        sent.push({
+          method: request.method,
+          type: request.headers.get("content-type"),
+          authorization: request.headers.get("authorization"),
+          body: await request.json(),
+        });
+        if (request.method === "DELETE") {
+          return HttpResponse.json({ deleted: 1 });
+        }
+        return HttpResponse.json(
+          { row: { id: ORDER, status: "paid" } },
+          { status: request.method === "POST" ? 201 : 200 },
+        );
+      }),
+    );
+    const rows = `/projects/${PROJECT}/environments/${LOCAL}/tables/orders/rows`;
+    const write = async (method: string, body: unknown) =>
+      (await localAnswer(rows, {
+        method,
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }))!;
+    return { sent, write };
+  }
+
+  it("writes the rows of Local, each once, its body checked before Local is asked", async () => {
+    const { sent, write } = writableLocal();
+
+    const added = await write("POST", { values: { status: "paid" } });
+    const changed = await write("PATCH", { key: { id: ORDER }, values: { status: "paid" } });
+    const deleted = await write("DELETE", { keys: [{ id: ORDER }] });
+    const noKey = await write("PATCH", { key: {}, values: { status: "paid" } });
+    const notJson = await write("POST", "status=paid");
+    // Another write than that of the rows of a table: the tool answers it, not this browser.
+    const other = await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}/tables`, {
+      method: "POST",
+      body: "{}",
+    });
+
+    expect([added.status, changed.status, deleted.status]).toEqual([201, 200, 200]);
+    expect(await added.json()).toEqual({ row: { id: ORDER, status: "paid" } });
+    expect(await deleted.json()).toEqual({ deleted: 1 });
+    expect([noKey.status, notJson.status]).toEqual([400, 400]);
+    expect(other).toBeUndefined();
+    const one = (method: string, body: unknown) => ({
+      method,
+      type: "application/json",
+      authorization: `Bearer ${KEY}`,
+      body,
+    });
+    expect(sent).toEqual([
+      one("POST", { values: { status: "paid" } }),
+      one("PATCH", { key: { id: ORDER }, values: { status: "paid" } }),
+      one("DELETE", { keys: [{ id: ORDER }] }),
+    ]);
+    expect(toTool).toEqual([]);
+  });
+
+  it("refuses to write the rows of a protected Local, without asking it", async () => {
+    const { sent, write } = writableLocal({ protect: true });
+
+    const refused = await write("POST", { values: { status: "paid" } });
+
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).message).toMatch(/protected/);
+    expect(sent).toEqual([]);
     expect(toTool).toEqual([]);
   });
 

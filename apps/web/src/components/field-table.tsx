@@ -105,6 +105,9 @@ export function chipsOf(field: SchemaField): Chip[] {
       chips.push({ label: `${field.max.exclusive ? "<" : "≤"} ${formatCount(field.max.value)}` });
     }
   }
+  // A date's bounds, included as a number's are.
+  if (field.after !== undefined) chips.push({ label: `≥ ${field.after}` });
+  if (field.before !== undefined) chips.push({ label: `≤ ${field.before}` });
   if (field.int) chips.push({ label: "entier" });
   if (field.multipleOf !== undefined) {
     chips.push({ label: `multiple de ${formatCount(field.multipleOf)}` });
@@ -112,6 +115,7 @@ export function chipsOf(field: SchemaField): Chip[] {
   if (field.pattern) chips.push({ label: "motif", title: field.pattern });
   const items = range(field.items?.min, field.items?.max, "élément", "éléments");
   if (items) chips.push({ label: items });
+  if (field.items?.unique) chips.push({ label: "sans doublon" });
   if (field.defaultCode !== undefined) {
     chips.push({ label: `défaut : ${field.defaultCode}`, title: field.defaultCode });
   }

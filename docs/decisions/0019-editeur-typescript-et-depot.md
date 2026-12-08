@@ -270,6 +270,14 @@ accepté de le dire ainsi.
     d'éléments d'un tableau, les valeurs d'une liste de valeurs, chacune écrite quand son champ est
     quitté, comme un réglage, par le rédacteur de zod de `@repo/element-index`. Il ne change que la
     méthode d'une contrainte qui change ; ce qu'il n'écrit pas reste à la vue Code, et il le dit.
+    S'y ajoutent (le 8 décembre 2026) « Après » et « Avant » d'une date, `.min(new Date("…"))` et
+    `.max(…)` de zod, incluses, un jour ou un moment avec son fuseau ; et « Sans doublon » sur un
+    tableau. Zod n'a pas de méthode pour lui : l'outil écrit une seule forme,
+    `.refine((items) => new Set(items).size === items.length, "Expected no duplicates")`, que le
+    lecteur reconnaît, et seulement sur des textes, des nombres, des valeurs ou des booléens :
+    `new Set` tient deux dates ou deux objets pour différents même quand ils disent la même chose.
+    « Après » et « Avant » par rapport à un autre champ, que la maquette évoque, demanderaient un
+    `.refine` sur l'objet entier : ils restent à la vue Code.
     Les règles en code s'y lisent, et se changent dans la vue Code. Chaque champ se change dans sa
     ligne (le 8 décembre 2026) : son nom dans un champ, écrit quand il est quitté ; son type dans
     une liste (texte, nombre, booléen, date, liste de valeurs, qui demande d'abord sa première

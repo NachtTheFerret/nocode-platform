@@ -44,11 +44,18 @@ export const projectLink = (project: string) =>
 
 /**
  * The editor of a project: the files of a branch, and the one open; or the file of a workflow, by
- * its slug, as the index of the branch finds it.
+ * its slug, or of a table, by its name and at a column of it, as the index of the branch finds it.
  */
 export const projectEditorLink = (
   project: string,
-  search: { branch?: string; path?: string; test?: boolean; workflow?: string } = {},
+  search: {
+    branch?: string;
+    path?: string;
+    test?: boolean;
+    workflow?: string;
+    table?: string;
+    tableColumn?: string;
+  } = {},
 ) => linkOptions({ to: "/projects/$project/editor", params: { project }, search });
 
 /**

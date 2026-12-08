@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent } from "react";
 import { z } from "zod";
 
 import { useGetRepository, useReadElementIndex } from "#src/api/generated/api";
-import type { Project } from "#src/api/generated/api.schemas";
+import type { ElementIndexElementsItem, Project } from "#src/api/generated/api.schemas";
 import { EditorWorkspace } from "#src/components/editor-workspace";
 import { useProjectOf } from "#src/components/environment-state";
 import { Loading, MissingProject, PageLoadError, PageState } from "#src/components/load-state";
@@ -27,6 +27,9 @@ export const Route = createFileRoute("/projects/$project/editor/")({
     test: z.boolean().optional().catch(undefined),
     /** A workflow to open, by its slug: the file of its newest version in the branch. */
     workflow: z.string().optional().catch(undefined),
+    /** A table to open, by its name in Postgres: its file, at the column asked if there is one. */
+    table: z.string().optional().catch(undefined),
+    tableColumn: z.string().optional().catch(undefined),
     /** Where the caret goes in the file opened: a line, and a column of it, from 1. */
     line: z.number().int().positive().optional().catch(undefined),
     column: z.number().int().positive().optional().catch(undefined),
@@ -95,7 +98,7 @@ function EditorPage() {
               ? undefined
               : { line: search.line, character: (search.column ?? 1) - 1 }
           }
-          workflow={search.workflow}
+          asked={askedOf(search)}
           test={search.test === true}
         />
       ) : (
@@ -112,14 +115,14 @@ function RepositoryGate({
   branch,
   path,
   at,
-  workflow,
+  asked,
   test,
 }: {
   project: Project;
   branch: string | undefined;
   path: string | undefined;
   at: CodeTarget | undefined;
-  workflow: string | undefined;
+  asked: Asked | undefined;
   test: boolean;
 }) {
   const navigate = Route.useNavigate();
@@ -220,15 +223,22 @@ function RepositoryGate({
       </PageState>
     );
   }
-  if (workflow !== undefined && path === undefined) {
+  if (asked !== undefined && path === undefined) {
     return (
-      <WorkflowFile
+      <ElementFile
         project={project}
         branch={shown}
-        workflow={workflow}
-        onFound={(file) =>
+        asked={asked}
+        onFound={(file, line) =>
           void navigate({
-            search: (previous) => ({ ...previous, workflow: undefined, path: file }),
+            search: (previous) => ({
+              ...previous,
+              workflow: undefined,
+              table: undefined,
+              tableColumn: undefined,
+              path: file,
+              ...(line !== undefined && { line, column: undefined }),
+            }),
             replace: true,
           })
         }
@@ -276,36 +286,89 @@ function RepositoryGate({
   );
 }
 
+/** What a link of the console asks the editor to open, by its name: a workflow, or a table. */
+type Asked =
+  | { kind: "workflow"; slug: string }
+  | { kind: "table"; name: string; column: string | undefined };
+
+function askedOf(search: {
+  workflow?: string | undefined;
+  table?: string | undefined;
+  tableColumn?: string | undefined;
+}): Asked | undefined {
+  if (search.workflow !== undefined) return { kind: "workflow", slug: search.workflow };
+  if (search.table !== undefined) {
+    return { kind: "table", name: search.table, column: search.tableColumn };
+  }
+  return undefined;
+}
+
+/** A name of the code as Postgres has it, as Drizzle's `casing` writes it: `productId`, `product_id`. */
+const snakeCase = (name: string) =>
+  (
+    name
+      .replace(/['\u2019]/g, "")
+      .match(/[\d\p{Ll}\p{Lo}]+|[\p{Lu}]+(?![\p{Ll}\p{Lo}])|[\p{Lu}][\d\p{Ll}\p{Lo}]+/gu) ?? []
+  )
+    .map((word) => word.toLowerCase())
+    .join("_");
+
 /**
- * The file of a workflow asked by its slug (a link of the console): its newest version, as the
- * index of the branch finds it; the editor opens it in place of the address that asked. Not in
- * the branch, it says so.
+ * Where an element asked is in a branch: the file of a workflow's newest version, or of a table, at
+ * the line of the column asked (its table's line when the code has no such column).
  */
-function WorkflowFile({
+function placeIn(elements: readonly ElementIndexElementsItem[], asked: Asked) {
+  if (asked.kind === "workflow") {
+    const newest = elements
+      .flatMap((element) =>
+        element.kind === "workflow" && element.slug === asked.slug ? [element] : [],
+      )
+      .toSorted((a, b) => b.version - a.version)
+      .at(0);
+    return newest && { path: newest.path, line: undefined };
+  }
+  const table = elements
+    .flatMap((element) =>
+      element.kind === "table" && element.name === asked.name ? [element] : [],
+    )
+    .at(0);
+  if (!table) return undefined;
+  // The code names a column as it likes; the console, as Postgres does.
+  const column = table.columns.find(
+    (item) => item.name === asked.column || snakeCase(item.name) === asked.column,
+  );
+  return { path: table.path, line: (column ?? table).at.line };
+}
+
+/**
+ * The file of an element asked by its name (a link of the console), as the index of the branch
+ * finds it: the editor opens it in place of the address that asked, at the line asked. Not in the
+ * branch, it says so.
+ */
+function ElementFile({
   project,
   branch,
-  workflow,
+  asked,
   onFound,
 }: {
   project: Project;
   branch: string;
-  workflow: string;
-  onFound: (path: string) => void;
+  asked: Asked;
+  onFound: (path: string, line: number | undefined) => void;
 }) {
   const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
-  const file = index.data?.elements
-    .flatMap((element) =>
-      element.kind === "workflow" && element.slug === workflow ? [element] : [],
-    )
-    .toSorted((a, b) => b.version - a.version)
-    .at(0)?.path;
-  // Once: the caller's handler is new at each render, the file is not.
+  const place = index.data && placeIn(index.data.elements, asked);
+  const file = place?.path;
+  const line = place?.line;
+  // Once: the caller's handler is new at each render, the place is not.
   const found = useEffectEvent(onFound);
   useEffect(() => {
     if (file !== undefined) {
-      found(file);
+      found(file, line);
     }
-  }, [file]);
+  }, [file, line]);
+  const workflow = asked.kind === "workflow";
+  const name = workflow ? asked.slug : asked.name;
   const editor = (
     <Link {...projectEditorLink(project.slug, { branch })} className={buttonVariants()}>
       Ouvrir l'éditeur
@@ -315,12 +378,14 @@ function WorkflowFile({
     return (
       <PageState
         icon={SearchX}
-        heading={<PageHeading>Workflow introuvable</PageHeading>}
+        heading={
+          <PageHeading>{workflow ? "Workflow introuvable" : "Table introuvable"}</PageHeading>
+        }
         actions={editor}
       >
         <p>
-          Le workflow <InlineCode>{workflow}</InlineCode> n'est pas dans la branche{" "}
-          <InlineCode>{branch}</InlineCode>.
+          {workflow ? "Le workflow" : "La table"} <InlineCode>{name}</InlineCode> n'est pas dans la
+          branche <InlineCode>{branch}</InlineCode>.
         </p>
       </PageState>
     );
@@ -331,13 +396,17 @@ function WorkflowFile({
         heading={<PageHeading>Éditeur</PageHeading>}
         onRetry={() => void index.refetch()}
       >
-        Les éléments de la branche n'ont pas pu se lire : le fichier de {workflow} ne se trouve pas.
+        Les éléments de la branche n'ont pas pu se lire : le fichier de{" "}
+        {workflow ? "" : "la table "}
+        {name} ne se trouve pas.
       </PageLoadError>
     );
   }
   return (
     <PageBody width="form">
-      <Loading>Recherche du workflow {workflow}…</Loading>
+      <Loading>
+        Recherche {workflow ? "du workflow" : "de la table"} {name}…
+      </Loading>
     </PageBody>
   );
 }

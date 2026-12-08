@@ -10,6 +10,8 @@ import {
   columnVisibilityFeature,
   functionalUpdate,
   metaHelper,
+  type ReactTable,
+  type RowData,
   tableFeatures,
   type Updater,
 } from "@tanstack/react-table";
@@ -43,6 +45,48 @@ export const layoutFeatures = tableFeatures({
 /** The narrowest and the widest a column is sized, with the pointer or the keyboard. */
 export const MIN_WIDTH = 48;
 export const MAX_WIDTH = 800;
+
+/**
+ * The columns of a table as it draws them: the pinned ones first, in the order they were pinned,
+ * then the others in their order.
+ */
+export function columnGroups<TData extends RowData>(
+  table: ReactTable<typeof layoutFeatures, TData>,
+) {
+  const known = new Set(table.getAllLeafColumns().map((column) => column.id));
+  const pinned = (table.state.columnPinning.start ?? []).filter((id) => known.has(id));
+  const free = table.state.columnOrder.filter((id) => !pinned.includes(id));
+  return { pinned, free };
+}
+
+/**
+ * What saves a move of the column `id` by `by` places among those of its kind: a pinned one among
+ * the pinned, which the order of the others does not touch. Nothing at the end of its kind.
+ */
+export function columnMove<TData extends RowData>(
+  table: ReactTable<typeof layoutFeatures, TData>,
+  id: string,
+  by: number,
+): Partial<ColumnPreferences> | undefined {
+  const { pinned, free } = columnGroups(table);
+  const group = pinned.includes(id) ? pinned : free;
+  const index = group.indexOf(id);
+  const target = index + by;
+  if (index < 0 || target < 0 || target >= group.length) {
+    return undefined;
+  }
+  const next = [...group];
+  next.splice(index, 1);
+  next.splice(target, 0, id);
+  if (group === pinned) {
+    return { pinned: next };
+  }
+  // The pinned columns keep their place in the order: unpinned, they go back to it.
+  let slot = 0;
+  return {
+    order: table.state.columnOrder.map((other) => (pinned.includes(other) ? other : next[slot++]!)),
+  };
+}
 
 export function clampWidth(width: number) {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(width)));

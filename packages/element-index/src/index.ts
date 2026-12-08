@@ -22,6 +22,7 @@ export {
   TABLES_FOLDER,
   tableVariableOf,
 } from "./create-elements";
+export { checkNewModule, createModule, moduleClassOf, modulePathOf } from "./create-module";
 export {
   checkNewWorkflow,
   type ControllerPlace,

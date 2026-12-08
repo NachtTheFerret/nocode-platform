@@ -40,6 +40,8 @@ import {
   adminWorkflowsSchema,
   applicationSchema,
   applicationsReadSchema,
+  createApplicationSchema,
+  createdApplicationSchema,
   createProjectSchema,
   environmentDeploymentsSchema,
   environmentErrorSchema,
@@ -208,6 +210,29 @@ export class ProjectsController {
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
   ) {
     return this.applications.read(projectId);
+  }
+
+  /**
+   * A new application (« Nouvelle application »): the files of its folder `apps/<slug>`, made from
+   * the model of an API, as drafts of `branch`, all or none, and its row, « À venir » until the
+   * default branch has its folder.
+   */
+  @Post(":projectId/applications")
+  @OnAProject("No such project, repository or branch", "projectId")
+  @SerializeOptions({ schema: createdApplicationSchema })
+  @ApiCreatedResponse({
+    standardSchema: createdApplicationSchema.meta({ id: "CreatedApplication" }),
+  })
+  @ApiConflictResponse({
+    description:
+      "The project has an application of that name or identifier, or 12 already; the branch is a protected environment's (branch_protected), or has the folder or a draft in it (file_exists): nothing is made",
+  })
+  @ApiServiceUnavailableResponse({ description: "The executor does not answer" })
+  createApplication(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: createApplicationSchema }) body: z.output<typeof createApplicationSchema>,
+  ) {
+    return this.applications.create(projectId, body);
   }
 
   /** Its name and its group: its identifier and its type are its folder's. */

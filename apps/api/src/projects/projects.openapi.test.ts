@@ -42,6 +42,7 @@ describe("the document of the routes of the projects", () => {
       renameProject: ["200", "400", "404"],
       deleteProject: ["204", "400", "404", "503"],
       readApplications: ["200", "400", "404"],
+      createApplication: ["201", "400", "404", "409", "503"],
       renameApplication: ["200", "400", "404", "409"],
       deleteApplication: ["204", "400", "404", "409"],
       addEnvironment: ["201", "400", "404", "409", "503"],

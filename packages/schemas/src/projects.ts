@@ -331,6 +331,33 @@ export const applicationSchema = z.object({
    * platform last read it; null while it has one, or before its repository is read.
    */
   missingSince: z.iso.datetime({ offset: true }).nullable(),
+  /**
+   * Made in the console, its folder never yet read on the default branch (« À venir »): its
+   * `missingSince` is when it was made.
+   */
+  upcoming: z.boolean(),
+});
+
+const PORT = "Un port de 1024 à 65535";
+
+/**
+ * A new application of a project (« Nouvelle application », F-application-nouvelle): its folder
+ * `apps/<slug>` made from the model of an API, as drafts of `branch`.
+ */
+export const createApplicationSchema = z.object({
+  name: name("Donnez un nom à l'application"),
+  /** Its folder in `apps/`. */
+  slug: slug(true),
+  type: z.literal("api"),
+  /** Where it listens on a developer's machine: the PORT of its `.env.example`. */
+  port: z.int(PORT).min(1024, PORT).max(65_535, PORT),
+  branch: branchNameSchema,
+});
+
+export const createdApplicationSchema = z.object({
+  application: applicationSchema,
+  /** The files of its folder, drafts of the branch. */
+  files: z.array(z.string()),
 });
 
 /** A folder of `apps/` the platform does not read as an application, and why, in French. */
@@ -688,6 +715,7 @@ export const environmentErrorSchema = z.object({
 export type Project = z.infer<typeof projectSchema>;
 export type Application = z.infer<typeof applicationSchema>;
 export type ApplicationsRead = z.infer<typeof applicationsReadSchema>;
+export type CreatedApplication = z.infer<typeof createdApplicationSchema>;
 export type Environment = z.infer<typeof environmentSchema>;
 export type ConnectionResult = z.infer<typeof connectionResultSchema>;
 export type ApplicationHealth = z.infer<typeof applicationHealthSchema>;

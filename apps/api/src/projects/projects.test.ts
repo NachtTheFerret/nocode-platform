@@ -500,6 +500,7 @@ describe("the projects of the platform and their environments", () => {
             type: "api",
             group: null,
             missingSince: null,
+            upcoming: false,
           },
         ],
         environments: [
@@ -3128,6 +3129,180 @@ export const orderPlacedEvent = defineEvent(
         ]);
       }
       expect(both.filter((answer) => answer.changed)).toHaveLength(1);
+    });
+    /** The drafts of a branch, with the text of each. */
+    async function draftsOf(id: string, branch: string) {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts`)
+        .query({ branch })
+        .expect(200);
+      return Promise.all(
+        (body.drafts as { path: string }[]).map(
+          async ({ path }) =>
+            (
+              await api()
+                .get(`/projects/${id}/repository/drafts/file`)
+                .query({ branch, path })
+                .expect(200)
+            ).body as { path: string; content: string; baseSha: string | null },
+        ),
+      );
+    }
+
+    const billing = { name: "Facturation", slug: "billing", type: "api", port: 3001 };
+
+    it("makes a new application as drafts of a branch, « À venir » until the default branch has its folder", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await push(executor, id, { "apps/site/package.json": A_SITE });
+      await read(id);
+      await api()
+        .post(`/projects/${id}/repository/branches`)
+        .send({ name: "feature/billing", from: "main" })
+        .expect(201);
+
+      const { body } = await api()
+        .post(`/projects/${id}/applications`)
+        .send({ ...billing, branch: "feature/billing" })
+        .expect(201);
+      const drafts = await draftsOf(id, "feature/billing");
+      const waiting = await read(id);
+
+      expect(body.application).toMatchObject({
+        slug: "billing",
+        name: "Facturation",
+        type: "api",
+        group: null,
+        upcoming: true,
+        missingSince: expect.any(String),
+      });
+      expect(body.files).toContain("apps/billing/package.json");
+      expect(body.files.every((path: string) => path.startsWith("apps/billing/"))).toBe(true);
+      expect(drafts.map((draft) => draft.path).toSorted()).toEqual(body.files.toSorted());
+      expect(drafts.every((draft) => draft.baseSha === null)).toBe(true);
+      const text = (path: string) => drafts.find((draft) => draft.path === path)!.content;
+      expect(text("apps/billing/.env.example")).toMatch(/^PORT=3001$/m);
+      // Its tests after those of the applications of the branch, the site's too.
+      expect(text("apps/billing/turbo.jsonc")).toContain('"shop#test"');
+      expect(text("apps/billing/turbo.jsonc")).toContain('"site#test"');
+      // No folder on the default branch yet: it waits, and no other read takes it as missing.
+      expect(waiting.applications.find((application) => application.slug === "billing")).toEqual(
+        body.application,
+      );
+      expect(await draftsOf(id, "main")).toEqual([]);
+
+      // Its branch merged: its folder read, it keeps its name.
+      await push(executor, id, { "apps/billing/package.json": AN_API });
+      const there = await read(id);
+      expect(there.applications.find((application) => application.slug === "billing")).toEqual({
+        ...body.application,
+        upcoming: false,
+        missingSince: null,
+      });
+    });
+
+    it("refuses a taken name or folder, a folder or a draft the branch has, a protected branch, and makes nothing then", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      await read(id);
+      await api()
+        .post(`/projects/${id}/applications`)
+        .send({ ...billing, branch: "main" })
+        .expect(201);
+      await api()
+        .post(`/projects/${id}/repository/branches`)
+        .send({ name: "dev", from: "main" })
+        .expect(201);
+      const head = executor.workspaces.get(id)!.branches.get("dev")!;
+      await api()
+        .put(`/projects/${id}/repository/drafts`)
+        .send({
+          branch: "dev",
+          path: "apps/notes/README.md",
+          content: "x\n",
+          base: head,
+          baseSha: null,
+        })
+        .expect(200);
+      await api()
+        .post(`/projects/${id}/repository/branches`)
+        .send({ name: "release", from: "main" })
+        .expect(201);
+      // What it does of each application: deploys none.
+      const deployments = (await read(id)).applications.map((application) => ({
+        application: application.id,
+        deployed: false,
+      }));
+      await api()
+        .post(`/projects/${id}/environments`)
+        .send({ name: "Production", branch: "release", protected: true, deployments })
+        .expect(201);
+      const before = await read(id);
+      const create = (body: object) =>
+        api()
+          .post(`/projects/${id}/applications`)
+          .send({ ...billing, branch: "dev", ...body });
+
+      const name = await create({ slug: "invoices", name: "Boutique" }).expect(409);
+      const slug = await create({ name: "Factures" }).expect(409);
+      const folder = await create({ slug: "shop", name: "Factures" }).expect(409);
+      const draft = await create({ slug: "notes", name: "Notes" }).expect(409);
+      const locked = await create({ slug: "notes", name: "Notes", branch: "release" }).expect(409);
+      await create({ slug: "notes", name: "Notes", branch: "nowhere" }).expect(404);
+      await create({ slug: "Notes", name: "Notes" }).expect(400);
+      await create({ slug: "notes", name: "Notes", port: 80 }).expect(400);
+      await create({ slug: "notes", name: "Notes", type: "web" }).expect(400);
+
+      expect(name.body.message).toBe("The project has an application named Boutique");
+      expect(slug.body.message).toBe("The project has an application whose identifier is billing");
+      expect(folder.body).toMatchObject({
+        problem: "file_exists",
+        message: "apps/shop is on dev already",
+      });
+      expect(draft.body).toMatchObject({ problem: "file_exists" });
+      expect(locked.body).toMatchObject({ problem: "branch_protected" });
+      expect(await read(id)).toEqual(before);
+      expect((await draftsOf(id, "dev")).map((draft) => draft.path)).toEqual([
+        "apps/notes/README.md",
+      ]);
+      expect(await draftsOf(id, "release")).toEqual([]);
+    });
+
+    it("makes no application without a repository, nor a thirteenth", async () => {
+      const bare = await newProject();
+      const full = await started([
+        { slug: "shop", name: "Boutique", type: "api" },
+        ...Array.from({ length: 11 }, (_, index) => ({
+          slug: `app${index}`,
+          name: `App ${index}`,
+          type: "api",
+        })),
+      ]);
+
+      await api()
+        .post(`/projects/${bare}/applications`)
+        .send({ ...billing, branch: "main" })
+        .expect(404);
+      const refused = await api()
+        .post(`/projects/${full}/applications`)
+        .send({ ...billing, branch: "main" })
+        .expect(409);
+
+      expect(refused.body.message).toBe("The project has 12 applications already");
+      expect((await read(full)).applications).toHaveLength(12);
+      expect(await draftsOf(full, "main")).toEqual([]);
+    });
+
+    it("deletes an application still to come", async () => {
+      const id = await started([{ slug: "shop", name: "Boutique", type: "api" }]);
+      const { body } = await api()
+        .post(`/projects/${id}/applications`)
+        .send({ ...billing, branch: "main" })
+        .expect(201);
+
+      await api().delete(`/projects/${id}/applications/${body.application.id}`).expect(204);
+
+      expect((await read(id)).applications.map((application) => application.slug)).toEqual([
+        "shop",
+      ]);
     });
   });
 

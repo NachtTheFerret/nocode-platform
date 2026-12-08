@@ -41,7 +41,17 @@ const schemaFieldSchema = z.object({
   int: z.literal(true).optional(),
   multipleOf: z.number().optional(),
   pattern: z.string().optional(),
-  items: z.object({ min: z.number().optional(), max: z.number().optional() }).optional(),
+  /** How many elements a list holds; `unique`: « Sans doublon ». */
+  items: z
+    .object({
+      min: z.number().optional(),
+      max: z.number().optional(),
+      unique: z.literal(true).optional(),
+    })
+    .optional(),
+  /** The bounds of a date, each included: `2026-01-31`, or a moment with its offset. */
+  after: z.string().optional(),
+  before: z.string().optional(),
   values: z.array(z.string()).optional(),
   /** What the code checks that no setting says: `.refine(isWorkday)`. */
   rules: z.array(z.object({ name: z.string(), code: z.string() })).optional(),

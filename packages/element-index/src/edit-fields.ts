@@ -13,8 +13,8 @@ import { calleeOf } from "./workflow";
 // out, or taken off. As the writer of constraints (edit-schema.ts), it reads the field as the
 // reader does, and changes only what says what changes: the rest of its zod stays as written.
 
-/** The types a field table gives a field: those the reader reads, but an object and code. */
-export type FieldKind = "text" | "number" | "boolean" | "date" | "enum";
+/** The types a field table gives a field: those the reader reads, but code. */
+export type FieldKind = "text" | "number" | "boolean" | "date" | "enum" | "object";
 
 /** A field as the reader read it: where its zod starts, and that zod. */
 export interface FieldAt {
@@ -35,6 +35,8 @@ export type SchemaOwner = { event: number } | { workflow: number };
  */
 export type FieldEdit =
   | { kind: "field-add"; to: SchemaOwner; name: string }
+  /** A field added to the object a field holds, or holds a list of: `address`, `items[]`. */
+  | ({ kind: "field-add-in"; name: string } & FieldAt)
   | ({ kind: "field-name"; name: string } & FieldAt)
   | ({ kind: "field-type"; type: FieldKind; values?: string[] } & FieldAt)
   | ({ kind: "field-array"; array: boolean } & FieldAt)
@@ -48,6 +50,7 @@ const CONSTRUCTORS: Record<FieldKind, string> = {
   boolean: "boolean",
   date: "date",
   enum: "enum",
+  object: "object",
 };
 
 /** The methods that end a field's zod and say how it is given: they stay whatever it holds. */
@@ -74,6 +77,9 @@ export function editField(writer: Writer, edit: FieldEdit) {
   switch (edit.kind) {
     case "field-add":
       addField(writer, edit.to, edit.name);
+      break;
+    case "field-add-in":
+      addFieldIn(writer, edit, edit.name);
       break;
     case "field-name":
       renameField(writer, edit, edit.name);
@@ -172,12 +178,35 @@ function schemaOf(writer: Writer, to: SchemaOwner): SyntaxNode {
 }
 
 function addField(writer: Writer, to: SchemaOwner, name: string) {
-  const { source } = writer;
   const object = schemaOf(writer, to);
-  checkFieldName(name, object, source);
   // The namespace the schema is written with: `z.object` gives `z.string()`.
   const call = object.parent?.parent;
-  const zod = (call && source.path(calleeOf(call))?.[0]) ?? refuse(IN_CODE);
+  const zod = (call && writer.source.path(calleeOf(call))?.[0]) ?? refuse(IN_CODE);
+  insertField(writer, object, zod, name);
+}
+
+/** Adds a field to the object a field holds, or holds a list of, after its other fields. */
+function addFieldIn(writer: Writer, field: FieldAt, name: string) {
+  const { read, value } = anatomyOf(writer, field);
+  const object = value.chain.args[0];
+  // An object the reader reads field by field: `z.object({ … })` of plain properties.
+  if (
+    read.type !== "object" ||
+    read.fields === undefined ||
+    !OBJECTS.has(value.chain.head) ||
+    object?.name !== "ObjectExpression"
+  ) {
+    refuse(
+      "Ce champ n'est pas un objet lu champ par champ : ses champs s'ajoutent dans la vue Code.",
+    );
+  }
+  const zod = writer.source.path(value.chain.callee)?.[0] ?? refuse(IN_CODE);
+  insertField(writer, object, zod, name);
+}
+
+/** A new field of `object`, a text named as given, after the others. */
+function insertField(writer: Writer, object: SyntaxNode, zod: string, name: string) {
+  checkFieldName(name, object, writer.source);
   setProperty(writer, object, name, `${zod}.${CONSTRUCTORS.text}()`, () => {}, {
     written: keyOf(name),
   });
@@ -285,7 +314,8 @@ function checkValues(values: readonly string[] | undefined): asserts values is s
 function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string[]) {
   const { source } = writer;
   const { read, value, list, tail } = anatomyOf(writer, field);
-  if (read.type === "object") {
+  // Its fields would go with it: an object changes its type here only while it has none.
+  if (read.type === "object" && type !== "object" && read.fields?.length !== 0) {
     refuse("Ce champ est un objet : son type se change dans la vue Code.");
   }
   if (read.type === type) return;
@@ -303,7 +333,12 @@ function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string
     refuse("Ce champ a des règles en code : son type se change dans la vue Code.");
   }
   if (tail.some((method) => DEFAULTS.has(method.name))) refuse(HAS_DEFAULT);
-  const args = type === "enum" && values ? `[${values.map(quoted).join(", ")}]` : "";
+  const args =
+    type === "enum" && values
+      ? `[${values.map(quoted).join(", ")}]`
+      : type === "object"
+        ? "{}"
+        : "";
   // Its documentation, said of what it holds, stays with it.
   const kept = value.chain.methods
     .filter((method) => DOCUMENTS.has(method.name))

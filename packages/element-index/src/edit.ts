@@ -320,6 +320,7 @@ function make(writer: Writer, edit: Edit) {
       constrainField(writer, edit);
       break;
     case "field-add":
+    case "field-add-in":
     case "field-name":
     case "field-type":
     case "field-array":

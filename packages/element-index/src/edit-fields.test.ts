@@ -130,6 +130,85 @@ export const syncWorkflow = defineWorkflow({
   });
 });
 
+describe("the fields of an object in the schema", () => {
+  const into = (schema: string, object: string, name: string, parent?: string) =>
+    edit(schema, object, { kind: "field-add-in", name }, parent);
+
+  it("adds a text to an object, to a list of objects written either way, and to an object in a list", () => {
+    expect(into("z.object({ address: z.object({}) })", "address", "city")).toMatchObject({
+      schema: "z.object({ address: z.object({ city: z.string() }) })",
+      fields: [{ name: "address" }, { name: "city", parent: "address", type: "text" }],
+    });
+    expect(
+      into("z.object({ items: z.array(z.object({ sku: z.string() })).min(1) })", "items", "qty"),
+    ).toMatchObject({
+      schema: "z.object({ items: z.array(z.object({ sku: z.string(), qty: z.string() })).min(1) })",
+      fields: [{ name: "items" }, { name: "sku" }, { name: "qty", parent: "items[]" }],
+    });
+    expect(
+      into("z.object({ items: z.object({ sku: z.string() }).array().optional() })", "items", "qty"),
+    ).toMatchObject({
+      schema:
+        "z.object({ items: z.object({ sku: z.string(), qty: z.string() }).array().optional() })",
+    });
+    expect(
+      into(
+        "z.object({ items: z.array(z.object({ options: z.object({}) })) })",
+        "options",
+        "size",
+        "items[]",
+      ),
+    ).toMatchObject({
+      schema: "z.object({ items: z.array(z.object({ options: z.object({ size: z.string() }) })) })",
+      fields: [{ name: "items" }, { name: "options" }, { name: "size", parent: "items[].options" }],
+    });
+  });
+
+  it("adds on its own line in an object on its lines", () => {
+    const schema = "z.object({\n  address: z.object({\n    city: z.string(),\n  }),\n})";
+    expect(into(schema, "address", "zip")).toMatchObject({
+      schema:
+        "z.object({\n  address: z.object({\n    city: z.string(),\n    zip: z.string(),\n  }),\n})",
+    });
+  });
+
+  it("refuses a field that is no object read field by field, and a name its object has", () => {
+    const NOT_READ = {
+      refused:
+        "Ce champ n'est pas un objet lu champ par champ : ses champs s'ajoutent dans la vue Code.",
+    };
+    expect(into("z.object({ n: z.string() })", "n", "a")).toEqual(NOT_READ);
+    // Read as code: the table shows its zod.
+    expect(into("z.object({ n: z.object({ ...base }) })", "n", "a")).toEqual({
+      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+    });
+    expect(into("z.object({ n: z.record(z.string(), z.int()) })", "n", "a")).toEqual({
+      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+    });
+    expect(into("z.object({ n: z.object({ a: z.int() }) })", "n", "a")).toEqual({
+      refused: "Ce schéma a déjà un champ a.",
+    });
+  });
+
+  it("gives a field the type « objet », and another type to an object while it has no field", () => {
+    const retype = (code: string, type: "text" | "number" | "object") =>
+      edit(`z.object({ n: ${code} })`, "n", { kind: "field-type", type });
+    expect(retype("z.string().min(3).optional()", "object")).toMatchObject({
+      schema: "z.object({ n: z.object({}).optional() })",
+      fields: [{ name: "n", type: "object", optional: true }],
+    });
+    expect(retype("z.object({})", "text")).toMatchObject({
+      schema: "z.object({ n: z.string() })",
+    });
+    expect(retype("z.object({}).array()", "number")).toMatchObject({
+      schema: "z.object({ n: z.number().array() })",
+    });
+    expect(retype("z.object({ a: z.string() })", "object")).toMatchObject({
+      schema: "z.object({ n: z.object({ a: z.string() }) })",
+    });
+  });
+});
+
 describe("renaming a field", () => {
   it("changes its key and nothing of its zod", () => {
     expect(

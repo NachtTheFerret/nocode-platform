@@ -325,15 +325,19 @@ code a changé depuis sa lecture.
 **Les champs d'un schéma zod** (`edit-fields.ts`, G3, le formulaire d'un événement) : les
 modifications `field-*` d'`editWorkflow` ajoutent un champ (un texte, `z.string()`, après les
 autres, au schéma d'un événement du fichier ou à l'entrée d'un workflow, dans ses réglages ou dans
-une constante du fichier), le renomment (sa clé seule, entre guillemets quand ce n'est pas un
-identifiant), lui donnent un autre type, en font un tableau ou un champ facultatif, ou le
-retirent. Un autre type change le constructeur, et les contraintes de l'ancien s'en vont ; le
+une constante du fichier ; `field-add-in` l'ajoute à l'objet que tient un champ, ou dont il tient
+un tableau, écrit de l'une ou l'autre façon), le renomment (sa clé seule, entre guillemets quand ce
+n'est pas un identifiant), lui donnent un autre type (« objet » : `z.object({})`), en font un
+tableau ou un champ facultatif, ou le retirent. Un objet ne prend un autre type que sans champ : les
+siens partiraient avec lui. Un autre type change le constructeur, et les contraintes de l'ancien
+s'en vont ; le
 tableau, `.optional()` et la documentation restent. `.array()` va après les contraintes, avant
 `.optional()`, un défaut et la documentation ; `.optional()`, avant la documentation qui finit le
 champ. Il refuse ce que le changement laisserait faux et ce qu'il n'écrit pas : un nom pris, vide,
 ou `__proto__` ; un autre type pour un champ qui a des règles en code ou un défaut, pour un objet
-ou `z.coerce` ; un champ qui a un défaut fait tableau ou défait ; un tableau qui a des règles en
-code défait ; un champ qu'un défaut laisse facultatif. Renommer un champ ne change pas le code qui le
+qui a des champs ou `z.coerce` ; un champ qui a un défaut fait tableau ou défait ; un tableau qui a
+des règles en code défait ; un champ qu'un défaut laisse facultatif ; un champ ajouté à ce qui
+n'est pas un objet lu champ par champ. Renommer un champ ne change pas le code qui le
 lit : tsc le montre.
 
 ## Ce qu'il ne lit pas encore

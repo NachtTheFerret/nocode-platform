@@ -2429,6 +2429,23 @@ describe("how an edit made meanwhile moves the offsets of the next", () => {
     });
     expect(moveEdit({ kind: "remove", at: 0 }, map)).toBeUndefined();
   });
+
+  it("moves a rule added to a field with it, and leaves one on all the fields as it is (G3)", () => {
+    const map = (offset: number) => (offset === 0 ? undefined : offset + 10);
+    const rule = { kind: "rule-add", check: "isSmall", message: "" } as const;
+    expect(moveEdit({ ...rule, on: { at: 4, code: "z.int()" } }, map)).toEqual({
+      ...rule,
+      on: { at: 14, code: "z.int()" },
+    });
+    expect(moveEdit({ ...rule, on: { event: 0 } }, map)).toEqual({ ...rule, on: { event: 0 } });
+    expect(moveEdit({ ...rule, on: { at: 0, code: "z.int()" } }, map)).toBeUndefined();
+    // A rule changed or taken off is named by its place, as a field is.
+    expect(moveEdit({ kind: "rule-remove", at: 4, code: ".refine(isSmall)" }, map)).toEqual({
+      kind: "rule-remove",
+      at: 14,
+      code: ".refine(isSmall)",
+    });
+  });
 });
 
 describe("the drawer writes the values of a part (V3-valeur)", () => {
@@ -4091,9 +4108,11 @@ const chargeInput = z
     await expect
       .element(fields.getByText("code : isWorkday"))
       .toHaveAttribute("title", ".refine(isWorkday)");
-    // A rule on all of them, under the table.
+    // A rule on all of them, under the table: its check, which changes there.
     const whole = screen.getByRole("group", { name: "Contraintes sur l'ensemble · 1" });
-    await expect.element(whole.getByText("code : refine")).toBeVisible();
+    await expect
+      .element(whole.getByRole("textbox", { name: "Vérification" }))
+      .toHaveValue("(input) => input.lines.length < 100");
     // Its fields are added in the table too; nothing is written by reading them.
     await expect
       .element(
@@ -4298,7 +4317,8 @@ ${shape}
 
   it("says why a constraint cannot be written, and writes nothing (G3)", async () => {
     const { screen, fields } = await chargeWith(`  amount_cents: z.int().min(1).max(500),
-  gift: z.boolean(),`);
+  gift: z.boolean(),
+  meta: z.record(z.string(), z.string()),`);
     await fields.getByRole("button", { name: "Contraintes de amount_cents" }).click();
     const popover = screen.getByRole("dialog", { name: "Contraintes · amount_cents" });
     await popover.getByRole("textbox", { name: "Minimum" }).fill("900");
@@ -4308,8 +4328,165 @@ ${shape}
     await userEvent.keyboard("{Enter}");
     await expect.element(popover.getByText("Une contrainte se donne par un nombre.")).toBeVisible();
     expect(formatRequests).toBe(0);
-    // The fields with nothing to set have no button: a boolean.
-    expect(fields.getByRole("button", { name: /^Contraintes de/ }).elements()).toHaveLength(1);
+    // A field the reader does not read has no button; a boolean has one, for its rules in code.
+    expect(
+      fields
+        .getByRole("button", { name: /^Contraintes de/ })
+        .elements()
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Contraintes de amount_cents", "Contraintes de gift"]);
+  });
+
+  it("changes the check and the message of a rule in code in its place, and takes it off (G3)", async () => {
+    const { screen, fields } =
+      await chargeWith(`  day: z.iso.date().refine(isWorkday, "Un jour ouvré"),
+  name: z.string().trim(),`);
+    await fields.getByRole("button", { name: "Contraintes de day" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · day" });
+    const rule = popover.getByRole("group", { name: "Contrainte 1 · isWorkday" });
+    const check = rule.getByRole("textbox", { name: "Vérification" });
+    await expect.element(check).toHaveValue("isWorkday");
+    await expect
+      .element(rule.getByRole("textbox", { name: "Message" }))
+      .toHaveValue("Un jour ouvré");
+
+    // Its check changed on Entrée: its message stays, the focus where it was.
+    await check.fill("(day) => isWorkday(day)");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('day: z.iso.date().refine((day) => isWorkday(day), "Un jour ouvré"),');
+    // Named by its method now: its check is no name.
+    const changed = popover.getByRole("group", { name: "Contrainte 1 · refine" });
+    await expect
+      .element(changed.getByRole("textbox", { name: "Vérification" }), SOON)
+      .toHaveFocus();
+
+    // Its message changed, then emptied: zod says its own.
+    const message = changed.getByRole("textbox", { name: "Message" });
+    await message.fill("Un jour de semaine");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('day: z.iso.date().refine((day) => isWorkday(day), "Un jour de semaine"),');
+    await message.fill("");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("day: z.iso.date().refine((day) => isWorkday(day)),");
+    await expect.element(message, SOON).toHaveAttribute("placeholder", "Invalid input");
+
+    // Taken off: its chip goes with it.
+    await changed.getByRole("button", { name: "Retirer la contrainte 1" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("day: z.iso.date(),");
+    await expect
+      .element(popover.getByRole("group", { name: /^Contrainte 1/ }), SOON)
+      .not.toBeInTheDocument();
+    await expect.element(fields.getByText("code : refine")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    // A rule that changes the value reads as its code: it changes in the Code view.
+    await fields.getByRole("button", { name: "Contraintes de name" }).click();
+    const name = screen.getByRole("dialog", { name: "Contraintes · name" });
+    const trim = name.getByRole("group", { name: "Contrainte 1 · trim" });
+    await expect.element(trim.getByText(".trim()")).toBeVisible();
+    await expect.element(trim.getByText("Elle se change dans la vue Code.")).toBeVisible();
+    expect(trim.getByRole("textbox").elements()).toHaveLength(0);
+    expect(trim.getByRole("button").elements()).toHaveLength(0);
+  });
+
+  it("adds a rule in code to a field from its popover, and one on all the fields (G3)", async () => {
+    const { screen, fields } = await chargeWith(`  gift: z.boolean(),
+  from: z.date(),
+  to: z.date(),`);
+    await fields.getByRole("button", { name: "Contraintes de gift" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · gift" });
+    const add = popover.getByRole("button", { name: "Contrainte en code" });
+    // Échap gives the new rule up, and only it: the popover stays, nothing is written.
+    await add.click();
+    const check = popover.getByRole("textbox", { name: "Nouvelle contrainte en code" });
+    await expect.element(check).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(check).not.toBeInTheDocument();
+    await expect.element(add).toHaveFocus();
+    expect(formatRequests).toBe(0);
+
+    // Written on Entrée, before how the field is given; the focus back on the button.
+    await add.click();
+    await check.fill("(gift) => gift");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("gift: z.boolean().refine((gift) => gift),");
+    const rule = popover.getByRole("group", { name: "Contrainte 1 · refine" });
+    await expect
+      .element(rule.getByRole("textbox", { name: "Vérification" }), SOON)
+      .toHaveValue("(gift) => gift");
+    await expect.element(add).toHaveFocus();
+    // Its message, given after.
+    await rule.getByRole("textbox", { name: "Message" }).fill("Un cadeau seulement");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('gift: z.boolean().refine((gift) => gift, "Un cadeau seulement"),');
+    await expect.element(fields.getByText("code : refine"), SOON).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    // On all the fields: under the table, after the schema.
+    const whole = screen.getByRole("group", { name: "Contraintes sur l'ensemble" });
+    await whole.getByRole("button", { name: "Contrainte sur l'ensemble" }).click();
+    await whole
+      .getByRole("textbox", { name: "Nouvelle contrainte sur l'ensemble" })
+      .fill("(input) => input.to > input.from");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("}).refine((input) => input.to > input.from);");
+    await expect
+      .element(
+        screen
+          .getByRole("group", { name: "Contraintes sur l'ensemble · 1" })
+          .getByRole("textbox", { name: "Vérification" }),
+        SOON,
+      )
+      .toHaveValue("(input) => input.to > input.from");
+  });
+
+  it("says why a rule in code cannot be written, and writes nothing (G3)", async () => {
+    const { screen, fields } = await chargeWith(
+      '  day: z.iso.date().refine(isWorkday, { message: "Ouvré" }),',
+    );
+    await fields.getByRole("button", { name: "Contraintes de day" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · day" });
+    const rule = popover.getByRole("group", { name: "Contrainte 1 · isWorkday" });
+    // A message in code reads as its code: it changes in the Code view.
+    await expect.element(rule.getByText('{ message: "Ouvré" }')).toBeVisible();
+    expect(rule.getByRole("textbox", { name: "Message" }).elements()).toHaveLength(0);
+
+    const check = rule.getByRole("textbox", { name: "Vérification" });
+    await check.fill("isWorkday)");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(rule.getByText("Cette règle ne se lit pas comme une expression."))
+      .toBeVisible();
+    // The first Échap puts the check back, and the popover stays.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(check).toHaveValue("isWorkday");
+    await expect
+      .element(rule.getByText("Cette règle ne se lit pas comme une expression."))
+      .not.toBeInTheDocument();
+    await expect.element(popover).toBeVisible();
+
+    // A new rule that is no expression: said, its field kept to be corrected.
+    await popover.getByRole("button", { name: "Contrainte en code" }).click();
+    const added = popover.getByRole("textbox", { name: "Nouvelle contrainte en code" });
+    await added.fill("a; b");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(popover.getByText("Cette règle ne se lit pas comme une expression."))
+      .toBeVisible();
+    await expect.element(added).toHaveValue("a; b");
+    expect(formatRequests).toBe(0);
   });
 
   it("renames, types, makes a list or optional, and takes off a field of its own input (G3)", async () => {

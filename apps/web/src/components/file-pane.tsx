@@ -57,6 +57,7 @@ import {
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
 import { BinaryFile, DownloadFile } from "#src/components/binary-file";
 import { CodeContextMenu } from "#src/components/code-context-menu";
+import type { AddRule, EditRule } from "#src/components/code-rules";
 import { CsvTable } from "#src/components/csv-table";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import { linkTargets } from "#src/components/element-links";
@@ -439,6 +440,16 @@ export function FilePane({
   const onField: EditField = (edit) => visual.edit(edit);
   const onAddField: AddField = (name) =>
     visual.edit({ kind: "field-add", to: workflow ? { workflow: 0 } : { event: 0 }, name });
+  // A rule in code of that schema changed or taken off, a field's or one on all its fields, or one
+  // added on all of them: a field's own is added from its popover, by where its zod is.
+  const onRule: EditRule = (edit) => visual.edit(edit);
+  const onAddRule: AddRule = (check) =>
+    visual.edit({
+      kind: "rule-add",
+      on: workflow ? { workflow: 0 } : { event: 0 },
+      check,
+      message: "",
+    });
   // Where the code of its application is: `apps/api/src/`.
   const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
   // The event that starts it, as the index of the branch knows it: the one of its application
@@ -1287,6 +1298,8 @@ export function FilePane({
             onConstrain={onConstrain}
             onField={onField}
             onAddField={onAddField}
+            onRule={onRule}
+            onAddRule={onAddRule}
             locked={locked}
           />
         </div>
@@ -1526,6 +1539,8 @@ export function FilePane({
                 onConstrain={onConstrain}
                 onField={onField}
                 onAddField={onAddField}
+                onRule={onRule}
+                onAddRule={onAddRule}
                 onOpen={onOpen}
               />
             </Tabs.Panel>

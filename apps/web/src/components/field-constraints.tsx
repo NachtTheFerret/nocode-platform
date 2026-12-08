@@ -8,6 +8,7 @@ import {
 import { Plus, SlidersHorizontal, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 
+import { CodeRules, type EditRule } from "#src/components/code-rules";
 import {
   ChoiceSelect,
   integer,
@@ -21,7 +22,7 @@ import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 
 // The popover « Contraintes · <champ> » of G3: the constraints of a field by its type, each
 // written in its zod by the writer of zod (element-index) when its field is left, on Entrée, or
-// when it is chosen, as the settings of a drawer are. The rules in code show as they are written,
+// when it is chosen, as the settings of a drawer are. Its rules in code follow (code-rules.tsx),
 // and the zod the field is now closes it.
 
 /** Writes the constraints of a field in its file: why it could not, or nothing. */
@@ -30,9 +31,13 @@ export type Constrain = (
   constraints: FieldConstraints,
 ) => Promise<string | undefined>;
 
-/** Whether the popover sets anything on a field: the constraints of its type, or of its list. */
-export function constrainable(field: SchemaField) {
+/**
+ * Whether the popover sets anything on a field: the constraints of its type, or of its list; with
+ * `rules`, a rule in code too, which any field the reader reads takes.
+ */
+export function constrainable(field: SchemaField, rules = false) {
   return (
+    (rules && field.type !== "code") ||
     field.type === "text" ||
     field.type === "number" ||
     field.type === "date" ||
@@ -219,10 +224,12 @@ function ConstraintsForm({
   field,
   disabled,
   onConstrain,
+  onRule,
 }: {
   field: SchemaField;
   disabled: boolean;
   onConstrain: Constrain;
+  onRule: EditRule | undefined;
 }) {
   // From the field as last read: a constraint written meanwhile is in it.
   const write = (change: (current: FieldConstraints) => FieldConstraints) =>
@@ -396,26 +403,23 @@ function ConstraintsForm({
           }
         />
       )}
-      {field.rules && (
-        <section aria-label="Contraintes en code" className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-muted-foreground">Contraintes en code</span>
-          <ul className="flex flex-col gap-1">
-            {field.rules.map((rule, index) => (
-              <li
-                // oxlint-disable-next-line react/no-array-index-key -- two rules may share a method
-                key={index}
-                className="flex flex-col gap-0.5 rounded-md border bg-muted/50 px-2 py-1"
-              >
-                <span className="text-xs">{rule.name}</span>
-                <code className="font-mono text-xs break-all text-muted-foreground">
-                  {rule.code}
-                </code>
-              </li>
-            ))}
-          </ul>
-          <span className="text-xs text-muted-foreground">Elles se changent dans la vue Code.</span>
-        </section>
-      )}
+      <CodeRules
+        label="Contraintes en code"
+        addLabel="Contrainte en code"
+        rules={field.rules}
+        disabled={disabled}
+        onRule={onRule}
+        onAdd={
+          onRule &&
+          ((check) =>
+            onRule({
+              kind: "rule-add",
+              on: { at: field.at.from, code: field.code },
+              check,
+              message: "",
+            }))
+        }
+      />
     </>
   );
 }
@@ -428,10 +432,13 @@ export function ConstraintsButton({
   field,
   disabled,
   onConstrain,
+  onRule,
 }: {
   field: SchemaField;
   disabled: boolean;
   onConstrain: Constrain;
+  /** Changes, takes off and adds its rules in code; without it, they are read only. */
+  onRule?: EditRule | undefined;
 }) {
   const name = `${field.parent === undefined ? "" : `${field.parent}.`}${field.name}`;
   return (
@@ -450,7 +457,12 @@ export function ConstraintsButton({
         <h3 className="text-sm font-semibold">
           Contraintes · <span className="font-mono">{name}</span>
         </h3>
-        <ConstraintsForm field={field} disabled={disabled} onConstrain={onConstrain} />
+        <ConstraintsForm
+          field={field}
+          disabled={disabled}
+          onConstrain={onConstrain}
+          onRule={onRule}
+        />
         <p className="font-mono text-[11px] break-all text-muted-foreground">
           Dans le code : {field.code}
         </p>

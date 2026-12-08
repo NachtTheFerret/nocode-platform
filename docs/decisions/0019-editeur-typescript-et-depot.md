@@ -661,9 +661,25 @@ accepté de le dire ainsi.
   d'abord, comme pour une suppression ; ce qui y attendait passe avant le déplacement dans la file
   de son brouillon, puis il se rouvre à son nouveau chemin. « Changements » montre une suppression
   et un ajout : la lettre R de la maquette demanderait que les brouillons sachent d'où ils
-  viennent. Les imports ne sont pas réécrits (TypeScript le ferait, `getEditsForFileRename`), et un
-  dossier ne se déplace pas. Un fichier binaire, d'abord refusé (422), se déplace depuis les
-  brouillons d'octets (plus bas).
+  viennent. Un dossier ne se déplace pas. Un fichier binaire, d'abord refusé (422), se déplace
+  depuis les brouillons d'octets (plus bas).
+- **Les imports d'un fichier déplacé** (le 8 décembre 2026) sont réécrits avec lui, sans
+  TypeScript : `getEditsForFileRename` demanderait au serveur de langage un programme chargé avec
+  les brouillons de toute la branche, quand l'éditeur ne lui donne que le fichier ouvert.
+  `element-index` lit les imports avec Lezer (`import … from`, `export … from`, `import(…)`), les
+  résout par les conventions du projet (relatif, `#src/…`, `@repo/<paquet>/…`) et les écrit
+  comme ils l'étaient : un relatif reste relatif, un `#src/…` le reste tant que le fichier reste
+  dans la même application, et devient `@repo/<paquet>/…` quand il entre dans un paquet. Le
+  fichier déplacé nomme aussi ses propres imports depuis son nouveau dossier. L'éditeur trouve
+  ceux qui peuvent l'importer par la recherche de la branche (son nom entre guillemets, en
+  expression régulière), lit chacun comme il le montre une fois ses enregistrements arrivés,
+  formate ceux en `.ts`, et envoie leurs textes avec le déplacement : l'API enregistre tout ou
+  rien, et un fichier revenu au texte de la tête perd son brouillon, si bien qu'« Annuler » défait
+  aussi les réécritures. Restent tels quels un `require`, un module nommé par une variable et un
+  alias que les conventions ne connaissent pas (les `paths` d'un tsconfig). Une recherche
+  incomplète, ou sans réponse, n'empêche pas le déplacement : l'avis dit que des imports peuvent
+  encore nommer l'ancien chemin. 200 fichiers réécrits au plus, pour que leurs textes tiennent
+  dans le corps d'une requête.
 - **Un nouveau dossier** (lot 6 du grand test, maquette F-deplacer, le 7 décembre 2026) se nomme
   dans le champ d'un nouveau fichier. Git ne garde pas un dossier vide : un `.gitkeep` vide le
   tient, en brouillon comme un nouveau fichier, et ne s'ouvre pas. L'arbre montre les dossiers que

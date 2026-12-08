@@ -4064,7 +4064,15 @@ const chargeInput = z
         () => [...fields.element().querySelectorAll("thead th")].map((th) => th.textContent),
         SOON,
       )
-      .toEqual(["Champ", "Type", "Tableau", "Facultatif", "Contraintes", "Retirer"]);
+      .toEqual([
+        "Champ",
+        "Type",
+        "Tableau",
+        "Facultatif",
+        "Contraintes",
+        "Documentation",
+        "Retirer",
+      ]);
     expect(rows()).toEqual([
       ["order_id", "texte", "non", "non", ["uuid"]],
       ["amount_cents", "nombre", "non", "non", ["> 0", "≤ 500", "entier"]],
@@ -4383,6 +4391,52 @@ ${shape}
     await expect
       .poll(() => screen.getByRole("region", { name: "Entrée" }).element().textContent, SOON)
       .toContain("ses champs se changent dans son fichier");
+  });
+
+  it("shows the documentation of the fields of the event that starts it, read only (G3)", async () => {
+    const at = { from: 0, to: 10, line: 1, endLine: 1 };
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf(
+          INDEXED.map((element) =>
+            element.kind === "event" && element.name === "order.paid"
+              ? {
+                  ...element,
+                  schema: {
+                    fields: [
+                      {
+                        name: "order_id",
+                        type: "text",
+                        format: "uuid",
+                        description: "La commande payée\nune fois",
+                        code: 'z.uuid().describe("…")',
+                        at,
+                      },
+                      { name: "amount", type: "number", code: "z.number()", at },
+                    ],
+                  },
+                }
+              : element,
+          ),
+        ),
+      ),
+    );
+    const screen = await open(PAY_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    const fields = screen.getByRole("table", { name: "Champs de l'entrée" });
+    // A column of its own once a field has some; the button of those that have one only.
+    await expect
+      .poll(
+        () => [...fields.element().querySelectorAll("thead th")].map((th) => th.textContent),
+        SOON,
+      )
+      .toEqual(["Champ", "Type", "Tableau", "Facultatif", "Contraintes", "Documentation"]);
+    expect(fields.getByRole("button", { name: "Documentation de amount" }).query()).toBeNull();
+    await fields.getByRole("button", { name: "Documentation de order_id" }).click();
+    const popover = screen.getByRole("dialog", { name: "Documentation · order_id" });
+    await expect.element(popover.getByText(/^La commande payée\s+une fois$/)).toBeVisible();
+    // Read only here: it changes in the event's file.
+    expect(popover.getByRole("textbox").query()).toBeNull();
   });
 
   it("says the fields of the old event the new one has not: the code that reads them is to change", async () => {

@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useId, useMemo, useRef, useState } from "react";
 
 import {
   getListEnvironmentRowsQueryKey,
@@ -26,6 +26,14 @@ import type {
   AdminTablesTablesItem,
   AdminTablesTablesItemColumnsItem,
 } from "#src/api/generated/api.schemas";
+import {
+  booleanOf,
+  browserZone,
+  type ClockKind,
+  fieldOf,
+  kindOf,
+  typedOf,
+} from "#src/components/database/column-kinds";
 import { ColumnMenu } from "#src/components/database/column-menu";
 import { DeleteRowsDialog } from "#src/components/database/delete-rows-dialog";
 import {
@@ -45,6 +53,7 @@ import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
 import { ariaSort, SortButton } from "#src/components/ui/sort-header";
+import { Switch } from "#src/components/ui/switch";
 import { writeFailure } from "#src/lib/data-writes";
 import { countOf } from "#src/lib/format";
 import { type EnvironmentPlace, projectEditorLink } from "#src/lib/links";
@@ -104,6 +113,136 @@ const OP_SAID: Record<FilterOp, string> = {
 
 /** The operators that compare with no value. */
 const NO_VALUE = new Set<FilterOp>(["null", "notNull"]);
+
+/** What the browser's field of a date, a date and time or a time is. */
+const CLOCK_INPUT: Record<ClockKind, string> = {
+  date: "date",
+  instant: "datetime-local",
+  timestamp: "datetime-local",
+  time: "time",
+};
+
+/**
+ * How the value of a filter is entered, as the form of a row enters its column: a list of its
+ * values, a switch, the browser's field of a date or a time. « contient » searches the text of
+ * any column: its value is text.
+ */
+function filterKind(column: AdminTablesTablesItemColumnsItem | undefined, op: FilterOp) {
+  if (column === undefined || op === "contains") return { kind: "text" as const, choices: [] };
+  return { kind: kindOf(column.type), choices: column.values ?? [] };
+}
+
+/** The value a filter starts with: « Non » for a boolean, which its switch shows; else nothing. */
+function startOf(column: AdminTablesTablesItemColumnsItem | undefined, op: FilterOp) {
+  return filterKind(column, op).kind === "boolean" ? "false" : "";
+}
+
+/** The value of a filter said in its line: a boolean in words, a moment at this browser's hour. */
+function valueSaid(column: AdminTablesTablesItemColumnsItem | undefined, filter: DataFilter) {
+  const value = filter.value ?? "";
+  const { kind, choices } = filterKind(column, filter.op);
+  if (choices.length > 0) return value;
+  if (kind === "boolean") {
+    const yes = booleanOf(value);
+    return yes === undefined ? value : yes ? "Oui" : "Non";
+  }
+  if (kind === "instant") return fieldOf("instant", value)?.replace("T", " ") ?? value;
+  return value;
+}
+
+/**
+ * The field of the value of a filter, by the kind of its column. Whether what it holds may be
+ * added: a list or a field of the browser wants a value, a text may be empty.
+ */
+function FilterValue({
+  column,
+  op,
+  value,
+  onChange,
+}: {
+  column: AdminTablesTablesItemColumnsItem | undefined;
+  op: FilterOp;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const zone = useId();
+  const { kind, choices } = filterKind(column, op);
+  if (choices.length > 0) {
+    return (
+      <Select
+        aria-label="Valeur"
+        value={choices.includes(value) ? value : ""}
+        onChange={(event) => onChange(event.target.value)}
+        className="font-mono"
+      >
+        <option value="" disabled>
+          Choisir une valeur
+        </option>
+        {choices.map((choice) => (
+          <option key={choice} value={choice}>
+            {choice}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  if (kind === "boolean") {
+    const yes = value === "true";
+    return (
+      <div className="flex items-center gap-2 text-sm">
+        <Switch
+          aria-label="Valeur"
+          checked={yes}
+          onCheckedChange={(checked) => onChange(String(checked))}
+        />
+        <span>{yes ? "Oui" : "Non"}</span>
+      </div>
+    );
+  }
+  if (kind === "text") {
+    return (
+      <Input
+        aria-label="Valeur"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="font-mono"
+      />
+    );
+  }
+  return (
+    <>
+      <Input
+        aria-label="Valeur"
+        aria-describedby={kind === "instant" ? zone : undefined}
+        type={CLOCK_INPUT[kind]}
+        step={kind === "date" ? undefined : 1}
+        value={fieldOf(kind, value) ?? ""}
+        onChange={(event) => {
+          const typed = event.target.value;
+          onChange(typed === "" ? "" : typedOf(kind, typed));
+        }}
+        className="font-mono"
+      />
+      {kind === "instant" && (
+        <p id={zone} className="text-xs text-muted-foreground">
+          À l'heure de {browserZone()}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Whether a filter may be added with its value: a list or a field of the browser wants one. */
+function filterReady(
+  column: AdminTablesTablesItemColumnsItem | undefined,
+  op: FilterOp,
+  value: string,
+) {
+  if (NO_VALUE.has(op)) return true;
+  const { kind, choices } = filterKind(column, op);
+  if (choices.length > 0) return choices.includes(value);
+  return kind === "text" || kind === "boolean" || value !== "";
+}
 
 const TIME = /^(timestamp|date|time)/;
 
@@ -172,23 +311,41 @@ function FiltersPanel({
   onOpenChange: (open: boolean) => void;
   asked: FilterAsked | undefined;
 }) {
+  const columnOf = (name: string) => table.columns.find((item) => item.name === name);
   const [column, setColumn] = useState(table.columns[0]?.name ?? "");
   const [op, setOp] = useState<FilterOp>("eq");
-  const [value, setValue] = useState("");
-  const field = useRef<HTMLInputElement>(null);
+  const [value, setValue] = useState(() => startOf(table.columns[0], "eq"));
+  const valueBox = useRef<HTMLDivElement>(null);
   const [wasAsked, setWasAsked] = useState(asked);
   if (asked !== wasAsked) {
     setWasAsked(asked);
     if (asked) {
       setColumn(asked.column);
       setOp("eq");
-      setValue("");
+      setValue(startOf(columnOf(asked.column), "eq"));
     }
   }
+  const chosen = columnOf(column);
+  const ready = filterReady(chosen, op, value);
   const add = (event: FormEvent) => {
     event.preventDefault();
+    if (!ready) return;
     onChange([...filters, { column, op, ...(!NO_VALUE.has(op) && { value }) }]);
-    setValue("");
+    setValue(startOf(chosen, op));
+  };
+  // Another column, or an operator that enters its value another way: it starts again.
+  const choose = (nextColumn: string, nextOp: FilterOp) => {
+    const before = filterKind(chosen, op);
+    const after = filterKind(columnOf(nextColumn), nextOp);
+    if (
+      nextColumn !== column ||
+      before.kind !== after.kind ||
+      before.choices.length !== after.choices.length
+    ) {
+      setValue(startOf(columnOf(nextColumn), nextOp));
+    }
+    setColumn(nextColumn);
+    setOp(nextOp);
   };
   return (
     <PopoverRoot open={open} onOpenChange={onOpenChange}>
@@ -207,7 +364,11 @@ function FiltersPanel({
       />
       <PopoverPopup
         anchor={asked?.from}
-        initialFocus={asked ? field : undefined}
+        initialFocus={
+          asked
+            ? () => valueBox.current?.querySelector<HTMLElement>("[aria-label='Valeur']") ?? true
+            : undefined
+        }
         // Back to the menu of the column, while it is still there.
         finalFocus={asked ? () => (asked.from.isConnected ? asked.from : true) : undefined}
         className="flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
@@ -218,7 +379,7 @@ function FiltersPanel({
         ) : (
           <ul className="flex flex-col gap-1">
             {filters.map((filter, index) => {
-              const said = `${filter.column} ${OP_SAID[filter.op]}${NO_VALUE.has(filter.op) ? "" : ` ${filter.value ?? ""}`}`;
+              const said = `${filter.column} ${OP_SAID[filter.op]}${NO_VALUE.has(filter.op) ? "" : ` ${valueSaid(columnOf(filter.column), filter)}`}`;
               return (
                 // Two filters may be the same: their place tells them apart.
                 <li key={`${index}:${said}`} className="flex items-center gap-2 text-sm">
@@ -242,7 +403,7 @@ function FiltersPanel({
             <Select
               aria-label="Colonne"
               value={column}
-              onChange={(event) => setColumn(event.target.value)}
+              onChange={(event) => choose(event.target.value, op)}
             >
               {table.columns.map((item) => (
                 <option key={item.name} value={item.name}>
@@ -253,7 +414,7 @@ function FiltersPanel({
             <Select
               aria-label="Comparaison"
               value={op}
-              onChange={(event) => setOp(event.target.value as FilterOp)}
+              onChange={(event) => choose(column, event.target.value as FilterOp)}
             >
               {FILTER_OPS.map((item) => (
                 <option key={item} value={item}>
@@ -263,13 +424,9 @@ function FiltersPanel({
             </Select>
           </div>
           {!NO_VALUE.has(op) && (
-            <Input
-              ref={field}
-              aria-label="Valeur"
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-              className="font-mono"
-            />
+            <div ref={valueBox} className="flex flex-col gap-1">
+              <FilterValue column={chosen} op={op} value={value} onChange={setValue} />
+            </div>
           )}
           <div className="flex justify-between gap-2">
             <Button
@@ -281,7 +438,7 @@ function FiltersPanel({
             >
               Tout retirer
             </Button>
-            <Button type="submit" size="sm" disabled={column === ""}>
+            <Button type="submit" size="sm" disabled={column === "" || !ready}>
               <Plus aria-hidden />
               Ajouter le filtre
             </Button>

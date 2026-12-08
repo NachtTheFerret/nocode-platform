@@ -2785,6 +2785,27 @@ describe("the repository of a project", () => {
     }
   });
 
+  it("answers once its first migration is started: the page that made it follows it at once", async () => {
+    // The executor slow to take the job: the answer waits for it.
+    const take = executor.startMigrations.bind(executor);
+    const start = vi.spyOn(executor, "startMigrations").mockImplementationOnce(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return take(...args);
+    });
+    try {
+      const id = await newProject();
+      await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+
+      const { body } = await api()
+        .get(`/projects/${id}/repository/jobs`)
+        .query({ branch: "main", kind: "migrations" })
+        .expect(200);
+      expect(body.jobs).toEqual([expect.objectContaining({ kind: "migrations", branch: "main" })]);
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it("gives the repository even when its first migration cannot start, and logs why", async () => {
     const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
     const start = vi

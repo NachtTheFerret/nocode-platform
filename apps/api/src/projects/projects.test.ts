@@ -3216,6 +3216,54 @@ export const orderPlacedEvent = defineEvent(
     ]);
   });
 
+  it("relays « Sans doublon » of a list and the dates around a date (G3)", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const before = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    await executor.commit(id, {
+      branch: "main",
+      parent: before.body.head,
+      message: "feat(api): order.placed",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [
+        {
+          path: "apps/api/src/orders/events/order-placed.event.ts",
+          content: `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+export const orderPlacedEvent = defineEvent(
+  "order.placed",
+  z.object({
+    tags: z.array(z.string()).min(1).refine((items) => new Set(items).size === items.length),
+    placed_at: z.date().min(new Date("2026-01-01")).max(new Date("2026-12-31T23:59:59Z")),
+  }),
+);
+`,
+        },
+      ],
+    });
+
+    const index = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    const event = index.body.elements.find((element: { kind: string }) => element.kind === "event");
+    expect(
+      event.schema.fields.map(({ name, items, after, before: until }: Record<string, unknown>) => ({
+        name,
+        items,
+        after,
+        before: until,
+      })),
+    ).toEqual([
+      { name: "tags", items: { min: 1, unique: true } },
+      { name: "placed_at", after: "2026-01-01", before: "2026-12-31T23:59:59Z" },
+    ]);
+  });
+
   it("formats a file of the editor as its project does, with the settings of its branch", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

@@ -283,7 +283,12 @@ accepté de le dire ainsi.
     côté du type d'un objet lui ajoute un champ (le 8 décembre 2026), nommé comme un nouveau
     champ, qui suit l'objet sous son chemin ; un objet que le lecteur ne lit pas champ par champ
     (un spread, `z.record`) reste à la vue Code. Un objet qui a des champs garde son type : en
-    changer perdrait ses champs, que seul le code peut décider de garder ailleurs.
+    changer perdrait ses champs, que seul le code peut décider de garder ailleurs. Le dernier
+    bouton de la ligne ouvre « Documentation · champ » (le 8 décembre 2026) : le texte de son
+    `.describe("…")`, que zod donne au JSON Schema du schéma, donc à qui l'envoie. Il s'écrit à
+    Entrée ou quand il est quitté, vidé il est retiré ; une documentation donnée en code (une
+    constante, `.meta(…)`) reste à la vue Code. L'index la relaie : l'entrée tirée d'un événement
+    la montre en lecture seule.
   - **En lecture seule** : le slug, par lequel les runs en cours et le journal connaissent le
     workflow ; la route d'un workflow HTTP, car dans une app générée `route` ne fait que la dire à
     l'API d'admin, et c'est le contrôleur de son module qui la sert. Changée dans les réglages

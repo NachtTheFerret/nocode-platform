@@ -7,6 +7,7 @@ import {
   ConstraintsButton,
   constrainable,
 } from "#src/components/field-constraints";
+import { DocumentationButton, documented } from "#src/components/field-documentation";
 import {
   useCommit,
   usePendingChoice,
@@ -25,6 +26,7 @@ import { cn } from "#src/lib/utils";
 // chips, as element-index reads them from its zod. Where the file is written, each field is
 // renamed, typed, made a list or optional, and taken off in its row, and the button after its
 // chips opens the popover « Contraintes · <champ> », which writes them (field-constraints.tsx);
+// the last one, « Documentation · <champ> », its `.describe` (field-documentation.tsx).
 // « Ajouter un champ » adds one, and the « + » beside the type of an object adds one to it, under
 // its path. Each change is written in its zod by element-index's writer.
 
@@ -172,18 +174,22 @@ function freeName(shape: SchemaShape, parent?: string) {
   }
 }
 
-const head = "px-3 py-1.5 font-medium whitespace-nowrap";
-const cell = "px-3 py-1.5 align-top text-xs";
+// Padded as shadcn's tables are: its seven columns fit the editor of a 1280 px screen.
+const head = "px-2 py-1.5 font-medium whitespace-nowrap";
+const cell = "px-2 py-1.5 align-top text-xs";
 
 /** A field as it is read: its name, its type, its list, whether it may be left out, its chips. */
 function ReadRow({
   field,
   disabled,
   onConstrain,
+  documentation,
 }: {
   field: SchemaField;
   disabled: boolean;
   onConstrain?: Constrain | undefined;
+  /** The table has a column of documentation: some field has some. */
+  documentation: boolean;
 }) {
   const type = typeWords(field);
   // The fields of an object follow it, under its path: `items[].product_id`.
@@ -204,6 +210,11 @@ function ReadRow({
         <YesNo yes={field.optional} />
       </td>
       <ConstraintsCell field={field} disabled={disabled} onConstrain={onConstrain} />
+      {documentation && (
+        <td className={cn(cell, "px-1")}>
+          {documented(field) && <DocumentationButton field={field} disabled={disabled} />}
+        </td>
+      )}
     </tr>
   );
 }
@@ -275,8 +286,8 @@ function RowCheckbox({
 
 /**
  * A field its row changes: its name (written when left or on Entrée, Échap puts it back), its
- * type, its list and whether it may be left out (written when chosen), its constraints in their
- * popover, its removal. A list of values takes its first value before it is written. What its
+ * type, its list and whether it may be left out (written when chosen), its constraints and its
+ * documentation in their popovers, its removal. A list of values takes its first value before it is written. What its
  * zod refuses is said under the row.
  */
 function EditRow({
@@ -551,6 +562,17 @@ function EditRow({
         <ConstraintsCell field={field} disabled={disabled} onConstrain={onConstrain} edited />
         <td className={cn(cell, "px-1")}>
           <div className="flex h-7 items-center">
+            <DocumentationButton
+              field={field}
+              disabled={disabled}
+              onDescribe={(description) =>
+                onEdit({ kind: "field-describe", ...where, description })
+              }
+            />
+          </div>
+        </td>
+        <td className={cn(cell, "px-1")}>
+          <div className="flex h-7 items-center">
             <IconButton
               label={`Retirer le champ ${name}`}
               className="size-6"
@@ -565,7 +587,7 @@ function EditRow({
       </tr>
       {error && (
         <tr>
-          <td colSpan={6} className="px-3 pb-1.5">
+          <td colSpan={7} className="px-2 pb-1.5">
             <FieldError id={errorId} className="text-xs">
               {error}
             </FieldError>
@@ -577,10 +599,11 @@ function EditRow({
 }
 
 /**
- * The fields of a schema (G3): Champ, Type, Tableau, Facultatif, Contraintes. The rules on all of
- * them follow, as « Contraintes sur l'ensemble ». With `onEdit`, each row changes its field, and
- * with `onAdd`, « Ajouter un champ » adds one; with `onConstrain`, the constraints of a field
- * change in its popover. Read only without them.
+ * The fields of a schema (G3): Champ, Type, Tableau, Facultatif, Contraintes, then the button of
+ * each one's documentation. The rules on all of them follow, as « Contraintes sur l'ensemble ».
+ * With `onEdit`, each row changes its field and its documentation, and with `onAdd`, « Ajouter un
+ * champ » adds one; with `onConstrain`, the constraints of a field change in its popover. Read only
+ * without them: the documentation of those that have one, in a column there only then.
  */
 export function FieldTable({
   shape,
@@ -610,6 +633,7 @@ export function FieldTable({
     if (why === undefined) setAdded({ parent, name });
     return why;
   };
+  const documentation = onEdit !== undefined || shape.fields.some(documented);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string>();
   const add = async () => {
@@ -644,6 +668,11 @@ export function FieldTable({
                 <th scope="col" className={cn(head, "w-full")}>
                   Contraintes
                 </th>
+                {documentation && (
+                  <th scope="col" className="px-1">
+                    <span className="sr-only">Documentation</span>
+                  </th>
+                )}
                 {onEdit && (
                   <th scope="col" className="px-1">
                     <span className="sr-only">Retirer</span>
@@ -678,6 +707,7 @@ export function FieldTable({
                     field={field}
                     disabled={disabled}
                     onConstrain={onConstrain}
+                    documentation={documentation}
                   />
                 ),
               )}

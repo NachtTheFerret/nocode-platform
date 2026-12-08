@@ -24,6 +24,8 @@ const ORDER_PAID = "apps/api/src/orders/events/order-paid.event.ts";
 /** An event whose schema and name the reader does not read. */
 const LOOSE = "apps/api/src/orders/events/loose.event.ts";
 const CHECKOUT = "apps/api/src/orders/workflows/checkout.workflow.ts";
+/** An event whose fields have documentation: as a text, as code, in `.meta`. */
+const DOCUMENTED = "apps/api/src/orders/events/order-shipped.event.ts";
 
 const files: Record<string, string> = {
   [ORDER_PAID]: `import { defineEvent } from "@repo/workflow";
@@ -45,6 +47,20 @@ import { looseSchema } from "#src/orders/loose";
 
 const NAME = "order.loose";
 export const looseEvent = defineEvent(NAME, looseSchema);
+`,
+  [DOCUMENTED]: `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+import { AMOUNT_DOC } from "#src/orders/docs";
+
+export const orderShippedEvent = defineEvent(
+  "order.shipped",
+  z.object({
+    order_id: z.uuid().describe("La commande expédiée"),
+    amount: z.int().describe(AMOUNT_DOC),
+    note: z.string().meta({ description: "Une note" }),
+  }),
+);
 `,
   [CHECKOUT]: `@Workflow({ slug: "checkout", trigger: { type: "http" } })
 export class CheckoutWorkflow {
@@ -341,6 +357,100 @@ describe("the form of an event", () => {
       )
       .toBeVisible();
     expect(formats).toHaveLength(written);
+  });
+
+  it("writes, changes and takes off the documentation of a field of its payload from its popover (G3)", async () => {
+    const formats = formatsKept();
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    const button = payload.getByRole("button", { name: "Documentation de amount" });
+    await button.click(SOON);
+    const popover = screen.getByRole("dialog", { name: "Documentation · amount" });
+    const text = popover.getByRole("textbox", { name: "Documentation de amount" });
+    await text.fill("Le montant, en centimes");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('amount: z.int().positive().describe("Le montant, en centimes"),');
+    // Its first line in the tooltip of its button.
+    await expect
+      .element(button, SOON)
+      .toHaveAttribute("title", "Documentation de amount : Le montant, en centimes");
+
+    // Maj+Entrée goes to the line: a text on two lines is written as a template, in place.
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}TTC{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("amount: z.int().positive().describe(`Le montant, en centimes\nTTC`),");
+    // The first Échap puts back what is typed, the next closes the popover.
+    const written = formats.length;
+    await userEvent.keyboard(" !{Escape}");
+    await expect.element(text).toHaveValue("Le montant, en centimes\nTTC");
+    await expect.element(popover).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => popover.query(), SOON).toBeNull();
+    expect(formats).toHaveLength(written);
+
+    // Emptied, it is taken off.
+    await button.click();
+    await text.fill("");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("amount: z.int().positive(),");
+    await expect.element(button, SOON).toHaveAttribute("title", "Documentation de amount");
+    await userEvent.keyboard("{Escape}");
+
+    // The field of an object in its list, by its path.
+    await payload.getByRole("button", { name: "Documentation de lines[].sku" }).click();
+    await screen
+      .getByRole("dialog", { name: "Documentation · lines[].sku" })
+      .getByRole("textbox")
+      .fill("La référence de l'article");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'lines: z.array(z.object({ sku: z.string().describe("La référence de l\'article") })).min(1),',
+      );
+  });
+
+  it("shows a documentation the code gives, and says why it does not write over one in code (G3)", async () => {
+    const formats = formatsKept();
+    const screen = await renderApp(`${editor}?path=${DOCUMENTED}`);
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    const orderId = payload.getByRole("button", { name: "Documentation de order_id" });
+    await expect
+      .element(orderId, SOON)
+      .toHaveAttribute("title", "Documentation de order_id : La commande expédiée");
+    await orderId.click();
+    await expect
+      .element(
+        screen.getByRole("dialog", { name: "Documentation · order_id" }).getByRole("textbox"),
+      )
+      .toHaveValue("La commande expédiée");
+    await userEvent.keyboard("{Escape}");
+
+    // A constant: shown as it is written, changed in the code only.
+    await payload.getByRole("button", { name: "Documentation de amount" }).click();
+    const amount = screen.getByRole("dialog", { name: "Documentation · amount" });
+    await expect.element(amount.getByText("AMOUNT_DOC", { exact: true })).toBeVisible();
+    await expect
+      .element(amount.getByText("Écrite en code : elle se change dans la vue Code."))
+      .toBeVisible();
+    expect(amount.getByRole("textbox").query()).toBeNull();
+    await userEvent.keyboard("{Escape}");
+
+    // In `.meta(…)`: the reader does not read it, the writer does not write over it.
+    await payload.getByRole("button", { name: "Documentation de note" }).click();
+    const note = screen.getByRole("dialog", { name: "Documentation · note" });
+    await note.getByRole("textbox").fill("Une autre note");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(
+        note.getByText("Sa documentation est écrite en code : elle se change dans la vue Code."),
+        SOON,
+      )
+      .toBeVisible();
+    expect(formats).toEqual([]);
   });
 
   it("draws the name and the type of each field inline, as the cells of its table", async () => {

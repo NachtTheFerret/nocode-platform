@@ -9,6 +9,7 @@ import {
   rememberFile,
   resetPreferences,
   resetTablePreferences,
+  setFluxFolded,
   setPreferences,
   setTablePreferences,
 } from "#src/lib/preferences";
@@ -33,6 +34,20 @@ describe("the preferences", () => {
     expect(DEFAULT_PREFERENCES.secondaryFiles).toBe("dimmed");
     expect(preferencesSchema.parse({ secondaryFiles: "hidden" }).secondaryFiles).toBe("hidden");
     expect(preferencesSchema.parse({ secondaryFiles: "faint" }).secondaryFiles).toBe("dimmed");
+  });
+
+  it("keep what is folded in the Flux of each project, and drop a list that does not read", () => {
+    expect(DEFAULT_PREFERENCES.fluxFolded).toEqual({});
+    expect(
+      preferencesSchema.parse({ fluxFolded: { a: ["chain:wf:api/pay"], b: [3], c: "x" } })
+        .fluxFolded,
+    ).toEqual({ a: ["chain:wf:api/pay"] });
+
+    setFluxFolded("a", ["chain:wf:api/pay"]);
+    setFluxFolded("b", ["group:1"]);
+    expect(getPreferences().fluxFolded).toEqual({ a: ["chain:wf:api/pay"], b: ["group:1"] });
+    setFluxFolded("a", []);
+    expect(getPreferences().fluxFolded).toEqual({ b: ["group:1"] });
   });
 
   it("keep what reads of a stored value, and take the default for the rest", () => {

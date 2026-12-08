@@ -1,32 +1,31 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo } from "react";
 import { z } from "zod";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { Environment, Project } from "#src/api/generated/api.schemas";
 import { usePlace } from "#src/components/environment-state";
-import { FluxCanvas, nudged } from "#src/components/flux/canvas";
-import { FluxList, FluxPanel, pageOf } from "#src/components/flux/details";
-import { choiceOf, fluxGraph, relatedTo } from "#src/components/flux/graph";
-import { GEOMETRY, layoutFlux } from "#src/components/flux/layout";
-import { useFluxPositions } from "#src/components/flux/positions";
+import { ChainDrawer } from "#src/components/flux/chain-drawer";
+import { fluxChains } from "#src/components/flux/chains";
+import { FluxChainsView } from "#src/components/flux/chains-view";
+import { choiceOf, fluxGraph } from "#src/components/flux/graph";
 import { LoadError, Loading, MissingEnvironment, StaleNotice } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { type Crumb, environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
-import { Segmented } from "#src/components/ui/segmented";
 import { UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
-import { COARSE, useMediaQuery, usePhone } from "#src/lib/media";
 import { environmentQuery } from "#src/lib/polling";
 
 const search = z.object({
-  /** What is chosen: `app:<slug>`, `wf:<app>/<slug>`, `event:<name>`, `db`. */
+  /** The workflow chosen, whose drawer is open: `wf:<app>/<slug>`. */
   sel: z.string().optional().catch(undefined),
-  /** The Flux as a list rather than a canvas. */
-  view: z.enum(["list"]).optional().catch(undefined),
+  /** The words of the filter. */
+  q: z.string().optional().catch(undefined),
+  /** The application whose chains alone are shown, by its slug. */
+  app: z.string().optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/projects/$project/environments/$environment/flux/")({
@@ -34,12 +33,9 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
   component: FluxPage,
 });
 
-/** Rows and headers of 44 px on a touch screen, which the layout makes room for. */
-const TOUCH = { ...GEOMETRY, header: 44, row: 44 };
-
 /**
- * The Flux of an environment: its applications, their workflows and the events between them, as
- * each API describes itself; on a canvas, or as a list (always on a phone).
+ * The Flux of an environment (R-flux-chaines): the chains of its workflows, from what starts each
+ * to the last event, as each API describes itself.
  */
 function FluxPage() {
   const params = Route.useParams();
@@ -68,7 +64,6 @@ function FluxPage() {
       </>
     );
   }
-  // A body per place: the boxes moved in one, and the view of its canvas, never show in another.
   return (
     <FluxBody
       key={`${place.projectId}/${place.environmentId}`}
@@ -80,10 +75,7 @@ function FluxPage() {
   );
 }
 
-/**
- * The Flux of an environment that is there: what it reads, and what is drawn of it, computed again
- * only when what it is drawn from changes (not at each move of the pointer over the canvas).
- */
+/** The Flux of an environment that is there: what it reads, and its chains. */
 function FluxBody({
   project,
   environment,
@@ -97,8 +89,6 @@ function FluxBody({
 }) {
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const phone = usePhone();
-  const coarse = useMediaQuery(COARSE);
   const health = useEnvironmentHealth(place);
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
@@ -106,8 +96,6 @@ function FluxBody({
   const workflows = useListEnvironmentWorkflows(place.projectId, place.environmentId, {
     query: { ...environmentQuery, enabled: upOf(health) !== undefined },
   });
-  // Where the viewers of the project left its boxes: moved here at once, saved after.
-  const kept = useFluxPositions(place.projectId);
 
   const graph = useMemo(
     () =>
@@ -120,69 +108,45 @@ function FluxBody({
       }),
     [project.applications, environment, plan.data, workflows.data, health.data],
   );
-  const layout = useMemo(
-    () => layoutFlux(graph, coarse ? TOUCH : GEOMETRY, kept.positions),
-    [graph, coarse, kept.positions],
-  );
-  const selection = query.sel;
-  const choice = useMemo(() => choiceOf(graph, selection), [graph, selection]);
-  const related = useMemo(() => relatedTo(graph, choice), [graph, choice]);
-  const list = phone || query.view === "list";
-  const select = (key: string | undefined) =>
+  const model = useMemo(() => fluxChains(graph), [graph]);
+  const choice = choiceOf(graph, query.sel);
+  // Only a workflow has a drawer: an old link to an application or an event opens none.
+  const row = choice?.kind === "workflow" ? choice.row : undefined;
+  const chosen = row?.key;
+
+  const select = (key: string) =>
     void navigate({ search: (previous) => ({ ...previous, sel: key }) });
-  const open = (key: string) => {
-    const page = pageOf(place, choiceOf(graph, key));
-    if (page) {
-      void navigate(page);
+  const close = useCallback(() => {
+    void navigate({ search: (previous) => ({ ...previous, sel: undefined }) }).then(() => {
+      // Back on the card that opened it, as a dialog gives the focus back.
+      if (chosen) {
+        document
+          .querySelector<HTMLElement>(`[data-flux-card="${CSS.escape(chosen)}"]`)
+          ?.focus({ preventScroll: true });
+      }
+    });
+  }, [navigate, chosen]);
+  // A card chosen by a link (« Le voir dans le flux ») comes into sight.
+  useEffect(() => {
+    if (chosen) {
+      document
+        .querySelector<HTMLElement>(`[data-flux-card="${CSS.escape(chosen)}"]`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-  };
-  const applications = graph.boxes.filter((box) => box.kind !== "database").length;
-  // A box chosen, the database too, moves by a step with the buttons of its panel; none moves while
-  // the layout kept for the project could not be read.
-  const movable = kept.unread ? undefined : kept.move;
-  const chosen =
-    choice?.kind === "application" || choice?.kind === "database" ? choice.box : undefined;
-  const nudge = (dx: number, dy: number) => {
-    const rect = chosen ? layout.boxes.get(chosen.key) : undefined;
-    if (chosen && rect) {
-      kept.move(chosen, nudged(rect, dx, dy));
-    }
-  };
+  }, [chosen]);
 
   return (
     <>
       <PageTitle parts={["Flux", environment.name, project.name]} />
       <PageHeader crumbs={crumbs} environment={environment} />
       <PageBody className="gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <PageHeading>Flux</PageHeading>
-            <p className="text-sm text-muted-foreground">
-              {countOf(applications, "application")} · {countOf(graph.rows.size, "workflow")} ·{" "}
-              {countOf(graph.events.length, "événement")}
-            </p>
-          </div>
-          {!phone && (
-            <Segmented
-              label="Le flux en"
-              size="sm"
-              value={query.view ?? "canvas"}
-              options={[
-                { value: "canvas", label: "Canevas" },
-                { value: "list", label: "Liste" },
-              ]}
-              onChange={(value) =>
-                void navigate({
-                  search: (previous) => ({
-                    ...previous,
-                    view: value === "list" ? "list" : undefined,
-                  }),
-                })
-              }
-            />
-          )}
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <PageHeading>Flux</PageHeading>
+          <p className="text-sm text-muted-foreground">
+            {countOf(model.chains.length, "chaîne")} · {countOf(graph.rows.size, "workflow")} ·{" "}
+            {countOf(graph.events.length, "événement")}
+          </p>
         </div>
-        {/* Always here, empty while the checks go well: the canvas under it is never drawn anew. */}
         <StaleNotice query={health} why={UNVERIFIED}>
           L'état de l'environnement n'a pas pu être relu : le flux est montré tel qu'il était.
         </StaleNotice>
@@ -192,62 +156,49 @@ function FluxBody({
           ) : (
             <Loading>Lecture des descriptions…</Loading>
           )
-        ) : plan.isPending || !kept.loaded ? (
+        ) : plan.isPending ? (
           <Loading>Lecture des descriptions…</Loading>
         ) : graph.boxes.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Aucune application n'est déployée dans {environment.name}.
           </p>
-        ) : list ? (
-          <FluxList graph={graph} place={place} />
+        ) : model.groups.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Aucune API n'est déployée dans {environment.name} : le flux suit les workflows des API.
+          </p>
         ) : (
-          <>
-            <Link
-              to="."
-              search={(previous: Record<string, unknown>) => ({
-                ...previous,
-                view: "list" as const,
-              })}
-              className="sr-only focus:not-sr-only focus:self-start focus:underline"
-            >
-              Lire le flux en liste
-            </Link>
-            <FluxCanvas
-              graph={graph}
-              layout={layout}
-              health={health.data}
-              failed={health.isError}
-              selection={selection}
-              related={related}
-              onSelect={select}
-              onOpen={open}
-              onMove={movable}
-              onReorganize={Object.keys(kept.positions).length > 0 ? kept.reorganize : undefined}
-              unsaved={kept.failed}
-              onRetry={kept.retry}
-              unread={kept.unread}
-              reloading={kept.reloading}
-              onReload={kept.reload}
-            >
-              {selection ? (
-                <FluxPanel
-                  graph={graph}
-                  choice={choice}
-                  health={health.data}
-                  failed={health.isError}
-                  place={place}
-                  onClose={() => select(undefined)}
-                  onNudge={chosen && movable ? nudge : undefined}
-                />
-              ) : (
-                <p className="pointer-events-none absolute top-3 right-3 rounded-md border bg-popover px-3 py-2 text-xs text-muted-foreground shadow-sm">
-                  Choisissez une boîte, un workflow ou un événement pour voir ses liens.
-                </p>
-              )}
-            </FluxCanvas>
-          </>
+          <FluxChainsView
+            model={model}
+            projectId={project.id}
+            words={query.q ?? ""}
+            application={query.app}
+            selected={chosen}
+            onWords={(words) =>
+              void navigate({
+                search: (previous) => ({ ...previous, q: words === "" ? undefined : words }),
+                replace: true,
+              })
+            }
+            onApplication={(slug) =>
+              void navigate({ search: (previous) => ({ ...previous, app: slug }) })
+            }
+            onSelect={select}
+          />
         )}
       </PageBody>
+      {row && (
+        <ChainDrawer
+          row={row}
+          graph={graph}
+          model={model}
+          read={workflows.data?.workflows.find((item) => item.slug === row.slug)}
+          place={place}
+          project={project.slug}
+          branch={environment.branch}
+          onSelect={select}
+          onClose={close}
+        />
+      )}
     </>
   );
 }

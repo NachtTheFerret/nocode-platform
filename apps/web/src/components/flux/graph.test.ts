@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Application, Environment, EnvironmentPlan } from "#src/api/generated/api.schemas";
 
-import { choiceOf, DATABASE, type FluxGraph, fluxGraph, relatedTo } from "./graph";
+import { choiceOf, DATABASE, type FluxGraph, fluxGraph } from "./graph";
 
 type Plan = NonNullable<EnvironmentPlan["applications"][number]["plan"]>;
 type Workflow = Plan["workflows"][number];
@@ -99,11 +99,6 @@ function graphOf(applications: Application[]): FluxGraph {
 
 const graph = graphOf([api, shipping, site]);
 const box = (key: string) => graph.boxes.find((candidate) => candidate.key === key)!;
-const sets = (rows: string[], boxes: string[], events: string[]) => ({
-  rows: new Set(rows),
-  boxes: new Set(boxes),
-  events: new Set(events),
-});
 
 describe("what is chosen in the Flux", () => {
   it("finds what `?sel` names: a workflow, an application, the database, an event", () => {
@@ -145,47 +140,5 @@ describe("what is chosen in the Flux", () => {
     }
     // No API deployed: no database drawn.
     expect(choiceOf(graphOf([site]), DATABASE)).toBeUndefined();
-  });
-
-  it("lights a workflow, the events at its ends and the workflows at their other ends", () => {
-    expect(relatedTo(graph, choiceOf(graph, "wf:api/pay-order"))).toEqual(
-      sets(
-        ["wf:api/pay-order", "wf:shipping/ship-order"],
-        ["app:api", "app:shipping"],
-        ["order.paid"],
-      ),
-    );
-    expect(relatedTo(graph, choiceOf(graph, "wf:shipping/ship-order"))).toEqual(
-      sets(
-        ["wf:shipping/ship-order", "wf:api/pay-order"],
-        ["app:shipping", "app:api"],
-        ["order.paid", "delivered"],
-      ),
-    );
-  });
-
-  it("lights an application with its workflows and theirs, an event with its ends", () => {
-    expect(relatedTo(graph, choiceOf(graph, "app:api"))).toEqual(
-      sets(
-        ["wf:api/pay-order", "wf:shipping/ship-order", "wf:api/nightly"],
-        ["app:api", "app:shipping"],
-        ["order.paid"],
-      ),
-    );
-    expect(relatedTo(graph, choiceOf(graph, "app:site"))).toEqual(sets([], ["app:site"], []));
-    expect(relatedTo(graph, choiceOf(graph, "event:delivered"))).toEqual(
-      sets(["wf:shipping/ship-order"], ["app:shipping"], ["delivered"]),
-    );
-  });
-
-  it("lights the database with the APIs that use it, not the web apps", () => {
-    expect(relatedTo(graph, choiceOf(graph, DATABASE))).toEqual(
-      sets([], [DATABASE, "app:api", "app:shipping"], []),
-    );
-  });
-
-  it("lights nothing, and dims nothing, with no choice", () => {
-    expect(relatedTo(graph, undefined)).toBeUndefined();
-    expect(relatedTo(graph, choiceOf(graph, "wf:api/gone"))).toBeUndefined();
   });
 });

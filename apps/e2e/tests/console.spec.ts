@@ -1,7 +1,7 @@
 import { type Page } from "@playwright/test";
 
 import { ADMIN_KEY, EMISSION, RUN, RUNS } from "#fixtures/data";
-import { fluxProject, SHOP } from "#fixtures/environments";
+import { SHOP } from "#fixtures/environments";
 import { call, cleaning, control } from "#fixtures/platform";
 import { ADMIN_ORIGIN, type Journal } from "#fixtures/servers";
 import { expect, test } from "#tests/fixtures";
@@ -220,61 +220,6 @@ test("makes an environment on its page, tests it, changes it and deletes it", as
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { level: 1, name: "Direct" })).toBeFocused();
     await expect(page.getByRole("heading", { level: 2, name: `${name} 2` })).toHaveCount(0);
-  });
-});
-
-test("keeps a box of the Flux where it was moved, after a reload, until it is put back", async ({
-  page,
-  openConsole,
-}, testInfo) => {
-  // A project of its own: the Flux of the others keeps its layout while their specs run.
-  const name = `Flux déplacé ${testInfo.project.name}`;
-  const forget = async () => {
-    const { projects } = await call<{ projects: { id: string; name: string }[] }>(
-      "GET",
-      "/projects",
-    );
-    for (const project of projects.filter((candidate) => candidate.name === name)) {
-      await call("DELETE", `/projects/${project.id}`);
-    }
-  };
-  await cleaning(forget, async () => {
-    const created = await call<{ id: string; environments: { id: string }[] }>(
-      "POST",
-      "/projects",
-      fluxProject(name),
-    );
-    const saved = async () =>
-      (
-        await call<{ boxes: Record<string, { x: number; y: number }> }>(
-          "GET",
-          `/projects/${created.id}/layout`,
-        )
-      ).boxes;
-    const top = () =>
-      page
-        .getByRole("button", { name: /^Expéditions shipping/ })
-        .evaluate((header) => Number.parseFloat(header.parentElement!.style.top));
-
-    await openConsole(`/projects/${created.id}/environments/${created.environments[0]!.id}/flux`);
-    const before = await top();
-    await page.getByRole("button", { name: /^Expéditions shipping/ }).focus();
-    await page.keyboard.press("Shift+ArrowDown");
-    await page.keyboard.press("Shift+ArrowDown");
-    await page.keyboard.press("Shift+ArrowDown");
-    await expect.poll(saved).not.toEqual({});
-
-    await page.reload();
-    await expect(page.getByRole("button", { name: /^Expéditions shipping/ })).toBeVisible();
-    expect(await top()).toBe(before + 48);
-
-    await page.getByRole("button", { name: "Réorganiser" }).click();
-    await page
-      .getByRole("alertdialog", { name: "Réorganiser le flux ?" })
-      .getByRole("button", { name: "Réorganiser" })
-      .click();
-    await expect.poll(top).toBe(before);
-    await expect.poll(saved).toEqual({});
   });
 });
 

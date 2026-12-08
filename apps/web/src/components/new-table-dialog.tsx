@@ -27,8 +27,7 @@ import { fileName } from "#src/lib/files";
 // « Nouvelle table » (mockup V3-nouvel-element, lot 8 of the big test): its file where the
 // generator writes the tables of a project, whatever the folder chosen, its columns between its
 // key and its date, and its export in the schema drizzle-kit reads. Saved as drafts, all or none.
-// The migration is not written: nothing runs drizzle-kit after a commit yet, so the dialog says
-// how to, rather than the « générée au commit » of the board.
+// Its migration is written by the tool after the commit, as after any commit that changes tables.
 
 const COLUMNS: FieldWords = {
   title: "Colonnes",
@@ -231,10 +230,9 @@ export function NewTableDialog({
               <code className="font-mono break-all">
                 {file.slice(TABLES_FOLDER.length - "tables".length)}
               </code>{" "}
-              et l'exporte dans <code className="font-mono">{fileName(SCHEMA_PATH)}</code>. La
-              migration n'est pas écrite : drizzle-kit l'écrit depuis le schéma, par{" "}
-              <code className="font-mono break-all">pnpm --filter @repo/db db:generate</code>. En
-              brouillon, jusqu'au commit.
+              et l'exporte dans <code className="font-mono">{fileName(SCHEMA_PATH)}</code>. En
+              brouillon, jusqu'au commit ; l'outil écrit alors sa migration avec drizzle-kit, et la
+              commite à son tour.
             </p>
           </div>
         )}

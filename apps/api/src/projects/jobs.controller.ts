@@ -89,7 +89,7 @@ export class JobsController {
     @Query({ schema: jobsQuerySchema }) query: z.output<typeof jobsQuerySchema>,
   ) {
     await this.repositories.existing(projectId);
-    return this.executor.jobs(projectId, query.branch);
+    return this.executor.jobs(projectId, query.branch, query.kind);
   }
 
   @Get("jobs/:jobId")

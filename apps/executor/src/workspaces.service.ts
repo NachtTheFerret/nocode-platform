@@ -521,8 +521,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   /**
    * Writes the migrations of a project's tables with its own drizzle-kit, as `pnpm bootstrap`
    * does on a developer's machine, and commits what it wrote on the branch: the first one after
-   * the starter monorepo, which Dev needs to build. A job in the background, after those before
-   * it; the jobs after it (a deploy of Dev) find the commit.
+   * the starter monorepo, which Dev needs to build, then one after each commit that changes the
+   * tables. A job in the background, after those before it; the jobs after it (the checks, a
+   * deploy of Dev) find the commit.
    */
   async startMigrations(projectId: string, input: MigrationsInput) {
     const branch = branchName(input.branch);
@@ -536,7 +537,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
         install: () => this.install(projectId, work),
-        // drizzle-kit generate reads the schema only: the address is never reached.
+        // drizzle-kit generate reads the schema only: the address is never reached. Its input is
+        // a pipe, never a terminal: it asks nothing, and a change it cannot tell a rename from
+        // (a column gone, another come) stops it with the code 2, the step failed, nothing written.
         generate: () =>
           this.pnpm(
             projectId,

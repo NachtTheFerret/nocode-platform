@@ -472,7 +472,7 @@ describe("a new table", () => {
     await expect
       .element(dialog.getByRole("note"), SOON)
       .toHaveTextContent(
-        "Crée tables/shipments.table.ts et l'exporte dans schema.ts. La migration n'est pas écrite : drizzle-kit l'écrit depuis le schéma, par pnpm --filter @repo/db db:generate. En brouillon, jusqu'au commit.",
+        "Crée tables/shipments.table.ts et l'exporte dans schema.ts. En brouillon, jusqu'au commit ; l'outil écrit alors sa migration avec drizzle-kit, et la commite à son tour.",
       );
 
     await dialog.getByRole("button", { name: "Créer" }).click();

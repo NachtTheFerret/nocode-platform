@@ -1759,3 +1759,140 @@ describe("the checks of the branch", () => {
     await expect.element(screen.getByText(/^Vérifications réussies/)).toBeVisible();
   });
 });
+describe("the migration of the tables", () => {
+  type StepName = "checkout" | "install" | "generate" | "commit";
+  const step = (name: StepName, status: string, output = "", exitCode?: number) => ({
+    name,
+    status,
+    startedAt: "2026-11-15T10:00:00.000Z",
+    endedAt: status === "running" || status === "pending" ? null : "2026-11-15T10:01:00.000Z",
+    exitCode: exitCode ?? (status === "failed" ? 1 : status === "passed" ? 0 : null),
+    output,
+  });
+  const migration = (status: string, steps: ReturnType<typeof step>[]) => ({
+    id: "0198f0b2-0000-7000-8000-0000000000bb",
+    kind: "migrations",
+    branch: "main",
+    commit: HEAD,
+    status,
+    createdAt: "2026-11-15T10:00:00.000Z",
+    startedAt: "2026-11-15T10:00:00.000Z",
+    endedAt: status === "running" ? null : "2026-11-15T10:01:00.000Z",
+    steps,
+  });
+  /**
+   * The jobs of each kind: no checks, and the migrations given. « Vérifier » reads them again, as
+   * a commit does.
+   */
+  const jobsOf = (migrations: () => ReturnType<typeof migration>[]) => [
+    http.get("*/projects/:projectId/repository/jobs", ({ request }) =>
+      HttpResponse.json({
+        jobs: new URL(request.url).searchParams.get("kind") === "migrations" ? migrations() : [],
+      }),
+    ),
+    http.post("*/projects/:projectId/repository/checks", () =>
+      HttpResponse.json({ ...migration("queued", []), kind: "checks" }, { status: 202 }),
+    ),
+  ];
+
+  it("says nothing before the first one, then follows it to its commit", async () => {
+    resetDrafts();
+    let migrations: ReturnType<typeof migration>[] = [];
+    worker.use(...jobsOf(() => migrations));
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByText("Aucune vérification sur cette branche.")).toBeVisible();
+    expect(document.body.textContent).not.toContain("Migration");
+
+    // As a commit that changed the tables starts it: read again while it runs.
+    migrations = [
+      migration("running", [
+        step("checkout", "passed"),
+        step("install", "passed"),
+        step("generate", "running"),
+        step("commit", "pending"),
+      ]),
+    ];
+    await screen.getByRole("button", { name: "Vérifier" }).click();
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "Migration de la base en cours" }))
+      .toHaveTextContent("Migration de la base en cours : migrations (drizzle-kit)");
+    migrations = [
+      migration("passed", [
+        step("checkout", "passed"),
+        step("install", "passed"),
+        step("generate", "passed"),
+        step(
+          "commit",
+          "passed",
+          "packages/db/migrations/20261208_shipments/migration.sql\nCommit 4f5e6d7c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e\n",
+        ),
+      ]),
+    ];
+    await expect
+      .element(screen.getByText(/^Migration de la base commitée : 4f5e6d7/), { timeout: 5000 })
+      .toBeVisible();
+  });
+
+  it("says what drizzle-kit could not tell a rename from, and what to do", async () => {
+    resetDrafts();
+    const output = [
+      "+ shipper column will be created",
+      "missing_hints: 1 unresolved decisions",
+      "",
+      "1. Rename or create  —  column  public.shipments.shipper",
+      "   Add to --hints:",
+      "Re-run with --hints '<json-array>'. Exit code 2.",
+    ].join("\n");
+    worker.use(
+      ...jobsOf(() => [
+        migration("failed", [
+          step("checkout", "passed"),
+          step("install", "passed"),
+          step("generate", "failed", output, 2),
+          step("commit", "skipped"),
+        ]),
+      ]),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByText("Migration refusée")).toBeVisible();
+    await expect
+      .element(screen.getByText(/^drizzle-kit ne peut pas savoir/))
+      .toHaveTextContent(
+        "drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts : la colonne shipments.shipper. Écrivez cette migration sur votre poste (pnpm --filter @repo/db db:generate), puis commitez-la.",
+      );
+    await screen.getByRole("button", { name: "Voir le détail de la migration" }).click();
+    const dialog = screen.getByRole("dialog", { name: "Migration de la base sur main" });
+    await expect.element(dialog.getByText(/Rename or create/)).toBeVisible();
+  });
+
+  it("says a migration with nothing to write, and one that failed otherwise", async () => {
+    resetDrafts();
+    let migrations = [
+      migration("passed", [
+        step("checkout", "passed"),
+        step("install", "passed"),
+        step("generate", "passed"),
+        step("commit", "passed", "No new migration\n"),
+      ]),
+    ];
+    worker.use(...jobsOf(() => migrations));
+    const screen = await renderApp(editor);
+    await expect
+      .element(screen.getByText(/^Base à jour : aucune migration à écrire/))
+      .toBeVisible();
+
+    migrations = [
+      migration("failed", [
+        step("checkout", "passed"),
+        step("install", "failed", "ERR_PNPM_FETCH_404 nope@1.0.0"),
+        step("generate", "skipped"),
+        step("commit", "skipped"),
+      ]),
+    ];
+    await screen.getByRole("button", { name: "Vérifier" }).click();
+    await expect
+      .element(screen.getByText("Migration en échec : installation (pnpm install)"))
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("drizzle-kit ne peut pas savoir");
+  });
+});

@@ -4876,6 +4876,121 @@ describe("the checks of a project", () => {
     );
   });
 
+  /** Commits a new file on main, as the editor saves and commits it. */
+  async function commitNew(id: string, head: string, path: string) {
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({ branch: "main", path, content: "x\n", base: head, baseSha: null })
+      .expect(200);
+    const { body } = await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({
+        branch: "main",
+        message: "m",
+        author: { name: "Ada", email: "ada@example.com" },
+        paths: [path],
+      })
+      .expect(201);
+    return body.commit as string;
+  }
+
+  it("writes the migration of the tables a commit changed, by the tool, before its checks", async () => {
+    const { id, head } = await started();
+    const asked = vi.spyOn(executor, "startMigrations");
+    onTestFinished(() => asked.mockRestore());
+    // The first migration, asked when the repository was made, is not this one.
+    const before = executor.migrations.length;
+
+    const commit = await commitNew(id, head, "packages/db/src/tables/shipments.table.ts");
+
+    await vi.waitFor(() =>
+      expect(executor.calls.some((call) => call.action === "startChecks")).toBe(true),
+    );
+    expect(asked).toHaveBeenCalledWith(id, {
+      branch: "main",
+      message: `chore: migration de la base (${commit.slice(0, 7)})`,
+      author: { name: "Outil no-code", email: "nocode@localhost" },
+      token: undefined,
+    });
+    expect(executor.migrations.slice(before)).toEqual([{ projectId: id, branch: "main" }]);
+    // Asked before the checks: the executor runs them in that order, the checks reading the
+    // branch with its migration.
+    const order = executor.calls
+      .map((call) => call.action)
+      .filter((action) => action === "startMigrations" || action === "startChecks");
+    expect(order.slice(-2)).toEqual(["startMigrations", "startChecks"]);
+
+    // Listed apart from the checks.
+    const { body: migrations } = await api()
+      .get(`/projects/${id}/repository/jobs`)
+      .query({ branch: "main", kind: "migrations" })
+      .expect(200);
+    expect(migrations.jobs[0]).toMatchObject({ kind: "migrations", branch: "main" });
+    const { body: checks } = await api()
+      .get(`/projects/${id}/repository/jobs`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(checks.jobs.map((job: { kind: string }) => job.kind)).toEqual(["checks"]);
+    await api()
+      .get(`/projects/${id}/repository/jobs`)
+      .query({ branch: "main", kind: "deploys" })
+      .expect(400);
+  });
+
+  it("writes it after a change of the schema too, and never after one that leaves both", async () => {
+    const { id, head } = await started();
+    const before = executor.migrations.length;
+
+    await commitNew(id, head, "packages/db/src/tables.md");
+    await vi.waitFor(() =>
+      expect(executor.calls.some((call) => call.action === "startChecks")).toBe(true),
+    );
+    expect(executor.migrations.length).toBe(before);
+
+    const schema = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "packages/db/src/schema.ts" })
+      .expect(200);
+    const now = executor.workspaces.get(id)!.branches.get("main")!;
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({
+        branch: "main",
+        path: "packages/db/src/schema.ts",
+        content: `${schema.body.content}export * from "./tables/shipments.table";\n`,
+        base: now,
+        baseSha: schema.body.sha,
+      })
+      .expect(200);
+    await api()
+      .post(`/projects/${id}/repository/commits`)
+      .send({
+        branch: "main",
+        message: "m",
+        author: { name: "Ada", email: "ada@example.com" },
+        paths: ["packages/db/src/schema.ts"],
+      })
+      .expect(201);
+    await vi.waitFor(() => expect(executor.migrations.length).toBe(before + 1));
+  });
+
+  it("checks the commit even when its migration cannot start, and logs why", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    const { id, head } = await started();
+    const failed = vi.spyOn(executor, "startMigrations").mockRejectedValueOnce(new Error("down"));
+    onTestFinished(() => failed.mockRestore());
+
+    await commitNew(id, head, "packages/db/src/tables/shipments.table.ts");
+
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(`Migrations of ${id} on main not started: down`),
+    );
+    await vi.waitFor(() =>
+      expect(executor.calls.some((call) => call.action === "startChecks")).toBe(true),
+    );
+  });
+
   it("starts the checks of a branch when asked, and refuses what is not there", async () => {
     const { id } = await started();
     const { body } = await api()

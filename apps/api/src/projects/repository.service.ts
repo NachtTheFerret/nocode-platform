@@ -371,6 +371,21 @@ export class RepositoryService {
     return this.executor.commit(projectId, { ...input, token: this.token(row) });
   }
 
+  /**
+   * Writes the migrations of a branch with the project's own drizzle-kit, and commits them by the
+   * tool, in the background: after a commit that changed its tables. drizzle-kit asks nothing
+   * there: a change it cannot tell a rename from (a column gone, another come) fails the job.
+   */
+  async startMigrations(projectId: string, branch: string, message: string) {
+    const row = await this.existing(projectId);
+    return this.executor.startMigrations(projectId, {
+      branch,
+      message,
+      author: PLATFORM_AUTHOR,
+      token: this.token(row),
+    });
+  }
+
   async createBranch(projectId: string, body: z.output<typeof newBranchSchema>) {
     const row = await this.existing(projectId);
     return this.executor.createBranch(projectId, { ...body, token: this.token(row) });

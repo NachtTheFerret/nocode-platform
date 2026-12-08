@@ -300,7 +300,13 @@ function DatabasePage() {
             {
               value: "mcd",
               label: "MCD",
-              content: tables((described) => <McdView tables={described} />),
+              content: tables((described) => (
+                <McdView
+                  tables={described}
+                  project={project.slug}
+                  branch={environment.branch ?? undefined}
+                />
+              )),
             },
             {
               value: "engine",

@@ -268,6 +268,34 @@ describe("the database of an environment", () => {
     expect(asked).toEqual([]);
   });
 
+  it("leads from the MCD to the editor, on the branch the environment follows", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) => ({
+              ...environment,
+              branch: "release",
+            })),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(`${page}?tab=mcd`);
+
+    await expect
+      .element(screen.getByRole("link", { name: "Modifier dans l'éditeur" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=release");
+    await expect
+      .element(
+        screen.getByText(
+          "Le schéma se change dans l'éditeur, sur ses tables : la migration part au commit.",
+        ),
+      )
+      .toBeVisible();
+  });
+
   it("says on its data too when no API answers", async () => {
     worker.use(
       getReadEnvironmentHealthMockHandler(

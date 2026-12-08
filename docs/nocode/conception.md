@@ -657,7 +657,27 @@ La maquette finale (60 écrans) passe avant le développement.
    - le statut « bloqué : version absente » ;
    - les refus restés ouverts : une route à paramètre qui en capte une autre, une colonne retirée qu'une ancienne version utilise.
 10. Les fonctions et les appels de workflows, qui changent le moteur ; la page Base de données (données, MCD) et les événements de table.
-11. Plus tard :
+11. Les routes d'API, demandées par le propriétaire le 8 décembre 2026, à la façon de Xano. Une route
+    se crée et se modifie dans l'éditeur sans workflow, pour un `GET` ou un `PATCH` simple, et sans
+    workflow à une seule étape pour la porter :
+    - c'est une méthode du contrôleur de son module (`@Get(":id")`, `@Patch(":id")`), là où une route
+      de workflow appelle `this.workflows.run(…)` ;
+    - sa méthode et son chemin, ses paramètres de chemin, sa requête et son corps, validés par zod
+      dans le tableau de champs de G3, puis sa réponse ;
+    - son corps, ce sont des actions, comme une fonction : Lire, Insérer, Mettre à jour (la partie
+      connue de Drizzle), un appel HTTP, et une action « Code » pour le reste ; pas d'étapes, car
+      une route n'est pas durable et rien ne s'y rejoue ;
+    - elle peut appeler une fonction, comme du code ordinaire hors d'un run ;
+    - elle peut appeler un workflow : en lancer un sans attendre, par l'événement qui le déclenche, ou
+      exécuter un workflow HTTP et rendre son résultat (`this.workflows.run`), puisqu'un workflow
+      durable ne s'attend pas dans une requête (ADR 0019).
+
+    À trancher avant de la construire :
+    - une route n'a pas de run : ce que la console en montre (ses erreurs, ses durées) ;
+    - qui peut l'appeler (une garde, une clé) ;
+    - les réponses qu'elle dit d'elle-même : 404 quand la ligne lue manque, 400 pour un corps refusé.
+
+12. Plus tard :
     - GitHub et GitLab par leur API (PR, webhooks, branches protégées), avec l'historique ;
     - l'ouverture aux utilisateurs et leurs comptes ;
     - les valeurs d'env dans l'outil ;

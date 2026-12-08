@@ -12,7 +12,7 @@ export const Route = createFileRoute("/projects/$project/environments/$environme
   component: EnvironmentSettingsPage,
 });
 
-/** The settings of an environment: its name, what it deploys of each application, its deletion. */
+/** The settings of an environment: its name, what it deploys of each application. */
 function EnvironmentSettingsPage() {
   const params = Route.useParams();
   const { projects, project, environment, missing, place } = usePlace(

@@ -8,6 +8,7 @@ import {
   GitCommitHorizontal,
   LoaderCircle,
   SquareFunction,
+  Table,
   Workflow,
   Zap,
 } from "lucide-react";
@@ -275,6 +276,7 @@ export function EditorHome({
   onNewWorkflow,
   onNewFunction,
   onNewEvent,
+  onNewTable,
 }: {
   project: Project;
   workspace: { defaultBranch: string; branches: { name: string }[] };
@@ -291,6 +293,7 @@ export function EditorHome({
   onNewWorkflow: () => void;
   onNewFunction: () => void;
   onNewEvent: () => void;
+  onNewTable: () => void;
 }) {
   const recent = usePreference((preferences) => preferences.recentFiles[project.id]) ?? [];
   const following = project.environments
@@ -477,6 +480,9 @@ export function EditorHome({
                 </Button>
                 <Button variant="outline" size="sm" disabled={creationRefused} onClick={onNewEvent}>
                   <Zap aria-hidden /> Nouvel événement
+                </Button>
+                <Button variant="outline" size="sm" disabled={creationRefused} onClick={onNewTable}>
+                  <Table aria-hidden /> Nouvelle table
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">

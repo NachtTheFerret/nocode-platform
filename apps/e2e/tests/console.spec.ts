@@ -169,6 +169,10 @@ test("an environment of revision 0 says what it does not give, and shows its run
   // Its counts are those of all its runs, since the start.
   await expect(page.getByText("Échoués, depuis le début")).toBeVisible();
   await openConsole(paths.database("old"));
+  await expect(page.getByRole("tabpanel", { name: "Données" })).toContainText(
+    "Le projet ne donne pas ses tables : il sert la révision 0 de l'API d'administration.",
+  );
+  await openConsole(`${paths.database("old")}?tab=engine`);
   await expect(page.getByRole("region", { name: "Moteur" })).toContainText(
     "il sert la révision 0 de l'API d'administration",
   );
@@ -268,4 +272,30 @@ test("filters the runs of a project of revision 3 in words, and saves the query 
     ]);
     await expect(bar).toHaveValue("");
   });
+});
+
+test("reads the rows of a table of revision 6 page by page, and draws the tables", async ({
+  page,
+  paths,
+  openConsole,
+}) => {
+  await openConsole(paths.fluxDatabase());
+  // The first table by name, then the orders.
+  await expect(page.getByRole("table", { name: "Lignes de categories" })).toContainText("Maison");
+  await page.getByRole("combobox", { name: "Table" }).selectOption("orders");
+  const pages = page.getByRole("navigation", { name: "Pages de lignes" });
+  await expect(pages).toContainText(/^120 lignes · page 1 sur 3/);
+  await pages.getByRole("button", { name: "Page suivante" }).click();
+  await expect(pages).toContainText(/^120 lignes · page 2 sur 3/);
+  await expect(page.getByRole("table", { name: "Lignes de orders" })).toContainText(
+    "01a1c9f4-2e18-7a3b-9c41-000000000050",
+  );
+
+  await page.getByRole("tab", { name: "MCD" }).click();
+  const relations = page.getByRole("region", { name: "Relations" });
+  await expect(relations).toContainText("orders.product_id → products.id · 1 à N");
+  await expect(relations).toContainText("categories.parent_id → categories.id · 1 à N");
+  // Back to the data: the same page of the same table.
+  await page.getByRole("tab", { name: "Données" }).click();
+  await expect(pages).toContainText(/^120 lignes · page 2 sur 3/);
 });

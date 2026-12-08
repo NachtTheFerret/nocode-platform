@@ -88,11 +88,15 @@ export const applicationLink = ({ project, environment }: EnvironmentSlugs, app:
     params: { project, environment, app },
   });
 
-/** The database of an environment: its engine, its clock, the APIs that use it. */
-export const databaseLink = ({ project, environment }: EnvironmentSlugs) =>
+/**
+ * The database of an environment, on one of its tabs: its rows (Données, by default), its MCD, or
+ * its engine with its clock and the APIs that read it.
+ */
+export const databaseLink = ({ project, environment }: EnvironmentSlugs, tab?: "mcd" | "engine") =>
   linkOptions({
     to: "/projects/$project/environments/$environment/database",
     params: { project, environment },
+    search: tab === undefined ? {} : { tab },
   });
 
 /** The Flux of an environment, a workflow chosen in it, or its chains filtered. */

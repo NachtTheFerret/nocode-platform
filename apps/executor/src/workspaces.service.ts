@@ -81,8 +81,15 @@ export type SearchRequest = SearchQuery & {
 
 export type RemoteInput = { url: string; token?: string | undefined };
 
-/** A step of a job: an exit code other than 0 is an answer (it failed), not an error. */
-type StepRun = () => Promise<{ exitCode: number; output: string }>;
+/**
+ * A step of a job: an exit code other than 0 is an answer (it failed), not an error. It may tell
+ * `live` what its command writes as it comes, which the job shows until the step ends; then the
+ * output it resolves with takes its place.
+ */
+type StepRun = (live: Live) => Promise<{ exitCode: number; output: string }>;
+
+/** Hears what a step's command writes as it comes. */
+type Live = (text: string) => void;
 
 /** A language server of a project: counted once asked for, its process known once it runs. */
 type LanguageServerSlot = { server: ChildProcess | undefined };
@@ -413,8 +420,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     void this.locks.run(`${projectId}#work`, () =>
       this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
-        install: () => this.install(projectId, work),
-        checks: () => this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean)),
+        install: (live) => this.install(projectId, work, live),
+        checks: (live) =>
+          this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean), {}, live),
       }),
     );
     return job;
@@ -453,7 +461,12 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       try {
         const run = runs[step.name];
         if (!run) throw new Error(`No step ${step.name}`);
-        const { exitCode, output } = await run();
+        // The end of what it wrote so far, for whoever reads the job meanwhile: the last lines
+        // of an install show where it is.
+        const live: Live = (text) => {
+          if (step.status === "running") step.output = tail(step.output + text);
+        };
+        const { exitCode, output } = await run(live);
         step.exitCode = exitCode;
         step.output = output;
         step.status = exitCode === 0 ? "passed" : "failed";
@@ -490,12 +503,14 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   }
 
   /** `pnpm install` in a folder, with the project's own store. */
-  private install(projectId: string, folder: string) {
-    return this.pnpm(projectId, folder, [
-      "install",
-      "--store-dir",
-      join(this.home(projectId), ".pnpm-store"),
-    ]);
+  private install(projectId: string, folder: string, live?: Live) {
+    return this.pnpm(
+      projectId,
+      folder,
+      ["install", "--store-dir", join(this.home(projectId), ".pnpm-store")],
+      {},
+      live,
+    );
   }
 
   /**
@@ -507,6 +522,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     work: string,
     args: string[],
     extra: Record<string, string> = {},
+    live?: Live,
   ) {
     const home = this.home(projectId);
     const account = await this.isolation.account(projectId, home);
@@ -522,6 +538,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         maxOutput: 64 * 1024 * 1024,
         accept: () => true,
         signal: this.abortSignal(projectId),
+        ...(live ? { onOutput: live } : {}),
         env: {
           HOME: home,
           CI: "true",
@@ -554,11 +571,11 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     void this.locks.run(`${projectId}#work`, () =>
       this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
-        install: () => this.install(projectId, work),
+        install: (live) => this.install(projectId, work, live),
         // Its input is a pipe, never a terminal: drizzle-kit asks nothing. A change it cannot
         // tell a rename from (a column gone, another come), with no answer given, stops it with
         // its report, the step failed, nothing written: the job then holds what it asked.
-        generate: async () => {
+        generate: async (live) => {
           const run = await this.pnpm(
             projectId,
             work,
@@ -568,6 +585,7 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
               ...hintArguments(input.hints),
             ],
             GENERATE_ENV,
+            live,
           );
           if (run.exitCode !== 0 && stoppedForAnswers(run.output)) {
             const questions = await this.migrationQuestions(projectId, work, input.hints ?? []);
@@ -894,18 +912,24 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         await this.ensureBranch(projectId, built.branch, token);
         return this.checkout(projectId, job, folder);
       },
-      install: built.apps.length === 0 ? nothing : () => this.install(projectId, folder),
+      install: built.apps.length === 0 ? nothing : (live) => this.install(projectId, folder, live),
       build:
         built.apps.length === 0
           ? nothing
-          : () =>
-              this.pnpm(projectId, folder, [
-                "turbo",
-                "run",
-                "build",
-                ...built.apps.map((app) => `--filter=${app.id}`),
-                "--output-logs=errors-only",
-              ]),
+          : (live) =>
+              this.pnpm(
+                projectId,
+                folder,
+                [
+                  "turbo",
+                  "run",
+                  "build",
+                  ...built.apps.map((app) => `--filter=${app.id}`),
+                  "--output-logs=errors-only",
+                ],
+                {},
+                live,
+              ),
       database: async () => {
         const name = projectUser(projectId);
         await this.devBackends.ensure(name, {

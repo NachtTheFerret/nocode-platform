@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 import { hasConsole } from "#src/windows-console";
 
@@ -30,6 +31,11 @@ export type CommandOptions = {
    * error, unless it failed or was stopped itself; its `stdout` is what was left unread.
    */
   converse?: (command: Conversation) => Promise<void>;
+  /**
+   * Hears what the command writes on either output as it comes, decoded: a job shows the end of
+   * it while its step runs. What the command resolves with is the same with it or without.
+   */
+  onOutput?: (text: string) => void;
 };
 
 /** What a conversation tells a command, and reads of its answers as they come. */
@@ -196,6 +202,12 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
     let stopped: StopReason | undefined;
     let settled = false;
     let grace: NodeJS.Timeout | undefined;
+    // One decoder per output: a character split between two chunks comes whole.
+    const heard = options.onOutput && {
+      tell: options.onOutput,
+      out: new StringDecoder("utf8"),
+      err: new StringDecoder("utf8"),
+    };
 
     /** Kills the command and every process of its group; only itself where there is none. */
     const killAll = () => {
@@ -274,10 +286,12 @@ export function runCommand(bin: string, args: string[], options: CommandOptions)
         return;
       }
       out.push(chunk);
+      if (heard) heard.tell(heard.out.write(chunk));
     });
     child.stderr.on("data", (chunk: Buffer) => {
       // Enough to explain a failure, never the whole of a long log.
       if (err.length < 16_384) err += chunk.toString("utf8");
+      if (heard) heard.tell(heard.err.write(chunk));
     });
     child.on("error", (error) => settle(() => reject(error)));
     child.on("exit", (code) => {

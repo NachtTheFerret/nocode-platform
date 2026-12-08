@@ -110,6 +110,34 @@ describe("runCommand", () => {
     });
   });
 
+  it("tells what the command writes as it comes, both outputs, a character split in two whole", async () => {
+    const heard: string[] = [];
+    const before = Promise.withResolvers<void>();
+    // It writes, the first byte of « é » apart from the second, then waits for a line before its
+    // end: what was heard by then came while it ran.
+    const script =
+      'process.stdout.write("un\\n"); process.stderr.write("deux\\n");\n' +
+      "process.stdout.write(Buffer.from([0xc3]));\n" +
+      "setTimeout(() => process.stdout.write(Buffer.from([0xa9, 10])), 50);\n" +
+      'require("node:readline").createInterface({ input: process.stdin }).once("line", () => { console.log("trois"); process.exit(0); });\n';
+    const { stdout, stderr } = await node(script, {
+      onOutput: (text) => {
+        heard.push(text);
+        const all = heard.join("");
+        if (["un\n", "deux\n", "é\n"].every((part) => all.includes(part))) before.resolve();
+      },
+      converse: async (command) => {
+        await before.promise;
+        command.write("go\n");
+      },
+    });
+    expect(heard.join("")).toContain("trois\n");
+    expect(heard.join("")).not.toContain("�");
+    // What it resolves with is as without a listener.
+    expect(stdout.toString()).toBe("un\né\ntrois\n");
+    expect(stderr).toBe("deux\n");
+  });
+
   it("fails with the exit code and the end of the error output", async () => {
     const error = await node("console.error('boom'); process.exit(3)").catch((caught) => caught);
     expect(error).toBeInstanceOf(CommandError);

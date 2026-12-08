@@ -33,10 +33,10 @@ import { POLL_MS } from "#src/lib/polling";
 import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
-type Health = { data: EnvironmentHealth | undefined; failed: boolean };
+export type Health = { data: EnvironmentHealth | undefined; failed: boolean };
 
 /** The health of each environment of a project, read at the pace of the sidebar. */
-function useHealths(project: Project): Health[] {
+export function useHealths(project: Project): Health[] {
   return useQueries({
     queries: project.environments.map((environment) =>
       getReadEnvironmentHealthQueryOptions(project.id, environment.id, {

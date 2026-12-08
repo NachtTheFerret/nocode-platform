@@ -166,6 +166,7 @@ async function focusShows(page: Page) {
 const TABBED: PageName[] = [
   "home",
   "settings",
+  "monitoring",
   "project settings",
   "project editor settings",
   "project repository settings",

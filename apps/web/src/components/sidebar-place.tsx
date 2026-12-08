@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { Link, type LinkProps, useParams } from "@tanstack/react-router";
 import {
+  Activity,
   AppWindow,
   Check,
   ChevronsUpDown,
@@ -38,6 +39,7 @@ import {
   eventsLink,
   fluxLink,
   homeLink,
+  monitoringLink,
   newProjectLink,
   overviewLink,
   placeOf,
@@ -95,8 +97,8 @@ export function useSidebarPlace() {
 }
 
 /**
- * The places of the sidebar: the project, chosen in a menu; its overview; the pages of its
- * environment; its applications, each in the state it is in there.
+ * The places of the sidebar: the project, chosen in a menu; its overview, its monitoring; the
+ * pages of its environment; its applications, each in the state it is in there.
  */
 export function SidebarPlace({ rail }: { rail: boolean }) {
   const { list, project, environment } = useSidebarPlace();
@@ -113,6 +115,12 @@ export function SidebarPlace({ rail }: { rail: boolean }) {
         exact
         icon={<FolderOpen aria-hidden />}
         label="Vue du projet"
+        rail={rail}
+      />
+      <PlaceLink
+        link={monitoringLink(project.slug)}
+        icon={<Activity aria-hidden />}
+        label="Monitoring"
         rail={rail}
       />
       <PlaceLink

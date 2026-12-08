@@ -1,4 +1,9 @@
+import { Link } from "@tanstack/react-router";
+import { CodeXml } from "lucide-react";
+
 import type { AdminTablesTablesItem } from "#src/api/generated/api.schemas";
+import { buttonVariants } from "#src/components/ui/button";
+import { projectEditorLink } from "#src/lib/links";
 import {
   BOX_WIDTH,
   type Diagram,
@@ -132,9 +137,20 @@ function TableBox({ placed }: { placed: PlacedTable }) {
 /**
  * The tables of the code and their relations, drawn: a table pointed at stands left of those that
  * point at it. The lines are drawn only: each relation is also said in a list under the diagram,
- * which a screen reader reads.
+ * which a screen reader reads. The schema is changed in the editor, on its tables, where the
+ * migration is made at the commit (ADR 0020): a link leads there, on the branch of the environment.
  */
-export function McdView({ tables }: { tables: readonly AdminTablesTablesItem[] }) {
+export function McdView({
+  tables,
+  project,
+  branch,
+}: {
+  tables: readonly AdminTablesTablesItem[];
+  /** The slug of the project, whose editor the link opens. */
+  project: string;
+  /** The branch of the environment; its default branch when it follows none. */
+  branch: string | undefined;
+}) {
   const diagram: Diagram = diagramOf(tables);
   const byName = new Map(diagram.tables.map((placed) => [placed.table.name, placed]));
   const width = diagram.width + MARGIN * 2 + LOOP * 2;
@@ -215,6 +231,17 @@ export function McdView({ tables }: { tables: readonly AdminTablesTablesItem[] }
           </ul>
         )}
       </section>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
+        <p className="text-sm text-muted-foreground">
+          Le schéma se change dans l'éditeur, sur ses tables : la migration part au commit.
+        </p>
+        <Link
+          {...projectEditorLink(project, { branch })}
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+        >
+          <CodeXml aria-hidden /> Modifier dans l'éditeur
+        </Link>
+      </div>
     </div>
   );
 }

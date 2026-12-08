@@ -71,6 +71,7 @@ const tablesResponse = z
             notNull: z.boolean(),
             hasDefault: z.boolean(),
             primaryKey: z.boolean(),
+            values: z.array(z.string()).optional(),
           }),
         ),
         primaryKey: z.array(z.string()),

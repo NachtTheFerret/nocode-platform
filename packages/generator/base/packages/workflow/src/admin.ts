@@ -30,9 +30,9 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 6;
+export const ADMIN_REVISION = 7;
 
-/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5 and 6. */
+/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6 and 7. */
 export const ADMIN_FEATURES = [
   "meta",
   "workflows.counts",
@@ -50,6 +50,8 @@ export const ADMIN_FEATURES = [
   "test",
   // Revision 6: the data, the tables of the code read and written (`/admin/v1/tables`).
   "tables",
+  // Revision 7: the values a column takes, where its code lists them (an enum).
+  "tables.values",
 ] as const;
 
 /** At most this many emissions in a page of the test mode. */

@@ -4,7 +4,16 @@ import type { INestApplication } from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { wfRuns } from "@repo/workflow/tables";
 import { sql } from "drizzle-orm";
-import { integer, jsonb, primaryKey, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  integer,
+  jsonb,
+  pgEnum,
+  primaryKey,
+  snakeCase,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -38,7 +47,13 @@ const pairs = snakeCase.table(
   { x: integer().notNull(), y: integer().notNull() },
   (table) => [primaryKey({ columns: [table.x, table.y] })],
 );
-const lines = snakeCase.table("admin_probe_lines", { line: text() });
+const mood = pgEnum("admin_probe_mood", ["calm", "busy"]);
+const lines = snakeCase.table("admin_probe_lines", {
+  line: text(),
+  // An enum as the generator writes one of a definition, and one of Postgres.
+  kind: text({ enum: ["short", "long"] }),
+  mood: mood(),
+});
 
 const PARENT = "01900000-0000-7000-8000-000000000001";
 const OTHER_PARENT = "01900000-0000-7000-8000-000000000002";
@@ -74,6 +89,8 @@ describe("the data of the admin API", () => {
       drop table if exists admin_probe_items, admin_probe_parents, admin_probe_pairs,
         admin_probe_lines
     `);
+    await db.execute(sql`drop type if exists admin_probe_mood`);
+    await db.execute(sql`create type admin_probe_mood as enum ('calm', 'busy')`);
     await db.execute(sql`
       create table admin_probe_parents (id uuid primary key default uuidv7(), name text not null)
     `);
@@ -90,7 +107,9 @@ describe("the data of the admin API", () => {
     await db.execute(
       sql`create table admin_probe_pairs (x integer not null, y integer not null, primary key (x, y))`,
     );
-    await db.execute(sql`create table admin_probe_lines (line text)`);
+    await db.execute(
+      sql`create table admin_probe_lines (line text, kind text, mood admin_probe_mood)`,
+    );
     await db.execute(sql`
       insert into admin_probe_parents (id, name) values
         (${PARENT}::uuid, 'Chaises'), (${OTHER_PARENT}::uuid, 'Tables')
@@ -116,6 +135,7 @@ describe("the data of the admin API", () => {
       .execute(
         sql`drop table if exists admin_probe_items, admin_probe_parents, admin_probe_pairs, admin_probe_lines`,
       );
+    await app.get<Db>(DB).execute(sql`drop type if exists admin_probe_mood`);
     await app.close();
   });
 
@@ -161,6 +181,31 @@ describe("the data of the admin API", () => {
     // A key of two columns, and none.
     expect(body.tables[2].primaryKey).toEqual(["x", "y"]);
     expect(body.tables[1].primaryKey).toEqual([]);
+  });
+
+  it("gives the values a column takes where its code lists them (revision 7)", async () => {
+    const { body } = await get("/admin/v1/tables").expect(200);
+
+    // Only there: a column with no list has no `values`.
+    expect(body.tables[1].columns).toEqual([
+      { name: "line", type: "text", notNull: false, hasDefault: false, primaryKey: false },
+      {
+        name: "kind",
+        type: "text",
+        notNull: false,
+        hasDefault: false,
+        primaryKey: false,
+        values: ["short", "long"],
+      },
+      {
+        name: "mood",
+        type: "admin_probe_mood",
+        notNull: false,
+        hasDefault: false,
+        primaryKey: false,
+        values: ["calm", "busy"],
+      },
+    ]);
   });
 
   it("reads a page of rows, sorted by a column then by the key, with how many there are", async () => {

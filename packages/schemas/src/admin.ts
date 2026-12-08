@@ -46,6 +46,8 @@ export const ADMIN_FEATURES = [
   "test",
   // Revision 6: the data, the tables of the code read and written (`/admin/v1/tables`).
   "tables",
+  // Revision 7: the values a column takes, where its code lists them (an enum).
+  "tables.values",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -344,6 +346,11 @@ export const adminTableColumnSchema = z.object({
   notNull: z.boolean(),
   hasDefault: z.boolean(),
   primaryKey: z.boolean(),
+  /**
+   * Revision 7: the values it takes, where its code lists them (`pgEnum`, `text({ enum })`). The
+   * list is the code's: Postgres keeps it only for a `pgEnum`.
+   */
+  values: z.array(z.string()).optional(),
 });
 
 export const adminTableSchema = z.object({

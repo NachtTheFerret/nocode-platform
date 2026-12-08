@@ -1,7 +1,7 @@
 # 0024. Les données d'un projet, lues et écrites par son API d'administration
 
-Date : 8 décembre 2026. Statut : accepté (lot 9 du grand test, planche F-base-de-donnees). Ajoute la
-révision 6 de l'API d'administration (`docs/nocode/conception.md`, section 7, étape 10).
+Date : 8 décembre 2026. Statut : accepté (lot 9 du grand test, planche F-base-de-donnees). Ajoute les
+révisions 6 et 7 de l'API d'administration (`docs/nocode/conception.md`, section 7, étape 10).
 
 ## Contexte
 
@@ -33,6 +33,16 @@ que lire, sur un pool en lecture seule.
   `NOT NULL` sont refusés avec les mots de Postgres (400). Les noms viennent du code, jamais du
   client.
 - **Les écritures ont un pool à elles** (2 connexions, 4 s), à côté du pool en lecture seule.
+
+### La révision 7 : `tables.values`
+
+Ajoutée le même jour, pour les champs spécialisés du formulaire d'une ligne (P15 du grand test) :
+une colonne dont le code liste les valeurs les donne dans `values`, et la console la saisit par une
+liste déroulante. Le code les liste de deux façons : un `pgEnum`, que Postgres garde et vérifie, ou
+un `text({ enum })`, comme le générateur écrit une liste d'une définition, que seul le code connaît.
+Pour la seconde, l'API d'administration ne vérifie pas une valeur écrite : Postgres l'accepte, comme
+tout texte. Un projet de révision 6 ne donne pas `values` : la console saisit alors ces colonnes en
+texte, sans rien lui demander de plus.
 
 ### Qui peut écrire
 

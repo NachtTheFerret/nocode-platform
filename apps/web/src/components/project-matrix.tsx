@@ -225,7 +225,14 @@ export function ProjectMatrix({ project }: { project: Project }) {
             Modifier les applications
           </Link>
         </div>
-        <div className="min-w-0 overflow-x-auto rounded-xl border">
+        {/* It scrolls sideways on a phone, with nothing in it to focus: the keyboard scrolls it. */}
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Tableau des applications du dépôt"
+          className="min-w-0 overflow-x-auto rounded-xl border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          data-scroll=""
+        >
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-muted-foreground">

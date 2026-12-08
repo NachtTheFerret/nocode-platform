@@ -927,6 +927,39 @@ describe("the checks of a branch", () => {
     expect(job.steps[2].output).toContain("Vérification en échec : cassé");
   }, 120_000);
 
+  it("shows what a step writes while it runs, then what it wrote in all", async () => {
+    // A check that waits, past its first line, for a file the test writes once it read the line.
+    const { id } = await project({
+      ...PROJECT,
+      "check.mjs":
+        'import { existsSync } from "node:fs";\n' +
+        'console.log("Vérification commencée");\n' +
+        "const started = Date.now();\n" +
+        "const wait = setInterval(() => {\n" +
+        '  if (existsSync("suite.txt")) { clearInterval(wait); console.log("Vérification finie"); }\n' +
+        "  else if (Date.now() - started > 60_000) process.exit(2);\n" +
+        "}, 50);\n",
+    });
+    const { body: started } = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    let running: { status: string; output: string } | undefined;
+    for (let attempt = 0; attempt < 600 && !running; attempt += 1) {
+      const { body } = await call("get", `/v1/projects/${id}/jobs/${started.id}`).expect(200);
+      const step = body.steps[2];
+      if (step.status === "running" && step.output.includes("Vérification commencée")) {
+        running = step;
+      } else await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(running?.output).not.toContain("Vérification finie");
+    await writeFile(join(root, "checks", id, "work", "main", "suite.txt"), "");
+
+    const job = await ended(id, started.id);
+    expect(job.steps[2]).toMatchObject({ status: "passed", exitCode: 0 });
+    expect(job.steps[2].output).toContain("Vérification commencée");
+    expect(job.steps[2].output).toContain("Vérification finie");
+  }, 120_000);
+
   it("skips the checks after an install that fails", async () => {
     const { id } = await project({ ...PROJECT, "package.json": "{ not json" });
     const { body: started } = await call("post", `/v1/projects/${id}/jobs`)

@@ -60,7 +60,10 @@ branches ne se marchent pas dessus.
 3. **Les vérifications** : `pnpm` suivi de `CHECK_ARGS` (`turbo run typecheck lint` par défaut).
 
 Chaque étape tourne sous l'utilisateur du projet, en priorité basse (`nice`), avec
-`JOB_STEP_TIMEOUT_MS` au plus (15 min) ; elle garde la fin de ce qu'elle a écrit. Une étape
+`JOB_STEP_TIMEOUT_MS` au plus (15 min) ; elle garde la fin de ce qu'elle a écrit, que le travail
+montre déjà pendant qu'elle tourne (l'installation, les vérifications, la construction de Dev,
+drizzle-kit), ses deux sorties dans l'ordre où elles viennent ; à la fin, sa sortie standard puis
+sa sortie d'erreur prennent la place. Une étape
 arrêtée (trop longue, trop de sortie) la garde aussi, suivie de la raison et de la limite
 dépassée ; l'arrêt emporte ce que la commande a lancé (son groupe de processus, sous Linux), et
 un processus laissé derrière elle qui tiendrait sa sortie ne la retient pas plus de 2 s, sans

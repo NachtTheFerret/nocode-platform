@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import type { MigrationHint, MigrationQuestion } from "#src/migration-hints";
+
 /**
  * What a job does, step after step. The checks: the folder of the branch, its install, its
  * checks. A deploy of Dev: the same folder and install, the build, the database and Valkey of
@@ -45,6 +47,10 @@ export interface Job {
   startedAt: string | null;
   endedAt: string | null;
   steps: JobStep[];
+  /** A migrations job: the answers drizzle-kit was given, when it was given some. */
+  hints?: MigrationHint[];
+  /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */
+  questions?: MigrationQuestion[];
 }
 
 /** The most of a step's output a job keeps: its end, where the errors are. */

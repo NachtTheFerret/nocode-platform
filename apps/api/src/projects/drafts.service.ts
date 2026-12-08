@@ -8,10 +8,12 @@ import {
   type Draft,
   type DraftSummary,
   MAX_DRAFT_LENGTH,
+  type MigrationHint,
   type moveDraftSchema,
   type RepositorySearch,
   type saveDraftSchema,
   type saveDraftsSchema,
+  type startMigrationsSchema,
 } from "@repo/schemas";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -528,4 +530,45 @@ export class DraftsService {
     this.dev.inBackground(projectId, () => this.dev.redeploy(projectId, { branch: body.branch }));
     return { ...result, committed: rows.map((row) => row.path).toSorted() };
   }
+
+  /**
+   * Writes the migration of a branch again, with the answers to what drizzle-kit asked: whether a
+   * new table or column is one gone renamed, or a new one. Committed by the tool, then the checks
+   * and Dev, which the executor runs after it, as after a commit that changed the tables. Not on a
+   * protected branch, which the tool commits nothing on.
+   */
+  async migrate(projectId: string, body: z.output<typeof startMigrationsSchema>) {
+    await this.repositories.existing(projectId);
+    await this.refuseProtected(projectId, body.branch);
+    const job = await this.repositories.startMigrations(
+      projectId,
+      body.branch,
+      migrationMessage(body.hints),
+      body.hints,
+    );
+    inBackground(this.logger, `Checks of ${projectId} on ${body.branch} not started`, () =>
+      this.executor.startChecks(projectId, body.branch),
+    );
+    this.dev.inBackground(projectId, () => this.dev.redeploy(projectId, { branch: body.branch }));
+    return job;
+  }
+}
+
+/** A thing of the schema as a sentence names it: its table and its name, the schema if not public. */
+const schemaName = (entity: string[]) => entity.join(".").replace(/^public\./, "");
+
+/** The message of a migration written with answers: what was renamed, what is new. */
+function migrationMessage(hints: MigrationHint[]) {
+  const renamed = hints.flatMap((hint) =>
+    hint.type === "rename" ? [`${schemaName(hint.from)} → ${schemaName(hint.to)}`] : [],
+  );
+  const created = hints.flatMap((hint) =>
+    hint.type === "create" ? [schemaName(hint.entity)] : [],
+  );
+  return [
+    "chore: migration de la base",
+    ...(hints.length > 0 ? [""] : []),
+    ...(renamed.length > 0 ? [`Renommages : ${renamed.join(", ")}`] : []),
+    ...(created.length > 0 ? [`Ajouts : ${created.join(", ")}`] : []),
+  ].join("\n");
 }

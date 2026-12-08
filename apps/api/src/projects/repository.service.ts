@@ -13,6 +13,7 @@ import {
 import type {
   createRepositorySchema,
   formatFileSchema,
+  MigrationHint,
   newBranchSchema,
   Repository,
   remoteSchema,
@@ -374,15 +375,22 @@ export class RepositoryService {
   /**
    * Writes the migrations of a branch with the project's own drizzle-kit, and commits them by the
    * tool, in the background: after a commit that changed its tables. drizzle-kit asks nothing
-   * there: a change it cannot tell a rename from (a column gone, another come) fails the job.
+   * there: a change it cannot tell a rename from (a column gone, another come) fails the job, which
+   * holds what it asked; the answers given, it runs again.
    */
-  async startMigrations(projectId: string, branch: string, message: string) {
+  async startMigrations(
+    projectId: string,
+    branch: string,
+    message: string,
+    hints: MigrationHint[] = [],
+  ) {
     const row = await this.existing(projectId);
     return this.executor.startMigrations(projectId, {
       branch,
       message,
       author: PLATFORM_AUTHOR,
       token: this.token(row),
+      ...(hints.length > 0 ? { hints } : {}),
     });
   }
 

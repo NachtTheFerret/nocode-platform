@@ -972,6 +972,115 @@ describe("the migrations of a project", { timeout: 60_000 }, () => {
       .expect(404);
   });
 
+  describe("a column drizzle-kit cannot tell renamed or new", () => {
+    /**
+     * drizzle-kit, its input a pipe, on a schema whose column shipments.carrier is new and
+     * shipments.shipper gone (orders.carrier_id gone too, in another table): it stops with the
+     * code 2 until it is told which, answers in JSON when asked, and writes nothing on a dry run.
+     */
+    const asking = [
+      'const fs = require("node:fs");',
+      "const args = process.argv.slice(2);",
+      "const at = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);",
+      'const hints = JSON.parse(at("--hints") || "[]");',
+      'const carrier = ["public", "shipments", "carrier"];',
+      "const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);",
+      'const rename = hints.find((hint) => hint.type === "rename" && same(hint.to, carrier));',
+      'const create = hints.find((hint) => hint.type === "create" && same(hint.entity, carrier));',
+      'const json = at("--output") === "json";',
+      "if (!rename && !create) {",
+      '  if (json) console.log(JSON.stringify({ status: "missing_hints", unresolved: [{ type: "rename_or_create", kind: "column", entity: carrier }] }));',
+      '  else console.log("missing_hints: 1 unresolved decisions\\n\\n1. Rename or create  —  column  public.shipments.carrier");',
+      "  process.exit(2);",
+      "}",
+      'const drop = (table, name) => ({ type: "drop_column", column: { schema: "public", table, name } });',
+      'if (args.includes("--explain")) {',
+      '  console.log(JSON.stringify({ status: "ok", statements: rename ? [] : [drop("shipments", "shipper"), drop("orders", "carrier_id")] }));',
+      "  process.exit(0);",
+      "}",
+      'fs.mkdirSync("migrations/0001_auto", { recursive: true });',
+      'fs.writeFileSync("migrations/0001_auto/migration.sql", rename ? "RENAME COLUMN " + rename.from[2] + " TO carrier;\\n" : "ADD COLUMN carrier;\\n");',
+      "",
+    ].join("\n");
+
+    const answered = (id: string, hints: unknown[]) =>
+      call("post", `/v1/projects/${id}/jobs`).send({
+        kind: "migrations",
+        branch: "main",
+        message: "chore: migration de la base",
+        author: { name: "Outil", email: "outil@nocode.local" },
+        hints,
+      });
+
+    const RENAMED = {
+      type: "rename",
+      kind: "column",
+      from: ["public", "shipments", "shipper"],
+      to: ["public", "shipments", "carrier"],
+    };
+
+    it("stops, writes nothing, and holds what it asked and what each may be a rename of", async () => {
+      const { id, head, now, commit } = await generated(asking);
+      expect(now).toBe(head);
+      expect(commit).toMatchObject({ name: "commit", status: "skipped" });
+      const { body } = await call("get", `/v1/projects/${id}/jobs?kind=migrations`).expect(200);
+      const [job] = body.jobs;
+      expect(job.status).toBe("failed");
+      // drizzle-kit ends with 2; pnpm, which runs it in its package, with 1.
+      expect(job.steps[2]).toMatchObject({ name: "generate", status: "failed", exitCode: 1 });
+      expect(job.steps[2].output).toContain(
+        "Rename or create  —  column  public.shipments.carrier",
+      );
+      expect(job.questions).toEqual([
+        {
+          kind: "column",
+          entity: ["public", "shipments", "carrier"],
+          from: [["public", "shipments", "shipper"]],
+        },
+      ]);
+      expect(job.hints).toBeUndefined();
+    });
+
+    it("writes and commits the migration with the answer given, and keeps the answer", async () => {
+      const { id, head } = await project(asking);
+      const { body } = await answered(id, [RENAMED]).expect(202);
+      expect(body.hints).toEqual([RENAMED]);
+      const job = await ended(id, body.id);
+      expect(job.status).toBe("passed");
+      expect(job.questions).toBeUndefined();
+      const { body: file } = await call("get", `/v1/projects/${id}/file`)
+        .query({ branch: "main", path: "packages/db/migrations/0001_auto/migration.sql" })
+        .expect(200);
+      expect(file.content).toBe("RENAME COLUMN shipper TO carrier;\n");
+      const { body: workspace } = await call("get", `/v1/projects/${id}/workspace`).expect(200);
+      expect(
+        workspace.branches.find((branch: { name: string }) => branch.name === "main").head,
+      ).not.toBe(head);
+
+      // « New »: the column is added, the one gone dropped.
+      const other = await project(asking);
+      const created = await ended(
+        other.id,
+        (
+          await answered(other.id, [
+            { type: "create", kind: "column", entity: ["public", "shipments", "carrier"] },
+          ]).expect(202)
+        ).body.id,
+      );
+      expect(created.status).toBe("passed");
+    });
+
+    it("refuses an answer it would not pass on as it is", async () => {
+      const { id } = await project(asking);
+      await answered(id, [{ ...RENAMED, from: ["public", "shipments", "x' || true"] }]).expect(400);
+      await answered(id, [{ ...RENAMED, kind: "trigger" }]).expect(400);
+      await answered(id, [{ type: "drop", kind: "column", entity: ["public", "x"] }]).expect(400);
+      await answered(id, [{ ...RENAMED, to: ["a", "b", "c", "d"] }]).expect(400);
+      const { body } = await call("get", `/v1/projects/${id}/jobs?kind=migrations`).expect(200);
+      expect(body.jobs).toEqual([]);
+    });
+  });
+
   describe.skipIf(process.platform === "win32")("a link among the migrations", () => {
     it("fails, and never takes what a file it links to holds", async () => {
       const secret = join(root, "secret-file.txt");

@@ -1,15 +1,21 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleX, LoaderCircle, Play, RefreshCw } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 
-import { getListJobsQueryKey, startChecks, useListJobs } from "#src/api/generated/api";
+import {
+  getListJobsQueryKey,
+  startChecks,
+  startMigrations,
+  useListJobs,
+} from "#src/api/generated/api";
 import type { Job } from "#src/api/generated/api.schemas";
 import { Loading } from "#src/components/load-state";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { Select } from "#src/components/ui/select";
 import { cn } from "#src/lib/utils";
 
 export const STEP_NAMES: Record<Job["steps"][number]["name"], string> = {
@@ -237,7 +243,151 @@ const SCHEMA_THINGS: Record<string, string> = {
   index: "l'index",
   sequence: "la séquence",
   schema: "le schéma",
+  role: "le rôle",
+  policy: "la politique",
+  check: "la contrainte",
+  unique: "la contrainte d'unicité",
+  primary_key: "la clé primaire",
+  "foreign key": "la clé étrangère",
 };
+
+/** A thing of the schema as a sentence names it: its table and its name, the schema if not public. */
+const schemaName = (entity: string[]) => entity.join(".").replace(/^public\./, "");
+
+const thingOf = (kind: string, entity: string[]) =>
+  `${SCHEMA_THINGS[kind] ?? kind} ${schemaName(entity)}`;
+
+type MigrationQuestion = NonNullable<Job["questions"]>[number];
+type MigrationHint = NonNullable<Job["hints"]>[number];
+
+/** The answer « new »; the others are the thing gone it renames, as JSON. */
+const NEW = "new";
+
+/**
+ * The questions drizzle-kit left, answered here as its prompt would be on a developer's machine:
+ * for each new table or column, the one gone it renames, or none. The migration is then written
+ * again with these answers, those of the migration before them included: drizzle-kit may ask
+ * again of what a renamed table holds.
+ */
+function MigrationAnswers({
+  projectId,
+  branch,
+  job,
+}: {
+  projectId: string;
+  branch: string;
+  job: Job;
+}) {
+  const questions = job.questions ?? [];
+  const queryClient = useQueryClient();
+  const id = useId();
+  const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
+  const [sending, setSending] = useState(false);
+  const [failure, setFailure] = useState<string>();
+
+  // A thing gone is renamed once at most: the answer that took it, the others do not offer it.
+  const taken = new Set(answers.filter((answer) => answer !== "" && answer !== NEW));
+  // The things gone that no answer takes: the migration drops them, and what they hold.
+  const gone = new Map(
+    questions.flatMap((question) =>
+      question.from.map((entity) => [JSON.stringify(entity), thingOf(question.kind, entity)]),
+    ),
+  );
+  const dropped = [...gone].filter(([key]) => !taken.has(key)).map(([, thing]) => thing);
+  const answered = answers.every((answer) => answer !== "");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setFailure(undefined);
+    if (!answered) {
+      setFailure("Choisissez pour chacun : renommage ou ajout.");
+      return;
+    }
+    const hints: MigrationHint[] = [
+      ...(job.hints ?? []),
+      ...questions.map((question, index): MigrationHint =>
+        answers[index] === NEW
+          ? { type: "create", kind: question.kind, entity: question.entity }
+          : {
+              type: "rename",
+              kind: question.kind,
+              from: JSON.parse(answers[index]!) as string[],
+              to: question.entity,
+            },
+      ),
+    ];
+    setSending(true);
+    try {
+      await startMigrations(projectId, { branch, hints });
+      // Its job, and the checks that follow it.
+      await queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(projectId) });
+    } catch (error) {
+      setFailure(`Rien n'est lancé : ${repositoryRefusal(error)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form
+      noValidate
+      aria-label="Renommages de la migration"
+      onSubmit={(event) => void submit(event)}
+      className="flex flex-col gap-2"
+    >
+      <p className="text-muted-foreground">
+        drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts :
+        dites-le pour chacun.
+      </p>
+      {questions.map((question: MigrationQuestion, index) => (
+        <div key={JSON.stringify(question.entity)} className="flex flex-col gap-1">
+          <label htmlFor={`${id}-${index}`}>{thingOf(question.kind, question.entity)}</label>
+          <Select
+            id={`${id}-${index}`}
+            value={answers[index]}
+            className="h-7 text-xs md:text-xs"
+            onChange={(changed) => {
+              const value = changed.target.value;
+              setAnswers((current) => current.map((answer, at) => (at === index ? value : answer)));
+            }}
+          >
+            <option value="" disabled>
+              Choisir…
+            </option>
+            {question.from.map((entity) => {
+              const value = JSON.stringify(entity);
+              return (
+                <option
+                  key={value}
+                  value={value}
+                  disabled={taken.has(value) && answers[index] !== value}
+                >
+                  Renommage de {question.kind === "column" ? entity.at(-1) : schemaName(entity)}
+                </option>
+              );
+            })}
+            <option value={NEW}>Ajout</option>
+          </Select>
+        </div>
+      ))}
+      {answered && dropped.length > 0 && (
+        <p role="note" className="text-muted-foreground">
+          À supprimer, données comprises : {dropped.join(", ")}.
+        </p>
+      )}
+      {failure !== undefined && (
+        <p role="alert" className="text-destructive">
+          {failure}
+        </p>
+      )}
+      <div>
+        <Button type="submit" size="sm" className="h-7 text-xs" disabled={sending}>
+          {sending ? "Lancement…" : "Écrire la migration"}
+        </Button>
+      </div>
+    </form>
+  );
+}
 
 /**
  * What drizzle-kit could not tell a rename from, when it stopped for want of an answer: each
@@ -262,7 +412,8 @@ const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
 /**
  * The latest migration of the tables of the branch, which the tool writes and commits after a
  * commit that changed them: said once there is one. drizzle-kit asks nothing there, so a change
- * it cannot tell a rename from is refused, and the line says what to do.
+ * it cannot tell a rename from is refused: its questions are answered here, or, when the executor
+ * could not read them, the line says to write it on a developer's machine.
  */
 export function MigrationsStatus({ projectId, branch }: { projectId: string; branch: string }) {
   const jobs = useListJobs(
@@ -274,12 +425,30 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
       },
     },
   );
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<string>();
   const latest = latestMigration(jobs.data);
   // Nothing before the first one. A read that fails says nothing either: the checks above read
   // the same route of the executor, and say it.
   if (latest === undefined) return null;
   const refused = migrationRefusal(latest);
+  const questions = latest.questions ?? [];
+
+  // Once more as it was, after a failure that was not a question: an install, the remote.
+  const runAgain = async () => {
+    setFailure(undefined);
+    setStarting(true);
+    try {
+      await startMigrations(projectId, { branch });
+      await queryClient.invalidateQueries({ queryKey: getListJobsQueryKey(projectId) });
+    } catch (error) {
+      setFailure(repositoryRefusal(error));
+    } finally {
+      setStarting(false);
+    }
+  };
   const failedStep = latest.steps.find((step) => step.status === "failed");
   const commit = /^Commit ([0-9a-f]{7,40})/m.exec(
     latest.steps.find((step) => step.name === "commit")?.output ?? "",
@@ -323,14 +492,17 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
           </>
         )}
       </div>
-      {refused && (
-        <p className="text-muted-foreground">
-          drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts
-          {refused.length > 0 ? ` : ${refused.join(", ")}` : ""}. Écrivez cette migration sur votre
-          poste (<code className="font-mono">pnpm --filter @repo/db db:generate</code>), puis
-          commitez-la.
-        </p>
-      )}
+      {refused &&
+        (questions.length > 0 ? (
+          <MigrationAnswers key={latest.id} projectId={projectId} branch={branch} job={latest} />
+        ) : (
+          <p className="text-muted-foreground">
+            drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts
+            {refused.length > 0 ? ` : ${refused.join(", ")}` : ""}. Écrivez cette migration sur
+            votre poste (<code className="font-mono">pnpm --filter @repo/db db:generate</code>),
+            puis commitez-la.
+          </p>
+        ))}
       <div className="flex gap-1">
         <Button
           variant="ghost"
@@ -341,7 +513,20 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
         >
           Voir le détail
         </Button>
+        {latest.status === "failed" && questions.length === 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-1.5 text-xs"
+            aria-label="Relancer la migration"
+            disabled={starting}
+            onClick={() => void runAgain()}
+          >
+            <Play aria-hidden /> Relancer
+          </Button>
+        )}
       </div>
+      {failure !== undefined && <p className="text-destructive">{failure}</p>}
       <JobDialog
         job={latest}
         open={open}

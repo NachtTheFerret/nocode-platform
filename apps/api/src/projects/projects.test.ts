@@ -4991,6 +4991,110 @@ describe("the checks of a project", () => {
     );
   });
 
+  it("writes the migration again with the answers to what drizzle-kit asked, then checks it", async () => {
+    const { id } = await started();
+    const asked = vi.spyOn(executor, "startMigrations");
+    onTestFinished(() => asked.mockRestore());
+    const hints = [
+      {
+        type: "rename",
+        kind: "column",
+        from: ["public", "shipments", "shipper"],
+        to: ["public", "shipments", "carrier"],
+      },
+      { type: "rename", kind: "table", from: ["public", "parcels"], to: ["public", "packages"] },
+      { type: "create", kind: "column", entity: ["public", "shipments", "memo"] },
+    ];
+
+    const { body } = await api()
+      .post(`/projects/${id}/repository/migrations`)
+      .send({ branch: "main", hints })
+      .expect(202);
+    expect(body).toMatchObject({ kind: "migrations", branch: "main", status: "queued", hints });
+    expect(asked).toHaveBeenLastCalledWith(id, {
+      branch: "main",
+      message:
+        "chore: migration de la base\n\nRenommages : shipments.shipper → shipments.carrier, parcels → packages\nAjouts : shipments.memo",
+      author: { name: "Outil no-code", email: "nocode@localhost" },
+      token: undefined,
+      hints,
+    });
+    // The checks after it, as after a commit: the executor runs them in that order.
+    await vi.waitFor(() =>
+      expect(
+        executor.calls
+          .map((call) => call.action)
+          .filter((action) => action === "startMigrations" || action === "startChecks")
+          .slice(-2),
+      ).toEqual(["startMigrations", "startChecks"]),
+    );
+    // Listed with what it was given.
+    const { body: migrations } = await api()
+      .get(`/projects/${id}/repository/jobs`)
+      .query({ branch: "main", kind: "migrations" })
+      .expect(200);
+    expect(migrations.jobs[0]).toMatchObject({ id: body.id, hints });
+
+    // None: run again as it was.
+    const again = await api()
+      .post(`/projects/${id}/repository/migrations`)
+      .send({ branch: "main" })
+      .expect(202);
+    expect(again.body.hints).toBeUndefined();
+    expect(asked).toHaveBeenLastCalledWith(id, {
+      branch: "main",
+      message: "chore: migration de la base",
+      author: { name: "Outil no-code", email: "nocode@localhost" },
+      token: undefined,
+    });
+  });
+
+  it("refuses answers it would not pass on, a branch that is not there, and a protected one", async () => {
+    const { id } = await started();
+    const before = executor.migrations.length;
+    const rename = {
+      type: "rename",
+      kind: "column",
+      from: ["public", "shipments", "shipper"],
+      to: ["public", "shipments", "carrier"],
+    };
+    const refused = async (body: object, status: number) =>
+      (
+        await api()
+          .post(`/projects/${id}/repository/migrations`)
+          .send({ branch: "main", ...body })
+          .expect(status)
+      ).body;
+    // A name passed to drizzle-kit through a shell holds nothing but letters, digits and _.
+    await refused({ hints: [{ ...rename, from: ["public", "shipments", "x' || true"] }] }, 400);
+    await refused({ hints: [{ ...rename, to: ["public", "shipments", "a b"] }] }, 400);
+    await refused({ hints: [{ ...rename, kind: "trigger" }] }, 400);
+    await refused({ hints: [{ type: "drop", kind: "column", entity: ["public", "x"] }] }, 400);
+    await refused({ hints: [{ ...rename, to: ["a", "b", "c", "d"] }] }, 400);
+    await refused({ hints: Array.from({ length: 201 }, () => rename) }, 400);
+    await refused({ branch: "-x" }, 400);
+    await refused({ branch: "nope" }, 404);
+    expect(executor.migrations.length).toBe(before);
+
+    await api()
+      .post(`/projects/${id}/environments`)
+      .send({ name: "Production", branch: "main", protected: true, deployments: [] })
+      .expect(201);
+    const locked = await refused({ hints: [rename] }, 409);
+    expect(locked).toMatchObject({ problem: "branch_protected" });
+    expect(locked.message).toContain("Production");
+    expect(executor.migrations.length).toBe(before);
+
+    const { body: bare } = await api()
+      .post("/projects")
+      .send({ name: "Sans dépôt", applications: [] })
+      .expect(201);
+    await api()
+      .post(`/projects/${bare.id}/repository/migrations`)
+      .send({ branch: "main" })
+      .expect(404);
+  });
+
   it("starts the checks of a branch when asked, and refuses what is not there", async () => {
     const { id } = await started();
     const { body } = await api()

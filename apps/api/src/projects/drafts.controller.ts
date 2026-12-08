@@ -14,6 +14,7 @@ import {
   UseFilters,
 } from "@nestjs/common";
 import {
+  ApiAcceptedResponse,
   ApiBadGatewayResponse,
   ApiBadRequestResponse,
   ApiConflictResponse,
@@ -33,6 +34,7 @@ import {
   draftRefSchema,
   draftSchema,
   draftsSchema,
+  jobSchema,
   mergedDraftSchema,
   repositoryErrorSchema,
   repositorySearchResultSchema,
@@ -42,6 +44,7 @@ import {
   movedDraftsSchema,
   saveDraftsSchema,
   savedDraftsSchema,
+  startMigrationsSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -221,5 +224,23 @@ export class DraftsController {
     @Body({ schema: commitDraftsSchema }) body: z.output<typeof commitDraftsSchema>,
   ) {
     return this.drafts.commit(projectId, body);
+  }
+
+  /**
+   * Writes the migration of a branch again, with the answers to what drizzle-kit asked of the one
+   * before (rename or new): 202, and the job to follow. The checks and Dev follow it, as after a
+   * commit that changed the tables.
+   */
+  @Post("migrations")
+  @HttpCode(202)
+  @OnTheDrafts()
+  @SerializeOptions({ schema: jobSchema })
+  @ApiAcceptedResponse({ standardSchema: jobSchema })
+  @ApiConflictResponse({ description: "The branch is protected", standardSchema: error })
+  startMigrations(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: startMigrationsSchema }) body: z.output<typeof startMigrationsSchema>,
+  ) {
+    return this.drafts.migrate(projectId, body);
   }
 }

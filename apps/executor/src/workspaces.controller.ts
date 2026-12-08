@@ -20,6 +20,7 @@ import { z } from "zod";
 
 import { CommandError } from "#src/command";
 import { DevUnavailable } from "#src/dev-backends";
+import { HINT_NAME, MIGRATION_KINDS } from "#src/migration-hints";
 import { InvalidRequest } from "#src/names";
 import { Conflict, NotFound, RemoteFailure, TooLarge } from "#src/repository";
 import { SecretGuard } from "#src/secret";
@@ -141,6 +142,17 @@ const statusSchema = z.object({
   paths: z.array(z.string().min(1).max(1024)).max(1000),
 });
 
+const entitySchema = z.array(z.string().regex(HINT_NAME)).min(1).max(3);
+const hintSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("rename"),
+    kind: z.enum(MIGRATION_KINDS),
+    from: entitySchema,
+    to: entitySchema,
+  }),
+  z.object({ type: z.literal("create"), kind: z.enum(MIGRATION_KINDS), entity: entitySchema }),
+]);
+
 const mergeSchema = z.object({
   branch: z.string().min(1).max(200),
   path: z.string().min(1).max(1024),
@@ -164,6 +176,8 @@ const jobSchema = z.discriminatedUnion("kind", [
       email: z.string().trim().min(3).max(320),
     }),
     token: z.string().min(1).max(4096).optional(),
+    // The answers to drizzle-kit's questions, given to it as an argument: names only, checked.
+    hints: z.array(hintSchema).max(200).optional(),
   }),
 ]);
 const jobsQuery = z.object({

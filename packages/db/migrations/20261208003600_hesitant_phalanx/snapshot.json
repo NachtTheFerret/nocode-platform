@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "9c63dc4c-63e8-484e-b7b0-1a48e55964d8",
+  "prevIds": [
+    "ed25442b-a478-44eb-9a22-b85b6981f018"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "applications",
+        "upcoming"
+      ],
+      "writes": [
+        "s|col|public.applications.upcoming",
+        "n|col|public.applications.upcoming",
+        "e|col|public.applications.upcoming"
+      ],
+      "reads": [
+        "n|tbl|public.applications",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "applications",
+        "name": "upcoming",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

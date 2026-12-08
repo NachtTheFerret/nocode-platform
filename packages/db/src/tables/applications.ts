@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, snakeCase, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { projectsTable } from "./projects";
 
@@ -34,6 +34,12 @@ export const applicationsTable = snakeCase.table(
      * it has one.
      */
     missingSince: timestamp({ withTimezone: true }),
+    /**
+     * Made in the console (« Nouvelle application »), its folder never yet read on the default
+     * branch: its files are drafts, or on another branch. Said « À venir » rather than missing;
+     * its `missingSince` is when it was made. The first read of its folder ends it.
+     */
+    upcoming: boolean().notNull().default(false),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

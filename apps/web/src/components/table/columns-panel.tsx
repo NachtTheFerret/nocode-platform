@@ -6,7 +6,7 @@ import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import type { ColumnPreferences } from "#src/lib/preferences";
-import type { layoutFeatures } from "#src/lib/table-layout";
+import { columnGroups, columnMove, type layoutFeatures } from "#src/lib/table-layout";
 
 /**
  * The columns of a table its viewer arranges, in a popover: shown or hidden, moved up or down among
@@ -22,29 +22,12 @@ export function ColumnsPanel<TData extends RowData>({
   reset: () => void;
 }) {
   const columns = new Map(table.getAllLeafColumns().map((column) => [column.id, column]));
-  const order = table.state.columnOrder;
-  // As the table draws them: the pinned columns first, in the order they were pinned.
-  const pinned = (table.state.columnPinning.start ?? []).filter((id) => columns.has(id));
-  const free = order.filter((id) => !pinned.includes(id));
-  // A column moves among those of its kind: a pinned one among the pinned, which the order of the
-  // others does not touch.
+  const { pinned, free } = columnGroups(table);
   const move = (id: string, by: number) => {
-    const group = pinned.includes(id) ? pinned : free;
-    const index = group.indexOf(id);
-    const target = index + by;
-    if (index < 0 || target < 0 || target >= group.length) {
-      return;
+    const change = columnMove(table, id, by);
+    if (change) {
+      save(change);
     }
-    const next = [...group];
-    next.splice(index, 1);
-    next.splice(target, 0, id);
-    if (group === pinned) {
-      save({ pinned: next });
-      return;
-    }
-    // The pinned columns keep their place in the order: unpinned, they go back to it.
-    let slot = 0;
-    save({ order: order.map((other) => (pinned.includes(other) ? other : next[slot++]!)) });
   };
   return (
     // As the menus: a click outside it only closes it (on the backdrop of `PopoverPopup`), and never

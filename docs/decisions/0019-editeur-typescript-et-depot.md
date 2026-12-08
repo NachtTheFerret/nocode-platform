@@ -555,9 +555,17 @@ accepté de le dire ainsi.
   (« Date UTC ») : le moment tapé s'écrit en UTC avec ses secondes, comme `z.iso.datetime()` le
   prend par défaut. Un champ ajouté sous ce nom s'ouvre sur ce contrôle. Ce que le contrôle ne
   montrerait pas (une valeur hors de la liste, un jour écrit autrement, un décalage) reste un
-  texte, et un tableau de ce type garde les types de toujours. Restent : un `z.date()`, dont la
-  valeur est un `Date` et s'écrit en expression ; les valeurs d'une étape de base de données et
-  les arguments d'un appel, dont le tiroir ne lit pas encore le type de la même façon.
+  texte, et un tableau de ce type garde les types de toujours. Puis, le même jour, un
+  `z.date()` et les valeurs d'une étape de base de données. Un `z.date()` est un `Date` : son
+  champ de date et d'heure écrit l'expression `new Date("…Z")` et la relit, une autre restant une
+  expression. L'index lit, pour chaque colonne d'une table, ce que Drizzle en donne : les valeurs
+  qu'elle liste (`text({ enum })`, un `pgEnum`), son mode et une liste (`.array()`). La valeur
+  d'une colonne, dans une insertion, une mise à jour ou une condition = ≠ > ≥ < ≤, a donc le
+  contrôle de son type : la liste, Oui | Non, un `Date` pour un `timestamp` (un texte en UTC
+  dans son mode `"string"`), un jour pour un `date`. Une colonne de nombres, comme un champ de
+  nombres, s'ouvre en valeur fixe sur Nombre. Ce que Drizzle donne autrement (un `numeric` en
+  texte, un `bigint` en `BigInt`, un `date` en mode `"date"`, une liste) garde les types de
+  toujours. Restent les arguments d'un appel, dont le tiroir ne lit pas encore le type.
   L'horloge en mots n'a pas de place : le moteur n'a pas de déclencheur cron, que la conception
   repousse.
 - **Les actions d'une étape** (P11 C du grand test, le 7 décembre 2026) : une étape écrite en

@@ -565,7 +565,11 @@ accepté de le dire ainsi.
   dans son mode `"string"`), un jour pour un `date`. Une colonne de nombres, comme un champ de
   nombres, s'ouvre en valeur fixe sur Nombre. Ce que Drizzle donne autrement (un `numeric` en
   texte, un `bigint` en `BigInt`, un `date` en mode `"date"`, une liste) garde les types de
-  toujours. Restent les arguments d'un appel, dont le tiroir ne lit pas encore le type.
+  toujours. Puis les arguments d'un appel : l'index donne déjà le type que chaque paramètre
+  écrit, celui d'une méthode de la classe ou d'une fonction injectée. Une entrée a le contrôle de
+  `boolean`, de `number`, d'un `Date` et d'une union de textes (`"low" | "high"`), une liste.
+  Le reste (`string`, un nom de type, une union avec `null`) garde les types de toujours :
+  l'index ne résout pas les types, et le tiroir ne devine pas.
   L'horloge en mots n'a pas de place : le moteur n'a pas de déclencheur cron, que la conception
   repousse.
 - **Les actions d'une étape** (P11 C du grand test, le 7 décembre 2026) : une étape écrite en

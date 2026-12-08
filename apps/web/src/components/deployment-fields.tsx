@@ -233,7 +233,7 @@ export function DeploymentFields({
   environmentName: string;
   value: DeploymentDraft;
   onChange: (value: DeploymentDraft) => void;
-  /** What the environment deploys of it, as saved; none for a new environment. */
+  /** What the environment deploys of it, as saved; none while it deploys none of it. */
   kept?: KeptDeployment | undefined;
   test: TestState | undefined;
   onTest: () => void;

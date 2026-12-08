@@ -70,9 +70,7 @@ export const projectSettingsLink = (project: string, part?: "applications" | "re
     hash: part === "applications" ? "applications" : undefined,
   });
 
-/** The guided page of a new environment of a project. */
-
-/** The settings of an environment: its name, its deployments, its deletion. */
+/** The settings of an environment: its name, its look, its branch, its deployments. */
 export const environmentSettingsLink = ({ project, environment }: EnvironmentSlugs) =>
   linkOptions({
     to: "/projects/$project/environments/$environment/settings",

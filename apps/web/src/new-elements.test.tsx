@@ -1,0 +1,427 @@
+// « Nouvel événement » and « Nouvelle fonction » (V3-nouvel-element): each file in the folder of
+// its kind under the one chosen, its module told of it, saved as drafts together; then it opens.
+import "./styles.css";
+import { HttpResponse, http } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
+
+import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
+import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
+import { linkedRepository, project } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+const SHA = "a".repeat(40);
+const repository: Repository = {
+  ...linkedRepository,
+  workspace: { defaultBranch: "main", branches: [{ name: "main", head: HEAD }] },
+};
+const at = { from: 0, to: 10, line: 1, endLine: 1 };
+const SOON = { timeout: 5000 };
+
+const MODULE = "apps/api/src/orders/orders.module.ts";
+const CONTROLLER = "apps/api/src/orders/orders.controller.ts";
+const CHECKOUT = "apps/api/src/orders/workflows/checkout.workflow.ts";
+const ORDER_PAID = "apps/api/src/orders/events/order-paid.event.ts";
+const INVOICES = "apps/api/src/billing/functions/invoices.function.ts";
+
+const files: Record<string, string> = {
+  [MODULE]: `import { Module } from "@nestjs/common";
+
+import { orderPaidEvent } from "#src/orders/events/order-paid.event";
+import { OrdersController } from "#src/orders/orders.controller";
+import { CheckoutWorkflow } from "#src/orders/workflows/checkout.workflow";
+import { WorkflowsModule } from "#src/workflows/workflows.module";
+
+@Module({
+  imports: [WorkflowsModule.forFeature({ events: [orderPaidEvent] })],
+  controllers: [OrdersController],
+  providers: [CheckoutWorkflow],
+})
+export class OrdersModule {}
+`,
+  [CONTROLLER]: `import { Body, Controller, Inject, Post } from "@nestjs/common";
+import { ApiTags } from "@nestjs/swagger";
+import { z } from "zod";
+
+import { checkoutInput, CheckoutWorkflow } from "#src/orders/workflows/checkout.workflow";
+import { Workflows } from "#src/workflows/workflows.module";
+
+@ApiTags("orders")
+@Controller()
+export class OrdersController {
+  constructor(@Inject(Workflows) private readonly workflows: Workflows) {}
+
+  @Post("/checkout")
+  async checkout(@Body({ schema: checkoutInput }) body: z.output<typeof checkoutInput>) {
+    return this.workflows.run(CheckoutWorkflow, body);
+  }
+}
+`,
+  [CHECKOUT]: `@Workflow({ slug: "checkout", trigger: { type: "http" }, route: { method: "POST", path: "/checkout" } })
+export class CheckoutWorkflow {
+  async run() {}
+}
+`,
+  [ORDER_PAID]: `export const orderPaidEvent = defineEvent("order.paid", z.object({ order_id: z.uuid(), amount: z.int() }));\n`,
+};
+
+const folder = (path: string) => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  type: "folder" as const,
+  size: null,
+});
+const file = (path: string) => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  type: "file" as const,
+  size: files[path]?.length ?? 0,
+});
+const trees: Record<string, ReturnType<typeof folder | typeof file>[]> = {
+  "": [folder("apps")],
+  apps: [folder("apps/api")],
+  "apps/api": [folder("apps/api/src")],
+  "apps/api/src": [folder("apps/api/src/orders"), file("apps/api/src/app.module.ts")],
+  "apps/api/src/orders": [
+    folder("apps/api/src/orders/events"),
+    folder("apps/api/src/orders/workflows"),
+    file(CONTROLLER),
+    file(MODULE),
+  ],
+  "apps/api/src/orders/events": [file(ORDER_PAID)],
+  "apps/api/src/orders/workflows": [file(CHECKOUT)],
+};
+
+const index: ElementIndex = {
+  branch: "main",
+  head: HEAD,
+  truncated: false,
+  problems: [],
+  elements: [
+    {
+      kind: "workflow",
+      path: CHECKOUT,
+      at,
+      slug: "checkout",
+      version: 1,
+      trigger: { type: "http", method: "POST", path: "/checkout" },
+      emits: [],
+      waits: [],
+    },
+    {
+      kind: "event",
+      path: ORDER_PAID,
+      at,
+      declaredAs: "orderPaidEvent",
+      name: "order.paid",
+      fields: ["order_id", "amount"],
+    },
+    {
+      kind: "function",
+      path: INVOICES,
+      at,
+      declaredAs: "Invoices",
+      slug: "invoices",
+      steps: [],
+    },
+    // An event of another application.
+    {
+      kind: "event",
+      path: "apps/shipping/src/shipment-sent.event.ts",
+      at,
+      declaredAs: "shipmentSentEvent",
+      name: "shipment.sent",
+      fields: [],
+    },
+  ],
+};
+
+interface Saved {
+  content: string | null;
+  base: string;
+  baseSha: string | null;
+}
+/** The drafts of the branch, as the API keeps them. */
+const drafts = new Map<string, Saved>();
+/** The bodies of the drafts saved together. */
+const batches: { path: string; content: string; base: string; baseSha: string | null }[][] = [];
+/** The batch is refused as the API refuses a file that is there already. */
+let fileExists = false;
+
+const draftBody = (path: string, draft: Saved) => ({
+  branch: "main",
+  path,
+  ...draft,
+  updatedAt: "2026-12-07T10:00:00.000Z",
+});
+
+mockApi(
+  getListProjectsMockHandler({ projects: [project] }),
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/drafts", () =>
+    HttpResponse.json({
+      branch: "main",
+      head: HEAD,
+      drafts: [...drafts].map(([path, draft]) => ({
+        path,
+        kind: draft.content === null ? "deleted" : draft.baseSha === null ? "added" : "modified",
+        base: draft.base,
+        baseSha: draft.baseSha,
+        updatedAt: "2026-12-07T10:00:00.000Z",
+        stale: false,
+        conflicted: false,
+      })),
+    }),
+  ),
+  http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const draft = drafts.get(path);
+    return draft === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json(draftBody(path, draft));
+  }),
+  http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+    const body = (await request.json()) as Saved & { path: string };
+    drafts.set(body.path, body);
+    return HttpResponse.json(draftBody(body.path, body));
+  }),
+  http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
+    const body = (await request.json()) as { drafts: (typeof batches)[number] };
+    batches.push(body.drafts);
+    if (fileExists) {
+      return HttpResponse.json(
+        { statusCode: 409, problem: "file_exists", message: "It is on main already" },
+        { status: 409 },
+      );
+    }
+    for (const draft of body.drafts) drafts.set(draft.path, draft);
+    return HttpResponse.json({
+      drafts: body.drafts.map((draft) => draftBody(draft.path, draft)),
+    });
+  }),
+  http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+    const body = (await request.json()) as { content: string };
+    return HttpResponse.json({ content: body.content });
+  }),
+  http.get("*/projects/:projectId/repository/index", () => HttpResponse.json(index)),
+  http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path") ?? "";
+    return HttpResponse.json({ branch: "main", path, entries: trees[path] ?? [] });
+  }),
+  http.get("*/projects/:projectId/repository/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const content = files[path];
+    return content === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json({
+          branch: "main",
+          path,
+          sha: SHA,
+          commit: HEAD,
+          size: content.length,
+          encoding: "utf-8",
+          content,
+        });
+  }),
+);
+
+beforeEach(() => {
+  drafts.clear();
+  batches.length = 0;
+  fileExists = false;
+});
+
+const editor = "/projects/boutique/editor";
+
+/** A right click on an element, in its middle, as the pointer makes it. */
+function rightClick(element: Element) {
+  const box = element.getBoundingClientRect();
+  element.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: box.left + box.width / 2,
+      clientY: box.top + box.height / 2,
+    }),
+  );
+}
+
+type Screen = Awaited<ReturnType<typeof renderApp>>;
+
+/** Opens the folders down to `orders`, then an item of its menu. */
+async function fromMenu(screen: Screen, item: string) {
+  const tree = screen.getByRole("tree");
+  // `apps` is open from the start.
+  for (const name of ["api", "src"]) {
+    await tree.getByRole("treeitem", { name, exact: true }).click();
+  }
+  const orders = tree.getByRole("treeitem", { name: "orders", exact: true });
+  await expect.element(orders, SOON).toBeVisible();
+  rightClick(orders.element());
+  await screen
+    .getByRole("menu", { name: "Actions sur orders" })
+    .getByRole("menuitem", { name: item })
+    .click();
+}
+
+describe("a new event", () => {
+  it("writes its file in events/ with its payload, declared by its module, then opens it", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvel événement…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvel événement" });
+    await expect.element(dialog.getByText("apps/api/src/orders/")).toBeVisible();
+    await expect.element(dialog.getByRole("textbox", { name: "Nom" })).toHaveFocus();
+
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("order.shipped");
+    await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+    const payload = dialog.getByRole("group", { name: "Charge utile" });
+    // Each field added takes the focus, its name to type.
+    await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    await expect
+      .element(payload.getByRole("textbox", { name: "Nom du champ 1 de la charge utile" }))
+      .toHaveFocus();
+    await userEvent.keyboard("order_id");
+    await payload.getByRole("combobox", { name: "Type du champ order_id" }).selectOptions("uuid");
+    await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    await expect
+      .element(payload.getByRole("textbox", { name: "Nom du champ 2 de la charge utile" }))
+      .toHaveFocus();
+    await userEvent.keyboard("parcels");
+    await payload.getByRole("combobox", { name: "Type du champ parcels" }).selectOptions("int");
+    await expect
+      .element(dialog.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée events/order-shipped.event.ts et le déclare au moteur dans orders.module.ts. En brouillon, jusqu'au commit.",
+      );
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "order-shipped.event.ts" }), SOON)
+      .toBeVisible();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(batches).toHaveLength(1);
+    const [batch] = batches;
+    expect(batch!.map(({ path, base, baseSha }) => [path, base, baseSha])).toEqual([
+      ["apps/api/src/orders/events/order-shipped.event.ts", HEAD, null],
+      [MODULE, HEAD, SHA],
+    ]);
+    const [event, module] = batch!.map((draft) => draft.content);
+    expect(event).toContain(
+      'export const orderShippedEvent = defineEvent("order.shipped", z.object({ order_id: z.uuid(), parcels: z.int() }));',
+    );
+    expect(module).toContain(
+      'import { orderShippedEvent } from "#src/orders/events/order-shipped.event";',
+    );
+    expect(module).toContain(
+      "imports: [WorkflowsModule.forFeature({ events: [orderPaidEvent, orderShippedEvent] })],",
+    );
+  });
+
+  it("says what stops it, and creates nothing", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvel événement…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvel événement" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+    const create = dialog.getByRole("button", { name: "Créer" });
+
+    // A name taken in the project, said as it is typed, and again on Créer.
+    await name.fill("order.paid");
+    await expect
+      .element(dialog.getByText("Déjà le nom de order-paid.event.ts"), SOON)
+      .toBeVisible();
+    await create.click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(`Le nom order.paid est déjà celui de ${ORDER_PAID}.`);
+
+    await name.fill("Order shipped");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : order.shipped.",
+      );
+
+    // A field left without a name; taken out, the focus goes back to the button that adds one.
+    await name.fill("order.shipped");
+    const payload = dialog.getByRole("group", { name: "Charge utile" });
+    await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    await expect.element(dialog.getByRole("alert")).toHaveTextContent("Le champ 1 n'a pas de nom.");
+    await payload.getByRole("button", { name: "Retirer le champ 1" }).click();
+    await expect.element(payload.getByRole("button", { name: "Ajouter un champ" })).toHaveFocus();
+    await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
+    expect(batches).toEqual([]);
+  });
+});
+
+describe("a new function", () => {
+  it("writes its file in functions/ with a first step, in the providers of its module, then opens it", async () => {
+    const screen = await renderApp(editor);
+    const tree = screen.getByRole("tree");
+    for (const name of ["api", "src", "orders"]) {
+      await tree.getByRole("treeitem", { name, exact: true }).click();
+    }
+    // From the home of the editor: in the folder last gone to in the tree.
+    await screen
+      .getByRole("region", { name: "Créer" })
+      .getByRole("button", { name: "Nouvelle fonction" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle fonction" });
+    await expect.element(dialog.getByText("apps/api/src/orders/")).toBeVisible();
+
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("send-reminders");
+    await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+    await expect
+      .element(dialog.getByText("Ses étapes s'appellent send-reminders.run dans les runs."))
+      .toBeVisible();
+    await expect
+      .element(dialog.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée functions/send-reminders.function.ts, avec une première étape run, et l'ajoute aux providers de orders.module.ts. Ses autres étapes s'écrivent dans le code, en méthodes @Step. En brouillon, jusqu'au commit.",
+      );
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "send-reminders.function.ts" }), SOON)
+      .toBeVisible();
+    expect(batches[0]!.map((draft) => draft.path)).toEqual([
+      "apps/api/src/orders/functions/send-reminders.function.ts",
+      MODULE,
+    ]);
+    const [fn, module] = batches[0]!.map((draft) => draft.content);
+    expect(fn).toContain('@WorkflowFunction({ slug: "send-reminders" })');
+    expect(fn).toContain("export class SendReminders {");
+    expect(module).toContain(
+      'import { SendReminders } from "#src/orders/functions/send-reminders.function";',
+    );
+    expect(module).toContain("providers: [CheckoutWorkflow, SendReminders],");
+  });
+
+  it("says what stops it, and creates nothing", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvelle fonction…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle fonction" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+
+    // A name another function has: the keys of their steps would be the same.
+    await name.fill("invoices");
+    await expect
+      .element(dialog.getByText("Déjà le nom de invoices.function.ts"), SOON)
+      .toBeVisible();
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(`Le nom invoices est déjà celui de ${INVOICES}.`);
+
+    await name.fill("Send reminders");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : compute-shipping.",
+      );
+    expect(batches).toEqual([]);
+  });
+});

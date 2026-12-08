@@ -423,6 +423,8 @@ export function FileExplorer({
   onCreateFile,
   onCreateFolder,
   onNewWorkflow,
+  onNewFunction,
+  onNewEvent,
   onDeleteFile,
   onMoveFile,
 }: {
@@ -448,6 +450,10 @@ export function FileExplorer({
   onCreateFolder?: (path: string) => Promise<void>;
   /** Opens the dialog of a new workflow, in a folder. */
   onNewWorkflow?: (folder: string) => void;
+  /** Opens the dialog of a new function, in a folder. */
+  onNewFunction?: (folder: string) => void;
+  /** Opens the dialog of a new event, in a folder. */
+  onNewEvent?: (folder: string) => void;
   /** Deletes a file, by its path: settles once it is deleted, or is refused. */
   onDeleteFile?: (path: string) => Promise<void>;
   /** Moves a file, from its path to another: settles once it is moved, or is refused. */
@@ -973,6 +979,24 @@ export function FileExplorer({
                 onClick={() => {
                   opened.current = "dialog";
                   onNewWorkflow?.(menuFolder);
+                }}
+              />
+              <MenuItem
+                icon={<SquareFunction aria-hidden />}
+                label="Nouvelle fonction…"
+                disabled={readOnly || !onNewFunction}
+                onClick={() => {
+                  opened.current = "dialog";
+                  onNewFunction?.(menuFolder);
+                }}
+              />
+              <MenuItem
+                icon={<Zap aria-hidden />}
+                label="Nouvel événement…"
+                disabled={readOnly || !onNewEvent}
+                onClick={() => {
+                  opened.current = "dialog";
+                  onNewEvent?.(menuFolder);
                 }}
               />
               <MenuItem

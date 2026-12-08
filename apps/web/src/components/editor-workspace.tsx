@@ -21,6 +21,8 @@ import { EditorHome } from "#src/components/editor-home";
 import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
 import { QueryState } from "#src/components/load-state";
+import { NewEventDialog } from "#src/components/new-event-dialog";
+import { NewFunctionDialog } from "#src/components/new-function-dialog";
 import { NewWorkflowDialog } from "#src/components/new-workflow-dialog";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { SearchPanel, type SearchRequest } from "#src/components/search-panel";
@@ -115,7 +117,8 @@ export function EditorWorkspace({
     () => new Set(["apps", ...(path ? foldersAbove(path) : [])]),
   );
   const [changes, setChanges] = useState(false);
-  const [creating, setCreating] = useState(false);
+  // The dialog of a new element open, if one is.
+  const [creating, setCreating] = useState<"workflow" | "function" | "event">();
   // The folder of the row last gone to in the tree: where a new element goes, before that of
   // the file open.
   const [place, setPlace] = useState<string>();
@@ -356,7 +359,7 @@ export function EditorWorkspace({
             <IconButton
               label="Nouveau workflow"
               disabled={creationRefused}
-              onClick={() => setCreating(true)}
+              onClick={() => setCreating("workflow")}
             >
               <Plus aria-hidden />
             </IconButton>
@@ -393,7 +396,15 @@ export function EditorWorkspace({
               onMoveFile={moveFile}
               onNewWorkflow={(folder) => {
                 setPlace(folder);
-                setCreating(true);
+                setCreating("workflow");
+              }}
+              onNewFunction={(folder) => {
+                setPlace(folder);
+                setCreating("function");
+              }}
+              onNewEvent={(folder) => {
+                setPlace(folder);
+                setCreating("event");
               }}
             />
           </Tabs.Panel>
@@ -452,7 +463,9 @@ export function EditorWorkspace({
             creationRefused={creationRefused}
             onBranch={onBranch}
             onChanges={() => setChanges(true)}
-            onNewWorkflow={() => setCreating(true)}
+            onNewWorkflow={() => setCreating("workflow")}
+            onNewFunction={() => setCreating("function")}
+            onNewEvent={() => setCreating("event")}
           />
         )}
       </section>
@@ -472,20 +485,28 @@ export function EditorWorkspace({
           }}
         />
       )}
-      {drafts.data && (
-        <NewWorkflowDialog
-          projectId={project.id}
-          branch={branch}
-          folder={place ?? (path ? folderOf(path) : "")}
-          drafts={drafts.data}
-          open={creating}
-          onOpenChange={setCreating}
-          onCreated={(file) => {
-            setCreating(false);
-            onOpen(file);
-          }}
-        />
-      )}
+      {drafts.data &&
+        (
+          [
+            ["workflow", NewWorkflowDialog],
+            ["function", NewFunctionDialog],
+            ["event", NewEventDialog],
+          ] as const
+        ).map(([kind, NewDialog]) => (
+          <NewDialog
+            key={kind}
+            projectId={project.id}
+            branch={branch}
+            folder={place ?? (path ? folderOf(path) : "")}
+            drafts={drafts.data}
+            open={creating === kind}
+            onOpenChange={(open) => setCreating(open ? kind : undefined)}
+            onCreated={(file) => {
+              setCreating(undefined);
+              onOpen(file);
+            }}
+          />
+        ))}
     </div>
   );
 }

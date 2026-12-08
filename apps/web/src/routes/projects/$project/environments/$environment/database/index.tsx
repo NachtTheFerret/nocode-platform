@@ -286,6 +286,8 @@ function DatabasePage() {
               content: tables((described, writes) => (
                 <DataView
                   ids={place}
+                  project={project.slug}
+                  branch={environment.branch ?? undefined}
                   environment={environment.name}
                   tables={described}
                   writes={writes}

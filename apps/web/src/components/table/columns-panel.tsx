@@ -23,7 +23,7 @@ export function ColumnsPanel<TData extends RowData>({
 }) {
   const columns = new Map(table.getAllLeafColumns().map((column) => [column.id, column]));
   const { pinned, free } = columnGroups(table);
-  const move = (id: string, by: number) => {
+  const move = (id: string, by: -1 | 1) => {
     const change = columnMove(table, id, by);
     if (change) {
       save(change);

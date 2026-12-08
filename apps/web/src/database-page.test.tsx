@@ -816,6 +816,74 @@ describe("the fields of a row, each by the type of its column", () => {
     await expect.element(panel.getByRole("textbox", { name: "carrier" })).toHaveValue("bike");
   });
 
+  it("filters a column by the field of its type, and says its value in words", async () => {
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: /^Filtrer/ }).click();
+    const filters = screen.getByRole("dialog", { name: "Filtres de deliveries" });
+    const column = filters.getByRole("combobox", { name: "Colonne" });
+    const add = filters.getByRole("button", { name: "Ajouter le filtre" });
+
+    // A boolean: a switch, « Non » until it is turned on.
+    await column.selectOptions("paid");
+    const yes = filters.getByRole("switch", { name: "Valeur" });
+    await expect.element(yes).toHaveAttribute("aria-checked", "false");
+    await yes.click();
+    await add.click();
+    await expect.element(filters.getByText("paid est égal à Oui")).toBeVisible();
+
+    // An enum: its values, one to choose before the filter is added.
+    await column.selectOptions("state");
+    await expect.element(add).toBeDisabled();
+    await filters.getByRole("combobox", { name: "Valeur" }).selectOptions("out");
+    await add.click();
+    await expect.element(filters.getByText("state est égal à out")).toBeVisible();
+
+    // A moment, typed at this browser's hour, sent in UTC and said as typed.
+    await column.selectOptions("shipped_at");
+    await filters.getByRole("combobox", { name: "Comparaison" }).selectOptions("gt");
+    const moment = filters.getByLabelText("Valeur", { exact: true });
+    await expect.element(moment).toHaveAttribute("type", "datetime-local");
+    await expect
+      .element(moment)
+      .toHaveAccessibleDescription(
+        `À l'heure de ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+      );
+    await moment.fill("2026-12-10T07:15");
+    await add.click();
+    await expect
+      .element(filters.getByText("shipped_at est supérieur à 2026-12-10 07:15"))
+      .toBeVisible();
+
+    // « contient » searches the text of any column: its value is text.
+    // Which starts again from nothing: a value chosen in the list is not kept as text.
+    await column.selectOptions("state");
+    await filters.getByRole("combobox", { name: "Comparaison" }).selectOptions("eq");
+    await filters.getByRole("combobox", { name: "Valeur" }).selectOptions("delivered");
+    await filters.getByRole("combobox", { name: "Comparaison" }).selectOptions("contains");
+    const text = filters.getByRole("textbox", { name: "Valeur" });
+    await expect.element(text).toHaveValue("");
+    await text.fill("ou");
+    await add.click();
+
+    await expect
+      .poll(() => screen.router.state.location.search.filters)
+      .toEqual([
+        { column: "paid", op: "eq", value: "true" },
+        { column: "state", op: "eq", value: "out" },
+        { column: "shipped_at", op: "gt", value: new Date("2026-12-10T07:15").toISOString() },
+        { column: "state", op: "contains", value: "ou" },
+      ]);
+  });
+
+  it("opens the filters of a boolean column on its switch", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Actions sur la colonne paid" }).click();
+    await screen.getByRole("menuitem", { name: "Filtrer sur cette colonne" }).click();
+    const filters = screen.getByRole("dialog", { name: "Filtres de deliveries" });
+    await expect.element(filters.getByRole("switch", { name: "Valeur" })).toHaveFocus();
+  });
+
   it("shows an enum of a row read only by its text", async () => {
     // Protected: its rows are read only.
     worker.use(

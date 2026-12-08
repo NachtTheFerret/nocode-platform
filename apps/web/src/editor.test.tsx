@@ -1842,13 +1842,17 @@ describe("the migration of the tables", () => {
       "1. Rename or create  —  column  public.shipments.shipper",
       "   Add to --hints:",
       "Re-run with --hints '<json-array>'. Exit code 2.",
+      // pnpm, which runs it in its package, ends with 1 whatever its code.
+      "$ node --env-file-if-exists=.env node_modules/drizzle-kit/bin.cjs generate",
+      "[ELIFECYCLE] Command failed with exit code 2.",
+      "Error: ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL",
     ].join("\n");
     worker.use(
       ...jobsOf(() => [
         migration("failed", [
           step("checkout", "passed"),
           step("install", "passed"),
-          step("generate", "failed", output, 2),
+          step("generate", "failed", output, 1),
           step("commit", "skipped"),
         ]),
       ]),

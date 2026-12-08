@@ -306,12 +306,50 @@ export const saveDraftsSchema = z.object({
 export const draftRefSchema = z.object({ branch: branchNameSchema, path: repositoryPathSchema });
 
 /**
+ * The most files a move rewrites the imports of, besides the file moved: their texts together
+ * stay under the limit of a body (`MAX_BODY`), a longer body gets 413.
+ */
+export const MAX_REWRITES = 200;
+
+/**
  * A file moved or renamed in the editor (F-deplacer), as drafts: `to` gets the text of `from`,
  * which is deleted. The same move the other way undoes it.
  */
 export const moveDraftSchema = z
-  .object({ branch: branchNameSchema, from: repositoryPathSchema, to: repositoryPathSchema })
-  .refine((move) => move.from !== move.to, { message: "Un autre chemin", path: ["to"] });
+  .object({
+    branch: branchNameSchema,
+    from: repositoryPathSchema,
+    to: repositoryPathSchema,
+    /**
+     * The text `to` gets in place of the one of `from`: its imports named from its new place.
+     * None, the text moves as it is; a binary file has no text to give.
+     */
+    content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus").optional(),
+    /**
+     * The other files whose imports name the file moved, named again at its new place: saved
+     * with the move, all or none, each from what it was read at. One that comes back to the text
+     * the branch has at its head, as the same move the other way makes it, has no draft any more.
+     */
+    rewrites: z
+      .array(
+        z.object({
+          path: repositoryPathSchema,
+          content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+          base: objectIdSchema,
+          baseSha: objectIdSchema.nullable(),
+        }),
+      )
+      .max(MAX_REWRITES, `${MAX_REWRITES} fichiers au plus`)
+      .default([]),
+  })
+  .refine((move) => move.from !== move.to, { message: "Un autre chemin", path: ["to"] })
+  .refine(
+    ({ from, to, rewrites }) => {
+      const paths = rewrites.map((rewrite) => rewrite.path);
+      return new Set([from, to, ...paths]).size === paths.length + 2;
+    },
+    { message: "Chaque fichier une fois, sans celui déplacé", path: ["rewrites"] },
+  );
 
 export const draftKindSchema = z.enum(["added", "modified", "deleted"]);
 
@@ -351,11 +389,13 @@ export const savedDraftsSchema = z.object({ drafts: z.array(draftSchema) });
 
 /**
  * The drafts of the two paths of a move, null where the file is now as the branch has it: `from`
- * when only a draft added it, `to` when the move put back the file the branch has there.
+ * when only a draft added it, `to` when the move put back the file the branch has there. Those
+ * of the files whose imports it rewrote, in the order given, null for one back to its file.
  */
 export const movedDraftsSchema = z.object({
   from: draftSchema.nullable(),
   to: draftSchema.nullable(),
+  rewritten: z.array(z.object({ path: z.string(), draft: draftSchema.nullable() })),
 });
 
 /** What a merge did to a draft: its conflicts, or that the branch had deleted the file. */

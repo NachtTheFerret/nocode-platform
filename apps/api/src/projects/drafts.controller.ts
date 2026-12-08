@@ -141,7 +141,8 @@ export class DraftsController {
 
   /**
    * Moves or renames a file as drafts (F-deplacer), all or none: the file at `to` with the text
-   * of `from`, which is deleted. The same move the other way undoes it.
+   * of `from`, which is deleted, and the imports the move breaks named again, as the editor wrote
+   * them: its own, and those of the files that import it. The same move the other way undoes it.
    */
   @Post("drafts/move")
   @HttpCode(200)

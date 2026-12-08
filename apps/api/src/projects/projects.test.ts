@@ -30,6 +30,7 @@ import {
   type AdminTables,
   type AdminWorkflows,
   MAX_DRAFT_LENGTH,
+  MAX_REWRITES,
 } from "@repo/schemas";
 import { and, eq, sql } from "drizzle-orm";
 import request from "supertest";
@@ -4471,7 +4472,7 @@ describe("the drafts of a project", () => {
       await move(id, "README.md", "docs/README.md").expect(200);
       const { body } = await move(id, "docs/README.md", "README.md").expect(200);
       // The branch's file, as it was: no draft left.
-      expect(body).toEqual({ from: null, to: null });
+      expect(body).toEqual({ from: null, to: null, rewritten: [] });
       expect(await listed(id)).toEqual([]);
 
       const readme = await read(id, "README.md");
@@ -4524,6 +4525,181 @@ describe("the drafts of a project", () => {
       await move(id, "README.md", "../README.md").expect(400);
       await move(id, "README.md", "docs/").expect(400);
       expect(await listed(id)).toEqual([]);
+    });
+
+    describe("with the imports it rewrites", () => {
+      const SHIP = "apps/api/src/orders/ship.ts";
+      const SHIPPED = "apps/api/src/orders/shipping/ship.ts";
+      const MODULE = "apps/api/src/orders/orders.module.ts";
+      const CHARGE = "apps/api/src/billing/charge.ts";
+      const texts = {
+        ship: 'import { risk } from "./risk";\n',
+        module: 'import { ship } from "./ship";\n',
+        charge: 'import { ship } from "#src/orders/ship";\n',
+      };
+
+      /** A project whose main has a file and two files that import it, and the head of main. */
+      async function withImports() {
+        const { id, head } = await started();
+        const { commit } = await executor.commit(id, {
+          branch: "main",
+          parent: head,
+          message: "Orders",
+          author,
+          changes: [
+            { path: SHIP, content: texts.ship },
+            { path: MODULE, content: texts.module },
+            { path: CHARGE, content: texts.charge },
+          ],
+        });
+        return { id, head: commit };
+      }
+
+      const moveWith = (id: string, body: object) =>
+        api()
+          .post(`/projects/${id}/repository/drafts/move`)
+          .send({ branch: "main", ...body });
+
+      it("gives the file moved the text it is given, and saves the files it rewrote with it", async () => {
+        const { id, head } = await withImports();
+        const module = await read(id, MODULE);
+        const charge = await read(id, CHARGE);
+        // A draft the editor had saved before: the rewrite, made from it, wins.
+        await save(id, {
+          path: CHARGE,
+          content: `${texts.charge}// changé\n`,
+          base: head,
+          baseSha: charge.sha,
+        }).expect(200);
+
+        const { body } = await moveWith(id, {
+          from: SHIP,
+          to: SHIPPED,
+          content: 'import { risk } from "../risk";\n',
+          rewrites: [
+            {
+              path: MODULE,
+              content: 'import { ship } from "./shipping/ship";\n',
+              base: head,
+              baseSha: module.sha,
+            },
+            {
+              path: CHARGE,
+              content: 'import { ship } from "#src/orders/shipping/ship";\n// changé\n',
+              base: head,
+              baseSha: charge.sha,
+            },
+          ],
+        }).expect(200);
+        expect(body.to).toMatchObject({
+          path: SHIPPED,
+          content: 'import { risk } from "../risk";\n',
+          baseSha: null,
+        });
+        // In the order given.
+        expect(body.rewritten).toEqual([
+          {
+            path: MODULE,
+            draft: expect.objectContaining({
+              content: 'import { ship } from "./shipping/ship";\n',
+              base: head,
+              baseSha: module.sha,
+            }),
+          },
+          {
+            path: CHARGE,
+            draft: expect.objectContaining({
+              content: 'import { ship } from "#src/orders/shipping/ship";\n// changé\n',
+            }),
+          },
+        ]);
+        expect(await listed(id)).toEqual([
+          [CHARGE, "modified"],
+          [MODULE, "modified"],
+          [SHIP, "deleted"],
+          [SHIPPED, "added"],
+        ]);
+        expect(await draftOf(id, MODULE)).toMatchObject({
+          content: 'import { ship } from "./shipping/ship";\n',
+        });
+      });
+
+      it("is undone by the same move the other way, the files it rewrote back to the branch's text", async () => {
+        const { id, head } = await withImports();
+        const module = await read(id, MODULE);
+        await moveWith(id, {
+          from: SHIP,
+          to: SHIPPED,
+          content: 'import { risk } from "../risk";\n',
+          rewrites: [
+            {
+              path: MODULE,
+              content: 'import { ship } from "./shipping/ship";\n',
+              base: head,
+              baseSha: module.sha,
+            },
+          ],
+        }).expect(200);
+
+        const { body } = await moveWith(id, {
+          from: SHIPPED,
+          to: SHIP,
+          content: texts.ship,
+          rewrites: [{ path: MODULE, content: texts.module, base: head, baseSha: module.sha }],
+        }).expect(200);
+        expect(body).toEqual({ from: null, to: null, rewritten: [{ path: MODULE, draft: null }] });
+        expect(await listed(id)).toEqual([]);
+      });
+
+      it("saves no rewrite when the move is refused: all or nothing", async () => {
+        const { id, head } = await withImports();
+        const module = await read(id, MODULE);
+        const refused = await moveWith(id, {
+          from: SHIP,
+          to: CHARGE,
+          rewrites: [{ path: MODULE, content: "changé\n", base: head, baseSha: module.sha }],
+        }).expect(409);
+        expect(refused.body).toMatchObject({ problem: "file_exists" });
+        expect(await listed(id)).toEqual([]);
+      });
+
+      it("refuses the file moved among its rewrites, a file twice, too many, and a text for a binary file", async () => {
+        const { id, head } = await withImports();
+        const rewrite = (path: string) => ({ path, content: "x\n", base: head, baseSha: null });
+        await moveWith(id, { from: SHIP, to: SHIPPED, rewrites: [rewrite(SHIP)] }).expect(400);
+        await moveWith(id, { from: SHIP, to: SHIPPED, rewrites: [rewrite(SHIPPED)] }).expect(400);
+        await moveWith(id, {
+          from: SHIP,
+          to: SHIPPED,
+          rewrites: [rewrite(MODULE), rewrite(MODULE)],
+        }).expect(400);
+        const many = Array.from({ length: MAX_REWRITES + 1 }, (_, index) =>
+          rewrite(`src/file-${index}.ts`),
+        );
+        await moveWith(id, { from: SHIP, to: SHIPPED, rewrites: many }).expect(400);
+        expect(await listed(id)).toEqual([]);
+
+        await executor.commit(id, {
+          branch: "main",
+          parent: head,
+          message: "Logo",
+          author,
+          changes: [
+            {
+              path: "logo.png",
+              content: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]).toString("base64"),
+              encoding: "base64",
+            },
+          ],
+        });
+        const binary = await moveWith(id, {
+          from: "logo.png",
+          to: "public/logo.png",
+          content: "texte\n",
+        }).expect(400);
+        expect(binary.body).toMatchObject({ problem: "invalid" });
+        expect(await listed(id)).toEqual([]);
+      });
     });
   });
 
@@ -4813,6 +4989,7 @@ describe("the drafts of a project", () => {
       expect((await move("public/logo.png", "logo.png").expect(200)).body).toEqual({
         from: null,
         to: null,
+        rewritten: [],
       });
 
       const big = Buffer.alloc(MAX_DRAFT_LENGTH + 1, 0);

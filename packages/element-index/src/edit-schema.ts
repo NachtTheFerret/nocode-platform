@@ -143,7 +143,7 @@ function layerOf(
 }
 
 /** The spaces and lines between a method and what it is called on. */
-function leadOf(method: Method, source: Source) {
+export function leadOf(method: Method, source: Source) {
   const text = source.text.slice(method.from, method.to);
   return text.slice(0, text.indexOf("."));
 }
@@ -358,7 +358,7 @@ function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
 }
 
 /** The zod of the field at `at`, as the reader read it; refused when the code changed since. */
-function fieldAt(source: Source, at: number, code: string) {
+export function fieldAt(source: Source, at: number, code: string) {
   let node: SyntaxNode | null = source.top.resolveInner(at, 1);
   while (
     node &&

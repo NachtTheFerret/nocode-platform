@@ -3,7 +3,6 @@ export * from "./tables/applications";
 export * from "./tables/deployments";
 export * from "./tables/drafts";
 export * from "./tables/environments";
-export * from "./tables/flux-layouts";
 export * from "./tables/projects";
 export * from "./tables/repositories";
 export * from "./tables/saved-views";

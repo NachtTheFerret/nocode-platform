@@ -26,7 +26,8 @@ chaque environnement.
 - Projets et environnements ont un **identifiant** pour les adresses de la console, tiré du nom
   à la création (`slugOf` de `@repo/schemas`), numéroté s'il est pris (`cafe`, `cafe-2`), jamais
   `new`, puis fixé.
-- La disposition du Flux est gardée une fois par projet (`flux_layouts`).
+- La disposition du Flux était gardée une fois par projet (`flux_layouts`) ; le Flux en
+  chaînes (lot 5 du grand test) n'a plus de boîtes à placer, et la table est retirée.
 
 ## La migration des environnements existants
 

@@ -48,7 +48,6 @@ import {
   environmentHealthSchema,
   environmentPlanSchema,
   environmentSchema,
-  fluxLayoutSchema,
   newSavedViewSchema,
   projectSchema,
   projectsSchema,
@@ -58,7 +57,6 @@ import {
   RUN_STATUSES,
   runConditionsSchema,
   saveEnvironmentSchema,
-  savedFluxLayoutSchema,
   savedViewSchema,
   savedViewsSchema,
   saveViewSchema,
@@ -516,26 +514,5 @@ export class ProjectsController {
   @ApiNoContentResponse({ description: "Removed" })
   async deleteSavedView(@Param({ schema: viewParams }) params: z.output<typeof viewParams>) {
     await this.views.remove(params.projectId, params.viewId);
-  }
-
-  /** Where the boxes of the Flux of the project sit: one layout for all its environments. */
-  @Get(":projectId/layout")
-  @OnAProject("No such project", "projectId")
-  @SerializeOptions({ schema: savedFluxLayoutSchema })
-  @ApiOkResponse({ standardSchema: savedFluxLayoutSchema.meta({ id: "FluxLayout" }) })
-  readFluxLayout(@Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>) {
-    return this.projects.layout(projectId);
-  }
-
-  /** The whole layout: the last one saved wins. */
-  @Put(":projectId/layout")
-  @OnAProject("No such project", "projectId")
-  @SerializeOptions({ schema: savedFluxLayoutSchema })
-  @ApiOkResponse({ standardSchema: savedFluxLayoutSchema })
-  saveFluxLayout(
-    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
-    @Body({ schema: fluxLayoutSchema }) body: z.output<typeof fluxLayoutSchema>,
-  ) {
-    return this.projects.saveLayout(projectId, body.boxes);
   }
 }

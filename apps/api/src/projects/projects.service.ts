@@ -13,8 +13,6 @@ import {
   type Db,
   deploymentsTable,
   environmentsTable,
-  type FluxPosition,
-  fluxLayoutsTable,
   projectsTable,
 } from "@repo/db";
 import type { Deployed } from "@repo/environment-reader";
@@ -36,7 +34,7 @@ import { and, asc, type Column, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
-import { isCheckViolation, isForeignKeyViolation, isUniqueViolation } from "#src/postgres-errors";
+import { isCheckViolation, isUniqueViolation } from "#src/postgres-errors";
 import { applicationOf } from "#src/projects/applications.service";
 import { bestEffort } from "#src/projects/background";
 import { DEV_BRANCH, DevService } from "#src/projects/dev.service";
@@ -723,41 +721,6 @@ export class ProjectsService {
             or ${deploymentsTable.planReadAt} < now() - ${PLAN_REFRESH}::interval)`,
         ),
       );
-  }
-
-  /** Where the boxes of the Flux of a project sit, or none placed yet. */
-  async layout(projectId: string) {
-    await this.project(projectId);
-    const [row] = await this.db
-      .select()
-      .from(fluxLayoutsTable)
-      .where(eq(fluxLayoutsTable.projectId, projectId));
-    return { boxes: row?.boxes ?? {}, updatedAt: row?.updatedAt.toISOString() ?? null };
-  }
-
-  /** The whole layout, the last one saved winning; boxes of applications it no longer has left out. */
-  async saveLayout(projectId: string, boxes: Record<string, FluxPosition>) {
-    const applications = new Set(
-      (await this.project(projectId)).applications.map((application) => `app:${application.id}`),
-    );
-    const kept = Object.fromEntries(
-      Object.entries(boxes).filter(([key]) => key === "database" || applications.has(key)),
-    );
-    try {
-      await this.db
-        .insert(fluxLayoutsTable)
-        .values({ projectId, boxes: kept })
-        .onConflictDoUpdate({
-          target: fluxLayoutsTable.projectId,
-          set: { boxes: kept, updatedAt: sql`now()` },
-        });
-    } catch (error) {
-      if (isForeignKeyViolation(error)) {
-        throw new NotFoundException("No such project");
-      }
-      throw error;
-    }
-    return this.layout(projectId);
   }
 
   /**

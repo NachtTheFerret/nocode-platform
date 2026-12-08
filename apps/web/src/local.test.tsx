@@ -17,8 +17,10 @@ import {
   LOCAL,
   MAIN_API,
   meta,
+  orderRows,
   PROJECT,
   project,
+  tables,
   workflows,
 } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
@@ -289,6 +291,44 @@ describe("Local, read by this browser", () => {
     expect(
       await localAnswer(`/projects/${PROJECT}/environments/${LOCAL}`, { method: "PUT" }),
     ).toBeUndefined();
+  });
+
+  it("reads the tables of Local and a page of their rows, the query checked before Local is asked", async () => {
+    createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const asked: string[] = [];
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 6,
+          features: [...localMeta.features, "tables"],
+        }),
+      ),
+      http.get(`${ADMIN}/tables`, () => HttpResponse.json(tables)),
+      http.get(`${ADMIN}/tables/orders/rows`, ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json(orderRows);
+      }),
+    );
+    const base = `/projects/${PROJECT}/environments/${LOCAL}`;
+    const filter = JSON.stringify([{ column: "status", op: "eq", value: "paid" }]);
+
+    const described = (await localAnswer(`${base}/tables`, {}))!;
+    const page = (await localAnswer(
+      `${base}/tables/orders/rows?limit=50&offset=50&filter=${encodeURIComponent(filter)}`,
+      {},
+    ))!;
+    const notJson = (await localAnswer(`${base}/tables/orders/rows?filter=status`, {}))!;
+    const notAName = (await localAnswer(`${base}/tables/orders-old/rows`, {}))!;
+
+    expect(await described.json()).toEqual(tables);
+    expect(await page.json()).toEqual(orderRows);
+    expect(asked.map((search) => Object.fromEntries(new URLSearchParams(search)))).toEqual([
+      { limit: "50", offset: "50", filter },
+    ]);
+    expect([notJson.status, notAName.status]).toEqual([400, 400]);
+    expect(toTool).toEqual([]);
   });
 
   it("holds a route of an environment asked before the list of the projects, never for the tool", async () => {

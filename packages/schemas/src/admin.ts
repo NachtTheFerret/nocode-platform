@@ -389,3 +389,34 @@ export type AdminTables = z.infer<typeof adminTablesSchema>;
 export type AdminTable = z.infer<typeof adminTableSchema>;
 export type AdminRows = z.infer<typeof adminRowsSchema>;
 export type RowFilter = z.infer<typeof rowFilterSchema>;
+
+/** Revision 6: at most this many filters on a page of rows. */
+export const MAX_ROW_FILTERS = 20;
+
+/** The name of a table of the code, as a path of the platform carries it. */
+export const tableNameSchema = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_$]{0,62}$/, "The name of a table of the code");
+
+/** Whether `text` is a list of filters of the rows in JSON, as the admin API reads it. */
+function isFilterList(text: string) {
+  try {
+    return z.array(rowFilterSchema).max(MAX_ROW_FILTERS).safeParse(JSON.parse(text)).success;
+  } catch {
+    return false;
+  }
+}
+
+/** Revision 6: what the platform asks of a page of rows, which it relays as it is. */
+export const rowsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(MAX_ROWS).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+  sort: z.string().min(1).optional(),
+  order: z.enum(["asc", "desc"]).optional(),
+  /** The filters, all kept, as JSON: `[{"column":"status","op":"eq","value":"paid"}]`. */
+  filter: z
+    .string()
+    .refine(isFilterList, `A JSON list of at most ${MAX_ROW_FILTERS} filters`)
+    .optional(),
+});
+export type RowsQuery = z.infer<typeof rowsQuerySchema>;

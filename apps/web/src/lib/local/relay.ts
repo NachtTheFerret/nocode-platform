@@ -19,13 +19,17 @@ import {
 import {
   type AdminApp,
   adminEngineSchema,
+  adminRowsSchema,
   adminRunFacetsSchema,
   adminRunSchema,
   adminRunsSchema,
   adminStepSchema,
+  adminTablesSchema,
   type EnvironmentHealth,
+  rowsQuerySchema,
   RUN_SORTS,
   runConditionsSchema,
+  tableNameSchema,
 } from "@repo/schemas";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
@@ -348,7 +352,7 @@ function answerOf(error: unknown) {
 }
 
 const ROUTE =
-  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes)$/;
+  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes|tables|tables\/([^/]+)\/rows)$/;
 
 /**
  * The answer to a request of the generated client, when it asks a route of an environment this
@@ -371,7 +375,7 @@ export async function localAnswer(
   if (!registry.has(match[2]!)) {
     return undefined;
   }
-  const [, projectId, environmentId, route, runId, stepRunId, stepKey, applicationId] =
+  const [, projectId, environmentId, route, runId, stepRunId, stepKey, applicationId, table] =
     match as unknown as (string | undefined)[];
   const params = { projectId: projectId!, environmentId: environmentId! };
   const query = Object.fromEntries(address.searchParams);
@@ -426,8 +430,32 @@ export async function localAnswer(
       }
       case "plan":
         return json(200, await reader.plan(params));
+      case "tables":
+        return json(
+          200,
+          await reader.read(params, async (target) => {
+            await admin.require(target, "tables");
+            return admin.get(target, "tables", adminTablesSchema);
+          }),
+        );
       default:
         break;
+    }
+    if (table !== undefined) {
+      // As the API of the tool: a name of the code, the query checked before the project is asked.
+      const name = tableNameSchema.parse(decodeURIComponent(table));
+      const parsed = rowsQuerySchema.parse(query);
+      return json(
+        200,
+        await reader.read(params, async (target) => {
+          await admin.require(target, "tables");
+          return admin.get(target, `tables/${name}/rows`, adminRowsSchema, {
+            query: asQuery(parsed),
+            on404: "resource",
+            on400: "relay",
+          });
+        }),
+      );
     }
     if (runId !== undefined) {
       return json(

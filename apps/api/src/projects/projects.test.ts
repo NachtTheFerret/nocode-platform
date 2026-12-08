@@ -23,9 +23,11 @@ import {
   type AdminApp,
   type AdminEngine,
   type AdminMeta,
+  type AdminRows,
   type AdminRun,
   type AdminRuns,
   type AdminStep,
+  type AdminTables,
   type AdminWorkflows,
   MAX_DRAFT_LENGTH,
 } from "@repo/schemas";
@@ -98,6 +100,22 @@ const engine: AdminEngine = {
   workers: [{ worker: "worker-1", running: 1 }],
   openWaits: 1,
 };
+/** Revision 6: the tables of the code, and a page of rows. */
+const tables: AdminTables = {
+  writes: true,
+  tables: [
+    {
+      name: "orders",
+      columns: [
+        { name: "id", type: "uuid", notNull: true, hasDefault: true, primaryKey: true },
+        { name: "product_id", type: "uuid", notNull: false, hasDefault: false, primaryKey: false },
+      ],
+      primaryKey: ["id"],
+      foreignKeys: [{ columns: ["product_id"], table: "products", foreignColumns: ["id"] }],
+    },
+  ],
+};
+const rows: AdminRows = { rows: [{ id: RUN, product_id: null }], total: 41 };
 
 const summary = {
   id: RUN,
@@ -281,6 +299,8 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
     [`/admin/v1/runs/${RUN}`]: run,
     [`/admin/v1/runs/${RUN}/steps/label`]: step,
     [`/admin/v1/runs/${RUN}/steps/notify.3.send:mail#1`]: { ...step, key: "notify.3.send:mail#1" },
+    "/admin/v1/tables": tables,
+    "/admin/v1/tables/orders/rows": rows,
   };
   const body = routes[path];
   const send = () =>
@@ -2114,6 +2134,75 @@ describe("the projects of the platform and their environments", () => {
       expect(
         received.filter((call) => call.path === "/admin/v1/runs").map((call) => call.query),
       ).toEqual(["?status=failed"]);
+    });
+
+    it("relays the tables of revision 6, and a page of rows with its query as it is", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const base = `/projects/${projectId}/environments/${environmentId}`;
+      const query = {
+        limit: "20",
+        offset: "40",
+        sort: "created_at",
+        order: "desc",
+        filter: JSON.stringify([
+          { column: "status", op: "eq", value: "paid" },
+          { column: "product_id", op: "notNull" },
+        ]),
+      };
+
+      const { body: described } = await api().get(`${base}/tables`).expect(200);
+      const { body: page } = await api()
+        .get(`${base}/tables/orders/rows?${new URLSearchParams(query).toString()}`)
+        .expect(200);
+      // A table the code does not declare: nothing there, as a run that is not.
+      const missing = await api().get(`${base}/tables/payments/rows`).expect(404);
+
+      expect(described).toEqual(tables);
+      expect(page).toEqual(rows);
+      const asked = received.find((call) => call.path === "/r2/api/admin/v1/tables/orders/rows");
+      expect(Object.fromEntries(new URLSearchParams(asked!.query))).toEqual(query);
+      expect(missing.body).toMatchObject({ statusCode: 404 });
+    });
+
+    it("says to regenerate a project older than revision 6 asked its tables", async () => {
+      const { projectId, environmentId } = await deployedAt([{ slug: "api", url: adminUrl }]);
+      const base = `/projects/${projectId}/environments/${environmentId}`;
+
+      const described = await api().get(`${base}/tables`).expect(502);
+      const page = await api().get(`${base}/tables/orders/rows`).expect(502);
+
+      expect(described.body).toMatchObject({ problem: "outdated" });
+      expect(page.body).toMatchObject({ problem: "outdated" });
+      expect(received.filter((call) => call.path.includes("/tables"))).toEqual([]);
+    });
+
+    it.each([
+      ["a table that is no name of the code", "orders-old", ""],
+      ["more than 100 rows", "orders", "limit=101"],
+      ["an offset below zero", "orders", "offset=-1"],
+      ["an order it does not know", "orders", "order=up"],
+      ["a filter that is not JSON", "orders", "filter=status"],
+      [
+        "a filter of an operator it does not know",
+        "orders",
+        `filter=${encodeURIComponent('[{"column":"status","op":"like","value":"p"}]')}`,
+      ],
+      [
+        "more than 20 filters",
+        "orders",
+        `filter=${encodeURIComponent(JSON.stringify(Array.from({ length: 21 }, () => ({ column: "id", op: "notNull" }))))}`,
+      ],
+    ])("refuses a page of rows with %s", async (_name, table, query) => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+
+      await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/tables/${table}/rows?${query}`)
+        .expect(400);
+      expect(received).toEqual([]);
     });
 
     it.each([
@@ -5347,6 +5436,8 @@ describe("Local, read by the browser", () => {
       "health",
       "plan",
       `applications/${applications[0]!.id}/routes`,
+      "tables",
+      "tables/orders/rows",
     ]) {
       const { body } = await api().get(`${base}/${path}`).expect(409);
       expect(body.message).toMatch(/read by the browser/);

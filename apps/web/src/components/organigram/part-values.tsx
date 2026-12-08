@@ -49,7 +49,7 @@ import {
   useSelectChoice,
   WRITE_FAILED,
 } from "#src/components/organigram/part-settings";
-import type { ValueType } from "#src/components/organigram/value-types";
+import { parameterValueType, type ValueType } from "#src/components/organigram/value-types";
 import { methodTone } from "#src/components/routes";
 import { Button } from "#src/components/ui/button";
 import { FieldDescription, FieldError } from "#src/components/ui/field";
@@ -1493,8 +1493,8 @@ function inputHint(input: StepInput): ReactNode {
 
 /**
  * What the call of a step written as a method gives it, input by input, under the parameters of
- * its method. A function's are in its own file: named when the index knows them, by their place
- * else.
+ * its method, each with the control of its type when it is written as one (P15). A function's
+ * are in its own file: named when the index knows them, by their place else.
  */
 function CallInputs({
   inputs,
@@ -1533,9 +1533,15 @@ function CallInputs({
           )}
           {inputs.values.map((input, index) => (
             <div key={index} data-input={index} className="rounded-md border p-2">
+              {/*
+               * Its control follows the type of its parameter (P15), which can come after its
+               * value: a function's, once the index of the project is read.
+               */}
               <ValueEditor
+                key={input.type ?? ""}
                 label={inputLabel(input, index)}
                 value={input.value}
+                expected={parameterValueType(input.type)}
                 names={names}
                 inputFields={inputFields}
                 hint={inputHint(input)}

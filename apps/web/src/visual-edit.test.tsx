@@ -3345,6 +3345,142 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
       .toContain("await this.invoices.send(input.order_id);");
   });
 
+  it("gives an input the control of the type of its parameter: yes or no, a text of its union, a Date, a number (P15)", async () => {
+    chargeOrder = CHARGE.replace(
+      "await this.charge();",
+      'await this.charge(input.order_id, false, "low");',
+    ).replace(
+      "async charge() {}",
+      'async charge(orderId: string, express: boolean, priority: "low" | "high", at?: Date, copies?: number) {}',
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^charge Étape de code/ }).click();
+    const inputs = screen
+      .getByRole("complementary", { name: "charge · Étape de code" })
+      .getByRole("region", { name: "Entrées" });
+
+    // A yes or no shows as one, and a click writes the other.
+    const express = inputs.getByRole("group", { name: "express", exact: true });
+    await expect
+      .element(express.getByRole("button", { name: "Non" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await express.getByRole("button", { name: "Oui" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await this.charge(input.order_id, true, "low");');
+
+    // A text of the union shows in its list, and another picked is written.
+    const priority = inputs
+      .getByRole("group", { name: "priority", exact: true })
+      .getByRole("combobox", { name: "priority", exact: true });
+    await expect.element(priority, SOON).toHaveValue("low");
+    await expect
+      .poll(() => [...priority.element().querySelectorAll("option")].map((option) => option.text))
+      .toEqual(["low", "high"]);
+    await priority.selectOptions("high");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await this.charge(input.order_id, true, "high");');
+
+    // A Date the call leaves out: the field of a moment, written new Date("…Z") after the last.
+    const at = inputs.getByRole("group", { name: "at", exact: true });
+    await expect
+      .element(at.getByRole("combobox", { name: "at : son type" }), SOON)
+      .toHaveValue("moment");
+    await at.getByRole("textbox", { name: "at", exact: true }).fill("2026-12-09T18:05");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'await this.charge(input.order_id, true, "high", new Date("2026-12-09T18:05:00Z"));',
+      );
+
+    // A number has no control of its own: a reference to give, and Nombre once fixed.
+    const copies = inputs.getByRole("group", { name: "copies", exact: true });
+    await expect
+      .element(copies.getByRole("button", { name: "Référence" }), SOON)
+      .toHaveAttribute("aria-pressed", "true");
+    await copies.getByRole("button", { name: "Valeur fixe" }).click();
+    await expect
+      .element(copies.getByRole("combobox", { name: "copies : son type" }))
+      .toHaveValue("number");
+    expect(formats).toHaveLength(3);
+  });
+
+  it("gives an input of a function's step the control of its type once the index of the project is read (P15)", async () => {
+    let read = () => {};
+    const index = new Promise<void>((resolve) => {
+      read = resolve;
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", async () => {
+        await index;
+        return indexOf([
+          ...INDEXED,
+          {
+            kind: "function",
+            path: "apps/api/src/billing/functions/invoices.function.ts",
+            at: AT,
+            declaredAs: "Invoices",
+            slug: "invoices",
+            steps: [
+              {
+                method: "send",
+                at: AT,
+                parameters: [
+                  { name: "orderId", type: "string" },
+                  { name: "priority", type: '"low" | "high"' },
+                  { name: "paid", type: "boolean" },
+                ],
+              },
+            ],
+          },
+        ]);
+      }),
+    );
+    chargeOrder = CHARGE.replace(
+      'import { Step } from "@repo/workflow";',
+      'import { Step } from "@repo/workflow";\nimport { Invoices } from "#src/billing/functions/invoices.function";',
+    )
+      .replace(
+        "  async run(",
+        "  constructor(private readonly invoices: Invoices) {}\n\n  async run(",
+      )
+      .replace("await this.charge();", 'await this.invoices.send(input.order_id, "low");');
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^send Fonction/ }).click();
+    const inputs = screen
+      .getByRole("complementary", { name: "send · Fonction" })
+      .getByRole("region", { name: "Entrées" });
+    // By their place while the index is not read: a text, with no type.
+    await expect.element(inputs.getByText(/^Par leur place/)).toBeVisible();
+    await expect
+      .element(
+        inputs
+          .getByRole("group", { name: "Entrée 2", exact: true })
+          .getByRole("combobox", { name: "Entrée 2 : son type" }),
+      )
+      .toHaveValue("text");
+
+    // Read, its type gives the same value its list, and one left out its own control.
+    read();
+    const priority = inputs
+      .getByRole("group", { name: "priority", exact: true })
+      .getByRole("combobox", { name: "priority", exact: true });
+    await expect.element(priority, SOON).toHaveValue("low");
+    const paid = inputs.getByRole("group", { name: "paid", exact: true });
+    await expect
+      .element(paid.getByRole("combobox", { name: "paid : son type" }))
+      .toHaveValue("boolean");
+    await paid.getByRole("button", { name: "Non" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('await this.invoices.send(input.order_id, "low", false);');
+    await expect
+      .poll(() => saves.at(-1), SOON)
+      .toContain('this.invoices.send(input.order_id, "low", false)');
+  });
+
   it("offers the headers a step may send, not those the engine sends", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();

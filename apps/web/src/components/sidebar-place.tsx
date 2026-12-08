@@ -540,9 +540,12 @@ function ApplicationRow({
   // An incident is under way for an hour after the last failure: then its badge is filled.
   const lately = last !== null && last !== undefined && now - Date.parse(last) < 60 * 60 * 1000;
   const Icon = application.type === "web" ? AppWindow : Server;
-  const said = `${look.short} dans ${environment.name}${
-    failures > 0 ? `, ${countOf(failures, "échec")} en 24 h` : ""
-  }`;
+  // Made in the settings, its folder not yet on the default branch.
+  const said = application.upcoming
+    ? "À venir : pas encore de dossier dans le dépôt"
+    : `${look.short} dans ${environment.name}${
+        failures > 0 ? `, ${countOf(failures, "échec")} en 24 h` : ""
+      }`;
   return (
     <li>
       <Link
@@ -582,6 +585,11 @@ function ApplicationRow({
           )}
         </span>
         <span className="sr-only">{said}</span>
+        {!rail && application.upcoming && (
+          <span aria-hidden className="shrink-0 text-xs text-muted-foreground">
+            À venir
+          </span>
+        )}
         {!rail && failures > 0 && (
           <span
             aria-hidden

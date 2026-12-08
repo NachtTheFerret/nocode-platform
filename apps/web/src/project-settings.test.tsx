@@ -777,6 +777,261 @@ describe("the settings of a project", () => {
     await expect.poll(() => screen.router.state.location.pathname).not.toBe(settings);
     expect(deleted).toBe(1);
   });
+  describe("« Nouvelle application »", () => {
+    const HEAD = localRepository.workspace!.branches[0]!.head;
+    /**
+     * A repository whose branch `main` (and `feature`) has apps/api and apps/docs, the API
+     * listening on 3000 and the docs on 3001: what the dialog reads of it. `created` answers the
+     * creation, and keeps what was sent.
+     */
+    function serveRepository(created?: (body: Record<string, unknown>) => Response) {
+      const sent: Record<string, unknown>[] = [];
+      const examples: Record<string, string> = {
+        "apps/api/.env.example": "PORT=3000\n",
+        "apps/docs/.env.example": "# Les docs\nPORT=3001\n",
+      };
+      worker.use(
+        // A repository is there: the button is shown.
+        getReadApplicationsMockHandler({
+          branch: "main",
+          problem: null,
+          changed: false,
+          applications: boutique.applications,
+          unrecognised: [],
+        }),
+        http.get("*/projects/:projectId/repository", () =>
+          HttpResponse.json({
+            ...localRepository,
+            workspace: {
+              defaultBranch: "main",
+              branches: [
+                { name: "main", head: HEAD },
+                { name: "feature", head: HEAD },
+              ],
+            },
+          }),
+        ),
+        http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+          const url = new URL(request.url);
+          return HttpResponse.json({
+            branch: url.searchParams.get("branch"),
+            path: "apps",
+            entries: ["api", "docs"].map((name) => ({
+              name,
+              path: `apps/${name}`,
+              type: "folder",
+            })),
+          });
+        }),
+        http.get("*/projects/:projectId/repository/file", ({ request }) => {
+          const path = new URL(request.url).searchParams.get("path")!;
+          const content = examples[path];
+          return content === undefined
+            ? HttpResponse.json(
+                { statusCode: 404, problem: "not_found", message: "No file" },
+                { status: 404 },
+              )
+            : HttpResponse.json({
+                branch: "main",
+                path,
+                sha: HEAD,
+                commit: HEAD,
+                size: content.length,
+                encoding: "utf-8",
+                content,
+              });
+        }),
+        http.post("*/projects/:projectId/applications", async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          sent.push(body);
+          return (
+            created?.(body) ??
+            HttpResponse.json(
+              {
+                application: {
+                  id: "0198f0b2-0000-7000-8000-0000000000d1",
+                  slug: body.slug,
+                  name: body.name,
+                  type: "api",
+                  group: null,
+                  missingSince: "2026-12-08T10:00:00.000Z",
+                  upcoming: true,
+                },
+                files: [`apps/${String(body.slug)}/package.json`],
+              },
+              { status: 201 },
+            )
+          );
+        }),
+      );
+      return sent;
+    }
+
+    it("makes an application from its dialog: its folder from its name, the next free port, then the editor of its branch", async () => {
+      const sent = serveRepository();
+      const screen = await renderApp(settings);
+      await screen.getByRole("button", { name: "Nouvelle application" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Nouvelle application" });
+      const folder = dialog.getByRole("textbox", { name: /^Dossier/ });
+
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Facturation");
+      await expect.element(folder).toHaveValue("facturation");
+      await expect.element(dialog.getByText("Libre dans le dépôt")).toBeVisible();
+      await expect
+        .element(dialog.getByRole("textbox", { name: "Port en local" }))
+        .toHaveValue("3002");
+      await expect.element(dialog.getByText("3000 et 3001 sont pris")).toBeVisible();
+      await expect.element(dialog.getByRole("combobox", { name: "Branche" })).toHaveValue("main");
+      await expect.element(dialog.getByRole("radio", { name: /^API \(NestJS\)/ })).toBeChecked();
+      await folder.fill("billing");
+      await expect
+        .element(dialog.getByText(/^Crée apps\/billing à partir du modèle d'API du projet\./))
+        .toBeVisible();
+      await dialog
+        .getByRole("button", { name: "Revenir au dossier tiré du nom : apps/facturation" })
+        .click();
+      await expect.element(folder).toHaveValue("facturation");
+      await folder.fill("billing");
+      await dialog.getByRole("combobox", { name: "Branche" }).selectOptions("feature");
+      await dialog.getByRole("button", { name: "Créer l'application" }).click();
+
+      await expect
+        .poll(() => screen.router.state.location.pathname)
+        .toBe("/projects/boutique/editor");
+      expect(screen.router.state.location.search).toEqual({ branch: "feature" });
+      expect(sent).toEqual([
+        { name: "Facturation", slug: "billing", type: "api", port: 3002, branch: "feature" },
+      ]);
+    });
+
+    it("says a folder taken, by an application or on the branch, and a name the server refuses", async () => {
+      serveRepository(() =>
+        HttpResponse.json(
+          { statusCode: 409, message: "The project has an application named Facturation" },
+          { status: 409 },
+        ),
+      );
+      const screen = await renderApp(settings);
+      await screen.getByRole("button", { name: "Nouvelle application" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Nouvelle application" });
+      const folder = dialog.getByRole("textbox", { name: /^Dossier/ });
+
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Facturation");
+      await folder.fill("api");
+      await expect
+        .element(dialog.getByText("Déjà le dossier de l'application API principale."))
+        .toBeVisible();
+      await folder.fill("docs");
+      await expect
+        .element(dialog.getByText("apps/docs est déjà sur la branche main."))
+        .toBeVisible();
+      await folder.fill("Pas un dossier");
+      await dialog.getByRole("button", { name: "Créer l'application" }).click();
+      await expect
+        .element(dialog.getByText("Des minuscules, des chiffres et des tirets, une lettre d'abord"))
+        .toBeVisible();
+      await folder.fill("billing");
+      await dialog.getByRole("button", { name: "Créer l'application" }).click();
+
+      await expect
+        .element(dialog.getByText("Ce projet a déjà une application de ce nom."))
+        .toBeVisible();
+      await expect
+        .element(dialog.getByRole("textbox", { name: "Nom" }))
+        .toHaveAttribute("aria-invalid", "true");
+      expect(screen.router.state.location.pathname).toBe(settings);
+    });
+
+    /** Boutique, with a protected environment on each of `branches`. */
+    const locked = (branches: string[]): Project => ({
+      ...boutique,
+      environments: [
+        ...boutique.environments,
+        ...branches.map((branch, index) => ({
+          ...boutique.environments[0]!,
+          id: `0198f0b2-0000-7000-8000-0000000000e${index}`,
+          slug: `prod-${index}`,
+          name: `Production ${index}`,
+          branch,
+          protected: true,
+        })),
+      ],
+    });
+
+    it("leaves the branch of a protected environment out", async () => {
+      serveRepository();
+      worker.use(getListProjectsMockHandler({ projects: [locked(["main"])] }));
+      const screen = await renderApp(settings);
+      await screen.getByRole("button", { name: "Nouvelle application" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Nouvelle application" });
+      const branch = dialog.getByRole("combobox", { name: "Branche" });
+
+      await expect.element(branch).toHaveValue("feature");
+      await expect.element(dialog.getByRole("option", { name: "main (protégée)" })).toBeDisabled();
+    });
+
+    it("says when every branch is protected, and creates nothing", async () => {
+      const sent = serveRepository();
+      worker.use(getListProjectsMockHandler({ projects: [locked(["main", "feature"])] }));
+      const screen = await renderApp(settings);
+      await screen.getByRole("button", { name: "Nouvelle application" }).click();
+      const dialog = screen.getByRole("dialog", { name: "Nouvelle application" });
+
+      await expect
+        .element(
+          dialog.getByText("Toutes les branches sont protégées : créez-en une depuis l'éditeur."),
+        )
+        .toBeVisible();
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Facturation");
+      await expect
+        .element(dialog.getByRole("button", { name: "Créer l'application" }))
+        .toBeDisabled();
+      expect(sent).toEqual([]);
+    });
+
+    it("shows an application to come as such, its name editable, deletable", async () => {
+      const billing = {
+        id: "0198f0b2-0000-7000-8000-0000000000d1",
+        slug: "billing",
+        name: "Facturation",
+        type: "api" as const,
+        group: null,
+        missingSince: "2026-12-08T10:00:00.000Z",
+        upcoming: true,
+      };
+      serveRepository();
+      worker.use(
+        getListProjectsMockHandler({
+          projects: [{ ...boutique, applications: [...boutique.applications, billing] }],
+        }),
+      );
+      const screen = await renderApp(settings);
+      const row = rowOf(screen, "billing");
+
+      await expect
+        .element(
+          row.getByText(
+            "Pas encore de dossier dans le dépôt : ses fichiers attendent dans les changements de leur branche.",
+          ),
+        )
+        .toBeVisible();
+      await expect.element(row.getByText("À venir", { exact: true })).toBeVisible();
+      // Just made, it has no folder to come back with: its name is its own.
+      await expect
+        .element(row.getByRole("textbox", { name: "Nom de l'application du dossier apps/billing" }))
+        .toHaveValue("Facturation");
+      await row.getByRole("button", { name: "Supprimer l'application Facturation…" }).click();
+      await expect
+        .element(
+          screen
+            .getByRole("alertdialog")
+            .getByText(
+              "Ses fichiers restent dans les changements de leur branche, où les abandonner.",
+            ),
+        )
+        .toBeVisible();
+    });
+  });
 });
 
 describe("the repository of a project", () => {

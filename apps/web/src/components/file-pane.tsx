@@ -62,6 +62,7 @@ import { ElementHeading, useElementFile, withKnownTrigger } from "#src/component
 import { linkTargets } from "#src/components/element-links";
 import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
 import type { Constrain } from "#src/components/field-constraints";
+import type { AddField, EditField } from "#src/components/field-table";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { MarkdownPreview } from "#src/components/markdown-preview";
@@ -433,6 +434,11 @@ export function FilePane({
   // The constraints of a field of its schema (G3), by where its zod is in the text it was read in.
   const onConstrain: Constrain = (field, constraints) =>
     visual.edit({ kind: "constraints", at: field.at.from, code: field.code, constraints });
+  // A field of that schema renamed, typed, made a list or optional, taken off, or added: to the
+  // first event of the file, or to the input of its first workflow, those the pane shows.
+  const onField: EditField = (edit) => visual.edit(edit);
+  const onAddField: AddField = (name) =>
+    visual.edit({ kind: "field-add", to: workflow ? { workflow: 0 } : { event: 0 }, name });
   // Where the code of its application is: `apps/api/src/`.
   const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
   // The event that starts it, as the index of the branch knows it: the one of its application
@@ -1270,6 +1276,8 @@ export function FilePane({
             applications={project.applications}
             onOpen={onOpen}
             onConstrain={onConstrain}
+            onField={onField}
+            onAddField={onAddField}
             locked={locked}
           />
         </div>
@@ -1507,6 +1515,8 @@ export function FilePane({
                 locked={locked}
                 onEdit={onWorkflowEdit}
                 onConstrain={onConstrain}
+                onField={onField}
+                onAddField={onAddField}
                 onOpen={onOpen}
               />
             </Tabs.Panel>

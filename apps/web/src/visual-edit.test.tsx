@@ -414,6 +414,20 @@ const worker = mockApi(
 /** An option of the menu that adds a part, by its label: the hint of the highlighted one aside. */
 const label = (option: Element) => option.querySelector("span")?.textContent;
 
+/**
+ * A cell of a field table as it reads (G3): the name its field holds after its path, the type its
+ * list has chosen, « oui » or « non » for a box, else its text.
+ */
+const cellText = (cell: Element) => {
+  const name = cell.querySelector<HTMLInputElement>("input:not([type=checkbox])");
+  if (name) return `${cell.textContent}${name.value}`;
+  const type = cell.querySelector("select");
+  if (type) return type.selectedOptions[0]?.textContent;
+  const box = cell.querySelector<HTMLInputElement>("input[type=checkbox]");
+  if (box) return box.checked ? "oui" : "non";
+  return cell.textContent;
+};
+
 /** The code a preview of the menu that adds a part shows. */
 const codeIn = (preview: { element: () => Element }) =>
   preview.element().querySelector("code")?.textContent;
@@ -3944,21 +3958,23 @@ const chargeInput = z
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("tab", { name: "Réglages" }).click();
     const fields = screen.getByRole("table", { name: "Champs de l'entrée" });
-    // Each row as its cells read: the constraints one by one.
+    // Each row as its cells read, its field's controls as they stand: the constraints one by one.
     const rows = () =>
       [...fields.element().querySelectorAll("tbody tr")].map((row) =>
-        [...row.querySelectorAll("th, td")].map((cell, index) =>
-          index === 4
-            ? [...cell.querySelectorAll("li")].map((chip) => chip.textContent)
-            : cell.textContent,
-        ),
+        [...row.querySelectorAll("th, td")]
+          .slice(0, 5)
+          .map((cell, index) =>
+            index === 4
+              ? [...cell.querySelectorAll("li")].map((chip) => chip.textContent)
+              : cellText(cell),
+          ),
       );
     await expect
       .poll(
         () => [...fields.element().querySelectorAll("thead th")].map((th) => th.textContent),
         SOON,
       )
-      .toEqual(["Champ", "Type", "Tableau", "Facultatif", "Contraintes"]);
+      .toEqual(["Champ", "Type", "Tableau", "Facultatif", "Contraintes", "Retirer"]);
     expect(rows()).toEqual([
       ["order_id", "texte", "non", "non", ["uuid"]],
       ["amount_cents", "nombre", "non", "non", ["> 0", "≤ 500", "entier"]],
@@ -3980,10 +3996,14 @@ const chargeInput = z
     // A rule on all of them, under the table.
     const whole = screen.getByRole("group", { name: "Contraintes sur l'ensemble · 1" });
     await expect.element(whole.getByText("code : refine")).toBeVisible();
-    // Its fields are added and renamed in the Code view; nothing is written by reading them.
+    // Its fields are added in the table too; nothing is written by reading them.
     await expect
-      .poll(() => screen.getByRole("region", { name: "Entrée" }).element().textContent, SOON)
-      .toContain("Ses champs s'ajoutent et se renomment dans la vue Code.");
+      .element(
+        screen
+          .getByRole("region", { name: "Entrée" })
+          .getByRole("button", { name: "Ajouter un champ" }),
+      )
+      .toBeVisible();
     expect(formatRequests).toBe(0);
   });
 
@@ -4088,7 +4108,18 @@ ${shape}
     await expect
       .poll(() => formats.at(-1), SOON)
       .toContain('priority: z.enum(["low", "high", "urgent"]),');
-    await expect.element(fields.getByText("liste · 3 valeurs"), SOON).toBeVisible();
+    // The type of the field says its count, as the option its list has chosen.
+    await expect
+      .poll(
+        () =>
+          (
+            fields
+              .getByRole("combobox", { name: "Type de priority" })
+              .element() as HTMLSelectElement
+          ).selectedOptions[0]?.textContent,
+        SOON,
+      )
+      .toBe("liste · 3 valeurs");
     await popover.getByRole("button", { name: "Retirer low" }).click();
     await expect
       .poll(() => formats.at(-1), SOON)
@@ -4115,6 +4146,107 @@ ${shape}
     expect(formatRequests).toBe(0);
     // The fields with nothing to set have no button: a boolean.
     expect(fields.getByRole("button", { name: /^Contraintes de/ }).elements()).toHaveLength(1);
+  });
+
+  it("renames, types, makes a list or optional, and takes off a field of its own input (G3)", async () => {
+    const { fields } = await chargeWith(`  amount: z.int().min(1),
+  note: z.string().max(80),`);
+    // Renamed when its field is left or on Entrée: the key only, the focus where it was.
+    const name = fields.getByRole("textbox", { name: "Nom du champ 1" });
+    await name.fill("amount_cents");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("amount_cents: z.int().min(1),");
+    await expect.element(name, SOON).toHaveValue("amount_cents");
+    await expect.element(name).toHaveFocus();
+
+    // Another type: its constructor, the constraints of the old one gone.
+    await fields.getByRole("combobox", { name: "Type de note" }).selectOptions("nombre");
+    await expect.poll(() => formats.at(-1), SOON).toContain("note: z.number(),");
+    await expect
+      .element(fields.getByRole("combobox", { name: "Type de note" }), SOON)
+      .toHaveValue("number");
+    // A list, then one that may be left out: after its constraints, before nothing else.
+    await fields.getByRole("checkbox", { name: "note : tableau" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("note: z.number().array(),");
+    await fields.getByRole("checkbox", { name: "amount_cents facultatif" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("amount_cents: z.int().min(1).optional(),");
+    await expect
+      .element(fields.getByRole("checkbox", { name: "note : tableau" }), SOON)
+      .toBeChecked();
+
+    // Taken off, with its line.
+    await fields.getByRole("button", { name: "Retirer le champ note" }).click();
+    await expect.poll(() => formats.at(-1), SOON).not.toContain("note:");
+    await expect.poll(() => fields.element().querySelectorAll("tbody tr").length, SOON).toBe(1);
+    // As typing does: saved as the draft a moment later.
+    await expect
+      .poll(() => saves.at(-1), SOON)
+      .toContain("amount_cents: z.int().min(1).optional(),");
+  });
+
+  it("adds a field named to be typed over, and makes a list of values of its first value (G3)", async () => {
+    const { screen, fields } = await chargeWith("  amount: z.int(),");
+    await screen.getByRole("button", { name: "Ajouter un champ" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("field: z.string(),");
+    // Its name chosen in its field, which has the focus: what is typed replaces it.
+    const name = fields.getByRole("textbox", { name: "Nom du champ 2" });
+    await expect.element(name, SOON).toHaveFocus();
+    await userEvent.keyboard("status{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("status: z.string(),");
+
+    // A list of values is written with its first value, asked first.
+    const written = formats.length;
+    const type = fields.getByRole("combobox", { name: "Type de status" });
+    await type.selectOptions("liste de valeurs");
+    const first = fields.getByRole("textbox", { name: "Première valeur de status" });
+    await expect.element(first).toHaveFocus();
+    expect(formats).toHaveLength(written);
+    await userEvent.keyboard("paid{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain('status: z.enum(["paid"]),');
+    await expect.element(first, SOON).not.toBeInTheDocument();
+    await expect
+      .poll(() => (type.element() as HTMLSelectElement).selectedOptions[0]?.textContent, SOON)
+      .toBe("liste · 1 valeur");
+
+    // Asked and let go: nothing is written, and the type is the field's again.
+    const amount = fields.getByRole("combobox", { name: "Type de amount" });
+    await amount.selectOptions("liste de valeurs");
+    await fields.getByRole("button", { name: "Annuler la liste" }).click();
+    await expect.element(amount).toHaveValue("number");
+    expect(formats.at(-1)).toContain("amount: z.int(),");
+  });
+
+  it("says under its row why a field cannot change, and writes nothing (G3)", async () => {
+    const { fields } = await chargeWith(`  amount: z.int().default(1),
+  note: z.string(),`);
+    await fields.getByRole("textbox", { name: "Nom du champ 2" }).fill("amount");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(fields.getByText("Ce schéma a déjà un champ amount."), SOON).toBeVisible();
+    await expect
+      .element(fields.getByRole("textbox", { name: "Nom du champ 2" }))
+      .toHaveAccessibleDescription("Ce schéma a déjà un champ amount.");
+    await fields.getByRole("checkbox", { name: "amount facultatif" }).click();
+    await expect
+      .element(
+        fields.getByText(
+          "Ce champ a une valeur par défaut : il reste facultatif tant qu'elle est là.",
+        ),
+        SOON,
+      )
+      .toBeVisible();
+    await expect
+      .element(fields.getByRole("checkbox", { name: "amount facultatif" }), SOON)
+      .toBeChecked();
+    await fields.getByRole("combobox", { name: "Type de amount" }).selectOptions("texte");
+    await expect
+      .element(
+        fields.getByText("Ce champ a une valeur par défaut : il se change dans la vue Code."),
+        SOON,
+      )
+      .toBeVisible();
+    expect(formatRequests).toBe(0);
   });
 
   it("shows the fields of the event that starts it with their type and constraints, when the index read its schema", async () => {
@@ -4487,12 +4619,22 @@ ${shape}
       // Its input is not said to come from the event, nor to change in the event's file.
       const input = screen.getByRole("region", { name: "Entrée" });
       expect(input.element().textContent, path).not.toContain("L'entrée vient de l'événement");
-      // A schema of its own shows its fields, whose constraints change in their popover (G3).
-      expect(input.element().textContent, path).toContain(
-        path === LEGACY_SYNC
-          ? "Ses champs s'ajoutent et se renomment dans la vue Code."
-          : "Son entrée se modifie dans la vue Code",
-      );
+      // A schema of its own shows its fields, which change in their table (G3); another input
+      // changes in its code.
+      if (path === LEGACY_SYNC) {
+        expect(
+          input.getByRole("table", { name: "Champs de l'entrée" }).query(),
+          path,
+        ).not.toBeNull();
+        expect(
+          input.getByRole("button", { name: "Ajouter un champ" }).query(),
+          path,
+        ).not.toBeNull();
+      } else {
+        expect(input.element().textContent, path).toContain(
+          "Son entrée se modifie dans la vue Code",
+        );
+      }
       expect(screen.getByRole("button", { name: /^Modifier / }).query(), path).toBeNull();
       await screen.unmount();
     }

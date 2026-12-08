@@ -270,8 +270,17 @@ accepté de le dire ainsi.
     d'éléments d'un tableau, les valeurs d'une liste de valeurs, chacune écrite quand son champ est
     quitté, comme un réglage, par le rédacteur de zod de `@repo/element-index`. Il ne change que la
     méthode d'une contrainte qui change ; ce qu'il n'écrit pas reste à la vue Code, et il le dit.
-    Les règles en code s'y lisent, et se changent dans la vue Code, comme le nom, le type et l'ajout
-    d'un champ.
+    Les règles en code s'y lisent, et se changent dans la vue Code. Chaque champ se change dans sa
+    ligne (le 8 décembre 2026) : son nom dans un champ, écrit quand il est quitté ; son type dans
+    une liste (texte, nombre, booléen, date, liste de valeurs, qui demande d'abord sa première
+    valeur) ; Tableau et Facultatif en cases ; « Retirer ». « Ajouter un champ » écrit un texte nommé
+    `field`, dont le nom, choisi dans son champ, se tape par-dessus, comme une nouvelle partie prend
+    le nom de sa sorte (P7). Le rédacteur des champs de `@repo/element-index` ne change que ce qui
+    change : un autre type laisse les contraintes de l'ancien et garde le tableau, `.optional()` et
+    la documentation. Il refuse ce qu'il laisserait faux (un autre type sur des règles en code ou
+    sur un défaut, « facultatif » ôté quand un défaut le laisse facultatif), et la ligne dit pourquoi.
+    Renommer un champ ne change que sa clé : le code qui le lit, tsc le montre faux. Un objet garde
+    son type, et ses champs s'ajoutent dans la vue Code.
   - **En lecture seule** : le slug, par lequel les runs en cours et le journal connaissent le
     workflow ; la route d'un workflow HTTP, car dans une app générée `route` ne fait que la dire à
     l'API d'admin, et c'est le contrôleur de son module qui la sert. Changée dans les réglages
@@ -536,9 +545,9 @@ accepté de le dire ainsi.
   fichier ouvert, et les workflows de la branche qui l'émettent, qu'il lance ou qui l'attendent,
   d'après l'index : par application (le dossier `apps/<slug>` prend le nom de l'application de ce
   slug), puis par paquet. Ouvert à une ligne (une recherche, un problème), l'événement montre son
-  code, car le formulaire n'a pas de lignes. Les contraintes des champs de sa charge utile se
-  changent dans leur popover (G3) ; son nom, et les noms et les types de ses champs, dans la vue
-  Code.
+  code, car le formulaire n'a pas de lignes. Les champs de sa charge utile s'ajoutent, se
+  renomment, prennent un autre type et se retirent dans leur tableau, et leurs contraintes se
+  changent dans leur popover (G3) ; son nom, dans la vue Code.
 - **Créer un workflow** (lot 8 du grand test, maquette V3-nouvel-element, le 7 décembre 2026) :
   « Nouveau workflow », dans l'explorateur, écrit le fichier `<slug>.workflow.ts` dans le dossier
   choisi (le dernier dossier ou fichier choisi dans l'arbre, sinon celui du fichier ouvert), sa

@@ -439,6 +439,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       "    key: process.env.ADMIN_API_KEY,\n" +
       "    database: new URL(process.env.DATABASE_URL).username,\n" +
       "    environment: process.env.NODE_ENV,\n" +
+      "    writes: process.env.ADMIN_DATA_WRITES,\n" +
       "  }));\n" +
       "}).listen(Number(process.env.PORT));\n",
   });
@@ -554,6 +555,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
         key: adminKey,
         database: projectUser(id),
         environment: "production",
+        writes: "on",
       });
       const { body: dev } = await call("get", `/v1/projects/${id}/dev`).expect(200);
       expect(dev).toMatchObject({ branch: "dev", commit: head, deployedAt: expect.any(String) });

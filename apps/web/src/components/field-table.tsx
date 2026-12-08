@@ -416,11 +416,12 @@ function EditRow({
             )}
             <Input
               ref={nameInput}
+              variant="inline"
               aria-label={`Nom du champ ${number}`}
               value={draft}
               disabled={disabled}
               {...naming.fieldProps(id, false)}
-              className="h-7 min-w-0 flex-1 px-2 font-mono text-xs md:text-xs"
+              className="h-7 min-w-0 flex-1 font-mono text-xs md:text-xs"
               onChange={(event) => {
                 setDraft(event.target.value);
                 naming.setError(undefined);
@@ -448,12 +449,13 @@ function EditRow({
             <div className="flex w-36 flex-col gap-1">
               <div className="flex items-center gap-1">
                 <Select
+                  variant="inline"
                   aria-label={`Type de ${name}`}
                   value={browsed ?? typing.choice}
                   disabled={disabled}
                   aria-describedby={described(typing.error)}
-                  wrapperClassName="min-w-0 flex-1"
-                  className="h-7 pl-2 text-xs md:text-xs"
+                  wrapperClassName="min-w-0"
+                  className="h-7 text-xs md:text-xs"
                   {...select}
                 >
                   {KINDS.map((each) => (

@@ -346,6 +346,19 @@ describe("the settings of a project", () => {
     ).toEqual([]);
   });
 
+  it("draws the names of its applications and groups inline, as the cells of its table", async () => {
+    worker.use(getListProjectsMockHandler({ projects: [withSiteIn("Vitrine")] }));
+    const screen = await renderApp(settings);
+    const table = screen.getByRole("table");
+    const name = table.getByRole("textbox", { name: "Nom de l'application du dossier apps/api" });
+    await expect.element(name).toHaveValue("API principale");
+    // No box around each one: a border comes under the mouse, or with the focus.
+    const group = table.getByRole("textbox", { name: "Nom du groupe" });
+    for (const field of [name, group]) {
+      expect(getComputedStyle(field.element()).borderTopColor).toBe("rgba(0, 0, 0, 0)");
+    }
+  });
+
   it("renames an application as its field is left, and says a name another one has", async () => {
     let taken = true;
     const sent = serveApplications(boutique, () =>

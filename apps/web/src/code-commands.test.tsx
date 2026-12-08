@@ -603,6 +603,9 @@ describe("the commands of the Code view", () => {
 
   it("opens the drawer of the step it is in from the menu of a right click", async () => {
     const screen = await open();
+    // The menu reads the steps of the file as it opens. The file is read in the browser after its
+    // editor shows, at a lower priority: later still while other tests load the browser.
+    await expect.poll(() => document.querySelector('[data-element="workflow"]')).not.toBeNull();
 
     const editor = view();
     const place = editor.coordsAtPos(code().indexOf("return priceOf") + 2)!;

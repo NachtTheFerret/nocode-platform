@@ -139,8 +139,12 @@ L'outil se lance avec docker compose, de la même façon sur la machine du propr
 - **Les blocs disparaissent.** Tout code réutilisable est une fonction (`@WorkflowFunction`), qu'elle soit
   écrite dans l'éditeur ou à la main.
   - Appelée depuis un workflow, une fonction compte pour une étape.
-  - Une fonction écrite à la main se lit comme un workflow : l'éditeur la décompose en étapes, et seul ce
-    qu'il ne reconnaît pas reste un bloc de code.
+  - ~~Une fonction écrite à la main se lit comme un workflow : l'éditeur la décompose en étapes, et seul ce
+    qu'il ne reconnaît pas reste un bloc de code.~~ Une fonction n'a que des actions, pas d'étapes : un
+    workflow a des étapes, et chacune ses actions, alors que chaque méthode d'une fonction est le corps
+    d'une seule étape, celle du workflow qui l'appelle. L'éditeur la lit comme les actions d'une étape
+    (Lire, Insérer, Mettre à jour, un appel HTTP), et ce qu'il ne reconnaît pas reste une action « Code »
+    (révision du 8 décembre 2026, par le propriétaire).
 - **Les types de données (plus tard)** se déclarent dans `packages/types`.
   - Le champ d'un type peut être un autre type.
   - Toutes les tables de champs ont une case « Tableau » : entrées, sorties, charges utiles, champs d'un

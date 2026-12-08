@@ -122,7 +122,10 @@ aujourd'hui. Ailleurs, c'est la base ordinaire. `ctx.db` disparaît.
 ### Les fonctions (ADR 0020)
 
 - **Une fonction est une classe injectable décorée `@WorkflowFunction({ slug })`.** Ses méthodes `@Step`
-  sont des étapes.
+  sont des étapes. Révision du 8 décembre 2026, par le propriétaire : chacune est l'étape du workflow
+  qui l'appelle, et n'a que des actions. Une fonction n'a pas d'étapes à elle : une méthode `@Step`
+  qu'une autre appelle s'exécute dans l'étape de celle-ci, comme du code ordinaire. Le décorateur
+  garde son nom pour l'instant.
 - **Un workflow l'injecte et l'appelle** : `await this.invoices.send(order)`, de clé `invoices.send`.
   Appelée depuis un workflow, une fonction compte pour une étape, comme le dit l'ADR 0020.
 

@@ -41,6 +41,17 @@ Postgres source de vérité, BullMQ seulement pour le réveil, les tables `wf`.
   « Dépôt » des réglages du projet les montre en lecture, avec un lien vers chaque environnement. Staging et
   Production sont protégés.
 - **Les couleurs** : Local #54cc8e, Dev #4fc1c9, Staging #9499a0, Production #e787d3.
+- **Les quatre viennent avec le projet** (décembre 2026) : ils sont créés avec lui, dans cet ordre, et
+  partent avec lui. On n'en ajoute pas, on n'en supprime aucun seul.
+  - **Se modifient** : leur nom, leur icône, leur couleur, leur branche, leur protection, et les adresses
+    et clés de Staging et Production.
+  - **Ne changent pas** : leur identifiant (`local`, `dev`, `staging`, `production`), qui est dans les
+    adresses de la console, et ce qu'ils sont (lu par le navigateur, déployé par l'outil, déployé par le
+    développeur).
+  - **Dev attend le dépôt du projet** : l'outil le déploie dès que le dépôt est créé. « Redéployer »
+    réessaie si l'exécuteur n'a pas pu.
+  - **L'éditeur s'ouvre sur la branche de Local**, `dev`, quand le dépôt l'a : Production protège `main`
+    dès la création du projet.
 
 ### Lire Local depuis le navigateur
 
@@ -55,10 +66,9 @@ Postgres source de vérité, BullMQ seulement pour le réveil, les tables `wf`.
 - **L'outil vérifie à qui il parle.** À la première connexion, `GET /admin/v1/meta` doit répondre le même
   projet. Il dit aussi la branche que le développeur a sortie. Pour l'instant, l'outil compare
   l'identifiant de l'application qui répond (`meta.app.id`) à celui qu'il attend.
-- **Local est un choix du formulaire** de l'environnement, « Sur votre machine », un par projet, à part de
-  Dev. L'outil garde ses adresses, jamais sa clé, et ne l'appelle jamais : ses routes de lecture lui
-  répondent 409. `pnpm bootstrap` donne la même clé à chaque application du projet : le navigateur en garde
-  une.
+- **Local est l'un des quatre environnements du projet**, à part de Dev. L'outil garde ses adresses,
+  jamais sa clé, et ne l'appelle jamais : ses routes de lecture lui répondent 409. `pnpm bootstrap` donne la
+  même clé à chaque application du projet : le navigateur en garde une.
 - **Le navigateur lit Local avec le même code que le serveur.** La lecture d'un environnement (le lecteur
   de l'API d'administration, la santé, les routes) est dans un paquet partagé, `@repo/environment-reader`.
   Le client de la console sert depuis le navigateur les routes d'un environnement lu par le navigateur, avec

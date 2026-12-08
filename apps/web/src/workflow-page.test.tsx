@@ -10,7 +10,6 @@ import {
   getListProjectsMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
-  getReadFluxLayoutMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentPlan, Project } from "#src/api/generated/api.schemas";
 import { POLL_MS } from "#src/lib/polling";
@@ -125,7 +124,6 @@ const worker = mockApi(
   getReadEnvironmentPlanMockHandler(plan),
   getListEnvironmentWorkflowsMockHandler(workflows),
   getListEnvironmentRunsMockHandler(runs),
-  getReadFluxLayoutMockHandler({ boxes: {}, updatedAt: null }),
 );
 
 const local = "/projects/boutique/environments/local";

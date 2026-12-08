@@ -50,6 +50,11 @@ const REVIEWED = new Map([
     "drops environments.url and admin_key once 20261111220350_applications-from-environments " +
       "copied them to deployments, and sets the slugs it filled NOT NULL (ADR 0017)",
   ],
+  [
+    "20261208015110_overrated_glorian",
+    "drops flux_layouts, where the boxes of the canvas of the Flux were moved: the Flux in " +
+      "chains has no boxes to place (lot 5 of the big test), so its rows are lost on purpose",
+  ],
 ]);
 
 const migrations = join(import.meta.dirname, "..", "migrations");

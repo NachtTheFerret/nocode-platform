@@ -654,26 +654,6 @@ export const environmentPlanSchema = z.object({
   ),
 });
 
-/** The key of a box of the Flux: an application, or the database. */
-export const FLUX_BOX = /^(?:app:[0-9a-f-]{36}|database)$/;
-
-/** Where the boxes of the Flux of a project sit, in pixels of the canvas at 100 %. */
-export const fluxLayoutSchema = z.object({
-  boxes: z
-    .record(
-      z.string().regex(FLUX_BOX),
-      z.object({
-        x: z.number().min(-100_000).max(100_000),
-        y: z.number().min(-100_000).max(100_000),
-      }),
-    )
-    .refine((boxes) => Object.keys(boxes).length <= 64, "64 boîtes au plus"),
-});
-
-export const savedFluxLayoutSchema = fluxLayoutSchema.extend({
-  updatedAt: z.iso.datetime({ offset: true }).nullable(),
-});
-
 /** What a connection test found: never a 502, a state, with what answered. */
 export const connectionResultSchema = z.object({
   state: z.union([z.literal("up"), environmentProblemSchema]),

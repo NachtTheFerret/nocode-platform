@@ -1,0 +1,55 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "0f7eb597-a25d-41e1-bc09-d0a01b32f722",
+  "prevIds": [
+    "9c63dc4c-63e8-484e-b7b0-1a48e55964d8"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "flux_layouts"
+      ],
+      "writes": [
+        "s|tbl|public.flux_layouts",
+        "n|tbl|public.flux_layouts",
+        "e|tbl|public.flux_layouts",
+        "n|rel|public.flux_layouts",
+        "n|type|public.flux_layouts"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"flux_layouts\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"flux_layouts\",\"project_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"flux_layouts\",\"boxes\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"flux_layouts\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"flux_layouts\",\"flux_layouts_project_id_projects_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"flux_layouts\",\"flux_layouts_pkey\"]"
+    }
+  ]
+}

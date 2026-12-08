@@ -2204,47 +2204,6 @@ describe("the projects of the platform and their environments", () => {
       const [kept] = await db.select({ plan: deploymentsTable.plan }).from(deploymentsTable);
       expect((kept!.plan as AdminApp).port).toBe(3001);
     });
-
-    it("keeps one layout of the Flux for the project, without boxes of applications it does not have", async () => {
-      const { projectId, idOf } = await deployedAt([{ slug: "api", url: adminUrl }]);
-      const path = `/projects/${projectId}/layout`;
-      const stranger = "0198f0b2-0000-7000-8000-00000000abcd";
-
-      const empty = await api().get(path).expect(200);
-      const saved = await api()
-        .put(path)
-        .send({
-          boxes: {
-            [`app:${idOf("api")}`]: { x: 10, y: 20 },
-            [`app:${stranger}`]: { x: 0, y: 0 },
-            database: { x: -5.5, y: 300 },
-          },
-        })
-        .expect(200);
-      await api()
-        .put(path)
-        .send({ boxes: { elsewhere: { x: 0, y: 0 } } })
-        .expect(400);
-      await api()
-        .put(path)
-        .send({ boxes: { database: { x: 200_000, y: 0 } } })
-        .expect(400);
-      const many = Object.fromEntries(
-        Array.from({ length: 65 }, (_, index) => [
-          `app:0198f0b2-0000-7000-8000-${String(index).padStart(12, "0")}`,
-          { x: 0, y: 0 },
-        ]),
-      );
-      await api().put(path).send({ boxes: many }).expect(400);
-      await api().get(`/projects/${stranger}/layout`).expect(404);
-
-      expect(empty.body).toEqual({ boxes: {}, updatedAt: null });
-      expect(saved.body).toEqual({
-        boxes: { [`app:${idOf("api")}`]: { x: 10, y: 20 }, database: { x: -5.5, y: 300 } },
-        updatedAt: expect.any(String),
-      });
-      expect((await api().get(path).expect(200)).body).toEqual(saved.body);
-    });
   });
 });
 

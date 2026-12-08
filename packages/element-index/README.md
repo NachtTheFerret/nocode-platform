@@ -63,8 +63,10 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   d'éléments d'un tableau et « Sans doublon » (`.refine((items) => new Set(items).size ===
   items.length)`, sur un tableau de textes, de nombres, de valeurs ou de booléens : `new Set` tient
   deux dates ou deux objets pour différents). Une autre méthode est une règle en code, nommée par
-  la fonction qu'elle reçoit (`.refine(isWorkday)`) ou par son nom (`.trim()`) ; après l'objet,
-  elle porte sur l'ensemble. Les champs d'un objet le suivent, à plat, avec leur chemin
+  la fonction qu'elle reçoit (`.refine(isWorkday)`) ou par son nom (`.trim()`), avec sa place ;
+  après l'objet, elle porte sur l'ensemble. Une règle qui ne fait que vérifier, `.refine` ou
+  `.superRefine`, donne aussi sa vérification (`check`) et le message d'un `.refine`, écrit en
+  texte (`message`) ou autrement (`messageCode`). Les champs d'un objet le suivent, à plat, avec leur chemin
   (`items[]`). Un champ d'une autre sorte (union, littéral, record) a le type `code` et garde son
   zod ; un objet avec un `...`, refait (`.extend(…)`) ou tiré d'un nom qui ne vient pas de zod
   n'a pas de schéma : ses champs lus ne seraient pas tous.
@@ -356,6 +358,17 @@ place, ou en écrit une à la fin de son zod, après la façon dont il est donn�
 quand la chaîne a les siennes ; un texte sur plusieurs lignes s'écrit en gabarit, comme la
 documentation d'un workflow. Vide, elle s'en va, avec celle de ce que tient le tableau. Il refuse
 celle que le code donne autrement qu'en texte : une constante, `.meta(…)`.
+
+**Les règles en code** (`edit-rules.ts`, G3, « Contraintes en code ») : `rule-add` écrit un
+`.refine(vérification, "message")` (sans message quand il est vide) à la fin du zod d'un champ, ou
+du schéma sur l'ensemble de ses champs, avant la façon dont il est donné et sa documentation, sur
+sa ligne quand la chaîne a les siennes ; sur un tableau, il vérifie le tableau. Une règle se nomme
+par sa place, depuis son point, et son code lu. `rule-check` change sa vérification à sa place, son
+message gardé ; `rule-message` écrit, change ou retire le message d'un `.refine` ; `rule-remove` la
+retire avec sa ligne. Il ne change que les règles qui vérifient : une règle qui change la valeur
+(`.trim()`, `.transform(…)`) reste à la vue Code, car le code qui la suit reçoit ce qu'elle rend.
+Il refuse une vérification qui ne se lit pas comme une expression, un message écrit en code ou
+celui d'un `.superRefine` (il dit ses messages dans son code), et une règle dont le code a changé.
 
 ## Ce qu'il ne lit pas encore
 

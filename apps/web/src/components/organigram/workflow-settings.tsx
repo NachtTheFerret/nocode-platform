@@ -2,6 +2,7 @@ import type { IndexedWorkflow, SchemaShape, WorkflowEdit } from "@repo/element-i
 import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
+import type { AddRule, EditRule } from "#src/components/code-rules";
 import type { Constrain } from "#src/components/field-constraints";
 import { type AddField, type EditField, FieldTable } from "#src/components/field-table";
 import type { KnownEvent } from "#src/components/organigram/add-part-menu";
@@ -251,6 +252,8 @@ export function WorkflowSettings({
   onConstrain,
   onField,
   onAddField,
+  onRule,
+  onAddRule,
   onOpen,
 }: {
   workflow: IndexedWorkflow;
@@ -266,6 +269,9 @@ export function WorkflowSettings({
   /** Changes a field of its own input, or adds one. */
   onField?: EditField | undefined;
   onAddField?: AddField | undefined;
+  /** Changes a rule in code of its own input, or adds one on all its fields. */
+  onRule?: EditRule | undefined;
+  onAddRule?: AddRule | undefined;
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
 }) {
@@ -335,6 +341,8 @@ export function WorkflowSettings({
                 onConstrain={onConstrain}
                 onEdit={onField}
                 onAdd={onAddField}
+                onRule={onRule}
+                onAddRule={onAddRule}
                 disabled={locked}
               />
             ) : (

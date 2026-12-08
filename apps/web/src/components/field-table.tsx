@@ -2,6 +2,7 @@ import type { FieldEdit, FieldKind, SchemaField, SchemaShape } from "@repo/eleme
 import { Check, Plus, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { type AddRule, CodeRules, type EditRule } from "#src/components/code-rules";
 import {
   type Constrain,
   ConstraintsButton,
@@ -26,7 +27,8 @@ import { cn } from "#src/lib/utils";
 // chips, as element-index reads them from its zod. Where the file is written, each field is
 // renamed, typed, made a list or optional, and taken off in its row, and the button after its
 // chips opens the popover « Contraintes · <champ> », which writes them (field-constraints.tsx);
-// the last one, « Documentation · <champ> », its `.describe` (field-documentation.tsx).
+// the last one, « Documentation · <champ> », its `.describe` (field-documentation.tsx). Under
+// the table, the rules in code on all the fields, « Contraintes sur l'ensemble » (code-rules.tsx).
 // « Ajouter un champ » adds one, and the « + » beside the type of an object adds one to it, under
 // its path. Each change is written in its zod by element-index's writer.
 
@@ -187,11 +189,13 @@ function ReadRow({
   field,
   disabled,
   onConstrain,
+  onRule,
   documentation,
 }: {
   field: SchemaField;
   disabled: boolean;
   onConstrain?: Constrain | undefined;
+  onRule?: EditRule | undefined;
   /** The table has a column of documentation: some field has some. */
   documentation: boolean;
 }) {
@@ -213,7 +217,12 @@ function ReadRow({
       <td className={cell}>
         <YesNo yes={field.optional} />
       </td>
-      <ConstraintsCell field={field} disabled={disabled} onConstrain={onConstrain} />
+      <ConstraintsCell
+        field={field}
+        disabled={disabled}
+        onConstrain={onConstrain}
+        onRule={onRule}
+      />
       {documentation && (
         <td className={cn(cell, "px-1")}>
           {documented(field) && <DocumentationButton field={field} disabled={disabled} />}
@@ -239,11 +248,13 @@ function ConstraintsCell({
   field,
   disabled,
   onConstrain,
+  onRule,
   edited = false,
 }: {
   field: SchemaField;
   disabled: boolean;
   onConstrain?: Constrain | undefined;
+  onRule?: EditRule | undefined;
   /** In a row that changes its field: as high as its controls, centred on them. */
   edited?: boolean;
 }) {
@@ -251,8 +262,13 @@ function ConstraintsCell({
     <td className={cell}>
       <div className={cn("flex gap-1", edited ? "min-h-7 items-center" : "items-start")}>
         <Chips chips={chipsOf(field)} />
-        {onConstrain && constrainable(field) && (
-          <ConstraintsButton field={field} disabled={disabled} onConstrain={onConstrain} />
+        {onConstrain && constrainable(field, onRule !== undefined) && (
+          <ConstraintsButton
+            field={field}
+            disabled={disabled}
+            onConstrain={onConstrain}
+            onRule={onRule}
+          />
         )}
       </div>
     </td>
@@ -303,6 +319,7 @@ function EditRow({
   onEdit,
   onAddIn,
   onConstrain,
+  onRule,
 }: {
   field: SchemaField;
   /** Its place in the table, from 1: what names its name field. */
@@ -315,6 +332,7 @@ function EditRow({
   /** For an object: adds a field to it, why it could not, or nothing. */
   onAddIn?: (() => Promise<string | undefined>) | undefined;
   onConstrain?: Constrain | undefined;
+  onRule?: EditRule | undefined;
 }) {
   const id = useId();
   const errorId = `${id}-error`;
@@ -563,7 +581,13 @@ function EditRow({
             />
           )}
         </td>
-        <ConstraintsCell field={field} disabled={disabled} onConstrain={onConstrain} edited />
+        <ConstraintsCell
+          field={field}
+          disabled={disabled}
+          onConstrain={onConstrain}
+          onRule={onRule}
+          edited
+        />
         <td className={cn(cell, "px-1")}>
           <div className="flex h-7 items-center">
             <DocumentationButton
@@ -606,8 +630,10 @@ function EditRow({
  * The fields of a schema (G3): Champ, Type, Tableau, Facultatif, Contraintes, then the button of
  * each one's documentation. The rules on all of them follow, as « Contraintes sur l'ensemble ».
  * With `onEdit`, each row changes its field and its documentation, and with `onAdd`, « Ajouter un
- * champ » adds one; with `onConstrain`, the constraints of a field change in its popover. Read only
- * without them: the documentation of those that have one, in a column there only then.
+ * champ » adds one; with `onConstrain`, the constraints of a field change in its popover. With
+ * `onRule`, the rules in code change, a field's in its popover, and with `onAddRule`, one is added
+ * on all the fields. Read only without them: the documentation of those that have one, in a column
+ * there only then.
  */
 export function FieldTable({
   shape,
@@ -615,6 +641,8 @@ export function FieldTable({
   onConstrain,
   onEdit,
   onAdd,
+  onRule,
+  onAddRule,
   disabled = false,
 }: {
   shape: SchemaShape;
@@ -622,10 +650,11 @@ export function FieldTable({
   onConstrain?: Constrain | undefined;
   onEdit?: EditField | undefined;
   onAdd?: AddField | undefined;
+  onRule?: EditRule | undefined;
+  onAddRule?: AddRule | undefined;
   /** Nothing is written now: the file is read only, or a merge is on its way. */
   disabled?: boolean;
 }) {
-  const id = useId();
   // The field just added, by the object it is in and its name, until its name field has the focus.
   const [added, setAdded] = useState<{ parent?: string | undefined; name: string }>();
   const focused = useCallback(() => setAdded(undefined), []);
@@ -704,6 +733,7 @@ export function FieldTable({
                     onEdit={onEdit}
                     onAddIn={field.type === "object" ? () => addIn(onEdit, field) : undefined}
                     onConstrain={onConstrain}
+                    onRule={onRule}
                   />
                 ) : (
                   <ReadRow
@@ -711,6 +741,7 @@ export function FieldTable({
                     field={field}
                     disabled={disabled}
                     onConstrain={onConstrain}
+                    onRule={onRule}
                     documentation={documentation}
                   />
                 ),
@@ -734,16 +765,14 @@ export function FieldTable({
           <FieldError className="text-xs">{addError}</FieldError>
         </div>
       )}
-      {shape.rules && (
-        <div role="group" aria-labelledby={id} className="flex flex-wrap items-center gap-2">
-          <span id={id} className="text-xs font-medium text-muted-foreground">
-            Contraintes sur l'ensemble · {shape.rules.length}
-          </span>
-          <Chips
-            chips={shape.rules.map((rule) => ({ label: `code : ${rule.name}`, title: rule.code }))}
-          />
-        </div>
-      )}
+      <CodeRules
+        label={`Contraintes sur l'ensemble${shape.rules ? ` · ${shape.rules.length}` : ""}`}
+        addLabel="Contrainte sur l'ensemble"
+        rules={shape.rules}
+        disabled={disabled}
+        onRule={onRule}
+        onAdd={onAddRule}
+      />
     </>
   );
 }

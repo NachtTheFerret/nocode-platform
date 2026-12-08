@@ -4,6 +4,7 @@ import { Package, Server, Workflow } from "lucide-react";
 import { useId, useState } from "react";
 
 import type { Application } from "#src/api/generated/api.schemas";
+import type { AddRule, EditRule } from "#src/components/code-rules";
 import type { Constrain } from "#src/components/field-constraints";
 import { type AddField, type EditField, FieldTable } from "#src/components/field-table";
 import { TabList } from "#src/components/ui/page-tabs";
@@ -152,6 +153,8 @@ export function EventForm({
   onConstrain,
   onField,
   onAddField,
+  onRule,
+  onAddRule,
   locked = false,
 }: {
   event: IndexedEvent;
@@ -165,6 +168,9 @@ export function EventForm({
   /** Changes a field of its payload, or adds one; read only without. */
   onField?: EditField | undefined;
   onAddField?: AddField | undefined;
+  /** Changes a rule in code of its payload, or adds one on all its fields; read only without. */
+  onRule?: EditRule | undefined;
+  onAddRule?: AddRule | undefined;
   /** Nothing is written now: the file is read only, or a merge is on its way. */
   locked?: boolean;
 }) {
@@ -202,6 +208,8 @@ export function EventForm({
               onConstrain={onConstrain}
               onEdit={onField}
               onAdd={onAddField}
+              onRule={onRule}
+              onAddRule={onAddRule}
               disabled={locked}
             />
           ) : (

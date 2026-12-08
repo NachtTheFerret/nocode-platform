@@ -227,6 +227,12 @@ export function moveEdit(edit: Edit, map: OffsetMap): Edit | undefined {
   // A workflow is named by its place among those of its file, which an edit does not move; so is
   // the schema a field is added to.
   if ("workflow" in edit || edit.kind === "field-add") return edit;
+  // A rule added to a field moves with it; one on all the fields of a schema is named as one is.
+  if (edit.kind === "rule-add") {
+    if (!("at" in edit.on)) return edit;
+    const at = map(edit.on.at);
+    return at === undefined ? undefined : { ...edit, on: { ...edit.on, at } };
+  }
   if (edit.kind !== "insert") {
     const at = map(edit.at);
     return at === undefined ? undefined : { ...edit, at };

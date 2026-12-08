@@ -1,6 +1,20 @@
 export { conditionInWords, type Words } from "./condition";
 export { type Constant, constantsOf, type ImportedName, importedNames } from "./constants";
 export {
+  checkNewEvent,
+  checkNewFunction,
+  createEvent,
+  createFunction,
+  eventPathOf,
+  eventVariableOf,
+  functionClassOf,
+  functionPathOf,
+  NEW_FIELD_TYPES,
+  type NewEvent,
+  type NewFieldType,
+  type NewFunction,
+} from "./create-elements";
+export {
   checkNewWorkflow,
   type ControllerPlace,
   controllerOf,

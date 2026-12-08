@@ -326,12 +326,13 @@ function EnvironmentBranches({ project }: { project: Project }) {
       <h3 id={`${id}-title`} className="text-sm font-semibold">
         Branches des environnements
       </h3>
+      {/* At 320 px, its four columns hold beside each other with these gaps. */}
       <table aria-labelledby={`${id}-title`} className="w-full text-sm">
         <thead className="text-left text-xs text-muted-foreground">
           <tr>
-            <th className="py-1 pr-3 font-medium">Environnement</th>
-            <th className="py-1 pr-3 font-medium">Branche</th>
-            <th className="py-1 pr-3 font-medium">Protégé</th>
+            <th className="py-1 pr-2 font-medium">Environnement</th>
+            <th className="py-1 pr-2 font-medium">Branche</th>
+            <th className="py-1 pr-2 font-medium">Protégé</th>
             <th className="py-1 font-medium">
               <span className="sr-only">Réglage</span>
             </th>
@@ -340,11 +341,11 @@ function EnvironmentBranches({ project }: { project: Project }) {
         <tbody className="divide-y">
           {project.environments.map((environment) => (
             <tr key={environment.id}>
-              <td className="py-1.5 pr-3">{environment.name}</td>
-              <td className="py-1.5 pr-3 font-mono">
+              <td className="py-1.5 pr-2">{environment.name}</td>
+              <td className="py-1.5 pr-2 font-mono">
                 {environment.branch ?? <span className="text-muted-foreground">—</span>}
               </td>
-              <td className="py-1.5 pr-3">{environment.protected ? "oui" : "non"}</td>
+              <td className="py-1.5 pr-2">{environment.protected ? "oui" : "non"}</td>
               <td className="py-1.5 text-right">
                 <Link
                   {...environmentSettingsLink({

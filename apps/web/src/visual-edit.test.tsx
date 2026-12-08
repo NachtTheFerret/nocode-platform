@@ -3980,11 +3980,141 @@ const chargeInput = z
     // A rule on all of them, under the table.
     const whole = screen.getByRole("group", { name: "Contraintes sur l'ensemble · 1" });
     await expect.element(whole.getByText("code : refine")).toBeVisible();
-    // Read only: it still changes in the Code view.
+    // Its fields are added and renamed in the Code view; nothing is written by reading them.
     await expect
       .poll(() => screen.getByRole("region", { name: "Entrée" }).element().textContent, SOON)
-      .toContain("Son entrée se modifie dans la vue Code pour l'instant.");
+      .toContain("Ses champs s'ajoutent et se renomment dans la vue Code.");
     expect(formatRequests).toBe(0);
+  });
+
+  /** The charge with an input of its own whose schema holds `shape`, at its Réglages tab. */
+  const chargeWith = async (shape: string) => {
+    chargeOrder = CHARGE.replace(
+      'import { Step } from "@repo/workflow";',
+      `import { Step } from "@repo/workflow";
+import { z } from "zod";
+
+const chargeInput = z.object({
+${shape}
+});`,
+    ).replace(
+      'route: { method: "POST", path: "/charge" },',
+      'route: { method: "POST", path: "/charge" },\n  input: chargeInput,',
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("tab", { name: "Réglages" }).click();
+    return { screen, fields: screen.getByRole("table", { name: "Champs de l'entrée" }) };
+  };
+
+  it("writes the constraints of a number of its own input from its popover, a message kept (G3)", async () => {
+    const { screen, fields } = await chargeWith(
+      '  amount_cents: z.int().positive().max(500, "Trop cher"),',
+    );
+    await fields.getByRole("button", { name: "Contraintes de amount_cents" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · amount_cents" });
+    // As the code says it: a strict bound reads as its value, and says it.
+    await expect.element(popover.getByRole("textbox", { name: "Minimum" })).toHaveValue("0");
+    await expect.element(popover.getByText("Exclu (>)")).toBeVisible();
+    await expect.element(popover.getByRole("checkbox", { name: "Entier" })).toBeChecked();
+    await expect
+      .element(popover.getByText('Dans le code : z.int().positive().max(500, "Trop cher")'))
+      .toBeVisible();
+
+    // A bound changed: its value only, its message stays; the popover reads the code again.
+    await popover.getByRole("textbox", { name: "Maximum" }).fill("600");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('amount_cents: z.int().positive().max(600, "Trop cher"),');
+    await expect
+      .element(popover.getByText('Dans le code : z.int().positive().max(600, "Trop cher")'), SOON)
+      .toBeVisible();
+    await expect.element(fields.getByText("≤ 600")).toBeVisible();
+
+    // A step added, then no longer whole: a number, in zod 4's words.
+    await popover.getByRole("textbox", { name: "Multiple de" }).fill("5");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('amount_cents: z.int().positive().max(600, "Trop cher").multipleOf(5),');
+    await expect.element(fields.getByText("multiple de 5"), SOON).toBeVisible();
+    await popover.getByRole("checkbox", { name: "Entier" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('amount_cents: z.number().positive().max(600, "Trop cher").multipleOf(5),');
+    await expect.element(popover.getByRole("checkbox", { name: "Entier" }), SOON).not.toBeChecked();
+    // As typing does: saved as a draft a moment later.
+    await expect.poll(() => saves.at(-1), SOON).toContain("z.number().positive()");
+  });
+
+  it("writes the length, the format and the pattern of a text, and the elements of a list (G3)", async () => {
+    const { screen, fields } = await chargeWith(`  note: z.string().optional(),
+  tags: z.array(z.string()).min(1),`);
+    await fields.getByRole("button", { name: "Contraintes de note" }).click();
+    const note = screen.getByRole("dialog", { name: "Contraintes · note" });
+    await note.getByRole("textbox", { name: "Longueur max." }).fill("80");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("note: z.string().max(80).optional(),");
+    await note.getByRole("combobox", { name: "Format" }).selectOptions("Email");
+    await expect.poll(() => formats.at(-1), SOON).toContain("note: z.email().max(80).optional(),");
+    // Typed without its slashes, the pattern gets them.
+    await note.getByRole("textbox", { name: "Motif" }).fill("^[a-z.@]+$");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("note: z.email().max(80).regex(/^[a-z.@]+$/).optional(),");
+    await expect
+      .element(fields.getByRole("row", { name: /^note/ }).getByText("motif"), SOON)
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    await fields.getByRole("button", { name: "Contraintes de tags" }).click();
+    const tags = screen.getByRole("dialog", { name: "Contraintes · tags" });
+    await expect.element(tags.getByRole("textbox", { name: "Éléments min." })).toHaveValue("1");
+    await tags.getByRole("textbox", { name: "Éléments max." }).fill("5");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("tags: z.array(z.string()).min(1).max(5),");
+    await expect.element(fields.getByText("1–5 éléments"), SOON).toBeVisible();
+  });
+
+  it("adds and takes away the values of a list of values (G3)", async () => {
+    const { screen, fields } = await chargeWith('  priority: z.enum(["low", "high"]),');
+    await fields.getByRole("button", { name: "Contraintes de priority" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · priority" });
+    await popover.getByRole("textbox", { name: "Ajouter une valeur" }).fill("urgent");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('priority: z.enum(["low", "high", "urgent"]),');
+    await expect.element(fields.getByText("liste · 3 valeurs"), SOON).toBeVisible();
+    await popover.getByRole("button", { name: "Retirer low" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('priority: z.enum(["high", "urgent"]),');
+    // A value the list has already is said, and nothing is written.
+    const written = formats.length;
+    await popover.getByRole("textbox", { name: "Ajouter une valeur" }).fill("high");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(popover.getByText("Chaque valeur de la liste est unique.")).toBeVisible();
+    expect(formats).toHaveLength(written);
+  });
+
+  it("says why a constraint cannot be written, and writes nothing (G3)", async () => {
+    const { screen, fields } = await chargeWith(`  amount_cents: z.int().min(1).max(500),
+  gift: z.boolean(),`);
+    await fields.getByRole("button", { name: "Contraintes de amount_cents" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · amount_cents" });
+    await popover.getByRole("textbox", { name: "Minimum" }).fill("900");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(popover.getByText("Le minimum dépasse le maximum.")).toBeVisible();
+    await popover.getByRole("textbox", { name: "Maximum" }).fill("cent");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(popover.getByText("Une contrainte se donne par un nombre.")).toBeVisible();
+    expect(formatRequests).toBe(0);
+    // The fields with nothing to set have no button: a boolean.
+    expect(fields.getByRole("button", { name: /^Contraintes de/ }).elements()).toHaveLength(1);
   });
 
   it("shows the fields of the event that starts it with their type and constraints, when the index read its schema", async () => {
@@ -4357,7 +4487,12 @@ const chargeInput = z
       // Its input is not said to come from the event, nor to change in the event's file.
       const input = screen.getByRole("region", { name: "Entrée" });
       expect(input.element().textContent, path).not.toContain("L'entrée vient de l'événement");
-      expect(input.element().textContent, path).toContain("Son entrée se modifie dans la vue Code");
+      // A schema of its own shows its fields, whose constraints change in their popover (G3).
+      expect(input.element().textContent, path).toContain(
+        path === LEGACY_SYNC
+          ? "Ses champs s'ajoutent et se renomment dans la vue Code."
+          : "Son entrée se modifie dans la vue Code",
+      );
       expect(screen.getByRole("button", { name: /^Modifier / }).query(), path).toBeNull();
       await screen.unmount();
     }

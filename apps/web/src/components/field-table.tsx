@@ -1,13 +1,18 @@
 import type { SchemaField, SchemaShape } from "@repo/element-index";
 import { useId } from "react";
 
+import {
+  type Constrain,
+  ConstraintsButton,
+  constrainable,
+} from "#src/components/field-constraints";
 import { countOf, formatCount } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 // The fields of a schema as a table (G3 of the big test: one system wherever there are fields):
 // each field's type, whether it is a list (« Tableau ») or may be left out, and its constraints as
-// chips, as element-index reads them from its zod. Read only for now: the popover « Contraintes ·
-// <champ> » that changes them comes with a writer of zod.
+// chips, as element-index reads them from its zod. Where the file is written, the button after
+// them opens the popover « Contraintes · <champ> », which writes them (field-constraints.tsx).
 
 const TYPES: Record<Exclude<SchemaField["type"], "enum" | "code">, string> = {
   text: "texte",
@@ -117,10 +122,22 @@ const YesNo = ({ yes }: { yes: boolean | undefined }) =>
   yes ? <span>oui</span> : <span className="text-muted-foreground">non</span>;
 
 /**
- * The fields of a schema, read only (G3): Champ, Type, Tableau, Facultatif, Contraintes. The rules
- * on all of them follow, as « Contraintes sur l'ensemble ».
+ * The fields of a schema (G3): Champ, Type, Tableau, Facultatif, Contraintes. The rules on all of
+ * them follow, as « Contraintes sur l'ensemble ». With `onConstrain`, the constraints of a field
+ * change in its popover; read only without.
  */
-export function FieldTable({ shape, label }: { shape: SchemaShape; label: string }) {
+export function FieldTable({
+  shape,
+  label,
+  onConstrain,
+  disabled = false,
+}: {
+  shape: SchemaShape;
+  label: string;
+  onConstrain?: Constrain | undefined;
+  /** Nothing is written now: the file is read only, or a merge is on its way. */
+  disabled?: boolean;
+}) {
   const id = useId();
   const head = "px-3 py-1.5 font-medium whitespace-nowrap";
   const cell = "px-3 py-1.5 align-top text-xs";
@@ -180,7 +197,16 @@ export function FieldTable({ shape, label }: { shape: SchemaShape; label: string
                     <YesNo yes={field.optional} />
                   </td>
                   <td className={cell}>
-                    <Chips chips={chipsOf(field)} />
+                    <div className="flex items-start gap-1">
+                      <Chips chips={chipsOf(field)} />
+                      {onConstrain && constrainable(field) && (
+                        <ConstraintsButton
+                          field={field}
+                          disabled={disabled}
+                          onConstrain={onConstrain}
+                        />
+                      )}
+                    </div>
                   </td>
                 </tr>
               );

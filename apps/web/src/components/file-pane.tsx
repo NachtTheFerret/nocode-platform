@@ -61,6 +61,7 @@ import { CsvTable } from "#src/components/csv-table";
 import { ElementHeading, useElementFile, withKnownTrigger } from "#src/components/element-heading";
 import { linkTargets } from "#src/components/element-links";
 import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
+import type { Constrain } from "#src/components/field-constraints";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { MarkdownPreview } from "#src/components/markdown-preview";
@@ -390,11 +391,17 @@ export function FilePane({
   // The code stays mounted behind the views that read it, with its caret and its history.
   const codeHidden = organigram || pile || eventForm || csvTable || markdownOnly;
   // The part whose drawer is open, the part being added, and the edits they write (ADR 0019).
+  // An event file has no outline: the constraints of its fields are written in the text it was
+  // read in, as the edits of a workflow are.
+  const edited = useMemo(
+    () => outline ?? (elementFile && event ? { text: elementFile.text, nodes: [] } : undefined),
+    [outline, elementFile, event],
+  );
   const visual = useVisualEdits({
     projectId: project.id,
     branch,
     path,
-    outline,
+    outline: edited,
     editor: handle,
     readOnly,
     locked: mergeLocked,
@@ -423,6 +430,9 @@ export function FilePane({
   );
   // The pane shows the first workflow of its file: its edits name it by that place.
   const onWorkflowEdit: MakeWorkflowEdit = (edit) => visual.edit({ ...edit, workflow: 0 });
+  // The constraints of a field of its schema (G3), by where its zod is in the text it was read in.
+  const onConstrain: Constrain = (field, constraints) =>
+    visual.edit({ kind: "constraints", at: field.at.from, code: field.code, constraints });
   // Where the code of its application is: `apps/api/src/`.
   const appSource = /^(apps\/[^/]+\/src\/)/.exec(path)?.[1];
   // The event that starts it, as the index of the branch knows it: the one of its application
@@ -1259,6 +1269,8 @@ export function FilePane({
             workflows={linkedWorkflows}
             applications={project.applications}
             onOpen={onOpen}
+            onConstrain={onConstrain}
+            locked={locked}
           />
         </div>
       )}
@@ -1494,6 +1506,7 @@ export function FilePane({
                 events={events}
                 locked={locked}
                 onEdit={onWorkflowEdit}
+                onConstrain={onConstrain}
                 onOpen={onOpen}
               />
             </Tabs.Panel>

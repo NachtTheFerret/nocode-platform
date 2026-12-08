@@ -2,6 +2,7 @@ import type { IndexedWorkflow, SchemaShape, WorkflowEdit } from "@repo/element-i
 import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
+import type { Constrain } from "#src/components/field-constraints";
 import { FieldTable } from "#src/components/field-table";
 import type { KnownEvent } from "#src/components/organigram/add-part-menu";
 import {
@@ -247,6 +248,7 @@ export function WorkflowSettings({
   events,
   locked,
   onEdit,
+  onConstrain,
   onOpen,
 }: {
   workflow: IndexedWorkflow;
@@ -257,6 +259,8 @@ export function WorkflowSettings({
   /** Nothing is written here now: the file is read only, or a merge is on its way. */
   locked: boolean;
   onEdit: MakeWorkflowEdit;
+  /** Writes the constraints of a field of its own input. */
+  onConstrain?: Constrain | undefined;
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
 }) {
@@ -319,9 +323,19 @@ export function WorkflowSettings({
           <EventInput started={started} />
         ) : (
           <>
-            {workflow.input && <FieldTable shape={workflow.input} label="Champs de l'entrée" />}
+            {workflow.input && (
+              <FieldTable
+                shape={workflow.input}
+                label="Champs de l'entrée"
+                onConstrain={onConstrain}
+                disabled={locked}
+              />
+            )}
             <p className="text-xs text-muted-foreground">
-              Son entrée se modifie dans la vue Code pour l'instant.
+              {/* Its constraints change in their popover; the rest of it in its code. */}
+              {workflow.input
+                ? "Ses champs s'ajoutent et se renomment dans la vue Code."
+                : "Son entrée se modifie dans la vue Code pour l'instant."}
             </p>
           </>
         )}

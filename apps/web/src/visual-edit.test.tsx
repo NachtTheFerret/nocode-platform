@@ -5,7 +5,7 @@ import "./styles.css";
 import * as elementIndex from "@repo/element-index";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { page as browser, userEvent } from "vitest/browser";
+import { page as browser, type Locator, userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
@@ -3648,6 +3648,124 @@ export class ChargeOrderWorkflow {
     await expect.poll(() => formats.at(-1), SOON).not.toContain("rows.length");
     expect(formats.at(-1)).toContain("    await this.db.update(ordersTable)");
     expect(formats).toHaveLength(5);
+  });
+
+  it("gives a value of a column its own control, as its table types it: a value of its list, yes or no, a Date, a number (P15)", async () => {
+    const column = (name: string, type: string, more: object = {}) => ({
+      name,
+      type,
+      at: AT,
+      ...more,
+    });
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            ...ORDERS,
+            columns: [
+              column("id", "uuid"),
+              column("status", "text", { values: ["new", "paid", "shipped"] }),
+              column("total_cents", "integer"),
+              column("paid", "boolean"),
+              column("shipped_at", "timestamp"),
+            ],
+          },
+        ]),
+      ),
+    );
+    const optionsOf = (choice: Locator) => () =>
+      [...choice.element().querySelectorAll("option")].map((option) => option.text);
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    const values = drawer.getByRole("region", { name: "Valeurs" });
+
+    // A value of the list shows in it, and another picked is written.
+    const status = values
+      .getByRole("group", { name: "status", exact: true })
+      .getByRole("combobox", { name: "status", exact: true });
+    await expect.element(status).toHaveValue("paid");
+    await expect.poll(optionsOf(status)).toEqual(["new", "paid", "shipped"]);
+    await status.selectOptions("shipped");
+    await expect.poll(() => formats.at(-1), SOON).toContain('.set({ status: "shipped" })');
+
+    // Added, a yes or no opens as one.
+    const add = async (name: string) => {
+      await values.getByRole("button", { name: "Ajouter une valeur" }).click();
+      await values.getByRole("combobox", { name: "Colonne" }).fill(name);
+      await screen.getByRole("option", { name, exact: true }).click();
+      return values.getByRole("group", { name, exact: true });
+    };
+    const paid = await add("paid");
+    await expect
+      .element(paid.getByRole("combobox", { name: "paid : son type" }))
+      .toHaveValue("boolean");
+    await paid.getByRole("button", { name: "Oui" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('.set({ status: "shipped", paid: true })');
+
+    // A timestamp is a Date: a moment typed in UTC, written new Date("…Z"), read back in its field.
+    const shipped = await add("shipped_at");
+    await expect
+      .element(shipped.getByRole("combobox", { name: "shipped_at : son type" }))
+      .toHaveValue("moment");
+    const moment = shipped.getByRole("textbox", { name: "shipped_at", exact: true });
+    await expect.element(moment).toHaveAttribute("type", "datetime-local");
+    await moment.fill("2026-12-09T18:05");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('paid: true, shipped_at: new Date("2026-12-09T18:05:00Z") })');
+    await expect
+      .element(
+        values
+          .getByRole("group", { name: "shipped_at", exact: true })
+          .getByRole("textbox", { name: "shipped_at", exact: true }),
+        SOON,
+      )
+      .toHaveValue("2026-12-09T18:05");
+
+    // A number has no control of its own: given fixed, it starts as one.
+    const total = await add("total_cents");
+    await total.getByRole("button", { name: "Valeur fixe" }).click();
+    await expect
+      .element(total.getByRole("combobox", { name: "total_cents : son type" }))
+      .toHaveValue("number");
+    expect(formats).toHaveLength(3);
+
+    // A condition compares with a value of its column: the form follows the column chosen.
+    const where = drawer.getByRole("region", { name: "Où" });
+    await where.getByRole("button", { name: "Ajouter une condition" }).click();
+    await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions("status");
+    const choice = where
+      .getByRole("group", { name: "status =", exact: true })
+      .getByRole("combobox", { name: "status =", exact: true });
+    await expect.poll(optionsOf(choice)).toEqual(["Choisir une valeur", "new", "paid", "shipped"]);
+    await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions("paid");
+    const yes = where.getByRole("group", { name: "paid =", exact: true });
+    await expect
+      .element(yes.getByRole("combobox", { name: "paid = : son type" }))
+      .toHaveValue("boolean");
+    await yes.getByRole("button", { name: "Non" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".where(and(eq(ordersTable.id, orderId), eq(ordersTable.paid, false)))");
+    expect(formats).toHaveLength(4);
+
+    // « contient » takes a pattern, not a value of the list: a text.
+    await where.getByRole("button", { name: "Ajouter une condition" }).click();
+    await where.getByRole("combobox", { name: "Colonne" }).last().selectOptions("status");
+    await where.getByRole("combobox", { name: "Comparaison" }).last().selectOptions("contient");
+    const pattern = where.getByRole("group", { name: "status contient", exact: true });
+    await expect
+      .element(pattern.getByRole("button", { name: "Référence" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await pattern.getByRole("button", { name: "Valeur fixe" }).click();
+    await expect
+      .element(pattern.getByRole("combobox", { name: "status contient : son type" }))
+      .toHaveValue("text");
   });
 
   it("puts conditions in a group, as parentheses, and changes how they hold: « et », « ou »", async () => {

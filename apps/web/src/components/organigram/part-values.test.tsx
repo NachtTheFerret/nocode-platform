@@ -161,6 +161,61 @@ describe("a value of a field whose type its schema says (P15)", () => {
       )
       .toEqual(["text", "number", "boolean", "null"]);
   });
+
+  it('shows a Date written new Date("…Z") in the field of a moment, and writes the one typed there as a Date', async () => {
+    const SHIPPED: SchemaField = { name: "shipped_at", type: "date", code: "z.date()", at };
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(
+      typed(SHIPPED, expression('new Date("2026-12-08T09:30:00Z")'), onCommit),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Valeur fixe" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(screen.getByRole("combobox", { name: "shipped_at : son type" }))
+      .toHaveValue("moment");
+    const moment = screen.getByRole("textbox", { name: "shipped_at", exact: true });
+    await expect.element(moment).toHaveAttribute("type", "datetime-local");
+    await expect.element(moment).toHaveValue("2026-12-08T09:30");
+
+    await moment.fill("2026-12-09T18:05");
+    await userEvent.keyboard("{Enter}");
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({
+      expression: 'new Date("2026-12-09T18:05:00Z")',
+    });
+    await screen.unmount();
+
+    // Another Date is an expression: now, a moment with an offset.
+    for (const code of ["new Date()", 'new Date("2026-12-08T09:30:00+01:00")']) {
+      const other = await render(typed(SHIPPED, expression(code), onCommit));
+      await expect
+        .element(other.getByRole("button", { name: "Expression" }))
+        .toHaveAttribute("aria-pressed", "true");
+      await other.unmount();
+    }
+    // One still to give opens on the field of a moment.
+    const given = await render(typed(SHIPPED, undefined, onCommit));
+    await expect
+      .element(given.getByRole("combobox", { name: "shipped_at : son type" }))
+      .toHaveValue("moment");
+  });
+
+  it("starts a fixed value of a field of numbers as a number", async () => {
+    const QUANTITY: SchemaField = { name: "quantity", type: "number", code: "z.int()", at };
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(typed(QUANTITY, undefined, onCommit));
+    // No control of its own: a reference to give first.
+    await expect
+      .element(screen.getByRole("button", { name: "Référence" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await screen.getByRole("button", { name: "Valeur fixe" }).click();
+    await expect
+      .element(screen.getByRole("combobox", { name: "quantity : son type" }))
+      .toHaveValue("number");
+    await screen.getByRole("textbox", { name: "quantity", exact: true }).fill("3");
+    await userEvent.keyboard("{Enter}");
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ fixed: 3 });
+  });
 });
 
 const expression = (code: string): Value => ({ kind: "expression", code });

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { Repository } from "#src/api/generated/api.schemas";
-import { linkedRepository, project } from "#src/test-fixtures";
+import { LOCAL, linkedRepository, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
 
 /** A repository whose default branch, « main », is not among its branches. */
@@ -126,6 +126,70 @@ describe("a branch of the editor that is not in the repository", () => {
     await expect
       .element(screen.getByRole("link", { name: "Ouvrir main" }))
       .toHaveAttribute("href", "/projects/boutique/editor?test=true");
+  });
+});
+
+/** Boutique, whose Local runs the branch « dev », as every project comes (ADR 0020). */
+const withLocal = {
+  ...project,
+  environments: project.environments.map((environment) =>
+    environment.id === LOCAL
+      ? { ...environment, readByBrowser: true, branch: "dev", deployments: [] }
+      : environment,
+  ),
+};
+
+/** A repository with « main », protected by Production, and « dev », where the work is done. */
+const withDev: Repository = {
+  ...linkedRepository,
+  workspace: {
+    defaultBranch: "main",
+    branches: [
+      { name: "dev", head: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432" },
+      { name: "main", head: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" },
+    ],
+  },
+};
+
+describe("the branch the editor opens on", () => {
+  it("is that of Local when the repository has it", async () => {
+    worker.use(
+      getListProjectsMockHandler({ projects: [withLocal] }),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(withDev)),
+    );
+    const screen = await renderApp(editor);
+
+    await expect
+      .element(screen.getByRole("tree", { name: "Fichiers de la branche dev" }))
+      .toBeVisible();
+    expect(screen.router.state.location.search).toEqual({});
+  });
+
+  it("is the default branch when the repository has not that of Local", async () => {
+    worker.use(
+      getListProjectsMockHandler({ projects: [withLocal] }),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(withDefault)),
+    );
+    const screen = await renderApp(editor);
+
+    await expect
+      .element(screen.getByRole("tree", { name: "Fichiers de la branche main" }))
+      .toBeVisible();
+  });
+
+  it("leads back to it from a branch that is not there", async () => {
+    worker.use(
+      getListProjectsMockHandler({ projects: [withLocal] }),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(withDev)),
+    );
+    const screen = await renderApp(`${editor}?branch=old`);
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Branche introuvable", level: 1 }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir dev" }))
+      .toHaveAttribute("href", "/projects/boutique/editor");
   });
 });
 

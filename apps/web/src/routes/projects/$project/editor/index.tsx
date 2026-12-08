@@ -170,8 +170,12 @@ function RepositoryGate({
       </PageState>
     );
   }
-  const shown = branch ?? workspace.defaultBranch;
   const has = (name: string) => workspace.branches.some((known) => known.name === name);
+  // The work is done on Local's branch, `dev` (ADR 0020): Production protects the default
+  // branch, where nothing is written. A repository without it opens on its default branch.
+  const local = project.environments.find((environment) => environment.readByBrowser)?.branch;
+  const start = local != null && has(local) ? local : workspace.defaultBranch;
+  const shown = branch ?? start;
   if (!has(shown)) {
     // The way out stays in the test mode, as the page was.
     const keep = test ? { test: true } : {};
@@ -180,9 +184,9 @@ function RepositoryGate({
         icon={SearchX}
         heading={<PageHeading>Branche introuvable</PageHeading>}
         actions={
-          has(workspace.defaultBranch) ? (
+          has(start) ? (
             <Link {...projectEditorLink(project.slug, keep)} className={buttonVariants()}>
-              Ouvrir {workspace.defaultBranch}
+              Ouvrir {start}
             </Link>
           ) : (
             // Without its default branch, the editor would open the page it is on: the branches

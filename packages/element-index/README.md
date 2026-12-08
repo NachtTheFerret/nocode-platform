@@ -19,6 +19,11 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   `@Workflow`, ou `defineWorkflow`), `.function.ts` (`@WorkflowFunction`), `.event.ts`
   (`defineEvent`), `.table.ts` (`snakeCase.table` ou `pgTable`). Les `*.module.ts` disent quelles
   classes leur module enregistre.
+- **Les colonnes d'une table** : la fonction dont part chacune (`uuid`, `text`, `timestamp`), les
+  valeurs d'un texte qui les liste (`text({ enum: ["paid", "sent"] })`, ou un `pgEnum` du même
+  fichier ; une liste dans une constante reste du code), son `mode`
+  (`timestamp({ mode: "string" })`) et si elle tient une liste (`.array()`) : ce qu'est une valeur de la colonne, que le tiroir d'une étape
+  de base de données en tire.
 - **L'identité d'un workflow**, dans son décorateur (ou l'objet que reçoit `defineWorkflow`) : slug,
   nom, version, déclencheur (la route d'un workflow HTTP, l'événement d'un autre), description, et
   ce qu'il déclare émettre et attendre ; et sa forme (`form` : `decorator` pour une classe

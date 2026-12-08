@@ -517,7 +517,22 @@ export interface IndexedTable {
   at: Location;
   declaredAs?: string;
   name?: string;
-  columns: { name: string; type: string; at: Location }[];
+  columns: TableColumn[];
+}
+
+/**
+ * A column of a table: the function it starts from (`uuid`, `text`, `timestamp`), the values a
+ * text takes when it lists them (`text({ enum: ["paid", "sent"] })`, or a `pgEnum` of its file),
+ * the `mode` it is given (`timestamp({ mode: "string" })`), and whether it holds a list of them
+ * (`.array()`): what a value of it is.
+ */
+export interface TableColumn {
+  name: string;
+  type: string;
+  at: Location;
+  values?: string[];
+  mode?: string;
+  array?: true;
 }
 
 export type IndexedElement = IndexedWorkflow | IndexedFunction | IndexedEvent | IndexedTable;

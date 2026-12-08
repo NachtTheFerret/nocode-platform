@@ -14,6 +14,7 @@ import type {
   IndexedTable,
   IndexedWorkflow,
   Problem,
+  TableColumn,
   WorkflowCodeSetting,
 } from "./types";
 import {
@@ -502,18 +503,65 @@ function readEvents(path: string, source: Source, problems: Problem[]) {
   return events;
 }
 
-/** The function a column starts from: `uuid().primaryKey()` is a `uuid`. */
-function columnType(node: SyntaxNode, source: Source): string {
+/** The values of a list written as strings, each of them; none for another list. */
+function stringsOf(node: SyntaxNode | null | undefined, source: Source) {
+  const values = source.strings(node);
+  return node && values.length > 0 && children(node).length === values.length ? values : undefined;
+}
+
+/**
+ * A column as its definition says it: the function it starts from (`uuid().primaryKey()` is a
+ * `uuid`), the values of a text that lists them, of its own or by a `pgEnum` of the file, and its
+ * `mode`, and whether it holds a list (`.array()`). The options are the object given to that
+ * function, after its name or without it.
+ */
+function columnOf(
+  node: SyntaxNode,
+  source: Source,
+  enums: ReadonlyMap<string, string[]>,
+): Omit<TableColumn, "name" | "at"> {
   let head: SyntaxNode | null = node;
+  let call: SyntaxNode | null = null;
+  let array = false;
   while (head && (head.name === "CallExpression" || head.name === "MemberExpression")) {
+    if (head.name === "CallExpression") call = head;
+    else if (head.lastChild?.name === "PropertyName" && source.of(head.lastChild) === "array") {
+      array = true;
+    }
     head = head.firstChild;
   }
-  return head?.name === "VariableName" ? source.of(head) : "inconnu";
+  if (head?.name !== "VariableName") return { type: "inconnu" };
+  const type = source.of(head);
+  const options = source.properties(
+    (call ? argumentsOf(call) : []).find((argument) => argument.name === "ObjectExpression"),
+  );
+  const values = enums.get(type) ?? stringsOf(options.get("enum"), source);
+  const mode = source.string(options.get("mode"));
+  return {
+    type,
+    ...(values === undefined ? {} : { values }),
+    ...(mode === undefined ? {} : { mode }),
+    ...(array ? { array: true as const } : {}),
+  };
+}
+
+/** The `pgEnum`s of a file by their name: `pgEnum("order_status", ["paid", "sent"])`. */
+function enumsOf(source: Source) {
+  const enums = new Map<string, string[]>();
+  for (const { name, value } of constants(source)) {
+    if (value.name !== "CallExpression" || source.path(calleeOf(value))?.join(".") !== "pgEnum") {
+      continue;
+    }
+    const values = stringsOf(argumentsOf(value)[1], source);
+    if (values) enums.set(name, values);
+  }
+  return enums;
 }
 
 /** `snakeCase.table("orders", { … })`, or `pgTable("orders", { … })`. */
 function readTables(path: string, source: Source, problems: Problem[]) {
   const tables: IndexedTable[] = [];
+  const enums = enumsOf(source);
   for (const { name, value, node } of constants(source)) {
     if (value.name !== "CallExpression") continue;
     const callee = source.path(calleeOf(value));
@@ -528,7 +576,7 @@ function readTables(path: string, source: Source, problems: Problem[]) {
       ...(tableName === undefined ? {} : { name: tableName }),
       columns: [...source.properties(shape)].map(([column, definition]) => ({
         name: column,
-        type: columnType(definition, source),
+        ...columnOf(definition, source, enums),
         at: source.at(definition),
       })),
     });

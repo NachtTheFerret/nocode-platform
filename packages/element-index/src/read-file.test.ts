@@ -300,6 +300,43 @@ export class OddWorkflow {}`,
     });
   });
 
+  it("reads the values a text column lists and the mode a column is given (P15)", () => {
+    const [table] = readFile(
+      "packages/db/src/tables/orders.table.ts",
+      `const orderStatus = pgEnum("order_status", ["pending", "paid"]);
+const STATES = ["a", "b"];
+
+export const ordersTable = snakeCase.table("orders", {
+  state: text({ enum: ["new", "sent"] }).notNull(),
+  priority: varchar("priority", { length: 8, enum: ["low", "high"] }),
+  status: orderStatus().notNull(),
+  kind: text({ enum: STATES }),
+  shipped_on: date({ mode: "date" }),
+  paid_at: timestamp({ withTimezone: true, mode: "string" }),
+  paid: boolean().notNull(),
+  tags: text({ enum: ["gift", "fragile"] }).array(),
+});`,
+    ).elements;
+
+    expect(table).toMatchObject({ kind: "table", name: "orders" });
+    expect(
+      table?.kind === "table" && table.columns.map(({ at: _at, ...column }) => column),
+    ).toEqual([
+      { name: "state", type: "text", values: ["new", "sent"] },
+      // After its name too.
+      { name: "priority", type: "varchar", values: ["low", "high"] },
+      // A pgEnum of its file gives its values.
+      { name: "status", type: "orderStatus", values: ["pending", "paid"] },
+      // A list in a constant is code: no values read.
+      { name: "kind", type: "text" },
+      { name: "shipped_on", type: "date", mode: "date" },
+      { name: "paid_at", type: "timestamp", mode: "string" },
+      { name: "paid", type: "boolean" },
+      // A list of them: what a value of it is not.
+      { name: "tags", type: "text", values: ["gift", "fragile"], array: true },
+    ]);
+  });
+
   it("reads half-typed code without failing", () => {
     const whole = 'await sleep("1h", { key: "cool_down" });';
     expect(SHIP_ORDER).toContain(whole);

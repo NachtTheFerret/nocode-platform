@@ -70,20 +70,20 @@ function withValue<Key extends keyof FieldConstraints>(
   return value === undefined ? rest : { ...rest, [key]: value };
 }
 
-/** « Entier »: a checkbox, written when it changes. */
-function WholeCheckbox({
-  field,
+/** A constraint that is there or not (« Entier »): a checkbox, written when it changes. */
+function CheckboxSetting({
+  label,
+  checked,
   disabled,
-  write,
+  onChoose,
 }: {
-  field: SchemaField;
+  label: string;
+  checked: boolean;
   disabled: boolean;
-  write: (change: (current: FieldConstraints) => FieldConstraints) => Promise<string | undefined>;
+  onChoose: (checked: boolean) => Promise<string | undefined>;
 }) {
   const id = useId();
-  const { choice, error, choose } = usePendingChoice(field.int === true, (int) =>
-    write((current) => withValue(current, "int", int ? true : undefined)),
-  );
+  const { choice, error, choose } = usePendingChoice(checked, onChoose);
   return (
     <div className="flex flex-col gap-1" data-invalid={error ? true : undefined}>
       <label className="flex min-h-6 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default">
@@ -95,7 +95,7 @@ function WholeCheckbox({
           onChange={(event) => choose(event.target.checked)}
           className="size-4 shrink-0 accent-primary"
         />
-        Entier
+        {label}
       </label>
       <FieldError id={`${id}-error`} className="text-xs">
         {error}
@@ -255,7 +255,14 @@ function ConstraintsForm({
               onCommit={bound("max")}
             />
           </Bounds>
-          <WholeCheckbox field={field} disabled={disabled} write={write} />
+          <CheckboxSetting
+            label="Entier"
+            checked={field.int === true}
+            disabled={disabled}
+            onChoose={(int) =>
+              write((current) => withValue(current, "int", int ? true : undefined))
+            }
+          />
           <SettingField
             label="Multiple de"
             value={field.multipleOf === undefined ? undefined : String(field.multipleOf)}

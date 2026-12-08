@@ -46,6 +46,10 @@ const schemaFieldSchema = z.object({
   /** What the code checks that no setting says: `.refine(isWorkday)`. */
   rules: z.array(z.object({ name: z.string(), code: z.string() })).optional(),
   defaultCode: z.string().optional(),
+  /** Its documentation: the text of its `.describe("…")`. */
+  description: z.string().optional(),
+  /** Its documentation given otherwise than as a text, as written: `DOC` of `.describe(DOC)`. */
+  descriptionCode: z.string().optional(),
   /** Its zod, as written. */
   code: z.string(),
   at: locationSchema,

@@ -3168,6 +3168,54 @@ export const orderPlacedEvent = defineEvent(
     expect(event.fields).toEqual(["order_id", "lines"]);
   });
 
+  it("relays the documentation of a field, as a text or as the code that gives it (G3)", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const before = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    await executor.commit(id, {
+      branch: "main",
+      parent: before.body.head,
+      message: "feat(api): order.placed",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [
+        {
+          path: "apps/api/src/orders/events/order-placed.event.ts",
+          content: `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+import { AMOUNT_DOC } from "#src/orders/docs";
+
+export const orderPlacedEvent = defineEvent(
+  "order.placed",
+  z.object({ order_id: z.uuid().describe("La commande passée"), amount: z.int().describe(AMOUNT_DOC) }),
+);
+`,
+        },
+      ],
+    });
+
+    const index = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    const event = index.body.elements.find((element: { kind: string }) => element.kind === "event");
+    expect(
+      event.schema.fields.map(
+        ({ name, description, descriptionCode }: Record<string, string | undefined>) => ({
+          name,
+          description,
+          descriptionCode,
+        }),
+      ),
+    ).toEqual([
+      { name: "order_id", description: "La commande passée" },
+      { name: "amount", descriptionCode: "AMOUNT_DOC" },
+    ]);
+  });
+
   it("formats a file of the editor as its project does, with the settings of its branch", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

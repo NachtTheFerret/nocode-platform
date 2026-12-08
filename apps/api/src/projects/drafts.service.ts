@@ -275,12 +275,20 @@ export class DraftsService {
    * the head, or its draft given up when only a draft added it. `to` must be free: no file of the branch, no draft, unless a draft
    * deletes the branch's file there; the move then puts it back with the text moved, as the
    * branch's when it is the same text. So the same move the other way undoes it.
+   *
+   * With it, the imports it breaks (F-deplacer), as the editor named them again: the text `to`
+   * gets instead, and the files that import it, saved as they are typed, the last save winning.
+   * One that the same move the other way puts back as the head has it has its draft given up.
    */
   async move(projectId: string, body: z.output<typeof moveDraftSchema>) {
     await this.repositories.existing(projectId);
     await this.refuseProtected(projectId, body.branch);
-    const { branch, from, to } = body;
-    const status = await this.executor.status(projectId, { branch, paths: [from, to] });
+    const { branch, from, to, rewrites } = body;
+    const rewritten = rewrites.map((rewrite) => rewrite.path);
+    const status = await this.executor.status(projectId, {
+      branch,
+      paths: [from, to, ...rewritten],
+    });
     const shaOf = (path: string) => status.files.find((file) => file.path === path)?.sha ?? null;
     const [fromSha, toSha] = [shaOf(from), shaOf(to)];
     // Read before the transaction, which holds no lock while the executor answers.
@@ -293,7 +301,7 @@ export class DraftsService {
           and(
             eq(draftsTable.projectId, projectId),
             eq(draftsTable.branch, branch),
-            inArray(draftsTable.path, [from, to]),
+            inArray(draftsTable.path, [from, to, ...rewritten]),
           ),
         )
         .for("update");
@@ -319,6 +327,16 @@ export class DraftsService {
         ({ content, encoding } = onBranch);
       } else {
         throw new ExecutorError(404, "not_found", `No file ${from} on ${branch}`);
+      }
+      if (body.content !== undefined) {
+        if (encoding === "base64") {
+          throw new ExecutorError(
+            400,
+            "invalid",
+            `${from} is no text: it has no imports to rewrite`,
+          );
+        }
+        content = body.content;
       }
       const taken = (by: string) =>
         new ExecutorError(409, "file_exists", `${to} ${by} on ${branch} already`);
@@ -377,7 +395,34 @@ export class DraftsService {
           .returning();
         left = draftOf(row!);
       }
-      return { from: left, to: moved };
+
+      // The files whose imports name it at its new place.
+      const saved: { path: string; draft: Draft | null }[] = [];
+      for (const rewrite of rewrites) {
+        const headSha = shaOf(rewrite.path);
+        if (headSha !== null && blobOf(bytesOf(rewrite.content, "utf-8")) === headSha) {
+          await tx.delete(draftsTable).where(this.where(projectId, branch, rewrite.path));
+          saved.push({ path: rewrite.path, draft: null });
+          continue;
+        }
+        const values = {
+          content: rewrite.content,
+          encoding: "utf-8" as const,
+          base: rewrite.base,
+          baseSha: rewrite.baseSha,
+          updatedAt: sql`now()`,
+        };
+        const [row] = await tx
+          .insert(draftsTable)
+          .values({ projectId, branch, path: rewrite.path, ...values })
+          .onConflictDoUpdate({
+            target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
+            set: values,
+          })
+          .returning();
+        saved.push({ path: rewrite.path, draft: draftOf(row!) });
+      }
+      return { from: left, to: moved, rewritten: saved };
     });
   }
 

@@ -1,5 +1,6 @@
 import { type Page } from "@playwright/test";
 
+import { FIRST_ORDER } from "#fixtures/data";
 import { expectAccessible } from "#tests/accessibility";
 import { expect, type Paths, still, test } from "#tests/fixtures";
 import { type PageName, PAGES } from "#tests/pages";
@@ -148,6 +149,40 @@ const OPENED: Opened[] = [
     path: (paths) => paths.projectSettings,
     open: async (page) => {
       await press(page, "Supprimer le projet…");
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+    },
+  },
+  {
+    name: "the panel of a row",
+    path: (paths) => paths.fluxDatabase("?table=orders"),
+    open: async (page) => {
+      await press(page, `Ouvrir la ligne ${FIRST_ORDER}`);
+      await expect(page.getByRole("region", { name: `Ligne ${FIRST_ORDER}` })).toBeVisible();
+    },
+  },
+  {
+    name: "a row in JSON",
+    path: (paths) => paths.fluxDatabase("?table=orders"),
+    open: async (page) => {
+      await press(page, `Voir la ligne ${FIRST_ORDER} en JSON`);
+      await press(page, "Modifier le JSON");
+      await expect(page.getByRole("textbox", { name: "La ligne en JSON" })).toBeVisible();
+    },
+  },
+  {
+    name: "a new row",
+    path: (paths) => paths.fluxDatabase("?table=orders"),
+    open: async (page) => {
+      await press(page, "Ajouter une ligne");
+      await expect(page.getByRole("region", { name: "Nouvelle ligne de orders" })).toBeVisible();
+    },
+  },
+  {
+    name: "the deletion of rows",
+    path: (paths) => paths.fluxDatabase("?table=orders"),
+    open: async (page) => {
+      await page.getByRole("checkbox", { name: "Choisir les lignes de la page" }).check();
+      await press(page, "Supprimer 50 lignes");
       await expect(page.getByRole("alertdialog")).toBeVisible();
     },
   },

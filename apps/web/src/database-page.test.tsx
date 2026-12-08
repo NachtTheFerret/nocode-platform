@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 
 import {
+  getDeleteEnvironmentRowsMockHandler,
+  getInsertEnvironmentRowMockHandler,
   getListEnvironmentRowsMockHandler,
   getListProjectsMockHandler,
   getReadEnvironmentEngineMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentTablesMockHandler,
+  getUpdateEnvironmentRowMockHandler,
 } from "#src/api/generated/api.msw";
 import {
   engine,
@@ -26,6 +29,20 @@ import { mockApi, renderApp } from "#src/testing";
 /** What the page asked of the rows: the table, then the query. */
 let asked: { table: string; query: Record<string, string> }[] = [];
 
+/** What the page wrote: the method, the table, the body. */
+let sent: { method: string; table: string; body: unknown }[] = [];
+
+/** The row the project writes for a new one, its key and default filled. */
+const ADDED = "01a1d2b6-4f0e-7c19-a8d3-5b7e9c2f4a16";
+
+const write =
+  <Answer,>(answer: (body: never) => Answer) =>
+  async ({ request, params }: { request: Request; params: Record<string, unknown> }) => {
+    const body = (await request.json()) as never;
+    sent.push({ method: request.method, table: params.table as string, body });
+    return answer(body);
+  };
+
 const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   getReadEnvironmentEngineMockHandler(engine),
@@ -37,7 +54,23 @@ const worker = mockApi(
     });
     return params.table === "orders" ? orderRows : { rows: [], total: 0 };
   }),
+  getInsertEnvironmentRowMockHandler(
+    write(({ values }: { values: Record<string, unknown> }) => ({
+      row: { id: ADDED, status: null, created_at: "2026-11-15T10:00:00.000Z", ...values },
+    })),
+  ),
+  getUpdateEnvironmentRowMockHandler(
+    write(({ values }: { values: Record<string, unknown> }) => ({
+      row: { ...orderRows.rows[0], ...values },
+    })),
+  ),
+  getDeleteEnvironmentRowsMockHandler(
+    write(({ keys }: { keys: unknown[] }) => ({ deleted: keys.length })),
+  ),
 );
+
+/** The second order of the page, with no status. */
+const SECOND = orderRows.rows[1]!.id as string;
 
 const page = "/projects/boutique/environments/local/database";
 const engineTab = `${page}?tab=engine`;
@@ -45,6 +78,7 @@ const engineTab = `${page}?tab=engine`;
 describe("the database of an environment", () => {
   beforeEach(() => {
     asked = [];
+    sent = [];
   });
 
   afterEach(() => {
@@ -248,5 +282,313 @@ describe("the database of an environment", () => {
       )
       .toBeVisible();
     expect(screen.getByRole("table").elements()).toEqual([]);
+  });
+});
+
+describe("the rows of a table, written from the tab Données", () => {
+  beforeEach(() => {
+    asked = [];
+    sent = [];
+  });
+
+  it("adds a row from its panel: the fields given, the others left to their default", async () => {
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText(ORDER)).toBeVisible();
+
+    await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
+    const panel = screen.getByRole("region", { name: "Nouvelle ligne de orders" });
+    await expect
+      .element(panel.getByLabelText("id", { exact: true }))
+      .toHaveAttribute("placeholder", "Valeur par défaut");
+    await panel.getByLabelText("product_id", { exact: true }).fill(PRODUCT);
+    await panel.getByLabelText("quantity", { exact: true }).fill("3");
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+
+    // Then the row as the project wrote it, in the same panel, and the table read again.
+    const added = screen.getByRole("region", { name: `Ligne ${ADDED}` });
+    await expect.element(added.getByRole("status")).toHaveTextContent("Ligne ajoutée.");
+    await expect.element(added.getByLabelText("id", { exact: true })).toHaveValue(ADDED);
+    expect(sent).toEqual([
+      { method: "POST", table: "orders", body: { values: { product_id: PRODUCT, quantity: "3" } } },
+    ]);
+    await expect.poll(() => asked.length).toBe(2);
+  });
+
+  it("changes a row by its key, sending only the columns changed", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: `Ouvrir la ligne ${ORDER}` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${ORDER}` });
+    await expect.element(panel.getByLabelText("status", { exact: true })).toHaveValue("pending");
+    const save = panel.getByRole("button", { name: "Enregistrer" });
+    await expect.element(save).toBeDisabled();
+
+    await panel.getByLabelText("quantity", { exact: true }).fill("5");
+    await panel.getByRole("button", { name: "status vaut null" }).click();
+    await expect
+      .element(panel.getByRole("button", { name: "status vaut null" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await save.click();
+
+    await expect.element(panel.getByRole("status")).toHaveTextContent("Ligne enregistrée.");
+    expect(sent).toEqual([
+      {
+        method: "PATCH",
+        table: "orders",
+        body: { key: { id: ORDER }, values: { quantity: "5", status: null } },
+      },
+    ]);
+    // Read again from the answer: nothing left to save.
+    await expect.element(save).toBeDisabled();
+  });
+
+  it("undoes the changes of a row, sending nothing", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: `Ouvrir la ligne ${ORDER}` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${ORDER}` });
+    await panel.getByLabelText("quantity", { exact: true }).fill("9");
+    await panel.getByRole("button", { name: "Annuler les changements" }).click();
+
+    await expect.element(panel.getByLabelText("quantity", { exact: true })).toHaveValue("2");
+    await expect.element(panel.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+    expect(sent).toEqual([]);
+  });
+
+  it("shows a row in JSON, and sends what is typed there", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: `Voir la ligne ${ORDER} en JSON` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${ORDER}` });
+    const sides = panel.getByRole("group", { name: "Vue de la ligne" });
+    await expect
+      .element(sides.getByRole("button", { name: "JSON" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(panel).toMatchTextContent('"status": "pending"');
+
+    await panel.getByRole("button", { name: "Modifier le JSON" }).click();
+    const json = panel.getByRole("textbox", { name: "La ligne en JSON" });
+    await json.fill('{ "quantity": ');
+    await expect
+      .element(panel.getByText("Ce n'est pas du JSON : la ligne garde sa dernière forme valide."))
+      .toBeVisible();
+    await json.fill(JSON.stringify({ ...orderRows.rows[0], quantity: 7 }));
+    // The form shows what the JSON says.
+    await sides.getByRole("button", { name: "Formulaire" }).click();
+    await expect.element(panel.getByLabelText("quantity", { exact: true })).toHaveValue("7");
+    await panel.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(panel.getByRole("status")).toHaveTextContent("Ligne enregistrée.");
+    expect(sent).toEqual([
+      { method: "PATCH", table: "orders", body: { key: { id: ORDER }, values: { quantity: 7 } } },
+    ]);
+  });
+
+  it("deletes the rows chosen, asked once with their keys", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("checkbox", { name: `Choisir la ligne ${ORDER}` }).click();
+    const all = screen.getByRole("checkbox", { name: "Choisir les lignes de la page" });
+    await expect.element(all).toBePartiallyChecked();
+    await screen.getByRole("checkbox", { name: `Choisir la ligne ${SECOND}` }).click();
+    await expect.element(all).toBeChecked();
+    await screen.getByRole("button", { name: "Supprimer 2 lignes" }).click();
+
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer 2 lignes de orders ?" });
+    await expect.element(dialog.getByText(ORDER)).toBeVisible();
+    await expect.element(dialog.getByText(SECOND)).toBeVisible();
+    await expect
+      .element(dialog.getByText("Elles sont supprimées de la base de Local. Cela ne s'annule pas."))
+      .toBeVisible();
+    expect(sent).toEqual([]);
+    await dialog.getByRole("button", { name: "Supprimer les 2 lignes" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(screen.getByText("2 lignes supprimées.")).toBeVisible();
+    expect(sent).toEqual([
+      { method: "DELETE", table: "orders", body: { keys: [{ id: ORDER }, { id: SECOND }] } },
+    ]);
+    await expect.poll(() => asked.length).toBe(2);
+    await expect.element(all).not.toBeChecked();
+  });
+
+  it("deletes the row of its panel, which closes; Escape leaves the question first", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: `Ouvrir la ligne ${ORDER}` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${ORDER}` });
+    await panel.getByRole("button", { name: "Supprimer" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer une ligne de orders ?" });
+    await expect.element(dialog).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(panel).toBeVisible();
+
+    await panel.getByRole("button", { name: "Supprimer" }).click();
+    await dialog.getByRole("button", { name: "Supprimer la ligne" }).click();
+
+    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(screen.getByText("1 ligne supprimée.")).toBeVisible();
+    expect(sent).toEqual([{ method: "DELETE", table: "orders", body: { keys: [{ id: ORDER }] } }]);
+  });
+
+  it.each([
+    {
+      why: "values Postgres refuses, with its words",
+      status: 400,
+      answer: {
+        message: 'The admin API refuses this request: invalid input syntax for type integer: "x"',
+      },
+      said: 'Le projet refuse : invalid input syntax for type integer: "x"',
+    },
+    {
+      why: "writes its API closes",
+      status: 403,
+      answer: {
+        message:
+          "The admin API does not write the data in this environment: ADMIN_DATA_WRITES is not on",
+      },
+      said: "L'API de ce projet n'écrit pas ses données ici : ADMIN_DATA_WRITES les ferme.",
+    },
+    {
+      why: "an environment protected since its page was read",
+      status: 403,
+      answer: { message: "This environment is protected: its data is read only here" },
+      said: "Cet environnement est protégé : ses données se lisent seulement.",
+    },
+    {
+      why: "a row gone",
+      status: 404,
+      answer: { message: "No row of orders has this key" },
+      said: "Cette ligne n'est plus là, ou sa table : relisez la table.",
+    },
+    {
+      why: "a write sent with no answer, which may have been made",
+      status: 502,
+      answer: { problem: "unreachable", message: "no answer within 5 s" },
+      said: "Injoignable : pas de réponse. L'écriture a pu se faire : relisez la table avant de recommencer.",
+    },
+  ])(
+    "says a change refused for $why, and keeps what was typed",
+    async ({ status, answer, said }) => {
+      worker.use(
+        http.patch("*/projects/:projectId/environments/:environmentId/tables/:table/rows", () =>
+          HttpResponse.json({ statusCode: status, ...answer }, { status }),
+        ),
+      );
+      const screen = await renderApp(page);
+
+      await screen.getByRole("button", { name: `Ouvrir la ligne ${ORDER}` }).click();
+      const panel = screen.getByRole("region", { name: `Ligne ${ORDER}` });
+      await panel.getByLabelText("quantity", { exact: true }).fill("x");
+      await panel.getByRole("button", { name: "Enregistrer" }).click();
+
+      await expect.element(panel.getByRole("alert")).toHaveTextContent(said);
+      await expect.element(panel.getByLabelText("quantity", { exact: true })).toHaveValue("x");
+      await expect.element(panel.getByRole("button", { name: "Enregistrer" })).toBeEnabled();
+    },
+  );
+
+  it("says nothing was deleted, unless the answer was lost", async () => {
+    worker.use(
+      http.delete("*/projects/:projectId/environments/:environmentId/tables/:table/rows", () =>
+        HttpResponse.json(
+          { statusCode: 502, problem: "unreachable", message: "no answer within 5 s" },
+          { status: 502 },
+        ),
+      ),
+    );
+    const screen = await renderApp(page);
+
+    await screen.getByRole("checkbox", { name: `Choisir la ligne ${ORDER}` }).click();
+    await screen.getByRole("button", { name: "Supprimer 1 ligne" }).click();
+    const dialog = screen.getByRole("alertdialog", { name: "Supprimer une ligne de orders ?" });
+    await dialog.getByRole("button", { name: "Supprimer la ligne" }).click();
+
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Rien n'est supprimé, sauf si la réponse s'est perdue : Injoignable : pas de réponse. L'écriture a pu se faire : relisez la table avant de recommencer.",
+      );
+    // Still chosen, to delete again once the table is read.
+    await dialog.getByRole("button", { name: "Annuler" }).click();
+    await expect
+      .element(screen.getByRole("checkbox", { name: `Choisir la ligne ${ORDER}` }))
+      .toBeChecked();
+  });
+
+  it("reads only the rows of a protected environment, and says why", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) => ({
+              ...environment,
+              protected: true,
+            })),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await expect
+      .element(
+        screen.getByText(
+          "Lecture seule : environnement protégé. Les données se modifient en Local et dans les environnements non protégés.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText(ORDER)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Ajouter une ligne" }).elements()).toEqual([]);
+    expect(screen.getByRole("checkbox").elements()).toEqual([]);
+
+    // Its panel still shows a row, to read.
+    await screen.getByRole("button", { name: `Ouvrir la ligne ${ORDER}` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${ORDER}` });
+    await expect
+      .element(panel.getByLabelText("quantity", { exact: true }))
+      .toHaveAttribute("readonly");
+    expect(panel.getByRole("button", { name: "Enregistrer" }).elements()).toEqual([]);
+    expect(panel.getByRole("button", { name: "Supprimer" }).elements()).toEqual([]);
+    expect(panel.getByRole("button", { name: "status vaut null" }).elements()).toEqual([]);
+  });
+
+  it("reads only where the API of the project does not write its data", async () => {
+    worker.use(getReadEnvironmentTablesMockHandler({ ...tables, writes: false }));
+    const screen = await renderApp(page);
+
+    await expect
+      .element(
+        screen.getByText(
+          "Lecture seule : l'API de ce projet n'écrit pas ses données ici. En production, ADMIN_DATA_WRITES=on les ouvre.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Ajouter une ligne" }).elements()).toEqual([]);
+  });
+
+  it("reads only the rows of a table with no primary key, which nothing would name", async () => {
+    worker.use(
+      getReadEnvironmentTablesMockHandler({
+        ...tables,
+        tables: tables.tables.map((table) => ({
+          ...table,
+          primaryKey: [],
+          columns: table.columns.map((column) => ({ ...column, primaryKey: false })),
+        })),
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await expect
+      .element(
+        screen.getByText(
+          "Lecture seule : la table orders n'a pas de clé primaire, qui nommerait ses lignes.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Ajouter une ligne" }).elements()).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { type Page } from "@playwright/test";
 
-import { ADMIN_KEY, EMISSION, RUN, RUNS } from "#fixtures/data";
+import { ADMIN_KEY, EMISSION, orderId, RUN, RUNS } from "#fixtures/data";
 import { SHOP } from "#fixtures/environments";
 import { call, cleaning, control } from "#fixtures/platform";
 import { ADMIN_ORIGIN, type Journal } from "#fixtures/servers";
@@ -298,4 +298,48 @@ test("reads the rows of a table of revision 6 page by page, and draws the tables
   // Back to the data: the same page of the same table.
   await page.getByRole("tab", { name: "Données" }).click();
   await expect(pages).toContainText(/^120 lignes · page 2 sur 3/);
+});
+
+test("adds, changes and deletes rows through the platform, each write sent once to the project", async ({
+  page,
+  paths,
+  openConsole,
+}) => {
+  const writes = async () =>
+    (await journal("r2/api")).filter((request) => request.method !== "GET");
+  const before = (await writes()).length;
+  await openConsole(paths.fluxDatabase("?table=orders"));
+  const product = "019e4b20-7c13-7d4a-8e52-1f6a3c9d0b48";
+
+  await page.getByRole("button", { name: "Ajouter une ligne" }).click();
+  const added = page.getByRole("region", { name: "Nouvelle ligne de orders" });
+  await added.getByLabel("product_id", { exact: true }).fill(product);
+  await added.getByLabel("quantity", { exact: true }).fill("3");
+  await added.getByRole("button", { name: "Ajouter la ligne" }).click();
+  // The row as the project wrote it, its id given there.
+  const shown = page.getByRole("region", { name: /^Ligne 01a1d2b6-/ });
+  await expect(shown.getByRole("status")).toHaveText("Ligne ajoutée.");
+  await shown.getByRole("button", { name: "Fermer" }).click();
+
+  await page.getByRole("button", { name: `Ouvrir la ligne ${orderId(1)}` }).click();
+  const changed = page.getByRole("region", { name: `Ligne ${orderId(1)}` });
+  await changed.getByLabel("status", { exact: true }).fill("shipped");
+  await changed.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(changed.getByRole("status")).toHaveText("Ligne enregistrée.");
+
+  await page.getByRole("checkbox", { name: `Choisir la ligne ${orderId(2)}` }).check();
+  await page.getByRole("button", { name: "Supprimer 1 ligne" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Supprimer la ligne" }).click();
+  await expect(page.getByText("1 ligne supprimée.")).toBeVisible();
+
+  const asked = { path: "tables/orders/rows", query: {}, authorized: true };
+  expect((await writes()).slice(before)).toEqual([
+    { method: "POST", ...asked, body: { values: { product_id: product, quantity: "3" } } },
+    {
+      method: "PATCH",
+      ...asked,
+      body: { key: { id: orderId(1) }, values: { status: "shipped" } },
+    },
+    { method: "DELETE", ...asked, body: { keys: [{ id: orderId(2) }] } },
+  ]);
 });

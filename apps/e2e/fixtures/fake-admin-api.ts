@@ -9,7 +9,8 @@
 //   /r2/<app>/admin/v1/…      revision 3, the app `<app>` of DESCRIPTIONS: who it is, what it
 //                             serves, its workflows and their events (GET …/app), the filters
 //                             of the runs and their facets; its OpenAPI at /r2/<app>/docs-json;
-//                             and the tables of the shop (`tables`, revision 6).
+//                             and the tables of the shop (`tables`, revision 6), whose rows
+//                             it answers writes of without keeping them.
 // Each prefix keeps a journal of what it was asked (GET <prefix>/control/requests), which
 // POST <prefix>/control/reset clears with the added runs. GET /health says it is up.
 // Run with `node fixtures/fake-admin-api.ts` (Node 26 strips the types); E2E_ADMIN_PORT sets the
@@ -23,6 +24,7 @@ import {
   type FakeStep,
   liveRun,
   NOW,
+  orderId,
   RUN_STATUSES,
   type RunStatus,
   RUNS,
@@ -479,7 +481,7 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
     },
   ],
   orders: Array.from({ length: 120 }, (_, index) => ({
-    id: `01a1c9f4-2e18-7a3b-9c41-${String(index).padStart(12, "0")}`,
+    id: orderId(index),
     product_id: PRODUCTS[index % PRODUCTS.length],
     quantity: (index % 4) + 1,
     status: index % 7 === 0 ? null : ["pending", "paid", "shipped"][index % 3],
@@ -492,6 +494,71 @@ const ROWS: Record<string, Record<string, unknown>[]> = {
     stock: index * 12,
   })),
 };
+
+/** The new rows, numbered: each has an id of its own, never one of the fixed rows. */
+let numbered = 0;
+
+/**
+ * A write of rows, as revision 6 answers it (POST, PATCH or DELETE /admin/v1/tables/:table/rows),
+ * with its status. The fixed rows stay as they are, since every test of the run reads them: a row
+ * added is answered and not kept, a change answered on a copy, a deletion counted. Each row is
+ * named by its id.
+ */
+function writeRows(method: string, table: string, body: unknown): [number, unknown] {
+  const all = ROWS[table];
+  const declared = TABLES.tables.find((item) => item.name === table);
+  if (!all || !declared) {
+    throw new Refusal(404, `No table ${table} in the code of the project`);
+  }
+  const {
+    values = {},
+    key,
+    keys = [],
+  } = (body ?? {}) as {
+    values?: Record<string, unknown>;
+    key?: Record<string, unknown>;
+    keys?: Record<string, unknown>[];
+  };
+  const names = declared.columns.map((column) => column.name);
+  const unknown = Object.keys(values).find((name) => !names.includes(name));
+  if (unknown !== undefined) {
+    // As Postgres says it, which the project relays.
+    throw new Refusal(400, `column "${unknown}" of relation "${table}" does not exist`);
+  }
+  const find = (wanted: Record<string, unknown> | undefined) =>
+    all.find((row) => row.id === wanted?.id);
+  if (method === "POST") {
+    numbered += 1;
+    const id = `01a1d2b6-4f0e-7c19-a8d3-${String(numbered).padStart(12, "0")}`;
+    const empty = Object.fromEntries(names.map((name) => [name, null]));
+    return [201, { row: { ...empty, id, ...values } }];
+  }
+  if (method === "PATCH") {
+    const row = find(key);
+    if (!row) {
+      throw new Refusal(404, `No row of ${table} has this key`);
+    }
+    return [200, { row: { ...row, ...values } }];
+  }
+  return [200, { deleted: keys.filter((item) => find(item) !== undefined).length }];
+}
+
+/** The JSON body of a request, or undefined when it has none. */
+async function bodyOf(request: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) {
+    chunks.push(chunk as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (text === "") {
+    return undefined;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Refusal(400, "The body is not JSON");
+  }
+}
 
 /** A page of the rows of a table, as revision 6 answers: no sort, no filter here. */
 function rowsOf(table: string, query: URLSearchParams) {
@@ -796,6 +863,35 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
   return readStep(step, revision);
 }
 
+/** Answers a write under /admin/v1, `path` its segments, still encoded: of rows, in an app alone. */
+function written(
+  request: IncomingMessage,
+  path: string[],
+  prefix: string,
+  body: unknown,
+): [number, unknown] {
+  const method = request.method ?? "POST";
+  const route = `/admin/v1/${path.join("/")}`;
+  let parts: string[];
+  try {
+    parts = path.map((segment) => decodeURIComponent(segment));
+  } catch {
+    throw new Refusal(400, "A segment of the path does not decode");
+  }
+  if (
+    !prefix.startsWith("r2/") ||
+    parts.length !== 3 ||
+    parts[0] !== "tables" ||
+    parts[2] !== "rows"
+  ) {
+    throw notFound(method, route);
+  }
+  if (request.headers.authorization !== `Bearer ${ADMIN_KEY}`) {
+    throw new Refusal(401, "A key of the admin API is expected");
+  }
+  return writeRows(method, parts[1]!, body);
+}
+
 /** The requests of a test to the fake itself, under <prefix>/control. */
 function control(request: IncomingMessage, action: string | undefined, prefix: string) {
   const method = request.method ?? "GET";
@@ -826,7 +922,9 @@ function send(response: ServerResponse, status: number, body: unknown) {
     .end(JSON.stringify(body));
 }
 
-const server = createServer((request, response) => {
+const WRITES = ["POST", "PATCH", "DELETE"];
+
+const server = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://fake");
   // Split before decoding: a step key may hold an encoded slash.
   const segments = url.pathname.split("/").slice(1);
@@ -863,15 +961,22 @@ const server = createServer((request, response) => {
     if (path[0] !== "admin" || path[1] !== "v1") {
       throw notFound(method, url.pathname);
     }
+    const write = WRITES.includes(method);
+    const body = write ? await bodyOf(request) : undefined;
     journalOf(prefix).push({
       method,
       path: path.slice(2).join("/"),
       query: Object.fromEntries(url.searchParams),
       authorized: request.headers.authorization === `Bearer ${ADMIN_KEY}`,
+      ...(body !== undefined && { body }),
     });
     if (mode === "closed") {
       // No ADMIN_API_KEY: the admin API of the project answers as if it did not exist.
       throw notFound(method, `/${path.join("/")}`);
+    }
+    if (write) {
+      const [status, answer] = written(request, path.slice(2), prefix, body);
+      return send(response, status, answer);
     }
     return send(response, 200, admin(request, path.slice(2), url.searchParams, prefix));
   } catch (error) {

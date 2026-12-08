@@ -97,7 +97,8 @@ function WithTables({
 }: {
   ids: EnvironmentPlace;
   revision: number;
-  children: (tables: AdminTablesTablesItem[]) => ReactNode;
+  /** The tables, and whether the API of the project writes their rows here. */
+  children: (tables: AdminTablesTablesItem[], writes: boolean) => ReactNode;
 }) {
   const tables = useReadEnvironmentTables(ids.projectId, ids.environmentId, {
     query: { retry: retryUnlessEnvironment },
@@ -121,7 +122,7 @@ function WithTables({
       <StaleNotice query={tables}>
         Les tables n'ont pas pu être relues : la page les montre telles qu'elles étaient.
       </StaleNotice>
-      {children(tables.data.tables)}
+      {children(tables.data.tables, tables.data.writes)}
     </>
   );
 }
@@ -253,7 +254,7 @@ function DatabasePage() {
   }
 
   const tab: DatabaseTab = search.tab ?? "data";
-  const tables = (content: (tables: AdminTablesTablesItem[]) => ReactNode) => (
+  const tables = (content: (tables: AdminTablesTablesItem[], writes: boolean) => ReactNode) => (
     <ThroughAnApi health={health} environment={environment}>
       {(up) => (
         <WithTables ids={place} revision={up.revision}>
@@ -282,10 +283,13 @@ function DatabasePage() {
             {
               value: "data",
               label: "Données",
-              content: tables((described) => (
+              content: tables((described, writes) => (
                 <DataView
                   ids={place}
+                  environment={environment.name}
                   tables={described}
+                  writes={writes}
+                  isProtected={environment.protected}
                   search={search}
                   onSearch={(next) =>
                     void navigate({ search: { ...next, tab: undefined }, replace: true })

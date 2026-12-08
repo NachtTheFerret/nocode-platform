@@ -103,6 +103,13 @@ const PRODUCTS = ["01a1c65e-8d5c-700f-8644-ff3fcfe62c5f", "01a1c65e-8d5c-73fd-b7
 /** The slug of the workflow with the longest names, which pages must show without breaking. */
 export const SYNC = "synchronize-inventory-with-the-regional-warehouse";
 
+/** The id of an order of the tables of the shop (revision 6): 120 of them, from 0. */
+export const orderId = (index: number) =>
+  `01a1c9f4-2e18-7a3b-9c41-${String(index).padStart(12, "0")}`;
+
+/** The first order, first on the first page of its table. */
+export const FIRST_ORDER = orderId(0);
+
 export const WORKFLOWS: FakeWorkflow[] = [
   {
     slug: "fulfill-order",

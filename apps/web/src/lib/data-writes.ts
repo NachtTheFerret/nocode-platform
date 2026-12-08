@@ -1,0 +1,37 @@
+import { PROBLEM, problemOf, statusOf } from "#src/lib/runs";
+
+/** What the tool adds before the words of the project when it relays a refusal. */
+const RELAYED =
+  /^The admin API (refuses this request|does not write the data in this environment): /;
+
+/** The message of a failed request, as the tool or the browser's relay answered it. */
+function messageOf(error: unknown) {
+  const message = (error as { info?: { message?: unknown } } | null)?.info?.message;
+  return typeof message === "string" ? message.replace(RELAYED, "") : "";
+}
+
+/**
+ * What to say of a write of rows that failed: the words of Postgres for values it refuses, why the
+ * data is read only here, a row gone. A write without an answer may have been made: sent again, it
+ * could be made twice, so the page says to read the table first.
+ */
+export function writeFailure(error: unknown) {
+  const status = statusOf(error);
+  if (status === 400) {
+    const message = messageOf(error);
+    return message === "" ? "Le projet refuse ces valeurs." : `Le projet refuse : ${message}`;
+  }
+  if (status === 403) {
+    return /protected/.test(messageOf(error))
+      ? "Cet environnement est protégé : ses données se lisent seulement."
+      : "L'API de ce projet n'écrit pas ses données ici : ADMIN_DATA_WRITES les ferme.";
+  }
+  if (status === 404) {
+    return "Cette ligne n'est plus là, ou sa table : relisez la table.";
+  }
+  const problem = problemOf(error);
+  if (problem === "unreachable") {
+    return `${PROBLEM.unreachable}. L'écriture a pu se faire : relisez la table avant de recommencer.`;
+  }
+  return problem ? `${PROBLEM[problem]}.` : "L'outil n'a pas pu écrire dans cet environnement.";
+}

@@ -81,6 +81,7 @@ export function NewWorkflowDialog({
     projectId,
     branch,
     folder,
+    drafts,
     open,
     nothing: "rien ne fournirait le workflow",
   });

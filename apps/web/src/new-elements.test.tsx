@@ -545,3 +545,46 @@ describe("a new table", () => {
     await expect.element(dialog.getByRole("button", { name: "Créer" })).toBeDisabled();
   });
 });
+
+describe("the module of a new element", () => {
+  it("is the one a draft adds, in a folder only drafts make", async () => {
+    // As « En faire un module » leaves it until the commit.
+    const SHIPPING = "apps/api/src/orders/shipping/shipping.module.ts";
+    drafts.set(SHIPPING, {
+      content: `import { Module } from "@nestjs/common";\n\n@Module({})\nexport class OrdersShippingModule {}\n`,
+      base: HEAD,
+      baseSha: null,
+    });
+    const screen = await renderApp(editor);
+    const tree = screen.getByRole("tree");
+    for (const name of ["api", "src", "orders"]) {
+      await tree.getByRole("treeitem", { name, exact: true }).click();
+    }
+    const shipping = tree.getByRole("treeitem", { name: "shipping", exact: true });
+    await expect.element(shipping, SOON).toBeVisible();
+    rightClick(shipping.element());
+    await screen
+      .getByRole("menu", { name: "Actions sur shipping" })
+      .getByRole("menuitem", { name: "Nouvel événement…" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvel événement" });
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("parcel.sent");
+    await expect
+      .element(dialog.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée events/parcel-sent.event.ts et le déclare au moteur dans shipping.module.ts. En brouillon, jusqu'au commit.",
+      );
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect.element(dialog, SOON).not.toBeInTheDocument();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.map(({ path, base, baseSha }) => [path, base, baseSha])).toEqual([
+      ["apps/api/src/orders/shipping/events/parcel-sent.event.ts", HEAD, null],
+      [SHIPPING, HEAD, null],
+    ]);
+    expect(batches[0]![1]!.content).toContain(
+      "imports: [WorkflowsModule.forFeature({ events: [parcelSentEvent] })]",
+    );
+  });
+});

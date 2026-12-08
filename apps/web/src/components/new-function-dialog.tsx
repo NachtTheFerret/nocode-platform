@@ -61,6 +61,7 @@ export function NewFunctionDialog({
     projectId,
     branch,
     folder,
+    drafts,
     open,
     nothing: "rien ne fournirait la fonction",
   });

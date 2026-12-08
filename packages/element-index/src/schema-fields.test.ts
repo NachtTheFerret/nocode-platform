@@ -217,6 +217,61 @@ sur deux lignes\`),
     expect(event.schema?.fields.every((field) => field.rules === undefined)).toBe(true);
   });
 
+  it("reads « Sans doublon » on a list of texts, numbers or values, written in one form", () => {
+    const event =
+      eventWith(`  tags: z.array(z.string()).min(1).refine((items) => new Set(items).size === items.length, "Expected no duplicates"),
+  codes: z.int().array().refine((codes) =>new Set( codes ).size===codes.length),
+  sizes: z.array(z.enum(["S", "M"])).refine(sizes => new Set(sizes).size === sizes.length),
+  days: z.array(z.date()).refine((items) => new Set(items).size === items.length),
+  pairs: z.array(z.string()).refine((items) => new Set(items).size === other.length),`);
+    const fields = event.schema?.fields ?? [];
+    expect(fields.find((field) => field.name === "tags")).toMatchObject({
+      type: "text",
+      array: true,
+      items: { min: 1, unique: true },
+    });
+    expect(fields.find((field) => field.name === "tags")?.rules).toBeUndefined();
+    expect(fields.find((field) => field.name === "codes")).toMatchObject({
+      type: "number",
+      int: true,
+      items: { unique: true },
+    });
+    expect(fields.find((field) => field.name === "sizes")).toMatchObject({
+      type: "enum",
+      items: { unique: true },
+    });
+    // Two dates are two objects to `new Set`, and a check of another list is another check.
+    for (const name of ["days", "pairs"]) {
+      const field = fields.find((each) => each.name === name);
+      expect(field?.items?.unique).toBeUndefined();
+      expect(field?.rules).toEqual([{ name: "refine", code: expect.stringContaining("new Set") }]);
+    }
+  });
+
+  it("reads the dates a date comes after and before, each included, when written as such", () => {
+    const event =
+      eventWith(`  shipped_at: z.date().min(new Date("2026-01-01")).max(new Date("2026-12-31T23:59:59Z")),
+  paid_at: z.date().min(new Date("2026-02-31")).max(new Date(LAST_DAY)),
+  due_at: z.date().min(new Date(2026, 0, 1), "Trop tôt"),`);
+    expect(shown(event.schema)).toEqual([
+      { name: "shipped_at", type: "date", after: "2026-01-01", before: "2026-12-31T23:59:59Z" },
+      {
+        name: "paid_at",
+        type: "date",
+        // No such day, and a day the code gives: rules in code.
+        rules: [
+          { name: "min", code: '.min(new Date("2026-02-31"))' },
+          { name: "max", code: ".max(new Date(LAST_DAY))" },
+        ],
+      },
+      {
+        name: "due_at",
+        type: "date",
+        rules: [{ name: "min", code: '.min(new Date(2026, 0, 1), "Trop tôt")' }],
+      },
+    ]);
+  });
+
   it("reads no schema it could not read whole: a spread, a reshaped object, a name not of zod", () => {
     expect(eventWith("  ...base.shape,\n  note: z.string(),").schema).toBeUndefined();
     expect(eventWith("  note: z.string(),", ".extend({ more: z.int() })").schema).toBeUndefined();

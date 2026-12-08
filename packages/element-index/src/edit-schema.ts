@@ -1,8 +1,20 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { TextChange } from "./edit";
-import { refuse, type Writer } from "./edit-writer";
-import { apply, chainOf, type Method, OTHER_FORMATS, type Read, readOf } from "./schema-fields";
+import { quoted, refuse, type Writer } from "./edit-writer";
+import {
+  apply,
+  chainOf,
+  isDateText,
+  isUnique,
+  type Method,
+  OTHER_FORMATS,
+  type Read,
+  readOf,
+  UNIQUE_CHECK,
+  UNIQUE_MESSAGE,
+  UNIQUE_TYPES,
+} from "./schema-fields";
 import type { Source } from "./syntax";
 import type { Bound, SchemaField } from "./types";
 
@@ -11,7 +23,9 @@ import type { Bound, SchemaField } from "./types";
 // method, to know which method says which constraint; it changes only those whose value changes,
 // and keeps the rest as written: a message (`.min(1, "Au moins un")`), a rule in code, the order.
 // Zod 4 (4.6.7 checked): a format is its own constructor (`z.email()`, `z.iso.date()`), a whole
-// number is `z.int()`, whose `.int()` method zod calls legacy.
+// number is `z.int()`, whose `.int()` method zod calls legacy. A date's bounds are `.min(Date)`
+// and `.max(Date)`, each included; a list has no method for « Sans doublon »: the tool writes it
+// as a `.refine` of one form, which the reader knows.
 
 /** The constraints of a field the popover sets, by its type; absent, a constraint is not there. */
 export interface FieldConstraints {
@@ -24,8 +38,11 @@ export interface FieldConstraints {
   format?: string;
   /** A regular expression, as written in code: `/^[A-Z]{3}$/`. */
   pattern?: string;
-  /** How many elements a list holds. */
-  items?: { min?: number; max?: number };
+  /** How many elements a list holds, and whether one may be there twice (« Sans doublon »). */
+  items?: { min?: number; max?: number; unique?: true };
+  /** A date's bounds, included: `2026-01-31`, or a moment with its offset. */
+  after?: string;
+  before?: string;
   /** The values of a list of values. */
   values?: string[];
 }
@@ -40,7 +57,7 @@ export interface FieldConstraintsEdit {
 
 /** The constraints of a field as the reader read it: where the popover starts. */
 export function constraintsOf(field: SchemaField): FieldConstraints {
-  const { min, max, int, multipleOf, format, pattern, items, values } = field;
+  const { min, max, int, multipleOf, format, pattern, items, after, before, values } = field;
   return {
     ...(min && { min }),
     ...(max && { max }),
@@ -48,7 +65,9 @@ export function constraintsOf(field: SchemaField): FieldConstraints {
     ...(multipleOf !== undefined && { multipleOf }),
     ...(format !== undefined && { format }),
     ...(pattern !== undefined && { pattern }),
-    ...(items && (items.min !== undefined || items.max !== undefined) && { items }),
+    ...(items && (items.min !== undefined || items.max !== undefined || items.unique) && { items }),
+    ...(after !== undefined && { after }),
+    ...(before !== undefined && { before }),
     ...(values && { values }),
   };
 }
@@ -86,8 +105,17 @@ const STOPS = new Set([
   "and",
 ]);
 
-type Key = "min" | "max" | "int" | "multipleOf" | "format" | "pattern";
-const KEYS: readonly Key[] = ["format", "min", "max", "int", "multipleOf", "pattern"];
+type Key = "min" | "max" | "int" | "multipleOf" | "format" | "pattern" | "after" | "before";
+const KEYS: readonly Key[] = [
+  "format",
+  "min",
+  "max",
+  "int",
+  "multipleOf",
+  "pattern",
+  "after",
+  "before",
+];
 
 /** The keys of a layer: those of a field's value, or the bounds of its list. */
 type Values = Partial<Record<Key, unknown>>;
@@ -223,6 +251,13 @@ function written(
       case "pattern":
         methods.push({ name: "regex", arg: value as string });
         break;
+      case "after":
+      case "before":
+        methods.push({
+          name: key === "after" ? "min" : "max",
+          arg: `new Date(${quoted(value as string)})`,
+        });
+        break;
       case "format":
         // Its constructor says it.
         break;
@@ -290,7 +325,7 @@ const PATTERN = /^\/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+)\/([dgimsuvy]*)$/
 
 /** Refuses constraints that no code can hold, or that the type of the field does not take. */
 function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
-  const { min, max, multipleOf, format, pattern, items, values } = wanted;
+  const { min, max, multipleOf, format, pattern, items, after, before, values } = wanted;
   const count = (value: number | undefined, what: string) => {
     if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
       refuse(`${what} est un nombre entier, positif ou nul.`);
@@ -307,7 +342,7 @@ function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
     number: ["min", "max", "int", "multipleOf"],
     enum: ["values"],
     boolean: [],
-    date: [],
+    date: ["after", "before"],
     object: [],
     code: [],
   };
@@ -349,6 +384,19 @@ function check(wanted: FieldConstraints, type: Read["type"], array: boolean) {
   count(items?.max, "Un nombre d'éléments");
   if (items?.min !== undefined && items.max !== undefined && items.min > items.max) {
     refuse("Le minimum dépasse le maximum.");
+  }
+  if (items?.unique && !UNIQUE_TYPES.has(type)) {
+    refuse(
+      "« Sans doublon » compare des textes, des nombres, des valeurs ou des booléens : cette liste se vérifie dans la vue Code.",
+    );
+  }
+  for (const day of [after, before]) {
+    if (day !== undefined && !isDateText(day)) {
+      refuse("Une date s'écrit 2026-01-31, ou 2026-01-31T09:00:00Z.");
+    }
+  }
+  if (after !== undefined && before !== undefined && Date.parse(after) > Date.parse(before)) {
+    refuse("La date « Après » dépasse la date « Avant ».");
   }
   if (values) {
     if (values.length === 0) refuse("Une liste de valeurs en a au moins une.");
@@ -463,6 +511,23 @@ export function constrainField(writer: Writer, { at, code, constraints }: FieldC
       source,
       changes,
     );
+    // « Sans doublon »: its `.refine` at the end of the list, after a bound added there (the
+    // editor joins two insertions at one place in their order), or each of them gone.
+    const unique = constraints.items?.unique === true;
+    if ((read.items?.unique === true) !== unique) {
+      if (unique) {
+        changes.push({
+          from: list.end,
+          to: list.end,
+          insert: `${list.lead}.refine(${UNIQUE_CHECK}, ${quoted(UNIQUE_MESSAGE)})`,
+        });
+      } else {
+        for (const method of list.methods) {
+          if (isUnique(method, source))
+            changes.push({ from: method.from, to: method.to, insert: "" });
+        }
+      }
+    }
   }
   for (const change of changes) writer.change(change.from, change.to, change.insert);
 }

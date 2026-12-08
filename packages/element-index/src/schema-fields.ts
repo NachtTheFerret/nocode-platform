@@ -162,6 +162,49 @@ function numberOf(node: SyntaxNode | undefined, source: Source) {
   return typeof value === "number" ? value : undefined;
 }
 
+/** A date as « Après » and « Avant » take it: `2026-01-31`, or a moment with its offset. */
+const DATE_TEXT =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+
+/** Whether a text is a date « Après » and « Avant » take, one that is in the calendar. */
+export function isDateText(text: string) {
+  if (!DATE_TEXT.test(text) || Number.isNaN(Date.parse(text))) return false;
+  // `2026-02-31` parses as March: the day must be the one written.
+  const [year, month, day] = text.slice(0, 10).split("-").map(Number);
+  const date = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1));
+  return date.getUTCDate() === day && date.getUTCMonth() + 1 === month;
+}
+
+/** The date of `new Date("2026-01-31")`, written as a text the popover takes; none otherwise. */
+function dateOf(node: SyntaxNode | undefined, source: Source) {
+  if (node?.name !== "NewExpression" || source.of(node.getChild("VariableName") ?? node) !== "Date")
+    return undefined;
+  const args = argumentsOf(node);
+  const text = args.length === 1 ? source.string(args[0]) : undefined;
+  return text !== undefined && isDateText(text) ? text : undefined;
+}
+
+/** The types of a list « Sans doublon » takes: those `new Set` tells apart by their value. */
+export const UNIQUE_TYPES: ReadonlySet<string> = new Set(["text", "number", "enum", "boolean"]);
+
+/** « Sans doublon » as the tool writes it, and the message it gives. */
+export const UNIQUE_CHECK = "(items) => new Set(items).size === items.length";
+export const UNIQUE_MESSAGE = "Expected no duplicates";
+
+/**
+ * Whether a method is « Sans doublon »: `.refine((items) => new Set(items).size === items.length)`,
+ * its parameter named as one likes, its message any. Another rule stays a rule in code.
+ */
+export function isUnique(method: Method, source: Source) {
+  const [check] = method.args;
+  if (method.name !== "refine" || check?.name !== "ArrowFunction") return false;
+  const text = source.of(check).replace(/\s+/g, "");
+  const [, wrapped, bare, set, length] =
+    /^(?:\((\w+)\)|(\w+))=>newSet\((\w+)\)\.size===(\w+)\.length$/.exec(text) ?? [];
+  const name = wrapped ?? bare;
+  return name !== undefined && set === name && length === name;
+}
+
 /** A rule named by the function it is given (`.refine(isWorkday)`), else by its method. */
 function ruleOf(method: Method, source: Source): CodeRule {
   const [first] = method.args;
@@ -214,6 +257,11 @@ export function apply(read: Read, method: Method, source: Source): "read" | "rul
         if (value === undefined) return "rule";
         if (method.name !== "max") items.min = value;
         if (method.name !== "min") items.max = value;
+        return "read";
+      case "refine":
+        // « Sans doublon », on elements `new Set` tells apart; another check is a rule in code.
+        if (!UNIQUE_TYPES.has(read.type) || !isUnique(method, source)) return "rule";
+        items.unique = true;
         return "read";
     }
     return "rule";
@@ -277,6 +325,14 @@ export function apply(read: Read, method: Method, source: Source): "read" | "rul
           return "read";
       }
       return "rule";
+    }
+    case "date": {
+      // « Après » and « Avant », each included: a date written as such, else a rule in code.
+      if (method.name !== "min" && method.name !== "max") return "rule";
+      const day = dateOf(first, source);
+      if (day === undefined) return "rule";
+      read[method.name === "min" ? "after" : "before"] = day;
+      return "read";
     }
     case "object":
       if (RESHAPES.has(method.name)) return "unread";

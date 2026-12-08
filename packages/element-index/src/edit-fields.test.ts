@@ -382,6 +382,28 @@ describe("giving a field another type", () => {
     ).toMatchObject({ schema: 'z.object({ n: z.date().describe("Nom").array() })' });
   });
 
+  it("keeps « Sans doublon » on a list of texts, numbers or values, and takes it off another", () => {
+    const unique = "(items) => new Set(items).size === items.length";
+    expect(
+      edit(`z.object({ n: z.array(z.string()).min(1).refine(${unique}) })`, "n", {
+        kind: "field-type",
+        type: "number",
+      }),
+    ).toMatchObject({
+      schema: `z.object({ n: z.array(z.number()).min(1).refine(${unique}) })`,
+      fields: [{ type: "number", items: { min: 1, unique: true } }],
+    });
+    expect(
+      edit(`z.object({ n: z.string().array().refine(${unique}, "Deux fois").max(3) })`, "n", {
+        kind: "field-type",
+        type: "date",
+      }),
+    ).toMatchObject({
+      schema: "z.object({ n: z.date().array().max(3) })",
+      fields: [{ type: "date", items: { max: 3 } }],
+    });
+  });
+
   it("makes a list of values of its values, and a text again", () => {
     expect(
       edit("z.object({ status: z.string() })", "status", {

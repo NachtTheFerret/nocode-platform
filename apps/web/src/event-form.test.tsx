@@ -348,10 +348,11 @@ describe("the form of an event", () => {
     const payload = screen.getByRole("table", { name: "Charge utile" });
     const name = payload.getByRole("textbox", { name: "Nom du champ 1" });
     await expect.element(name, SOON).toHaveValue("order_id");
-    // No box around each one: a border comes under the mouse, or with the focus.
+    // No box around each one, its underline: the border comes under the mouse, or with the focus.
     const type = payload.getByRole("combobox", { name: "Type de order_id" });
     for (const field of [name, type]) {
       expect(getComputedStyle(field.element()).borderTopColor).toBe("rgba(0, 0, 0, 0)");
+      expect(getComputedStyle(field.element()).borderBottomColor).not.toBe("rgba(0, 0, 0, 0)");
     }
   });
 

@@ -8,7 +8,7 @@ import { cn } from "#src/lib/utils";
  * A choice in a list of the system, drawn as the fields are: its height, its border, its focus,
  * its text on the same line as theirs, a chevron of the console in place of the arrow of the
  * browser. The list itself stays the browser's: on a phone, its wheel. `inline`, in a row of a
- * table, has no border at rest, as an inline Input, and is as wide as its value, so that its
+ * table, is only underlined at rest, as an inline Input, and is as wide as its value, so that its
  * chevron, which says it is a list, stays beside it.
  */
 export function Select({

@@ -164,7 +164,11 @@ function unreadable(root: Element) {
     const box = field.closest("[data-slot=query-field]") ?? field;
     const around = backgrounds(box.parentElement);
     const fill = [...around, getComputedStyle(box).backgroundColor];
-    const border = paint(...fill, getComputedStyle(box).borderTopColor);
+    // A field inline, in a table, is drawn by its underline at rest: measured by it.
+    const style = getComputedStyle(box);
+    const line =
+      paint(style.borderTopColor)[3] === 0 ? style.borderBottomColor : style.borderTopColor;
+    const border = paint(...fill, line);
     const ratio = Math.min(contrast(border, paint(...around)), contrast(border, paint(...fill)));
     if (ratio < 3) {
       found.push(

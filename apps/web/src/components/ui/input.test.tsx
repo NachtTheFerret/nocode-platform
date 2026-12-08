@@ -1,6 +1,7 @@
-// A field drawn inline, in a row of a table whose column names it: no border at rest; under the
-// mouse, the border and the fill a field has at rest; with the focus, its border and its ring; the
-// red border while it is wrong. A list inline keeps its chevron. In both themes.
+// A field drawn inline, in a row of a table whose column names it: at rest, only its underline, in
+// the colour of a field's border, and no fill; under the mouse, the border and the fill a field
+// has at rest; with the focus, its border and its ring; the red border while it is wrong. A list
+// inline keeps its chevron. In both themes.
 import "../../styles.css";
 import { describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
@@ -12,6 +13,7 @@ import { applyPreferences, DEFAULT_PREFERENCES } from "#src/lib/preferences";
 
 const NONE = "rgba(0, 0, 0, 0)";
 const border = (element: Element) => getComputedStyle(element).borderTopColor;
+const underline = (element: Element) => getComputedStyle(element).borderBottomColor;
 const fill = (element: Element) => getComputedStyle(element).backgroundColor;
 const ring = (element: Element) => getComputedStyle(element).boxShadow;
 
@@ -41,7 +43,7 @@ function Fields() {
 
 describe("a field drawn inline", () => {
   for (const theme of ["dark", "light"] as const) {
-    it(`has a border only under the mouse, with the focus, or while it is wrong (${theme})`, async () => {
+    it(`is underlined at rest, and has its border under the mouse, with the focus, or while it is wrong (${theme})`, async () => {
       applyPreferences({ ...DEFAULT_PREFERENCES, theme });
       const screen = await render(<Fields />);
       // The colours of the theme just chosen are on their way until then.
@@ -51,8 +53,9 @@ describe("a field drawn inline", () => {
       const drawn = field("drawn").element();
       const inline = field("inline").element();
 
-      // At rest: neither border nor fill, as the text of a cell.
+      // At rest: its underline only, in the colour of a field's border, and no fill.
       expect(border(inline)).toBe(NONE);
+      expect(underline(inline)).toBe(border(drawn));
       expect(fill(inline)).toBe(NONE);
       expect(border(drawn)).not.toBe(NONE);
       expect(border(field("inline wrong").element())).toBe(border(field("drawn wrong").element()));
@@ -72,9 +75,10 @@ describe("a field drawn inline", () => {
       await expect.poll(() => border(inline)).toBe(focused.border);
       expect(ring(inline)).toBe(focused.ring);
 
-      // A list: no border at rest, that of a list under the mouse, and its chevron all along.
+      // A list: its underline at rest, the border of a list under the mouse, its chevron all along.
       const listed = list("list inline").element();
       expect(border(listed)).toBe(NONE);
+      expect(underline(listed)).toBe(border(list("list drawn").element()));
       await expect.element(listed.parentElement!.querySelector("svg")).toBeVisible();
       await userEvent.hover(list("list inline"));
       const other = list("list drawn").element();

@@ -4,15 +4,17 @@ import * as React from "react";
 import { cn } from "#src/lib/utils";
 
 /**
- * How a field is drawn: `inline` in a row of a table, whose column names it. It has no border at
- * rest, so that a table of them reads as its values, not as a grid of boxes; the border comes back
- * under the mouse, the ring with the focus, and the red one while it is wrong.
+ * How a field is drawn: `inline` in a row of a table, whose column names it. At rest it is only
+ * underlined, so that a table of them reads as its values, not as a grid of boxes, while each one
+ * still shows it is a field, at the 3:1 of a field's border (WCAG 1.4.11). Square, as the cell it
+ * is in. Its whole border comes back under the mouse, the ring with the focus, and the red one
+ * while it is wrong.
  */
 export type FieldVariant = "default" | "inline";
 
 /** What `inline` changes, for Select too: tailwind-merge drops the classes it replaces. */
 export const INLINE_FIELD =
-  "border-transparent px-1.5 hover:border-input disabled:bg-transparent dark:bg-transparent dark:hover:bg-input/14 dark:disabled:bg-transparent";
+  "rounded-none border-transparent border-b-input px-1.5 hover:border-input disabled:bg-transparent dark:bg-transparent dark:hover:bg-input/14 dark:disabled:bg-transparent";
 
 function Input({
   className,

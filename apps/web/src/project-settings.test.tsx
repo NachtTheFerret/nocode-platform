@@ -352,10 +352,11 @@ describe("the settings of a project", () => {
     const table = screen.getByRole("table");
     const name = table.getByRole("textbox", { name: "Nom de l'application du dossier apps/api" });
     await expect.element(name).toHaveValue("API principale");
-    // No box around each one: a border comes under the mouse, or with the focus.
+    // No box around each one, its underline: the border comes under the mouse, or with the focus.
     const group = table.getByRole("textbox", { name: "Nom du groupe" });
     for (const field of [name, group]) {
       expect(getComputedStyle(field.element()).borderTopColor).toBe("rgba(0, 0, 0, 0)");
+      expect(getComputedStyle(field.element()).borderBottomColor).not.toBe("rgba(0, 0, 0, 0)");
     }
   });
 

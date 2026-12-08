@@ -2,7 +2,7 @@ import { type Page } from "@playwright/test";
 
 // The contrast of what a page shows, measured in the page as it is drawn: each text against what
 // is under it (4.5:1, 3:1 for large text, WCAG 1.4.3), the border of each field against its surroundings (3:1,
-// 1.4.11). The same measure as `unreadable()` of apps/web/src/app.test.tsx, over a whole built
+// 1.4.11), or its underline when that is what draws it. The same measure as `unreadable()` of apps/web/src/app.test.tsx, over a whole built
 // page.
 
 /** Runs in the page: self-contained, as Playwright sends its source. */
@@ -97,7 +97,11 @@ function unreadable(): string[] {
     const box = field.closest("[data-slot=query-field]") ?? field;
     const around = backgrounds(box.parentElement);
     const fill = [...around, getComputedStyle(box).backgroundColor];
-    const border = paint(...fill, getComputedStyle(box).borderTopColor);
+    // A field inline, in a table, is drawn by its underline at rest: measured by it.
+    const style = getComputedStyle(box);
+    const line =
+      paint(style.borderTopColor)[3] === 0 ? style.borderBottomColor : style.borderTopColor;
+    const border = paint(...fill, line);
     const ratio = Math.min(contrast(border, paint(...around)), contrast(border, paint(...fill)));
     if (ratio < 3) {
       found.push(

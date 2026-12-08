@@ -4,6 +4,7 @@ import { Logger } from "nestjs-pino";
 import type { z } from "zod";
 import { createSchema } from "zod-openapi";
 
+import { DATA_WRITES } from "#src/admin/data.controller";
 import { localCors } from "#src/admin/local";
 import { TEST_WRITES } from "#src/admin/test.controller";
 import { type ApiEnv, ENV } from "#src/env";
@@ -25,8 +26,9 @@ export function configureApp(app: INestApplication) {
   // Before every other rule: the console of the platform reads Local from a browser.
   if (development) app.use(localCors);
   app.useSecurityHeaders();
-  // In development, the test mode of the console writes from its own site, behind the key.
-  app.enableCsrfProtection(development ? { exclude: TEST_WRITES } : {});
+  // In development, the test mode and the data of the console write from its own site, behind
+  // the key.
+  app.enableCsrfProtection(development ? { exclude: [...TEST_WRITES, ...DATA_WRITES] } : {});
   return app;
 }
 

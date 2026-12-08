@@ -1,0 +1,55 @@
+# 0024. Les données d'un projet, lues et écrites par son API d'administration
+
+Date : 8 décembre 2026. Statut : accepté (lot 9 du grand test, planche F-base-de-donnees). Ajoute la
+révision 6 de l'API d'administration (`docs/nocode/conception.md`, section 7, étape 10).
+
+## Contexte
+
+La page Base de données d'un environnement ne montre que le moteur. Le grand test demande trois
+onglets : Données (une grille par table, des filtres, une ligne en formulaire ou en JSON, créer,
+modifier, supprimer), MCD (les tables et leurs relations) et Moteur (la page d'aujourd'hui).
+
+L'outil ne touche jamais la base d'un projet : il lit son API d'administration (`/admin/v1`), avec la
+clé de chaque environnement, et Local depuis le navigateur (ADR 0020). Jusqu'ici, cette API ne fait
+que lire, sur un pool en lecture seule.
+
+## Décision
+
+### La révision 6 : `tables`
+
+- **Les tables sont celles du code**, que `@repo/db` exporte, du schéma `public` seulement : celles
+  du moteur (`wf`) se lisent par les runs, jamais en lignes. Une table que le code ne déclare pas
+  n'existe pas pour l'API ; une colonne non plus.
+- `GET /admin/v1/tables` décrit chaque table : ses colonnes (nom, type Postgres, `NOT NULL`, valeur
+  par défaut, clé primaire), sa clé primaire, ses clés étrangères. Et dit si l'écriture est ouverte.
+- `GET /admin/v1/tables/:table/rows` lit une page (50 lignes, 100 au plus), triée par une colonne
+  puis par la clé primaire, avec des filtres (égal, différent, plus petit, plus grand, contient,
+  vide, rempli), et le nombre de lignes qu'ils gardent.
+- `POST`, `PATCH` et `DELETE` sur la même adresse ajoutent une ligne, changent celle qu'une clé
+  nomme, suppriment celles que des clés nomment (100 au plus). Une table sans clé primaire se lit
+  seulement.
+- **Chaque valeur est un paramètre** converti dans le type de sa colonne par Postgres
+  (`$1::uuid`) : une valeur s'écrit comme dans du SQL, et une valeur fausse, une clé étrangère ou un
+  `NOT NULL` sont refusés avec les mots de Postgres (400). Les noms viennent du code, jamais du
+  client.
+- **Les écritures ont un pool à elles** (2 connexions, 4 s), à côté du pool en lecture seule.
+
+### Qui peut écrire
+
+- **Dans le projet :** l'écriture est ouverte en développement, et fermée en production, sauf si
+  `ADMIN_DATA_WRITES=on` l'ouvre (`off` la ferme partout). Fermée, elle répond 403. L'exécuteur
+  l'ouvre pour Dev, qui tourne en production.
+- **Dans l'outil :** un environnement protégé est en lecture seule (« Lecture seule : environnement
+  protégé »), même si son projet ouvre l'écriture : l'API de l'outil refuse.
+
+### Hors de cette décision
+
+Les événements de table (`orders.inserted`…), que la planche montre sous la grille : ils changent le
+moteur, et viennent avec l'étape 10 de la feuille de route.
+
+## Conséquences
+
+- La clé d'administration d'un environnement où l'écriture est ouverte écrit ses données : elle se
+  garde comme un mot de passe de la base.
+- Un projet de révision 5 ou moins n'a pas d'onglets Données ni MCD : la page dit de le mettre à
+  jour.

@@ -75,6 +75,8 @@ describe("the admin API read from a browser, in development", () => {
       .expect(204);
     expect(headers).toMatchObject({
       "access-control-allow-origin": "*",
+      // The writes of the test mode and of the data.
+      "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE",
       "access-control-allow-headers": "authorization, content-type",
       "access-control-allow-private-network": "true",
     });

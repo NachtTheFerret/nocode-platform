@@ -17,6 +17,9 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
         .string()
         .regex(/^[\x21-\x7E]{32,512}$/, "32 to 512 visible ASCII characters, no space")
         .optional(),
+      // Whether the admin API writes the rows of the tables (/admin/v1/tables): `on` or `off`.
+      // Unset, it does in development only: in production, the key would write the data.
+      ADMIN_DATA_WRITES: z.enum(["on", "off"]).optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,

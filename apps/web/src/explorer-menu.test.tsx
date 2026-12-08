@@ -340,6 +340,7 @@ describe("the menu of the explorer", () => {
         "Nouvelle table…",
         "Nouveau fichier",
         "Nouveau dossier",
+        "En faire un module…",
         "Renommer",
         "Déplacer vers…",
         "Copier le chemin",
@@ -621,6 +622,7 @@ describe("the menu of the explorer", () => {
       "Nouvelle table…",
       "Nouveau fichier",
       "Nouveau dossier",
+      "En faire un module…",
     ]) {
       await expect
         .element(menu.getByRole("menuitem", { name }))

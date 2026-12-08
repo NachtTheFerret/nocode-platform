@@ -167,6 +167,8 @@ const TABBED: PageName[] = [
   "home",
   "settings",
   "project settings",
+  "project editor settings",
+  "project repository settings",
   "environment settings",
   "overview",
   "workflows",

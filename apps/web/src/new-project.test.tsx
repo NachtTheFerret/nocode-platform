@@ -501,7 +501,7 @@ describe("the code of a new project", () => {
       .element(
         screen.getByRole("link", { name: "créez le dépôt plus tard dans les réglages du projet" }),
       )
-      .toHaveAttribute("href", "/projects/support/settings#depot");
+      .toHaveAttribute("href", "/projects/support/settings?tab=repository");
     await screen.getByRole("button", { name: "Créer le dépôt" }).click();
 
     await expect

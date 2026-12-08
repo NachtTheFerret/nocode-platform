@@ -143,7 +143,7 @@ function RepositoryGate({
         icon={FolderGit2}
         heading={heading}
         actions={
-          <Link {...projectSettingsLink(project.slug, "depot")} className={buttonVariants()}>
+          <Link {...projectSettingsLink(project.slug, "repository")} className={buttonVariants()}>
             Créer le dépôt
           </Link>
         }

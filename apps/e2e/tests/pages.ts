@@ -11,6 +11,8 @@ export const PAGES = {
   project: (paths) => paths.shop,
   "project with long names": (paths) => paths.long,
   "project settings": (paths) => paths.projectSettings,
+  "project editor settings": (paths) => `${paths.projectSettings}?tab=editor`,
+  "project repository settings": (paths) => `${paths.projectSettings}?tab=repository`,
   "new environment": (paths) => paths.newEnvironment,
   "environment settings": (paths) => paths.environmentSettings(),
   overview: (paths) => paths.environment("local"),

@@ -26,11 +26,13 @@ import type {
 } from "#src/api/generated/api.schemas";
 import { AppearanceFields } from "#src/components/appearance-fields";
 import { ConfirmDeletion } from "#src/components/confirm-deletion";
+import { EditorDefaults } from "#src/components/editor-defaults";
 import { errorMessage, FormError } from "#src/components/form";
 import { RepositorySection } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
+import { type PageTab, PageTabs } from "#src/components/ui/page-tabs";
 import { useApplicationsRead } from "#src/lib/applications-read";
 import { fieldErrors } from "#src/lib/field-errors";
 import { countOf } from "#src/lib/format";
@@ -83,7 +85,24 @@ function deployedIn(project: Project, applicationId: string) {
  * applications (the folders apps/* of its repository, renamed, filed, deleted once their folder is
  * gone), its repository, and its deletion.
  */
-export function ProjectSettings({ project }: { project: Project }) {
+/** The tabs of the settings of a project, in their order (V2-reglages). */
+export const PROJECT_SETTINGS_TABS = ["general", "editor", "repository"] as const;
+export type ProjectSettingsTab = (typeof PROJECT_SETTINGS_TABS)[number];
+
+/**
+ * The settings of a project, in tabs: « Général » (the project, its applications, its deletion),
+ * « Éditeur » and « Dépôt ». The tabs of the mockup with nothing behind them yet (Variables, IA,
+ * Journal) are left out.
+ */
+export function ProjectSettings({
+  project,
+  tab,
+  onTab,
+}: {
+  project: Project;
+  tab: ProjectSettingsTab;
+  onTab: (tab: ProjectSettingsTab) => void;
+}) {
   const id = useId();
   const write = useWriteProject();
   const navigate = useNavigate();
@@ -92,8 +111,8 @@ export function ProjectSettings({ project }: { project: Project }) {
   const keys = project.environments.flatMap((environment) =>
     environment.deployments.filter((deployment) => deployment.keySetAt !== null),
   );
-  return (
-    <div className="flex flex-col gap-6">
+  const general = (
+    <>
       <NameSection project={project} write={write} />
 
       <section
@@ -131,8 +150,6 @@ export function ProjectSettings({ project }: { project: Project }) {
         ))}
         <UnrecognisedFolders project={project} read={read.data} />
       </section>
-
-      <RepositorySection project={project} />
 
       <section
         aria-labelledby={`${id}-danger`}
@@ -192,7 +209,15 @@ export function ProjectSettings({ project }: { project: Project }) {
           />
         </div>
       </section>
-    </div>
+    </>
+  );
+  const tabs: PageTab<ProjectSettingsTab>[] = [
+    { value: "general", label: "Général", content: general },
+    { value: "editor", label: "Éditeur", content: <EditorDefaults /> },
+    { value: "repository", label: "Dépôt", content: <RepositorySection project={project} /> },
+  ];
+  return (
+    <PageTabs label="Parties des réglages du projet" value={tab} onChange={onTab} tabs={tabs} />
   );
 }
 
@@ -290,7 +315,7 @@ function NameSection({ project, write }: { project: Project; write: Write }) {
       }}
     >
       <h2 id={`${id}-title`} className="text-base font-semibold">
-        Général
+        Projet
       </h2>
       <div className="grid gap-4 @lg/page:grid-cols-2">
         <Field data-invalid={errors.name !== undefined}>

@@ -1,9 +1,10 @@
-// The form of an event in the editor (V3-evenement-table), read only: its description, its payload
-// field by field (G3), and the workflows of the branch that emit it, start on it or wait for it,
-// by application. Its code is a switch away.
+// The form of an event in the editor (V3-evenement-table): its description, its payload field by
+// field (G3), whose constraints change in their popover, and the workflows of the branch that emit
+// it, start on it or wait for it, by application. Its code is a switch away.
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
@@ -99,7 +100,7 @@ const index: ElementIndex = {
   problems: [],
 };
 
-mockApi(
+const worker = mockApi(
   getListProjectsMockHandler({ projects: [project] }),
   http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
   http.get("*/projects/:projectId/repository/drafts", () =>
@@ -184,6 +185,58 @@ describe("the form of an event", () => {
     ]);
     await linked.getByRole("tab", { name: /^Attendu par/ }).click();
     await expect.poll(groups).toEqual([["API principale", ["fulfill-order"]]]);
+  });
+
+  it("writes the constraints of a field of its payload from its popover (G3)", async () => {
+    const formats: string[] = [];
+    const saves: string[] = [];
+    worker.use(
+      http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+        const body = (await request.json()) as { content: string };
+        formats.push(body.content);
+        return HttpResponse.json({ content: body.content });
+      }),
+      http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+        const body = (await request.json()) as { path: string; content: string };
+        saves.push(body.content);
+        return HttpResponse.json({
+          branch: "main",
+          path: body.path,
+          content: body.content,
+          base: HEAD,
+          baseSha: "a".repeat(40),
+          updatedAt: "2026-12-08T10:00:00.000Z",
+        });
+      }),
+    );
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    await payload.getByRole("button", { name: "Contraintes de amount" }).click(SOON);
+    const amount = screen.getByRole("dialog", { name: "Contraintes · amount" });
+    await amount.getByRole("textbox", { name: "Maximum" }).fill("50000");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("amount: z.int().positive().max(50000),");
+    await expect
+      .element(amount.getByText("Dans le code : z.int().positive().max(50000)"), SOON)
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    // The field of an object in its list, by its path.
+    await payload.getByRole("button", { name: "Contraintes de lines[].sku" }).click();
+    const sku = screen.getByRole("dialog", { name: "Contraintes · lines[].sku" });
+    await sku.getByRole("textbox", { name: "Longueur min." }).fill("3");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain("lines: z.array(z.object({ sku: z.string().min(3) })).min(1),");
+    // As typing does: saved as the draft of the event.
+    await expect.poll(() => saves.at(-1), SOON).toContain("sku: z.string().min(3)");
+    // Its fields are still added and renamed in its code.
+    await expect
+      .element(screen.getByText("Ses champs s'ajoutent et se renomment dans la vue Code."))
+      .toBeVisible();
   });
 
   it("opens a workflow it links in the editor", async () => {

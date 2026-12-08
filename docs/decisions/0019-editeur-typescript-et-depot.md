@@ -264,8 +264,14 @@ accepté de le dire ainsi.
     se lisent dans le zod du schéma, celui de l'événement ou celui du workflow, sans l'exécuter :
     ce que le lecteur ne lit pas garde son code, un type `code` ou une règle nommée par sa
     méthode. Les champs d'un objet le suivent à plat, chacun avec son chemin (`items[]`), pour que
-    le contrat de l'index, qui donne le schéma d'un événement, n'ait pas de récursion. En lecture
-    seule pour l'instant : le popover « Contraintes · champ » viendra avec un rédacteur de zod.
+    le contrat de l'index, qui donne le schéma d'un événement, n'ait pas de récursion. Le bouton
+    après les puces ouvre le popover « Contraintes · champ » (le 8 décembre 2026) : les bornes,
+    l'entier et le multiple d'un nombre, la longueur, le format et le motif d'un texte, le nombre
+    d'éléments d'un tableau, les valeurs d'une liste de valeurs, chacune écrite quand son champ est
+    quitté, comme un réglage, par le rédacteur de zod de `@repo/element-index`. Il ne change que la
+    méthode d'une contrainte qui change ; ce qu'il n'écrit pas reste à la vue Code, et il le dit.
+    Les règles en code s'y lisent, et se changent dans la vue Code, comme le nom, le type et l'ajout
+    d'un champ.
   - **En lecture seule** : le slug, par lequel les runs en cours et le journal connaissent le
     workflow ; la route d'un workflow HTTP, car dans une app générée `route` ne fait que la dire à
     l'API d'admin, et c'est le contrôleur de son module qui la sert. Changée dans les réglages
@@ -524,14 +530,15 @@ accepté de le dire ainsi.
   qui mène aux lignes de chacune. Les actions n'ont pas de statut dans un run : le moteur rejoue
   l'étape entière. Dans l'organigramme, ce sont des sous-boîtes dans la carte de l'étape, sous son
   titre ; repliées, une ligne pointillée les résume, et le chevron à droite du titre les déplie.
-- **Le formulaire d'un événement** (lot 8 du grand test, maquette V3-evenement-table, le 7 décembre 2026) : un fichier d'événement s'ouvre sur son formulaire, en lecture seule, et son code est à
+- **Le formulaire d'un événement** (lot 8 du grand test, maquette V3-evenement-table, le 7 décembre 2026) : un fichier d'événement s'ouvre sur son formulaire, et son code est à
   une bascule ; le choix est retenu pour chaque personne, comme la vue d'un workflow. Le formulaire
   montre la description, la charge utile dans le tableau de G3, relue dans le navigateur depuis le
   fichier ouvert, et les workflows de la branche qui l'émettent, qu'il lance ou qui l'attendent,
   d'après l'index : par application (le dossier `apps/<slug>` prend le nom de l'application de ce
   slug), puis par paquet. Ouvert à une ligne (une recherche, un problème), l'événement montre son
-  code, car le formulaire n'a pas de lignes. Son nom et sa charge utile se changent dans la vue
-  Code, en attendant le rédacteur de zod.
+  code, car le formulaire n'a pas de lignes. Les contraintes des champs de sa charge utile se
+  changent dans leur popover (G3) ; son nom, et les noms et les types de ses champs, dans la vue
+  Code.
 - **Créer un workflow** (lot 8 du grand test, maquette V3-nouvel-element, le 7 décembre 2026) :
   « Nouveau workflow », dans l'explorateur, écrit le fichier `<slug>.workflow.ts` dans le dossier
   choisi (le dernier dossier ou fichier choisi dans l'arbre, sinon celui du fichier ouvert), sa

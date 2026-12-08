@@ -4,12 +4,13 @@ import { Package, Server, Workflow } from "lucide-react";
 import { useId, useState } from "react";
 
 import type { Application } from "#src/api/generated/api.schemas";
+import type { Constrain } from "#src/components/field-constraints";
 import { FieldTable } from "#src/components/field-table";
 import { TabList } from "#src/components/ui/page-tabs";
 
-// The form of an event (maquette V3-evenement-table), read only for now: its description, its
-// payload in the field table of G3, and the workflows of the branch that emit it, start on it or
-// wait for it, by application. Its schema changes in the Code view.
+// The form of an event (maquette V3-evenement-table): its description, its payload in the field
+// table of G3, whose constraints change in their popover, and the workflows of the branch that emit
+// it, start on it or wait for it, by application. Its fields are added and renamed in the Code view.
 
 /** A workflow of the index of the branch, as much as the links of an event need. */
 export interface LinkedWorkflow {
@@ -141,12 +142,14 @@ function Linked({
   );
 }
 
-/** The form of an event, read only: its description, its payload, the workflows it links. */
+/** The form of an event: its description, its payload, the workflows it links. */
 export function EventForm({
   event,
   workflows,
   applications,
   onOpen,
+  onConstrain,
+  locked = false,
 }: {
   event: IndexedEvent;
   /** The workflows of the index of the branch. */
@@ -154,6 +157,10 @@ export function EventForm({
   applications: readonly Application[];
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
+  /** Writes the constraints of a field of its payload; read only without. */
+  onConstrain?: Constrain | undefined;
+  /** Nothing is written now: the file is read only, or a merge is on its way. */
+  locked?: boolean;
 }) {
   const payloadId = useId();
   const [relation, setRelation] = useState<Relation>("emits");
@@ -183,14 +190,21 @@ export function EventForm({
             Charge utile
           </h2>
           {event.schema ? (
-            <FieldTable shape={event.schema} label="Charge utile" />
+            <FieldTable
+              shape={event.schema}
+              label="Charge utile"
+              onConstrain={onConstrain}
+              disabled={locked}
+            />
           ) : (
             // Not a `z.object` of plain properties: what it holds reads in its code.
             <p className="text-xs text-muted-foreground">
               Son schéma ne se lit pas champ par champ : il se lit dans la vue Code.
             </p>
           )}
-          <p className="text-xs text-muted-foreground">Elle se modifie dans la vue Code.</p>
+          <p className="text-xs text-muted-foreground">
+            Ses champs s'ajoutent et se renomment dans la vue Code.
+          </p>
         </section>
       </div>
       {linked && (

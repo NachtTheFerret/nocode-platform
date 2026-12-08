@@ -427,8 +427,8 @@ function movedSentence(from: string, to: string) {
  * in it as in any tree: up and down, right to open or go in, left to close or go up, Enter to open
  * a file. A file with a draft carries its letter (A, M, D); a file written by a tool, a lock. The
  * secondary files are greyed, hidden or shown as the others, as the viewer set it. A right click,
- * or the menu key, opens the menu of a row (F-deplacer): a new workflow, file or folder in its folder, its
- * path copied, a file renamed (F2 too), moved or deleted; under the rows, those of the root. A file
+ * or the menu key, opens the menu of a row (F-deplacer): a new workflow, file or folder in its folder, a
+ * folder made a module, its path copied, a file renamed (F2 too), moved or deleted; under the rows, those of the root. A file
  * dragged onto a folder, or under the rows, moves there; a notice says each move, and the imports
  * it named again, with « Annuler ».
  */
@@ -449,6 +449,7 @@ export function FileExplorer({
   onNewFunction,
   onNewEvent,
   onNewTable,
+  onMakeModule,
   onDeleteFile,
   onMoveFile,
 }: {
@@ -480,6 +481,8 @@ export function FileExplorer({
   onNewEvent?: (folder: string) => void;
   /** Opens the dialog of a new table: it goes in the tables of the project, wherever asked. */
   onNewTable?: (folder: string) => void;
+  /** Opens the dialog that makes a folder of an application a NestJS module. */
+  onMakeModule?: (folder: string) => void;
   /** Deletes a file, by its path: settles once it is deleted, or is refused. */
   onDeleteFile?: (path: string) => Promise<void>;
   /**
@@ -635,6 +638,22 @@ export function FileExplorer({
     menuOn?.type === "file" &&
     readOnlyReason(menuOn.path) === undefined &&
     marks.get(menuOn.path)?.kind !== "deleted";
+  // What can be made a module: a folder under the source of an application with no module in
+  // sight. One in a folder not opened yet, the dialog finds.
+  const modulable =
+    !readOnly &&
+    onMakeModule !== undefined &&
+    menuOn?.type === "folder" &&
+    /^apps\/[^/]+\/src\/./.test(menuOn.path) &&
+    ![
+      ...(byFolder.get(menuOn.path)?.data?.entries ?? []).map((entry) => entry.path),
+      ...[...marks].flatMap(([path, mark]) => (mark.kind === "added" ? [path] : [])),
+    ].some(
+      (path) =>
+        folderOf(path) === menuOn.path &&
+        path.endsWith(".module.ts") &&
+        marks.get(path)?.kind !== "deleted",
+    );
   // What can be renamed or moved: the same, on a branch that takes drafts.
   const movable = (entry: TreeEntry | undefined): entry is TreeEntry =>
     !readOnly &&
@@ -1053,6 +1072,16 @@ export function FileExplorer({
                 onClick={() => {
                   opened.current = "field";
                   startNaming(menuFolder, "folder");
+                }}
+              />
+              <MenuItem
+                icon={<Blocks aria-hidden />}
+                label="En faire un module…"
+                disabled={!modulable}
+                onClick={() => {
+                  if (menuOn?.type !== "folder") return;
+                  opened.current = "dialog";
+                  onMakeModule?.(menuOn.path);
                 }}
               />
               <Separator className="my-1" />

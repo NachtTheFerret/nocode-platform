@@ -1,0 +1,325 @@
+// « En faire un module » (V3-explorateur): a folder of an application gets its NestJS module,
+// empty, imported by the nearest module above it, both saved as drafts together; then it opens,
+// and what is created in the folder goes in it.
+import "./styles.css";
+import { HttpResponse, http } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
+
+import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
+import type { ElementIndex, Repository } from "#src/api/generated/api.schemas";
+import { linkedRepository, project } from "#src/test-fixtures";
+import { mockApi, renderApp } from "#src/testing";
+
+const HEAD = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+const SHA = "a".repeat(40);
+const repository: Repository = {
+  ...linkedRepository,
+  workspace: { defaultBranch: "main", branches: [{ name: "main", head: HEAD }] },
+};
+const SOON = { timeout: 5000 };
+
+const APP = "apps/api/src/app.module.ts";
+const ORDERS = "apps/api/src/orders/orders.module.ts";
+const SERVICE = "apps/api/src/billing/billing.service.ts";
+const appText = `import { Module } from "@nestjs/common";
+
+import { OrdersModule } from "#src/orders/orders.module";
+
+@Module({
+  imports: [OrdersModule],
+})
+export class AppModule {}
+`;
+
+const files: Record<string, string> = {
+  [APP]: appText,
+  [ORDERS]: `import { Module } from "@nestjs/common";
+
+@Module({})
+export class OrdersModule {}
+`,
+  [SERVICE]: "export class BillingService {}\n",
+};
+
+const folder = (path: string) => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  type: "folder" as const,
+  size: null,
+});
+const file = (path: string) => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  type: "file" as const,
+  size: files[path]?.length ?? 0,
+});
+/** The folders of the branch; any other is not on it (404). */
+const trees: Record<string, ReturnType<typeof folder | typeof file>[]> = {
+  "": [folder("apps")],
+  apps: [folder("apps/api")],
+  "apps/api": [folder("apps/api/src")],
+  "apps/api/src": [folder("apps/api/src/billing"), folder("apps/api/src/orders"), file(APP)],
+  "apps/api/src/billing": [file(SERVICE)],
+  "apps/api/src/orders": [file(ORDERS)],
+};
+
+const index: ElementIndex = {
+  branch: "main",
+  head: HEAD,
+  truncated: false,
+  problems: [],
+  elements: [],
+};
+
+interface Saved {
+  content: string | null;
+  base: string;
+  baseSha: string | null;
+}
+/** The drafts of the branch, as the API keeps them. */
+const drafts = new Map<string, Saved>();
+/** The bodies of the drafts saved together. */
+const batches: { path: string; content: string; base: string; baseSha: string | null }[][] = [];
+
+const draftBody = (path: string, draft: Saved) => ({
+  branch: "main",
+  path,
+  ...draft,
+  updatedAt: "2026-12-08T10:00:00.000Z",
+});
+
+mockApi(
+  getListProjectsMockHandler({ projects: [project] }),
+  http.get("*/projects/:projectId/repository", () => HttpResponse.json(repository)),
+  http.get("*/projects/:projectId/repository/drafts", () =>
+    HttpResponse.json({
+      branch: "main",
+      head: HEAD,
+      drafts: [...drafts].map(([path, draft]) => ({
+        path,
+        kind: draft.content === null ? "deleted" : draft.baseSha === null ? "added" : "modified",
+        encoding: "utf-8",
+        base: draft.base,
+        baseSha: draft.baseSha,
+        updatedAt: "2026-12-08T10:00:00.000Z",
+        stale: false,
+        conflicted: false,
+      })),
+    }),
+  ),
+  http.get("*/projects/:projectId/repository/drafts/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const draft = drafts.get(path);
+    return draft === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json(draftBody(path, draft));
+  }),
+  http.put("*/projects/:projectId/repository/drafts/batch", async ({ request }) => {
+    const body = (await request.json()) as { drafts: (typeof batches)[number] };
+    batches.push(body.drafts);
+    for (const draft of body.drafts) drafts.set(draft.path, draft);
+    return HttpResponse.json({
+      drafts: body.drafts.map((draft) => draftBody(draft.path, draft)),
+    });
+  }),
+  http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+    const body = (await request.json()) as { content: string };
+    return HttpResponse.json({ content: body.content });
+  }),
+  http.get("*/projects/:projectId/repository/index", () => HttpResponse.json(index)),
+  http.get("*/projects/:projectId/repository/tree", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path") ?? "";
+    const entries = trees[path];
+    return entries === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json({ branch: "main", path, entries });
+  }),
+  http.get("*/projects/:projectId/repository/file", ({ request }) => {
+    const path = new URL(request.url).searchParams.get("path")!;
+    const content = files[path];
+    return content === undefined
+      ? HttpResponse.json({ statusCode: 404, problem: "not_found" }, { status: 404 })
+      : HttpResponse.json({
+          branch: "main",
+          path,
+          sha: SHA,
+          commit: HEAD,
+          size: content.length,
+          encoding: "utf-8",
+          content,
+        });
+  }),
+);
+
+beforeEach(() => {
+  files[APP] = appText;
+  drafts.clear();
+  batches.length = 0;
+});
+
+const editor = "/projects/boutique/editor";
+
+/** A right click on an element, in its middle, as the pointer makes it. */
+function rightClick(element: Element) {
+  const box = element.getBoundingClientRect();
+  element.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: box.left + box.width / 2,
+      clientY: box.top + box.height / 2,
+    }),
+  );
+}
+
+type Screen = Awaited<ReturnType<typeof renderApp>>;
+
+/** Opens the folders of `path` (`apps` is open from the start), then the menu of a row. */
+async function menuOf(screen: Screen, path: readonly string[], name: string) {
+  const tree = screen.getByRole("tree");
+  for (const step of path) {
+    const row = tree.getByRole("treeitem", { name: step, exact: true });
+    await expect.element(row, SOON).toBeVisible();
+    if (row.element().getAttribute("aria-expanded") === "false") await row.click();
+  }
+  const row = tree.getByRole("treeitem", { name, exact: true });
+  await expect.element(row, SOON).toBeVisible();
+  rightClick(row.element());
+  const menu = screen.getByRole("menu", { name: `Actions sur ${name}` });
+  await expect.element(menu).toBeVisible();
+  return menu;
+}
+
+const ITEM = "En faire un module…";
+const NOTE = /^Crée /;
+
+describe("« En faire un module »", () => {
+  it("writes the module of a folder, empty, imported by the module above it, then opens it", async () => {
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, ["api", "src"], "billing");
+    await menu.getByRole("menuitem", { name: ITEM }).click();
+
+    const dialog = screen.getByRole("dialog", { name: "En faire un module" });
+    await expect.element(dialog).toHaveAccessibleDescription("apps/api/src/billing/");
+    await expect
+      .element(dialog.getByText(NOTE), SOON)
+      .toHaveTextContent(
+        "Crée billing.module.ts et l'ajoute aux imports de app.module.ts. En brouillon, jusqu'au commit.",
+      );
+    const touched = dialog.getByRole("list", { name: "Fichiers touchés" }).getByRole("listitem");
+    // The letter shown, as in the explorer, then the word a screen reader says.
+    await expect
+      .element(touched.nth(0))
+      .toMatchTextContent(/^A\s*Ajouté : apps\/api\/src\/billing\/billing\.module\.ts$/);
+    await expect
+      .element(touched.nth(1))
+      .toMatchTextContent(/^M\s*Modifié : apps\/api\/src\/app\.module\.ts$/);
+
+    await dialog.getByRole("button", { name: "Créer le module" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "billing.module.ts" }), SOON)
+      .toBeVisible();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.map(({ path, base, baseSha }) => [path, base, baseSha])).toEqual([
+      ["apps/api/src/billing/billing.module.ts", HEAD, null],
+      [APP, HEAD, SHA],
+    ]);
+    const [made, app] = batches[0]!.map((draft) => draft.content);
+    expect(made).toBe(
+      `import { Module } from "@nestjs/common";\n\n@Module({})\nexport class BillingModule {}\n`,
+    );
+    expect(app).toContain('import { BillingModule } from "#src/billing/billing.module";');
+    expect(app).toContain("imports: [OrdersModule, BillingModule],");
+  });
+
+  it("makes one of a folder only drafts make, where a new element then goes", async () => {
+    drafts.set("apps/api/src/billing/invoices/.gitkeep", {
+      content: "",
+      base: HEAD,
+      baseSha: null,
+    });
+    const screen = await renderApp(editor);
+    let menu = await menuOf(screen, ["api", "src", "billing"], "invoices");
+    await menu.getByRole("menuitem", { name: ITEM }).click();
+    const dialog = screen.getByRole("dialog", { name: "En faire un module" });
+    await expect
+      .element(dialog.getByText(NOTE), SOON)
+      .toHaveTextContent(
+        "Crée invoices.module.ts et l'ajoute aux imports de app.module.ts. En brouillon, jusqu'au commit.",
+      );
+    await dialog.getByRole("button", { name: "Créer le module" }).click();
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "invoices.module.ts" }), SOON)
+      .toBeVisible();
+    expect(batches[0]!.map(({ path }) => path)).toEqual([
+      "apps/api/src/billing/invoices/invoices.module.ts",
+      APP,
+    ]);
+    expect(batches[0]![0]!.content).toContain("export class BillingInvoicesModule {}");
+
+    // Its module only a draft until the commit, a new event in the folder goes in it.
+    menu = await menuOf(screen, [], "invoices");
+    await menu.getByRole("menuitem", { name: "Nouvel événement…" }).click();
+    const event = screen.getByRole("dialog", { name: "Nouvel événement" });
+    await event.getByRole("textbox", { name: "Nom" }).fill("invoice.sent");
+    await expect
+      .element(event.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée events/invoice-sent.event.ts et le déclare au moteur dans invoices.module.ts. En brouillon, jusqu'au commit.",
+      );
+  });
+
+  it("says a folder that has its module is one already, and is not offered where it shows", async () => {
+    const screen = await renderApp(editor);
+    // Its module not in sight yet: the dialog finds it.
+    let menu = await menuOf(screen, ["api", "src"], "orders");
+    await menu.getByRole("menuitem", { name: ITEM }).click();
+    const dialog = screen.getByRole("dialog", { name: "En faire un module" });
+    await expect
+      .element(dialog.getByRole("alert"), SOON)
+      .toHaveTextContent("Ce dossier a déjà un module : orders.module.ts.");
+    await expect.element(dialog.getByRole("button", { name: "Créer le module" })).toBeDisabled();
+    await expect
+      .element(dialog.getByRole("list", { name: "Fichiers touchés" }))
+      .not.toBeInTheDocument();
+    await dialog.getByRole("button", { name: "Annuler" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    // In sight, in the folder opened.
+    menu = await menuOf(screen, ["orders"], "orders");
+    await expect
+      .element(menu.getByRole("menuitem", { name: ITEM }))
+      .toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    // Nor the source of an application, nor what is above it.
+    for (const name of ["src", "api"]) {
+      menu = await menuOf(screen, [], name);
+      await expect
+        .element(menu.getByRole("menuitem", { name: ITEM }))
+        .toHaveAttribute("aria-disabled", "true");
+      await userEvent.keyboard("{Escape}");
+      await expect.element(menu).not.toBeInTheDocument();
+    }
+    expect(batches).toEqual([]);
+  });
+
+  it("says what the module above refuses before anything is asked, and writes nothing", async () => {
+    files[APP] = appText.replace("imports: [OrdersModule],", "imports: SHARED_MODULES,");
+    const screen = await renderApp(editor);
+    const menu = await menuOf(screen, ["api", "src"], "billing");
+    await menu.getByRole("menuitem", { name: ITEM }).click();
+    const dialog = screen.getByRole("dialog", { name: "En faire un module" });
+    await expect
+      .element(dialog.getByRole("alert"), SOON)
+      .toHaveTextContent(
+        "Les imports de ce module ne sont pas une liste écrite : ajoutez le module dans la vue Code.",
+      );
+    await expect.element(dialog.getByRole("button", { name: "Créer le module" })).toBeDisabled();
+    expect(batches).toEqual([]);
+  });
+});

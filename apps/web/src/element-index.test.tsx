@@ -19,6 +19,7 @@ const at = (line: number) => ({ from: line * 10, to: line * 10 + 5, line, endLin
 
 const SHIP_ORDER = "apps/api/src/orders/ship-order.workflow.ts";
 const ODD = "apps/api/src/orders/odd.workflow.ts";
+const ORDERS = "packages/db/src/tables/orders.table.ts";
 const files: Record<string, string> = {
   [SHIP_ORDER]: `import { sleep } from "@repo/workflow";
 
@@ -34,6 +35,14 @@ export class ShipOrderWorkflow {
   [ODD]: `const SLUG = "odd";
 @Workflow({ slug: SLUG, trigger: { type: "http" }, route: { method: "POST", path: "/odd" } })
 export class OddWorkflow {}
+`,
+  [ORDERS]: `import { snakeCase, uuid } from "drizzle-orm/pg-core";
+// The orders of the shop.
+
+export const orders = snakeCase.table("orders", {
+  id: uuid().primaryKey(),
+  productId: uuid().notNull(),
+});
 `,
 };
 
@@ -135,6 +144,9 @@ mockApi(
 
 const editor = "/projects/boutique/editor";
 
+/** Long enough for CodeMirror to open a file and place its caret. */
+const SOON = { timeout: 5000 };
+
 describe("the element index", () => {
   it("lists the elements of the branch by kind, and what is wrong with them", async () => {
     const screen = await renderApp(editor);
@@ -217,6 +229,65 @@ describe("a workflow opened by its slug", () => {
     await expect
       .element(screen.getByText(/n'est pas dans la branche/))
       .toHaveTextContent("Le workflow nowhere n'est pas dans la branche main.");
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir l'éditeur" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?branch=main");
+  });
+});
+
+describe("a table opened by its name", () => {
+  /** The index with the table of ORDERS, its columns where the file has them. */
+  const withOrders: ElementIndex = {
+    ...indexed,
+    elements: [
+      ...indexed.elements.filter((element) => element.kind !== "table"),
+      {
+        kind: "table",
+        path: ORDERS,
+        at: at(4),
+        declaredAs: "orders",
+        name: "orders",
+        columns: [
+          { name: "id", type: "uuid", at: at(5) },
+          { name: "productId", type: "uuid", at: at(6) },
+        ],
+      },
+    ],
+  };
+
+  it("opens its file at the column asked, which the code names in camelCase", async () => {
+    index = withOrders;
+    const screen = await renderApp(`${editor}?table=orders&tableColumn=product_id`);
+
+    await expect
+      .element(screen.getByRole("heading", { name: "orders.table.ts", level: 1 }))
+      .toBeVisible();
+    await expect
+      .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
+      .toContain("productId: uuid().notNull(),");
+    // The place is reached: the address keeps the file only.
+    await expect.poll(() => screen.router.state.location.search).toEqual({ path: ORDERS });
+  });
+
+  it("opens it at the table when the code has no such column", async () => {
+    index = withOrders;
+    await renderApp(`${editor}?table=orders&tableColumn=gone`);
+
+    await expect
+      .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
+      .toContain('export const orders = snakeCase.table("orders", {');
+  });
+
+  it("says a table the branch does not have, and opens the editor from there", async () => {
+    index = withOrders;
+    const screen = await renderApp(`${editor}?table=nowhere`);
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Table introuvable", level: 1 }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText(/n'est pas dans la branche/))
+      .toHaveTextContent("La table nowhere n'est pas dans la branche main.");
     await expect
       .element(screen.getByRole("link", { name: "Ouvrir l'éditeur" }))
       .toHaveAttribute("href", "/projects/boutique/editor?branch=main");

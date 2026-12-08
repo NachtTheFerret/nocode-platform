@@ -361,6 +361,21 @@ describe("the header", () => {
     expect(screen.getByRole("list", { name: "Environnement" }).elements()).toEqual([]);
     expect(new Set(asked)).toEqual(new Set([LOCAL]));
   });
+
+  it("puts the environments in a menu below 1 280 px, where they would squeeze the crumbs", async () => {
+    await screenOf(1024, 768);
+    const screen = await renderApp(overview);
+
+    await expect
+      .element(
+        screen.getByRole("button", { name: "Environnement Local : changer d'environnement" }),
+      )
+      .toBeVisible();
+    expect(screen.getByRole("list", { name: "Environnement" }).elements()).toEqual([]);
+
+    await screenOf(1280, 800);
+    await expect.element(screen.getByRole("list", { name: "Environnement" })).toBeVisible();
+  });
 });
 
 describe("the sidebar on a touch screen", () => {

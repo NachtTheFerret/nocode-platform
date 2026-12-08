@@ -237,6 +237,49 @@ describe("the view of a project", () => {
     expect(declared.getByRole("row").nth(1).getByText("Pas de dossier").elements()).toEqual([]);
   });
 
+  it("says an application to come, in the view and in the sidebar", async () => {
+    const billing = {
+      id: "0198f0b2-0000-7000-8000-0000000000d1",
+      slug: "billing",
+      name: "Facturation",
+      type: "api" as const,
+      group: null,
+      missingSince: "2026-12-08T10:00:00.000Z",
+      upcoming: true,
+    };
+    const applications = [...boutique.applications, billing];
+    worker.use(
+      getListProjectsMockHandler({ projects: [{ ...boutique, applications }] }),
+      getReadApplicationsMockHandler({
+        branch: "main",
+        problem: null,
+        changed: false,
+        applications,
+        unrecognised: [],
+      }),
+    );
+    const screen = await renderApp(page);
+    const row = screen
+      .getByRole("region", { name: "Applications du dépôt" })
+      .getByRole("row")
+      .filter({ hasText: "apps/billing" });
+
+    await expect
+      .element(row.getByText("À venir : pas encore de dossier dans le dépôt"))
+      .toBeVisible();
+    // Not a folder gone: one still to come.
+    expect(row.getByText("Pas de dossier dans le dépôt").elements()).toEqual([]);
+
+    const local = await renderApp("/projects/boutique/environments/local");
+    const link = local
+      .getByRole("list", { name: "Applications dans Local" })
+      .getByRole("link", { name: /^Facturation/ });
+    await expect
+      .element(link)
+      .toHaveAttribute("title", "Facturation · À venir : pas encore de dossier dans le dépôt");
+    await expect.element(link.getByText("À venir", { exact: true })).toBeVisible();
+  });
+
   it("files the applications of a group under its name, in the view and in the sidebar", async () => {
     worker.use(
       getListProjectsMockHandler({

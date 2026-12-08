@@ -267,10 +267,16 @@ export function ProjectMatrix({ project }: { project: Project }) {
                     </th>
                     <td className="px-3 py-2">
                       <span className="font-mono text-xs">apps/{application.slug}</span>
-                      {application.missingSince !== null && (
-                        <span className="block text-xs text-status-waiting">
-                          Pas de dossier dans le dépôt
+                      {application.upcoming ? (
+                        <span className="block text-xs text-muted-foreground">
+                          À venir : pas encore de dossier dans le dépôt
                         </span>
+                      ) : (
+                        application.missingSince !== null && (
+                          <span className="block text-xs text-status-waiting">
+                            Pas de dossier dans le dépôt
+                          </span>
+                        )
                       )}
                     </td>
                     <td className="px-3 py-2">{application.type === "web" ? "Web" : "API"}</td>

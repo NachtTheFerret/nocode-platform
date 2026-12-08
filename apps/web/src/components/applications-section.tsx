@@ -1,12 +1,13 @@
 import { Popover } from "@base-ui/react/popover";
 import { MAX_APPLICATIONS, renameApplicationSchema } from "@repo/schemas";
-import { AppWindow, Check, FolderPlus, FolderX, GripVertical, Server } from "lucide-react";
+import { AppWindow, Check, FolderPlus, FolderX, GripVertical, Plus, Server } from "lucide-react";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 
 import { deleteApplication, renameApplication } from "#src/api/generated/api";
 import type { Application, ApplicationsRead, Project } from "#src/api/generated/api.schemas";
 import { ConfirmDeletion } from "#src/components/confirm-deletion";
 import { FormError } from "#src/components/form";
+import { NewApplicationDialog } from "#src/components/new-application-dialog";
 import { refusalOf, type WriteProject } from "#src/components/project-writes";
 import { Button } from "#src/components/ui/button";
 import { IconButton } from "#src/components/ui/icon-button";
@@ -71,6 +72,7 @@ export function ApplicationsSection({
   const [failure, setFailure] = useState<string>();
   const [dragging, setDragging] = useState<Application>();
   const [dropOn, setDropOn] = useState<{ group: Group }>();
+  const [creating, setCreating] = useState(false);
 
   const filed = byGroup(project.applications);
   const named = [...new Set([...filed.flatMap(({ group }) => group ?? []), ...empty])].toSorted(
@@ -165,7 +167,26 @@ export function ApplicationsSection({
         <p className="ml-auto text-sm text-muted-foreground">
           {countOf(project.applications.length, "application")} sur {MAX_APPLICATIONS} au plus
         </p>
+        {/* Without a repository, no folder to make: its applications come with it. */}
+        {read !== undefined && read.problem !== "no_repository" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-center"
+            onClick={() => setCreating(true)}
+          >
+            <Plus aria-hidden />
+            Nouvelle application
+          </Button>
+        )}
       </div>
+      <NewApplicationDialog
+        project={project}
+        open={creating}
+        onOpenChange={setCreating}
+        write={write}
+      />
       <ApplicationsSource read={read} isError={isError} count={project.applications.length} />
       <FormError message={failure} />
       {project.applications.length > 0 && (
@@ -452,6 +473,8 @@ function ApplicationRow({
   const Icon = application.type === "web" ? AppWindow : Server;
   // Its folder gone, or no longer an application: why, as the last read says it.
   const missing = application.missingSince !== null;
+  // Made here, its folder not yet on the default branch: « À venir », its name its own already.
+  const upcoming = application.upcoming;
   const reason = read?.unrecognised.find((folder) => folder.folder === application.slug)?.reason;
   const environments = deployedIn(project, application.id);
   const keys = environments.filter((environment) =>
@@ -471,7 +494,7 @@ function ApplicationRow({
             onDragEnd={onDragEnd}
           />
           <Icon aria-hidden className="mt-2 size-4 shrink-0 text-muted-foreground" />
-          {missing ? (
+          {missing && !upcoming ? (
             // Nothing to rename while its folder is gone: it is deleted, or its folder comes back.
             <span className="px-1.5 py-1.5">{application.name}</span>
           ) : (
@@ -482,20 +505,33 @@ function ApplicationRow({
       {/* Wide enough that why a folder is missing reads in a few lines, the table scrolling. */}
       <td className="min-w-52 border-t px-3 py-1.5 align-top">
         <span className="block py-1.5 font-mono text-xs">apps/{application.slug}</span>
-        {missing && (
-          <span className="flex items-start gap-1.5 pb-1.5 text-xs text-status-waiting">
-            <FolderX aria-hidden className="mt-px size-3.5 shrink-0" />
+        {upcoming ? (
+          <span className="flex items-start gap-1.5 pb-1.5 text-xs text-muted-foreground">
+            <FolderPlus aria-hidden className="mt-px size-3.5 shrink-0" />
             <span>
-              {reason === undefined
-                ? `Pas de dossier dans le dépôt : apps/${application.slug} n'est plus sur la branche ${read?.branch ?? "par défaut"}. Ses adresses restent jusqu'à ce que vous la supprimiez.`
-                : `Pas reconnue : ${reason}`}
+              Pas encore de dossier dans le dépôt : ses fichiers attendent dans les changements de
+              leur branche.
             </span>
           </span>
+        ) : (
+          missing && (
+            <span className="flex items-start gap-1.5 pb-1.5 text-xs text-status-waiting">
+              <FolderX aria-hidden className="mt-px size-3.5 shrink-0" />
+              <span>
+                {reason === undefined
+                  ? `Pas de dossier dans le dépôt : apps/${application.slug} n'est plus sur la branche ${read?.branch ?? "par défaut"}. Ses adresses restent jusqu'à ce que vous la supprimiez.`
+                  : `Pas reconnue : ${reason}`}
+              </span>
+            </span>
+          )
         )}
       </td>
       <td className="border-t px-3 py-1.5 align-top">
-        <span className="inline-block py-1 text-xs">
+        <span className="flex items-center gap-2 py-1 text-xs">
           {application.type === "web" ? "Web" : "API"}
+          {upcoming && (
+            <span className="rounded border px-1.5 py-0.5 text-muted-foreground">À venir</span>
+          )}
         </span>
       </td>
       {actions && (
@@ -526,7 +562,11 @@ function ApplicationRow({
                   : []),
                 "ce que l'outil a lu d'elle (workflows, événements)",
               ]}
-              keeps="Rien n'est supprimé dans l'application qui tourne : son code, sa base et ses runs restent où ils sont."
+              keeps={
+                upcoming
+                  ? "Ses fichiers restent dans les changements de leur branche, où les abandonner."
+                  : "Rien n'est supprimé dans l'application qui tourne : son code, sa base et ses runs restent où ils sont."
+              }
               again={
                 keys.length > 0
                   ? "Si son dossier revient, il faudra saisir ses clés à nouveau."

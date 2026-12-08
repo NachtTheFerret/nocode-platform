@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useMemo, useRef, useState } from "react";
 
 import {
   getListEnvironmentRowsQueryKey,
@@ -26,6 +26,7 @@ import type {
   AdminTablesTablesItem,
   AdminTablesTablesItemColumnsItem,
 } from "#src/api/generated/api.schemas";
+import { ColumnMenu } from "#src/components/database/column-menu";
 import { DeleteRowsDialog } from "#src/components/database/delete-rows-dialog";
 import {
   keyOf,
@@ -46,10 +47,11 @@ import { Select } from "#src/components/ui/select";
 import { ariaSort, SortButton } from "#src/components/ui/sort-header";
 import { writeFailure } from "#src/lib/data-writes";
 import { countOf } from "#src/lib/format";
-import type { EnvironmentPlace } from "#src/lib/links";
+import { type EnvironmentPlace, projectEditorLink } from "#src/lib/links";
 import { failureOf, retryUnlessEnvironment } from "#src/lib/runs";
 import {
   clampWidth,
+  columnMove,
   layoutFeatures,
   MAX_WIDTH,
   MIN_WIDTH,
@@ -144,26 +146,52 @@ const helper = createColumnHelper<typeof layoutFeatures, AdminRowsRowsItem>();
 
 const numbers = new Intl.NumberFormat("fr-FR");
 
-/** The filters of the rows, kept all: each said, removed by its cross; another added below. */
+/** A filter asked from the menu of a column: on it, from the button that opened the menu. */
+export interface FilterAsked {
+  column: string;
+  from: HTMLElement;
+}
+
+/**
+ * The filters of the rows, kept all: each said, removed by its cross; another added below. Opened
+ * by its button, or from the menu of a column, beside it: the new filter on that column, its value
+ * to type.
+ */
 function FiltersPanel({
   table,
   filters,
   onChange,
+  open,
+  onOpenChange,
+  asked,
 }: {
   table: AdminTablesTablesItem;
   filters: readonly DataFilter[];
   onChange: (filters: DataFilter[]) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  asked: FilterAsked | undefined;
 }) {
   const [column, setColumn] = useState(table.columns[0]?.name ?? "");
   const [op, setOp] = useState<FilterOp>("eq");
   const [value, setValue] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const [wasAsked, setWasAsked] = useState(asked);
+  if (asked !== wasAsked) {
+    setWasAsked(asked);
+    if (asked) {
+      setColumn(asked.column);
+      setOp("eq");
+      setValue("");
+    }
+  }
   const add = (event: FormEvent) => {
     event.preventDefault();
     onChange([...filters, { column, op, ...(!NO_VALUE.has(op) && { value }) }]);
     setValue("");
   };
   return (
-    <PopoverRoot>
+    <PopoverRoot open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger
         render={
           <Button variant="outline" size="sm">
@@ -177,7 +205,13 @@ function FiltersPanel({
           </Button>
         }
       />
-      <PopoverPopup className="flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3">
+      <PopoverPopup
+        anchor={asked?.from}
+        initialFocus={asked ? field : undefined}
+        // Back to the menu of the column, while it is still there.
+        finalFocus={asked ? () => (asked.from.isConnected ? asked.from : true) : undefined}
+        className="flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
+      >
         <Popover.Title className="text-sm font-semibold">Filtres de {table.name}</Popover.Title>
         {filters.length === 0 ? (
           <p className="text-sm text-muted-foreground">Toutes les lignes, sans filtre.</p>
@@ -230,6 +264,7 @@ function FiltersPanel({
           </div>
           {!NO_VALUE.has(op) && (
             <Input
+              ref={field}
               aria-label="Valeur"
               value={value}
               onChange={(event) => setValue(event.target.value)}
@@ -291,6 +326,8 @@ function readOnlyWhy({
  */
 export function DataView({
   ids,
+  project,
+  branch,
   environment,
   tables,
   writes,
@@ -299,6 +336,10 @@ export function DataView({
   onSearch,
 }: {
   ids: EnvironmentPlace;
+  /** The slug of the project, whose editor a column opens in. */
+  project: string;
+  /** The branch the environment follows; its default branch when it follows none. */
+  branch: string | undefined;
   /** The name of the environment, whose base a deletion says. */
   environment: string;
   tables: readonly AdminTablesTablesItem[];
@@ -317,6 +358,9 @@ export function DataView({
     <TableRows
       key={table.name}
       ids={ids}
+      editor={(column) =>
+        projectEditorLink(project, { branch, table: table.name, tableColumn: column })
+      }
       environment={environment}
       tables={tables}
       table={table}
@@ -329,6 +373,7 @@ export function DataView({
 
 function TableRows({
   ids,
+  editor,
   environment,
   tables,
   table,
@@ -337,6 +382,8 @@ function TableRows({
   onSearch,
 }: {
   ids: EnvironmentPlace;
+  /** A column of the table in the editor. */
+  editor: (column: string) => ReturnType<typeof projectEditorLink>;
   environment: string;
   tables: readonly AdminTablesTablesItem[];
   table: AdminTablesTablesItem;
@@ -468,6 +515,9 @@ function TableRows({
   const total = rows.data?.total;
   const pages = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_ROWS));
   const go = (next: Partial<DataSearch>) => onSearch({ ...search, table: table.name, ...next });
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filterAsked, setFilterAsked] = useState<FilterAsked>();
+  const shownColumn = (id: string) => grid.state.columnVisibility[id] !== false;
   const sortBy = (column: string) => {
     // Up, down, then back to the order of the key.
     if (sort !== column) go({ sort: column, order: "asc", page: undefined });
@@ -498,6 +548,12 @@ function TableRows({
           table={table}
           filters={filters}
           onChange={(next) => go({ filters: next.length > 0 ? next : undefined, page: undefined })}
+          open={filtersOpen}
+          onOpenChange={(open) => {
+            setFiltersOpen(open);
+            if (!open) setFilterAsked(undefined);
+          }}
+          asked={filterAsked}
         />
         <ColumnsPanel table={grid} save={layout.save} reset={layout.reset} />
         {writable && (
@@ -599,13 +655,40 @@ function TableRows({
                           className="relative border-b bg-background px-3 py-1.5 text-left align-top font-medium pointer-coarse:py-3"
                         >
                           <span className="flex min-w-0 flex-col gap-0.5">
-                            {/* A name of the code breaks anywhere rather than be cut: a cut would
-                                clip the target of its button. */}
-                            <span className="font-mono text-xs [overflow-wrap:anywhere]">
-                              <SortButton
-                                label={column.name}
-                                direction={ariaSort(sorted, order === "desc")}
-                                onClick={() => sortBy(column.name)}
+                            {/* Apart enough that a short name (« id ») keeps the room of a target
+                                beside the button of the menu. */}
+                            <span className="flex items-start gap-2">
+                              {/* A name of the code breaks anywhere rather than be cut: a cut
+                                  would clip the target of its button. */}
+                              <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+                                <SortButton
+                                  label={column.name}
+                                  direction={ariaSort(sorted, order === "desc")}
+                                  onClick={() => sortBy(column.name)}
+                                />
+                              </span>
+                              <ColumnMenu
+                                name={column.name}
+                                sorted={sorted ? order : undefined}
+                                onSort={(next) =>
+                                  go({ sort: column.name, order: next, page: undefined })
+                                }
+                                onFilter={(from) => {
+                                  setFilterAsked({ column: column.name, from });
+                                  setFiltersOpen(true);
+                                }}
+                                onHide={() => header.column.toggleVisibility(false)}
+                                moves={{
+                                  left:
+                                    columnMove(grid, column.name, -1, shownColumn) !== undefined,
+                                  right:
+                                    columnMove(grid, column.name, 1, shownColumn) !== undefined,
+                                }}
+                                onMove={(by) => {
+                                  const change = columnMove(grid, column.name, by, shownColumn);
+                                  if (change) layout.save(change);
+                                }}
+                                editor={editor(column.name)}
                               />
                             </span>
                             <span

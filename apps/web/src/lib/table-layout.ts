@@ -60,18 +60,23 @@ export function columnGroups<TData extends RowData>(
 }
 
 /**
- * What saves a move of the column `id` by `by` places among those of its kind: a pinned one among
- * the pinned, which the order of the others does not touch. Nothing at the end of its kind.
+ * What saves a move of the column `id` one place, `by` -1 or 1, among those of its kind: a pinned
+ * one among the pinned, which the order of the others does not touch. It takes the place of the
+ * next column that `counts` (every column, or those shown). Nothing at the end of its kind.
  */
 export function columnMove<TData extends RowData>(
   table: ReactTable<typeof layoutFeatures, TData>,
   id: string,
-  by: number,
+  by: -1 | 1,
+  counts: (other: string) => boolean = () => true,
 ): Partial<ColumnPreferences> | undefined {
   const { pinned, free } = columnGroups(table);
   const group = pinned.includes(id) ? pinned : free;
   const index = group.indexOf(id);
-  const target = index + by;
+  let target = index + by;
+  while (target >= 0 && target < group.length && !counts(group[target]!)) {
+    target += by;
+  }
   if (index < 0 || target < 0 || target >= group.length) {
     return undefined;
   }

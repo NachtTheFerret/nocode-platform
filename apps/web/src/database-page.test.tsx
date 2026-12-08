@@ -620,3 +620,85 @@ describe("the rows of a table, written from the tab Données", () => {
     expect(screen.getByRole("button", { name: "Ajouter une ligne" }).elements()).toEqual([]);
   });
 });
+
+describe("the menu of a column of the rows", () => {
+  beforeEach(() => {
+    asked = [];
+  });
+
+  /** The names of the column headers, in their order, after the leading cell. */
+  const headers = () =>
+    [...document.querySelectorAll("thead th[scope='col'] button[aria-label^='Trier par ']")].map(
+      (button) => button.textContent,
+    );
+
+  it("sorts by its column either way, the way chosen checked", async () => {
+    const screen = await renderApp(page);
+    const menu = screen.getByRole("button", { name: "Actions sur la colonne quantity" });
+
+    await menu.click();
+    await screen.getByRole("menuitemradio", { name: "Trier par ordre décroissant" }).click();
+    await expect
+      .poll(() => asked.at(-1)?.query)
+      .toEqual({ limit: "50", offset: "0", sort: "quantity", order: "desc" });
+
+    await menu.click();
+    await expect
+      .element(screen.getByRole("menuitemradio", { name: "Trier par ordre décroissant" }))
+      .toHaveAttribute("aria-checked", "true");
+    await screen.getByRole("menuitemradio", { name: "Trier par ordre croissant" }).click();
+    await expect
+      .poll(() => asked.at(-1)?.query)
+      .toEqual({ limit: "50", offset: "0", sort: "quantity", order: "asc" });
+  });
+
+  it("opens the filters on its column, its value to type", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Actions sur la colonne status" }).click();
+    await screen.getByRole("menuitem", { name: "Filtrer sur cette colonne" }).click();
+
+    const filters = screen.getByRole("dialog", { name: "Filtres de orders" });
+    await expect.element(filters.getByRole("combobox", { name: "Colonne" })).toHaveValue("status");
+    await expect.element(filters.getByRole("textbox", { name: "Valeur" })).toHaveFocus();
+    await userEvent.keyboard("paid{Enter}");
+    await expect
+      .poll(() => asked.at(-1)?.query)
+      .toEqual({
+        limit: "50",
+        offset: "0",
+        filter: JSON.stringify([{ column: "status", op: "eq", value: "paid" }]),
+      });
+  });
+
+  it("hides its column, and moves another among the columns shown", async () => {
+    const screen = await renderApp(page);
+    await expect.poll(headers).toEqual(["id", "product_id", "quantity", "status", "created_at"]);
+
+    await screen.getByRole("button", { name: "Actions sur la colonne product_id" }).click();
+    await screen.getByRole("menuitem", { name: "Masquer la colonne" }).click();
+    await expect.poll(headers).toEqual(["id", "quantity", "status", "created_at"]);
+
+    // To the left of id: product_id, hidden, does not count.
+    await screen.getByRole("button", { name: "Actions sur la colonne quantity" }).click();
+    await screen.getByRole("menuitem", { name: "Déplacer à gauche" }).click();
+    await expect.poll(headers).toEqual(["quantity", "id", "status", "created_at"]);
+
+    // First, it goes no further left.
+    await screen.getByRole("button", { name: "Actions sur la colonne quantity" }).click();
+    await expect
+      .element(screen.getByRole("menuitem", { name: "Déplacer à gauche" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await screen.getByRole("menuitem", { name: "Déplacer à droite" }).click();
+    await expect.poll(headers).toEqual(["id", "quantity", "status", "created_at"]);
+  });
+
+  it("opens its column in the editor, on the branch the environment follows", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Actions sur la colonne product_id" }).click();
+    await expect
+      .element(screen.getByRole("menuitem", { name: "Modifier la colonne dans l'éditeur" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?table=orders&tableColumn=product_id");
+  });
+});

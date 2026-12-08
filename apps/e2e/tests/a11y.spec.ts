@@ -178,6 +178,14 @@ const OPENED: Opened[] = [
     },
   },
   {
+    name: "the menu of a column",
+    path: (paths) => paths.fluxDatabase("?table=orders"),
+    open: async (page) => {
+      await press(page, "Actions sur la colonne quantity");
+      await expect(page.getByRole("menu")).toBeVisible();
+    },
+  },
+  {
     name: "the deletion of rows",
     path: (paths) => paths.fluxDatabase("?table=orders"),
     open: async (page) => {

@@ -2,7 +2,7 @@ import "../../styles.css";
 import type { SchemaField, ScopeName, Value, ValueInput } from "@repo/element-index";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import {
   type Answer,
@@ -109,6 +109,34 @@ describe("a value of a field whose type its schema says (P15)", () => {
     // Seconds that are not 0 show.
     await screen.rerender(typed(MOMENT, fixed("2026-12-08T09:30:15Z"), onCommit));
     await expect.element(moment).toHaveValue("2026-12-08T09:30:15");
+  });
+
+  it("shows each type of its list whole, on a phone too", async () => {
+    onTestFinished(() => page.viewport(1280, 800));
+    const write = async () => undefined;
+    // Wide, the fields write in 14 px; on a phone, in 16 px.
+    for (const width of [1280, 375]) {
+      await page.viewport(width, 800);
+      for (const expected of [REASON, MOMENT, DAY]) {
+        const screen = await render(typed(expected, fixed("x"), write));
+        const select = screen
+          .getByRole("combobox", { name: `${expected.name} : son type` })
+          .element() as HTMLSelectElement;
+        // What the select keeps for its text: inside its padding, the chevron in the right one.
+        const style = getComputedStyle(select);
+        const room =
+          select.clientWidth -
+          Number.parseFloat(style.paddingLeft) -
+          Number.parseFloat(style.paddingRight);
+        for (const option of select.options) {
+          expect(
+            widthIn(select, option.text),
+            `« ${option.text} » at ${width} px`,
+          ).toBeLessThanOrEqual(room);
+        }
+        await screen.unmount();
+      }
+    }
   });
 
   it("keeps as a text what its control would not show: a value out of the list, another way of writing a day or a moment", async () => {

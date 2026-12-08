@@ -1,41 +1,32 @@
 import { Dialog } from "@base-ui/react/dialog";
-import {
-  checkNewEvent,
-  createEvent,
-  eventPathOf,
-  NEW_FIELD_TYPES,
-  type NewEvent,
-  type NewFieldType,
-} from "@repo/element-index";
+import { checkNewEvent, createEvent, eventPathOf, type NewEvent } from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, FilePlus, Plus, X, Zap } from "lucide-react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { Check, FilePlus, Zap } from "lucide-react";
+import { type FormEvent, useId, useState } from "react";
 
 import { useReadElementIndex } from "#src/api/generated/api";
 import type { Drafts } from "#src/api/generated/api.schemas";
+import { type FieldRow, FieldRows, type FieldWords } from "#src/components/field-rows";
 import { FormError } from "#src/components/form";
 import { saveCreation, settledFile, useNearestModule } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
-import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
-import { Select } from "#src/components/ui/select";
 import { fileName } from "#src/lib/files";
 
 // « Nouvel événement » (mockup V3-nouvel-element, lot 8 of the big test): its file in the folder
 // `events/` of the one chosen, its payload from the fields given, and its declaration to the
 // engine in the nearest module. Saved as drafts, all or none.
 
-const TYPES = Object.keys(NEW_FIELD_TYPES) as NewFieldType[];
-
-interface Row {
-  /** Kept as rows come and go: React keys them by it. */
-  id: number;
-  name: string;
-  type: NewFieldType;
-}
+const PAYLOAD: FieldWords = {
+  title: "Charge utile",
+  name: (place) => `Nom du champ ${place} de la charge utile`,
+  type: (row) => `Type du champ ${row}`,
+  remove: (row) => `Retirer le champ ${row}`,
+  add: "Ajouter un champ",
+};
 
 export function NewEventDialog({
   projectId,
@@ -57,14 +48,9 @@ export function NewEventDialog({
   onCreated: (path: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const ids = { name: useId(), payload: useId() };
+  const nameId = useId();
   const [name, setName] = useState("");
-  const [rows, setRows] = useState<Row[]>([]);
-  const nextRow = useRef(0);
-  const fieldsBox = useRef<HTMLDivElement>(null);
-  // Where the focus goes once the rows are drawn again: the name of a row, or the button that
-  // adds one when none is left.
-  const focusTo = useRef<number>(undefined);
+  const [rows, setRows] = useState<FieldRow[]>([]);
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -107,32 +93,6 @@ export function NewEventDialog({
     setRows([]);
     setTried(false);
     setFailure(undefined);
-  };
-
-  const change = (id: number, change: Partial<Row>) =>
-    setRows((current) => current.map((row) => (row.id === id ? { ...row, ...change } : row)));
-
-  useEffect(() => {
-    const at = focusTo.current;
-    if (at === undefined) return;
-    focusTo.current = undefined;
-    const inputs = fieldsBox.current?.querySelectorAll<HTMLInputElement>("input");
-    const next = inputs?.[Math.min(at, inputs.length - 1)];
-    if (next) next.focus();
-    else fieldsBox.current?.querySelector<HTMLButtonElement>("[data-add]")?.focus();
-  }, [rows]);
-
-  // The name of the new field, to type at once.
-  const addRow = () => {
-    nextRow.current += 1;
-    focusTo.current = rows.length;
-    setRows((current) => [...current, { id: nextRow.current, name: "", type: "string" }]);
-  };
-
-  // The focus where the row was.
-  const removeRow = (at: number) => {
-    focusTo.current = at;
-    setRows((current) => current.filter((_, index) => index !== at));
   };
 
   const submit = async (formEvent: FormEvent) => {
@@ -203,19 +163,19 @@ export function NewEventDialog({
         className="flex flex-col gap-4"
       >
         <Field>
-          <FieldLabel htmlFor={ids.name}>Nom</FieldLabel>
+          <FieldLabel htmlFor={nameId}>Nom</FieldLabel>
           <Input
-            id={ids.name}
+            id={nameId}
             value={name}
             className="font-mono"
             autoComplete="off"
             spellCheck={false}
             placeholder="order.shipped"
-            aria-describedby={`${ids.name}-hint`}
+            aria-describedby={`${nameId}-hint`}
             onChange={(changed) => setName(changed.target.value)}
           />
           <FieldDescription
-            id={`${ids.name}-hint`}
+            id={`${nameId}-hint`}
             className="flex flex-wrap justify-between gap-x-3"
           >
             <span>Les workflows l'émettent et l'attendent par ce nom.</span>
@@ -231,60 +191,7 @@ export function NewEventDialog({
             )}
           </FieldDescription>
         </Field>
-        <div
-          ref={fieldsBox}
-          role="group"
-          aria-labelledby={ids.payload}
-          className="flex flex-col gap-2"
-        >
-          <span id={ids.payload} className="text-sm font-medium">
-            Charge utile
-          </span>
-          {rows.map((row, at) => (
-            <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_9rem_auto] gap-2">
-              <Input
-                value={row.name}
-                className="font-mono"
-                autoComplete="off"
-                spellCheck={false}
-                aria-label={`Nom du champ ${at + 1} de la charge utile`}
-                placeholder="order_id"
-                onChange={(changed) => change(row.id, { name: changed.target.value })}
-              />
-              <Select
-                value={row.type}
-                className="font-mono"
-                aria-label={`Type du champ ${row.name.trim() || at + 1}`}
-                onChange={(changed) =>
-                  change(row.id, { type: changed.target.value as NewFieldType })
-                }
-              >
-                {TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {type}
-                  </option>
-                ))}
-              </Select>
-              <IconButton
-                type="button"
-                label={`Retirer le champ ${row.name.trim() || at + 1}`}
-                onClick={() => removeRow(at)}
-              >
-                <X aria-hidden />
-              </IconButton>
-            </div>
-          ))}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-add
-            className="self-start"
-            onClick={addRow}
-          >
-            <Plus aria-hidden /> Ajouter un champ
-          </Button>
-        </div>
+        <FieldRows words={PAYLOAD} rows={rows} onRowsChange={setRows} />
         {modulePath && module.data && (
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />

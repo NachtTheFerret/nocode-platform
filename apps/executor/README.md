@@ -76,12 +76,19 @@ branche ne prend (l'ancien `work/<branche>.index` est repris, que la branche vie
 
 ## Les migrations
 
-`POST jobs` (`{ kind: "migrations", branch, name?, message, author, token? }`) écrit les
+`POST jobs` (`{ kind: "migrations", branch, name?, message, author, token?, hints? }`) écrit les
 migrations d'un projet avec son propre drizzle-kit, comme `pnpm bootstrap` sur la machine d'un
 développeur, puis commite ce qu'il a écrit sur la branche :
 
 1. **Le code** et **l'installation**, dans le même dossier que les vérifications ;
-2. **La génération** : `pnpm --filter @repo/db db:generate`, avec `--name` s'il est donné ;
+2. **La génération** : `pnpm --filter @repo/db db:generate`, avec `--name` s'il est donné, et
+   `--hints` avec les réponses données (`hints`, renommage ou ajout). Son entrée n'est jamais un
+   terminal : drizzle-kit ne pose pas de question. Un changement qu'il ne sait pas distinguer d'un
+   renommage l'arrête sans rien écrire (son rapport `missing_hints` ; pnpm finit alors par le
+   code 1, pas 2). Le travail garde alors ses questions (`questions`), lues par deux passes à
+   blanc (`--output json --explain`) : ce qui reste à répondre, puis ce que la réponse « ajout »
+   à tout supprimerait, les tables et colonnes qu'une partie nouvelle peut renommer. Les réponses
+   passent par le shell de pnpm : leurs noms ne tiennent que des lettres, chiffres et `_` ;
 3. **Le commit** des fichiers de `packages/db/migrations` que la tête de la branche n'a pas, ou
    a autrement, sur le commit d'où ils viennent : une branche qui a bougé entre-temps le refuse.
    Rien de nouveau : pas de commit. Git les liste et les lit, sous l'utilisateur du projet,
@@ -89,7 +96,8 @@ développeur, puis commite ce qu'il a écrit sur la branche :
    font échouer l'étape.
 
 L'API le lance à la création d'un dépôt depuis le monorepo de départ (`init`) : sans sa première
-migration, Dev ne peut pas le construire.
+migration, Dev ne peut pas le construire ; après un commit de l'outil qui change les tables ; et
+avec les réponses de l'éditeur aux questions de la précédente.
 
 ## Le serveur de langage
 

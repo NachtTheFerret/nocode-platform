@@ -1,7 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { indexProject, kindOfPath } from "@repo/element-index";
-import { CONFLICT_MARKER, type Job, type RepositorySearch } from "@repo/schemas";
+import {
+  CONFLICT_MARKER,
+  type Job,
+  type MigrationHint,
+  type RepositorySearch,
+} from "@repo/schemas";
 
 import { messageOf } from "#src/projects/background";
 import {
@@ -367,7 +372,13 @@ export class FakeExecutor implements Public<ExecutorClient> {
   }
 
   /** The migrations asked, by project: queued, as the real one returns them. */
-  readonly migrations: { projectId: string; branch: string; name?: string; token?: string }[] = [];
+  readonly migrations: {
+    projectId: string;
+    branch: string;
+    name?: string;
+    token?: string;
+    hints?: MigrationHint[];
+  }[] = [];
 
   async startMigrations(
     projectId: string,
@@ -377,16 +388,24 @@ export class FakeExecutor implements Public<ExecutorClient> {
       message: string;
       author: { name: string; email: string };
       token?: string | undefined;
+      hints?: MigrationHint[];
     },
   ) {
     this.record("startMigrations", projectId, input.token);
+    if (this.workspace(projectId).branches.get(input.branch) === undefined) {
+      throw new ExecutorError(404, "not_found", `No branch ${input.branch}`);
+    }
     this.migrations.push({
       projectId,
       branch: input.branch,
       ...(input.name ? { name: input.name } : {}),
       ...(input.token ? { token: input.token } : {}),
+      ...(input.hints ? { hints: input.hints } : {}),
     });
-    return this.queue(projectId, "migrations", input.branch);
+    const job = this.queue(projectId, "migrations", input.branch);
+    // As the real one: the answers it runs drizzle-kit with, on the job.
+    if (input.hints) job.hints = input.hints;
+    return job;
   }
 
   async describeDev(projectId: string): Promise<ExecutorDev> {

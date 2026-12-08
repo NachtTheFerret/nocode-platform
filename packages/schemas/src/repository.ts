@@ -474,6 +474,59 @@ export const jobStepSchema = z.object({
   output: z.string(),
 });
 
+/** What drizzle-kit may ask whether it was renamed, as it names them (drizzle-kit 1.0 RC). */
+export const MIGRATION_KINDS = [
+  "schema",
+  "role",
+  "table",
+  "enum",
+  "sequence",
+  "view",
+  "column",
+  "default",
+  "policy",
+  "check",
+  "index",
+  "unique",
+  "primary_key",
+  "foreign key",
+] as const;
+
+/**
+ * A thing of the schema, as drizzle-kit names it: its schema, its table, its name, as many as its
+ * kind has. The names an answer may hold only: it reaches drizzle-kit as an argument through a
+ * shell.
+ */
+const schemaEntitySchema = z
+  .array(z.string().regex(/^[A-Za-z0-9_]{1,63}$/))
+  .min(1)
+  .max(3);
+
+/** One answer to drizzle-kit: the new thing is the old one renamed, or a new one. */
+export const migrationHintSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("rename"),
+    kind: z.enum(MIGRATION_KINDS),
+    from: schemaEntitySchema,
+    to: schemaEntitySchema,
+  }),
+  z.object({
+    type: z.literal("create"),
+    kind: z.enum(MIGRATION_KINDS),
+    entity: schemaEntitySchema,
+  }),
+]);
+
+/**
+ * A question drizzle-kit left: is this new thing a rename, and of which of the things of its kind
+ * gone (`from`, none for a kind other than a table or a column)? Answered new, they are dropped.
+ */
+export const migrationQuestionSchema = z.object({
+  kind: z.enum(MIGRATION_KINDS),
+  entity: schemaEntitySchema,
+  from: z.array(schemaEntitySchema),
+});
+
 /**
  * A job of the executor on a branch: its checks (ADR 0019), a deploy of Dev (ADR 0020), or its
  * migrations written and committed.
@@ -489,6 +542,10 @@ export const jobSchema = z.object({
   startedAt: datetime.nullable(),
   endedAt: datetime.nullable(),
   steps: z.array(jobStepSchema),
+  /** A migrations job: the answers drizzle-kit was given, when it was given some. */
+  hints: z.array(migrationHintSchema).optional(),
+  /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */
+  questions: z.array(migrationQuestionSchema).optional(),
 });
 
 /** An application of Dev, as the executor runs it (ADR 0020). */
@@ -522,6 +579,15 @@ export const jobsSchema = z.object({ jobs: z.array(jobSchema) });
 
 export const startChecksSchema = z.object({ branch: branchNameSchema });
 
+/**
+ * The migration of a branch written again: with the answers to the questions drizzle-kit left,
+ * those of the migration before them included; none, to run it again as it was.
+ */
+export const startMigrationsSchema = z.object({
+  branch: branchNameSchema,
+  hints: z.array(migrationHintSchema).max(200).default([]),
+});
+
 export const jobsQuerySchema = z.object({
   branch: branchNameSchema.optional(),
   /** The jobs of a kind: the checks when none is asked. */
@@ -529,4 +595,5 @@ export const jobsQuerySchema = z.object({
 });
 
 export type Job = z.infer<typeof jobSchema>;
+export type MigrationHint = z.infer<typeof migrationHintSchema>;
 export type DevState = z.infer<typeof devStateSchema>;

@@ -22,6 +22,15 @@ import { Isolation, isolationEnabled, projectUser } from "#src/isolation";
 import { type Job, JobBoard, newJob, type StepName, tail } from "#src/jobs";
 import { CLOSE, LanguageServerRefusal, SESSIONS_PER_PROJECT } from "#src/language-server";
 import { Locks } from "#src/locks";
+import {
+  asNew,
+  hintArguments,
+  type MigrationHint,
+  questionsOf,
+  readEnvelope,
+  stoppedForAnswers,
+  unresolvedOf,
+} from "#src/migration-hints";
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
 import { pnpmCommand } from "#src/pnpm";
 import {
@@ -96,7 +105,14 @@ export type MigrationsInput = {
   message: string;
   author: { name: string; email: string };
   token?: string | undefined;
+  /** The answers to the questions drizzle-kit asked the job before: rename or new. */
+  hints?: MigrationHint[] | undefined;
 };
+
+/** drizzle-kit generate of a project, as its package has it. */
+const GENERATE = ["--filter", "@repo/db", "db:generate"];
+/** drizzle-kit generate reads the schema only: the address it is given is never reached. */
+const GENERATE_ENV = { DATABASE_URL: "postgres://generate@127.0.0.1:1/generate" };
 
 /** Where drizzle-kit writes the migrations of a project, as `pnpm bootstrap` has them. */
 const MIGRATIONS = "packages/db/migrations";
@@ -531,26 +547,64 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       const { repository } = await this.repository(projectId);
       if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
     });
-    const job = this.board.add(projectId, newJob(branch, "migrations"));
+    const job = newJob(branch, "migrations");
+    if (input.hints && input.hints.length > 0) job.hints = input.hints;
+    this.board.add(projectId, job);
     const work = this.workFolder(projectId, branch);
     void this.locks.run(`${projectId}#work`, () =>
       this.runJob(projectId, job, {
         checkout: () => this.checkout(projectId, job, work),
         install: () => this.install(projectId, work),
-        // drizzle-kit generate reads the schema only: the address is never reached. Its input is
-        // a pipe, never a terminal: it asks nothing, and a change it cannot tell a rename from
-        // (a column gone, another come) stops it with the code 2, the step failed, nothing written.
-        generate: () =>
-          this.pnpm(
+        // Its input is a pipe, never a terminal: drizzle-kit asks nothing. A change it cannot
+        // tell a rename from (a column gone, another come), with no answer given, stops it with
+        // its report, the step failed, nothing written: the job then holds what it asked.
+        generate: async () => {
+          const run = await this.pnpm(
             projectId,
             work,
-            ["--filter", "@repo/db", "db:generate", ...(input.name ? ["--name", input.name] : [])],
-            { DATABASE_URL: "postgres://generate@127.0.0.1:1/generate" },
-          ),
+            [
+              ...GENERATE,
+              ...(input.name ? ["--name", input.name] : []),
+              ...hintArguments(input.hints),
+            ],
+            GENERATE_ENV,
+          );
+          if (run.exitCode !== 0 && stoppedForAnswers(run.output)) {
+            const questions = await this.migrationQuestions(projectId, work, input.hints ?? []);
+            if (questions) job.questions = questions;
+          }
+          return run;
+        },
         commit: () => this.commitMigrations(projectId, job, work, input),
       }),
     );
     return job;
+  }
+
+  /**
+   * What drizzle-kit asked, and for each new thing, the things of its kind gone it may be a
+   * rename of: drizzle-kit names those in its prompt only. Two dry runs, which write nothing:
+   * what is left to answer, then what every new thing answered « new » would drop. Undefined
+   * when either did not answer as expected: the job then says to answer on a developer's machine.
+   */
+  private async migrationQuestions(projectId: string, work: string, hints: MigrationHint[]) {
+    const explain = async (given: MigrationHint[]) => {
+      const { output } = await this.pnpm(
+        projectId,
+        work,
+        [...GENERATE, "--output", "json", "--explain", ...hintArguments(given)],
+        GENERATE_ENV,
+      );
+      return readEnvelope(output);
+    };
+    try {
+      const unresolved = unresolvedOf(await explain(hints));
+      if (!unresolved) return undefined;
+      return questionsOf(unresolved, await explain([...hints, ...unresolved.map(asNew)]));
+    } catch {
+      // Stopped, or out of time: the step failed all the same, with drizzle-kit's own report.
+      return undefined;
+    }
   }
 
   /**

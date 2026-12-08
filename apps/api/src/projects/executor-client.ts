@@ -8,6 +8,7 @@ import {
 import type {
   ElementIndex,
   Job,
+  MigrationHint,
   RepositoryFile,
   RepositoryProblem,
   RepositorySearch,
@@ -288,7 +289,7 @@ export class ExecutorClient {
   /**
    * Writes the migrations of a project with its own drizzle-kit, and commits them on the branch,
    * in the background: the first one after the starter monorepo, then after a commit that changes
-   * the tables.
+   * the tables, and again with the answers to what drizzle-kit asked.
    */
   startMigrations(
     projectId: string,
@@ -298,6 +299,7 @@ export class ExecutorClient {
       message: string;
       author: { name: string; email: string };
       token?: string | undefined;
+      hints?: MigrationHint[];
     },
   ) {
     return this.call<Job>("POST", projectId, "jobs", { body: { kind: "migrations", ...input } });

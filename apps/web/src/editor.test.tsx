@@ -1869,6 +1869,158 @@ describe("the migration of the tables", () => {
     await expect.element(dialog.getByText(/Rename or create/)).toBeVisible();
   });
 
+  /** drizzle-kit's report, as the step keeps it through pnpm. */
+  const REPORT = [
+    "missing_hints: 3 unresolved decisions",
+    "",
+    "1. Rename or create  —  table  public.packages",
+    "2. Rename or create  —  column  public.shipments.carrier",
+    "3. Rename or create  —  column  public.shipments.memo",
+    "[ELIFECYCLE] Command failed with exit code 2.",
+  ].join("\n");
+  const asked = () => ({
+    ...migration("failed", [
+      step("checkout", "passed"),
+      step("install", "passed"),
+      step("generate", "failed", REPORT, 1),
+      step("commit", "skipped"),
+    ]),
+    // Answered before: drizzle-kit asked again, of what the renamed table holds.
+    hints: [{ type: "create", kind: "table", entity: ["public", "archive"] }],
+    questions: [
+      { kind: "table", entity: ["public", "packages"], from: [["public", "parcels"]] },
+      {
+        kind: "column",
+        entity: ["public", "shipments", "carrier"],
+        from: [
+          ["public", "shipments", "shipper"],
+          ["public", "shipments", "note"],
+        ],
+      },
+      {
+        kind: "column",
+        entity: ["public", "shipments", "memo"],
+        from: [
+          ["public", "shipments", "shipper"],
+          ["public", "shipments", "note"],
+        ],
+      },
+    ],
+  });
+
+  it("asks whether each new thing renames one gone, and writes the migration with the answers", async () => {
+    resetDrafts();
+    let migrations: object[] = [asked()];
+    const sent: unknown[] = [];
+    worker.use(
+      ...jobsOf(() => migrations as ReturnType<typeof migration>[]),
+      http.post("*/projects/:projectId/repository/migrations", async ({ request }) => {
+        sent.push(await request.json());
+        migrations = [
+          migration("running", [
+            step("checkout", "running"),
+            step("install", "pending"),
+            step("generate", "pending"),
+            step("commit", "pending"),
+          ]),
+        ];
+        return HttpResponse.json(migrations[0], { status: 202 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(screen.getByText("Migration refusée")).toBeVisible();
+    const form = screen.getByRole("form", { name: "Renommages de la migration" });
+    await expect
+      .element(form.getByText(/^drizzle-kit ne peut pas savoir/))
+      .toHaveTextContent(
+        "drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts : dites-le pour chacun.",
+      );
+    // Its own machine is not the way any more, nor running it again as it was.
+    expect(document.body.textContent).not.toContain("Écrivez cette migration sur votre poste");
+    expect(screen.getByRole("button", { name: "Relancer la migration" }).query()).toBeNull();
+
+    const table = form.getByRole("combobox", { name: "la table packages" });
+    const carrier = form.getByRole("combobox", { name: "la colonne shipments.carrier" });
+    const memo = form.getByRole("combobox", { name: "la colonne shipments.memo" });
+    await expect.element(carrier).toHaveValue("");
+    await table.selectOptions("Renommage de parcels");
+    await carrier.selectOptions("Renommage de shipper");
+    // A column gone is renamed once at most.
+    await expect.element(memo.getByRole("option", { name: "Renommage de shipper" })).toBeDisabled();
+    await expect.element(memo.getByRole("option", { name: "Renommage de note" })).toBeEnabled();
+    await memo.selectOptions("Ajout");
+    await expect
+      .element(form.getByRole("note"))
+      .toHaveTextContent("À supprimer, données comprises : la colonne shipments.note.");
+
+    await form.getByRole("button", { name: "Écrire la migration" }).click();
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "Migration de la base en cours" }))
+      .toBeVisible();
+    expect(sent).toEqual([
+      {
+        branch: "main",
+        hints: [
+          { type: "create", kind: "table", entity: ["public", "archive"] },
+          {
+            type: "rename",
+            kind: "table",
+            from: ["public", "parcels"],
+            to: ["public", "packages"],
+          },
+          {
+            type: "rename",
+            kind: "column",
+            from: ["public", "shipments", "shipper"],
+            to: ["public", "shipments", "carrier"],
+          },
+          { type: "create", kind: "column", entity: ["public", "shipments", "memo"] },
+        ],
+      },
+    ]);
+    expect(document.body.textContent).not.toContain("Renommages de la migration");
+  });
+
+  it("asks an answer to each one, and says why the migration did not start", async () => {
+    resetDrafts();
+    let posts = 0;
+    worker.use(
+      ...jobsOf(() => [asked() as ReturnType<typeof migration>]),
+      http.post("*/projects/:projectId/repository/migrations", () => {
+        posts += 1;
+        return HttpResponse.json(
+          { problem: "branch_protected", message: "The branch main is protected" },
+          { status: 409 },
+        );
+      }),
+    );
+    const screen = await renderApp(editor);
+    const form = screen.getByRole("form", { name: "Renommages de la migration" });
+    await form
+      .getByRole("combobox", { name: "la colonne shipments.carrier" })
+      .selectOptions("Ajout");
+    await form.getByRole("button", { name: "Écrire la migration" }).click();
+    await expect
+      .element(form.getByRole("alert"))
+      .toHaveTextContent("Choisissez pour chacun : renommage ou ajout.");
+    expect(posts).toBe(0);
+    // No note of what is dropped before each one is answered.
+    expect(form.getByRole("note").query()).toBeNull();
+
+    await form.getByRole("combobox", { name: "la table packages" }).selectOptions("Ajout");
+    await form.getByRole("combobox", { name: "la colonne shipments.memo" }).selectOptions("Ajout");
+    await expect
+      .element(form.getByRole("note"))
+      .toHaveTextContent(
+        "À supprimer, données comprises : la table parcels, la colonne shipments.shipper, la colonne shipments.note.",
+      );
+    await form.getByRole("button", { name: "Écrire la migration" }).click();
+    await expect
+      .element(form.getByRole("alert"))
+      .toHaveTextContent("Rien n'est lancé : Lecture seule : branche protégée.");
+    expect(posts).toBe(1);
+  });
+
   it("says a migration with nothing to write, and one that failed otherwise", async () => {
     resetDrafts();
     let migrations = [
@@ -1898,5 +2050,40 @@ describe("the migration of the tables", () => {
       .element(screen.getByText("Migration en échec : installation (pnpm install)"))
       .toBeVisible();
     expect(document.body.textContent).not.toContain("drizzle-kit ne peut pas savoir");
+  });
+
+  it("runs again, as it was, a migration that failed otherwise", async () => {
+    resetDrafts();
+    let migrations = [
+      migration("failed", [
+        step("checkout", "passed"),
+        step("install", "failed", "ERR_PNPM_FETCH_404 nope@1.0.0"),
+        step("generate", "skipped"),
+        step("commit", "skipped"),
+      ]),
+    ];
+    const sent: unknown[] = [];
+    worker.use(
+      ...jobsOf(() => migrations),
+      http.post("*/projects/:projectId/repository/migrations", async ({ request }) => {
+        sent.push(await request.json());
+        migrations = [
+          migration("running", [
+            step("checkout", "running"),
+            step("install", "pending"),
+            step("generate", "pending"),
+            step("commit", "pending"),
+          ]),
+        ];
+        return HttpResponse.json(migrations[0], { status: 202 });
+      }),
+    );
+    const screen = await renderApp(editor);
+    await screen.getByRole("button", { name: "Relancer la migration" }).click();
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "Migration de la base en cours" }))
+      .toHaveTextContent("Migration de la base en cours : récupération du code");
+    expect(sent).toEqual([{ branch: "main" }]);
+    expect(screen.getByRole("button", { name: "Relancer la migration" }).query()).toBeNull();
   });
 });

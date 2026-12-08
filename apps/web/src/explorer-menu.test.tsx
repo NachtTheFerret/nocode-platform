@@ -254,6 +254,8 @@ describe("the menu of the explorer", () => {
       )
       .toEqual([
         "Nouveau workflow…",
+        "Nouvelle fonction…",
+        "Nouvel événement…",
         "Nouveau fichier",
         "Nouveau dossier",
         "Renommer",
@@ -530,7 +532,13 @@ describe("the menu of the explorer", () => {
     );
     const screen = await renderApp(editor);
     const menu = await menuOf(screen, "billing");
-    for (const name of ["Nouveau workflow…", "Nouveau fichier", "Nouveau dossier"]) {
+    for (const name of [
+      "Nouveau workflow…",
+      "Nouvelle fonction…",
+      "Nouvel événement…",
+      "Nouveau fichier",
+      "Nouveau dossier",
+    ]) {
       await expect
         .element(menu.getByRole("menuitem", { name }))
         .toHaveAttribute("aria-disabled", "true");

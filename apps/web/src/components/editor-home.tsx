@@ -7,7 +7,9 @@ import {
   GitBranch,
   GitCommitHorizontal,
   LoaderCircle,
+  SquareFunction,
   Workflow,
+  Zap,
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
 
@@ -271,6 +273,8 @@ export function EditorHome({
   onBranch,
   onChanges,
   onNewWorkflow,
+  onNewFunction,
+  onNewEvent,
 }: {
   project: Project;
   workspace: { defaultBranch: string; branches: { name: string }[] };
@@ -285,6 +289,8 @@ export function EditorHome({
   onBranch: (branch: string) => void;
   onChanges: () => void;
   onNewWorkflow: () => void;
+  onNewFunction: () => void;
+  onNewEvent: () => void;
 }) {
   const recent = usePreference((preferences) => preferences.recentFiles[project.id]) ?? [];
   const following = project.environments
@@ -460,6 +466,17 @@ export function EditorHome({
                   onClick={onNewWorkflow}
                 >
                   <Workflow aria-hidden /> Nouveau workflow
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={creationRefused}
+                  onClick={onNewFunction}
+                >
+                  <SquareFunction aria-hidden /> Nouvelle fonction
+                </Button>
+                <Button variant="outline" size="sm" disabled={creationRefused} onClick={onNewEvent}>
+                  <Zap aria-hidden /> Nouvel événement
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">

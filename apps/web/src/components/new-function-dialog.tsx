@@ -1,0 +1,216 @@
+import { Dialog } from "@base-ui/react/dialog";
+import {
+  checkNewFunction,
+  createFunction,
+  functionPathOf,
+  isSlug,
+  type NewFunction,
+} from "@repo/element-index";
+import { useQueryClient } from "@tanstack/react-query";
+import { Check, FilePlus, SquareFunction } from "lucide-react";
+import { type FormEvent, useId, useState } from "react";
+
+import { useReadElementIndex } from "#src/api/generated/api";
+import type { Drafts } from "#src/api/generated/api.schemas";
+import { FormError } from "#src/components/form";
+import { saveCreation, settledFile, useNearestModule } from "#src/components/new-element";
+import { repositoryRefusal } from "#src/components/repository-settings";
+import { Button } from "#src/components/ui/button";
+import { DialogShell } from "#src/components/ui/dialog";
+import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
+import { Input } from "#src/components/ui/input";
+import { fileName } from "#src/lib/files";
+
+// « Nouvelle fonction » (mockup V3-nouvel-element, lot 8 of the big test): its file in the folder
+// `functions/` of the one chosen, a class of steps (ADR 0023) with a first one, empty, and the
+// class in the providers of the nearest module, where the workflows of that module find it.
+// Saved as drafts, all or none.
+
+export function NewFunctionDialog({
+  projectId,
+  branch,
+  folder,
+  drafts,
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  projectId: string;
+  branch: string;
+  /** The folder chosen: the one last gone to in the explorer, or that of the file open. */
+  folder: string;
+  drafts: Drafts;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Made: the path of its file. */
+  onCreated: (path: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const nameId = useId();
+  const [slug, setSlug] = useState("");
+  const [tried, setTried] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [failure, setFailure] = useState<string>();
+
+  const index = useReadElementIndex(
+    projectId,
+    { branch },
+    { query: { enabled: open, staleTime: 30_000 } },
+  );
+  const { entries, modulePath, module, placeProblem } = useNearestModule({
+    projectId,
+    branch,
+    folder,
+    open,
+    nothing: "rien ne fournirait la fonction",
+  });
+
+  const fn: NewFunction = { folder, slug: slug.trim() };
+  const file = functionPathOf(fn);
+  const elements = index.data?.elements ?? [];
+  // The keys of its steps start with its slug: two functions of a slug would share them.
+  const takenBy = elements.find(
+    (element) => element.kind === "function" && element.slug === fn.slug,
+  );
+  const problem =
+    checkNewFunction(fn) ??
+    (takenBy ? `Le nom ${fn.slug} est déjà celui de ${takenBy.path}.` : undefined) ??
+    ((entries ?? []).some((entry) => entry.path === file) ||
+    elements.some((element) => element.path === file) ||
+    drafts.drafts.some((draft) => draft.path === file)
+      ? `${fileName(file)} existe déjà.`
+      : undefined);
+
+  const reset = () => {
+    setSlug("");
+    setTried(false);
+    setFailure(undefined);
+  };
+
+  const submit = async (formEvent: FormEvent) => {
+    formEvent.preventDefault();
+    setTried(true);
+    setFailure(undefined);
+    if (placeProblem !== undefined || problem !== undefined || modulePath === undefined) return;
+    setSending(true);
+    try {
+      // Read again as it is now, once what its pane saves is saved.
+      const settled = await settledFile(projectId, branch, modulePath);
+      if ("failure" in settled) {
+        setFailure(settled.failure);
+        return;
+      }
+      if (!settled.shown) {
+        setFailure(`${modulePath} ne se lit plus : rien n'est créé.`);
+        return;
+      }
+      const created = createFunction(fn, { path: modulePath, text: settled.shown.text });
+      if ("refused" in created) {
+        setFailure(created.refused);
+        return;
+      }
+      await saveCreation({
+        projectId,
+        branch,
+        drafts,
+        files: created.files,
+        read: new Map([[modulePath, settled.shown]]),
+        queryClient,
+      });
+      reset();
+      onCreated(created.files[0]!.path);
+    } catch (error) {
+      setFailure(`Rien n'est créé : ${repositoryRefusal(error)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const shown = placeProblem ?? (tried ? problem : undefined) ?? failure;
+  return (
+    <DialogShell
+      open={open}
+      onOpenChange={(next) => {
+        if (sending) return;
+        if (!next) reset();
+        onOpenChange(next);
+      }}
+      className="flex w-[min(calc(100vw-2rem),36rem)] max-w-none flex-col gap-4 p-5"
+    >
+      <div className="flex items-start gap-3">
+        <SquareFunction aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 flex-col gap-1">
+          <Dialog.Title className="text-base font-semibold">Nouvelle fonction</Dialog.Title>
+          <Dialog.Description className="text-sm text-muted-foreground">
+            Dans{" "}
+            <code className="font-mono break-all">
+              {folder === "" ? "la racine du dépôt" : `${folder}/`}
+            </code>
+          </Dialog.Description>
+        </div>
+      </div>
+      <form
+        noValidate
+        onSubmit={(formEvent) => void submit(formEvent)}
+        className="flex flex-col gap-4"
+      >
+        <Field>
+          <FieldLabel htmlFor={nameId}>Nom</FieldLabel>
+          <Input
+            id={nameId}
+            value={slug}
+            className="font-mono"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="compute-shipping"
+            aria-describedby={`${nameId}-hint`}
+            onChange={(changed) => setSlug(changed.target.value)}
+          />
+          <FieldDescription
+            id={`${nameId}-hint`}
+            className="flex flex-wrap justify-between gap-x-3"
+          >
+            <span>
+              Ses étapes s'appellent{" "}
+              <code className="font-mono">
+                {isSlug(fn.slug) ? fn.slug : "compute-shipping"}.run
+              </code>{" "}
+              dans les runs.
+            </span>
+            {takenBy ? (
+              <span className="text-destructive">Déjà le nom de {fileName(takenBy.path)}</span>
+            ) : (
+              isSlug(fn.slug) &&
+              index.data && (
+                <span className="text-status-success flex items-center gap-1">
+                  <Check aria-hidden className="size-3.5" /> Libre dans le projet
+                </span>
+              )
+            )}
+          </FieldDescription>
+        </Field>
+        {modulePath && module.data && (
+          <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+            <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <p className="min-w-0">
+              Crée <code className="font-mono break-all">{file.slice(folder.length + 1)}</code>,
+              avec une première étape <code className="font-mono">run</code>, et l'ajoute aux
+              providers de <code className="font-mono">{fileName(modulePath)}</code>. Ses autres
+              étapes s'écrivent dans le code, en méthodes <code className="font-mono">@Step</code>.
+              En brouillon, jusqu'au commit.
+            </p>
+          </div>
+        )}
+        <FormError message={shown} />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Dialog.Close render={<Button variant="ghost" />} disabled={sending}>
+            Annuler
+          </Dialog.Close>
+          <Button type="submit" disabled={sending || placeProblem !== undefined || !module.data}>
+            {sending ? "Création…" : "Créer"}
+          </Button>
+        </div>
+      </form>
+    </DialogShell>
+  );
+}

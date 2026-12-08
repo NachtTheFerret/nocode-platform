@@ -17,12 +17,18 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 import { DB } from "#src/database";
-import { inBackground } from "#src/projects/background";
+import { bestEffort, inBackground } from "#src/projects/background";
 import { DevService } from "#src/projects/dev.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
 
 type Row = typeof draftsTable.$inferSelect;
+
+/**
+ * What drizzle-kit reads to write the migrations of a project, laid out as the generator writes
+ * it: its schema, and the file of each table.
+ */
+const SCHEMA_FILES = /^packages\/db\/src\/(?:schema\.ts$|tables\/)/;
 
 const kindOf = (row: Row): DraftSummary["kind"] =>
   row.content === null ? "deleted" : row.baseSha === null ? "added" : "modified";
@@ -497,6 +503,22 @@ export class DraftsService {
         await tx.delete(draftsTable).where(this.unchanged(row));
       }
     });
+    if (rows.some((row) => SCHEMA_FILES.test(row.path))) {
+      // Its tables changed: their migration is written and committed by the tool, as the board
+      // V3-nouvel-element said. Asked first, and awaited (the executor answers at once with the
+      // job queued), it runs before the checks and Dev, which the executor runs one after the
+      // other: they read the branch with it. A failure to start it takes nothing from the commit.
+      await bestEffort(
+        this.logger,
+        `Migrations of ${projectId} on ${body.branch} not started`,
+        () =>
+          this.repositories.startMigrations(
+            projectId,
+            body.branch,
+            `chore: migration de la base (${result.commit.slice(0, 7)})`,
+          ),
+      );
+    }
     // The CI of the tool (ADR 0019): the commit is checked in the background; a failure to
     // start it takes nothing from the commit.
     inBackground(this.logger, `Checks of ${projectId} on ${body.branch} not started`, () =>

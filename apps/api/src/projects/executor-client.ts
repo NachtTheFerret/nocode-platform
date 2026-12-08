@@ -287,7 +287,8 @@ export class ExecutorClient {
 
   /**
    * Writes the migrations of a project with its own drizzle-kit, and commits them on the branch,
-   * in the background: the first one after the starter monorepo.
+   * in the background: the first one after the starter monorepo, then after a commit that changes
+   * the tables.
    */
   startMigrations(
     projectId: string,

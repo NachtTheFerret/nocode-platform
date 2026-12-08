@@ -16,7 +16,7 @@ import {
 import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
-import { ChecksStatus } from "#src/components/checks-status";
+import { ChecksStatus, MigrationsStatus } from "#src/components/checks-status";
 import { EditorHome } from "#src/components/editor-home";
 import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
@@ -342,6 +342,7 @@ export function EditorWorkspace({
             <GitCommitHorizontal aria-hidden /> Changements · {list.length}
           </Button>
           <ChecksStatus projectId={project.id} branch={branch} />
+          <MigrationsStatus projectId={project.id} branch={branch} />
           {drafts.isError && !paneSaysIt && (
             <p className="text-xs text-destructive">{draftsFailed}</p>
           )}

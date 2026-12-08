@@ -226,3 +226,129 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
     </div>
   );
 }
+
+/** The things of a schema drizzle-kit names, as a sentence names them. */
+const SCHEMA_THINGS: Record<string, string> = {
+  table: "la table",
+  column: "la colonne",
+  default: "la valeur par défaut de",
+  enum: "l'enum",
+  view: "la vue",
+  index: "l'index",
+  sequence: "la séquence",
+  schema: "le schéma",
+};
+
+/**
+ * What drizzle-kit could not tell a rename from, when it stopped for want of an answer (exit code
+ * 2): each `Rename or create  —  column  public.shipments.shipper` of its output, said in words.
+ * Undefined when the job did not stop for that.
+ */
+export function migrationRefusal(job: Job) {
+  const generate = job.steps.find((step) => step.name === "generate");
+  if (generate?.status !== "failed" || generate.exitCode !== 2) return undefined;
+  return [...generate.output.matchAll(/Rename or create\s+\S+\s+(.+?)\s{2,}(\S+)/g)].map(
+    ([, kind, entity]) => `${SCHEMA_THINGS[kind!] ?? kind} ${entity!.replace(/^public\./, "")}`,
+  );
+}
+
+/** The latest job of migrations of a list, the latest first. */
+const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
+  jobs?.jobs.find((job) => job.kind === "migrations");
+
+/**
+ * The latest migration of the tables of the branch, which the tool writes and commits after a
+ * commit that changed them: said once there is one. drizzle-kit asks nothing there, so a change
+ * it cannot tell a rename from is refused, and the line says what to do.
+ */
+export function MigrationsStatus({ projectId, branch }: { projectId: string; branch: string }) {
+  const jobs = useListJobs(
+    projectId,
+    { branch, kind: "migrations" },
+    {
+      query: {
+        refetchInterval: (query) => (running(latestMigration(query.state.data)) ? 2000 : false),
+      },
+    },
+  );
+  const [open, setOpen] = useState(false);
+  const latest = latestMigration(jobs.data);
+  // Nothing before the first one. A read that fails says nothing either: the checks above read
+  // the same route of the executor, and say it.
+  if (latest === undefined) return null;
+  const refused = migrationRefusal(latest);
+  const failedStep = latest.steps.find((step) => step.status === "failed");
+  const commit = /^Commit ([0-9a-f]{7,40})/m.exec(
+    latest.steps.find((step) => step.name === "commit")?.output ?? "",
+  )?.[1];
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <div className="flex items-center gap-1.5">
+        {running(latest) ? (
+          <>
+            <LoaderCircle aria-hidden className="size-3.5 animate-spin text-muted-foreground" />
+            <span role="status">
+              Migration de la base en cours :{" "}
+              {STEP_NAMES[
+                latest.steps.find((step) => step.status === "running")?.name ?? "checkout"
+              ].toLowerCase()}
+            </span>
+          </>
+        ) : latest.status === "passed" ? (
+          <>
+            <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
+            <span>
+              {commit === undefined ? (
+                "Base à jour : aucune migration à écrire"
+              ) : (
+                <>
+                  Migration de la base commitée :{" "}
+                  <code className="font-mono">{commit.slice(0, 7)}</code>
+                </>
+              )}{" "}
+              <Time value={latest.endedAt} />
+            </span>
+          </>
+        ) : (
+          <>
+            <CircleX aria-hidden className="size-3.5 text-destructive" />
+            <span>
+              {refused
+                ? "Migration refusée"
+                : `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`}
+            </span>
+          </>
+        )}
+      </div>
+      {refused && (
+        <p className="text-muted-foreground">
+          drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts
+          {refused.length > 0 ? ` : ${refused.join(", ")}` : ""}. Écrivez cette migration sur votre
+          poste (<code className="font-mono">pnpm --filter @repo/db db:generate</code>), puis
+          commitez-la.
+        </p>
+      )}
+      <div className="flex gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 px-1.5 text-xs"
+          aria-label="Voir le détail de la migration"
+          onClick={() => setOpen(true)}
+        >
+          Voir le détail
+        </Button>
+      </div>
+      <JobDialog
+        job={latest}
+        open={open}
+        onOpenChange={setOpen}
+        title={
+          <>
+            Migration de la base sur <code className="font-mono">{branch}</code>
+          </>
+        }
+      />
+    </div>
+  );
+}

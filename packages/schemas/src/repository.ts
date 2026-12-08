@@ -522,7 +522,11 @@ export const jobsSchema = z.object({ jobs: z.array(jobSchema) });
 
 export const startChecksSchema = z.object({ branch: branchNameSchema });
 
-export const jobsQuerySchema = z.object({ branch: branchNameSchema.optional() });
+export const jobsQuerySchema = z.object({
+  branch: branchNameSchema.optional(),
+  /** The jobs of a kind: the checks when none is asked. */
+  kind: jobSchema.shape.kind.optional(),
+});
 
 export type Job = z.infer<typeof jobSchema>;
 export type DevState = z.infer<typeof devStateSchema>;

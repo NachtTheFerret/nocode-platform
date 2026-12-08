@@ -3264,6 +3264,64 @@ export const orderPlacedEvent = defineEvent(
     ]);
   });
 
+  it("relays the check, the message and the place of a rule in code (G3)", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const before = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    await executor.commit(id, {
+      branch: "main",
+      parent: before.body.head,
+      message: "feat(api): order.placed",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [
+        {
+          path: "apps/api/src/orders/events/order-placed.event.ts",
+          content: `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+export const orderPlacedEvent = defineEvent(
+  "order.placed",
+  z
+    .object({ day: z.iso.date().refine(isWorkday, "Un jour ouvré"), name: z.string().trim() })
+    .refine((value) => value.day !== "", { message: "Un jour", path: ["day"] }),
+);
+`,
+        },
+      ],
+    });
+
+    const index = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    const event = index.body.elements.find((element: { kind: string }) => element.kind === "event");
+    const [day, name] = event.schema.fields;
+    expect(day.rules).toEqual([
+      {
+        name: "isWorkday",
+        code: '.refine(isWorkday, "Un jour ouvré")',
+        at: { from: expect.any(Number), to: expect.any(Number), line: 7, endLine: 7 },
+        check: "isWorkday",
+        message: "Un jour ouvré",
+      },
+    ]);
+    expect(name.rules).toEqual([
+      { name: "trim", code: ".trim()", at: expect.objectContaining({ line: 7 }) },
+    ]);
+    expect(event.schema.rules).toEqual([
+      {
+        name: "refine",
+        code: '.refine((value) => value.day !== "", { message: "Un jour", path: ["day"] })',
+        at: expect.objectContaining({ line: 8 }),
+        check: '(value) => value.day !== ""',
+        messageCode: '{ message: "Un jour", path: ["day"] }',
+      },
+    ]);
+  });
+
   it("formats a file of the editor as its project does, with the settings of its branch", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

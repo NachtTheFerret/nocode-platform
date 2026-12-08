@@ -20,6 +20,20 @@ const triggerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("unknown") }),
 ]);
 
+/**
+ * A rule in code of a field or of a schema (G3), from its dot. A rule that only checks, a
+ * `.refine` or a `.superRefine`, gives its check, and a refine its message: as a text, or as
+ * the code that gives it.
+ */
+const codeRuleSchema = z.object({
+  name: z.string(),
+  code: z.string(),
+  at: locationSchema,
+  check: z.string().optional(),
+  message: z.string().optional(),
+  messageCode: z.string().optional(),
+});
+
 /** A bound of a number, of the length of a text, of a list: inclusive unless `exclusive`. */
 const boundSchema = z.object({ value: z.number(), exclusive: z.literal(true).optional() });
 
@@ -54,7 +68,7 @@ const schemaFieldSchema = z.object({
   before: z.string().optional(),
   values: z.array(z.string()).optional(),
   /** What the code checks that no setting says: `.refine(isWorkday)`. */
-  rules: z.array(z.object({ name: z.string(), code: z.string() })).optional(),
+  rules: z.array(codeRuleSchema).optional(),
   defaultCode: z.string().optional(),
   /** Its documentation: the text of its `.describe("…")`. */
   description: z.string().optional(),
@@ -115,7 +129,7 @@ export const indexedElementSchema = z.discriminatedUnion("kind", [
     schema: z
       .object({
         fields: z.array(schemaFieldSchema),
-        rules: z.array(z.object({ name: z.string(), code: z.string() })).optional(),
+        rules: z.array(codeRuleSchema).optional(),
       })
       .optional(),
   }),

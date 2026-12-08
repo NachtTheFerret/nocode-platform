@@ -20,6 +20,7 @@ import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
+import { Select } from "#src/components/ui/select";
 import { Switch } from "#src/components/ui/switch";
 import { pressable } from "#src/components/ui/toggle-chip";
 import { cn } from "#src/lib/utils";
@@ -90,11 +91,11 @@ const CLOCK_INPUT = {
 };
 
 /**
- * A field of a column, in the form side, by its type: a switch for a boolean, the browser's own
- * field for a date, a date and time or a time; any other column, or a value those cannot show,
- * its text, sent as Postgres reads it (a number, a uuid, a JSON). Empty, nothing for a new row,
- * which takes the default. A column that may be null has a « null » beside it, which empties the
- * field.
+ * A field of a column, in the form side, by its type: a list of its values where its code gives
+ * them (an enum, revision 7), a switch for a boolean, the browser's own field for a date, a date
+ * and time or a time; any other column, or a value those cannot show, its text, sent as Postgres
+ * reads it (a number, a uuid, a JSON). Empty, nothing for a new row, which takes the default. A
+ * column that may be null has a « null » beside it, which empties the field.
  */
 function ColumnField({
   column,
@@ -115,6 +116,12 @@ function ColumnField({
   const isNull = value === null;
   const given = value !== undefined && !isNull;
   const kind = kindOf(column.type);
+  const choices = column.values ?? [];
+  // Read only, the text: a list that cannot change would only hide the others.
+  const asChoice =
+    choices.length > 0 &&
+    !readOnly &&
+    (!given || (typeof value === "string" && choices.includes(value)));
   const switched = kind === "boolean" ? booleanOf(value) : undefined;
   const asSwitch = kind === "boolean" && (!given || switched !== undefined);
   const clockKind = kind === "boolean" || kind === "text" ? undefined : kind;
@@ -137,11 +144,40 @@ function ColumnField({
     readOnly,
     disabled: isNull && !readOnly,
   };
+  const restarted = choices.length > 0 ? choices[0] : kind === "boolean" ? false : "";
   // Emptied in a new row: given no more, so that it takes its default.
   const typed = (text: string, sent = text) => onChange(creating && text === "" ? undefined : sent);
 
   let control: React.ReactNode;
-  if (asSwitch) {
+  if (asChoice) {
+    control = (
+      <Select
+        id={id}
+        aria-describedby={field["aria-describedby"]}
+        disabled={field.disabled}
+        value={given ? (value as string) : ""}
+        onChange={(event) => typed(event.target.value)}
+        wrapperClassName="min-w-0 flex-1"
+        className="w-full font-mono text-xs"
+      >
+        {/* A new row may go back to leaving it out. */}
+        {(creating || !given) && (
+          <option value="">
+            {isNull
+              ? "null"
+              : creating && column.hasDefault
+                ? "Valeur par défaut"
+                : "Aucune valeur"}
+          </option>
+        )}
+        {choices.map((choice) => (
+          <option key={choice} value={choice}>
+            {choice}
+          </option>
+        ))}
+      </Select>
+    );
+  } else if (asSwitch) {
     control = (
       <>
         <Switch
@@ -217,10 +253,9 @@ function ColumnField({
             type="button"
             aria-pressed={isNull}
             aria-label={`${column.name} vaut null`}
-            // A boolean of a row given a value again starts at « Non », which its switch shows.
-            onClick={() =>
-              onChange(isNull ? (creating ? undefined : kind === "boolean" ? false : "") : null)
-            }
+            // Given a value again, a row starts where its field can show it: a boolean at
+            // « Non », an enum at its first value.
+            onClick={() => onChange(isNull ? (creating ? undefined : restarted) : null)}
             className={besideField}
           >
             null

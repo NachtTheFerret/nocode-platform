@@ -2,7 +2,7 @@ import "./styles.css";
 import { focusManager } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page as browser, userEvent } from "vitest/browser";
 
 import {
   getDeleteEnvironmentRowsMockHandler,
@@ -722,6 +722,8 @@ describe("the fields of a row, each by the type of its column", () => {
     planned_at: "2026-12-09 08:00:00",
     slot: "14:30:00",
     until: "infinity",
+    state: "out",
+    carrier: "bike",
   };
 
   /** A moment as the browser's field of a date and time writes it, at this browser's hour. */
@@ -748,6 +750,9 @@ describe("the fields of a row, each by the type of its column", () => {
               column("planned_at", "timestamp"),
               column("slot", "time"),
               column("until", "timestamp with time zone"),
+              // Revision 7: an enum gives its values.
+              { ...column("state", "text", true, true), values: ["waiting", "out", "delivered"] },
+              { ...column("carrier", "text"), values: ["post", "courier"] },
             ],
             primaryKey: ["id"],
             foreignKeys: [],
@@ -802,6 +807,37 @@ describe("the fields of a row, each by the type of its column", () => {
     await expect.element(slot).toHaveValue("14:30");
     // What no field of the browser shows keeps its text.
     await expect.element(panel.getByLabelText("until", { exact: true })).toHaveValue("infinity");
+    // An enum, a list of its values; a value out of it, its text.
+    const state = panel.getByRole("combobox", { name: "state" });
+    await expect.element(state).toHaveValue("out");
+    expect(
+      [...(state.element() as HTMLSelectElement).options].map((option) => option.value),
+    ).toEqual(["waiting", "out", "delivered"]);
+    await expect.element(panel.getByRole("textbox", { name: "carrier" })).toHaveValue("bike");
+  });
+
+  it("shows an enum of a row read only by its text", async () => {
+    // Protected: its rows are read only.
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...project,
+            environments: project.environments.map((environment) => ({
+              ...environment,
+              protected: true,
+            })),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: `Ouvrir la ligne ${DELIVERY}` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${DELIVERY}` });
+    const state = panel.getByRole("textbox", { name: "state" });
+    await expect.element(state).toHaveValue("out");
+    await expect.element(state).toHaveAttribute("readonly");
   });
 
   it("sends what the switch and the browser's fields say, a moment in UTC", async () => {
@@ -821,6 +857,7 @@ describe("the fields of a row, each by the type of its column", () => {
     await panel.getByLabelText("due_on", { exact: true }).fill("2026-12-31");
     await panel.getByLabelText("shipped_at", { exact: true }).fill("2026-12-10T07:15");
     await panel.getByLabelText("slot", { exact: true }).fill("09:05");
+    await panel.getByRole("combobox", { name: "state" }).selectOptions("delivered");
     await panel.getByRole("button", { name: "Enregistrer" }).click();
 
     await expect.element(panel.getByRole("status")).toHaveTextContent("Ligne enregistrée.");
@@ -837,19 +874,24 @@ describe("the fields of a row, each by the type of its column", () => {
             // Typed at this browser's hour.
             shipped_at: new Date("2026-12-10T07:15").toISOString(),
             slot: "09:05",
+            state: "delivered",
           },
         },
       },
     ]);
   });
 
-  it("leaves a switch of a new row to its default until it is touched, and back with « Par défaut »", async () => {
+  it("leaves a switch or a list of a new row to its default until it is touched, and back", async () => {
     const screen = await renderApp(page);
 
     await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
     const panel = screen.getByRole("region", { name: "Nouvelle ligne de deliveries" });
     const paid = panel.getByRole("switch", { name: "paid" });
-    await expect.element(panel.getByText("Valeur par défaut", { exact: true })).toBeVisible();
+    // What the switch says, beside it.
+    const paidSaid = panel
+      .getByRole("group")
+      .filter({ has: browser.getByRole("switch", { name: "paid" }) });
+    await expect.element(paidSaid.getByText("Valeur par défaut", { exact: true })).toBeVisible();
     // A field of the browser has no placeholder: its description says it.
     await expect
       .element(panel.getByLabelText("due_on", { exact: true }))
@@ -857,8 +899,15 @@ describe("the fields of a row, each by the type of its column", () => {
     await paid.click();
     await expect.element(paid).toHaveAttribute("aria-checked", "true");
     await panel.getByRole("button", { name: "paid prend sa valeur par défaut" }).click();
-    await expect.element(panel.getByText("Valeur par défaut", { exact: true })).toBeVisible();
+    await expect.element(paidSaid.getByText("Valeur par défaut", { exact: true })).toBeVisible();
     await expect.element(paid).toHaveAttribute("aria-checked", "false");
+
+    // An enum chosen, then left to its default again.
+    const state = panel.getByRole("combobox", { name: "state" });
+    await expect.element(state).toHaveValue("");
+    await state.selectOptions("waiting");
+    await state.selectOptions("Valeur par défaut");
+    await expect.element(state).toHaveValue("");
 
     await panel.getByRole("switch", { name: "gift" }).click();
     await panel.getByRole("button", { name: "Ajouter la ligne" }).click();

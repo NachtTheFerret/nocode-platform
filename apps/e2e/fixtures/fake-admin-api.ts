@@ -8,7 +8,8 @@
 //   /live/<scope>/admin/v1/…  revision 1, plus the runs a test adds (POST …/control/runs);
 //   /r2/<app>/admin/v1/…      revision 3, the app `<app>` of DESCRIPTIONS: who it is, what it
 //                             serves, its workflows and their events (GET …/app), the filters
-//                             of the runs and their facets; its OpenAPI at /r2/<app>/docs-json.
+//                             of the runs and their facets; its OpenAPI at /r2/<app>/docs-json;
+//                             and the tables of the shop (`tables`, revision 6).
 // Each prefix keeps a journal of what it was asked (GET <prefix>/control/requests), which
 // POST <prefix>/control/reset clears with the added runs. GET /health says it is up.
 // Run with `node fixtures/fake-admin-api.ts` (Node 26 strips the types); E2E_ADMIN_PORT sets the
@@ -411,6 +412,98 @@ const described = (
   versions: versions.map((item) => ({ emits: [], waits: [], ...item })),
 });
 
+/** A column of a table, as revision 6 describes it. */
+const column = (name: string, type: string, primaryKey = false) => ({
+  name,
+  type,
+  notNull: primaryKey,
+  hasDefault: primaryKey,
+  primaryKey,
+});
+
+/**
+ * The tables of the shop (revision 6): an order points at its product, a category at its parent.
+ * A long name and a long value test what a narrow column cuts.
+ */
+const TABLES = {
+  writes: true,
+  tables: [
+    {
+      name: "categories",
+      columns: [
+        column("id", "uuid", true),
+        column("label", "text"),
+        column("parent_id", "uuid"),
+        column("description_for_the_catalogue_of_the_shop", "text"),
+      ],
+      primaryKey: ["id"],
+      foreignKeys: [{ columns: ["parent_id"], table: "categories", foreignColumns: ["id"] }],
+    },
+    {
+      name: "orders",
+      columns: [
+        column("id", "uuid", true),
+        column("product_id", "uuid"),
+        column("quantity", "integer"),
+        column("status", "text"),
+        column("details", "jsonb"),
+        column("created_at", "timestamp with time zone"),
+      ],
+      primaryKey: ["id"],
+      foreignKeys: [{ columns: ["product_id"], table: "products", foreignColumns: ["id"] }],
+    },
+    {
+      name: "products",
+      columns: [column("id", "uuid", true), column("name", "text"), column("stock", "integer")],
+      primaryKey: ["id"],
+      foreignKeys: [],
+    },
+  ],
+};
+
+const PRODUCTS = [
+  "019e4b20-7c13-7d4a-8e52-1f6a3c9d0b48",
+  "019e4b20-7c14-7108-a3f9-6b2d5e8c0a17",
+  "019e4b20-7c15-7b6e-9d01-3c8f2a5e7d64",
+];
+
+/** The rows of each table: 120 orders, three pages of 50. */
+const ROWS: Record<string, Record<string, unknown>[]> = {
+  categories: [
+    {
+      id: "019e4b20-0000-7000-8000-000000000001",
+      label: "Maison",
+      parent_id: null,
+      description_for_the_catalogue_of_the_shop:
+        "Tout ce qui se range, se pose, s'accroche ou s'allume dans une maison, du salon au jardin.",
+    },
+  ],
+  orders: Array.from({ length: 120 }, (_, index) => ({
+    id: `01a1c9f4-2e18-7a3b-9c41-${String(index).padStart(12, "0")}`,
+    product_id: PRODUCTS[index % PRODUCTS.length],
+    quantity: (index % 4) + 1,
+    status: index % 7 === 0 ? null : ["pending", "paid", "shipped"][index % 3],
+    details: { gift: index % 2 === 0, note: "Laisser le colis chez la gardienne de l'immeuble" },
+    created_at: new Date(NOW - index * 60_000).toISOString(),
+  })),
+  products: PRODUCTS.map((id, index) => ({
+    id,
+    name: ["Lampe de bureau", "Tapis de laine", "Théière en fonte"][index],
+    stock: index * 12,
+  })),
+};
+
+/** A page of the rows of a table, as revision 6 answers: no sort, no filter here. */
+function rowsOf(table: string, query: URLSearchParams) {
+  const all = ROWS[table];
+  if (!all) {
+    throw new Refusal(404, `No table ${table} in the code of the project`);
+  }
+  const limit = Number(query.get("limit") ?? 50);
+  const offset = Number(query.get("offset") ?? 0);
+  return { rows: all.slice(offset, offset + limit), total: all.length };
+}
+
 /**
  * What each app of the shop says of itself (GET /admin/v1/app, from revision 2): the chain of an
  * order, from its creation over HTTP to its label, across two APIs.
@@ -627,6 +720,9 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
     ((parts.length === 1 && ["workflows", "runs"].includes(parts[0]!)) ||
       (revision >= 1 && parts.length === 1 && ["meta", "engine"].includes(parts[0]!)) ||
       (revision >= 2 && parts.length === 1 && parts[0] === "app") ||
+      (app !== undefined &&
+        parts[0] === "tables" &&
+        (parts.length === 1 || (parts.length === 3 && parts[2] === "rows"))) ||
       (parts[0] === "runs" &&
         (parts.length === 2 || (parts.length === 4 && parts[2] === "steps"))));
   if (!known) {
@@ -650,6 +746,9 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
           ? ["meta.app", "app", "workflows.lastFailedAt", "engine.overdue.workflows"]
           : []),
         ...(revision >= 3 ? ["runs.filters", "runs.facets"] : []),
+        // The tables of revision 6, without what revisions 4 and 5 add: the console asks a
+        // project by its features.
+        ...(app !== undefined ? ["tables"] : []),
       ],
       limits: { runs: MAX_RUNS, steps: MAX_STEPS },
       now: iso(NOW),
@@ -665,6 +764,9 @@ function admin(request: IncomingMessage, path: string[], query: URLSearchParams,
   }
   if (what === "engine") {
     return engine(runs, revision);
+  }
+  if (what === "tables") {
+    return id === undefined ? TABLES : rowsOf(id, query);
   }
   if (what === "workflows") {
     return workflows(runs, revision, query);

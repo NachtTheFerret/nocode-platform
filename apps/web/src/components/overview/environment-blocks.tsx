@@ -202,7 +202,10 @@ function WatchCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined
         value={`${countOf(outbox.pending, "événement")} en attente`}
         tone="text-status-waiting"
         link={
-          <Link {...databaseLink(ids)} className={cn("hit-area self-start text-xs", sentenceLink)}>
+          <Link
+            {...databaseLink(ids, "engine")}
+            className={cn("hit-area self-start text-xs", sentenceLink)}
+          >
             La base de données
           </Link>
         }

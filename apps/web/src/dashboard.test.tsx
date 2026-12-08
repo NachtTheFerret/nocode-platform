@@ -330,12 +330,38 @@ describe("the dashboard of an environment", () => {
       .element(screen.getByRole("region", { name: "Santé" }).getByText("rien en retard"))
       .toBeVisible();
 
-    await screen.router.navigate(databaseLink({ project: "boutique", environment: "local" }));
+    await screen.router.navigate(
+      databaseLink({ project: "boutique", environment: "local" }, "engine"),
+    );
     const engineRegion = screen.getByRole("region", { name: "Moteur" });
     await expect
       .element(engineRegion.getByText("la plus vieille il y a 20 secondes"))
       .toBeVisible();
     expect(engineRegion.getByText("en retard", { exact: true }).elements()).toEqual([]);
+  });
+
+  it("leads from an outbox that waits to the engine, on its tab of the database page", async () => {
+    const up = health.environment as Extract<EnvironmentHealth["environment"], { state: "up" }>;
+    worker.use(
+      getReadEnvironmentHealthMockHandler({
+        ...health,
+        environment: {
+          ...up,
+          outbox: { pending: 2, oldest: new Date(Date.now() - 3 * 60_000).toISOString() },
+        },
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await screen
+      .getByRole("region", { name: "Santé" })
+      .getByRole("link", { name: "La base de données" })
+      .click();
+
+    await expect.element(screen.getByRole("region", { name: "Moteur" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("tab", { name: "Moteur" }))
+      .toHaveAttribute("aria-selected", "true");
   });
 
   it("keeps the dashboard when the environment could not be checked again, and says so", async () => {

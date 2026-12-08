@@ -42,6 +42,8 @@ function pathsOf(fixture: E2eFixture) {
     database: (name: ShopEnvironment = "local") => `${environment(name)}/database`,
     flux: (search = "") =>
       `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/flux${search}`,
+    fluxDatabase: (search = "") =>
+      `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/database${search}`,
     fluxEvents: () =>
       `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/events`,
     fluxRuns: (search = "") =>

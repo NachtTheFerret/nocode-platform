@@ -58,7 +58,7 @@ describe("a block that loads on a retry", () => {
       "*/projects/:projectId/environments/:environmentId/engine",
       engine,
       "worker-1",
-      "/database",
+      "/database?tab=engine",
     ],
     [
       "Derniers échecs",

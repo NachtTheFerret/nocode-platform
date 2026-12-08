@@ -120,7 +120,7 @@ describe("the tiles of the overview", () => {
 
 /** The page of the database, its engine loaded, the text at `textSize`. */
 async function database(textSize?: "large") {
-  const screen = await renderApp(`${page}/database`);
+  const screen = await renderApp(`${page}/database?tab=engine`);
   if (textSize) {
     setPreferences({ textSize });
     await expect.poll(() => document.documentElement.dataset.textSize).toBe(textSize);

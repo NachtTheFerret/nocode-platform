@@ -13,7 +13,7 @@ import {
   getListProjectsQueryKey,
 } from "#src/api/generated/api";
 import type { Project, Projects } from "#src/api/generated/api.schemas";
-import { FirstStart, type StepState } from "#src/components/first-start";
+import { FirstStart, FollowInstall, FollowLink, type StartStep } from "#src/components/first-start";
 import { errorMessage, FormError } from "#src/components/form";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader } from "#src/components/page-header";
@@ -30,6 +30,7 @@ import { Button, buttonVariants } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { sentenceLink } from "#src/components/ui/text-link";
+import { formatMs } from "#src/lib/format";
 import { homeLink, projectEditorLink, projectSettingsLink } from "#src/lib/links";
 import { useStaysOn } from "#src/lib/stays-on";
 
@@ -41,14 +42,20 @@ const FIRST_FOLDER = "api";
 type FieldName = "name" | "application" | "defaultBranch" | "url" | "token";
 type Errors = Partial<Record<FieldName, string>>;
 
-/** Where the creation is: nothing sent, the project being saved, then its repository. */
-type Phase = "idle" | "project" | "repository" | "failed";
+/**
+ * Where the creation is: nothing sent, the project being saved, then its repository, then what
+ * the execution server does with it, followed until the editor opens.
+ */
+type Phase = "idle" | "project" | "repository" | "failed" | "started";
+
+/** A project with its repository: what its first start follows, and how long the requests took. */
+type Started = { project: Project; branch: string; from: string; took: number };
 
 /**
  * A new project on one page (mockup V3-projet-nouveau): where its code starts, its name, and for a
  * new monorepo its branch, its first application and an optional remote. It is saved, then its
- * repository is made, and the editor opens on it. A project saved without its repository is not
- * saved twice: only the fields of its repository are left.
+ * repository is made; its first start is followed, and the editor opens on it. A project saved
+ * without its repository is not saved twice: only the fields of its repository are left.
  */
 function NewProjectPage() {
   const queryClient = useQueryClient();
@@ -65,6 +72,9 @@ function NewProjectPage() {
   const [created, setCreated] = useState<Project>();
   const [phase, setPhase] = useState<Phase>("idle");
   const [failure, setFailure] = useState<string>();
+  /** How long the project took to save, in milliseconds. */
+  const [saving, setSaving] = useState<number>();
+  const [started, setStarted] = useState<Started>();
   /** How many times a check failed: each time, the first field that says why takes the focus. */
   const [refusals, setRefusals] = useState(0);
 
@@ -75,7 +85,7 @@ function NewProjectPage() {
   }, [refusals]);
 
   const empty = repository.start === "empty";
-  const sending = phase === "project" || phase === "repository";
+  const sending = phase === "project" || phase === "repository" || phase === "started";
   const set = (change: Partial<RepositoryStart>) => setRepository({ ...repository, ...change });
   const projectBody = () => ({
     name,
@@ -115,8 +125,10 @@ function NewProjectPage() {
     let project = created;
     if (project === undefined) {
       setPhase("project");
+      const asked = performance.now();
       try {
         project = await createProject(createProjectSchema.parse(projectBody()));
+        setSaving(performance.now() - asked);
       } catch (error) {
         setPhase("idle");
         setFailure(errorMessage(error as Error));
@@ -131,12 +143,15 @@ function NewProjectPage() {
       void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
     }
     setPhase("repository");
+    const asked = performance.now();
     try {
-      const made = await createRepository(
-        project.id,
-        createRepositorySchema.parse(startBody(repository)),
-      );
+      const body = createRepositorySchema.parse(startBody(repository));
+      const made = await createRepository(project.id, body);
       queryClient.setQueryData(getGetRepositoryQueryKey(project.id), made);
+      // A repository that exists keeps its own default branch.
+      const branch = made.workspace?.defaultBranch ?? body.defaultBranch;
+      setStarted({ project, branch, from, took: performance.now() - asked });
+      setPhase("started");
     } catch (error) {
       // Its fields stay, in the place of what is saved: the next try sends them alone.
       setCreated(project);
@@ -152,22 +167,26 @@ function NewProjectPage() {
       );
       return;
     }
-    // Left meanwhile: made all the same, and the viewer stays where they went.
-    if (stays(from)) {
-      await navigate(projectEditorLink(project.slug));
+  };
+
+  // Left meanwhile: made all the same, and the viewer stays where they went.
+  const open = () => {
+    if (started && stays(started.from)) {
+      void navigate(projectEditorLink(started.project.slug));
     }
   };
 
   const host = hostOf(repository.url);
-  const steps: { label: string; state: StepState }[] = [
+  const steps: StartStep[] = [
     {
       label: "Enregistrer le projet",
       state:
-        created !== undefined || phase === "repository"
+        created !== undefined || phase === "repository" || phase === "started"
           ? "done"
           : phase === "project"
             ? "running"
             : "waiting",
+      ...(saving === undefined ? {} : { duration: formatMs(saving) }),
     },
     {
       label: !empty
@@ -175,7 +194,15 @@ function NewProjectPage() {
         : host
           ? `Écrire le monorepo de départ et le pousser vers ${host}`
           : "Écrire le monorepo de départ",
-      state: phase === "repository" ? "running" : phase === "failed" ? "failed" : "waiting",
+      state:
+        phase === "started"
+          ? "done"
+          : phase === "repository"
+            ? "running"
+            : phase === "failed"
+              ? "failed"
+              : "waiting",
+      ...(started ? { duration: formatMs(started.took) } : {}),
     },
   ];
 
@@ -365,10 +392,37 @@ function NewProjectPage() {
             </section>
           </fieldset>
 
-          {phase !== "idle" && <FirstStart name={created?.name ?? name} steps={steps} />}
+          {phase === "started" && started ? (
+            empty ? (
+              <FollowInstall
+                projectId={started.project.id}
+                branch={started.branch}
+                name={started.project.name}
+                done={steps}
+                onOpen={open}
+              />
+            ) : (
+              <FollowLink
+                projectId={started.project.id}
+                branch={started.branch}
+                name={started.project.name}
+                url={repository.url.trim()}
+                done={steps}
+                onOpen={open}
+              />
+            )
+          ) : (
+            phase !== "idle" && (
+              <FirstStart
+                name={created?.name ?? name}
+                steps={steps}
+                note={empty ? "Le projet s'ouvrira dans l'éditeur à la fin." : undefined}
+              />
+            )
+          )}
 
           <FormError message={failure} />
-          {created && (
+          {created && phase !== "started" && (
             <p className="text-sm">
               Réessayez, ou{" "}
               <Link {...projectSettingsLink(created.slug, "repository")} className={sentenceLink}>
@@ -377,14 +431,17 @@ function NewProjectPage() {
               .
             </p>
           )}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Link {...homeLink()} className={buttonVariants({ variant: "ghost" })}>
-              Annuler
-            </Link>
-            <Button type="submit" disabled={sending}>
-              {!empty ? "Relier ce dépôt" : created ? "Créer le dépôt" : "Créer le projet"}
-            </Button>
-          </div>
+          {/* Made: what is left is followed above, and opens the editor. */}
+          {phase !== "started" && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Link {...homeLink()} className={buttonVariants({ variant: "ghost" })}>
+                Annuler
+              </Link>
+              <Button type="submit" disabled={sending}>
+                {!empty ? "Relier ce dépôt" : created ? "Créer le dépôt" : "Créer le projet"}
+              </Button>
+            </div>
+          )}
         </form>
       </PageBody>
     </>

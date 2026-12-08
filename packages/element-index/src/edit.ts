@@ -325,6 +325,7 @@ function make(writer: Writer, edit: Edit) {
     case "field-type":
     case "field-array":
     case "field-optional":
+    case "field-describe":
     case "field-remove":
       editField(writer, edit);
       break;

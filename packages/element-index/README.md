@@ -340,6 +340,14 @@ des règles en code défait ; un champ qu'un défaut laisse facultatif ; un cham
 n'est pas un objet lu champ par champ. Renommer un champ ne change pas le code qui le
 lit : tsc le montre.
 
+**La documentation d'un champ** : le lecteur la lit dans `.describe("…")`, la dernière, comme zod
+la garde, celle de ce que tient un tableau comprise (`description`), et donne le code de celle qui
+n'est pas un texte (`descriptionCode`). `field-describe` change le texte de celle qu'il a, à sa
+place, ou en écrit une à la fin de son zod, après la façon dont il est donné, sur une ligne à elle
+quand la chaîne a les siennes ; un texte sur plusieurs lignes s'écrit en gabarit, comme la
+documentation d'un workflow. Vide, elle s'en va, avec celle de ce que tient le tableau. Il refuse
+celle que le code donne autrement qu'en texte : une constante, `.meta(…)`.
+
 ## Ce qu'il ne lit pas encore
 
 Le détail des opérations dans une étape (le Drizzle d'une lecture ou d'une écriture) : il viendra

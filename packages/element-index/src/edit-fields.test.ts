@@ -209,6 +209,83 @@ describe("the fields of an object in the schema", () => {
   });
 });
 
+describe("the documentation of a field", () => {
+  const documented = (schema: string, name: string, description: string, parent?: string) =>
+    edit(schema, name, { kind: "field-describe", description }, parent);
+
+  it("writes it at the end of its zod, after how it is given, and reads it again", () => {
+    expect(documented("z.object({ n: z.int().min(1).optional() })", "n", "Combien")).toMatchObject({
+      schema: 'z.object({ n: z.int().min(1).optional().describe("Combien") })',
+      fields: [{ name: "n", description: "Combien", optional: true, min: { value: 1 } }],
+    });
+    // A list written either way, and the field of an object in a list.
+    expect(documented("z.object({ n: z.array(z.string()) })", "n", "Des mots")).toMatchObject({
+      schema: 'z.object({ n: z.array(z.string()).describe("Des mots") })',
+    });
+    expect(
+      documented(
+        "z.object({ items: z.array(z.object({ sku: z.string() })) })",
+        "sku",
+        "Réf.",
+        "items[]",
+      ),
+    ).toMatchObject({
+      schema: 'z.object({ items: z.array(z.object({ sku: z.string().describe("Réf.") })) })',
+    });
+    // As the formatter writes a text: its quotes escaped; on several lines, a template.
+    expect(documented("z.object({ n: z.string() })", "n", 'Le "nom"')).toMatchObject({
+      schema: 'z.object({ n: z.string().describe("Le \\"nom\\"") })',
+    });
+    expect(
+      documented("z.object({ n: z.string() })", "n", "Une ligne\r\net une autre\n"),
+    ).toMatchObject({
+      schema: "z.object({ n: z.string().describe(`Une ligne\net une autre`) })",
+      fields: [{ name: "n", description: "Une ligne\net une autre" }],
+    });
+  });
+
+  it("writes it on a line of its own in a chain on its lines", () => {
+    const schema = lines("n: z\n    .string()\n    .min(3)");
+    expect(documented(schema, "n", "Nom")).toMatchObject({
+      schema: lines('n: z\n    .string()\n    .min(3)\n    .describe("Nom")'),
+    });
+  });
+
+  it("changes the text of the one it has, in its place, and takes it off when it is emptied", () => {
+    const schema = 'z.object({ n: z.string().describe("Ancien").optional() })';
+    expect(documented(schema, "n", "Nouveau")).toMatchObject({
+      schema: 'z.object({ n: z.string().describe("Nouveau").optional() })',
+      fields: [{ name: "n", description: "Nouveau" }],
+    });
+    expect(documented(schema, "n", "  ")).toMatchObject({
+      schema: "z.object({ n: z.string().optional() })",
+    });
+    // That of what a list holds goes too: else the field would still say it.
+    const listed = documented(
+      'z.object({ n: z.array(z.string().describe("Un")).describe("Deux") })',
+      "n",
+      "",
+    );
+    expect(listed).toMatchObject({ schema: "z.object({ n: z.array(z.string()) })" });
+    expect("fields" in listed && listed.fields[0]?.description).toBeUndefined();
+    // The same text: nothing changes.
+    expect(documented(schema, "n", "Ancien")).toMatchObject({ schema });
+  });
+
+  it("refuses documentation the code gives otherwise than as a text, and a field in code", () => {
+    const IN_CODE = {
+      refused: "Sa documentation est écrite en code : elle se change dans la vue Code.",
+    };
+    expect(documented("z.object({ n: z.string().describe(DOC) })", "n", "Nom")).toEqual(IN_CODE);
+    expect(
+      documented('z.object({ n: z.string().meta({ description: "Nom" }) })', "n", "Autre"),
+    ).toEqual(IN_CODE);
+    expect(documented("z.object({ n: z.union([z.string(), z.int()]) })", "n", "Nom")).toEqual({
+      refused: "Ce champ s'écrit en code : il se change dans la vue Code.",
+    });
+  });
+});
+
 describe("renaming a field", () => {
   it("changes its key and nothing of its zod", () => {
     expect(

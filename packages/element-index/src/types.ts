@@ -460,6 +460,10 @@ export interface SchemaField {
   rules?: CodeRule[];
   /** Its value when it is left out: the code of `.default(…)`. */
   defaultCode?: string;
+  /** Its documentation: the text of `.describe("…")`, the last one. */
+  description?: string;
+  /** Its documentation when the code gives it otherwise than as a text: `DOC` of `.describe(DOC)`. */
+  descriptionCode?: string;
   /** Its zod, as written: `z.int().min(1).max(20)`. */
   code: string;
   at: Location;

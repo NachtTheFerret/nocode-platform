@@ -188,6 +188,35 @@ describe("the fields of a schema", () => {
     expect(amount?.at.line).toBe(5);
   });
 
+  it("reads the documentation of a field: its text, or the code that gives it", () => {
+    const event = eventWith(`  order_id: z.uuid().describe("La commande payée"),
+  note: z.string().optional().describe(\`Ce que le client a écrit,
+sur deux lignes\`),
+  tags: z.array(z.string().describe("Un mot")),
+  lines: z.array(z.object({ sku: z.string().describe("Référence") })).describe("Les lignes"),
+  amount: z.int().describe(AMOUNT_DOC),
+  total: z.int().describe(AMOUNT_DOC).describe("Le total"),`);
+    expect(
+      event.schema?.fields.map(({ name, description, descriptionCode }) => ({
+        name,
+        description,
+        descriptionCode,
+      })),
+    ).toEqual([
+      { name: "order_id", description: "La commande payée" },
+      { name: "note", description: "Ce que le client a écrit,\nsur deux lignes" },
+      // Said of what a list holds, it is the list's too.
+      { name: "tags", description: "Un mot" },
+      { name: "lines", description: "Les lignes" },
+      { name: "sku", description: "Référence" },
+      { name: "amount", descriptionCode: "AMOUNT_DOC" },
+      // The last one is what zod keeps.
+      { name: "total", description: "Le total" },
+    ]);
+    // Documentation, not a constraint: no rule in code.
+    expect(event.schema?.fields.every((field) => field.rules === undefined)).toBe(true);
+  });
+
   it("reads no schema it could not read whole: a spread, a reshaped object, a name not of zod", () => {
     expect(eventWith("  ...base.shape,\n  note: z.string(),").schema).toBeUndefined();
     expect(eventWith("  note: z.string(),", ".extend({ more: z.int() })").schema).toBeUndefined();

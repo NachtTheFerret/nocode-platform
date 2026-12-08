@@ -551,6 +551,7 @@ export function FilePane({
                 local: element.declaredAs,
                 from: "#src/" + element.path.slice(appSource.length).replace(/\.ts$/, ""),
                 fields: element.fields,
+                schema: element.schema,
               },
             ]
           : [],
@@ -664,13 +665,21 @@ export function FilePane({
     if (!outline) return undefined;
     // By its name, as the index resolved it from its import: two events of the application
     // exported under the same local name are told apart.
-    const fieldsOf = (event?: string) => events.find((known) => known.name === event)?.fields ?? [];
+    const eventOf = (event?: string) => events.find((known) => known.name === event);
+    const fieldsOf = (event?: string) => eventOf(event)?.fields ?? [];
     const elements = index.data?.elements ?? [];
     return {
       namesAt: (offset) => namesAt(outline.text, offset),
       inputFields: triggerFields ?? [],
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],
+      // A field of its own, not one of an object in it: the drawer gives only those.
+      eventField: (node, name) =>
+        node.kind === "emit" || node.kind === "wait"
+          ? eventOf(node.event)?.schema?.fields.find(
+              (field) => field.parent === undefined && field.name === name,
+            )
+          : undefined,
       // By the import of the file, as the index names the table: none when it does not know it.
       tables,
       tableColumns: (node) => {

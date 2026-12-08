@@ -524,9 +524,20 @@ accepté de le dire ainsi.
   (« 2h ») s'écrit telle quelle, et ce que le moteur ne lirait pas, le rédacteur le refuse. Une
   durée du code que le moteur ne lirait pas se montre telle quelle, dans un champ de texte. Les
   essais ont − et +, qui s'écrivent aussitôt ; − s'arrête à un essai, et aucun des deux ne bouge
-  des essais écrits en code. La méthode d'un appel HTTP prend sa couleur, celle des routes. Le
-  reste de P15 (un interrupteur pour un booléen, une date, la liste des valeurs d'un enum,
-  l'horloge en mots) suit à part : il dépend du type des champs que le tiroir sait lire.
+  des essais écrits en code. La méthode d'un appel HTTP prend sa couleur, celle des routes.
+  Ensuite (le 8 décembre 2026), le reste de P15 dans les valeurs : un champ de ce qu'un Émettre
+  envoie ou de ce qu'une attente fait correspondre a, en valeur fixe, le contrôle que le schéma
+  de l'événement (lu par l'index) donne à son type. Un booléen a Oui | Non, ni l'un ni l'autre
+  tant qu'il n'est pas donné. Une liste de valeurs a la liste de ses valeurs. Un texte
+  `z.iso.date()` a un champ de date. Un texte `z.iso.datetime()` a un champ de date et d'heure
+  (« Date UTC ») : le moment tapé s'écrit en UTC avec ses secondes, comme `z.iso.datetime()` le
+  prend par défaut. Un champ ajouté sous ce nom s'ouvre sur ce contrôle. Ce que le contrôle ne
+  montrerait pas (une valeur hors de la liste, un jour écrit autrement, un décalage) reste un
+  texte, et un tableau de ce type garde les types de toujours. Restent : un `z.date()`, dont la
+  valeur est un `Date` et s'écrit en expression ; les valeurs d'une étape de base de données et
+  les arguments d'un appel, dont le tiroir ne lit pas encore le type de la même façon.
+  L'horloge en mots n'a pas de place : le moteur n'a pas de déclencheur cron, que la conception
+  repousse.
 - **Les actions d'une étape** (P11 C du grand test, le 7 décembre 2026) : une étape écrite en
   méthode qui fait plus d'une chose montre, sous sa ligne de la pile, une sous-ligne par action
   dans l'ordre de son code : chaque requête de la partie connue de Drizzle (Lire, Insérer, Mettre

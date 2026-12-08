@@ -2719,6 +2719,96 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
     );
   });
 
+  it("gives a field of the event its own control as a fixed value: yes or no, a value of its list, a date (P15)", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            kind: "event",
+            path: "apps/api/src/orders/events/shipping-failed.event.ts",
+            at: AT,
+            declaredAs: "shippingFailedEvent",
+            name: "shipping.failed",
+            fields: ["order_id", "retry", "reason", "on"],
+            schema: {
+              fields: [
+                { name: "order_id", type: "text", format: "uuid", code: "z.uuid()", at: AT },
+                { name: "retry", type: "boolean", code: "z.boolean()", at: AT },
+                {
+                  name: "reason",
+                  type: "enum",
+                  values: ["carrier", "address"],
+                  code: 'z.enum(["carrier", "address"])',
+                  at: AT,
+                },
+                { name: "on", type: "text", format: "date", code: "z.iso.date()", at: AT },
+              ],
+            },
+          },
+        ]),
+      ),
+    );
+    const { sent } = await emission();
+    const add = sent.getByRole("button", { name: "Ajouter un champ" });
+    // Named as the event names it: its control follows the name typed.
+    const named = async (field: string) => {
+      await add.click();
+      await sent.getByRole("combobox", { name: "Nom du champ" }).fill(field);
+      return sent.getByRole("group", { name: field, exact: true });
+    };
+
+    // A yes or no opens as one, neither given: a click writes it.
+    const retry = await named("retry");
+    await expect
+      .element(retry.getByRole("button", { name: "Valeur fixe" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(retry.getByRole("combobox", { name: "retry : son type" }))
+      .toHaveValue("boolean");
+    await expect
+      .element(retry.getByRole("button", { name: "Oui" }))
+      .toHaveAttribute("aria-pressed", "false");
+    await expect
+      .element(retry.getByRole("button", { name: "Non" }))
+      .toHaveAttribute("aria-pressed", "false");
+    expect(formats).toHaveLength(0);
+    await retry.getByRole("button", { name: "Non" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("retry: false");
+    expect(formats).toHaveLength(1);
+
+    // A list of values: its values to pick, the first one picked written.
+    const reason = await named("reason");
+    await expect
+      .element(reason.getByRole("combobox", { name: "reason : son type" }))
+      .toHaveValue("enum");
+    const choice = reason.getByRole("combobox", { name: "reason", exact: true });
+    await expect
+      .poll(() => [...choice.element().querySelectorAll("option")].map((option) => option.text))
+      .toEqual(["Choisir une valeur", "carrier", "address"]);
+    await choice.selectOptions("address");
+    await expect.poll(() => formats.at(-1), SOON).toContain('reason: "address"');
+    // Read back, it shows in its list.
+    await expect
+      .element(
+        sent
+          .getByRole("group", { name: "reason", exact: true })
+          .getByRole("combobox", { name: "reason", exact: true }),
+        SOON,
+      )
+      .toHaveValue("address");
+    expect(formats).toHaveLength(2);
+
+    // A text written as a day: a field of a date, written on Entrée.
+    const on = await named("on");
+    const day = on.getByLabelText("on", { exact: true });
+    await expect.element(day).toHaveAttribute("type", "date");
+    await day.fill("2026-12-08");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain('on: "2026-12-08"');
+    expect(formats).toHaveLength(3);
+  });
+
   it("refuses to add a field the object already has", async () => {
     const { sent } = await emission();
     await sent.getByRole("button", { name: "Ajouter un champ" }).click();

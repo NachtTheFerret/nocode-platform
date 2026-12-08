@@ -10,22 +10,14 @@ import {
   slugOf,
   workflowPathOf,
 } from "@repo/element-index";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Globe, Workflow, Zap } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
-import {
-  formatRepositoryFile,
-  getListDraftsQueryKey,
-  getReadDraftQueryKey,
-  getReadRepositoryTreeQueryOptions,
-  readDraft,
-  readRepositoryFile,
-  saveDrafts,
-  useReadElementIndex,
-} from "#src/api/generated/api";
+import { useReadElementIndex } from "#src/api/generated/api";
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
+import { saveCreation, settledFile, useNearestModule } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
@@ -33,46 +25,11 @@ import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
-import { draftQueue } from "#src/lib/draft-queue";
-import { fileName, folderOf } from "#src/lib/files";
+import { fileName } from "#src/lib/files";
 
 // « Nouveau workflow » (mockup V3-nouvel-element, lot 8 of the big test): its file in a folder of
 // an application, its class in the providers of the nearest module, and, for a request, its route
 // in the controller of that module, made when it has none. Saved as drafts, all or none.
-
-/** A file as the editor shows it: its draft, or else the file of the branch; null when neither. */
-async function readShown(projectId: string, branch: string, path: string) {
-  // Its draft is asked, not looked for in the list, which may not know it yet: written over the
-  // file of the branch, the draft would be lost.
-  try {
-    const draft = await readDraft(projectId, { branch, path });
-    // A draft that deletes the file: it is not there.
-    return draft.content === null
-      ? null
-      : { text: draft.content, base: draft.base, baseSha: draft.baseSha };
-  } catch (error) {
-    if ((error as { status?: number }).status !== 404) throw error;
-  }
-  try {
-    const file = await readRepositoryFile(projectId, { branch, path });
-    return file.encoding === "utf-8" && typeof file.content === "string"
-      ? { text: file.content, base: file.commit, baseSha: file.sha as string | null }
-      : null;
-  } catch (error) {
-    if ((error as { status?: number }).status === 404) return null;
-    throw error;
-  }
-}
-
-/** `apps/api/src/orders` gives `apps/api/src` and the folders up to it, the nearest first. */
-function foldersUpToSource(folder: string) {
-  const root = /^apps\/[^/]+\/src(?=\/|$)/.exec(folder)?.[0];
-  if (root === undefined) return { root, folders: [] };
-  const folders: string[] = [];
-  for (let at = folder; at !== root; at = folderOf(at)) folders.push(at);
-  folders.push(root);
-  return { root, folders };
-}
 
 export function NewWorkflowDialog({
   projectId,
@@ -120,8 +77,13 @@ export function NewWorkflowDialog({
     { query: { enabled: open, staleTime: 30_000 } },
   );
   const elements = index.data?.elements ?? [];
-  const { root, folders } = foldersUpToSource(folder);
-  const app = root?.slice(0, -"/src".length);
+  const { app, entries, modulePath, module, placeProblem } = useNearestModule({
+    projectId,
+    branch,
+    folder,
+    open,
+    nothing: "rien ne fournirait le workflow",
+  });
   const inApp = (path: string) => app !== undefined && path.startsWith(`${app}/`);
   const workflows = elements.flatMap((element) => (element.kind === "workflow" ? [element] : []));
   // The events of its application: the engine of an application knows only its own.
@@ -144,36 +106,6 @@ export function NewWorkflowDialog({
     .toSorted((a, b) => a.name.localeCompare(b.name));
   const event = events.find((known) => known.name === eventName) ?? events[0];
 
-  // The nearest module, from the folder up to the source of its application, by the trees the
-  // explorer reads too: in a folder, the module named after it, or else the first.
-  const trees = useQueries({
-    queries: folders.map((path) =>
-      getReadRepositoryTreeQueryOptions(
-        projectId,
-        { branch, path },
-        { query: { enabled: open, staleTime: 30_000 } },
-      ),
-    ),
-  });
-  const treesFailed = trees.some((tree) => tree.data === undefined && tree.isError);
-  const treesRead = trees.every((tree) => tree.data !== undefined);
-  let modulePath: string | undefined;
-  for (const [at, tree] of trees.entries()) {
-    const modules = (tree.data?.entries ?? []).filter(
-      (entry) => entry.type === "file" && entry.name.endsWith(".module.ts"),
-    );
-    const own = `${fileName(folders[at]!)}.module.ts`;
-    const found = modules.find((entry) => entry.name === own) ?? modules[0];
-    if (found) {
-      modulePath = found.path;
-      break;
-    }
-  }
-  const module = useQuery({
-    queryKey: ["new-workflow-module", projectId, branch, modulePath],
-    queryFn: () => readShown(projectId, branch, modulePath!),
-    enabled: open && modulePath !== undefined,
-  });
   const controller =
     trigger === "http" && module.data && modulePath
       ? controllerOf({ path: modulePath, text: module.data.text })
@@ -201,26 +133,13 @@ export function NewWorkflowDialog({
         )
       : undefined;
 
-  // What stops it wherever it goes in this folder: said at once.
-  const placeProblem =
-    root === undefined
-      ? "Choisissez dans l'explorateur un dossier d'une application : apps/<application>/src, ou un dossier en dessous."
-      : treesFailed
-        ? "Les dossiers au-dessus de celui-ci n'ont pas pu se lire : rouvrez la fenêtre."
-        : treesRead && modulePath === undefined
-          ? `Aucun module NestJS dans ${folder} ni au-dessus, jusqu'à ${root} : rien ne fournirait le workflow.`
-          : module.isError
-            ? `${modulePath} n'a pas pu se lire : ${repositoryRefusal(module.error)}`
-            : module.data === null
-              ? `${modulePath} ne se lit pas : un brouillon le supprime, ou ce n'est pas du texte.`
-              : undefined;
   // What the fields say wrong: once Créer was asked.
   const problem =
     trigger === "event" && event === undefined
       ? "Cette application n'a aucun événement : choisissez Requête HTTP."
       : (checkNewWorkflow(workflow) ??
         (takenBy ? `Le slug ${slug} est déjà celui de ${takenBy.path}.` : undefined) ??
-        ((trees[0]?.data?.entries ?? []).some((entry) => entry.path === file) ||
+        ((entries ?? []).some((entry) => entry.path === file) ||
         drafts.drafts.some((draft) => draft.path === file)
           ? `${fileName(file)} existe déjà dans ce dossier.`
           : undefined) ??
@@ -249,15 +168,12 @@ export function NewWorkflowDialog({
     try {
       // Read again as they are now, once what their panes save is saved: the module may have
       // changed since the window opened, and a save landing after would write over the new list.
-      const moduleQueue = draftQueue(projectId, branch, modulePath);
-      await moduleQueue.idle();
-      // A save of the module that waits to be tried again would write over the new list once it
-      // lands: nothing is created before it does.
-      if (moduleQueue.unsaved()) {
-        setFailure(`Le brouillon de ${modulePath} n'est pas enregistré : rien n'est créé avant.`);
+      const moduleSettled = await settledFile(projectId, branch, modulePath);
+      if ("failure" in moduleSettled) {
+        setFailure(moduleSettled.failure);
         return;
       }
-      const moduleNow = await readShown(projectId, branch, modulePath);
+      const moduleNow = moduleSettled.shown;
       if (!moduleNow) {
         setFailure(`${modulePath} ne se lit plus : rien n'est créé.`);
         return;
@@ -268,15 +184,12 @@ export function NewWorkflowDialog({
         setFailure(place.refused);
         return;
       }
-      if (place) {
-        const controllerQueue = draftQueue(projectId, branch, place.path);
-        await controllerQueue.idle();
-        if (controllerQueue.unsaved()) {
-          setFailure(`Le brouillon de ${place.path} n'est pas enregistré : rien n'est créé avant.`);
-          return;
-        }
+      const controllerSettled = place && (await settledFile(projectId, branch, place.path));
+      if (controllerSettled && "failure" in controllerSettled) {
+        setFailure(controllerSettled.failure);
+        return;
       }
-      const controllerNow = place ? await readShown(projectId, branch, place.path) : null;
+      const controllerNow = controllerSettled ? controllerSettled.shown : null;
       const created = createWorkflow(
         workflow,
         { path: modulePath, text: moduleNow.text },
@@ -291,37 +204,14 @@ export function NewWorkflowDialog({
         ...(place && controllerNow ? [[place.path, controllerNow] as const] : []),
       ]);
       // Formatted as the project formats its files, as a visual edit is.
-      const formatted = await Promise.all(
-        created.files.map(async (written) => {
-          const { content } = await formatRepositoryFile(projectId, {
-            branch,
-            path: written.path,
-            content: written.text,
-          });
-          return { ...written, text: content };
-        }),
-      );
-      const saved = await saveDrafts(projectId, {
+      await saveCreation({
+        projectId,
         branch,
-        drafts: formatted.map((written) => {
-          const base = read.get(written.path);
-          // A file it adds starts from the head the drafts were listed at: the server refuses it
-          // if the branch has it since.
-          return written.added || !base
-            ? { path: written.path, content: written.text, base: drafts.head, baseSha: null }
-            : { path: written.path, content: written.text, base: base.base, baseSha: base.baseSha };
-        }),
+        drafts,
+        files: created.files,
+        read,
+        queryClient,
       });
-      for (const draft of saved.drafts) {
-        queryClient.setQueryData(
-          getReadDraftQueryKey(projectId, { branch, path: draft.path }),
-          draft,
-        );
-      }
-      await queryClient.invalidateQueries({
-        queryKey: getListDraftsQueryKey(projectId, { branch }),
-      });
-      void queryClient.invalidateQueries({ queryKey: ["new-workflow-module"] });
       reset();
       onCreated(created.files[0]!.path);
     } catch (error) {

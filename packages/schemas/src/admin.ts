@@ -44,6 +44,8 @@ export const ADMIN_FEATURES = [
   "meta.branch",
   // Revision 5: the test mode, in development (`meta.test`, `/admin/v1/test`).
   "test",
+  // Revision 6: the data, the tables of the code read and written (`/admin/v1/tables`).
+  "tables",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -317,3 +319,73 @@ export const adminTestAnswerSchema = z.object({
 export type AdminBreakpoint = z.infer<typeof adminBreakpointSchema>;
 export type AdminEmission = z.infer<typeof adminEmissionSchema>;
 export type AdminTestAnswer = z.infer<typeof adminTestAnswerSchema>;
+
+/** Revision 6: how a filter of the rows compares a column with its value. */
+export const ROW_FILTER_OPS = [
+  "eq",
+  "ne",
+  "lt",
+  "lte",
+  "gt",
+  "gte",
+  "contains",
+  "null",
+  "notNull",
+] as const;
+export type RowFilterOp = (typeof ROW_FILTER_OPS)[number];
+
+/** Revision 6: at most this many rows in a page, or deleted at once. */
+export const MAX_ROWS = 100;
+
+export const adminTableColumnSchema = z.object({
+  name: z.string(),
+  /** Its type in Postgres: `uuid`, `integer`, `timestamp with time zone`… */
+  type: z.string(),
+  notNull: z.boolean(),
+  hasDefault: z.boolean(),
+  primaryKey: z.boolean(),
+});
+
+export const adminTableSchema = z.object({
+  name: z.string(),
+  columns: z.array(adminTableColumnSchema),
+  /** The columns of its primary key: none, and its rows are read only. */
+  primaryKey: z.array(z.string()),
+  foreignKeys: z.array(
+    z.object({
+      columns: z.array(z.string()),
+      table: z.string(),
+      foreignColumns: z.array(z.string()),
+    }),
+  ),
+});
+
+/** Revision 6: the tables of the code of the project, and whether their rows may be written. */
+export const adminTablesSchema = z.object({
+  writes: z.boolean(),
+  tables: z.array(adminTableSchema),
+});
+
+/** A row as plain JSON, by column: a date as text, a bigint as its digits. */
+export const adminRowValuesSchema = z.record(z.string(), z.unknown());
+
+export const adminRowsSchema = z.object({
+  rows: z.array(adminRowValuesSchema),
+  /** How many rows the filters keep, in all the pages. */
+  total: z.int().min(0),
+});
+
+export const adminRowSchema = z.object({ row: adminRowValuesSchema });
+
+export const adminDeletedSchema = z.object({ deleted: z.int().min(0) });
+
+export const rowFilterSchema = z.object({
+  column: z.string().min(1),
+  op: z.enum(ROW_FILTER_OPS),
+  value: z.unknown().optional(),
+});
+
+export type AdminTables = z.infer<typeof adminTablesSchema>;
+export type AdminTable = z.infer<typeof adminTableSchema>;
+export type AdminRows = z.infer<typeof adminRowsSchema>;
+export type RowFilter = z.infer<typeof rowFilterSchema>;

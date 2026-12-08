@@ -4230,6 +4230,72 @@ ${shape}
     expect(formats).toHaveLength(written);
   });
 
+  it("writes « Sans doublon » on a list of texts and takes it off, and on no list of objects (G3)", async () => {
+    const { screen, fields } = await chargeWith(`  tags: z.array(z.string()).min(1),
+  lines: z.array(z.object({ sku: z.string() })),`);
+    await fields.getByRole("button", { name: "Contraintes de tags" }).click();
+    const tags = screen.getByRole("dialog", { name: "Contraintes · tags" });
+    await tags.getByRole("checkbox", { name: "Sans doublon" }).click();
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'tags: z.array(z.string()).min(1).refine((items) => new Set(items).size === items.length, "Expected no duplicates"),',
+      );
+    await expect
+      .element(fields.getByRole("row", { name: /^tags/ }).getByText("sans doublon"), SOON)
+      .toBeVisible();
+    await expect.element(tags.getByRole("checkbox", { name: "Sans doublon" })).toBeChecked();
+    await tags.getByRole("checkbox", { name: "Sans doublon" }).click();
+    await expect.poll(() => formats.at(-1), SOON).toContain("tags: z.array(z.string()).min(1),");
+    await expect
+      .element(fields.getByRole("row", { name: /^tags/ }).getByText("sans doublon"), SOON)
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    // Two objects are two to `new Set`, whatever they hold: the list has its bounds only.
+    await fields.getByRole("button", { name: "Contraintes de lines" }).click();
+    const lines = screen.getByRole("dialog", { name: "Contraintes · lines" });
+    await expect.element(lines.getByRole("textbox", { name: "Éléments min." })).toBeVisible();
+    await expect
+      .element(lines.getByRole("checkbox", { name: "Sans doublon" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("bounds a date after and before a day or a moment, and says a date it cannot write (G3)", async () => {
+    const { screen, fields } = await chargeWith("  ship_on: z.date(),");
+    await fields.getByRole("button", { name: "Contraintes de ship_on" }).click();
+    const popover = screen.getByRole("dialog", { name: "Contraintes · ship_on" });
+    await popover.getByRole("textbox", { name: "Après" }).fill("2026-01-01");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('ship_on: z.date().min(new Date("2026-01-01")),');
+    await expect.element(fields.getByText("≥ 2026-01-01"), SOON).toBeVisible();
+
+    // Said in the popover, and nothing written.
+    const written = formats.length;
+    await popover.getByRole("textbox", { name: "Avant" }).fill("2025-12-31");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(popover.getByText("La date « Après » dépasse la date « Avant »."), SOON)
+      .toBeVisible();
+    await popover.getByRole("textbox", { name: "Avant" }).fill("31/12/2026");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(popover.getByText("Une date s'écrit 2026-01-31, ou 2026-01-31T09:00:00Z."), SOON)
+      .toBeVisible();
+    expect(formats).toHaveLength(written);
+
+    await popover.getByRole("textbox", { name: "Avant" }).fill("2026-12-31T18:00:00Z");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(
+        'ship_on: z.date().min(new Date("2026-01-01")).max(new Date("2026-12-31T18:00:00Z")),',
+      );
+    await expect.element(fields.getByText("≤ 2026-12-31T18:00:00Z"), SOON).toBeVisible();
+  });
+
   it("says why a constraint cannot be written, and writes nothing (G3)", async () => {
     const { screen, fields } = await chargeWith(`  amount_cents: z.int().min(1).max(500),
   gift: z.boolean(),`);

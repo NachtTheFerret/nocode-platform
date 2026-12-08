@@ -1,5 +1,10 @@
 import { Popover } from "@base-ui/react/popover";
-import { constraintsOf, type FieldConstraints, type SchemaField } from "@repo/element-index";
+import {
+  constraintsOf,
+  type FieldConstraints,
+  type SchemaField,
+  UNIQUE_TYPES,
+} from "@repo/element-index";
 import { Plus, SlidersHorizontal, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 
@@ -30,6 +35,7 @@ export function constrainable(field: SchemaField) {
   return (
     field.type === "text" ||
     field.type === "number" ||
+    field.type === "date" ||
     (field.type === "enum" && field.values !== undefined) ||
     field.array === true
   );
@@ -68,6 +74,17 @@ function withValue<Key extends keyof FieldConstraints>(
 ): FieldConstraints {
   const { [key]: _old, ...rest } = constraints;
   return value === undefined ? rest : { ...rest, [key]: value };
+}
+
+/** The constraints with `value` for `key` of their list; without the list when it has none left. */
+function withItem<Key extends keyof NonNullable<FieldConstraints["items"]>>(
+  constraints: FieldConstraints,
+  key: Key,
+  value: NonNullable<FieldConstraints["items"]>[Key] | undefined,
+): FieldConstraints {
+  const { [key]: _old, ...rest } = constraints.items ?? {};
+  const next = value === undefined ? rest : { ...rest, [key]: value };
+  return withValue(constraints, "items", Object.keys(next).length > 0 ? next : undefined);
 }
 
 /** A constraint that is there or not (« Entier »): a checkbox, written when it changes. */
@@ -222,14 +239,11 @@ function ConstraintsForm({
       withValue(current, side, value === undefined ? undefined : { value }),
     );
   };
-  const items = (side: "min" | "max") => (text: string) => {
-    const value = countTyped(text);
-    return write((current) => {
-      const { [side]: _old, ...rest } = current.items ?? {};
-      const next = value === undefined ? rest : { ...rest, [side]: value };
-      return withValue(current, "items", Object.keys(next).length > 0 ? next : undefined);
-    });
-  };
+  const items = (side: "min" | "max") => (text: string) =>
+    write((current) => withItem(current, side, countTyped(text)));
+  // A date as typed: the writer says one it cannot write.
+  const date = (side: "after" | "before") => (text: string) =>
+    write((current) => withValue(current, side, text.trim() === "" ? undefined : text.trim()));
   // A strict bound reads as its value; one typed is inclusive.
   const strict = (side: "min" | "max") =>
     field[side]?.exclusive ? (side === "min" ? "Exclu (>)" : "Exclu (<)") : undefined;
@@ -323,6 +337,31 @@ function ConstraintsForm({
           />
         </>
       )}
+      {/* One under the other: a moment with its offset is wider than half the popover. */}
+      {field.type === "date" && (
+        <>
+          <SettingField
+            label="Après"
+            value={field.after}
+            placeholder="2026-01-31"
+            mono
+            disabled={disabled}
+            onCommit={date("after")}
+          />
+          <SettingField
+            label="Avant"
+            value={field.before}
+            placeholder="2026-12-31"
+            mono
+            disabled={disabled}
+            onCommit={date("before")}
+          />
+          <p className="text-xs text-muted-foreground">
+            Dates incluses. Un moment s'écrit avec son fuseau :{" "}
+            <span className="font-mono whitespace-nowrap">2026-01-31T09:00:00Z</span>.
+          </p>
+        </>
+      )}
       {field.type === "enum" && field.values && (
         <Values values={field.values} disabled={disabled} write={write} />
       )}
@@ -345,6 +384,17 @@ function ConstraintsForm({
             onCommit={items("max")}
           />
         </Bounds>
+      )}
+      {/* `new Set` tells two dates or two objects apart even when they hold the same. */}
+      {field.array && UNIQUE_TYPES.has(field.type) && (
+        <CheckboxSetting
+          label="Sans doublon"
+          checked={field.items?.unique === true}
+          disabled={disabled}
+          onChoose={(unique) =>
+            write((current) => withItem(current, "unique", unique ? true : undefined))
+          }
+        />
       )}
       {field.rules && (
         <section aria-label="Contraintes en code" className="flex flex-col gap-1">

@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { setProperty } from "./edit-options";
 import { fieldAt, leadOf } from "./edit-schema";
-import { IDENTIFIER, quoted, refuse, same, type Writer } from "./edit-writer";
+import { IDENTIFIER, quoted, refuse, same, type Writer, written } from "./edit-writer";
 import { constants, settingOf } from "./read-file";
 import { apply, chainOf, type Method, type Read, readOf, shapeOf } from "./schema-fields";
 import { argumentsOf, type Source } from "./syntax";
@@ -10,7 +10,7 @@ import { calleeOf } from "./workflow";
 
 // The fields of a zod schema as a field table changes them (G3: the payload of an event, the input
 // of a workflow): one added, renamed, given another type, made a list or one that may be left
-// out, or taken off. As the writer of constraints (edit-schema.ts), it reads the field as the
+// out, documented, or taken off. As the writer of constraints (edit-schema.ts), it reads the field as the
 // reader does, and changes only what says what changes: the rest of its zod stays as written.
 
 /** The types a field table gives a field: those the reader reads, but code. */
@@ -41,6 +41,8 @@ export type FieldEdit =
   | ({ kind: "field-type"; type: FieldKind; values?: string[] } & FieldAt)
   | ({ kind: "field-array"; array: boolean } & FieldAt)
   | ({ kind: "field-optional"; optional: boolean } & FieldAt)
+  /** Its documentation, `.describe("…")`: taken off when there is no text. */
+  | ({ kind: "field-describe"; description: string } & FieldAt)
   | ({ kind: "field-remove" } & FieldAt);
 
 /** The constructor of each type, as zod 4 writes it. */
@@ -95,6 +97,9 @@ export function editField(writer: Writer, edit: FieldEdit) {
       break;
     case "field-optional":
       setOptional(writer, edit, edit.optional);
+      break;
+    case "field-describe":
+      describeField(writer, edit, edit.description);
       break;
   }
 }
@@ -391,4 +396,38 @@ function setOptional(writer: Writer, field: FieldAt, optional: boolean) {
   const optionals = own.filter((method) => method.name === "optional");
   if (optionals.length === 0) refuse(IN_CODE);
   for (const method of optionals) writer.change(method.from, method.to, "");
+}
+
+/**
+ * Writes the documentation of a field: the text of the `.describe(…)` it has, else a new one at
+ * the end of its zod, after how it is given; with no text, each of them taken off, that of what a
+ * list holds too. Refused when the code gives it otherwise than as a text.
+ */
+function describeField(writer: Writer, field: FieldAt, description: string) {
+  const { source } = writer;
+  const { read, chain, value, list } = anatomyOf(writer, field);
+  const text = description.replace(/\r\n?/g, "\n").trim();
+  if (text === (read.description ?? "") && read.descriptionCode === undefined) return;
+  // In the order zod reads them: what a list written `z.array(…)` holds first.
+  const methods = list?.wraps ? [...value.chain.methods, ...chain.methods] : chain.methods;
+  const describes = methods.filter((method) => method.name === "describe");
+  if (
+    methods.some((method) => method.name === "meta") ||
+    describes.some((method) => source.string(method.args[0]) === undefined)
+  ) {
+    refuse("Sa documentation est écrite en code : elle se change dans la vue Code.");
+  }
+  const last = describes.at(-1);
+  if (text === "") {
+    for (const method of describes) writer.change(method.from, method.to, "");
+    return;
+  }
+  const argument = last?.args[0];
+  if (argument) {
+    writer.change(argument.from, argument.to, written(text));
+    return;
+  }
+  const end = chain.methods.at(-1);
+  const at = end?.to ?? chain.call.to;
+  writer.change(at, at, `${end ? leadOf(end, source) : ""}.describe(${written(text)})`);
 }

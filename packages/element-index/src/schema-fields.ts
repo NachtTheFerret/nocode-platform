@@ -186,9 +186,16 @@ export function apply(read: Read, method: Method, source: Source): "read" | "rul
       read.optional = true;
       read.defaultCode = first ? source.of(first) : "";
       return "read";
-    case "describe":
+    case "describe": {
+      // Its documentation, not a constraint: the last one, as zod keeps it.
+      const text = source.string(first);
+      delete read.description;
+      delete read.descriptionCode;
+      if (text !== undefined) read.description = text;
+      else if (first) read.descriptionCode = source.of(first);
+      return "read";
+    }
     case "meta":
-      // Its documentation, not a constraint.
       return "read";
     case "array":
       if (read.array || read.optional) return "rule";

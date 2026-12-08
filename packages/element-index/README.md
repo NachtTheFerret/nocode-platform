@@ -303,6 +303,25 @@ Le plan garde aussi, dans `asCode`, le texte d'un réglage écrit autrement que 
 (une constante, un nombre de millisecondes, un gabarit, une variable) : les essais et le délai
 d'une étape, la durée d'un Dormir, le délai d'une attente, le code et le message d'un Échouer.
 
+**Les contraintes d'un champ zod** (`edit-schema.ts`, G3 du grand test) :
+la modification `constraints` d'`editWorkflow` écrit dans le zod d'un champ, tel que
+`schema-fields.ts` le lit, les contraintes que donne le popover « Contraintes · champ »
+(`constraintsOf(field)` donne celles du champ lu), dans un fichier d'événement comme de workflow ;
+`editFieldConstraints(path, text, { at, code, constraints })` rend aussi le zod du champ après
+elle. Il rejoue le lecteur méthode par méthode pour savoir laquelle dit quelle
+contrainte, et ne change que celles dont la valeur change : un message (`.min(1, "Au moins un")`),
+une règle en code, l'ordre et les lignes restent. Une contrainte nouvelle va après les autres,
+avant `.array()`, `.optional()`, `.default(…)`, `.describe(…)` et ce qui change le type. Comme zod
+4 (4.6.7), un format s'écrit par son constructeur (`z.email()`, `z.iso.date()`, `z.ipv4()` pour
+une adresse IP), un entier par `z.int()` (`.int()` sur un `z.coerce.number()`, que zod n'a pas en
+entier), une borne dans la méthode que le code emploie déjà (`.gte`, `.gt`), une borne stricte à
+zéro par `.positive()` ou `.negative()`. Il refuse, avec sa raison, des contraintes qu'aucun code
+ne tient (un minimum au-delà du maximum, une longueur négative, un motif qui n'est pas une
+expression régulière…), une contrainte que le type n'a pas, et ce qu'il n'écrit pas : un champ en
+code, `z.optional(…)`, un format sur `z.coerce`, `z.int32()` ou `z.uint32()` rendus non entiers
+(ils bornent aussi le nombre), des valeurs qui ne sont pas écrites telles quelles, un champ dont le
+code a changé depuis sa lecture.
+
 ## Ce qu'il ne lit pas encore
 
 Le détail des opérations dans une étape (le Drizzle d'une lecture ou d'une écriture) : il viendra

@@ -44,7 +44,9 @@ export {
   type DbConditionInput,
   type Edit,
   type EditResult,
+  editFieldConstraints,
   editWorkflow,
+  type FieldEditResult,
   freeNamed,
   type FieldsIn,
   type Imported,
@@ -56,6 +58,7 @@ export {
   type WorkflowEdit,
 } from "./edit";
 export { blockCode, methodCode } from "./edit-code";
+export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";
 export { combine, indexProject, resolveImport } from "./project";
 export { kindOfPath, readFile } from "./read-file";
 export { type KnownElement, resolveWorkflow, tableOf } from "./resolve";

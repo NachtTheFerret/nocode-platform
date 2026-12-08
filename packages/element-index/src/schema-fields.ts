@@ -12,7 +12,9 @@ import { calleeOf } from "./workflow";
  * What the reader reads of a schema; the field gives it its name, its code and its place. An
  * object holds its fields until they are laid flat after it.
  */
-type Read = Omit<SchemaField, "name" | "parent" | "code" | "at"> & { fields?: SchemaField[] };
+export type Read = Omit<SchemaField, "name" | "parent" | "code" | "at"> & {
+  fields?: SchemaField[];
+};
 
 /** The constructors of a text, by their zod name, and the format each says. */
 const TEXT: Record<string, string | undefined> = {
@@ -32,7 +34,7 @@ const TEXT: Record<string, string | undefined> = {
 };
 
 /** Formats of a text with no word of their own in the editor: they keep their zod name. */
-const OTHER_FORMATS = new Set([
+export const OTHER_FORMATS = new Set([
   "cuid",
   "cuid2",
   "ulid",
@@ -103,18 +105,21 @@ function zodNames(source: Source) {
 }
 
 /** A method called on a schema: `.min(1)`. */
-interface Method {
+export interface Method {
   name: string;
   args: SyntaxNode[];
   /** As written, from its dot. */
   code: string;
+  /** Where it is, from the end of what it is called on (its dot, and any line before) to its end. */
+  from: number;
+  to: number;
 }
 
 /**
  * The constructor a schema starts from, and the methods called on it, in the order of the code:
  * `z.int().min(1)` is `int` then `min`. `coerce` is left out: `z.coerce.number()` is a number.
  */
-function chainOf(node: SyntaxNode, source: Source) {
+export function chainOf(node: SyntaxNode, source: Source) {
   const methods: Method[] = [];
   let call: SyntaxNode | null = node;
   while (call?.name === "CallExpression") {
@@ -123,12 +128,14 @@ function chainOf(node: SyntaxNode, source: Source) {
     if (!callee || !object || object.name !== "CallExpression") {
       // `z.int`, `z.iso.datetime`: the namespace, then the constructor.
       const path = source.path(callee);
-      if (!path || path.length < 2 || !zodNames(source).has(path[0] ?? "")) return undefined;
+      if (!callee || !path || path.length < 2 || !zodNames(source).has(path[0] ?? "")) {
+        return undefined;
+      }
       const head = path
         .slice(1)
         .join(".")
         .replace(/^coerce\./, "");
-      return { head, args: argumentsOf(call), methods: methods.toReversed() };
+      return { head, callee, call, args: argumentsOf(call), methods: methods.toReversed() };
     }
     const name = callee.lastChild;
     if (name?.name !== "PropertyName") return undefined;
@@ -136,6 +143,8 @@ function chainOf(node: SyntaxNode, source: Source) {
       name: source.of(name),
       args: argumentsOf(call),
       code: source.text.slice(object.to, call.to).trim(),
+      from: object.to,
+      to: call.to,
     });
     call = object;
   }
@@ -164,7 +173,7 @@ function ruleOf(method: Method, source: Source): CodeRule {
  * Reads a method as a constraint of what is read so far: `read` when it is one, `rule` when it is
  * not (a rule in code), `unread` when the fields read would be wrong (`.extend(…)`).
  */
-function apply(read: Read, method: Method, source: Source): "read" | "rule" | "unread" {
+export function apply(read: Read, method: Method, source: Source): "read" | "rule" | "unread" {
   const [first] = method.args;
   const value = numberOf(first, source);
   switch (method.name) {
@@ -311,7 +320,7 @@ function startOf(head: string, args: SyntaxNode[], source: Source): Read | undef
 }
 
 /** A schema read: its type, then the constraints its methods add, in the order of the code. */
-function readOf(node: SyntaxNode, source: Source): Read | undefined {
+export function readOf(node: SyntaxNode, source: Source): Read | undefined {
   const chain = chainOf(node, source);
   if (!chain) return undefined;
   const read = startOf(chain.head, chain.args, source);

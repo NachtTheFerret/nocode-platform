@@ -4,6 +4,7 @@ import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
 import { removePart } from "./edit-remove";
 import { renamePart } from "./edit-rename";
+import { constrainField, type FieldConstraintsEdit } from "./edit-schema";
 import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
@@ -119,6 +120,8 @@ export type Edit =
    */
   | ({ kind: "method"; code: string } & PartAt)
   | { kind: "insert"; place: PartPlace; part: NewPart }
+  /** The constraints of a field of a zod schema, as the popover « Contraintes · champ » sets them. */
+  | ({ kind: "constraints" } & FieldConstraintsEdit)
   | ValueEdit
   | DatabaseEdit
   | WorkflowEdit;
@@ -310,6 +313,9 @@ function make(writer: Writer, edit: Edit) {
     case "workflow-event":
       editWorkflowSetting(writer, edit);
       break;
+    case "constraints":
+      constrainField(writer, edit);
+      break;
     default:
       editSetting(writer, edit);
   }
@@ -330,6 +336,28 @@ export function editWorkflow(path: string, text: string, edit: Edit): EditResult
     console.error(error);
     return { refused: "Cette modification ne peut pas se faire ici : faites-la dans la vue Code." };
   }
+}
+
+/** The changes, and the zod of the field they give; or why it cannot be written, in French. */
+export type FieldEditResult = { changes: TextChange[]; code: string } | { refused: string };
+
+/**
+ * Writes the constraints of a field of a zod schema in the text of its file (G3), as
+ * {@link editWorkflow} does, and gives the field's zod after them: what the popover shows.
+ */
+export function editFieldConstraints(
+  path: string,
+  text: string,
+  edit: FieldConstraintsEdit,
+): FieldEditResult {
+  const result = editWorkflow(path, text, { kind: "constraints", ...edit });
+  if ("refused" in result) return result;
+  const grown = result.changes.reduce(
+    (sum, change) => sum + change.insert.length - (change.to - change.from),
+    0,
+  );
+  const after = applyChanges(text, result.changes);
+  return { ...result, code: after.slice(edit.at, edit.at + edit.code.length + grown) };
 }
 
 /**

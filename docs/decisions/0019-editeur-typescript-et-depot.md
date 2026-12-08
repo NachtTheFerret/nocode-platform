@@ -278,7 +278,13 @@ accepté de le dire ainsi.
     `new Set` tient deux dates ou deux objets pour différents même quand ils disent la même chose.
     « Après » et « Avant » par rapport à un autre champ, que la maquette évoque, demanderaient un
     `.refine` sur l'objet entier : ils restent à la vue Code.
-    Les règles en code s'y lisent, et se changent dans la vue Code. Chaque champ se change dans sa
+    Les règles en code s'y changent aussi (le 8 décembre 2026, « Contraintes en code ») : une
+    règle qui ne fait que vérifier, `.refine` ou `.superRefine`, montre sa vérification en code et
+    le message d'un `.refine`, chacun écrit à sa place, et « Retirer » l'enlève ; « Contrainte en
+    code » ajoute un `.refine` au champ, et « Contrainte sur l'ensemble », sous le tableau, au
+    schéma. Une règle se reconnaît à sa place et à son code tels qu'ils ont été lus : changée
+    depuis, elle est refusée. Une règle qui change la valeur (`.trim()`, `.transform(…)`) se lit en
+    code et reste à la vue Code, comme un message donné en code. Chaque champ se change dans sa
     ligne (le 8 décembre 2026) : son nom dans un champ, écrit quand il est quitté ; son type dans
     une liste (texte, nombre, booléen, date, liste de valeurs, qui demande d'abord sa première
     valeur, objet) ; Tableau et Facultatif en cases ; « Retirer ». « Ajouter un champ » écrit un

@@ -2,9 +2,20 @@ import type { SyntaxNode } from "@lezer/common";
 
 import { applyChanges } from "./edit";
 import { syncImports } from "./edit-imports";
-import { indentOf, quoted, Refusal, refuse, Writer } from "./edit-writer";
+import {
+  addToModule,
+  aliasOf,
+  APP_SOURCE,
+  camel,
+  edited,
+  imported,
+  listOf,
+  moduleIn,
+  pascal,
+} from "./edit-module";
+import { quoted, Refusal, refuse, Writer } from "./edit-writer";
 import { resolveImport } from "./places";
-import { classes, decoratorSettings, importsOf } from "./read-file";
+import { classes, importsOf } from "./read-file";
 import { children } from "./syntax";
 
 // A new workflow, written where the project's conventions want it (V3-nouvel-element, lot 8 of
@@ -52,7 +63,6 @@ export interface ControllerPlace {
 
 /** As the engine wants a slug: `notify-carrier`. */
 const SLUG = /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
-const APP_SOURCE = /^(apps\/[^/]+)\/src(?:\/|$)/;
 const DECORATOR = "#src/workflows/workflow.decorator";
 const WORKFLOWS = "#src/workflows/workflows.module";
 const NEST = "@nestjs/common";
@@ -73,16 +83,6 @@ export function slugOf(name: string) {
     .replace(/-+$/, "");
 }
 
-const words = (slug: string) => slug.split("-").filter((word) => word !== "");
-const pascal = (slug: string) =>
-  words(slug)
-    .map((word) => word[0]!.toUpperCase() + word.slice(1))
-    .join("");
-const camel = (slug: string) => {
-  const name = pascal(slug);
-  return name[0]!.toLowerCase() + name.slice(1);
-};
-
 /** The names the file of a new workflow declares. */
 export function namesOf(slug: string) {
   return {
@@ -95,14 +95,6 @@ export function namesOf(slug: string) {
 /** The file of a new workflow. */
 export const workflowPathOf = (workflow: Pick<NewWorkflow, "folder" | "slug">) =>
   `${workflow.folder}/${workflow.slug}.workflow.ts`;
-
-/** How a file of an application imports another of it: `#src/orders/orders.controller`. */
-function aliasOf(path: string) {
-  const root = APP_SOURCE.exec(path)?.[1];
-  return root === undefined
-    ? undefined
-    : `#src/${path.slice(`${root}/src/`.length, -".ts".length)}`;
-}
 
 /** Why a new workflow cannot be written as given, or nothing. */
 export function checkNewWorkflow(workflow: NewWorkflow): string | undefined {
@@ -195,37 +187,6 @@ function workflowSource(workflow: NewWorkflow) {
   ].join("\n");
 }
 
-/** The class decorated with `@Module` in a file, and the object it is given. */
-function moduleIn(writer: Writer) {
-  for (const declared of classes(writer.source)) {
-    const decorator = decoratorSettings(declared.decorators, "Module", writer.source);
-    if (!decorator) continue;
-    const { object } = decorator;
-    if (object?.name !== "ObjectExpression") {
-      refuse(
-        "Les réglages de ce module ne sont pas un objet écrit : ajoutez le workflow dans la vue Code.",
-      );
-    }
-    if (object.getChildren("Property").some((property) => property.firstChild?.name === "Spread")) {
-      refuse("Ce module est écrit avec « ... » : ajoutez le workflow dans la vue Code.");
-    }
-    return { className: declared.name, object, settings: decorator.settings };
-  }
-  return refuse("Ce fichier n'a pas de classe @Module.");
-}
-
-/** The names of a list of a module (`providers: [A, B]`), refused when it is not one written. */
-function listOf(writer: Writer, list: SyntaxNode | undefined, key: string) {
-  if (list === undefined) return [];
-  const items = children(list);
-  if (list.name !== "ArrayExpression" || items.some((item) => item.name !== "VariableName")) {
-    refuse(
-      `Les ${key} de ce module ne sont pas une liste de classes : ajoutez le workflow dans la vue Code.`,
-    );
-  }
-  return items.map((item) => writer.source.of(item));
-}
-
 /** Where the module's own controller goes when it has none: `orders.module.ts` gives `orders.controller.ts`. */
 function ownController(modulePath: string, moduleClass: string | undefined) {
   const base = modulePath.replace(/\.module\.ts$/, "");
@@ -269,73 +230,6 @@ export function controllerOf(module: {
 function unitOf(text: string) {
   const indent = /^([ \t]+)\S/m.exec(text)?.[1];
   return indent !== undefined && indent.length <= 8 ? indent : "  ";
-}
-
-/**
- * Adds `item` after the last item of a list or an object (`[A, B]`, `{ a, b }`), on a line of its
- * own when they are one per line, its comma as theirs: before the closing bracket of an empty one.
- */
-function append(writer: Writer, list: SyntaxNode, items: readonly SyntaxNode[], item: string) {
-  const last = items.at(-1);
-  if (!last) {
-    const open = list.firstChild!;
-    writer.change(open.to, open.to, item);
-    return;
-  }
-  const comma = last.nextSibling?.name === "," ? last.nextSibling : undefined;
-  const lineOfLast = writer.lineAt(last.from);
-  const oneLine = writer.lineAt(list.from).from === lineOfLast.from;
-  if (oneLine) {
-    writer.change(last.to, last.to, `, ${item}`);
-  } else if (comma) {
-    writer.change(comma.to, comma.to, `\n${indentOf(lineOfLast.text)}${item},`);
-  } else {
-    writer.change(last.to, last.to, `,\n${indentOf(lineOfLast.text)}${item}`);
-  }
-}
-
-/** `name` in the list `key` of a module, the list made when it has none. */
-function addToModule(writer: Writer, read: ReturnType<typeof moduleIn>, key: string, name: string) {
-  const list = read.settings.get(key);
-  if (list !== undefined) {
-    if (listOf(writer, list, key).includes(name))
-      refuse(`Ce module a déjà ${name} dans ses ${key}.`);
-    append(writer, list, children(list), name);
-    return;
-  }
-  const properties = read.object.getChildren("Property");
-  // The controllers before the providers, as Nest's examples write them.
-  const providers = properties.find(
-    (property) => writer.source.entry(property)?.key === "providers",
-  );
-  if (key === "controllers" && providers) {
-    const line = writer.lineAt(providers.from);
-    const ownLine = line.text.trim().startsWith("providers");
-    writer.change(
-      providers.from,
-      providers.from,
-      `${key}: [${name}],${ownLine ? `\n${indentOf(line.text)}` : " "}`,
-    );
-    return;
-  }
-  append(writer, read.object, properties, `${key}: [${name}]`);
-}
-
-/**
- * The text once `edit` made its changes, and what it gave back. Each edit reads the text again:
- * two new import lines put at the same place by two edits of one writer would come out reversed.
- */
-function edited<T>(path: string, text: string, edit: (writer: Writer) => T): [string, T] {
-  const writer = new Writer(path, text);
-  const result = edit(writer);
-  return [applyChanges(text, writer.changes), result];
-}
-
-/** The names a file imports from a module, its type imports included. */
-function imported(writer: Writer, module: string) {
-  return Object.entries(importsOf(writer.source))
-    .filter(([, from]) => from === module)
-    .map(([name]) => name);
 }
 
 /** The text of a new controller that serves the route of `workflow`. */

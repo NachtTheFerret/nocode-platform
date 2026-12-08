@@ -5,7 +5,6 @@ import {
   renameApplicationSchema,
   renameProjectSchema,
 } from "@repo/schemas";
-import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AppWindow, FolderX, Server } from "lucide-react";
 import { type RefObject, useId, useRef, useState } from "react";
@@ -13,21 +12,20 @@ import { type RefObject, useId, useRef, useState } from "react";
 import {
   deleteApplication,
   deleteProject,
-  getListProjectsQueryKey,
   renameApplication,
   renameProject,
   useListProjects,
 } from "#src/api/generated/api";
-import type {
-  Application,
-  ApplicationsRead,
-  Project,
-  Projects,
-} from "#src/api/generated/api.schemas";
+import type { Application, ApplicationsRead, Project } from "#src/api/generated/api.schemas";
 import { AppearanceFields } from "#src/components/appearance-fields";
 import { ConfirmDeletion } from "#src/components/confirm-deletion";
 import { EditorDefaults } from "#src/components/editor-defaults";
-import { errorMessage, FormError } from "#src/components/form";
+import { FormError } from "#src/components/form";
+import {
+  refusalOf,
+  useWriteProject,
+  type WriteProject as Write,
+} from "#src/components/project-writes";
 import { RepositorySection } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
@@ -37,41 +35,6 @@ import { useApplicationsRead } from "#src/lib/applications-read";
 import { fieldErrors } from "#src/lib/field-errors";
 import { countOf } from "#src/lib/format";
 import { homeLink } from "#src/lib/links";
-
-/** The project in the list of the projects, changed: its pages read it from there. */
-function useWriteProject() {
-  const queryClient = useQueryClient();
-  return (projectId: string, change: (project: Project) => Project | undefined) => {
-    queryClient.setQueryData<Projects>(
-      getListProjectsQueryKey(),
-      (list) =>
-        list && {
-          projects: list.projects.flatMap((project) => {
-            if (project.id !== projectId) {
-              return [project];
-            }
-            const changed = change(project);
-            return changed ? [changed] : [];
-          }),
-        },
-    );
-    void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
-  };
-}
-
-/** Why the server refused, in the words of the page. */
-function refusalOf(error: Error & { status?: number }) {
-  const message = errorMessage(error);
-  if (error.status === 409) {
-    if (/application named/.test(message)) {
-      return "Ce projet a déjà une application de ce nom.";
-    }
-    if (/has its folder/.test(message)) {
-      return "Son dossier est revenu dans le dépôt : elle n'est plus à supprimer.";
-    }
-  }
-  return message;
-}
 
 /** The names of the environments that deploy an application, in their order. */
 function deployedIn(project: Project, applicationId: string) {
@@ -220,8 +183,6 @@ export function ProjectSettings({
     <PageTabs label="Parties des réglages du projet" value={tab} onChange={onTab} tabs={tabs} />
   );
 }
-
-type Write = ReturnType<typeof useWriteProject>;
 
 /** The tags as their field holds them, separated by commas: each trimmed, none empty. */
 const tagsOf = (value: string) =>

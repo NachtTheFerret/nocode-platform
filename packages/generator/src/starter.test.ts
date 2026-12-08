@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { formatFiles } from "./project";
-import { starterFiles } from "./starter";
+import { applicationFiles, starterFiles } from "./starter";
 
 describe("starterFiles", () => {
   it("is the base and one application, formatted", async () => {
@@ -28,5 +28,31 @@ describe("starterFiles", () => {
     expect(await starterFiles("Boutique", "api", { base: copy })).toEqual(
       await starterFiles("Boutique", "api"),
     );
+  });
+});
+
+describe("applicationFiles", () => {
+  it("is the folder the starter gives an application, alone in its monorepo", async () => {
+    const files = await applicationFiles("Boutique", { id: "shop", port: 3000 }, []);
+    expect(files).toEqual(
+      (await starterFiles("Boutique", "shop")).filter((file) => file.path.startsWith("apps/shop/")),
+    );
+  });
+
+  it("listens on its port, and runs its tests after those of the other applications", async () => {
+    const files = await applicationFiles("Boutique", { id: "billing", port: 3002 }, [
+      "api",
+      "shipping",
+    ]);
+    expect(files.every((file) => file.path.startsWith("apps/billing/"))).toBe(true);
+    const content = (path: string) => files.find((file) => file.path === path)?.content;
+    expect(content("apps/billing/package.json")).toContain('"name": "billing"');
+    expect(content("apps/billing/.env.example")).toMatch(/^PORT=3002$/m);
+    const turbo = content("apps/billing/turbo.jsonc")!;
+    expect(turbo).toContain('"api#test"');
+    expect(turbo).toContain('"shipping#test"');
+    // Said once for the two.
+    expect(turbo.split("one after the other").length - 1).toBe(1);
+    expect(await formatFiles(files)).toEqual(files);
   });
 });

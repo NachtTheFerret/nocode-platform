@@ -105,11 +105,16 @@ export function testsAfter(file: string, content: string, tasks: [task: string, 
   if (!content.includes(`${MIGRATED}]`)) {
     throw new Error(`${file} no longer runs its tests after ${MIGRATED}`);
   }
-  // The file takes comments: each task says why it is there.
+  // The file takes comments: each task says why it is there, once for those that follow it for
+  // the same reason.
   const after = tasks
     .map(
-      ([task, why]) => `
-// ${why}
+      ([task, why], index) => `${
+        index > 0 && tasks[index - 1]![1] === why
+          ? ""
+          : `
+// ${why}`
+      }
 ${JSON.stringify(task)}`,
     )
     .join(",");

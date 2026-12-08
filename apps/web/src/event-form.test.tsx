@@ -133,6 +133,36 @@ const worker = mockApi(
 
 const editor = "/projects/boutique/editor";
 
+/** The name of the field of a row of a field table, after its path: the name its field holds. */
+const nameIn = (row: Element) => {
+  const head = row.querySelector("th");
+  return `${head?.textContent ?? ""}${head?.querySelector("input")?.value ?? ""}`;
+};
+
+/** What is sent to the formatter, which gives it back as it is; drafts saved as they are. */
+const formatsKept = () => {
+  const formats: string[] = [];
+  worker.use(
+    http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+      const body = (await request.json()) as { content: string };
+      formats.push(body.content);
+      return HttpResponse.json({ content: body.content });
+    }),
+    http.put("*/projects/:projectId/repository/drafts", async ({ request }) => {
+      const body = (await request.json()) as { path: string; content: string };
+      return HttpResponse.json({
+        branch: "main",
+        path: body.path,
+        content: body.content,
+        base: HEAD,
+        baseSha: "a".repeat(40),
+        updatedAt: "2026-12-08T10:00:00.000Z",
+      });
+    }),
+  );
+  return formats;
+};
+
 describe("the form of an event", () => {
   it("opens on its description, its payload field by field, and the workflows it links by application", async () => {
     // Its form at first: no view chosen yet.
@@ -147,8 +177,9 @@ describe("the form of an event", () => {
     const payload = screen.getByRole("table", { name: "Charge utile" });
     const rows = () =>
       [...payload.element().querySelectorAll("tbody tr")].map((row) => [
-        row.querySelector("th")?.textContent,
-        row.querySelector("td")?.textContent,
+        nameIn(row),
+        row.querySelector("select")?.selectedOptions[0]?.textContent ??
+          row.querySelector("td")?.textContent,
         [...row.querySelectorAll("li")].map((chip) => chip.textContent),
       ]);
     await expect.poll(rows, SOON).toEqual([
@@ -233,10 +264,40 @@ describe("the form of an event", () => {
       .toContain("lines: z.array(z.object({ sku: z.string().min(3) })).min(1),");
     // As typing does: saved as the draft of the event.
     await expect.poll(() => saves.at(-1), SOON).toContain("sku: z.string().min(3)");
-    // Its fields are still added and renamed in its code.
+  });
+
+  it("adds, renames, types and takes off a field of its payload in its table (G3)", async () => {
+    const formats = formatsKept();
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    await screen.getByRole("button", { name: "Ajouter un champ" }).click(SOON);
+    await expect.poll(() => formats.at(-1), SOON).toContain("field: z.string(),");
+    // The new field is last of the payload, after the fields of the objects before it.
+    const name = payload.getByRole("textbox", { name: "Nom du champ 5" });
+    await expect.element(name, SOON).toHaveFocus();
+    await userEvent.keyboard("currency{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain("currency: z.string(),");
+
+    // A field of an object in its list, by its path.
+    await payload.getByRole("textbox", { name: "Nom du champ 4" }).fill("ref");
+    await userEvent.keyboard("{Enter}");
     await expect
-      .element(screen.getByText("Ses champs s'ajoutent et se renomment dans la vue Code."))
-      .toBeVisible();
+      .poll(() => formats.at(-1), SOON)
+      .toContain("lines: z.array(z.object({ ref: z.string() })).min(1),");
+    await expect
+      .poll(() => nameIn(payload.element().querySelectorAll("tbody tr")[3]!), SOON)
+      .toBe("lines[].ref");
+
+    await payload
+      .getByRole("combobox", { name: "Type de currency" })
+      .selectOptions("liste de valeurs");
+    await userEvent.keyboard("EUR{Enter}");
+    await expect.poll(() => formats.at(-1), SOON).toContain('currency: z.enum(["EUR"]),');
+    await payload.getByRole("button", { name: "Retirer le champ order_id" }).click();
+    await expect.poll(() => formats.at(-1), SOON).not.toContain("order_id");
+    await expect
+      .poll(() => [...payload.element().querySelectorAll("tbody tr")].map(nameIn), SOON)
+      .toEqual(["amount", "lines", "lines[].ref", "currency"]);
   });
 
   it("opens a workflow it links in the editor", async () => {

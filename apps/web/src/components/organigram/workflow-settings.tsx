@@ -3,7 +3,7 @@ import { Code, Fingerprint, Lock, LogIn, Pencil, Undo2, Zap } from "lucide-react
 import { type ReactNode, useId, useState } from "react";
 
 import type { Constrain } from "#src/components/field-constraints";
-import { FieldTable } from "#src/components/field-table";
+import { type AddField, type EditField, FieldTable } from "#src/components/field-table";
 import type { KnownEvent } from "#src/components/organigram/add-part-menu";
 import {
   ChoiceSelect,
@@ -249,6 +249,8 @@ export function WorkflowSettings({
   locked,
   onEdit,
   onConstrain,
+  onField,
+  onAddField,
   onOpen,
 }: {
   workflow: IndexedWorkflow;
@@ -261,6 +263,9 @@ export function WorkflowSettings({
   onEdit: MakeWorkflowEdit;
   /** Writes the constraints of a field of its own input. */
   onConstrain?: Constrain | undefined;
+  /** Changes a field of its own input, or adds one. */
+  onField?: EditField | undefined;
+  onAddField?: AddField | undefined;
   /** Opens a file of the branch in the editor. */
   onOpen?: ((path: string) => void) | undefined;
 }) {
@@ -323,20 +328,20 @@ export function WorkflowSettings({
           <EventInput started={started} />
         ) : (
           <>
-            {workflow.input && (
+            {workflow.input ? (
               <FieldTable
                 shape={workflow.input}
                 label="Champs de l'entrée"
                 onConstrain={onConstrain}
+                onEdit={onField}
+                onAdd={onAddField}
                 disabled={locked}
               />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Son entrée se modifie dans la vue Code pour l'instant.
+              </p>
             )}
-            <p className="text-xs text-muted-foreground">
-              {/* Its constraints change in their popover; the rest of it in its code. */}
-              {workflow.input
-                ? "Ses champs s'ajoutent et se renomment dans la vue Code."
-                : "Son entrée se modifie dans la vue Code pour l'instant."}
-            </p>
           </>
         )}
       </Card>

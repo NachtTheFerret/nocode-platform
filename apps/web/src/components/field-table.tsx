@@ -1,18 +1,37 @@
-import type { SchemaField, SchemaShape } from "@repo/element-index";
-import { useId } from "react";
+import type { FieldEdit, FieldKind, SchemaField, SchemaShape } from "@repo/element-index";
+import { Check, Plus, Trash2, X } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
   type Constrain,
   ConstraintsButton,
   constrainable,
 } from "#src/components/field-constraints";
+import {
+  useCommit,
+  usePendingChoice,
+  useSelectChoice,
+} from "#src/components/organigram/part-settings";
+import { Button } from "#src/components/ui/button";
+import { FieldError } from "#src/components/ui/field";
+import { IconButton } from "#src/components/ui/icon-button";
+import { Input } from "#src/components/ui/input";
+import { Select } from "#src/components/ui/select";
 import { countOf, formatCount } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
 // The fields of a schema as a table (G3 of the big test: one system wherever there are fields):
 // each field's type, whether it is a list (« Tableau ») or may be left out, and its constraints as
-// chips, as element-index reads them from its zod. Where the file is written, the button after
-// them opens the popover « Contraintes · <champ> », which writes them (field-constraints.tsx).
+// chips, as element-index reads them from its zod. Where the file is written, each field is
+// renamed, typed, made a list or optional, and taken off in its row, and the button after its
+// chips opens the popover « Contraintes · <champ> », which writes them (field-constraints.tsx);
+// « Ajouter un champ » adds one. Each change is written in its zod by element-index's writer.
+
+/** Writes an edit of a field in its file: why it could not, or nothing. */
+export type EditField = (edit: FieldEdit) => Promise<string | undefined>;
+
+/** Adds a field of that name to the schema: why it could not, or nothing. */
+export type AddField = (name: string) => Promise<string | undefined>;
 
 const TYPES: Record<Exclude<SchemaField["type"], "enum" | "code">, string> = {
   text: "texte",
@@ -121,99 +140,512 @@ function Chips({ chips }: { chips: readonly Chip[] }) {
 const YesNo = ({ yes }: { yes: boolean | undefined }) =>
   yes ? <span>oui</span> : <span className="text-muted-foreground">non</span>;
 
+/** The types a row gives a field, in the order of its menu, as the table says them. */
+const KINDS: readonly FieldKind[] = ["text", "number", "boolean", "date", "enum"];
+
+/** The type of a field its row changes: none for an object or code, which keep theirs. */
+const kindOf = (field: SchemaField): FieldKind | undefined =>
+  field.type === "object" || field.type === "code" ? undefined : field.type;
+
+/** A type in the words of the menu: a list of values with its count once it has values. */
+function kindWords(kind: FieldKind, field: SchemaField) {
+  if (kind !== "enum") return TYPES[kind];
+  return field.type === "enum" && field.values ? (typeWords(field) ?? "") : "liste de valeurs";
+}
+
+/** The name a new field takes: `field`, numbered from 2 when the schema has it (P7). */
+function freeName(shape: SchemaShape) {
+  const taken = new Set(
+    shape.fields.filter((field) => field.parent === undefined).map((field) => field.name),
+  );
+  for (let number = 1; ; number++) {
+    const name = number === 1 ? "field" : `field${number}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+const head = "px-3 py-1.5 font-medium whitespace-nowrap";
+const cell = "px-3 py-1.5 align-top text-xs";
+
+/** A field as it is read: its name, its type, its list, whether it may be left out, its chips. */
+function ReadRow({
+  field,
+  disabled,
+  onConstrain,
+}: {
+  field: SchemaField;
+  disabled: boolean;
+  onConstrain?: Constrain | undefined;
+}) {
+  const type = typeWords(field);
+  // The fields of an object follow it, under its path: `items[].product_id`.
+  const path = field.parent === undefined ? "" : `${field.parent}.`;
+  return (
+    <tr className="border-t">
+      <th scope="row" className={cn(cell, "text-left font-mono font-normal whitespace-nowrap")}>
+        {path && <span className="text-muted-foreground">{path}</span>}
+        {field.name}
+      </th>
+      <td className={cn(cell, "whitespace-nowrap")}>
+        <TypeWords field={field} type={type} />
+      </td>
+      <td className={cell}>
+        <YesNo yes={field.array} />
+      </td>
+      <td className={cell}>
+        <YesNo yes={field.optional} />
+      </td>
+      <ConstraintsCell field={field} disabled={disabled} onConstrain={onConstrain} />
+    </tr>
+  );
+}
+
+/** The type of a field as words; the zod of one the reader does not read. */
+function TypeWords({ field, type }: { field: SchemaField; type: string | undefined }) {
+  return (
+    type ?? (
+      // What the reader does not read: its zod says what it is.
+      <code title={field.code} className="block max-w-36 truncate font-mono text-muted-foreground">
+        {field.code}
+      </code>
+    )
+  );
+}
+
+function ConstraintsCell({
+  field,
+  disabled,
+  onConstrain,
+  edited = false,
+}: {
+  field: SchemaField;
+  disabled: boolean;
+  onConstrain?: Constrain | undefined;
+  /** In a row that changes its field: as high as its controls, centred on them. */
+  edited?: boolean;
+}) {
+  return (
+    <td className={cell}>
+      <div className={cn("flex gap-1", edited ? "min-h-7 items-center" : "items-start")}>
+        <Chips chips={chipsOf(field)} />
+        {onConstrain && constrainable(field) && (
+          <ConstraintsButton field={field} disabled={disabled} onConstrain={onConstrain} />
+        )}
+      </div>
+    </td>
+  );
+}
+
+/** A checkbox of a row, written when it changes: « Tableau », « Facultatif ». */
+function RowCheckbox({
+  label,
+  checked,
+  disabled,
+  described,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  described: string | undefined;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex h-7 items-center">
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        disabled={disabled}
+        aria-describedby={described}
+        onChange={(event) => onChange(event.target.checked)}
+        className="size-4 accent-primary"
+      />
+    </div>
+  );
+}
+
+/**
+ * A field its row changes: its name (written when left or on Entrée, Échap puts it back), its
+ * type, its list and whether it may be left out (written when chosen), its constraints in their
+ * popover, its removal. A list of values takes its first value before it is written. What its
+ * zod refuses is said under the row.
+ */
+function EditRow({
+  field,
+  number,
+  disabled,
+  focus,
+  onFocused,
+  onEdit,
+  onConstrain,
+}: {
+  field: SchemaField;
+  /** Its place in the table, from 1: what names its name field. */
+  number: number;
+  disabled: boolean;
+  /** Just added: its name field takes the focus, its name chosen, to be typed over. */
+  focus: boolean;
+  onFocused: () => void;
+  onEdit: EditField;
+  onConstrain?: Constrain | undefined;
+}) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  const path = field.parent === undefined ? "" : `${field.parent}.`;
+  const name = `${path}${field.name}`;
+  const where = { at: field.at.from, code: field.code };
+
+  const [draft, setDraft] = useState(field.name);
+  const naming = useCommit<string>({
+    current: field.name,
+    disabled,
+    onCommit: (next) => onEdit({ kind: "field-name", ...where, name: next }),
+    onSync: () => setDraft(field.name),
+  });
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focus) return;
+    nameInput.current?.focus();
+    nameInput.current?.select();
+    onFocused();
+  }, [focus, onFocused]);
+
+  const kind = kindOf(field);
+  // A list of values chosen: its first value is asked before anything is written.
+  const [asking, setAsking] = useState(false);
+  if (asking && kind === "enum") setAsking(false);
+  const typing = usePendingChoice<string>(asking ? "enum" : (kind ?? ""), (next) =>
+    onEdit({ kind: "field-type", ...where, type: next as FieldKind }),
+  );
+  // Moved to with the keys of the closed list, not written yet.
+  const [browsed, setBrowsed] = useState<string>();
+  const select = useSelectChoice((next, written) => {
+    if (!written) {
+      setBrowsed(next);
+      return;
+    }
+    setBrowsed(undefined);
+    if (next === "enum" && kind !== "enum") {
+      setAsking(true);
+      return;
+    }
+    setAsking(false);
+    if (next !== kind) typing.choose(next);
+  });
+  const [first, setFirst] = useState("");
+  const [firstError, setFirstError] = useState<string>();
+  const [creating, setCreating] = useState(false);
+  const stopAsking = () => {
+    setAsking(false);
+    setFirst("");
+    setFirstError(undefined);
+  };
+  const createList = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = first.trim();
+    if (value === "" || creating) return;
+    setCreating(true);
+    const why = await onEdit({ kind: "field-type", ...where, type: "enum", values: [value] });
+    setCreating(false);
+    setFirstError(why);
+    if (why === undefined) setFirst("");
+  };
+
+  const listing = usePendingChoice(field.array === true, (array) =>
+    onEdit({ kind: "field-array", ...where, array }),
+  );
+  const leaving = usePendingChoice(field.optional === true, (optional) =>
+    onEdit({ kind: "field-optional", ...where, optional }),
+  );
+
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string>();
+  const remove = async () => {
+    setRemoving(true);
+    const why = await onEdit({ kind: "field-remove", ...where });
+    setRemoving(false);
+    setRemoveError(why);
+  };
+
+  const error =
+    naming.error ?? typing.error ?? firstError ?? listing.error ?? leaving.error ?? removeError;
+  const described = (own: string | undefined) => (own ? errorId : undefined);
+  // The reader does not tell a field in code a list, nor one that may be left out.
+  const inCode = field.type === "code";
+  return (
+    <>
+      <tr className={cn("border-t", error && "[&>*]:pb-0.5")}>
+        <th scope="row" className={cn(cell, "text-left font-normal whitespace-nowrap")}>
+          {/* As wide in each row: the path of a field of an object takes from its name field. */}
+          <span className="flex w-40 items-center gap-0.5">
+            {path && (
+              <span
+                title={path}
+                className="max-w-20 shrink-0 truncate font-mono text-muted-foreground"
+              >
+                {path}
+              </span>
+            )}
+            <Input
+              ref={nameInput}
+              aria-label={`Nom du champ ${number}`}
+              value={draft}
+              disabled={disabled}
+              {...naming.fieldProps(id, false)}
+              className="h-7 min-w-0 flex-1 px-2 font-mono text-xs md:text-xs"
+              onChange={(event) => {
+                setDraft(event.target.value);
+                naming.setError(undefined);
+              }}
+              onBlur={() => naming.commit(draft.trim(), draft.trim())}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  naming.commit(draft.trim(), draft.trim());
+                } else if (event.key === "Escape" && draft !== field.name) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  naming.putBack();
+                }
+              }}
+            />
+          </span>
+        </th>
+        <td className={cn(cell, "whitespace-nowrap")}>
+          {kind === undefined ? (
+            <div className="flex min-h-7 items-center">
+              <TypeWords field={field} type={typeWords(field)} />
+            </div>
+          ) : (
+            <div className="flex w-36 flex-col gap-1">
+              <Select
+                aria-label={`Type de ${name}`}
+                value={browsed ?? typing.choice}
+                disabled={disabled}
+                aria-describedby={described(typing.error)}
+                wrapperClassName="w-full"
+                className="h-7 pl-2 text-xs md:text-xs"
+                {...select}
+              >
+                {KINDS.map((each) => (
+                  <option key={each} value={each}>
+                    {kindWords(each, field)}
+                  </option>
+                ))}
+              </Select>
+              {asking && (
+                <form onSubmit={createList} className="flex items-center gap-1">
+                  <Input
+                    // oxlint-disable-next-line jsx-a11y/no-autofocus -- just asked for, by a choice
+                    autoFocus
+                    aria-label={`Première valeur de ${name}`}
+                    placeholder="Valeur"
+                    value={first}
+                    disabled={disabled}
+                    aria-describedby={described(firstError)}
+                    aria-invalid={firstError ? true : undefined}
+                    className="h-7 min-w-0 flex-1 px-2 font-mono text-xs md:text-xs"
+                    onChange={(event) => {
+                      setFirst(event.target.value);
+                      setFirstError(undefined);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        stopAsking();
+                      }
+                    }}
+                  />
+                  <IconButton
+                    type="submit"
+                    label="Créer la liste"
+                    variant="outline"
+                    size="icon-sm"
+                    disabled={disabled || creating || first.trim() === ""}
+                  >
+                    <Check />
+                  </IconButton>
+                  <IconButton label="Annuler la liste" size="icon-sm" onClick={stopAsking}>
+                    <X />
+                  </IconButton>
+                </form>
+              )}
+            </div>
+          )}
+        </td>
+        <td className={cell}>
+          {inCode ? (
+            <div className="flex h-7 items-center">
+              <YesNo yes={field.array} />
+            </div>
+          ) : (
+            <RowCheckbox
+              label={`${name} : tableau`}
+              checked={listing.choice}
+              disabled={disabled}
+              described={described(listing.error)}
+              onChange={listing.choose}
+            />
+          )}
+        </td>
+        <td className={cell}>
+          {inCode ? (
+            <div className="flex h-7 items-center">
+              <YesNo yes={field.optional} />
+            </div>
+          ) : (
+            <RowCheckbox
+              label={`${name} facultatif`}
+              checked={leaving.choice}
+              disabled={disabled}
+              described={described(leaving.error)}
+              onChange={leaving.choose}
+            />
+          )}
+        </td>
+        <ConstraintsCell field={field} disabled={disabled} onConstrain={onConstrain} edited />
+        <td className={cn(cell, "px-1")}>
+          <div className="flex h-7 items-center">
+            <IconButton
+              label={`Retirer le champ ${name}`}
+              className="size-6"
+              disabled={disabled || removing}
+              aria-describedby={described(removeError)}
+              onClick={() => void remove()}
+            >
+              <Trash2 className="size-3.5" />
+            </IconButton>
+          </div>
+        </td>
+      </tr>
+      {error && (
+        <tr>
+          <td colSpan={6} className="px-3 pb-1.5">
+            <FieldError id={errorId} className="text-xs">
+              {error}
+            </FieldError>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 /**
  * The fields of a schema (G3): Champ, Type, Tableau, Facultatif, Contraintes. The rules on all of
- * them follow, as « Contraintes sur l'ensemble ». With `onConstrain`, the constraints of a field
- * change in its popover; read only without.
+ * them follow, as « Contraintes sur l'ensemble ». With `onEdit`, each row changes its field, and
+ * with `onAdd`, « Ajouter un champ » adds one; with `onConstrain`, the constraints of a field
+ * change in its popover. Read only without them.
  */
 export function FieldTable({
   shape,
   label,
   onConstrain,
+  onEdit,
+  onAdd,
   disabled = false,
 }: {
   shape: SchemaShape;
   label: string;
   onConstrain?: Constrain | undefined;
+  onEdit?: EditField | undefined;
+  onAdd?: AddField | undefined;
   /** Nothing is written now: the file is read only, or a merge is on its way. */
   disabled?: boolean;
 }) {
   const id = useId();
-  const head = "px-3 py-1.5 font-medium whitespace-nowrap";
-  const cell = "px-3 py-1.5 align-top text-xs";
+  // The field just added, until its name field has the focus.
+  const [added, setAdded] = useState<string>();
+  const focused = useCallback(() => setAdded(undefined), []);
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string>();
+  const add = async () => {
+    if (!onAdd) return;
+    const name = freeName(shape);
+    setAdding(true);
+    const why = await onAdd(name);
+    setAdding(false);
+    setAddError(why);
+    if (why === undefined) setAdded(name);
+  };
   return (
     <>
-      <div className="overflow-x-auto rounded-lg border">
-        <table aria-label={label} className="w-full text-sm">
-          <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-            <tr>
-              <th scope="col" className={head}>
-                Champ
-              </th>
-              <th scope="col" className={head}>
-                Type
-              </th>
-              <th scope="col" className={head}>
-                Tableau
-              </th>
-              <th scope="col" className={head}>
-                Facultatif
-              </th>
-              {/* The rest of the width: its chips wrap there, the other columns as wide as they read. */}
-              <th scope="col" className={cn(head, "w-full")}>
-                Contraintes
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {shape.fields.map((field) => {
-              const type = typeWords(field);
-              // The fields of an object follow it, under its path: `items[].product_id`.
-              const path = field.parent === undefined ? "" : `${field.parent}.`;
-              return (
-                <tr key={`${path}${field.name}`} className="border-t">
-                  <th
-                    scope="row"
-                    className={cn(cell, "text-left font-mono font-normal whitespace-nowrap")}
-                  >
-                    {path && <span className="text-muted-foreground">{path}</span>}
-                    {field.name}
+      {shape.fields.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border">
+          <table aria-label={label} className="w-full text-sm">
+            <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className={head}>
+                  Champ
+                </th>
+                <th scope="col" className={head}>
+                  Type
+                </th>
+                <th scope="col" className={head}>
+                  Tableau
+                </th>
+                <th scope="col" className={head}>
+                  Facultatif
+                </th>
+                {/* The rest of the width: its chips wrap there, the other columns as wide as they read. */}
+                <th scope="col" className={cn(head, "w-full")}>
+                  Contraintes
+                </th>
+                {onEdit && (
+                  <th scope="col" className="px-1">
+                    <span className="sr-only">Retirer</span>
                   </th>
-                  <td className={cn(cell, "whitespace-nowrap")}>
-                    {type ?? (
-                      // What the reader does not read: its zod says what it is.
-                      <code
-                        title={field.code}
-                        className="block max-w-36 truncate font-mono text-muted-foreground"
-                      >
-                        {field.code}
-                      </code>
-                    )}
-                  </td>
-                  <td className={cell}>
-                    <YesNo yes={field.array} />
-                  </td>
-                  <td className={cell}>
-                    <YesNo yes={field.optional} />
-                  </td>
-                  <td className={cell}>
-                    <div className="flex items-start gap-1">
-                      <Chips chips={chipsOf(field)} />
-                      {onConstrain && constrainable(field) && (
-                        <ConstraintsButton
-                          field={field}
-                          disabled={disabled}
-                          onConstrain={onConstrain}
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {shape.fields.map((field, index) =>
+                onEdit ? (
+                  <EditRow
+                    // A row stays the row of its place while its field is renamed: the focus stays
+                    // in its name field. Another field there, its row is put back to it.
+                    // oxlint-disable-next-line react/no-array-index-key -- see above
+                    key={index}
+                    field={field}
+                    number={index + 1}
+                    disabled={disabled}
+                    focus={
+                      added !== undefined && field.parent === undefined && field.name === added
+                    }
+                    onFocused={focused}
+                    onEdit={onEdit}
+                    onConstrain={onConstrain}
+                  />
+                ) : (
+                  <ReadRow
+                    key={`${field.parent ?? ""}.${field.name}`}
+                    field={field}
+                    disabled={disabled}
+                    onConstrain={onConstrain}
+                  />
+                ),
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {shape.fields.length === 0 && <p className="text-sm text-muted-foreground">Aucun champ</p>}
+      {onAdd && (
+        <div className="flex flex-col gap-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start"
+            disabled={disabled || adding}
+            onClick={() => void add()}
+          >
+            <Plus aria-hidden /> Ajouter un champ
+          </Button>
+          <FieldError className="text-xs">{addError}</FieldError>
+        </div>
+      )}
       {shape.rules && (
         <div role="group" aria-labelledby={id} className="flex flex-wrap items-center gap-2">
           <span id={id} className="text-xs font-medium text-muted-foreground">

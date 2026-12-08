@@ -5,12 +5,13 @@ import { useId, useState } from "react";
 
 import type { Application } from "#src/api/generated/api.schemas";
 import type { Constrain } from "#src/components/field-constraints";
-import { FieldTable } from "#src/components/field-table";
+import { type AddField, type EditField, FieldTable } from "#src/components/field-table";
 import { TabList } from "#src/components/ui/page-tabs";
 
 // The form of an event (maquette V3-evenement-table): its description, its payload in the field
 // table of G3, whose constraints change in their popover, and the workflows of the branch that emit
-// it, start on it or wait for it, by application. Its fields are added and renamed in the Code view.
+// it, start on it or wait for it, by application. Its fields are added, renamed, typed and taken
+// off in their table.
 
 /** A workflow of the index of the branch, as much as the links of an event need. */
 export interface LinkedWorkflow {
@@ -149,6 +150,8 @@ export function EventForm({
   applications,
   onOpen,
   onConstrain,
+  onField,
+  onAddField,
   locked = false,
 }: {
   event: IndexedEvent;
@@ -159,6 +162,9 @@ export function EventForm({
   onOpen?: ((path: string) => void) | undefined;
   /** Writes the constraints of a field of its payload; read only without. */
   onConstrain?: Constrain | undefined;
+  /** Changes a field of its payload, or adds one; read only without. */
+  onField?: EditField | undefined;
+  onAddField?: AddField | undefined;
   /** Nothing is written now: the file is read only, or a merge is on its way. */
   locked?: boolean;
 }) {
@@ -194,6 +200,8 @@ export function EventForm({
               shape={event.schema}
               label="Charge utile"
               onConstrain={onConstrain}
+              onEdit={onField}
+              onAdd={onAddField}
               disabled={locked}
             />
           ) : (
@@ -202,9 +210,6 @@ export function EventForm({
               Son schéma ne se lit pas champ par champ : il se lit dans la vue Code.
             </p>
           )}
-          <p className="text-xs text-muted-foreground">
-            Ses champs s'ajoutent et se renomment dans la vue Code.
-          </p>
         </section>
       </div>
       {linked && (

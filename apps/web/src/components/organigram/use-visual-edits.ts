@@ -224,8 +224,9 @@ export function carry(
 
 /** An edit whose offsets are moved; undefined when its part went. */
 export function moveEdit(edit: Edit, map: OffsetMap): Edit | undefined {
-  // A workflow is named by its place among those of its file, which an edit does not move.
-  if ("workflow" in edit) return edit;
+  // A workflow is named by its place among those of its file, which an edit does not move; so is
+  // the schema a field is added to.
+  if ("workflow" in edit || edit.kind === "field-add") return edit;
   if (edit.kind !== "insert") {
     const at = map(edit.at);
     return at === undefined ? undefined : { ...edit, at };

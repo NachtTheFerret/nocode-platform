@@ -49,6 +49,7 @@ import {
   useSelectChoice,
   WRITE_FAILED,
 } from "#src/components/organigram/part-settings";
+import type { ValueType } from "#src/components/organigram/value-types";
 import { methodTone } from "#src/components/routes";
 import { Button } from "#src/components/ui/button";
 import { FieldDescription, FieldError } from "#src/components/ui/field";
@@ -77,6 +78,8 @@ export interface ValuesContext {
   tableColumns: (node: OutlineNode) => readonly string[];
   /** The type of each of those columns, by name: `uuid`. */
   tableTypes?: ((node: OutlineNode) => Readonly<Record<string, string>>) | undefined;
+  /** What a value of a column of that table is, by its name, when the index reads it (P15). */
+  columnType?: ((node: OutlineNode, column: string) => ValueType | undefined) | undefined;
   /** The tables a database step can name instead of its own, as the index knows them. */
   tables?: readonly KnownTable[] | undefined;
   /** What TypeScript proposes in an expression, at the first of its places the writer takes. */
@@ -110,20 +113,29 @@ type Mode = Value["kind"];
 type FixedType = "text" | "number" | "boolean" | "null" | Typed;
 
 /**
- * A fixed value with a control of its own, as the schema of its field says it (P15): a boolean,
- * one of the values of a list, a text written as a date or a moment.
+ * A fixed value with a control of its own, as the schema of its field or its column says it (P15):
+ * a boolean, one of the values of a list, a text written as a date or a moment, a Date
+ * (`z.date()`, a `timestamp` column), written `new Date("…")`.
  */
-type Typed = "boolean" | "enum" | "date" | "datetime";
+type Typed = "boolean" | "enum" | "date" | "datetime" | "moment";
 
 /** What the schema of a field says its fixed value is, when that has a control of its own. */
-function typedOf(expected: SchemaField | undefined): Typed | undefined {
+function typedOf(expected: ValueType | undefined): Typed | undefined {
   if (!expected || expected.array) return undefined;
   if (expected.type === "boolean") return "boolean";
   if (expected.type === "enum" && expected.values && expected.values.length > 0) return "enum";
   if (expected.type === "text" && expected.format === "date") return "date";
   if (expected.type === "text" && expected.format === "datetime") return "datetime";
+  if (expected.type === "date") return "moment";
   return undefined;
 }
+
+/**
+ * The type a fixed value still to give starts from: the control of its own, or a number for a
+ * field or a column of numbers; none, a text.
+ */
+const startOf = (expected: ValueType | undefined): FixedType | undefined =>
+  typedOf(expected) ?? (expected?.type === "number" && !expected.array ? "number" : undefined);
 
 /**
  * The types offered for a fixed value; that of its field first, when it has a control of its own,
@@ -135,8 +147,8 @@ function fixedTypes(typed: Typed | undefined): { value: FixedType; label: string
       ? [{ value: "enum" as const, label: "Liste" }]
       : typed === "date"
         ? [{ value: "date" as const, label: "Date" }]
-        : typed === "datetime"
-          ? [{ value: "datetime" as const, label: "Date UTC" }]
+        : typed === "datetime" || typed === "moment"
+          ? [{ value: typed, label: "Date UTC" }]
           : [];
   return [
     ...own,
@@ -165,6 +177,12 @@ function momentField(text: string) {
 
 /** A moment typed in its field, as `z.iso.datetime()` takes it: in UTC, with its seconds. */
 const momentText = (typed: string) => (typed.length === 16 ? `${typed}:00Z` : `${typed}Z`);
+
+/** A Date of a moment in UTC, as the drawer writes it: `new Date("2026-12-08T09:30:00Z")`. */
+const DATE_OF = /^new Date\(\s*(["'])(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)\1\s*\)$/;
+
+/** What the field of a moment shows of a Date written so; nothing for another expression. */
+const dateField = (code: string) => momentField(DATE_OF.exec(code.trim())?.[2] ?? "");
 
 const MODES: { value: Mode; label: string }[] = [
   { value: "reference", label: "Référence" },
@@ -270,13 +288,18 @@ const keyOfValue = (value: Value | undefined) =>
  * values of its list, a date) is shown there; a value that is no fixed one, or none yet, starts
  * from that control when it becomes fixed.
  */
-function draftsOf(value: Value | undefined, expected?: SchemaField) {
+function draftsOf(value: Value | undefined, expected?: ValueType) {
   const fixed = value?.kind === "fixed" ? value.fixed : undefined;
   const typed = typedOf(expected);
   const text = typeof fixed === "string" ? fixed : "";
   const choice = typed === "enum" && expected?.values?.includes(text) ? text : "";
   const date = typed === "date" && DATE.test(text) ? text : "";
-  const moment = typed === "datetime" ? momentField(text) : "";
+  const moment =
+    typed === "datetime"
+      ? momentField(text)
+      : typed === "moment" && value?.kind === "expression"
+        ? dateField(value.code)
+        : "";
   const type: FixedType =
     fixed === null
       ? "null"
@@ -285,7 +308,7 @@ function draftsOf(value: Value | undefined, expected?: SchemaField) {
         : typeof fixed === "boolean"
           ? "boolean"
           : fixed === undefined
-            ? (typed ?? "text")
+            ? (startOf(expected) ?? "text")
             : choice !== ""
               ? "enum"
               : date !== ""
@@ -313,9 +336,14 @@ function draftsOf(value: Value | undefined, expected?: SchemaField) {
   };
 }
 
-/** The mode a value opens in: its own, or a fixed one when its field has a control of its own. */
-const modeOf = (value: Value | undefined, expected: SchemaField | undefined): Mode =>
-  value?.kind ?? (typedOf(expected) ? "fixed" : "reference");
+/**
+ * The mode a value opens in: its own, a Date of a moment in UTC as a fixed one when its field is
+ * a Date, or a fixed one when its field has a control of its own.
+ */
+const modeOf = (value: Value | undefined, expected: ValueType | undefined): Mode =>
+  value?.kind === "expression" && typedOf(expected) === "moment" && dateField(value.code) !== ""
+    ? "fixed"
+    : (value?.kind ?? (typedOf(expected) ? "fixed" : "reference"));
 
 type Drafts = ReturnType<typeof draftsOf>;
 
@@ -354,6 +382,11 @@ function inputFrom(mode: Mode, drafts: Drafts): ValueInput | string | undefined 
           return drafts.date === "" ? undefined : { fixed: drafts.date };
         case "datetime":
           return drafts.moment === "" ? undefined : { fixed: momentText(drafts.moment) };
+        case "moment":
+          // A Date: the expression of one, which the field shows again when it is read.
+          return drafts.moment === ""
+            ? undefined
+            : { expression: `new Date(${JSON.stringify(momentText(drafts.moment))})` };
       }
   }
 }
@@ -523,7 +556,7 @@ export function ValueEditor({
    * date or a moment then have a control of their own as a fixed value, and one still to give
    * opens on it.
    */
-  expected?: SchemaField | undefined;
+  expected?: ValueType | undefined;
   names: readonly ScopeName[];
   inputFields: readonly string[];
   hint?: ReactNode;
@@ -735,7 +768,7 @@ export function ValueEditor({
               onKeyDown={keys}
             />
           )}
-          {drafts.type === "datetime" && (
+          {(drafts.type === "datetime" || drafts.type === "moment") && (
             <Input
               {...field}
               type="datetime-local"
@@ -877,7 +910,7 @@ export function FieldsEditor({
   /** The names the fields can take, offered first: those of the event. */
   known: readonly string[];
   /** The field of the schema a name is, when it is known: what its value's control is (P15). */
-  fieldOf?: ((name: string) => SchemaField | undefined) | undefined;
+  fieldOf?: ((name: string) => ValueType | undefined) | undefined;
   /** Whether two names in other letters are the same: those of headers, which HTTP reads so. */
   caseInsensitive?: boolean;
   names: readonly ScopeName[];
@@ -1046,7 +1079,7 @@ export function FieldsEditor({
               <ValueEditor
                 // Its control follows the field named: it opens again on that of a boolean, a list
                 // of values or a date once the name is one, whatever was typed for another.
-                key={typedOf(fieldOf?.(adding.trim())) ?? ""}
+                key={startOf(fieldOf?.(adding.trim())) ?? ""}
                 label={adding.trim() || "Valeur"}
                 value={undefined}
                 expected={fieldOf?.(adding.trim())}
@@ -1535,6 +1568,11 @@ const OPERATOR_OF = new Map(
 );
 /** « Est vide », « n'est pas vide »: no value to give. */
 const NO_VALUE = new Set<DbOperator>(["isNull", "isNotNull"]);
+/**
+ * The comparisons whose value is one of its column (P15): not « contient », whose value is the
+ * text it looks for, nor « est dans », a list.
+ */
+const OF_THE_COLUMN = new Set<DbOperator>(["eq", "ne", "gt", "gte", "lt", "lte"]);
 /** What a comparison asks of its value, under its field. */
 const VALUE_HINTS: Partial<Record<DbOperator, string>> = {
   ilike: "Sans tenir compte des majuscules.",
@@ -1584,6 +1622,7 @@ function WhereEditor({
   where,
   update,
   columns,
+  columnType,
   part,
   names,
   inputFields,
@@ -1595,6 +1634,8 @@ function WhereEditor({
   where: NonNullable<DbOperation["where"]>;
   update: boolean;
   columns: readonly string[];
+  /** What a value of a column is, by its name, when the index reads it. */
+  columnType?: ((column: string) => ValueType | undefined) | undefined;
   part: PartAt;
   names: readonly ScopeName[];
   inputFields: readonly string[];
@@ -1708,6 +1749,7 @@ function WhereEditor({
     const operator = here ?? condition.operator;
     const symbol = DB_SYMBOLS[operator];
     const kept = condition.value && { value: inputOfValue(condition.value) };
+    const expected = OF_THE_COLUMN.has(operator) ? columnType?.(column) : undefined;
     /** Another comparison: with no value, or the value kept; « est vide » waits for one. */
     const compare = async (next: DbOperator) => {
       setChoosing(undefined);
@@ -1754,8 +1796,11 @@ function WhereEditor({
         </div>
         {!NO_VALUE.has(operator) && (
           <ValueEditor
+            // Another column, another control: a yes or no, a list, a moment.
+            key={startOf(expected) ?? ""}
             label={`${column} ${symbol}`}
             value={here ? undefined : condition.value}
+            expected={expected}
             names={names}
             inputFields={inputFields}
             hint={VALUE_HINTS[operator]}
@@ -1790,6 +1835,9 @@ function WhereEditor({
   };
   const addForm = (state: Adding) => {
     const place = placeOf(state.into);
+    const expected = OF_THE_COLUMN.has(state.operator)
+      ? columnType?.(state.column.trim())
+      : undefined;
     const condition = (typed?: ValueInput): DbConditionInput => ({
       column: state.column.trim(),
       operator: state.operator,
@@ -1878,8 +1926,11 @@ function WhereEditor({
           </Button>
         ) : (
           <ValueEditor
+            // It opens on the control of the column chosen, whatever was typed for another.
+            key={startOf(expected) ?? ""}
             label={`${state.column.trim() || "Colonne"} ${DB_SYMBOLS[state.operator]}`}
             value={undefined}
+            expected={expected}
             names={names}
             inputFields={inputFields}
             hint={VALUE_HINTS[state.operator]}
@@ -2238,6 +2289,7 @@ function DatabaseValues({
   database,
   transaction,
   columns,
+  columnType,
   types,
   tables,
   part,
@@ -2252,6 +2304,8 @@ function DatabaseValues({
   /** Whether its method is a transaction: its writes and its emissions leave together. */
   transaction: boolean;
   columns: readonly string[];
+  /** What a value of a column is, by its name, when the index reads it: its control (P15). */
+  columnType?: ((column: string) => ValueType | undefined) | undefined;
   /** The type of each column, by name. */
   types: Readonly<Record<string, string>>;
   /** The tables it can name instead; read only without them. */
@@ -2313,6 +2367,7 @@ function DatabaseValues({
           where={database.where}
           update={database.operation === "update"}
           columns={columns}
+          columnType={columnType}
           part={part}
           names={names}
           inputFields={inputFields}
@@ -2327,6 +2382,7 @@ function DatabaseValues({
           label="Valeurs"
           fields={database.values}
           known={columns}
+          fieldOf={columnType}
           words={COLUMN_WORDS}
           hint={insert ? "Les autres colonnes prennent leur valeur par défaut." : undefined}
           names={names}
@@ -2511,6 +2567,7 @@ export function PartValues({
                 database={node.database}
                 transaction={node.does === "transaction"}
                 columns={context.tableColumns(node)}
+                columnType={context.columnType && ((column) => context.columnType?.(node, column))}
                 types={context.tableTypes?.(node) ?? {}}
                 tables={context.tables}
                 part={part}

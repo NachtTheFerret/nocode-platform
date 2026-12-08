@@ -86,6 +86,7 @@ import type { KnownTable, ValuesContext } from "#src/components/organigram/part-
 import { Pile } from "#src/components/organigram/pile";
 import { StepDrawer } from "#src/components/organigram/step-drawer";
 import { useVisualEdits } from "#src/components/organigram/use-visual-edits";
+import { columnValueType } from "#src/components/organigram/value-types";
 import {
   showsSource,
   WorkflowDocumentation,
@@ -708,6 +709,16 @@ export function FilePane({
         return table?.kind === "table"
           ? Object.fromEntries(table.columns.map((column) => [column.name, column.type]))
           : {};
+      },
+      // What a value of one of them is: a yes or no, one of its values, a moment (P15).
+      columnType: (node, name) => {
+        const table =
+          node.kind === "step" && node.database
+            ? tableOf(path, node.database.table, elements)
+            : undefined;
+        const column =
+          table?.kind === "table" ? table.columns.find((each) => each.name === name) : undefined;
+        return column && columnValueType(column);
       },
       completeAt: expressions ? completerIn(expressions, path, outline.text) : undefined,
       // Found when it is asked for: the writer runs on the file once per click, not per render.

@@ -810,7 +810,7 @@ describe("the editor of a project", () => {
     const screen = await renderApp(editor);
     await expect
       .element(screen.getByRole("link", { name: "Créer le dépôt" }))
-      .toHaveAttribute("href", "/projects/boutique/settings#depot");
+      .toHaveAttribute("href", "/projects/boutique/settings?tab=repository");
   });
 
   it("says the executor does not answer", async () => {

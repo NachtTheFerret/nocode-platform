@@ -624,7 +624,7 @@ function NewProjectPage() {
           {created && (
             <p className="text-sm">
               Réessayez, ou{" "}
-              <Link {...projectSettingsLink(created.slug, "depot")} className={sentenceLink}>
+              <Link {...projectSettingsLink(created.slug, "repository")} className={sentenceLink}>
                 créez le dépôt plus tard dans les réglages du projet
               </Link>
               .

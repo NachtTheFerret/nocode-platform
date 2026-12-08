@@ -32,6 +32,8 @@ const CHECKED: PageName[] = [
   "project",
   "project with long names",
   "project settings",
+  "project editor settings",
+  "project repository settings",
   "new environment",
   "environment settings",
   "overview",

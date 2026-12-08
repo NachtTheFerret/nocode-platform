@@ -51,9 +51,17 @@ export const projectEditorLink = (
   search: { branch?: string; path?: string; test?: boolean; workflow?: string } = {},
 ) => linkOptions({ to: "/projects/$project/editor", params: { project }, search });
 
-/** The settings of a project: its name, its applications, its deletion. */
-export const projectSettingsLink = (project: string, hash?: string) =>
-  linkOptions({ to: "/projects/$project/settings", params: { project }, hash });
+/**
+ * The settings of a project, at its general tab: at its applications there, or at its repository
+ * tab.
+ */
+export const projectSettingsLink = (project: string, part?: "applications" | "repository") =>
+  linkOptions({
+    to: "/projects/$project/settings",
+    params: { project },
+    search: part === "repository" ? { tab: "repository" as const } : {},
+    hash: part === "applications" ? "applications" : undefined,
+  });
 
 /** The guided page of a new environment of a project. */
 export const newEnvironmentLink = (project: string) =>

@@ -49,7 +49,7 @@ export function repositoryBadges(
   now: number,
 ): Badge[] {
   // Where each is set: the repository of the project, and the execution server behind it.
-  const settings = projectSettingsLink(project.slug, "depot");
+  const settings = projectSettingsLink(project.slug, "repository");
   if (repository.createdAt === null) {
     // No repository: the execution server holds nothing of the project yet, and is not asked.
     return [

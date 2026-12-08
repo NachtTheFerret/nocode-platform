@@ -16,7 +16,7 @@ const repositoryOf = (repository: Repository) =>
 const statusOf = (screen: Awaited<ReturnType<typeof renderApp>>) =>
   screen.getByRole("group", { name: "État du projet" });
 
-const SETTINGS = "/projects/boutique/settings#depot";
+const SETTINGS = "/projects/boutique/settings?tab=repository";
 
 describe("the state of a project, in the header of its pages", () => {
   it("shows a server that answers and a remote as icons alone, the whole message in their names", async () => {

@@ -24,7 +24,7 @@ import type { z } from "zod";
 
 import { DB } from "#src/database";
 import { isForeignKeyViolation, isUniqueViolation } from "#src/postgres-errors";
-import { inBackground } from "#src/projects/background";
+import { bestEffort } from "#src/projects/background";
 import {
   ExecutorClient,
   type ExecutorCommit,
@@ -292,8 +292,9 @@ export class RepositoryService {
       if (body.start === "empty") {
         // The first migration of its tables, as pnpm bootstrap writes it on a developer's
         // machine: the executor writes it with the project's own drizzle-kit, and commits it
-        // after the starter, in the background. Dev needs it to build.
-        inBackground(this.logger, `First migration of ${projectId} not started`, () =>
+        // after the starter, in the background. Dev needs it to build. Answered once the job
+        // is started, not done: the page that made the project follows its install at once.
+        await bestEffort(this.logger, `First migration of ${projectId} not started`, () =>
           this.executor.startMigrations(projectId, {
             branch: body.defaultBranch,
             name: "init",

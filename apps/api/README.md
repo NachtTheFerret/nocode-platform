@@ -220,7 +220,8 @@ commit (`baseSha`, null pour un nouveau fichier).
   `GET …/environments/:environmentId/dev` dit le commit qui tourne, la tête de sa branche, son
   dernier déploiement et l'état de chaque API avec ses journaux ;
   `POST …/environments/:environmentId/dev/deploy` le redéploie. À la création d'un dépôt depuis
-  le monorepo de départ, l'API fait écrire et commiter sa première migration par l'exécuteur.
+  le monorepo de départ, l'API fait écrire et commiter sa première migration par l'exécuteur ;
+  elle répond une fois ce travail lancé, pour que la console suive aussitôt son installation.
 
 Commandes : `pnpm turbo run dev --filter=@repo/api`, avec le `.env` qu'écrit `pnpm bootstrap`,
 et `pnpm turbo run openapi --filter=@repo/api`, qui écrit `openapi.json` pour le client du

@@ -134,6 +134,15 @@ export const indentOf = (line: string) => /^[ \t]*/.exec(line)?.[0] ?? "";
 /** `"text"`, as the formatter writes a string. */
 export const quoted = (value: string) => JSON.stringify(value);
 
+/**
+ * A text as the formatter writes it: a string on one line, a template on several (its lines as
+ * they are, from the start of the line), with what would end or open something in it escaped.
+ */
+export function written(text: string) {
+  if (!text.includes("\n")) return quoted(text);
+  return `\`${text.replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")}\``;
+}
+
 /** Whether two nodes are the same node of the tree: the tree makes them again at each access. */
 export const same = (a: SyntaxNode, b: SyntaxNode) =>
   a.from === b.from && a.to === b.to && a.name === b.name;

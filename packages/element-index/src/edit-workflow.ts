@@ -4,7 +4,7 @@ import type { WorkflowEdit } from "./edit";
 import { swapImport } from "./edit-imports";
 import { visibleNames } from "./edit-names";
 import { setProperty } from "./edit-options";
-import { quoted, refuse, type Writer } from "./edit-writer";
+import { quoted, refuse, type Writer, written } from "./edit-writer";
 import { builtOn, schemaOf, typesOn } from "./event-schema";
 import { resolveImport } from "./places";
 import { givenBefore, importsOf, settingOf, startingEvent, type WorkflowIn } from "./read-file";
@@ -93,15 +93,6 @@ function setSetting(
   const given =
     value ?? (givenBefore(source, settings, key) ? (kept ?? refuse(GIVEN_BEFORE)) : undefined);
   setProperty(writer, settings, key, given, keep);
-}
-
-/**
- * A text as the formatter writes it: a string on one line, a template on several (its lines as
- * they are, from the start of the line), with what would end or open something in it escaped.
- */
-function written(text: string) {
-  if (!text.includes("\n")) return quoted(text);
-  return `\`${text.replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")}\``;
 }
 
 /**

@@ -2,7 +2,7 @@
 // folder of the row, its path copied, a file renamed, moved or deleted. A new file is named in a
 // field of the tree, under its folder: Enter creates it as a draft, empty, and opens it; Escape
 // gives it up. A file is renamed in its row, moved by a dialog or dropped on a folder, and a notice
-// undoes it.
+// undoes it. The imports that name it are named again at its new place.
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,9 +61,30 @@ const saves: ({ branch: string; path: string } & Saved)[] = [];
 const discards: string[] = [];
 /** The executor does not answer a draft saved one by one. */
 let saveDown = false;
+interface Rewrite {
+  path: string;
+  content: string;
+  base: string;
+  baseSha: string | null;
+}
 /** The bodies of the moves, and the API refusing them as it refuses a path taken. */
-const moves: { branch: string; from: string; to: string }[] = [];
+const moves: {
+  branch: string;
+  from: string;
+  to: string;
+  content?: string;
+  rewrites?: Rewrite[];
+}[] = [];
 let moveTaken = false;
+/** The text of each file of the branch that is not `export {};`, by its path. */
+const texts = new Map<string, string>();
+const textOf = (path: string) => texts.get(path) ?? "export {};\n";
+/** The bodies of the searches, the search reading only some files, or not answering. */
+const searches: { query: string; regex: boolean; caseSensitive: boolean }[] = [];
+let searchPartial = false;
+let searchDown = false;
+/** The paths of the files formatted. */
+const formats: string[] = [];
 /** A file of the branch, by its path, as the tree has it. */
 const onBranch = (path: string) =>
   Object.values(trees)
@@ -135,8 +156,9 @@ const worker = mockApi(
       drafts: body.drafts.map((draft) => draftBody(draft.path, draft)),
     });
   }),
-  // The move as the API makes it: the text of the file, or of its draft, to the new path, the old
-  // one deleted from the head, or its draft given up when only a draft adds it.
+  // The move as the API makes it: the text of the file, or of its draft, or the one given, to the
+  // new path, the old one deleted from the head, or its draft given up when only a draft adds it;
+  // the files whose imports it rewrote saved, those back to the branch's text with no draft.
   http.post("*/projects/:projectId/repository/drafts/move", async ({ request }) => {
     const body = (await request.json()) as (typeof moves)[number];
     moves.push(body);
@@ -146,9 +168,10 @@ const worker = mockApi(
         { status: 409 },
       );
     }
-    const content = drafts.has(body.from) ? drafts.get(body.from)!.content : "export {};\n";
+    const content =
+      body.content ?? (drafts.has(body.from) ? drafts.get(body.from)!.content : textOf(body.from));
     let to: Saved | null = null;
-    if (onBranch(body.to) && content === "export {};\n") drafts.delete(body.to);
+    if (onBranch(body.to) && content === textOf(body.to)) drafts.delete(body.to);
     else {
       to = { content, base: HEAD, baseSha: onBranch(body.to) ? SHA : null };
       drafts.set(body.to, to);
@@ -158,10 +181,63 @@ const worker = mockApi(
       from = { content: null, base: HEAD, baseSha: SHA };
       drafts.set(body.from, from);
     } else drafts.delete(body.from);
+    const rewritten = (body.rewrites ?? []).map(({ path, ...rewrite }) => {
+      if (onBranch(path) && rewrite.content === textOf(path)) {
+        drafts.delete(path);
+        return { path, draft: null };
+      }
+      drafts.set(path, rewrite);
+      return { path, draft: draftBody(path, rewrite) };
+    });
     return HttpResponse.json({
       from: from && draftBody(body.from, from),
       to: to && draftBody(body.to, to),
+      rewritten,
     });
+  }),
+  // The search as the API makes it, in the drafts in place of their files, line by line.
+  http.post("*/projects/:projectId/repository/search", async ({ request }) => {
+    const body = (await request.json()) as (typeof searches)[number];
+    searches.push(body);
+    if (searchDown) {
+      return HttpResponse.json(
+        { statusCode: 503, problem: "executor_unavailable", message: "The executor is down" },
+        { status: 503 },
+      );
+    }
+    const pattern = new RegExp(body.query, body.caseSensitive ? "" : "i");
+    const paths = new Set([
+      ...Object.values(trees)
+        .flat()
+        .filter((entry) => entry.type === "file")
+        .map((entry) => entry.path),
+      ...drafts.keys(),
+    ]);
+    const files = [...paths].sort().flatMap((path) => {
+      const draft = drafts.get(path);
+      const text = draft ? draft.content : textOf(path);
+      const lines = (text ?? "")
+        .split("\n")
+        .flatMap((line, index) =>
+          pattern.test(line) ? [{ line: index + 1, text: line, offset: 0, ranges: [] }] : [],
+        );
+      return lines.length === 0 ? [] : [{ path, draft: draft !== undefined, lines }];
+    });
+    return HttpResponse.json({
+      branch: "main",
+      head: HEAD,
+      files,
+      total: files.reduce((total, file) => total + file.lines.length, 0),
+      truncated: false,
+      partial: searchPartial,
+      timedOut: false,
+    });
+  }),
+  // The formatter, which leaves these texts as they are.
+  http.post("*/projects/:projectId/repository/format", async ({ request }) => {
+    const body = (await request.json()) as { path: string; content: string };
+    formats.push(body.path);
+    return HttpResponse.json({ content: body.content });
   }),
   http.get("*/projects/:projectId/repository/index", () =>
     HttpResponse.json({ branch: "main", head: HEAD, truncated: false, elements: [], problems: [] }),
@@ -187,7 +263,7 @@ const worker = mockApi(
           commit: HEAD,
           size: 12,
           encoding: "utf-8",
-          content: "export {};\n",
+          content: textOf(path),
         });
   }),
 );
@@ -201,6 +277,11 @@ beforeEach(() => {
   saveDown = false;
   moves.length = 0;
   moveTaken = false;
+  texts.clear();
+  searches.length = 0;
+  searchPartial = false;
+  searchDown = false;
+  formats.length = 0;
 });
 
 const editor = "/projects/boutique/editor";
@@ -1002,5 +1083,161 @@ describe("« Renommer » and « Déplacer vers… » in the explorer", () => {
     await userEvent.keyboard("{F2}");
     expect(screen.getByRole("textbox").query()).toBeNull();
     expect(row(screen, "label-order.ts").element().getAttribute("draggable")).toBeNull();
+  });
+
+  describe("with the imports it names again", () => {
+    const MODULE = "apps/api/src/app.module.ts";
+    const imports = {
+      module: 'import { LabelOrder } from "./billing/label-order";\n',
+      order: 'import { render } from "./pdf/render";\n\nexport const LabelOrder = render;\n',
+    };
+    const typed = () => document.querySelector(".cm-content")?.textContent;
+
+    it("names it again in the files that import it, and its own imports from its new folder", async () => {
+      texts.set(MODULE, imports.module);
+      texts.set(ORDER, imports.order);
+      const screen = await renderApp(editor);
+      await openBilling(screen);
+      await userEvent.dragAndDrop(row(screen, "label-order.ts"), row(screen, "pdf"));
+
+      await expect.poll(() => moves, SOON).toHaveLength(1);
+      expect(moves[0]).toEqual({
+        branch: "main",
+        from: ORDER,
+        to: PDF_ORDER,
+        content: 'import { render } from "./render";\n\nexport const LabelOrder = render;\n',
+        rewrites: [
+          {
+            path: MODULE,
+            content: 'import { LabelOrder } from "./billing/pdf/label-order";\n',
+            base: HEAD,
+            baseSha: SHA,
+          },
+        ],
+      });
+      // Found by its name in quotes, the case counting; formatted as the project formats them.
+      expect(searches).toEqual([expect.objectContaining({ regex: true, caseSensitive: true })]);
+      expect(formats.toSorted()).toEqual([MODULE, PDF_ORDER]);
+      await expect
+        .element(
+          screen.getByText(
+            "label-order.ts déplacé dans apps/api/src/billing/pdf. 2 imports réécrits dans 2 fichiers.",
+          ),
+          SOON,
+        )
+        .toBeVisible();
+      await expect.element(row(screen, "app.module.ts, modifié"), SOON).toBeVisible();
+
+      // « Annuler »: each file back as the branch has it, with no draft.
+      await screen.getByRole("button", { name: "Annuler", exact: true }).click();
+      await expect.poll(() => moves, SOON).toHaveLength(2);
+      expect(moves[1]).toEqual({
+        branch: "main",
+        from: PDF_ORDER,
+        to: ORDER,
+        content: imports.order,
+        rewrites: [{ path: MODULE, content: imports.module, base: HEAD, baseSha: SHA }],
+      });
+      await expect.poll(() => drafts.size, SOON).toBe(0);
+      await expect.element(row(screen, "app.module.ts"), SOON).toBeVisible();
+    });
+
+    it("closes the file open that imports it, what was typed in it named again, and opens it again", async () => {
+      texts.set(MODULE, imports.module);
+      const screen = await renderApp(`${editor}?path=${MODULE}`);
+      await expect.poll(typed, SOON).toContain("LabelOrder");
+      document.querySelector<HTMLElement>(".cm-content")!.focus();
+      await userEvent.keyboard("{Control>}{End}{/Control}// typed");
+
+      await openBilling(screen);
+      await userEvent.dragAndDrop(row(screen, "label-order.ts"), row(screen, "pdf"));
+      await expect.poll(() => moves, SOON).toHaveLength(1);
+      expect(moves[0]!.rewrites).toEqual([
+        {
+          path: MODULE,
+          content: 'import { LabelOrder } from "./billing/pdf/label-order";\n// typed',
+          base: HEAD,
+          baseSha: SHA,
+        },
+      ]);
+      await expect
+        .element(screen.getByRole("heading", { level: 1, name: "app.module.ts" }), SOON)
+        .toBeVisible();
+      expect(screen.router.state.location.search).toMatchObject({ path: MODULE });
+      await expect.poll(typed, SOON).toContain("./billing/pdf/label-order");
+      expect(typed()).toContain("// typed");
+    });
+
+    it("moves it when the search does not read every file, saying imports may be left", async () => {
+      searchPartial = true;
+      texts.set(MODULE, imports.module);
+      const screen = await renderApp(editor);
+      await openBilling(screen);
+      row(screen, "label-order.ts").element().focus();
+      await userEvent.keyboard("{F2}label-pdf{Enter}");
+      await expect
+        .element(
+          screen.getByText(
+            "label-order.ts renommé en label-pdf.ts. 1 import réécrit dans 1 fichier. Des fichiers n'ont pas pu être cherchés : des imports peuvent encore nommer l'ancien chemin.",
+          ),
+          SOON,
+        )
+        .toBeVisible();
+      expect(moves[0]!.rewrites).toEqual([
+        {
+          path: MODULE,
+          content: 'import { LabelOrder } from "./billing/label-pdf";\n',
+          base: HEAD,
+          baseSha: SHA,
+        },
+      ]);
+    });
+
+    it("moves it when the search does not answer, naming nothing again, and says so", async () => {
+      searchDown = true;
+      texts.set(MODULE, imports.module);
+      const screen = await renderApp(editor);
+      await openBilling(screen);
+      row(screen, "label-order.ts").element().focus();
+      await userEvent.keyboard("{F2}label-pdf{Enter}");
+      await expect
+        .element(
+          screen.getByText(
+            "label-order.ts renommé en label-pdf.ts. Des fichiers n'ont pas pu être cherchés : des imports peuvent encore nommer l'ancien chemin.",
+          ),
+          SOON,
+        )
+        .toBeVisible();
+      expect(moves).toEqual([{ branch: "main", from: ORDER, to: RENAMED }]);
+    });
+
+    it("moves nothing while a file that imports it has a save to try again", async () => {
+      texts.set(MODULE, imports.module);
+      saveDown = true;
+      const screen = await renderApp(`${editor}?path=${MODULE}`);
+      await expect.poll(typed, SOON).toContain("LabelOrder");
+      document.querySelector<HTMLElement>(".cm-content")!.focus();
+      await userEvent.keyboard("{Control>}{End}{/Control}// typed");
+      await expect.element(screen.getByText(/^Brouillon non enregistré/), SOON).toBeVisible();
+
+      await openBilling(screen);
+      await userEvent.dragAndDrop(row(screen, "label-order.ts"), row(screen, "pdf"));
+      await expect
+        .element(
+          screen
+            .getByRole("alert")
+            .getByText(
+              `Rien n'est déplacé : Le brouillon de ${MODULE} n'est pas encore enregistré.`,
+            ),
+          SOON,
+        )
+        .toBeVisible();
+      expect(moves).toEqual([]);
+      // Open again, saying its save still waits.
+      await expect
+        .element(screen.getByRole("heading", { level: 1, name: "app.module.ts" }), SOON)
+        .toBeVisible();
+      await expect.element(screen.getByText(/^Brouillon non enregistré/), SOON).toBeVisible();
+    });
   });
 });

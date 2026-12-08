@@ -18,9 +18,10 @@ import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
 import { ChecksStatus, MigrationsStatus } from "#src/components/checks-status";
 import { EditorHome } from "#src/components/editor-home";
-import { type DraftMark, FileExplorer } from "#src/components/file-explorer";
+import { type DraftMark, FileExplorer, type MoveOutcome } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
 import { QueryState } from "#src/components/load-state";
+import { importRewrites, importersOf, ownRewrite } from "#src/components/move-imports";
 import { NewEventDialog } from "#src/components/new-event-dialog";
 import { NewFunctionDialog } from "#src/components/new-function-dialog";
 import { NewTableDialog } from "#src/components/new-table-dialog";
@@ -266,20 +267,42 @@ export function EditorWorkspace({
   // A file moved or renamed from the explorer (F-deplacer): its text, with what its pane still had
   // to save, goes to a draft at its new path, and a draft deletes it at the old one. Open, the file
   // closes first, as for a deletion, and opens again at its new path, or at its old one if the
-  // move is refused.
-  const moveFile = async (from: string, to: string) => {
-    const wasShown = from === path && paneShown;
-    if (wasShown) {
+  // move is refused. The imports that name it are named again at its new place, and its own from
+  // there, saved with it: the file open among those that import it closes and opens again too.
+  const moveFile = async (from: string, to: string): Promise<MoveOutcome> => {
+    const move = { from, to };
+    const closePane = async () => {
       const gone = new Promise<void>((resolve) => paneGone.current.push(resolve));
       onClose();
       await gone;
-    }
+    };
+    const wasShown = from === path && paneShown;
+    if (wasShown) await closePane();
+    const importers = await importersOf(project.id, branch, move);
+    const importerShown =
+      !wasShown && paneShown && path !== undefined && importers.paths.includes(path)
+        ? path
+        : undefined;
+    if (importerShown !== undefined) await closePane();
+    let imports = 0;
+    let files = 0;
     try {
+      const theirs = await importRewrites(project.id, branch, importers.paths, move);
       const ran = await draftQueue(project.id, branch, from).move(async () => {
-        const moved = await moveDraft(project.id, { branch, from, to });
+        const own = await ownRewrite(project.id, branch, move);
+        const moved = await moveDraft(project.id, {
+          branch,
+          from,
+          to,
+          ...(own === undefined ? {} : { content: own.content }),
+          ...(theirs.rewrites.length === 0 ? {} : { rewrites: theirs.rewrites }),
+        });
+        imports = theirs.imports + (own?.imports ?? 0);
+        files = moved.rewritten.length + (own === undefined ? 0 : 1);
         for (const [file, draft] of [
           [from, moved.from],
           [to, moved.to],
+          ...moved.rewritten.map((rewritten) => [rewritten.path, rewritten.draft] as const),
         ] as const) {
           const key = getReadDraftQueryKey(project.id, { branch, path: file });
           if (draft) queryClient.setQueryData(key, draft);
@@ -289,6 +312,7 @@ export function EditorWorkspace({
       if (!ran) throw new Error("A later write of the draft took the place of the move");
     } catch (error) {
       if (wasShown) onOpen(from);
+      if (importerShown !== undefined) onOpen(importerShown);
       throw error;
     } finally {
       await queryClient.invalidateQueries({
@@ -298,6 +322,8 @@ export function EditorWorkspace({
     // Its new folder open in the tree, where its row shows.
     setExpanded((current) => new Set([...current, ...foldersAbove(to)]));
     if (wasShown) onOpen(to);
+    if (importerShown !== undefined) onOpen(importerShown);
+    return { imports, files, complete: importers.complete };
   };
 
   return (

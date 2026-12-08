@@ -35,8 +35,10 @@ import {
   applicationRoutesSchema,
   adminMetaSchema,
   adminRunSchema,
+  adminRowsSchema,
   adminRunsSchema,
   adminStepSchema,
+  adminTablesSchema,
   adminWorkflowsSchema,
   applicationSchema,
   applicationsReadSchema,
@@ -54,12 +56,15 @@ import {
   renameApplicationSchema,
   renameProjectSchema,
   RUN_SORTS,
+  MAX_ROWS,
+  rowsQuerySchema,
   RUN_STATUSES,
   runConditionsSchema,
   saveEnvironmentSchema,
   savedViewSchema,
   savedViewsSchema,
   saveViewSchema,
+  tableNameSchema,
 } from "@repo/schemas";
 import { z } from "zod";
 
@@ -81,6 +86,7 @@ const runParams = environmentParams.extend({ runId: z.uuid() });
 const deploymentParams = environmentParams.extend({ applicationId: z.uuid() });
 const viewParams = projectParams.extend({ viewId: z.uuid() });
 const stepParams = runParams.extend({ key: z.string().min(1) });
+const tableParams = environmentParams.extend({ table: tableNameSchema });
 const runsQuery = runConditionsSchema.extend({
   sort: z.enum(RUN_SORTS).optional(),
   order: z.enum(["asc", "desc"]).optional(),
@@ -424,6 +430,53 @@ export class ProjectsController {
     return this.health.read(params, (target) =>
       this.admin.get(target, path, adminStepSchema, { on404: "resource" }),
     );
+  }
+
+  /** Revision 6: the tables of the code of the project, which its APIs share, and their keys. */
+  @Get(":projectId/environments/:environmentId/tables")
+  @RelaysAnEnvironment(adminTablesSchema, "AdminTables")
+  async readEnvironmentTables(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+  ) {
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "tables");
+      return this.admin.get(target, "tables", adminTablesSchema);
+    });
+  }
+
+  /**
+   * Revision 6: a page of the rows of a table. A table the code does not declare is a 404; a
+   * column or a value the project refuses, a 400.
+   */
+  @Get(":projectId/environments/:environmentId/tables/:table/rows")
+  @RelaysAnEnvironment(adminRowsSchema, "AdminRows")
+  @ApiParam({ name: "table", required: true, schema: { type: "string" } })
+  @ApiQuery({
+    name: "limit",
+    required: false,
+    schema: { type: "integer", minimum: 1, maximum: MAX_ROWS },
+  })
+  @ApiQuery({ name: "offset", required: false, schema: { type: "integer", minimum: 0 } })
+  @ApiQuery({ name: "sort", required: false, schema: { type: "string" } })
+  @ApiQuery({ name: "order", required: false, schema: { type: "string", enum: ["asc", "desc"] } })
+  @ApiQuery({
+    name: "filter",
+    required: false,
+    description: 'The filters, all kept, in JSON: [{"column":"status","op":"eq","value":"paid"}]',
+    schema: { type: "string" },
+  })
+  async listEnvironmentRows(
+    @Param({ schema: tableParams }) params: z.output<typeof tableParams>,
+    @Query({ schema: rowsQuerySchema }) query: z.output<typeof rowsQuerySchema>,
+  ) {
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "tables");
+      return this.admin.get(target, `tables/${params.table}/rows`, adminRowsSchema, {
+        query: asQuery(query),
+        on404: "resource",
+        on400: "relay",
+      });
+    });
   }
 
   /**

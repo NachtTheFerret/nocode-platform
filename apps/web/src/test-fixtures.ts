@@ -3,9 +3,11 @@ import type { EnvironmentState } from "@repo/schemas";
 import type {
   AdminEngine,
   AdminMeta,
+  AdminRows,
   AdminRun,
   AdminRuns,
   AdminStep,
+  AdminTables,
   AdminWorkflows,
   ApplicationRoutes,
   EnvironmentHealth,
@@ -104,6 +106,65 @@ export const meta: AdminMeta = {
   features: ["meta", "workflows.counts", "runs.detail", "engine"],
   limits: { runs: 100, steps: 2000 },
   now: "2026-11-10T12:00:00.000Z",
+};
+
+/** Revision 6: the tables of the shop, an order pointing at its product. */
+export const tables: AdminTables = {
+  writes: true,
+  tables: [
+    {
+      name: "orders",
+      columns: [
+        { name: "id", type: "uuid", notNull: true, hasDefault: true, primaryKey: true },
+        { name: "product_id", type: "uuid", notNull: true, hasDefault: false, primaryKey: false },
+        { name: "quantity", type: "integer", notNull: true, hasDefault: false, primaryKey: false },
+        { name: "status", type: "text", notNull: false, hasDefault: false, primaryKey: false },
+        {
+          name: "created_at",
+          type: "timestamp with time zone",
+          notNull: true,
+          hasDefault: true,
+          primaryKey: false,
+        },
+      ],
+      primaryKey: ["id"],
+      foreignKeys: [{ columns: ["product_id"], table: "products", foreignColumns: ["id"] }],
+    },
+    {
+      name: "products",
+      columns: [
+        { name: "id", type: "uuid", notNull: true, hasDefault: true, primaryKey: true },
+        { name: "name", type: "text", notNull: true, hasDefault: false, primaryKey: false },
+        { name: "spec", type: "jsonb", notNull: false, hasDefault: false, primaryKey: false },
+      ],
+      primaryKey: ["id"],
+      foreignKeys: [],
+    },
+  ],
+};
+
+export const ORDER = "01a1c9f4-2e18-7a3b-9c41-6d2f8e0b1a57";
+export const PRODUCT = "019e4b20-7c13-7d4a-8e52-1f6a3c9d0b48";
+
+/** A page of the orders: the first of 1 204, one with no status. */
+export const orderRows: AdminRows = {
+  rows: [
+    {
+      id: ORDER,
+      product_id: PRODUCT,
+      quantity: 2,
+      status: "pending",
+      created_at: "2026-11-15T09:42:17.000Z",
+    },
+    {
+      id: "01a1c9e8-913c-7f02-b6d5-2a7e4c1f9d30",
+      product_id: PRODUCT,
+      quantity: 1,
+      status: null,
+      created_at: "2026-11-15T09:38:05.000Z",
+    },
+  ],
+  total: 1204,
 };
 
 export const engine: AdminEngine = {

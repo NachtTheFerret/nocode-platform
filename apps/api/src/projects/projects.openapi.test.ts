@@ -55,6 +55,8 @@ describe("the document of the routes of the projects", () => {
       listEnvironmentRuns: relayed,
       readEnvironmentRun: relayed,
       readEnvironmentStep: relayed,
+      readEnvironmentTables: relayed,
+      listEnvironmentRows: relayed,
       readEnvironmentHealth: ["200", "400", "404", "409"],
       readEnvironmentPlan: ["200", "400", "404", "409"],
       readApplicationRoutes: relayed,

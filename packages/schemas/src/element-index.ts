@@ -79,6 +79,19 @@ const schemaFieldSchema = z.object({
   at: locationSchema,
 });
 
+/**
+ * A column of a table: the function it starts from (`timestamp`), the values a text lists, and
+ * the `mode` it is given, whether it holds a list; what a value of it is.
+ */
+const tableColumnSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  at: locationSchema,
+  values: z.array(z.string()).optional(),
+  mode: z.string().optional(),
+  array: z.literal(true).optional(),
+});
+
 const common = {
   path: z.string(),
   at: locationSchema,
@@ -137,7 +150,7 @@ export const indexedElementSchema = z.discriminatedUnion("kind", [
     ...common,
     kind: z.literal("table"),
     name: z.string().optional(),
-    columns: z.array(z.object({ name: z.string(), type: z.string(), at: locationSchema })),
+    columns: z.array(tableColumnSchema),
   }),
 ]);
 

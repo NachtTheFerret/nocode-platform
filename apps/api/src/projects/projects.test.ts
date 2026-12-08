@@ -3322,6 +3322,48 @@ export const orderPlacedEvent = defineEvent(
     ]);
   });
 
+  it("relays the values a column lists, its mode and its list (P15)", async () => {
+    const id = await newProject();
+    await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);
+    const before = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    await executor.commit(id, {
+      branch: "main",
+      parent: before.body.head,
+      message: "feat(db): parcels",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [
+        {
+          path: "packages/db/src/tables/parcels.table.ts",
+          content: `import { snakeCase, text, timestamp } from "drizzle-orm/pg-core";
+
+export const parcelsTable = snakeCase.table("parcels", {
+  state: text({ enum: ["new", "sent"] }).notNull(),
+  sent_at: timestamp({ withTimezone: true, mode: "string" }),
+  tags: text().array(),
+});
+`,
+        },
+      ],
+    });
+
+    const index = await api()
+      .get(`/projects/${id}/repository/index`)
+      .query({ branch: "main" })
+      .expect(200);
+    const table = index.body.elements.find(
+      (element: { kind: string; name?: string }) =>
+        element.kind === "table" && element.name === "parcels",
+    );
+    expect(table.columns).toEqual([
+      { name: "state", type: "text", values: ["new", "sent"], at: expect.any(Object) },
+      { name: "sent_at", type: "timestamp", mode: "string", at: expect.any(Object) },
+      { name: "tags", type: "text", array: true, at: expect.any(Object) },
+    ]);
+  });
+
   it("formats a file of the editor as its project does, with the settings of its branch", async () => {
     const id = await newProject();
     await api().put(`/projects/${id}/repository`).send({ start: "empty" }).expect(201);

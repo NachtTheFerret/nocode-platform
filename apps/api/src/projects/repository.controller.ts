@@ -136,11 +136,13 @@ export class RepositoryController {
     description: "The project has a repository already, or the remote given is not empty",
     standardSchema: error,
   })
-  createRepository(
+  async createRepository(
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: createRepositorySchema }) body: z.output<typeof createRepositorySchema>,
   ) {
-    return this.repositories.create(projectId, body);
+    const repository = await this.repositories.create(projectId, body);
+    await this.dev.afterRepository(projectId);
+    return repository;
   }
 
   @Put("remote")

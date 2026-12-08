@@ -1,9 +1,14 @@
 import { ADMIN_KEY, WRONG_KEY } from "#fixtures/data";
 import { ADMIN_ORIGIN } from "#fixtures/servers";
 
-// What the global setup registers in the platform, through its API, before the tests: projects
-// and environments, each environment pointed at a mode of the fake admin API, so that the console
-// shows every state an environment can be in.
+// What the global setup registers in the platform, through its API, before the tests: projects,
+// and in their environments the address of their API, each pointed at a mode of the fake admin
+// API, so that the console shows every state an environment can be in. A project comes with its
+// four environments (ADR 0020): Local, read by the browser, and Dev, deployed by the tool, have
+// none here; Staging and Production, which the tool reads, take what the tests need.
+
+/** The two environments of a project that the tool reads, by their address and their key. */
+export type Slot = "staging" | "production";
 
 /** The state the platform must read of each environment; the global setup checks it. */
 type ExpectedState = "up" | "refused" | "closed" | "incompatible" | "unreachable";
@@ -17,15 +22,57 @@ export interface PlannedEnvironment {
   revision?: number;
 }
 
-/** The project of most tests: a shop, one environment per state. */
+/** An environment of the shop: the project it is in, and which of its two it is. */
+interface ShopEnvironmentPlan extends PlannedEnvironment {
+  project: "shop" | "older" | "broken";
+  slot: Slot;
+}
+
+/**
+ * The projects of most tests: a shop, one environment per state. Two environments of a project
+ * are read by the tool: the six states take three projects, the shop and two named after it.
+ */
 export const SHOP = {
   name: "Boutique",
+  projects: { shop: "Boutique", older: "Boutique d'avant", broken: "Boutique en panne" },
   environments: {
-    local: { name: "Local", url: `${ADMIN_ORIGIN}/ok`, key: ADMIN_KEY, state: "up", revision: 1 },
-    production: { name: "Production", url: `${ADMIN_ORIGIN}/ok`, key: WRONG_KEY, state: "refused" },
-    old: { name: "Ancienne", url: `${ADMIN_ORIGIN}/old`, key: ADMIN_KEY, state: "up", revision: 0 },
-    closed: { name: "Fermée", url: `${ADMIN_ORIGIN}/closed`, key: ADMIN_KEY, state: "closed" },
+    staging: {
+      project: "shop",
+      slot: "staging",
+      name: "Staging",
+      url: `${ADMIN_ORIGIN}/ok`,
+      key: ADMIN_KEY,
+      state: "up",
+      revision: 1,
+    },
+    production: {
+      project: "shop",
+      slot: "production",
+      name: "Production",
+      url: `${ADMIN_ORIGIN}/ok`,
+      key: WRONG_KEY,
+      state: "refused",
+    },
+    old: {
+      project: "older",
+      slot: "staging",
+      name: "Ancienne",
+      url: `${ADMIN_ORIGIN}/old`,
+      key: ADMIN_KEY,
+      state: "up",
+      revision: 0,
+    },
+    closed: {
+      project: "older",
+      slot: "production",
+      name: "Fermée",
+      url: `${ADMIN_ORIGIN}/closed`,
+      key: ADMIN_KEY,
+      state: "closed",
+    },
     garbage: {
+      project: "broken",
+      slot: "staging",
       name: "Illisible",
       url: `${ADMIN_ORIGIN}/garbage`,
       key: ADMIN_KEY,
@@ -34,15 +81,22 @@ export const SHOP = {
     // The discard port, one that fetch refuses on its own, at once and without a connection (a
     // "bad port"): unreachable all the same. A connection refused is the API tests' (`nowhere`).
     unreachable: {
+      project: "broken",
+      slot: "production",
       name: "Injoignable",
       url: "http://127.0.0.1:9",
       key: ADMIN_KEY,
       state: "unreachable",
     },
   },
-} satisfies { name: string; environments: Record<string, PlannedEnvironment> };
+} satisfies {
+  name: string;
+  projects: Record<ShopEnvironmentPlan["project"], string>;
+  environments: Record<string, ShopEnvironmentPlan>;
+};
 
 export type ShopEnvironment = keyof typeof SHOP.environments;
+export type ShopProject = keyof typeof SHOP.projects;
 
 /** Names as long as the forms allow, or near: what crumbs, cards and the sidebar must hold. */
 export const LONG = {
@@ -73,10 +127,11 @@ export const LONG = {
 };
 
 /**
- * A project of live environments, one per Playwright project, so that tests of different widths
- * add runs without seeing each other's: `/live/<project name>` on the fake.
+ * A project of live runs per Playwright project, so that tests of different widths add runs
+ * without seeing each other's: its Staging at `/live/<project name>` on the fake. Its Production,
+ * left as it came, is the one a test of that width gives an address and a key.
  */
-export const LIVE = { name: "Direct" };
+export const LIVE = { name: (project: string) => `Direct · ${project}` };
 
 export function liveEnvironment(project: string): PlannedEnvironment {
   return {
@@ -90,10 +145,20 @@ export function liveEnvironment(project: string): PlannedEnvironment {
 
 /** What the global setup created, handed to the workers through E2E_FIXTURE. */
 export interface E2eFixture {
-  shop: { id: string; environments: Record<ShopEnvironment, string> };
+  /** The shop, and each environment of its states with the project it is in. */
+  shop: {
+    id: string;
+    environments: Record<ShopEnvironment, { projectId: string; environmentId: string }>;
+  };
   long: { id: string; environment: string };
-  /** By Playwright project: the environment and the scope of the fake it reads. */
-  live: Record<string, { projectId: string; environmentId: string; control: string }>;
+  /**
+   * By Playwright project: the environment and the scope of the fake it reads, and the
+   * Production of its project, which deploys nothing.
+   */
+  live: Record<
+    string,
+    { projectId: string; environmentId: string; control: string; production: string }
+  >;
   /** A project of revision 3: two APIs that describe themselves and a site, in one environment. */
   flux: { id: string; environment: string };
 }
@@ -109,22 +174,20 @@ export const FLUX = {
 } as const;
 
 /**
- * The body that creates a project of the Flux named `name`, with its environment Local: each API
- * at `/r2/<slug>` of the fake (revision 3, its own description), the site at a page that answers.
+ * What the Staging of the Flux deploys, given the ids of its applications by slug: each API at
+ * `/r2/<slug>` of the fake (revision 3, its own description), the site at a page that answers.
  */
-export function fluxProject(name: string) {
-  return {
-    name,
-    applications: FLUX.applications,
-    environment: {
-      name: "Local",
-      deployments: FLUX.applications.map(({ slug, type }) =>
-        type === "api"
-          ? { application: slug, deployed: true, url: `${ADMIN_ORIGIN}/r2/${slug}`, key: ADMIN_KEY }
-          : { application: slug, deployed: true, url: `${ADMIN_ORIGIN}/health` },
-      ),
-    },
-  };
+export function fluxDeployments(ids: Record<string, string>) {
+  return FLUX.applications.map(({ slug, type }) =>
+    type === "api"
+      ? {
+          application: ids[slug],
+          deployed: true,
+          url: `${ADMIN_ORIGIN}/r2/${slug}`,
+          key: ADMIN_KEY,
+        }
+      : { application: ids[slug], deployed: true, url: `${ADMIN_ORIGIN}/health` },
+  );
 }
 
 export const FIXTURE_VARIABLE = "E2E_FIXTURE";

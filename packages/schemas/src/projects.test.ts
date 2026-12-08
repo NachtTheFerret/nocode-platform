@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   adminKeySchema,
   createProjectSchema,
-  environmentDeploymentsSchema,
+  FIXED_ENVIRONMENTS,
   freeSlug,
+  saveEnvironmentSchema,
   saveViewSchema,
   SLUG_MAX,
   SLUG_PATTERN,
@@ -27,7 +28,7 @@ describe("the address of an application in an environment", () => {
   it.each(["", "pas une adresse", "localhost 3000", "http://", "http://a b"])(
     "refuses %j as an address, without throwing",
     (url) => {
-      const result = environmentDeploymentsSchema.safeParse(environment(url));
+      const result = saveEnvironmentSchema.safeParse(environment(url));
 
       expect(result.error?.issues).toEqual([
         expect.objectContaining({ path: URL_PATH, message: ADDRESS }),
@@ -39,7 +40,7 @@ describe("the address of an application in an environment", () => {
   it.each(["", "pas une adresse", "http://"])(
     "answers %j through Standard Schema at once, with its issue",
     async (url) => {
-      const result = environmentDeploymentsSchema["~standard"].validate(environment(url));
+      const result = saveEnvironmentSchema["~standard"].validate(environment(url));
 
       await expect(Promise.resolve(result)).resolves.toEqual({
         issues: [expect.objectContaining({ path: URL_PATH, message: ADDRESS })],
@@ -72,13 +73,13 @@ describe("the address of an application in an environment", () => {
       "2 048 caractères au plus",
     ],
   ])("still refuses %s, with its own message", (_name, url, message) => {
-    const result = environmentDeploymentsSchema.safeParse(environment(url));
+    const result = saveEnvironmentSchema.safeParse(environment(url));
 
     expect(result.error?.issues).toEqual([expect.objectContaining({ path: URL_PATH, message })]);
   });
 
   it("keeps an address as its origin and its path, normalized", () => {
-    const result = environmentDeploymentsSchema.parse(
+    const result = saveEnvironmentSchema.parse(
       environment("HTTP://localhost:3000/api/../admin/v1/"),
     );
 
@@ -130,16 +131,16 @@ describe("the identifier a name gives", () => {
   });
 });
 
-describe("the body of a new environment", () => {
+describe("the body of an environment", () => {
   it("takes an application once, keeps its address normalized, and a key may be left out", () => {
-    const twice = environmentDeploymentsSchema.safeParse({
+    const twice = saveEnvironmentSchema.safeParse({
       name: "Local",
       deployments: [
         { application: APP, deployed: false },
         { application: APP, deployed: false },
       ],
     });
-    const kept = environmentDeploymentsSchema.parse({
+    const kept = saveEnvironmentSchema.parse({
       name: "Local",
       deployments: [{ application: APP, deployed: true, url: "HTTP://localhost:3000/admin/v1/" }],
     });
@@ -171,28 +172,35 @@ describe("the body of a new project", () => {
     expect(createProjectSchema.safeParse({ name: "B" }).success).toBe(true);
   });
 
-  it("refuses a first environment that names an application twice", () => {
-    const deployed = { application: "api", deployed: true, url: "http://localhost:3000", key: KEY };
-
-    const twice = createProjectSchema.safeParse({
-      name: "B",
-      applications: [{ slug: "api", name: "API", type: "api" }],
-      environment: { name: "Local", deployments: [deployed, { ...deployed, deployed: false }] },
-    });
-
-    expect(twice.error?.issues).toEqual([
-      expect.objectContaining({
-        path: ["environment", "deployments"],
-        message: "Une application à la fois",
-      }),
-    ]);
-  });
-
   it("refuses an identifier a page takes, or one that is not one", () => {
     for (const slug of ["new", "Shop", "-shop", "shop-", "2026", "a".repeat(51)]) {
       expect(createProjectSchema.safeParse({ name: "B", slug }).success, slug).toBe(false);
     }
     expect(createProjectSchema.parse({ name: "B", slug: " shop " }).slug).toBe("shop");
+  });
+});
+
+describe("the four environments of a project", () => {
+  // ADR 0020: one Local, read by the browser, and one Dev, deployed by the tool, apart; their
+  // identifiers are in the addresses of the console.
+  it("are Local, Dev, Staging and Production, one of each kind, with identifiers a page takes not", () => {
+    expect(FIXED_ENVIRONMENTS.map((environment) => environment.name)).toEqual([
+      "Local",
+      "Dev",
+      "Staging",
+      "Production",
+    ]);
+    expect(FIXED_ENVIRONMENTS.filter((environment) => environment.readByBrowser)).toHaveLength(1);
+    expect(FIXED_ENVIRONMENTS.filter((environment) => environment.deployedByTool)).toHaveLength(1);
+    expect(
+      FIXED_ENVIRONMENTS.some(
+        (environment) => environment.readByBrowser && environment.deployedByTool,
+      ),
+    ).toBe(false);
+    for (const { slug } of FIXED_ENVIRONMENTS) {
+      expect(slug).toMatch(SLUG_PATTERN);
+      expect(freeSlug(slug, new Set())).toBe(slug);
+    }
   });
 });
 

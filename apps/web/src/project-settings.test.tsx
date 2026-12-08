@@ -791,6 +791,40 @@ describe("the settings of a project", () => {
     await expect.poll(() => screen.router.state.location.pathname).not.toBe(settings);
     expect(deleted).toBe(1);
   });
+
+  it("gives the focus back to its button when its deletion is cancelled, at either step", async () => {
+    const screen = await renderApp(settings);
+    const open = screen.getByRole("button", { name: "Supprimer le projet…" });
+
+    await open.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(open).toHaveFocus();
+
+    await open.click();
+    await screen.getByRole("button", { name: "Je veux supprimer Boutique" }).click();
+    await screen.getByRole("button", { name: "Annuler" }).last().click();
+    await expect.element(open).toHaveFocus();
+    expect(screen.getByRole("alertdialog").elements()).toEqual([]);
+  });
+
+  it("says why it could not delete the project, and stays", async () => {
+    worker.use(
+      http.delete("*/projects/:projectId", () =>
+        HttpResponse.json({ statusCode: 500, message: "down" }, { status: 500 }),
+      ),
+    );
+    const screen = await renderApp(settings);
+
+    await screen.getByRole("button", { name: "Supprimer le projet…" }).click();
+    await screen.getByRole("button", { name: "Je veux supprimer Boutique" }).click();
+    await screen.getByRole("textbox", { name: "Nom du projet" }).fill("Boutique");
+    await screen.getByRole("button", { name: "Supprimer Boutique" }).click();
+
+    await expect
+      .element(screen.getByRole("alertdialog").getByRole("alert"))
+      .toHaveTextContent("La suppression a échoué : down");
+    expect(screen.router.state.location.pathname).toBe(settings);
+  });
   describe("« Nouvelle application »", () => {
     const HEAD = localRepository.workspace!.branches[0]!.head;
     /**

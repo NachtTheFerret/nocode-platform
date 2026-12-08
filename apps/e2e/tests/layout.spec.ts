@@ -1,6 +1,7 @@
 import { type Locator, type Page } from "@playwright/test";
 
 import { FIRST_ORDER, RUN, STEP } from "#fixtures/data";
+import { SHOP } from "#fixtures/environments";
 import { measureContrast } from "#tests/contrast";
 import { expect, type Paths, settled, still, test } from "#tests/fixtures";
 import { expectLayout } from "#tests/layout-checks";
@@ -95,7 +96,7 @@ for (const { project: owner, width, height } of WIDTHS) {
 
 // Every page of the console is one column beside the sidebar, centred once the screen is wider
 // than it: from page to page, nothing moves sideways. The pages to read (the settings, a page not
-// found) and the guided pages (a new project, its settings, a new environment, its settings) are a
+// found) and the guided pages (a new project, its settings, the settings of an environment) are a
 // narrower column, centred too. The bar above spans the page, however wide: its crumbs at its left
 // edge, what acts at its right edge, both 1.5rem in; a page with nothing above it has no crumbs,
 // its heading names it.
@@ -106,7 +107,6 @@ const NARROW: PageName[] = [
   "project settings",
   "project editor settings",
   "project repository settings",
-  "new environment",
   "environment settings",
 ];
 
@@ -464,22 +464,22 @@ for (const turned of [false, true]) {
       if (turned) {
         await page.setViewportSize({ width: size.height, height: size.width });
       }
-      await openConsole(paths.environmentSettings());
+      await openConsole(paths.projectSettings);
 
-      await page.getByRole("button", { name: "Supprimer l'environnement…" }).click();
+      await page.getByRole("button", { name: "Supprimer le projet…" }).click();
       const dialog = page.getByRole("alertdialog");
       await expect(dialog).toBeVisible();
       await expectWithin(page, "the first step");
       await expect(
-        dialog.getByRole("button", { name: "Je veux supprimer Local" }),
+        dialog.getByRole("button", { name: `Je veux supprimer ${SHOP.name}` }),
       ).toBeInViewport();
-      await dialog.getByRole("button", { name: "Je veux supprimer Local" }).click();
-      await expect(dialog.getByRole("textbox", { name: "Nom de l'environnement" })).toBeFocused();
+      await dialog.getByRole("button", { name: `Je veux supprimer ${SHOP.name}` }).click();
+      await expect(dialog.getByRole("textbox", { name: "Nom du projet" })).toBeFocused();
       await expectWithin(page, "the second step");
-      await expect(dialog.getByRole("button", { name: "Supprimer Local" })).toBeInViewport();
+      await expect(dialog.getByRole("button", { name: `Supprimer ${SHOP.name}` })).toBeInViewport();
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Supprimer l'environnement…" })).toBeFocused();
+      await expect(page.getByRole("button", { name: "Supprimer le projet…" })).toBeFocused();
     });
   });
 }

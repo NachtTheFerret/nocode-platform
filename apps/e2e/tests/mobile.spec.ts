@@ -39,7 +39,7 @@ test.describe("the navigation, below 1024 px", BELOW_1024, () => {
     paths,
     openConsole,
   }) => {
-    await openConsole(paths.environment("local"));
+    await openConsole(paths.environment("staging"));
     await expect(page.getByRole("navigation", { name: "Navigation" })).toHaveCount(0);
     await page.getByRole("button", { name: "Ouvrir la navigation" }).tap();
 
@@ -88,7 +88,7 @@ test.describe("the navigation, below 1024 px", BELOW_1024, () => {
     browserName,
     isMobile,
   }) => {
-    await openConsole(paths.environment("local"));
+    await openConsole(paths.environment("staging"));
     const button = page.getByRole("button", { name: "Ouvrir la navigation" });
     const drawer = page.getByRole("dialog", { name: "Navigation" });
     const heading = page.locator("main h1");
@@ -409,7 +409,7 @@ test.describe("the crumbs on a touch screen", () => {
       paths,
       openConsole,
     }) => {
-      // « Local » and « Runs » are narrower than the 44 px of a target on a touch screen.
+      // « Runs » is narrower than the 44 px of a target on a touch screen.
       await openConsole(paths.run(RUN.failed));
       const { gaps, taps } = await page
         .getByRole("navigation", { name: "Fil d'Ariane" })
@@ -600,7 +600,7 @@ test.describe("the header on a touch screen", TOUCH, () => {
     openConsole,
   }) => {
     for (const [path, name] of [
-      [paths.environment("local"), "Réglages"],
+      [paths.environment("staging"), "Réglages"],
       [paths.run(RUN.failed), "Dans la liste"],
     ] as const) {
       await openConsole(path);
@@ -634,7 +634,7 @@ test.describe("the header on a touch screen", TOUCH, () => {
     for (const [name, path] of [
       ["home", paths.home],
       ["project", paths.shop],
-      ["overview", paths.environment("local")],
+      ["overview", paths.environment("staging")],
       ["runs", paths.runs()],
       ["run", paths.run(RUN.failed)],
       ["settings", paths.settings],

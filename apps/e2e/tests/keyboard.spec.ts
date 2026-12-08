@@ -67,8 +67,8 @@ test("goes from the home page to the error of a failed step with the keyboard on
   await page.keyboard.press("Control+k");
   // Its code may still be on its way: typing starts once it shows.
   await expect(page.getByRole("combobox")).toBeFocused();
-  await page.keyboard.type(`${SHOP.name} / Local › Runs`);
-  await expect(page.getByRole("option", { name: `${SHOP.name} / Local › Runs` })).toHaveAttribute(
+  await page.keyboard.type(`${SHOP.name} / Staging › Runs`);
+  await expect(page.getByRole("option", { name: `${SHOP.name} / Staging › Runs` })).toHaveAttribute(
     "data-highlighted",
   );
   await page.keyboard.press("Enter");
@@ -245,9 +245,16 @@ test("keeps the page where it is when a control of the sticky header takes the f
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled).toBeGreaterThan(0);
   // As Tab or a tap would focus them: the browser brings what takes the focus into view.
-  // The environment of the page, which opens the others: the e2e has more than the switch holds.
-  for (const name of ["Environnement Local : changer d'environnement", "Relire maintenant"]) {
-    await page.locator("header").getByRole("button", { name }).focus();
+  const header = page.locator("header");
+  for (const [name, control] of [
+    // The environment of the page, among the four of the switch.
+    [
+      "the environment of the page",
+      header.getByRole("list", { name: "Environnement" }).locator("[aria-current=page]"),
+    ],
+    ["Relire maintenant", header.getByRole("button", { name: "Relire maintenant" })],
+  ] as const) {
+    await control.focus();
     expect(await page.evaluate(() => window.scrollY), name).toBe(scrolled);
   }
 });

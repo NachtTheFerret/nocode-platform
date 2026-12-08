@@ -1,18 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { environmentDeploymentsSchema, saveEnvironmentSchema, slugOf } from "@repo/schemas";
+import { saveEnvironmentSchema } from "@repo/schemas";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 
-import {
-  addEnvironment,
-  deleteEnvironment,
-  getListProjectsQueryKey,
-  saveEnvironment,
-} from "#src/api/generated/api";
+import { getListProjectsQueryKey, saveEnvironment } from "#src/api/generated/api";
 import type { Environment, Project, Projects } from "#src/api/generated/api.schemas";
 import { AppearanceFields } from "#src/components/appearance-fields";
-import { ConfirmDeletion } from "#src/components/confirm-deletion";
 import {
   type DeploymentApplication,
   type DeploymentDraft,
@@ -39,26 +33,51 @@ import { textLink } from "#src/components/ui/text-link";
 import { isProduction } from "#src/lib/environment";
 import { fieldErrors } from "#src/lib/field-errors";
 import { countOf } from "#src/lib/format";
-import { overviewLink, projectLink } from "#src/lib/links";
+import { overviewLink } from "#src/lib/links";
 import { useStaysOn } from "#src/lib/stays-on";
 import { cn } from "#src/lib/utils";
 
-/** What the form refused, by field: `name`, `slug`, `<application id>.url`, `<…>.key`. */
+/** What the form refused, by field: `name`, `branch`, `<application id>.url`, `<…>.key`. */
 type Errors = Record<string, string>;
 
 /** What an environment deploys of each application, as the form starts from it. */
-function draftsOf(project: Project, environment: Environment | undefined) {
+function draftsOf(project: Project, environment: Environment) {
   return Object.fromEntries(
     project.applications.map((application) => {
-      const deployment = environment?.deployments.find(
+      const deployment = environment.deployments.find(
         (candidate) => candidate.applicationId === application.id,
       );
-      const draft: DeploymentDraft = environment
-        ? { ...emptyDeployment(), deployed: deployment !== undefined, url: deployment?.url ?? "" }
-        : emptyDeployment();
+      const draft: DeploymentDraft = {
+        ...emptyDeployment(),
+        deployed: deployment !== undefined,
+        url: deployment?.url ?? "",
+      };
       return [application.id, draft];
     }),
   );
+}
+
+/**
+ * What an environment is, fixed with its project (ADR 0020): said on its form, which changes its
+ * name, its branch and its addresses, not that.
+ */
+function kindOf(environment: Environment) {
+  if (environment.readByBrowser) {
+    return {
+      label: "Sur votre machine.",
+      text: "Le projet que pnpm dev lance chez vous. Ce navigateur le lit directement, avec la clé qu'il garde : ni ses données ni sa clé ne passent par le serveur de l'outil.",
+    };
+  }
+  if (environment.deployedByTool) {
+    return {
+      label: "Déployé par l'outil.",
+      text: "L'outil construit sa branche et lance chaque API du projet à chaque commit, avec sa propre base. Adresses et clés automatiques.",
+    };
+  }
+  return {
+    label: "Déployé par vous,",
+    text: "chez l'hébergeur de votre choix. L'outil lit chaque application par son adresse, et chaque API avec sa clé ADMIN_API_KEY.",
+  };
 }
 
 /** Why the server refused, in the words of the page. */
@@ -73,59 +92,40 @@ function refusalOf(error: Error & { status?: number; info?: unknown }) {
     if (/environment named/.test(message)) {
       return "Ce projet a déjà un environnement de ce nom.";
     }
-    if (/identifier .* is taken/.test(message)) {
-      return "Ce projet a déjà un environnement de cet identifiant.";
-    }
     if (/out of date/.test(message)) {
       return "Les applications du projet ont changé entre-temps : rechargez la page pour les voir.";
-    }
-    if (/the tool deploys already/.test(message)) {
-      return "Ce projet a déjà un environnement déployé par l'outil : un seul par projet.";
-    }
-    if (/the browser reads already/.test(message)) {
-      return "Ce projet a déjà un environnement sur votre machine : un seul par projet.";
-    }
-    if (message.startsWith("Dev needs the repository")) {
-      return "L'outil ne déploie cet environnement qu'avec le dépôt du projet : créez d'abord le dépôt dans les réglages du projet.";
     }
   }
   return message;
 }
 
 /**
- * An environment of a project and what it deploys of each application, made or changed on one
- * page: its name (its identifier is fixed once made, it is in the addresses), an address for each
+ * One of the four environments of a project and what it deploys of each application, changed on
+ * one page: its name (its identifier is fixed, it is in the addresses), an address for each
  * application, a key for each API, tested before it is saved. Saving tests what was not; a failed
  * test asks before saving anyway (decision 7 of the plan). A key is never shown again: once saved,
- * the fields of the keys are emptied.
+ * the fields of the keys are emptied. What it is (Local, Dev) comes with the project.
  */
 export function EnvironmentForm({
   project,
   environment,
 }: {
   project: Project;
-  /** The environment to change; none to make one. */
-  environment?: Environment;
+  environment: Environment;
 }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { here, stays } = useStaysOn();
   const id = useId();
-  const adding = environment === undefined;
-  const [name, setName] = useState(environment?.name ?? "");
-  const [look, setLook] = useState({
-    icon: environment?.icon ?? null,
-    color: environment?.color ?? null,
-  });
-  const [slug, setSlug] = useState("");
-  const [slugTyped, setSlugTyped] = useState(false);
-  const [branch, setBranch] = useState(environment?.branch ?? "");
-  const [protectedBranch, setProtectedBranch] = useState(environment?.protected ?? false);
+  const [name, setName] = useState(environment.name);
+  const [look, setLook] = useState({ icon: environment.icon, color: environment.color });
+  const [branch, setBranch] = useState(environment.branch ?? "");
+  const [protectedBranch, setProtectedBranch] = useState(environment.protected);
   // Dev (ADR 0020): the executor deploys it; its addresses and keys are the tool's own.
-  const [byTool, setByTool] = useState(environment?.deployedByTool ?? false);
+  const byTool = environment.deployedByTool;
   // Local (ADR 0020): the browser reads it on this machine, with a key it keeps; the server of the
   // tool never reaches it.
-  const [byBrowser, setByBrowser] = useState(environment?.readByBrowser ?? false);
+  const byBrowser = environment.readByBrowser;
+  const kind = kindOf(environment);
   const [drafts, setDrafts] = useState(() => draftsOf(project, environment));
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
@@ -145,14 +145,9 @@ export function EnvironmentForm({
   }, [attempt]);
 
   const where = name.trim() || "cet environnement";
-  const environmentSlug = slugTyped
-    ? slug
-    : name.trim() === ""
-      ? ""
-      : slugOf(name, "environnement");
-  const stored = environment ? { projectId: project.id, environmentId: environment.id } : undefined;
+  const stored = { projectId: project.id, environmentId: environment.id };
   const keptOf = (applicationId: string): KeptDeployment | undefined =>
-    environment?.deployments.find((deployment) => deployment.applicationId === applicationId);
+    environment.deployments.find((deployment) => deployment.applicationId === applicationId);
   const draftOf = (applicationId: string) => drafts[applicationId] ?? emptyDeployment();
   const deployed = byTool
     ? []
@@ -162,11 +157,8 @@ export function EnvironmentForm({
     name,
     icon: look.icon,
     color: look.color,
-    ...(adding ? { slug: environmentSlug } : {}),
     branch: branch.trim() === "" ? null : branch.trim(),
     protected: protectedBranch,
-    deployedByTool: byTool,
-    readByBrowser: byBrowser,
     deployments: (byTool ? [] : project.applications).map((application) =>
       deploymentInput(application.id, application, draftOf(application.id), {
         kept: keptOf(application.id),
@@ -176,9 +168,7 @@ export function EnvironmentForm({
   });
 
   const check = () => {
-    const parsed = (adding ? environmentDeploymentsSchema : saveEnvironmentSchema).safeParse(
-      body(),
-    );
+    const parsed = saveEnvironmentSchema.safeParse(body());
     // A deployment is named by its application, as its fields are.
     const found: Errors = parsed.success
       ? {}
@@ -205,10 +195,11 @@ export function EnvironmentForm({
     setSending(true);
     setFailure(undefined);
     try {
-      const sent = body();
-      const result = adding
-        ? await addEnvironment(project.id, environmentDeploymentsSchema.parse(sent))
-        : await saveEnvironment(project.id, environment.id, saveEnvironmentSchema.parse(sent));
+      const result = await saveEnvironment(
+        project.id,
+        environment.id,
+        saveEnvironmentSchema.parse(body()),
+      );
       // Its pages read it from the list: in it at once, from the answer.
       queryClient.setQueryData<Projects>(
         getListProjectsQueryKey(),
@@ -218,11 +209,9 @@ export function EnvironmentForm({
               candidate.id === project.id
                 ? {
                     ...candidate,
-                    environments: adding
-                      ? [...candidate.environments, result]
-                      : candidate.environments.map((other) =>
-                          other.id === result.id ? result : other,
-                        ),
+                    environments: candidate.environments.map((other) =>
+                      other.id === result.id ? result : other,
+                    ),
                   }
                 : candidate,
             ),
@@ -233,13 +222,9 @@ export function EnvironmentForm({
         // Left meanwhile: saved all the same, and the viewer stays where they went.
         return;
       }
-      if (adding) {
-        await navigate(overviewLink({ project: project.slug, environment: result.slug }));
-      } else {
-        // The keys are sealed: their fields empty, the kept ones said.
-        setDrafts(draftsOf(project, result));
-        setSaved(true);
-      }
+      // The keys are sealed: their fields empty, the kept ones said.
+      setDrafts(draftsOf(project, result));
+      setSaved(true);
     } catch (error) {
       setFailure(refusalOf(error as Error & { status?: number }));
     } finally {
@@ -315,18 +300,6 @@ export function EnvironmentForm({
               .filter(Boolean)
               .join(", ")}.`;
 
-  const kept = environment?.deployments ?? [];
-  const keys = kept.filter((deployment) => deployment.keySetAt !== null);
-  const namesOf = (list: { applicationId: string }[]) =>
-    list
-      .map(
-        (deployment) =>
-          project.applications.find((application) => application.id === deployment.applicationId)
-            ?.name,
-      )
-      .filter(Boolean)
-      .join(", ");
-
   return (
     <>
       <form
@@ -365,35 +338,17 @@ export function EnvironmentForm({
                 />
                 {errors.name !== undefined && <FieldError errors={[{ message: errors.name }]} />}
               </Field>
-              {adding ? (
-                <Field data-invalid={errors.slug !== undefined}>
-                  <FieldLabel htmlFor={`${id}-env-slug`}>Identifiant</FieldLabel>
-                  <Input
-                    id={`${id}-env-slug`}
-                    value={environmentSlug}
-                    autoComplete="off"
-                    aria-invalid={errors.slug !== undefined}
-                    aria-describedby={`${id}-env-slug-description`}
-                    onChange={(event) => {
-                      setSlug(event.target.value);
-                      setSlugTyped(true);
-                    }}
-                  />
-                  <FieldDescription id={`${id}-env-slug-description`}>
-                    Dans les adresses de la console. Il ne change plus ensuite.
-                  </FieldDescription>
-                  {errors.slug !== undefined && <FieldError errors={[{ message: errors.slug }]} />}
-                </Field>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-sm font-medium">Identifiant</span>
-                  <code className="py-1 font-mono text-sm">{environment.slug}</code>
-                  <p className="text-sm text-muted-foreground">
-                    L'identifiant ne change plus : il est dans les adresses.
-                  </p>
-                </div>
-              )}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium">Identifiant</span>
+                <code className="py-1 font-mono text-sm">{environment.slug}</code>
+                <p className="text-sm text-muted-foreground">
+                  L'identifiant ne change pas : il est dans les adresses.
+                </p>
+              </div>
             </div>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">{kind.label}</span> {kind.text}
+            </p>
             {/* Its colour is the accent of its pages: where one is, at a glance. */}
             <AppearanceFields
               what="de l'environnement"
@@ -445,46 +400,6 @@ export function EnvironmentForm({
                 <p id={`${id}-protected-description`} className="text-sm text-muted-foreground">
                   Sa branche s'ouvre en lecture seule dans l'éditeur, et l'outil n'y commite pas.
                   Pour Staging et Production.
-                </p>
-              </div>
-              <div className="flex flex-col gap-1.5 @lg/page:col-span-2">
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <Switch
-                    checked={byTool}
-                    disabled={sending}
-                    aria-describedby={`${id}-by-tool-description`}
-                    onCheckedChange={(checked) => {
-                      setByTool(checked);
-                      if (checked) setByBrowser(false);
-                      setSaved(false);
-                    }}
-                  />
-                  Déployé par l'outil
-                </label>
-                <p id={`${id}-by-tool-description`} className="text-sm text-muted-foreground">
-                  Pour Dev : l'outil construit sa branche (dev si aucune) et lance chaque API du
-                  projet à chaque commit, avec sa propre base. Adresses et clés automatiques. Un
-                  seul par projet, qui a besoin de son dépôt.
-                </p>
-              </div>
-              <div className="flex flex-col gap-1.5 @lg/page:col-span-2">
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <Switch
-                    checked={byBrowser}
-                    disabled={sending}
-                    aria-describedby={`${id}-by-browser-description`}
-                    onCheckedChange={(checked) => {
-                      setByBrowser(checked);
-                      if (checked) setByTool(false);
-                      setSaved(false);
-                    }}
-                  />
-                  Sur votre machine
-                </label>
-                <p id={`${id}-by-browser-description`} className="text-sm text-muted-foreground">
-                  Pour Local : le projet que <code className="font-mono">pnpm dev</code> lance chez
-                  vous. Ce navigateur le lit directement, avec la clé qu'il garde : ni ses données
-                  ni sa clé ne passent par le serveur de l'outil. Un seul par projet.
                 </p>
               </div>
             </div>
@@ -635,9 +550,7 @@ export function EnvironmentForm({
         {/* On a phone, what the tests say comes first, on its own line, then the two buttons. */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Link
-            {...(adding
-              ? projectLink(project.slug)
-              : overviewLink({ project: project.slug, environment: environment.slug }))}
+            {...overviewLink({ project: project.slug, environment: environment.slug })}
             className={buttonVariants({ variant: "ghost" })}
           >
             Annuler
@@ -649,7 +562,7 @@ export function EnvironmentForm({
             {sending ? "Test des connexions…" : saved ? "Enregistré." : summary}
           </p>
           <Button type="submit" disabled={sending} className="ml-auto @lg/page:ml-0">
-            {adding ? "Créer l'environnement" : "Enregistrer"}
+            Enregistrer
           </Button>
         </div>
       </form>
@@ -698,78 +611,6 @@ export function EnvironmentForm({
           </div>
         </div>
       </DialogShell>
-
-      {environment && (
-        <section
-          aria-labelledby={`${id}-danger`}
-          className="flex flex-col gap-3 rounded-xl border border-destructive/40 p-4"
-        >
-          <h2 id={`${id}-danger`} className="text-base font-semibold">
-            Zone de danger
-          </h2>
-          <p className="text-sm">
-            Supprimer l'environnement {environment.name} : l'outil oublie ses adresses et ses clés.
-            Rien n'est supprimé dans les applications qui tournent.
-          </p>
-          <div>
-            <ConfirmDeletion
-              what="l'environnement"
-              noun="Nom de l'environnement"
-              name={environment.name}
-              label="Supprimer l'environnement…"
-              forgets={[
-                ...(kept.length > 0
-                  ? [
-                      kept.length === 1
-                        ? `son adresse (${namesOf(kept)})`
-                        : `ses ${kept.length} adresses (${namesOf(kept)})`,
-                    ]
-                  : []),
-                ...(keys.length > 0
-                  ? [
-                      keys.length === 1
-                        ? `la clé d'administration enregistrée (${namesOf(keys)})`
-                        : `les ${keys.length} clés d'administration enregistrées (${namesOf(keys)})`,
-                    ]
-                  : []),
-                "ce que l'outil a lu de chaque application (workflows, événements)",
-              ]}
-              keeps={`Rien n'est supprimé dans les applications qui tournent : la base de ${environment.name}, ses runs et ses applications restent où elles sont.`}
-              again={
-                keys.length > 0
-                  ? "Pour le recréer, il faudra saisir les clés à nouveau."
-                  : undefined
-              }
-              onDelete={async () => {
-                // Already gone (another tab): deleted all the same.
-                await deleteEnvironment(project.id, environment.id).catch((error: unknown) => {
-                  if ((error as { status?: number }).status !== 404) {
-                    throw error;
-                  }
-                });
-                queryClient.setQueryData<Projects>(
-                  getListProjectsQueryKey(),
-                  (list) =>
-                    list && {
-                      projects: list.projects.map((candidate) =>
-                        candidate.id === project.id
-                          ? {
-                              ...candidate,
-                              environments: candidate.environments.filter(
-                                (other) => other.id !== environment.id,
-                              ),
-                            }
-                          : candidate,
-                      ),
-                    },
-                );
-                void queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() });
-                await navigate(projectLink(project.slug));
-              }}
-            />
-          </div>
-        </section>
-      )}
     </>
   );
 }

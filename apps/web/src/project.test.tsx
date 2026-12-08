@@ -390,25 +390,12 @@ describe("the view of a project", () => {
     expect(main.element().querySelector("table")?.checkVisibility()).toBe(false);
   });
 
-  it("leads to a new environment", async () => {
+  it("offers no new environment: the project came with its four", async () => {
     const screen = await renderApp(page);
 
-    await screen.getByRole("link", { name: "Nouvel environnement" }).click();
-
-    await expect
-      .poll(() => screen.router.state.location.pathname)
-      .toBe("/projects/boutique/environments/new");
-  });
-
-  it("asks for a first environment on its own page", async () => {
-    worker.use(getListProjectsMockHandler({ projects: [{ ...boutique, environments: [] }] }));
-    const screen = await renderApp(page);
-
-    await screen.getByRole("link", { name: "Ajoutez celui où il tourne" }).click();
-
-    await expect
-      .poll(() => screen.router.state.location.pathname)
-      .toBe("/projects/boutique/environments/new");
+    const main = screen.getByRole("main");
+    await expect.element(main.getByRole("link", { name: "Réglages du projet" })).toBeVisible();
+    expect(main.getByRole("link", { name: "Nouvel environnement" }).elements()).toEqual([]);
   });
 
   it("keeps the page when the projects fail to load again, and says so", async () => {

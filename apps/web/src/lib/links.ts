@@ -42,6 +42,10 @@ export const newProjectLink = () => linkOptions({ to: "/projects/new" });
 export const projectLink = (project: string) =>
   linkOptions({ to: "/projects/$project", params: { project } });
 
+/** How each environment of a project is doing: its applications, its runs of the last hours. */
+export const monitoringLink = (project: string) =>
+  linkOptions({ to: "/projects/$project/monitoring", params: { project } });
+
 /**
  * The editor of a project: the files of a branch, and the one open; or the file of a workflow, by
  * its slug, or of a table, by its name and at a column of it, as the index of the branch finds it.
@@ -138,15 +142,31 @@ export const workflowLink = ({ project, environment }: EnvironmentSlugs, workflo
     params: { project, environment, workflow },
   });
 
-/** The runs of an environment, filtered, or with a run open beside them. */
+/**
+ * The runs of an environment, filtered, or with a run open beside them. Several statuses, or a
+ * span back from now (`24h`), are read by revision 3 of the admin API only.
+ */
 export const runsLink = (
   { project, environment }: EnvironmentSlugs,
-  search: { workflow?: string; run?: string; status?: AdminRunStatus } = {},
+  {
+    status,
+    ...search
+  }: {
+    workflow?: string;
+    run?: string;
+    status?: AdminRunStatus | readonly AdminRunStatus[];
+    since?: string;
+  } = {},
 ) =>
   linkOptions({
     to: "/projects/$project/environments/$environment/runs",
     params: { project, environment },
-    search,
+    search: {
+      ...search,
+      ...(status === undefined
+        ? {}
+        : { status: typeof status === "string" ? status : status.join(",") }),
+    },
   });
 
 /** The page of a run, with one of its steps chosen. */

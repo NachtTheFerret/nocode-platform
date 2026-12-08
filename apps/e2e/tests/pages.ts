@@ -10,6 +10,7 @@ export const PAGES = {
   settings: (paths) => paths.settings,
   project: (paths) => paths.shop,
   "project with long names": (paths) => paths.long,
+  monitoring: (paths) => paths.monitoring,
   "project settings": (paths) => paths.projectSettings,
   "project editor settings": (paths) => `${paths.projectSettings}?tab=editor`,
   "project repository settings": (paths) => `${paths.projectSettings}?tab=repository`,

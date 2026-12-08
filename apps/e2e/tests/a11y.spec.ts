@@ -33,6 +33,7 @@ const CHECKED: PageName[] = [
   "new project",
   "project",
   "project with long names",
+  "monitoring",
   "project settings",
   "project editor settings",
   "project repository settings",

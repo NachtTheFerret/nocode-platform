@@ -62,6 +62,7 @@ export type { FieldAt, FieldEdit, FieldKind, SchemaOwner } from "./edit-fields";
 export type { RuleAt, RuleEdit } from "./edit-rules";
 export { constraintsOf, type FieldConstraints, type FieldConstraintsEdit } from "./edit-schema";
 export { combine, indexProject, resolveImport } from "./project";
+export { type FileMove, importPattern, importsAfterMove, readsImports } from "./move-imports";
 export { kindOfPath, readFile } from "./read-file";
 export { type KnownElement, resolveWorkflow, tableOf } from "./resolve";
 export { UNIQUE_TYPES } from "./schema-fields";

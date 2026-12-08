@@ -386,9 +386,31 @@ function MenuItem({
 }
 
 /** A move the explorer made, to undo, or why one, or its undoing, was refused. */
+/** What a move changed besides the file: the imports it named again, and whether all were. */
+export interface MoveOutcome {
+  /** The imports named again, in how many files, the file moved among them. */
+  imports: number;
+  files: number;
+  /** Every file that could import it was searched: none was left out. */
+  complete: boolean;
+}
+
 type MoveNotice =
-  | { branch: string; from: string; to: string; undoing: boolean }
+  | { branch: string; from: string; to: string; undoing: boolean; outcome?: MoveOutcome }
   | { branch: string; failed: string };
+
+/** What a move did to the imports, in a sentence or two; nothing when it changed none. */
+function importsSentence({ imports, files, complete }: MoveOutcome) {
+  const counted = (count: number, word: string) => `${count} ${word}${count > 1 ? "s" : ""}`;
+  const rewritten =
+    imports === 0
+      ? ""
+      : ` ${counted(imports, "import")} ${imports > 1 ? "réécrits" : "réécrit"} dans ${counted(files, "fichier")}.`;
+  const left = complete
+    ? ""
+    : " Des fichiers n'ont pas pu être cherchés : des imports peuvent encore nommer l'ancien chemin.";
+  return rewritten + left;
+}
 
 /** What a move did, in a sentence: a file renamed, moved to a folder, or both. */
 function movedSentence(from: string, to: string) {
@@ -407,7 +429,8 @@ function movedSentence(from: string, to: string) {
  * secondary files are greyed, hidden or shown as the others, as the viewer set it. A right click,
  * or the menu key, opens the menu of a row (F-deplacer): a new workflow, file or folder in its folder, its
  * path copied, a file renamed (F2 too), moved or deleted; under the rows, those of the root. A file
- * dragged onto a folder, or under the rows, moves there; a notice says each move, with « Annuler ».
+ * dragged onto a folder, or under the rows, moves there; a notice says each move, and the imports
+ * it named again, with « Annuler ».
  */
 export function FileExplorer({
   projectId,
@@ -459,8 +482,11 @@ export function FileExplorer({
   onNewTable?: (folder: string) => void;
   /** Deletes a file, by its path: settles once it is deleted, or is refused. */
   onDeleteFile?: (path: string) => Promise<void>;
-  /** Moves a file, from its path to another: settles once it is moved, or is refused. */
-  onMoveFile?: (from: string, to: string) => Promise<void>;
+  /**
+   * Moves a file, from its path to another: settles once it is moved, with the imports it named
+   * again, or is refused.
+   */
+  onMoveFile?: (from: string, to: string) => Promise<MoveOutcome | void>;
 }) {
   const secondaryFiles = usePreference((preferences) => preferences.secondaryFiles);
   // Hidden, a secondary file still shows when it is open or has a draft, and so do its folders:
@@ -675,9 +701,9 @@ export function FileExplorer({
   };
   // A move, by the field, the dialog or a drop: the notice says it, to undo it.
   const moveFile = async (from: string, to: string) => {
-    await onMoveFile?.(from, to);
+    const outcome = await onMoveFile?.(from, to);
     created.current = to;
-    setNotice({ branch, from, to, undoing: false });
+    setNotice({ branch, from, to, undoing: false, ...(outcome ? { outcome } : {}) });
   };
   const renameFile = async (to: string) => {
     if (renamingPath === undefined) return;
@@ -1134,7 +1160,8 @@ export function FileExplorer({
           >
             {"failed" in shownNotice
               ? shownNotice.failed
-              : movedSentence(shownNotice.from, shownNotice.to)}
+              : movedSentence(shownNotice.from, shownNotice.to) +
+                (shownNotice.outcome ? importsSentence(shownNotice.outcome) : "")}
           </p>
           {!("failed" in shownNotice) && (
             <Button

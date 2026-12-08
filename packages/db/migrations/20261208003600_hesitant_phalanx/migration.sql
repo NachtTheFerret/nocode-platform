@@ -1,0 +1,1 @@
+ALTER TABLE "applications" ADD COLUMN "upcoming" boolean DEFAULT false NOT NULL;

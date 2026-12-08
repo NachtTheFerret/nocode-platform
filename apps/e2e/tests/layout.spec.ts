@@ -1,6 +1,6 @@
 import { type Locator, type Page } from "@playwright/test";
 
-import { RUN, STEP } from "#fixtures/data";
+import { FIRST_ORDER, RUN, STEP } from "#fixtures/data";
 import { measureContrast } from "#tests/contrast";
 import { expect, type Paths, settled, still, test } from "#tests/fixtures";
 import { expectLayout } from "#tests/layout-checks";
@@ -43,6 +43,32 @@ for (const name of PAGE_NAMES) {
         expect(await measureContrast(page), theme).toEqual([]);
       }
     });
+  });
+}
+
+// The panel of a row, over the rows of its table, opened by a click or a tap: a row of the page,
+// and a new one with its defaults said.
+const ROW_PANELS = [
+  {
+    name: "the panel of a row",
+    button: `Ouvrir la ligne ${FIRST_ORDER}`,
+    title: `Ligne ${FIRST_ORDER}`,
+  },
+  {
+    name: "the panel of a new row",
+    button: "Ajouter une ligne",
+    title: "Nouvelle ligne de orders",
+  },
+];
+
+for (const { name, button, title } of ROW_PANELS) {
+  test(`${name} fits the screen`, async ({ page, paths, openConsole }) => {
+    await openConsole(paths.fluxDatabase("?table=orders"));
+    const control = page.getByRole("button", { name: button });
+    await (test.info().project.use.hasTouch ? control.tap() : control.click());
+    await expect(page.getByRole("region", { name: title })).toBeVisible();
+    await still(page);
+    await expectLayout(page);
   });
 }
 

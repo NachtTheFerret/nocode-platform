@@ -1,15 +1,40 @@
 import { Popover } from "@base-ui/react/popover";
-import { keepPreviousData } from "@tanstack/react-query";
+import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper, useTable } from "@tanstack/react-table";
-import { ChevronLeft, ChevronRight, Filter, Plus, X } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import {
+  Braces,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  Lock,
+  PanelRight,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
+import { type FormEvent, useCallback, useMemo, useState } from "react";
 
-import { useListEnvironmentRows } from "#src/api/generated/api";
+import {
+  getListEnvironmentRowsQueryKey,
+  useDeleteEnvironmentRows,
+  useInsertEnvironmentRow,
+  useListEnvironmentRows,
+  useUpdateEnvironmentRow,
+} from "#src/api/generated/api";
 import type {
   AdminRowsRowsItem,
   AdminTablesTablesItem,
   AdminTablesTablesItemColumnsItem,
 } from "#src/api/generated/api.schemas";
+import { DeleteRowsDialog } from "#src/components/database/delete-rows-dialog";
+import {
+  keyOf,
+  keySaid,
+  keyText,
+  RowPanel,
+  type RowOpened,
+  type RowSide,
+} from "#src/components/database/row-panel";
 import { LoadError, StaleNotice } from "#src/components/load-state";
 import { ColumnsPanel } from "#src/components/table/columns-panel";
 import { ResizeHandle } from "#src/components/table/resize-handle";
@@ -19,6 +44,8 @@ import { Input } from "#src/components/ui/input";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
 import { ariaSort, SortButton } from "#src/components/ui/sort-header";
+import { writeFailure } from "#src/lib/data-writes";
+import { countOf } from "#src/lib/format";
 import type { EnvironmentPlace } from "#src/lib/links";
 import { failureOf, retryUnlessEnvironment } from "#src/lib/runs";
 import {
@@ -230,19 +257,54 @@ function FiltersPanel({
   );
 }
 
+/** The box of a checkbox of the rows, which its label makes a target. */
+const box =
+  "flex size-[max(1.5rem,24px)] shrink-0 cursor-pointer items-center justify-center pointer-coarse:size-11";
+
+/** Why the rows of a table are read only here, if they are: the first reason that holds. */
+function readOnlyWhy({
+  table,
+  writes,
+  isProtected,
+}: {
+  table: AdminTablesTablesItem;
+  writes: boolean;
+  isProtected: boolean;
+}) {
+  if (isProtected) {
+    return "Lecture seule : environnement protégé. Les données se modifient en Local et dans les environnements non protégés.";
+  }
+  if (!writes) {
+    return "Lecture seule : l'API de ce projet n'écrit pas ses données ici. En production, ADMIN_DATA_WRITES=on les ouvre.";
+  }
+  if (table.primaryKey.length === 0) {
+    return `Lecture seule : la table ${table.name} n'a pas de clé primaire, qui nommerait ses lignes.`;
+  }
+  return undefined;
+}
+
 /**
  * The rows of a table of the code, a page at a time, as the admin API of the environment reads
- * them: sorted by a column then by the key, kept by filters, in columns each viewer arranges. It
- * changes nothing (lot 9: the writes come after).
+ * them: sorted by a column then by the key, kept by filters, in columns each viewer arranges.
+ * Where the data is written (not protected, its API writes, the table has a key), a row is added,
+ * changed in its panel, and rows chosen are deleted.
  */
 export function DataView({
   ids,
+  environment,
   tables,
+  writes,
+  isProtected,
   search,
   onSearch,
 }: {
   ids: EnvironmentPlace;
+  /** The name of the environment, whose base a deletion says. */
+  environment: string;
   tables: readonly AdminTablesTablesItem[];
+  /** Whether the API of the project writes its data here (ADMIN_DATA_WRITES, or development). */
+  writes: boolean;
+  isProtected: boolean;
   search: DataSearch;
   onSearch: (search: DataSearch) => void;
 }) {
@@ -251,12 +313,14 @@ export function DataView({
     return <p className="text-sm text-muted-foreground">Le code ne déclare aucune table.</p>;
   }
   return (
-    // Another table, another grid: its layout, its filters typed.
+    // Another table, another grid: its layout, its filters typed, nothing chosen.
     <TableRows
       key={table.name}
       ids={ids}
+      environment={environment}
       tables={tables}
       table={table}
+      readOnly={readOnlyWhy({ table, writes, isProtected })}
       search={search}
       onSearch={onSearch}
     />
@@ -265,17 +329,23 @@ export function DataView({
 
 function TableRows({
   ids,
+  environment,
   tables,
   table,
+  readOnly,
   search,
   onSearch,
 }: {
   ids: EnvironmentPlace;
+  environment: string;
   tables: readonly AdminTablesTablesItem[];
   table: AdminTablesTablesItem;
+  /** Why its rows are read only here; none where they are written. */
+  readOnly: string | undefined;
   search: DataSearch;
   onSearch: (search: DataSearch) => void;
 }) {
+  const writable = readOnly === undefined;
   const names = table.columns.map((column) => column.name);
   // What the address asks of another table, or of a column gone, is not asked.
   const sort = search.sort !== undefined && names.includes(search.sort) ? search.sort : undefined;
@@ -330,6 +400,71 @@ function TableRows({
     onColumnPinningChange: layout.onColumnPinningChange,
   });
 
+  const queryClient = useQueryClient();
+  const reread = () =>
+    queryClient.invalidateQueries({
+      queryKey: getListEnvironmentRowsQueryKey(ids.projectId, ids.environmentId, table.name),
+    });
+  const insert = useInsertEnvironmentRow();
+  const update = useUpdateEnvironmentRow();
+  const remove = useDeleteEnvironmentRows();
+  const where = { projectId: ids.projectId, environmentId: ids.environmentId, table: table.name };
+  // Chosen by their key: a row read again stays chosen, one another page shows is not.
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [opened, setOpened] = useState<RowOpened>();
+  // The rows a deletion asks of, kept while its dialog closes.
+  const [deleting, setDeleting] = useState<AdminRowsRowsItem[]>([]);
+  const [asking, setAsking] = useState(false);
+  const askDelete = (doomed: AdminRowsRowsItem[]) => {
+    setDeleting(doomed);
+    setAsking(true);
+  };
+  const [said, setSaid] = useState<string>();
+  const shown = rows.data?.rows ?? [];
+  const picked = shown.filter((row) => chosen.has(keyText(table, row)));
+  const choose = (row: AdminRowsRowsItem, on: boolean) => {
+    const next = new Set(chosen);
+    if (on) next.add(keyText(table, row));
+    else next.delete(keyText(table, row));
+    setChosen(next);
+  };
+  const close = useCallback(() => setOpened(undefined), []);
+
+  /** Sends the panel's values: a new row, or the changes of the one it shows. */
+  const save = async (values: Record<string, unknown>) => {
+    try {
+      const { row } =
+        opened?.mode === "row"
+          ? await update.mutateAsync({ ...where, data: { key: keyOf(table, opened.row), values } })
+          : await insert.mutateAsync({ ...where, data: { values } });
+      setOpened({ mode: "row", row, side: opened?.side ?? "form" });
+    } catch (error) {
+      throw new Error(writeFailure(error));
+    } finally {
+      void reread();
+    }
+  };
+
+  /** Deletes the rows asked, by their keys: the panel of one of them closes. */
+  const deleteRows = async (doomed: readonly AdminRowsRowsItem[]) => {
+    try {
+      const { deleted } = await remove.mutateAsync({
+        ...where,
+        data: { keys: doomed.map((row) => keyOf(table, row)) },
+      });
+      const gone = new Set(doomed.map((row) => keyText(table, row)));
+      setChosen(new Set([...chosen].filter((key) => !gone.has(key))));
+      if (opened?.mode === "row" && gone.has(keyText(table, opened.row))) setOpened(undefined);
+      setSaid(`${countOf(deleted, "ligne supprimée", "lignes supprimées")}.`);
+    } catch (error) {
+      throw new Error(
+        `Rien n'est supprimé, sauf si la réponse s'est perdue : ${writeFailure(error)}`,
+      );
+    } finally {
+      void reread();
+    }
+  };
+
   const total = rows.data?.total;
   const pages = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_ROWS));
   const go = (next: Partial<DataSearch>) => onSearch({ ...search, table: table.name, ...next });
@@ -365,7 +500,34 @@ function TableRows({
           onChange={(next) => go({ filters: next.length > 0 ? next : undefined, page: undefined })}
         />
         <ColumnsPanel table={grid} save={layout.save} reset={layout.reset} />
+        {writable && (
+          <>
+            <Button
+              size="sm"
+              onClick={() => {
+                setSaid(undefined);
+                setOpened({ mode: "new", side: opened?.side ?? "form" });
+              }}
+            >
+              <Plus aria-hidden /> Ajouter une ligne
+            </Button>
+            {picked.length > 0 && (
+              <Button variant="destructive" size="sm" onClick={() => askDelete(picked)}>
+                <Trash2 aria-hidden /> Supprimer {countOf(picked.length, "ligne")}
+              </Button>
+            )}
+          </>
+        )}
+        <p role="status" className="text-sm text-muted-foreground empty:hidden">
+          {said}
+        </p>
       </div>
+      {readOnly !== undefined && (
+        <p className="flex items-start gap-2 text-sm text-muted-foreground">
+          <Lock aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{readOnly}</span>
+        </p>
+      )}
       {!rows.data ? (
         rows.isError ? (
           <LoadError onRetry={rows.refetch}>{failureOf(rows.error)}</LoadError>
@@ -390,6 +552,38 @@ function TableRows({
               <thead>
                 {grid.getHeaderGroups().map((group) => (
                   <tr key={group.id}>
+                    <th
+                      scope="col"
+                      className="sticky left-0 z-1 border-b bg-background px-2 py-1.5 text-left align-top pointer-coarse:py-3 pointer-coarse:pl-6"
+                    >
+                      {writable ? (
+                        // The label is its target, 24 px (44 under a finger): a pseudo-element
+                        // of a checkbox draws in Chromium only.
+                        <label className={box}>
+                          <input
+                            type="checkbox"
+                            aria-label="Choisir les lignes de la page"
+                            checked={shown.length > 0 && picked.length === shown.length}
+                            ref={(input) => {
+                              if (input)
+                                input.indeterminate =
+                                  picked.length > 0 && picked.length < shown.length;
+                            }}
+                            disabled={shown.length === 0}
+                            onChange={(event) =>
+                              setChosen(
+                                event.target.checked
+                                  ? new Set(shown.map((row) => keyText(table, row)))
+                                  : new Set(),
+                              )
+                            }
+                            className="size-4 accent-primary pointer-coarse:size-5"
+                          />
+                        </label>
+                      ) : (
+                        <span className="sr-only">Ligne</span>
+                      )}
+                    </th>
                     {group.headers.map((header) => {
                       const column = table.columns.find((item) => item.name === header.column.id)!;
                       const said = columnSaid(table, column);
@@ -401,9 +595,8 @@ function TableRows({
                           scope="col"
                           aria-sort={ariaSort(sorted, order === "desc")}
                           style={{ width: header.getSize() }}
-                          // Room around its sort button for a finger, 44 px: above and below, and left of
-                          // the first, which the start of the grid would cut.
-                          className="relative border-b bg-background px-3 py-1.5 text-left align-top font-medium pointer-coarse:py-3 pointer-coarse:first:pl-6"
+                          // Room above and below its sort button for a finger, 44 px.
+                          className="relative border-b bg-background px-3 py-1.5 text-left align-top font-medium pointer-coarse:py-3"
                         >
                           <span className="flex min-w-0 flex-col gap-0.5">
                             {/* A name of the code breaks anywhere rather than be cut: a cut would
@@ -442,19 +635,69 @@ function TableRows({
                 ))}
               </thead>
               <tbody>
-                {grid.getRowModel().rows.map((row) => (
-                  <tr key={row.id} className="hover:bg-row-hover">
-                    {row.getVisibleCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        style={{ width: cell.column.getSize(), maxWidth: cell.column.getSize() }}
-                        className="border-b px-3 py-1.5 font-mono text-xs pointer-coarse:first:pl-6"
-                      >
-                        <grid.FlexRender cell={cell} />
+                {grid.getRowModel().rows.map((row) => {
+                  const values = row.original;
+                  const named = keySaid(table, values);
+                  const open =
+                    opened?.mode === "row" && keyText(table, opened.row) === keyText(table, values);
+                  const pickedHere = chosen.has(keyText(table, values));
+                  const show = (side: RowSide) => {
+                    setSaid(undefined);
+                    setOpened({ mode: "row", row: values, side });
+                  };
+                  return (
+                    <tr
+                      key={row.id}
+                      className={
+                        // Opaque, as the chosen run: the pinned first cell covers what scrolls.
+                        open || pickedHere
+                          ? "[&>td]:bg-selected"
+                          : "[&>td]:bg-background hover:[&>td]:bg-row-hover"
+                      }
+                    >
+                      <td className="sticky left-0 z-1 border-b px-2 py-1 pointer-coarse:pl-6">
+                        <span className="flex items-center gap-1">
+                          {writable && (
+                            <label className={box}>
+                              <input
+                                type="checkbox"
+                                aria-label={`Choisir la ligne ${named}`}
+                                checked={pickedHere}
+                                onChange={(event) => choose(values, event.target.checked)}
+                                className="size-4 accent-primary pointer-coarse:size-5"
+                              />
+                            </label>
+                          )}
+                          <IconButton
+                            label={`Ouvrir la ligne ${named}`}
+                            title="Ouvrir la ligne"
+                            aria-pressed={open && opened.side === "form"}
+                            onClick={() => show("form")}
+                          >
+                            <PanelRight aria-hidden />
+                          </IconButton>
+                          <IconButton
+                            label={`Voir la ligne ${named} en JSON`}
+                            title="Voir la ligne en JSON"
+                            aria-pressed={open && opened.side === "json"}
+                            onClick={() => show("json")}
+                          >
+                            <Braces aria-hidden />
+                          </IconButton>
+                        </span>
                       </td>
-                    ))}
-                  </tr>
-                ))}
+                      {row.getVisibleCells().map((cell) => (
+                        <td
+                          key={cell.id}
+                          style={{ width: cell.column.getSize(), maxWidth: cell.column.getSize() }}
+                          className="border-b px-3 py-1.5 font-mono text-xs"
+                        >
+                          <grid.FlexRender cell={cell} />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             {rows.data.rows.length === 0 && (
@@ -489,6 +732,28 @@ function TableRows({
           </nav>
         </>
       )}
+      {opened && (
+        <RowPanel
+          table={table}
+          opened={opened}
+          writable={writable}
+          said={(column) => columnSaid(table, column)}
+          onSide={(side) => setOpened({ ...opened, side })}
+          onSave={save}
+          onDelete={() => {
+            if (opened.mode === "row") askDelete([opened.row]);
+          }}
+          onClose={close}
+        />
+      )}
+      <DeleteRowsDialog
+        table={table.name}
+        environment={environment}
+        keys={deleting.map((row) => keySaid(table, row))}
+        open={asking}
+        onOpenChange={setAsking}
+        onDelete={() => deleteRows(deleting)}
+      />
     </div>
   );
 }

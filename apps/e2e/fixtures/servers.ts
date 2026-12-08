@@ -31,4 +31,6 @@ export interface Journal {
   path: string;
   query: Record<string, string>;
   authorized: boolean;
+  /** The JSON of a write. */
+  body?: unknown;
 }

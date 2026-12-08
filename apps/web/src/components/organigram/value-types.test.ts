@@ -1,7 +1,7 @@
 import type { TableColumn } from "@repo/element-index";
 import { describe, expect, it } from "vitest";
 
-import { columnValueType } from "#src/components/organigram/value-types";
+import { columnValueType, parameterValueType } from "#src/components/organigram/value-types";
 
 const at = { from: 0, to: 1, line: 1, endLine: 1 };
 const column = (type: string, more: Partial<TableColumn> = {}): TableColumn => ({
@@ -60,5 +60,39 @@ describe("what a value of a column is, as Drizzle gives it (P15)", () => {
     expect(columnValueType(column("text", { array: true, values: ["a"] }))).toBeUndefined();
     expect(columnValueType(column("integer", { array: true }))).toBeUndefined();
     expect(columnValueType(column("boolean", { array: true }))).toBeUndefined();
+  });
+});
+
+describe("what a value given to a parameter is, as its type is written (P15)", () => {
+  it("gives a yes or no to a boolean, a number, a Date, and the list of a union of texts", () => {
+    expect(parameterValueType("boolean")).toEqual({ type: "boolean" });
+    expect(parameterValueType(" number ")).toEqual({ type: "number" });
+    expect(parameterValueType("Date")).toEqual({ type: "date" });
+    expect(parameterValueType('"low" | "high"')).toEqual({ type: "enum", values: ["low", "high"] });
+    // Written on its lines, with a bar first, in single quotes, a text twice, a single text.
+    expect(parameterValueType("\n  | 'low'\n  | 'high'\n  | 'low'")).toEqual({
+      type: "enum",
+      values: ["low", "high"],
+    });
+    expect(parameterValueType('"express"')).toEqual({ type: "enum", values: ["express"] });
+  });
+
+  it("gives nothing to a type the index does not resolve, nor to a text the list could not pick", () => {
+    for (const type of [
+      undefined,
+      "string",
+      "Priority",
+      "boolean[]",
+      "Array<number>",
+      "{ id: string }",
+      '"low" | null',
+      '"low" | string',
+      "string | undefined",
+      '"" | "low"',
+      '"a\\"b" | "c"',
+      '"a|b"',
+      "",
+    ])
+      expect(parameterValueType(type), String(type)).toBeUndefined();
   });
 });

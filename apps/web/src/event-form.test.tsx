@@ -343,6 +343,18 @@ describe("the form of an event", () => {
     expect(formats).toHaveLength(written);
   });
 
+  it("draws the name and the type of each field inline, as the cells of its table", async () => {
+    const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
+    const payload = screen.getByRole("table", { name: "Charge utile" });
+    const name = payload.getByRole("textbox", { name: "Nom du champ 1" });
+    await expect.element(name, SOON).toHaveValue("order_id");
+    // No box around each one: a border comes under the mouse, or with the focus.
+    const type = payload.getByRole("combobox", { name: "Type de order_id" });
+    for (const field of [name, type]) {
+      expect(getComputedStyle(field.element()).borderTopColor).toBe("rgba(0, 0, 0, 0)");
+    }
+  });
+
   it("opens a workflow it links in the editor", async () => {
     const screen = await renderApp(`${editor}?path=${ORDER_PAID}`);
     const linked = screen.getByRole("region", { name: "Workflows reliés à order.paid" });

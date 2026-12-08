@@ -408,6 +408,7 @@ function GroupName({
     <span className="flex flex-col gap-1">
       <Input
         ref={field}
+        variant="inline"
         value={value}
         autoComplete="off"
         aria-label="Nom du groupe"
@@ -651,6 +652,7 @@ function ApplicationName({
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1">
       <Input
+        variant="inline"
         value={value}
         autoComplete="off"
         aria-label={`Nom de l'application du dossier apps/${application.slug}`}

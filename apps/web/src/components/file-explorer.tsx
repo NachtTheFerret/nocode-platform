@@ -385,7 +385,6 @@ function MenuItem({
   );
 }
 
-/** A move the explorer made, to undo, or why one, or its undoing, was refused. */
 /** What a move changed besides the file: the imports it named again, and whether all were. */
 export interface MoveOutcome {
   /** The imports named again, in how many files, the file moved among them. */
@@ -395,6 +394,7 @@ export interface MoveOutcome {
   complete: boolean;
 }
 
+/** A move the explorer made, to undo, or why one, or its undoing, was refused. */
 type MoveNotice =
   | { branch: string; from: string; to: string; undoing: boolean; outcome?: MoveOutcome }
   | { branch: string; failed: string };

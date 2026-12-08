@@ -139,7 +139,7 @@ const startOf = (expected: ValueType | undefined): FixedType | undefined =>
 
 /**
  * The types offered for a fixed value; that of its field first, when it has a control of its own,
- * in a word that the list, as narrow as « Texte », shows whole.
+ * in a few words: the list is as wide as the longest.
  */
 function fixedTypes(typed: Typed | undefined): { value: FixedType; label: string }[] {
   const own =
@@ -726,7 +726,8 @@ export function ValueEditor({
             aria-label={`${label} : son type`}
             value={drafts.type}
             disabled={disabled}
-            wrapperClassName="w-28 shrink-0"
+            // As wide as the browser makes a list: its longest type, whole, in either font size.
+            wrapperClassName="shrink-0"
             {...typeSelect}
           >
             {fixedTypes(typed).map((type) => (

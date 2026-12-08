@@ -97,7 +97,9 @@ export function ProjectMatrix({ project }: { project: Project }) {
         </h2>
         {project.environments.length === 0 ? null : (
           <>
-            <div className="hidden min-w-0 overflow-x-auto overscroll-x-contain rounded-xl border @2xl/page:block">
+            {/* Relative: what is positioned in its cells (the words of a screen reader) scrolls
+                with them, inside, rather than widening the page past its right edge. */}
+            <div className="relative hidden min-w-0 overflow-x-auto overscroll-x-contain rounded-xl border @2xl/page:block">
               {/* The frame draws the bottom line: the last row draws none of its own. */}
               <table className="w-full border-separate border-spacing-0 text-sm [&>tbody:last-child>tr:last-child>*]:border-b-0">
                 <thead>
@@ -394,7 +396,8 @@ function Cell({
           className={cn("hit-area self-start", sentenceLink)}
           aria-label={`Ajouter l'adresse de ${application.name} dans ${environment.name}`}
         >
-          Ajouter son adresse
+          {/* Its visible words first in its name, as a voice control reads it. */}
+          Ajouter l'adresse
         </Link>
       </div>
     );

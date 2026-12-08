@@ -160,10 +160,11 @@ function removeField(writer: Writer, field: FieldAt) {
 }
 
 /**
- * The object literal of the schema a field is added to: the second argument of `defineEvent`, or
- * the `input` of a workflow's settings, in place or in a constant of the file.
+ * The object literal of the schema a field is added to, and its zod: the second argument of
+ * `defineEvent`, or the `input` of a workflow's settings, in place or in a constant of the file.
+ * Refused when it is not read field by field: `added` are what would be added to it.
  */
-function schemaOf(writer: Writer, to: SchemaOwner): SyntaxNode {
+function schemaOf(writer: Writer, to: SchemaOwner, added = "ses champs") {
   const { source } = writer;
   let schema: SyntaxNode | null | undefined;
   if ("event" in to) {
@@ -186,13 +187,13 @@ function schemaOf(writer: Writer, to: SchemaOwner): SyntaxNode {
   const chain = schema && chainOf(schema, source);
   const object = chain?.args[0];
   if (!schema || !chain || !shapeOf(schema, source) || !OBJECTS.has(chain.head) || !object) {
-    refuse("Ce schéma ne se lit pas champ par champ : ses champs s'ajoutent dans la vue Code.");
+    refuse(`Ce schéma ne se lit pas champ par champ : ${added} s'ajoutent dans la vue Code.`);
   }
-  return object;
+  return { object, chain };
 }
 
 function addField(writer: Writer, to: SchemaOwner, name: string) {
-  const object = schemaOf(writer, to);
+  const { object } = schemaOf(writer, to);
   // The namespace the schema is written with: `z.object` gives `z.string()`.
   const call = object.parent?.parent;
   const zod = (call && writer.source.path(calleeOf(call))?.[0]) ?? refuse(IN_CODE);
@@ -304,6 +305,31 @@ function anatomyOf(writer: Writer, field: FieldAt): Anatomy {
     own: chain.methods,
     end,
   };
+}
+
+/**
+ * Where a rule in code added to a field goes, or to its schema on all its fields: at the end of its
+ * zod, before how it is given (`.optional()`, a default, its documentation); with the lead of its
+ * methods, on a line of its own in a chain on several lines.
+ */
+export function ruleSpot(writer: Writer, on: FieldAt | SchemaOwner) {
+  let methods: readonly Method[];
+  let tail: readonly Method[];
+  let end: number;
+  if ("at" in on) {
+    const anatomy = anatomyOf(writer, on);
+    ({ tail, end } = anatomy);
+    methods = anatomy.chain.methods;
+  } else {
+    const { chain } = schemaOf(writer, on, "ses règles");
+    methods = chain.methods;
+    let start = methods.length;
+    while (start > 0 && TAIL.has(methods[start - 1]?.name ?? "")) start -= 1;
+    tail = methods.slice(start);
+    end = methods[start - 1]?.to ?? chain.call.to;
+  }
+  const near = tail[0] ?? methods.at(-1);
+  return { at: end, lead: near ? leadOf(near, writer.source) : "" };
 }
 
 /** Whether a method of a layer is a rule in code: one the reader does not read as a constraint. */

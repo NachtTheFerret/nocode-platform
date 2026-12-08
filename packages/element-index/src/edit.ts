@@ -5,6 +5,7 @@ import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
 import { removePart } from "./edit-remove";
 import { renamePart } from "./edit-rename";
+import { editRule, type RuleEdit } from "./edit-rules";
 import { constrainField, type FieldConstraintsEdit } from "./edit-schema";
 import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
@@ -125,6 +126,8 @@ export type Edit =
   | ({ kind: "constraints" } & FieldConstraintsEdit)
   /** A field of a zod schema added, renamed, retyped, made a list or optional, or taken off. */
   | FieldEdit
+  /** A rule in code of a field, or of a schema on all its fields: its check, its message. */
+  | RuleEdit
   | ValueEdit
   | DatabaseEdit
   | WorkflowEdit;
@@ -328,6 +331,12 @@ function make(writer: Writer, edit: Edit) {
     case "field-describe":
     case "field-remove":
       editField(writer, edit);
+      break;
+    case "rule-add":
+    case "rule-check":
+    case "rule-message":
+    case "rule-remove":
+      editRule(writer, edit);
       break;
     default:
       editSetting(writer, edit);

@@ -422,6 +422,17 @@ export interface CodeRule {
   name: string;
   /** As written, from its dot: `.refine(isWorkday, "Un jour ouvré")`. */
   code: string;
+  /** Where it is, from its dot: what an edit of the rule names, with its code. */
+  at: Location;
+  /**
+   * The check of a rule the popover changes (G3): the function of `.refine(check, message?)` or
+   * `.superRefine(check)`, as written. Absent, the rule changes in the Code view only.
+   */
+  check?: string;
+  /** The message of a `.refine`, written as a text. */
+  message?: string;
+  /** Its message written otherwise (`{ message, path }`, a constant), as written. */
+  messageCode?: string;
 }
 
 /**

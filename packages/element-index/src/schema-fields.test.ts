@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { readFile } from "./index";
 import { demoFiles } from "./test-corpus";
-import type { IndexedEvent, IndexedWorkflow, SchemaShape } from "./types";
+import type { CodeRule, IndexedEvent, IndexedWorkflow, SchemaShape } from "./types";
 
 // The fields of a zod schema as the field tables show them (G3 of the big test): their type,
 // whether they are a list (« Tableau ») or may be left out, and their constraints, read from the
@@ -23,9 +23,15 @@ ${shape}
   return readFile(EVENT, text).elements[0] as IndexedEvent;
 };
 
+/** Rules without their place, which a test of its own looks at. */
+const placeless = (rules: readonly CodeRule[] | undefined) =>
+  rules?.map(({ at: _at, ...rule }) => rule);
+
 /** The fields read, without their code and their place: what each test looks at. */
 const shown = (schema: SchemaShape | undefined) =>
-  schema?.fields.map(({ code: _code, at: _at, ...field }) => field);
+  schema?.fields.map(({ code: _code, at: _at, rules, ...field }) =>
+    rules ? { ...field, rules: placeless(rules) } : field,
+  );
 
 describe("the fields of a schema", () => {
   it("reads the type and the constraints of each field of an event, in the order of its code", () => {
@@ -160,7 +166,14 @@ describe("the fields of a schema", () => {
         name: "day",
         type: "text",
         format: "date",
-        rules: [{ name: "isWorkday", code: '.refine(isWorkday, "Un jour ouvré")' }],
+        rules: [
+          {
+            name: "isWorkday",
+            code: '.refine(isWorkday, "Un jour ouvré")',
+            check: "isWorkday",
+            message: "Un jour ouvré",
+          },
+        ],
       },
       {
         name: "name",
@@ -171,9 +184,53 @@ describe("the fields of a schema", () => {
       { name: "start", type: "number", int: true },
       { name: "end", type: "number", int: true },
     ]);
-    expect(event.schema?.rules).toEqual([
-      { name: "refine", code: ".refine((value) => value.end > value.start)" },
+    expect(placeless(event.schema?.rules)).toEqual([
+      {
+        name: "refine",
+        code: ".refine((value) => value.end > value.start)",
+        check: "(value) => value.end > value.start",
+      },
     ]);
+  });
+
+  it("reads the check and the message of a rule that only checks, and where it is (G3)", () => {
+    const text = `import { defineEvent } from "@repo/workflow";
+import { z } from "zod";
+
+export const orderPlacedEvent = defineEvent("order.placed", z.object({
+  day: z.iso.date().refine(isWorkday, { message: "Un jour ouvré", path: ["day"] }),
+  start: z
+    .date()
+    .superRefine((value, context) => check(value, context))
+    .refine(isAfter, "Trop tard", "trois"),
+  name: z.string().trim(),
+}));
+`;
+    const [day, start, name] =
+      (readFile(EVENT, text).elements[0] as IndexedEvent).schema?.fields ?? [];
+    expect(placeless(day?.rules)).toEqual([
+      {
+        name: "isWorkday",
+        code: '.refine(isWorkday, { message: "Un jour ouvré", path: ["day"] })',
+        check: "isWorkday",
+        messageCode: '{ message: "Un jour ouvré", path: ["day"] }',
+      },
+    ]);
+    // A .superRefine says its messages in its check; three arguments are no refine it knows.
+    expect(placeless(start?.rules)).toEqual([
+      {
+        name: "superRefine",
+        code: ".superRefine((value, context) => check(value, context))",
+        check: "(value, context) => check(value, context)",
+      },
+      { name: "isAfter", code: '.refine(isAfter, "Trop tard", "trois")' },
+    ]);
+    // A rule that changes the value is code.
+    expect(placeless(name?.rules)).toEqual([{ name: "trim", code: ".trim()" }]);
+    // Each from its dot, on its line.
+    const [rule] = start?.rules ?? [];
+    expect(rule && text.slice(rule.at.from, rule.at.to)).toBe(rule?.code);
+    expect(rule?.at).toMatchObject({ line: 8, endLine: 8 });
   });
 
   it("keeps the zod of a field it does not read, and the code and the place of each", () => {
@@ -244,7 +301,13 @@ sur deux lignes\`),
     for (const name of ["days", "pairs"]) {
       const field = fields.find((each) => each.name === name);
       expect(field?.items?.unique).toBeUndefined();
-      expect(field?.rules).toEqual([{ name: "refine", code: expect.stringContaining("new Set") }]);
+      expect(placeless(field?.rules)).toEqual([
+        {
+          name: "refine",
+          code: `.refine(${field?.rules?.[0]?.check})`,
+          check: expect.stringContaining("new Set"),
+        },
+      ]);
     }
   });
 

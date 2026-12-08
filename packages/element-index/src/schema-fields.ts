@@ -205,11 +205,36 @@ export function isUnique(method: Method, source: Source) {
   return name !== undefined && set === name && length === name;
 }
 
-/** A rule named by the function it is given (`.refine(isWorkday)`), else by its method. */
+/** Whether a rule only checks, by a check the popover changes: `.refine`, `.superRefine`. */
+export function isCheck(method: Method) {
+  const count = method.args.length;
+  return (
+    count >= 1 &&
+    ((method.name === "refine" && count <= 2) || (method.name === "superRefine" && count === 1))
+  );
+}
+
+/**
+ * A rule named by the function it is given (`.refine(isWorkday)`), else by its method. A
+ * `.refine` with its message, or none, and a `.superRefine` give their check, which the popover
+ * changes; a rule that changes the value (`.trim()`, `.transform(…)`) stays code.
+ */
 function ruleOf(method: Method, source: Source): CodeRule {
-  const [first] = method.args;
+  const [first, second] = method.args;
   const named = REFINES.has(method.name) ? source.path(first)?.join(".") : undefined;
-  return { name: named ?? method.name, code: method.code };
+  // From its dot: what is before it, a line and its indentation, is the chain's.
+  const from = method.to - method.code.length;
+  const rule: CodeRule = {
+    name: named ?? method.name,
+    code: method.code,
+    at: { from, to: method.to, line: source.line(from), endLine: source.line(method.to) },
+  };
+  if (!first || !isCheck(method)) return rule;
+  rule.check = source.of(first);
+  const message = source.string(second);
+  if (message !== undefined) rule.message = message;
+  else if (second) rule.messageCode = source.of(second);
+  return rule;
 }
 
 /**

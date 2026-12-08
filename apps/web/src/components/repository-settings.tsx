@@ -72,7 +72,7 @@ export function repositoryRefusal(error: unknown) {
 }
 
 /** How a project gets its repository, as its fields hold it. */
-interface RepositoryStart {
+export interface RepositoryStart {
   start: "empty" | "remote";
   defaultBranch: string;
   url: string;
@@ -235,7 +235,7 @@ function RemoteFields({
   );
 }
 
-function TokenField({
+export function TokenField({
   value,
   error,
   label = "Jeton d'accès",

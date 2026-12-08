@@ -631,7 +631,7 @@ describe("the shell", () => {
     await expect
       .element(screen.getByRole("button", { name: "Replier la barre latérale" }))
       .toBeVisible();
-    const field = screen.getByRole("textbox", { name: "Nom" });
+    const field = screen.getByRole("textbox", { name: "Nom du projet" });
     await field.click();
 
     await userEvent.keyboard("{Control>}b{/Control}");

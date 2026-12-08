@@ -81,11 +81,18 @@ export interface Answer {
   } | null;
 }
 
+/** A write the reader sends: its method, and its body in JSON. */
+export interface Sent {
+  method: "POST" | "PATCH" | "DELETE";
+  body: string;
+}
+
 /**
- * How the reader calls an environment: GETs `url` as `requestOf` says, and gives the answer
- * whatever its status. A call that fails is an EnvironmentError (`connectionError`).
+ * How the reader calls an environment: GETs `url`, or sends `sent` to it, as `requestOf` says,
+ * and gives the answer whatever its status. A call that fails is an EnvironmentError
+ * (`connectionError`).
  */
-export type Transport = (target: AdminTarget, url: URL) => Promise<Answer>;
+export type Transport = (target: AdminTarget, url: URL, sent?: Sent) => Promise<Answer>;
 
 export interface AdminReaderOptions {
   transport: Transport;
@@ -165,15 +172,21 @@ function unreachable(target: AdminTarget, error: unknown, timeoutMs: number) {
 /**
  * How a transport asks `target`: its key, the time it has, body included (an answer that stalls
  * halfway is an environment that does not answer), and no redirect followed, which could carry the
- * key to another host.
+ * key to another host. A write (`sent`) carries its method and its JSON.
  */
-export function requestOf(target: AdminTarget, timeoutMs = ADMIN_TIMEOUT_MS) {
+export function requestOf(target: AdminTarget, timeoutMs = ADMIN_TIMEOUT_MS, sent?: Sent) {
   return {
+    method: sent?.method ?? "GET",
     // No key: the page of a web app, which is asked for nothing else.
     headers:
       target.key === ""
         ? { accept: "text/html, */*" }
-        : { authorization: `Bearer ${target.key}`, accept: "application/json" },
+        : {
+            authorization: `Bearer ${target.key}`,
+            accept: "application/json",
+            ...(sent ? { "content-type": "application/json" } : {}),
+          },
+    ...(sent ? { body: sent.body } : {}),
     signal: AbortSignal.timeout(timeoutMs),
     redirect: "manual" as const,
   };
@@ -427,6 +440,31 @@ export class AdminReader {
     );
   }
 
+  /**
+   * Sends a write to `path` under /admin/v1 (revision 6, the rows of a table), and gives the
+   * answer once `schema` reads it. Sent once and shared with no one: a write that did not answer
+   * may have been made, and sent again it could be made twice. A table or a row not there is a
+   * 404, values the project refuses a 400, writing closed in the environment a 403.
+   */
+  async send<Schema extends z.ZodType>(
+    target: AdminTarget,
+    method: Sent["method"],
+    path: string,
+    body: unknown,
+    schema: Schema,
+  ): Promise<z.output<Schema>> {
+    const url = new URL(`${target.url}/admin/v1/${path}`);
+    return this.read(
+      target,
+      url,
+      path,
+      schema,
+      { on404: "resource", on400: "relay" },
+      MAX_ANSWER_BYTES,
+      { method, body: JSON.stringify(body) },
+    );
+  }
+
   private async read<Schema extends z.ZodType>(
     target: AdminTarget,
     url: URL,
@@ -434,8 +472,17 @@ export class AdminReader {
     schema: Schema,
     { on404, on400 }: Required<Reading>,
     maxBytes: number,
+    sent?: Sent,
   ): Promise<z.output<Schema>> {
-    const response = await this.transport(target, url);
+    const response = await this.transport(target, url, sent);
+    if (response.status === 403 && sent) {
+      // Its key opens the admin API, which does not write the rows here: ADMIN_DATA_WRITES.
+      const reason = reasonOf(parse(await this.text(target, path, response)));
+      throw new RelayRefusal(
+        403,
+        `The admin API does not write the data in this environment: ${echo(reason)}`,
+      );
+    }
     if (response.status === 404 && on404 === "resource") {
       await discard(response);
       // A closed admin API answers 404 to everything: its meta, kept a minute, tells them apart.

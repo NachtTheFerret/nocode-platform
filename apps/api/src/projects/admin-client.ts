@@ -5,6 +5,7 @@ import {
   BadRequestException,
   Catch,
   type ExceptionFilter,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -19,6 +20,7 @@ import {
   type Reading,
   RelayRefusal,
   requestOf,
+  type Sent,
 } from "@repo/environment-reader";
 import type { AdminFeature } from "@repo/schemas";
 import { type Dispatcher, errors, fetch } from "undici";
@@ -47,6 +49,9 @@ export class EnvironmentErrorFilter implements ExceptionFilter {
 /** A refusal of the reader as Nest answers it, a 404 or a 400 with its message; another error as it is. */
 export function httpErrorOf(error: unknown) {
   if (error instanceof RelayRefusal) {
+    if (error.status === 403) {
+      return new ForbiddenException(error.message);
+    }
     return error.status === 404
       ? new NotFoundException(error.message)
       : new BadRequestException(error.message);
@@ -88,7 +93,7 @@ export class AdminClient implements OnApplicationShutdown {
     this.agent = environmentAgent(env.ENVIRONMENT_ADDRESSES, lookup);
     this.devAgent = environmentAgent("any", lookup);
     this.reader = new AdminReader({
-      transport: (target, url) => this.call(target, url),
+      transport: (target, url, sent) => this.call(target, url, sent),
       lost,
       timeoutMs: ADMIN_TIMEOUT_MS,
     });
@@ -99,11 +104,11 @@ export class AdminClient implements OnApplicationShutdown {
     await Promise.all([this.agent.close(), this.devAgent.close()]);
   }
 
-  private async call(target: AdminTarget, url: URL) {
+  private async call(target: AdminTarget, url: URL, sent?: Sent) {
     try {
       return await fetch(url, {
         dispatcher: target.dev ? this.devAgent : this.agent,
-        ...requestOf(target, ADMIN_TIMEOUT_MS),
+        ...requestOf(target, ADMIN_TIMEOUT_MS, sent),
       });
     } catch (error) {
       const cause = (error as { cause?: unknown }).cause;
@@ -156,6 +161,24 @@ export class AdminClient implements OnApplicationShutdown {
   ): Promise<z.output<Schema>> {
     try {
       return await this.reader.get(target, path, schema, options);
+    } catch (error) {
+      throw httpErrorOf(error);
+    }
+  }
+
+  /**
+   * Sends a write under /admin/v1, once (AdminReader.send): no table or row there is a 404, values
+   * the project refuses a 400, writing closed there a 403.
+   */
+  async send<Schema extends z.ZodType>(
+    target: AdminTarget,
+    method: Sent["method"],
+    path: string,
+    body: unknown,
+    schema: Schema,
+  ): Promise<z.output<Schema>> {
+    try {
+      return await this.reader.send(target, method, path, body, schema);
     } catch (error) {
       throw httpErrorOf(error);
     }

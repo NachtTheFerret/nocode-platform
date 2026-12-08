@@ -52,6 +52,21 @@ export class EnvironmentHealthService {
     }
   }
 
+  /**
+   * Calls `write` once, with the API a read would use (EnvironmentReader.write): never sent again,
+   * to it or another.
+   */
+  async write<T>(
+    params: EnvironmentParams,
+    write: (target: AdminTarget) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.reader.write(params, write);
+    } catch (error) {
+      throw httpErrorOf(error);
+    }
+  }
+
   /** The health of the environment, shared by the callers of the same 5 s. */
   health(params: EnvironmentParams) {
     return this.reader.health(params);

@@ -420,3 +420,27 @@ export const rowsQuerySchema = z.object({
     .optional(),
 });
 export type RowsQuery = z.infer<typeof rowsQuerySchema>;
+
+/** The most rows one request deletes: a page of them. */
+export const MAX_DELETED_ROWS = MAX_ROWS;
+
+/** The values of the columns of a primary key, which name a row: at least one. */
+const rowKeySchema = adminRowValuesSchema.refine(
+  (key) => Object.keys(key).length > 0,
+  "The values of the primary key of a row",
+);
+
+/** A row to add, by column: a column left out takes its default. */
+export const insertRowSchema = z.object({ values: adminRowValuesSchema });
+
+/** A row to change, named by its primary key, and the new values of some of its columns. */
+export const updateRowSchema = z.object({ key: rowKeySchema, values: adminRowValuesSchema });
+
+/** The rows to delete, each named by its primary key. */
+export const deleteRowsSchema = z.object({
+  keys: z.array(rowKeySchema).min(1).max(MAX_DELETED_ROWS),
+});
+
+export type InsertRow = z.infer<typeof insertRowSchema>;
+export type UpdateRow = z.infer<typeof updateRowSchema>;
+export type DeleteRows = z.infer<typeof deleteRowsSchema>;

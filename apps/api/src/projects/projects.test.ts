@@ -185,8 +185,69 @@ let mode:
   | "reset"
   | "shipping"
   | "no-docs"
-  | "not-openapi" = "ok";
+  | "not-openapi"
+  | "writes-closed"
+  | "refuses-values" = "ok";
 const received: { path: string; query: string; authorization: string | undefined }[] = [];
+/** The writes the admin API was sent, with their body as it came. */
+const written: {
+  method: string;
+  path: string;
+  type: string | undefined;
+  authorization: string | undefined;
+  body: unknown;
+}[] = [];
+
+/**
+ * A write of the rows of the orders, as a project of revision 6 makes it: a row added or changed
+ * is the first row with the values given, a row deleted is counted. Closed (`writes-closed`) as
+ * an API without ADMIN_DATA_WRITES, or refusing the values (`refuses-values`) as Postgres does.
+ */
+function serveWrite(
+  incoming: IncomingMessage,
+  path: string,
+  answer: (status: number, body: unknown) => void,
+) {
+  const chunks: Buffer[] = [];
+  incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+  incoming.on("end", () => {
+    const body = JSON.parse(Buffer.concat(chunks).toString() || "null") as {
+      key?: Record<string, unknown>;
+      keys?: unknown[];
+      values?: Record<string, unknown>;
+    };
+    written.push({
+      method: incoming.method ?? "",
+      path: decodeURIComponent(new URL(incoming.url ?? "/", "http://admin").pathname),
+      type: incoming.headers["content-type"],
+      authorization: incoming.headers.authorization,
+      body,
+    });
+    if (mode === "writes-closed") {
+      return answer(403, { statusCode: 403, message: "Writing the data is closed here" });
+    }
+    if (mode === "refuses-values") {
+      return answer(400, {
+        statusCode: 400,
+        message: 'invalid input syntax for type integer: "two"',
+      });
+    }
+    if (path !== "/admin/v1/tables/orders/rows") {
+      return answer(404, { statusCode: 404, message: "No such table" });
+    }
+    const row = { ...rows.rows[0], ...body.values };
+    if (incoming.method === "POST") {
+      return answer(201, { row });
+    }
+    if (incoming.method === "PATCH") {
+      return body.key?.id === RUN
+        ? answer(200, { row })
+        : answer(404, { statusCode: 404, message: "No such row" });
+    }
+    return answer(200, { deleted: body.keys?.length ?? 0 });
+  });
+}
+
 function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   const url = new URL(incoming.url ?? "/", "http://admin");
   received.push({
@@ -280,6 +341,9 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
   }
   if (revision2 && path === "/admin/v1/app") {
     return answer(200, descriptionOf(revision2[1]!));
+  }
+  if (incoming.method !== "GET") {
+    return serveWrite(incoming, path, answer);
   }
   const old = mode === "old";
   if (old && ["/admin/v1/meta", "/admin/v1/engine"].includes(url.pathname)) {
@@ -482,6 +546,7 @@ describe("the projects of the platform and their environments", () => {
   beforeEach(async () => {
     mode = "ok";
     received.length = 0;
+    written.length = 0;
     elsewhere.length = 0;
     app.get(AdminClient).forget();
     await db.delete(projectsTable);
@@ -2204,6 +2269,154 @@ describe("the projects of the platform and their environments", () => {
         .expect(400);
       expect(received).toEqual([]);
     });
+
+    it("relays a row added, changed or deleted, its body as it is, each sent once", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const orders = `/projects/${projectId}/environments/${environmentId}/tables/orders/rows`;
+      const other = randomUUID();
+
+      const added = await api()
+        .post(orders)
+        .send({ values: { quantity: 2, status: "paid" } })
+        .expect(201);
+      const changed = await api()
+        .patch(orders)
+        .send({ key: { id: RUN }, values: { status: null } })
+        .expect(200);
+      const deleted = await api()
+        .delete(orders)
+        .send({ keys: [{ id: RUN }, { id: other }] })
+        .expect(200);
+      // A row the project does not have, or a table its code does not declare: nothing there.
+      const gone = await api()
+        .patch(orders)
+        .send({ key: { id: other }, values: { status: "paid" } })
+        .expect(404);
+      await api()
+        .post(`/projects/${projectId}/environments/${environmentId}/tables/payments/rows`)
+        .send({ values: {} })
+        .expect(404);
+
+      expect(added.body).toEqual({
+        row: { id: RUN, product_id: null, quantity: 2, status: "paid" },
+      });
+      expect(changed.body).toEqual({ row: { id: RUN, product_id: null, status: null } });
+      expect(deleted.body).toEqual({ deleted: 2 });
+      expect(gone.body).toMatchObject({ statusCode: 404 });
+      const sent = (method: string, body: unknown, table = "orders") => ({
+        method,
+        path: `/r2/api/admin/v1/tables/${table}/rows`,
+        type: "application/json",
+        authorization: `Bearer ${KEY}`,
+        body,
+      });
+      expect(written).toEqual([
+        sent("POST", { values: { quantity: 2, status: "paid" } }),
+        sent("PATCH", { key: { id: RUN }, values: { status: null } }),
+        sent("DELETE", { keys: [{ id: RUN }, { id: other }] }),
+        sent("PATCH", { key: { id: other }, values: { status: "paid" } }),
+        sent("POST", { values: {} }, "payments"),
+      ]);
+    });
+
+    it("refuses to write the rows of a protected environment, without asking it", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      await db
+        .update(environmentsTable)
+        .set({ protected: true })
+        .where(eq(environmentsTable.id, environmentId));
+      const orders = `/projects/${projectId}/environments/${environmentId}/tables/orders/rows`;
+
+      const refused = [
+        await api()
+          .post(orders)
+          .send({ values: { status: "paid" } }),
+        await api()
+          .patch(orders)
+          .send({ key: { id: RUN }, values: { status: "paid" } }),
+        await api()
+          .delete(orders)
+          .send({ keys: [{ id: RUN }] }),
+      ];
+
+      for (const response of refused) {
+        expect(response.status).toBe(403);
+        expect(response.body.message).toMatch(/protected/);
+      }
+      expect(written).toEqual([]);
+      // Its rows are still read.
+      await api().get(orders).expect(200);
+    });
+
+    it("relays a project that does not write its data, or refuses the values sent", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const orders = `/projects/${projectId}/environments/${environmentId}/tables/orders/rows`;
+
+      mode = "writes-closed";
+      const closed = await api()
+        .post(orders)
+        .send({ values: { status: "paid" } })
+        .expect(403);
+      mode = "refuses-values";
+      const refused = await api()
+        .patch(orders)
+        .send({ key: { id: RUN }, values: { quantity: "two" } })
+        .expect(400);
+
+      expect(closed.body.message).toBe(
+        "The admin API does not write the data in this environment: Writing the data is closed here",
+      );
+      expect(refused.body.message).toBe(
+        'The admin API refuses this request: invalid input syntax for type integer: "two"',
+      );
+      expect(written).toHaveLength(2);
+    });
+
+    it("says to regenerate a project older than revision 6 asked to write, and sends it nothing", async () => {
+      const { projectId, environmentId } = await deployedAt([{ slug: "api", url: adminUrl }]);
+
+      const { body } = await api()
+        .post(`/projects/${projectId}/environments/${environmentId}/tables/orders/rows`)
+        .send({ values: { status: "paid" } })
+        .expect(502);
+
+      expect(body).toMatchObject({ problem: "outdated" });
+      expect(written).toEqual([]);
+    });
+
+    it.each([
+      ["a table that is no name of the code", "post", "orders-old", { values: {} }],
+      ["no values", "post", "orders", {}],
+      ["values that are a list", "post", "orders", { values: [1] }],
+      ["a row named by no key", "patch", "orders", { key: {}, values: { status: "paid" } }],
+      ["no values to change", "patch", "orders", { key: { id: RUN } }],
+      ["no row to delete", "delete", "orders", { keys: [] }],
+      [
+        "more than 100 rows to delete",
+        "delete",
+        "orders",
+        { keys: Array.from({ length: 101 }, () => ({ id: RUN })) },
+      ],
+    ] as const)(
+      "refuses a write with %s, without asking the project",
+      async (_name, method, table, body) => {
+        const { projectId, environmentId } = await deployedAt([
+          { slug: "api", url: `${adminUrl}/r2/api` },
+        ]);
+
+        await api()
+          [method](`/projects/${projectId}/environments/${environmentId}/tables/${table}/rows`)
+          .send(body)
+          .expect(400);
+        expect(received).toEqual([]);
+      },
+    );
 
     it.each([
       ["a status it does not know among others", "status=failed,asleep"],
@@ -5441,6 +5654,17 @@ describe("Local, read by the browser", () => {
     ]) {
       const { body } = await api().get(`${base}/${path}`).expect(409);
       expect(body.message).toMatch(/read by the browser/);
+    }
+    for (const [method, body] of [
+      ["post", { values: { status: "paid" } }],
+      ["patch", { key: { id: RUN }, values: { status: "paid" } }],
+      ["delete", { keys: [{ id: RUN }] }],
+    ] as const) {
+      const { body: answer } = await api()
+        [method](`${base}/tables/orders/rows`)
+        .send(body)
+        .expect(409);
+      expect(answer.message).toMatch(/read by the browser/);
     }
   });
 

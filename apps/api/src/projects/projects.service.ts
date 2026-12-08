@@ -3,6 +3,7 @@ import { randomUUIDv7 } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -624,6 +625,33 @@ export class ProjectsService {
    * What an environment deploys, in the order the applications were declared: each address, and
    * for an API a way to its admin API, its key opened only when it is called.
    */
+  /**
+   * Refuses to write the data of a protected environment (403): in the tool, its rows are read
+   * only, and change in Local and in the environments that are not protected. None is a 404.
+   */
+  async refuseProtected({
+    projectId,
+    environmentId,
+  }: {
+    projectId: string;
+    environmentId: string;
+  }) {
+    const [environment] = await this.db
+      .select({ protected: environmentsTable.protected })
+      .from(environmentsTable)
+      .where(
+        and(eq(environmentsTable.id, environmentId), eq(environmentsTable.projectId, projectId)),
+      );
+    if (!environment) {
+      throw new NotFoundException("No such environment in this project");
+    }
+    if (environment.protected) {
+      throw new ForbiddenException(
+        "This environment is protected: its data is read only here, and changes in Local and in the environments that are not protected",
+      );
+    }
+  }
+
   async deployed({
     projectId,
     environmentId,

@@ -609,6 +609,9 @@ export function FileExplorer({
     marks.get(entry.path)?.kind !== "deleted";
   // A file to move, once « Déplacer vers… » asked: kept while its dialog closes.
   const [moving, setMoving] = useState<{ path: string; open: boolean }>();
+  // Where the file of the dialog went: its row takes the focus as the dialog closes, which may be
+  // after the row showed and took it already.
+  const movedTo = useRef<string>(undefined);
   // The file dragged from its row, and the folder it would go to, the root being "".
   const [dragging, setDragging] = useState<string>();
   const [dropOn, setDropOn] = useState<string>();
@@ -1009,6 +1012,7 @@ export function FileExplorer({
                 onClick={() => {
                   if (!menuOn) return;
                   opened.current = "dialog";
+                  movedTo.current = undefined;
                   setMoving({ path: menuOn.path, open: true });
                 }}
               />
@@ -1067,10 +1071,13 @@ export function FileExplorer({
           folders={knownFolders}
           open={moving.open}
           onOpenChange={(open) => setMoving({ ...moving, open })}
-          onMove={(to) => moveFile(moving.path, to)}
+          onMove={async (to) => {
+            await moveFile(moving.path, to);
+            movedTo.current = to;
+          }}
           // The row of the file moved, once it shows; until then, its old one, deleted.
           finalFocus={() =>
-            (created.current === undefined ? undefined : rowOf(created.current)) ??
+            (movedTo.current === undefined ? undefined : rowOf(movedTo.current)) ??
             rowOf(moving.path) ??
             tree.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
             true

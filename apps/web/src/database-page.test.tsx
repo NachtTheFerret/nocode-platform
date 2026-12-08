@@ -702,3 +702,171 @@ describe("the menu of a column of the rows", () => {
       .toHaveAttribute("href", "/projects/boutique/editor?table=orders&tableColumn=product_id");
   });
 });
+
+describe("the fields of a row, each by the type of its column", () => {
+  const DELIVERY = "01a1e0c2-5b7d-7e43-9f18-3c6a2d8b4e71";
+  const column = (name: string, type: string, notNull = false, hasDefault = false) => ({
+    name,
+    type,
+    notNull,
+    hasDefault,
+    primaryKey: false,
+  });
+  const delivery = {
+    id: DELIVERY,
+    paid: false,
+    gift: null,
+    due_on: "2026-12-24",
+    // As Postgres writes them, which Drizzle reads as text.
+    shipped_at: "2026-12-08 09:30:00.123456+00",
+    planned_at: "2026-12-09 08:00:00",
+    slot: "14:30:00",
+    until: "infinity",
+  };
+
+  /** A moment as the browser's field of a date and time writes it, at this browser's hour. */
+  const atBrowserHour = (iso: string) => {
+    const when = new Date(iso);
+    const two = (number: number) => String(number).padStart(2, "0");
+    return `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}T${two(when.getHours())}:${two(when.getMinutes())}:00.123`;
+  };
+
+  beforeEach(() => {
+    sent = [];
+    worker.use(
+      getReadEnvironmentTablesMockHandler({
+        writes: true,
+        tables: [
+          {
+            name: "deliveries",
+            columns: [
+              { name: "id", type: "uuid", notNull: true, hasDefault: true, primaryKey: true },
+              column("paid", "boolean", true, true),
+              column("gift", "boolean"),
+              column("due_on", "date", false, true),
+              column("shipped_at", "timestamp with time zone"),
+              column("planned_at", "timestamp"),
+              column("slot", "time"),
+              column("until", "timestamp with time zone"),
+            ],
+            primaryKey: ["id"],
+            foreignKeys: [],
+          },
+        ],
+      }),
+      getListEnvironmentRowsMockHandler({ rows: [delivery], total: 1 }),
+      getInsertEnvironmentRowMockHandler(
+        write(({ values }: { values: Record<string, unknown> }) => ({
+          row: { ...delivery, id: ADDED, ...values },
+        })),
+      ),
+      getUpdateEnvironmentRowMockHandler(
+        write(({ values }: { values: Record<string, unknown> }) => ({
+          row: { ...delivery, ...values },
+        })),
+      ),
+    );
+  });
+
+  it("shows a boolean as a switch, a date, a moment and a time in the browser's fields", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: `Ouvrir la ligne ${DELIVERY}` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${DELIVERY}` });
+    const paid = panel.getByRole("switch", { name: "paid" });
+    await expect.element(paid).toHaveAttribute("aria-checked", "false");
+    await expect.element(paid).toHaveAccessibleDescription("boolean");
+    // Null, its switch is off and frozen, as the text of a column at null.
+    await expect
+      .element(panel.getByRole("switch", { name: "gift" }))
+      .toHaveAttribute("aria-disabled", "true");
+
+    const due = panel.getByLabelText("due_on", { exact: true });
+    await expect.element(due).toHaveAttribute("type", "date");
+    await expect.element(due).toHaveValue("2026-12-24");
+    // A moment, at the hour of this browser, which its description names.
+    const shipped = panel.getByLabelText("shipped_at", { exact: true });
+    await expect.element(shipped).toHaveAttribute("type", "datetime-local");
+    await expect.element(shipped).toHaveValue(atBrowserHour("2026-12-08T09:30:00.123Z"));
+    await expect
+      .element(shipped)
+      .toHaveAccessibleDescription(
+        `timestamp with time zone · à l'heure de ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+      );
+    // A date and time with no zone: its digits as they are written.
+    const planned = panel.getByLabelText("planned_at", { exact: true });
+    await expect.element(planned).toHaveValue("2026-12-09T08:00");
+    await expect.element(planned).toHaveAccessibleDescription("timestamp · sans fuseau");
+    const slot = panel.getByLabelText("slot", { exact: true });
+    await expect.element(slot).toHaveAttribute("type", "time");
+    await expect.element(slot).toHaveValue("14:30");
+    // What no field of the browser shows keeps its text.
+    await expect.element(panel.getByLabelText("until", { exact: true })).toHaveValue("infinity");
+  });
+
+  it("sends what the switch and the browser's fields say, a moment in UTC", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: `Ouvrir la ligne ${DELIVERY}` }).click();
+    const panel = screen.getByRole("region", { name: `Ligne ${DELIVERY}` });
+    const paid = panel.getByRole("switch", { name: "paid" });
+    await paid.click();
+    await expect.element(paid).toHaveAttribute("aria-checked", "true");
+    await expect.element(panel.getByText("Oui", { exact: true })).toBeVisible();
+    // Given a value again, a boolean starts at « Non ».
+    await panel.getByRole("button", { name: "gift vaut null" }).click();
+    const gift = panel.getByRole("switch", { name: "gift" });
+    await expect.element(gift).not.toHaveAttribute("aria-disabled", "true");
+    await expect.element(gift).toHaveAttribute("aria-checked", "false");
+    await panel.getByLabelText("due_on", { exact: true }).fill("2026-12-31");
+    await panel.getByLabelText("shipped_at", { exact: true }).fill("2026-12-10T07:15");
+    await panel.getByLabelText("slot", { exact: true }).fill("09:05");
+    await panel.getByRole("button", { name: "Enregistrer" }).click();
+
+    await expect.element(panel.getByRole("status")).toHaveTextContent("Ligne enregistrée.");
+    expect(sent).toEqual([
+      {
+        method: "PATCH",
+        table: "deliveries",
+        body: {
+          key: { id: DELIVERY },
+          values: {
+            paid: true,
+            gift: false,
+            due_on: "2026-12-31",
+            // Typed at this browser's hour.
+            shipped_at: new Date("2026-12-10T07:15").toISOString(),
+            slot: "09:05",
+          },
+        },
+      },
+    ]);
+  });
+
+  it("leaves a switch of a new row to its default until it is touched, and back with « Par défaut »", async () => {
+    const screen = await renderApp(page);
+
+    await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
+    const panel = screen.getByRole("region", { name: "Nouvelle ligne de deliveries" });
+    const paid = panel.getByRole("switch", { name: "paid" });
+    await expect.element(panel.getByText("Valeur par défaut", { exact: true })).toBeVisible();
+    // A field of the browser has no placeholder: its description says it.
+    await expect
+      .element(panel.getByLabelText("due_on", { exact: true }))
+      .toHaveAccessibleDescription("date · vide : sa valeur par défaut");
+    await paid.click();
+    await expect.element(paid).toHaveAttribute("aria-checked", "true");
+    await panel.getByRole("button", { name: "paid prend sa valeur par défaut" }).click();
+    await expect.element(panel.getByText("Valeur par défaut", { exact: true })).toBeVisible();
+    await expect.element(paid).toHaveAttribute("aria-checked", "false");
+
+    await panel.getByRole("switch", { name: "gift" }).click();
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+    await expect
+      .element(screen.getByRole("region", { name: `Ligne ${ADDED}` }).getByRole("status"))
+      .toHaveTextContent("Ligne ajoutée.");
+    expect(sent).toEqual([
+      { method: "POST", table: "deliveries", body: { values: { gift: true } } },
+    ]);
+  });
+});

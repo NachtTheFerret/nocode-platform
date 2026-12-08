@@ -6,6 +6,13 @@ import type {
   AdminTablesTablesItem,
   AdminTablesTablesItemColumnsItem,
 } from "#src/api/generated/api.schemas";
+import {
+  booleanOf,
+  browserZone,
+  fieldOf,
+  kindOf,
+  typedOf,
+} from "#src/components/database/column-kinds";
 import { JsonPreview } from "#src/components/json-preview";
 import { Button } from "#src/components/ui/button";
 import { DrawerEdge, useDrawerWidth } from "#src/components/ui/drawer-edge";
@@ -13,6 +20,7 @@ import { Field, FieldDescription, FieldLabel } from "#src/components/ui/field";
 import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { Segmented } from "#src/components/ui/segmented";
+import { Switch } from "#src/components/ui/switch";
 import { pressable } from "#src/components/ui/toggle-chip";
 import { cn } from "#src/lib/utils";
 
@@ -67,10 +75,26 @@ export function valuesOf(draft: Record<string, unknown>, from: AdminRowsRowsItem
   );
 }
 
+/** The little buttons beside a field: « null », « Par défaut ». */
+const besideField = cn(
+  pressable,
+  "shrink-0 rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-foreground",
+);
+
+/** What the field of a date, a date and time or a time is to the browser. */
+const CLOCK_INPUT = {
+  date: "date",
+  instant: "datetime-local",
+  timestamp: "datetime-local",
+  time: "time",
+};
+
 /**
- * A field of a column, in the form side: its text, sent as Postgres reads it (a number, a date, a
- * JSON); empty, nothing for a new row, which takes the default. A column that may be null has a
- * « null » beside it, which the field leaves empty.
+ * A field of a column, in the form side, by its type: a switch for a boolean, the browser's own
+ * field for a date, a date and time or a time; any other column, or a value those cannot show,
+ * its text, sent as Postgres reads it (a number, a uuid, a JSON). Empty, nothing for a new row,
+ * which takes the default. A column that may be null has a « null » beside it, which empties the
+ * field.
  */
 function ColumnField({
   column,
@@ -89,47 +113,122 @@ function ColumnField({
 }) {
   const id = useId();
   const isNull = value === null;
-  const placeholder = isNull
-    ? "null"
-    : creating && column.hasDefault
-      ? "Valeur par défaut"
-      : undefined;
+  const given = value !== undefined && !isNull;
+  const kind = kindOf(column.type);
+  const switched = kind === "boolean" ? booleanOf(value) : undefined;
+  const asSwitch = kind === "boolean" && (!given || switched !== undefined);
+  const clockKind = kind === "boolean" || kind === "text" ? undefined : kind;
+  const clockText = clockKind && (given ? fieldOf(clockKind, value) : "");
+  const asClock = clockKind !== undefined && clockText !== undefined;
+  // A switch left alone in a new row says what it leaves: a field of the browser has no
+  // placeholder, its description says it.
+  const toDefault = creating && column.hasDefault && !given;
+  const described = [
+    said,
+    asClock && clockKind === "instant" && `à l'heure de ${browserZone()}`,
+    asClock && clockKind === "timestamp" && "sans fuseau",
+    asClock && toDefault && "vide : sa valeur par défaut",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const placeholder = isNull ? "null" : toDefault ? "Valeur par défaut" : undefined;
+  const field = {
+    "aria-describedby": `${id}-type`,
+    readOnly,
+    disabled: isNull && !readOnly,
+  };
+  // Emptied in a new row: given no more, so that it takes its default.
+  const typed = (text: string, sent = text) => onChange(creating && text === "" ? undefined : sent);
+
+  let control: React.ReactNode;
+  if (asSwitch) {
+    control = (
+      <>
+        <Switch
+          {...field}
+          aria-labelledby={`${id}-label`}
+          checked={switched === true}
+          onCheckedChange={(checked) => onChange(checked)}
+        />
+        <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+          {isNull
+            ? "null"
+            : given
+              ? switched
+                ? "Oui"
+                : "Non"
+              : toDefault
+                ? "Valeur par défaut"
+                : "Aucune valeur"}
+        </span>
+        {creating && column.hasDefault && given && !readOnly && (
+          <button
+            type="button"
+            aria-label={`${column.name} prend sa valeur par défaut`}
+            onClick={() => onChange(undefined)}
+            className={besideField}
+          >
+            Par défaut
+          </button>
+        )}
+      </>
+    );
+  } else if (asClock) {
+    control = (
+      <Input
+        {...field}
+        id={id}
+        type={CLOCK_INPUT[clockKind]}
+        // The seconds too: a value that has some keeps them.
+        step={clockKind === "date" ? undefined : 1}
+        value={clockText}
+        onChange={(event) => {
+          const text = event.target.value;
+          typed(text, text === "" ? "" : typedOf(clockKind, text));
+        }}
+        className="min-w-0 flex-1 font-mono text-xs"
+      />
+    );
+  } else {
+    control = (
+      <Input
+        {...field}
+        id={id}
+        value={fieldText(value)}
+        placeholder={placeholder}
+        onChange={(event) => typed(event.target.value)}
+        className="min-w-0 flex-1 font-mono text-xs"
+      />
+    );
+  }
   return (
     <Field>
-      <FieldLabel htmlFor={id} className="font-mono text-xs">
+      <FieldLabel
+        id={`${id}-label`}
+        htmlFor={asSwitch ? undefined : id}
+        className="font-mono text-xs"
+      >
         {column.name}
       </FieldLabel>
       <div className="flex items-center gap-2">
-        <Input
-          id={id}
-          value={fieldText(value)}
-          placeholder={placeholder}
-          readOnly={readOnly}
-          disabled={isNull && !readOnly}
-          aria-describedby={`${id}-type`}
-          onChange={(event) =>
-            // Emptied in a new row: given no more, so that it takes its default.
-            onChange(creating && event.target.value === "" ? undefined : event.target.value)
-          }
-          className="min-w-0 flex-1 font-mono text-xs"
-        />
+        {control}
         {!column.notNull && !readOnly && (
           <button
             type="button"
             aria-pressed={isNull}
             aria-label={`${column.name} vaut null`}
-            onClick={() => onChange(isNull ? (creating ? undefined : "") : null)}
-            className={cn(
-              pressable,
-              "shrink-0 rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-foreground",
-            )}
+            // A boolean of a row given a value again starts at « Non », which its switch shows.
+            onClick={() =>
+              onChange(isNull ? (creating ? undefined : kind === "boolean" ? false : "") : null)
+            }
+            className={besideField}
           >
             null
           </button>
         )}
       </div>
       <FieldDescription id={`${id}-type`} className="text-xs">
-        {said}
+        {described}
       </FieldDescription>
     </Field>
   );

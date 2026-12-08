@@ -3,15 +3,21 @@ import { applicationsTable, type Db, projectsTable, repositoriesTable } from "@r
 import {
   type Application,
   type ApplicationsRead,
+  type createApplicationSchema,
+  type CreatedApplication,
   MAX_APPLICATIONS,
   type RepositoryTree,
 } from "@repo/schemas";
 import { and, asc, eq } from "drizzle-orm";
+import type { z } from "zod";
 
 import { DB } from "#src/database";
+import { isUniqueViolation } from "#src/postgres-errors";
 import { type FolderRead, readFolder, SUBMODULE, SYMLINK } from "#src/projects/application-folders";
 import { DevService } from "#src/projects/dev.service";
+import { DraftsService } from "#src/projects/drafts.service";
 import { ExecutorClient, ExecutorError } from "#src/projects/executor-client";
+import { RepositoryService } from "#src/projects/repository.service";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Row = typeof applicationsTable.$inferSelect;
@@ -26,6 +32,7 @@ export function applicationOf(row: Row): Application {
     type: row.type,
     group: row.group,
     missingSince: row.missingSince?.toISOString() ?? null,
+    upcoming: row.upcoming,
   };
 }
 
@@ -55,6 +62,8 @@ export class ApplicationsService {
     @Inject(DB) private readonly db: Db,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
     @Inject(DevService) private readonly dev: DevService,
+    @Inject(RepositoryService) private readonly repositories: RepositoryService,
+    @Inject(DraftsService) private readonly drafts: DraftsService,
   ) {}
 
   private async rows(db: Db | Tx, projectId: string) {
@@ -133,11 +142,11 @@ export class ApplicationsService {
       const row = bySlug.get(folder.folder);
       if (row) {
         found.add(row.id);
-        // Its folder back, or of another type now: the row follows its code.
+        // Its folder back, or there at last, or of another type now: the row follows its code.
         if (row.missingSince !== null || row.type !== folder.type) {
           await tx
             .update(applicationsTable)
-            .set({ missingSince: null, type: folder.type })
+            .set({ missingSince: null, upcoming: false, type: folder.type })
             .where(eq(applicationsTable.id, row.id));
           changed = true;
           apis ||= row.type === "api" || folder.type === "api";
@@ -219,6 +228,78 @@ export class ApplicationsService {
       applications: rows.map(applicationOf),
       unrecognised,
     };
+  }
+
+  /**
+   * A new application (F-application-nouvelle): its row, « À venir » until the default branch has
+   * its folder, and the files of its folder, made from the model of an API, as drafts of its
+   * branch, all or none. Its tests run after those of the applications the branch has.
+   */
+  async create(
+    projectId: string,
+    body: z.output<typeof createApplicationSchema>,
+  ): Promise<CreatedApplication> {
+    await this.repositories.existing(projectId);
+    const workspace = await this.executor.describeWorkspace(projectId);
+    const head = workspace.branches.find((branch) => branch.name === body.branch)?.head;
+    if (head === undefined) {
+      throw new ExecutorError(404, "not_found", `No branch ${body.branch} with a commit`);
+    }
+    const folders = await this.foldersOf(projectId, body.branch);
+    if (folders.some((folder) => folder.folder === body.slug)) {
+      throw new ExecutorError(409, "file_exists", `apps/${body.slug} is on ${body.branch} already`);
+    }
+    const files = await this.repositories.applicationFiles(
+      projectId,
+      { id: body.slug, port: body.port },
+      folders.flatMap((folder) => ("type" in folder ? [folder.folder] : [])),
+    );
+    const row = await this.db.transaction(async (tx) => {
+      await lockProject(tx, projectId);
+      const rows = await this.rows(tx, projectId);
+      if (rows.length >= MAX_APPLICATIONS) {
+        throw new ConflictException(`The project has ${MAX_APPLICATIONS} applications already`);
+      }
+      if (rows.some((candidate) => candidate.name === body.name)) {
+        throw new ConflictException(`The project has an application named ${body.name}`);
+      }
+      if (rows.some((candidate) => candidate.slug === body.slug)) {
+        throw new ConflictException(
+          `The project has an application whose identifier is ${body.slug}`,
+        );
+      }
+      try {
+        const [inserted] = await tx
+          .insert(applicationsTable)
+          .values({
+            projectId,
+            slug: body.slug,
+            name: body.name,
+            type: body.type,
+            upcoming: true,
+            missingSince: new Date(),
+          })
+          .returning();
+        return inserted!;
+      } catch (error) {
+        // A rename, which takes no lock, gave the name meanwhile.
+        if (isUniqueViolation(error, "applications_project_id_name_index")) {
+          throw new ConflictException(`The project has an application named ${body.name}`);
+        }
+        throw error;
+      }
+    });
+    try {
+      await this.drafts.saveMany(projectId, {
+        branch: body.branch,
+        drafts: files.map(({ path, content }) => ({ path, content, base: head, baseSha: null })),
+      });
+    } catch (error) {
+      // Its files refused (a protected branch, a draft there already): no row either.
+      await this.db.delete(applicationsTable).where(eq(applicationsTable.id, row.id));
+      throw error;
+    }
+    return { application: applicationOf(row), files: files.map(({ path }) => path) };
   }
 
   /**

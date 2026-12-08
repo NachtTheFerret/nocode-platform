@@ -38,8 +38,17 @@ const boutique: Project = {
       type: "api",
       group: null,
       missingSince: null,
+      upcoming: false,
     },
-    { id: SITE, slug: "site", name: "Site", type: "web", group: null, missingSince: null },
+    {
+      id: SITE,
+      slug: "site",
+      name: "Site",
+      type: "web",
+      group: null,
+      missingSince: null,
+      upcoming: false,
+    },
   ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL

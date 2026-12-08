@@ -42,6 +42,7 @@ export const project: Project = {
       type: "api",
       group: null,
       missingSince: null,
+      upcoming: false,
     },
   ],
   environments: [

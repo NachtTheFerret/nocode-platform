@@ -29,6 +29,7 @@ const api: Application = {
   type: "api",
   group: null,
   missingSince: null,
+  upcoming: false,
 };
 const shipping: Application = {
   id: id(2),
@@ -37,6 +38,7 @@ const shipping: Application = {
   type: "api",
   group: null,
   missingSince: null,
+  upcoming: false,
 };
 const site: Application = {
   id: id(3),
@@ -45,6 +47,7 @@ const site: Application = {
   type: "web",
   group: null,
   missingSince: null,
+  upcoming: false,
 };
 
 /** The applications given, deployed in Local: an order paid in the API wakes ship-order. */

@@ -3,7 +3,13 @@ import { join } from "node:path";
 
 import { Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { applicationsTable, type Db, projectsTable, repositoriesTable } from "@repo/db";
-import { DefinitionError, formatOptionsOf, projectName, starterFiles } from "@repo/generator";
+import {
+  applicationFiles,
+  DefinitionError,
+  formatOptionsOf,
+  projectName,
+  starterFiles,
+} from "@repo/generator";
 import type {
   createRepositorySchema,
   formatFileSchema,
@@ -179,6 +185,28 @@ export class RepositoryService {
       // No row: the platform never finished making it, and nothing else knows it.
       await this.executor.deleteWorkspace(projectId);
       return this.executor.createWorkspace(projectId, input);
+    }
+  }
+
+  /**
+   * The files of a new application of the type `api` (F-application-nouvelle), in its folder
+   * `apps/<id>`: its tests run after those of `others`, the applications its branch has.
+   */
+  async applicationFiles(
+    projectId: string,
+    app: { id: string; port: number },
+    others: readonly string[],
+  ) {
+    try {
+      // As the starter names the monorepo: the project's name, or its identifier when that gives none.
+      const project = await this.project(projectId);
+      const title = projectName(project.name) === "" ? project.slug : project.name;
+      return await applicationFiles(title, app, others, { base: this.base });
+    } catch (error) {
+      if (error instanceof DefinitionError) {
+        throw new ExecutorError(400, "invalid", error.message);
+      }
+      throw error;
     }
   }
 

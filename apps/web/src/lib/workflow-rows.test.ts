@@ -19,6 +19,7 @@ const api = {
   type: "api" as const,
   group: null,
   missingSince: null,
+  upcoming: false,
 };
 const shipping = {
   id: "0198f0b2-0000-7000-8000-0000000000f2",
@@ -27,6 +28,7 @@ const shipping = {
   type: "api" as const,
   group: null,
   missingSince: null,
+  upcoming: false,
 };
 
 /** A workflow of a description, its current version started by `trigger`, emitting `emits`. */

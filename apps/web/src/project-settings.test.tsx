@@ -22,7 +22,15 @@ const boutique: Project = {
   ...project,
   applications: [
     ...project.applications,
-    { id: SITE, slug: "site", name: "Site", type: "web", group: null, missingSince: null },
+    {
+      id: SITE,
+      slug: "site",
+      name: "Site",
+      type: "web",
+      group: null,
+      missingSince: null,
+      upcoming: false,
+    },
   ],
   environments: project.environments.map((environment) =>
     environment.id === LOCAL
@@ -535,6 +543,7 @@ describe("the settings of a project", () => {
                 type: "api",
                 group: null,
                 missingSince: null,
+                upcoming: false,
               },
             ],
           },
@@ -575,6 +584,7 @@ describe("the settings of a project", () => {
       type: "api" as const,
       group: null,
       missingSince: gone,
+      upcoming: false,
     };
     const applications = [
       boutique.applications[0]!,
@@ -643,6 +653,7 @@ describe("the settings of a project", () => {
       type: "api" as const,
       group: null,
       missingSince: null,
+      upcoming: false,
     };
     let projects = [boutique];
     worker.use(

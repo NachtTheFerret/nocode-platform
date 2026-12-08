@@ -44,6 +44,7 @@ const boutique: Project = {
       type: "api",
       group: null,
       missingSince: null,
+      upcoming: false,
     },
   ],
   environments: project.environments.map((environment) =>

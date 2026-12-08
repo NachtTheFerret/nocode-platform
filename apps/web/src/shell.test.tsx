@@ -374,6 +374,7 @@ describe("the sidebar on a touch screen", () => {
     type: "api" as const,
     group: null,
     missingSince: null,
+    upcoming: false,
     state,
   }));
   const local = {

@@ -58,8 +58,12 @@ const withDrafts = combine([...branchFiles, readFile(draft.path, draft.text)]);
   booléen, date, liste de valeurs, objet), tableau ou non, facultatif ou non (`.optional()`,
   `.default(…)`), et ses contraintes : le format d'un texte (`z.email()`, `z.uuid()`,
   `z.iso.datetime()`…), sa longueur et son motif, les bornes d'un nombre (incluses ou non), entier
-  ou multiple, le nombre d'éléments d'un tableau. Une autre méthode est une règle en code, nommée
-  par la fonction qu'elle reçoit (`.refine(isWorkday)`) ou par son nom (`.trim()`) ; après l'objet,
+  ou multiple, les dates « Après » et « Avant » d'une date (incluses,
+  `.min(new Date("2026-01-01"))`, écrites telles quelles et vraies au calendrier), le nombre
+  d'éléments d'un tableau et « Sans doublon » (`.refine((items) => new Set(items).size ===
+  items.length)`, sur un tableau de textes, de nombres, de valeurs ou de booléens : `new Set` tient
+  deux dates ou deux objets pour différents). Une autre méthode est une règle en code, nommée par
+  la fonction qu'elle reçoit (`.refine(isWorkday)`) ou par son nom (`.trim()`) ; après l'objet,
   elle porte sur l'ensemble. Les champs d'un objet le suivent, à plat, avec leur chemin
   (`items[]`). Un champ d'une autre sorte (union, littéral, record) a le type `code` et garde son
   zod ; un objet avec un `...`, refait (`.extend(…)`) ou tiré d'un nom qui ne vient pas de zod
@@ -315,10 +319,14 @@ avant `.array()`, `.optional()`, `.default(…)`, `.describe(…)` et ce qui cha
 4 (4.6.7), un format s'écrit par son constructeur (`z.email()`, `z.iso.date()`, `z.ipv4()` pour
 une adresse IP), un entier par `z.int()` (`.int()` sur un `z.coerce.number()`, que zod n'a pas en
 entier), une borne dans la méthode que le code emploie déjà (`.gte`, `.gt`), une borne stricte à
-zéro par `.positive()` ou `.negative()`. Il refuse, avec sa raison, des contraintes qu'aucun code
-ne tient (un minimum au-delà du maximum, une longueur négative, un motif qui n'est pas une
-expression régulière…), une contrainte que le type n'a pas, et ce qu'il n'écrit pas : un champ en
-code, `z.optional(…)`, un format sur `z.coerce`, `z.int32()` ou `z.uint32()` rendus non entiers
+zéro par `.positive()` ou `.negative()`, une date par `.min(new Date("…"))` ou
+`.max(new Date("…"))` (zod n'a qu'elles, incluses). « Sans doublon », que zod n'a pas, s'écrit
+`.refine((items) => new Set(items).size === items.length, "Expected no duplicates")` à la fin du
+tableau, et s'en va avec chacun de ses `.refine` de cette forme. Il refuse, avec sa raison, des
+contraintes qu'aucun code ne tient (un minimum au-delà du maximum, une longueur négative, un motif
+qui n'est pas une expression régulière, une date qui n'est pas 2026-01-31 ou
+2026-01-31T09:00:00Z, « Après » au-delà d'« Avant »…), une contrainte que le type n'a pas (« Sans
+doublon » sur des dates ou des objets), et ce qu'il n'écrit pas : un champ en code, `z.optional(…)`, un format sur `z.coerce`, `z.int32()` ou `z.uint32()` rendus non entiers
 (ils bornent aussi le nombre), des valeurs qui ne sont pas écrites telles quelles, un champ dont le
 code a changé depuis sa lecture.
 
@@ -331,8 +339,9 @@ n'est pas un identifiant), lui donnent un autre type (« objet » : `z.object({}
 tableau ou un champ facultatif, ou le retirent. Un objet ne prend un autre type que sans champ : les
 siens partiraient avec lui. Un autre type change le constructeur, et les contraintes de l'ancien
 s'en vont ; le
-tableau, `.optional()` et la documentation restent. `.array()` va après les contraintes, avant
-`.optional()`, un défaut et la documentation ; `.optional()`, avant la documentation qui finit le
+tableau, `.optional()` et la documentation restent, « Sans doublon » aussi tant que le nouveau
+type est un texte, un nombre, une liste de valeurs ou un booléen. `.array()` va après les
+contraintes, avant `.optional()`, un défaut et la documentation ; `.optional()`, avant la documentation qui finit le
 champ. Il refuse ce que le changement laisserait faux et ce qu'il n'écrit pas : un nom pris, vide,
 ou `__proto__` ; un autre type pour un champ qui a des règles en code ou un défaut, pour un objet
 qui a des champs ou `z.coerce` ; un champ qui a un défaut fait tableau ou défait ; un tableau qui a

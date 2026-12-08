@@ -211,6 +211,92 @@ describe("writing the constraints of a field", () => {
     ).toMatchObject({ code: "z.string().array().max(3)", read: { items: { max: 3 } } });
   });
 
+  it("writes « Sans doublon » at the end of a list, after a bound added with it", () => {
+    expect(
+      constrain("  tags: z.array(z.string()).min(1).optional(),", "tags", (current) => ({
+        ...current,
+        items: { ...current.items, unique: true },
+      })),
+    ).toMatchObject({
+      code: 'z.array(z.string()).min(1).refine((items) => new Set(items).size === items.length, "Expected no duplicates").optional()',
+      read: { items: { min: 1, unique: true } },
+    });
+    expect(
+      constrain("  codes: z.int().array(),", "codes", (current) => ({
+        ...current,
+        items: { max: 5, unique: true },
+      })),
+    ).toMatchObject({
+      code: 'z.int().array().max(5).refine((items) => new Set(items).size === items.length, "Expected no duplicates")',
+      read: { int: true, items: { max: 5, unique: true } },
+    });
+    expect(
+      constrain("  tags: z\n    .array(z.string())\n    .min(1),", "tags", (current) => ({
+        ...current,
+        items: { ...current.items, unique: true },
+      })),
+    ).toMatchObject({
+      code: 'z\n    .array(z.string())\n    .min(1)\n    .refine((items) => new Set(items).size === items.length, "Expected no duplicates")',
+    });
+  });
+
+  it("takes « Sans doublon » away, and keeps it as written while it stays", () => {
+    const own = '.refine((tags) => new Set(tags).size === tags.length, "Deux fois le même")';
+    expect(
+      constrain(`  tags: z\n    .array(z.string())\n    ${own}\n    .max(3),`, "tags", () => ({
+        items: { max: 3 },
+      })),
+    ).toMatchObject({
+      code: "z\n    .array(z.string())\n    .max(3)",
+      read: { items: { max: 3 } },
+    });
+    // A bound goes where it was, in its place.
+    expect(
+      constrain(
+        '  tags: z.array(z.string()).refine((items) => new Set(items).size === items.length, "Expected no duplicates"),',
+        "tags",
+        () => ({ items: { min: 1 } }),
+      ),
+    ).toMatchObject({ code: "z.array(z.string()).min(1)", read: { items: { min: 1 } } });
+    expect(
+      constrain(`  tags: z.array(z.string())${own}.max(3),`, "tags", () => ({
+        items: { max: 5, unique: true },
+      })),
+    ).toMatchObject({ code: `z.array(z.string())${own}.max(5)` });
+  });
+
+  it("bounds a date after and before a day or a moment, each included", () => {
+    expect(
+      constrain("  shipped_at: z.date().optional(),", "shipped_at", () => ({
+        after: "2026-01-01",
+        before: "2026-12-31T23:59:59Z",
+      })),
+    ).toMatchObject({
+      code: 'z.date().min(new Date("2026-01-01")).max(new Date("2026-12-31T23:59:59Z")).optional()',
+      read: { after: "2026-01-01", before: "2026-12-31T23:59:59Z" },
+    });
+    // Changed in its place with its message, taken away with its method.
+    expect(
+      constrain(
+        '  shipped_at: z.date().min(new Date("2026-01-01"), "Trop tôt").max(new Date("2026-06-30")),',
+        "shipped_at",
+        () => ({ after: "2026-03-01T09:30:00+01:00" }),
+      ),
+    ).toMatchObject({
+      code: 'z.date().min(new Date("2026-03-01T09:30:00+01:00"), "Trop tôt")',
+      read: { after: "2026-03-01T09:30:00+01:00" },
+    });
+    // One day for both: it is in.
+    expect(
+      constrain("  days: z.array(z.date()),", "days", () => ({
+        after: "2026-01-01",
+        before: "2026-01-01",
+      })),
+    ).toMatchObject({
+      code: 'z.array(z.date().min(new Date("2026-01-01")).max(new Date("2026-01-01")))',
+    });
+  });
+
   it("writes the field of an object in a list where it is", () => {
     const result = constrain(
       "  items: z.array(z.object({ product_id: z.uuid(), quantity: z.int().min(1) })),",
@@ -300,6 +386,27 @@ describe("writing the constraints of a field", () => {
     expect(refused('  p: z.enum(["a"]),', "p", { values: ["a", ""] })).toEqual({
       refused: "Une valeur de la liste n'est pas vide.",
     });
+    for (const day of ["2026-02-31", "31/01/2026", "2026-01-31T09:00", "2026-1-31", ""]) {
+      expect(refused("  d: z.date(),", "d", { after: day })).toEqual({
+        refused: "Une date s'écrit 2026-01-31, ou 2026-01-31T09:00:00Z.",
+      });
+    }
+    expect(refused("  d: z.date(),", "d", { after: "2026-06-01", before: "2026-01-01" })).toEqual({
+      refused: "La date « Après » dépasse la date « Avant ».",
+    });
+    // Moments, not texts: 01:00 at +02:00 is 23:00 the day before in UTC.
+    expect(
+      refused("  d: z.date(),", "d", {
+        after: "2025-12-31T23:30:00Z",
+        before: "2026-01-01T01:00:00+02:00",
+      }),
+    ).toEqual({ refused: "La date « Après » dépasse la date « Avant »." });
+    for (const list of ["z.array(z.date())", "z.array(z.object({ a: z.string() }))"]) {
+      expect(refused(`  l: ${list},`, "l", { items: { unique: true } })).toEqual({
+        refused:
+          "« Sans doublon » compare des textes, des nombres, des valeurs ou des booléens : cette liste se vérifie dans la vue Code.",
+      });
+    }
   });
 
   it("refuses a constraint the type of the field does not take", () => {
@@ -312,6 +419,12 @@ describe("writing the constraints of a field", () => {
     expect(
       constrain("  note: z.string(),", "note", () => ({ min: { value: 1, exclusive: true } })),
     ).toEqual({ refused: "Une longueur se borne au nombre près." });
+    expect(constrain("  note: z.iso.date(),", "note", () => ({ after: "2026-01-01" }))).toEqual({
+      refused: "Ce type de champ n'a pas cette contrainte : elle s'écrit dans la vue Code.",
+    });
+    expect(constrain("  note: z.string(),", "note", () => ({ items: { unique: true } }))).toEqual({
+      refused: "Ce champ n'est pas un tableau : il n'a pas de nombre d'éléments.",
+    });
   });
 
   it("leaves to the Code view what it does not write", () => {

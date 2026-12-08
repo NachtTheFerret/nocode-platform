@@ -4,7 +4,16 @@ import { setProperty } from "./edit-options";
 import { fieldAt, leadOf } from "./edit-schema";
 import { IDENTIFIER, quoted, refuse, same, type Writer, written } from "./edit-writer";
 import { constants, settingOf } from "./read-file";
-import { apply, chainOf, type Method, type Read, readOf, shapeOf } from "./schema-fields";
+import {
+  apply,
+  chainOf,
+  isUnique,
+  type Method,
+  type Read,
+  readOf,
+  shapeOf,
+  UNIQUE_TYPES,
+} from "./schema-fields";
 import { argumentsOf, type Source } from "./syntax";
 import { calleeOf } from "./workflow";
 
@@ -314,7 +323,9 @@ function checkValues(values: readonly string[] | undefined): asserts values is s
 
 /**
  * Gives a field another type: its constructor is the new type's, and the constraints of the old
- * one go; its list, whether it may be left out and its documentation stay.
+ * one go; its list, whether it may be left out and its documentation stay. « Sans doublon » stays
+ * on a list of texts, numbers, values or booleans, and goes on another: `new Set` would tell two
+ * dates or two objects apart even when they hold the same.
  */
 function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string[]) {
   const { source } = writer;
@@ -350,6 +361,11 @@ function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string
     .map((method) => source.text.slice(method.from, method.to))
     .join("");
   writer.change(value.from, value.to, `${path[0]}.${CONSTRUCTORS[type]}(${args})${kept}`);
+  if (list && !UNIQUE_TYPES.has(type)) {
+    for (const method of list.methods) {
+      if (isUnique(method, source)) writer.change(method.from, method.to, "");
+    }
+  }
 }
 
 /**

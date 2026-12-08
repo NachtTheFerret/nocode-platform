@@ -453,8 +453,18 @@ export interface SchemaField {
   multipleOf?: number;
   /** A text's regular expression, as written: `/^[A-Z]{3}$/`. */
   pattern?: string;
-  /** How many elements a list holds. */
-  items?: { min?: number; max?: number };
+  /**
+   * How many elements a list holds, and whether one may be there twice: `unique` is « Sans
+   * doublon », `.refine((items) => new Set(items).size === items.length)` on a list of texts,
+   * numbers, values or booleans.
+   */
+  items?: { min?: number; max?: number; unique?: true };
+  /**
+   * A date's bounds, each included, as `new Date("…")` gives them: `.min(new Date("2026-01-01"))`
+   * is « Après », `.max(…)` « Avant ». A date (`2026-01-31`) or a moment with its offset.
+   */
+  after?: string;
+  before?: string;
   /** The values of a list of values (`z.enum([…])`), when written as strings. */
   values?: string[];
   rules?: CodeRule[];

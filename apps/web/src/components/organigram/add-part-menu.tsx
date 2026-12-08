@@ -1,4 +1,4 @@
-import type { Imported, NewPart, OutlineNode } from "@repo/element-index";
+import type { Imported, NewPart, OutlineNode, SchemaShape } from "@repo/element-index";
 import {
   Code,
   Database,
@@ -40,6 +40,8 @@ export interface KnownEvent extends Imported {
   name: string;
   /** The fields its schema has, when the index read them. */
   fields: readonly string[];
+  /** Its schema field by field, when the index reads it: what a value of each is (P15). */
+  schema?: SchemaShape | undefined;
 }
 
 /**

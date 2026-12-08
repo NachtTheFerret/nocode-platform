@@ -9,6 +9,7 @@ import type {
   FieldsIn,
   HttpRequest,
   OutlineNode,
+  SchemaField,
   ScopeName,
   StepInput,
   StepInputs,
@@ -70,6 +71,8 @@ export interface ValuesContext {
   inputFields: readonly string[];
   /** The fields of the event a part emits or waits for, when the index knows them. */
   eventFields: (node: OutlineNode) => readonly string[];
+  /** A field of the schema of that event by its name, when the index reads it: its type, its values. */
+  eventField?: ((node: OutlineNode, name: string) => SchemaField | undefined) | undefined;
   /** The columns of the table a database step names, when the index knows it. */
   tableColumns: (node: OutlineNode) => readonly string[];
   /** The type of each of those columns, by name: `uuid`. */
@@ -104,7 +107,64 @@ const placed = (places: ValuePlaces, ...at: Place[]) => ({
 });
 
 type Mode = Value["kind"];
-type FixedType = "text" | "number" | "boolean" | "null";
+type FixedType = "text" | "number" | "boolean" | "null" | Typed;
+
+/**
+ * A fixed value with a control of its own, as the schema of its field says it (P15): a boolean,
+ * one of the values of a list, a text written as a date or a moment.
+ */
+type Typed = "boolean" | "enum" | "date" | "datetime";
+
+/** What the schema of a field says its fixed value is, when that has a control of its own. */
+function typedOf(expected: SchemaField | undefined): Typed | undefined {
+  if (!expected || expected.array) return undefined;
+  if (expected.type === "boolean") return "boolean";
+  if (expected.type === "enum" && expected.values && expected.values.length > 0) return "enum";
+  if (expected.type === "text" && expected.format === "date") return "date";
+  if (expected.type === "text" && expected.format === "datetime") return "datetime";
+  return undefined;
+}
+
+/**
+ * The types offered for a fixed value; that of its field first, when it has a control of its own,
+ * in a word that the list, as narrow as « Texte », shows whole.
+ */
+function fixedTypes(typed: Typed | undefined): { value: FixedType; label: string }[] {
+  const own =
+    typed === "enum"
+      ? [{ value: "enum" as const, label: "Liste" }]
+      : typed === "date"
+        ? [{ value: "date" as const, label: "Date" }]
+        : typed === "datetime"
+          ? [{ value: "datetime" as const, label: "Date UTC" }]
+          : [];
+  return [
+    ...own,
+    { value: "text", label: "Texte" },
+    { value: "number", label: "Nombre" },
+    { value: "boolean", label: "Oui ou non" },
+    { value: "null", label: "Rien (null)" },
+  ];
+}
+
+/** A day as `z.iso.date()` takes it, and as a date field gives it. */
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A moment as `z.iso.datetime()` takes it by default, in UTC: what a field of a date and a time
+ * shows of it, its seconds when they are not 0. Another one (an offset, milliseconds) stays a text.
+ */
+const DATETIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?Z$/;
+
+/** A moment's text as its field shows it: `2026-12-08T09:30`, in UTC. */
+function momentField(text: string) {
+  const match = DATETIME.exec(text);
+  if (!match) return "";
+  return match[2] === undefined || match[2] === ":00" ? match[1]! : `${match[1]}${match[2]}`;
+}
+
+/** A moment typed in its field, as `z.iso.datetime()` takes it: in UTC, with its seconds. */
+const momentText = (typed: string) => (typed.length === 16 ? `${typed}:00Z` : `${typed}Z`);
 
 const MODES: { value: Mode; label: string }[] = [
   { value: "reference", label: "Référence" },
@@ -205,9 +265,18 @@ const keyOfValue = (value: Value | undefined) =>
       ? `code:${fixedCode(value.fixed)}`
       : `code:${value.code}`;
 
-/** The drafts of each mode, from what the code says. */
-function draftsOf(value: Value | undefined) {
+/**
+ * The drafts of each mode, from what the code says. A text its field's control shows (one of the
+ * values of its list, a date) is shown there; a value that is no fixed one, or none yet, starts
+ * from that control when it becomes fixed.
+ */
+function draftsOf(value: Value | undefined, expected?: SchemaField) {
   const fixed = value?.kind === "fixed" ? value.fixed : undefined;
+  const typed = typedOf(expected);
+  const text = typeof fixed === "string" ? fixed : "";
+  const choice = typed === "enum" && expected?.values?.includes(text) ? text : "";
+  const date = typed === "date" && DATE.test(text) ? text : "";
+  const moment = typed === "datetime" ? momentField(text) : "";
   const type: FixedType =
     fixed === null
       ? "null"
@@ -215,17 +284,38 @@ function draftsOf(value: Value | undefined) {
         ? "number"
         : typeof fixed === "boolean"
           ? "boolean"
-          : "text";
+          : fixed === undefined
+            ? (typed ?? "text")
+            : choice !== ""
+              ? "enum"
+              : date !== ""
+                ? "date"
+                : moment !== ""
+                  ? "datetime"
+                  : "text";
   return {
     reference: value?.kind === "reference" ? value.code : "",
     type,
-    text: typeof fixed === "string" ? fixed : "",
+    text,
     number: typeof fixed === "number" ? String(fixed) : "",
-    boolean: typeof fixed === "boolean" ? String(fixed) : "true",
+    // A yes or no still to give is neither: a click on one writes it.
+    boolean:
+      typeof fixed === "boolean"
+        ? String(fixed)
+        : value === undefined && typed === "boolean"
+          ? ""
+          : "true",
+    choice,
+    date,
+    moment,
     // What the code says, whatever it is: an expression starts from it.
     expression: value?.code ?? "",
   };
 }
+
+/** The mode a value opens in: its own, or a fixed one when its field has a control of its own. */
+const modeOf = (value: Value | undefined, expected: SchemaField | undefined): Mode =>
+  value?.kind ?? (typedOf(expected) ? "fixed" : "reference");
 
 type Drafts = ReturnType<typeof draftsOf>;
 
@@ -255,9 +345,15 @@ function inputFrom(mode: Mode, drafts: Drafts): ValueInput | string | undefined 
         case "number":
           return drafts.number.trim() === "" ? undefined : numberFrom(drafts.number.trim());
         case "boolean":
-          return { fixed: drafts.boolean === "true" };
+          return drafts.boolean === "" ? undefined : { fixed: drafts.boolean === "true" };
         case "null":
           return { fixed: null };
+        case "enum":
+          return drafts.choice === "" ? undefined : { fixed: drafts.choice };
+        case "date":
+          return drafts.date === "" ? undefined : { fixed: drafts.date };
+        case "datetime":
+          return drafts.moment === "" ? undefined : { fixed: momentText(drafts.moment) };
       }
   }
 }
@@ -410,6 +506,7 @@ function NamesField({
 export function ValueEditor({
   label,
   value,
+  expected,
   names,
   inputFields,
   hint,
@@ -421,6 +518,12 @@ export function ValueEditor({
   label: string;
   /** What the code says; none for a value still to give. */
   value: Value | undefined;
+  /**
+   * The field of a schema the value is given to, when it is known: a boolean, a list of values, a
+   * date or a moment then have a control of their own as a fixed value, and one still to give
+   * opens on it.
+   */
+  expected?: SchemaField | undefined;
   names: readonly ScopeName[];
   inputFields: readonly string[];
   hint?: ReactNode;
@@ -437,8 +540,8 @@ export function ValueEditor({
   // Written from inside it: when the code reads the value back as another kind, the input it was
   // in goes, and the focus goes to the one there now, not to the page.
   const refocus = useRef(false);
-  const [mode, setMode] = useState<Mode>(value?.kind ?? "reference");
-  const [drafts, setDrafts] = useState(() => draftsOf(value));
+  const [mode, setMode] = useState<Mode>(() => modeOf(value, expected));
+  const [drafts, setDrafts] = useState(() => draftsOf(value, expected));
   // Something typed since the value was last put back: only then does leaving the field write.
   const [touched, setTouched] = useState(false);
   const current = keyOfValue(value);
@@ -458,8 +561,8 @@ export function ValueEditor({
       }
     },
     onSync: () => {
-      setMode(value?.kind ?? "reference");
-      setDrafts(draftsOf(value));
+      setMode(modeOf(value, expected));
+      setDrafts(draftsOf(value, expected));
       setTouched(false);
     },
   });
@@ -481,8 +584,8 @@ export function ValueEditor({
   );
   // Something to put back: a kind, a draft or a refusal the code does not say.
   const differs =
-    mode !== (value?.kind ?? "reference") ||
-    JSON.stringify(drafts) !== JSON.stringify(draftsOf(value)) ||
+    mode !== modeOf(value, expected) ||
+    JSON.stringify(drafts) !== JSON.stringify(draftsOf(value, expected)) ||
     error !== undefined;
   const draft = (change: Partial<Drafts>) => {
     setDrafts((now) => ({ ...now, ...change }));
@@ -524,12 +627,17 @@ export function ValueEditor({
     // Yes, no and null have nothing more to type.
     if (written && (type === "boolean" || type === "null")) write(inputFrom("fixed", next));
   });
-  const field = {
-    id,
-    "data-value": "",
-    ...fieldProps(id, hint !== undefined),
-    readOnly: disabled || busy,
-  };
+  const typed = typedOf(expected);
+  // A value of its list, written as it is picked, as a type is.
+  const choiceSelect = useSelectChoice((choice, written) => {
+    const next = { ...drafts, choice };
+    setDrafts(next);
+    setError(undefined);
+    if (written) write(inputFrom("fixed", next));
+  });
+  // What names the field of the value and says why it was refused; a list takes no `readOnly`.
+  const named = { id, "data-value": "", ...fieldProps(id, hint !== undefined) };
+  const field = { ...named, readOnly: disabled || busy };
   return (
     <div
       ref={group}
@@ -588,11 +696,56 @@ export function ValueEditor({
             wrapperClassName="w-28 shrink-0"
             {...typeSelect}
           >
-            <option value="text">Texte</option>
-            <option value="number">Nombre</option>
-            <option value="boolean">Oui ou non</option>
-            <option value="null">Rien (null)</option>
+            {fixedTypes(typed).map((type) => (
+              <option key={type.value} value={type.value}>
+                {type.label}
+              </option>
+            ))}
           </Select>
+          {drafts.type === "enum" && (
+            <Select
+              {...named}
+              value={drafts.choice}
+              disabled={disabled}
+              wrapperClassName="min-w-0 flex-1"
+              className="font-mono"
+              {...choiceSelect}
+            >
+              {/* Until one is picked: the list writes nothing of its own. */}
+              {drafts.choice === "" && (
+                <option value="" disabled>
+                  Choisir une valeur
+                </option>
+              )}
+              {expected?.values?.map((choice) => (
+                <option key={choice} value={choice}>
+                  {choice}
+                </option>
+              ))}
+            </Select>
+          )}
+          {drafts.type === "date" && (
+            <Input
+              {...field}
+              type="date"
+              value={drafts.date}
+              className="w-auto"
+              onChange={(event) => draft({ date: event.target.value })}
+              onBlur={leave}
+              onKeyDown={keys}
+            />
+          )}
+          {drafts.type === "datetime" && (
+            <Input
+              {...field}
+              type="datetime-local"
+              value={drafts.moment}
+              className="w-auto"
+              onChange={(event) => draft({ moment: event.target.value })}
+              onBlur={leave}
+              onKeyDown={keys}
+            />
+          )}
           {drafts.type === "text" && (
             <Input
               {...field}
@@ -702,6 +855,7 @@ export function FieldsEditor({
   label,
   fields,
   known,
+  fieldOf,
   names,
   inputFields,
   hint,
@@ -722,6 +876,8 @@ export function FieldsEditor({
   words?: FieldWords;
   /** The names the fields can take, offered first: those of the event. */
   known: readonly string[];
+  /** The field of the schema a name is, when it is known: what its value's control is (P15). */
+  fieldOf?: ((name: string) => SchemaField | undefined) | undefined;
   /** Whether two names in other letters are the same: those of headers, which HTTP reads so. */
   caseInsensitive?: boolean;
   names: readonly ScopeName[];
@@ -843,6 +999,7 @@ export function FieldsEditor({
                 <ValueEditor
                   label={field.name}
                   value={field.value}
+                  expected={fieldOf?.(field.name)}
                   names={names}
                   inputFields={inputFields}
                   disabled={disabled || removing === field.name}
@@ -887,8 +1044,12 @@ export function FieldsEditor({
                 }}
               />
               <ValueEditor
+                // Its control follows the field named: it opens again on that of a boolean, a list
+                // of values or a date once the name is one, whatever was typed for another.
+                key={typedOf(fieldOf?.(adding.trim())) ?? ""}
                 label={adding.trim() || "Valeur"}
                 value={undefined}
+                expected={fieldOf?.(adding.trim())}
                 names={names}
                 inputFields={inputFields}
                 disabled={disabled || added !== undefined}
@@ -2274,6 +2435,7 @@ export function PartValues({
           words={WHOLE_WORDS.payload}
           editor={{
             known: context.eventFields(node),
+            fieldOf: (name) => context.eventField?.(node, name),
             names,
             inputFields,
             readOnly,
@@ -2298,6 +2460,7 @@ export function PartValues({
           words={WHOLE_WORDS.match}
           editor={{
             known: context.eventFields(node),
+            fieldOf: (name) => context.eventField?.(node, name),
             names,
             inputFields,
             hint: "Le run reprend avec l'événement dont ces champs ont ces valeurs ; sans champ, le premier qui vient.",

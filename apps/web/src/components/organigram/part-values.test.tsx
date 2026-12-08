@@ -1,5 +1,5 @@
 import "../../styles.css";
-import type { ScopeName, Value, ValueInput } from "@repo/element-index";
+import type { SchemaField, ScopeName, Value, ValueInput } from "@repo/element-index";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
@@ -60,6 +60,106 @@ describe("a value of the drawer", () => {
     await screen.rerender(editor(fixed("early"), onCommit));
     await expect.element(field).toHaveValue("early");
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("a value of a field whose type its schema says (P15)", () => {
+  const at = { from: 0, to: 10, line: 1, endLine: 1 };
+  const MOMENT: SchemaField = {
+    name: "shipped_at",
+    type: "text",
+    format: "datetime",
+    code: "z.iso.datetime()",
+    at,
+  };
+  const REASON: SchemaField = {
+    name: "reason",
+    type: "enum",
+    values: ["carrier", "address"],
+    code: 'z.enum(["carrier", "address"])',
+    at,
+  };
+  const DAY: SchemaField = { name: "on", type: "text", format: "date", code: "z.iso.date()", at };
+  const typed = (expected: SchemaField, value: Value | undefined, onCommit: Write) => (
+    <ValueEditor
+      label={expected.name}
+      value={value}
+      expected={expected}
+      names={[]}
+      inputFields={[]}
+      disabled={false}
+      onCommit={onCommit}
+    />
+  );
+
+  it("shows a moment of the code in its field, and writes the one typed there in UTC, with its seconds", async () => {
+    const onCommit = vi.fn<Write>(async () => undefined);
+    const screen = await render(typed(MOMENT, fixed("2026-12-08T09:30:00Z"), onCommit));
+    await expect
+      .element(screen.getByRole("combobox", { name: "shipped_at : son type" }))
+      .toHaveValue("datetime");
+    const moment = screen.getByRole("textbox", { name: "shipped_at", exact: true });
+    await expect.element(moment).toHaveAttribute("type", "datetime-local");
+    await expect.element(moment).toHaveValue("2026-12-08T09:30");
+
+    await moment.fill("2026-12-09T18:05");
+    await userEvent.keyboard("{Enter}");
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ fixed: "2026-12-09T18:05:00Z" });
+
+    // Seconds that are not 0 show.
+    await screen.rerender(typed(MOMENT, fixed("2026-12-08T09:30:15Z"), onCommit));
+    await expect.element(moment).toHaveValue("2026-12-08T09:30:15");
+  });
+
+  it("keeps as a text what its control would not show: a value out of the list, another way of writing a day or a moment", async () => {
+    const write = async () => undefined;
+    for (const [expected, text] of [
+      [REASON, "lost"],
+      [DAY, "08/12/2026"],
+      [MOMENT, "2026-12-08T09:30:00+01:00"],
+      [MOMENT, "2026-12-08T09:30:00.500Z"],
+    ] as const) {
+      const screen = await render(typed(expected, fixed(text), write));
+      await expect
+        .element(screen.getByRole("combobox", { name: `${expected.name} : son type` }))
+        .toHaveValue("text");
+      await expect.element(screen.getByRole("textbox", { name: expected.name })).toHaveValue(text);
+      await screen.unmount();
+    }
+  });
+
+  it("opens a reference as a reference, and a list of its type as any value; fixed, a reference shows its field's control", async () => {
+    const write = async () => undefined;
+    const reference: Value = { kind: "reference", code: "input.reason" };
+    const screen = await render(typed(REASON, reference, write));
+    await expect
+      .element(screen.getByRole("button", { name: "Référence" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await screen.getByRole("button", { name: "Valeur fixe" }).click();
+    await expect
+      .element(screen.getByRole("combobox", { name: "reason : son type" }))
+      .toHaveValue("enum");
+    await expect
+      .element(screen.getByRole("combobox", { name: "reason", exact: true }))
+      .toHaveValue("");
+    await screen.unmount();
+
+    // A list of values of the list: no control of its own, a reference to give.
+    const listed = await render(typed({ ...REASON, array: true }, undefined, write));
+    await expect
+      .element(listed.getByRole("button", { name: "Référence" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await listed.getByRole("button", { name: "Valeur fixe" }).click();
+    await expect
+      .poll(() =>
+        [
+          ...listed
+            .getByRole("combobox", { name: "reason : son type" })
+            .element()
+            .querySelectorAll("option"),
+        ].map((option) => option.value),
+      )
+      .toEqual(["text", "number", "boolean", "null"]);
   });
 });
 

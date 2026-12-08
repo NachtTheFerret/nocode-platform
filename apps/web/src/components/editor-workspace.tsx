@@ -23,6 +23,7 @@ import { FilePane } from "#src/components/file-pane";
 import { QueryState } from "#src/components/load-state";
 import { NewEventDialog } from "#src/components/new-event-dialog";
 import { NewFunctionDialog } from "#src/components/new-function-dialog";
+import { NewTableDialog } from "#src/components/new-table-dialog";
 import { NewWorkflowDialog } from "#src/components/new-workflow-dialog";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { SearchPanel, type SearchRequest } from "#src/components/search-panel";
@@ -118,7 +119,7 @@ export function EditorWorkspace({
   );
   const [changes, setChanges] = useState(false);
   // The dialog of a new element open, if one is.
-  const [creating, setCreating] = useState<"workflow" | "function" | "event">();
+  const [creating, setCreating] = useState<"workflow" | "function" | "event" | "table">();
   // The folder of the row last gone to in the tree: where a new element goes, before that of
   // the file open.
   const [place, setPlace] = useState<string>();
@@ -406,6 +407,10 @@ export function EditorWorkspace({
                 setPlace(folder);
                 setCreating("event");
               }}
+              onNewTable={(folder) => {
+                setPlace(folder);
+                setCreating("table");
+              }}
             />
           </Tabs.Panel>
           <Tabs.Panel
@@ -466,6 +471,7 @@ export function EditorWorkspace({
             onNewWorkflow={() => setCreating("workflow")}
             onNewFunction={() => setCreating("function")}
             onNewEvent={() => setCreating("event")}
+            onNewTable={() => setCreating("table")}
           />
         )}
       </section>
@@ -491,6 +497,7 @@ export function EditorWorkspace({
             ["workflow", NewWorkflowDialog],
             ["function", NewFunctionDialog],
             ["event", NewEventDialog],
+            ["table", NewTableDialog],
           ] as const
         ).map(([kind, NewDialog]) => (
           <NewDialog

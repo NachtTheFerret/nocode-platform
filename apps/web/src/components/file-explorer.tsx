@@ -425,6 +425,7 @@ export function FileExplorer({
   onNewWorkflow,
   onNewFunction,
   onNewEvent,
+  onNewTable,
   onDeleteFile,
   onMoveFile,
 }: {
@@ -454,6 +455,8 @@ export function FileExplorer({
   onNewFunction?: (folder: string) => void;
   /** Opens the dialog of a new event, in a folder. */
   onNewEvent?: (folder: string) => void;
+  /** Opens the dialog of a new table: it goes in the tables of the project, wherever asked. */
+  onNewTable?: (folder: string) => void;
   /** Deletes a file, by its path: settles once it is deleted, or is refused. */
   onDeleteFile?: (path: string) => Promise<void>;
   /** Moves a file, from its path to another: settles once it is moved, or is refused. */
@@ -997,6 +1000,15 @@ export function FileExplorer({
                 onClick={() => {
                   opened.current = "dialog";
                   onNewEvent?.(menuFolder);
+                }}
+              />
+              <MenuItem
+                icon={<Table aria-hidden />}
+                label="Nouvelle table…"
+                disabled={readOnly || !onNewTable}
+                onClick={() => {
+                  opened.current = "dialog";
+                  onNewTable?.(menuFolder);
                 }}
               />
               <MenuItem

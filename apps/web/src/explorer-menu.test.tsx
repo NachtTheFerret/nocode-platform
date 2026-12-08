@@ -256,6 +256,7 @@ describe("the menu of the explorer", () => {
         "Nouveau workflow…",
         "Nouvelle fonction…",
         "Nouvel événement…",
+        "Nouvelle table…",
         "Nouveau fichier",
         "Nouveau dossier",
         "Renommer",
@@ -536,6 +537,7 @@ describe("the menu of the explorer", () => {
       "Nouveau workflow…",
       "Nouvelle fonction…",
       "Nouvel événement…",
+      "Nouvelle table…",
       "Nouveau fichier",
       "Nouveau dossier",
     ]) {

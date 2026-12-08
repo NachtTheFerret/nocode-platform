@@ -1,5 +1,6 @@
-// « Nouvel événement » and « Nouvelle fonction » (V3-nouvel-element): each file in the folder of
-// its kind under the one chosen, its module told of it, saved as drafts together; then it opens.
+// « Nouvel événement », « Nouvelle fonction » and « Nouvelle table » (V3-nouvel-element): each file
+// in the folder of its kind, its module or the schema told of it, saved as drafts together; then
+// it opens.
 import "./styles.css";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -24,6 +25,13 @@ const CONTROLLER = "apps/api/src/orders/orders.controller.ts";
 const CHECKOUT = "apps/api/src/orders/workflows/checkout.workflow.ts";
 const ORDER_PAID = "apps/api/src/orders/events/order-paid.event.ts";
 const INVOICES = "apps/api/src/billing/functions/invoices.function.ts";
+const SCHEMA = "packages/db/src/schema.ts";
+const ORDERS_TABLE = "packages/db/src/tables/orders.table.ts";
+const schemaText = `// The tables of the project, one file each in tables/, exported here for drizzle-kit.
+export * from "./tables/orders.table";
+// Those of the workflow engine, which share these migrations.
+export * from "@repo/workflow/tables";
+`;
 
 const files: Record<string, string> = {
   [MODULE]: `import { Module } from "@nestjs/common";
@@ -63,6 +71,7 @@ export class CheckoutWorkflow {
   async run() {}
 }
 `,
+  [SCHEMA]: schemaText,
   [ORDER_PAID]: `export const orderPaidEvent = defineEvent("order.paid", z.object({ order_id: z.uuid(), amount: z.int() }));\n`,
 };
 
@@ -124,6 +133,14 @@ const index: ElementIndex = {
       declaredAs: "Invoices",
       slug: "invoices",
       steps: [],
+    },
+    {
+      kind: "table",
+      path: ORDERS_TABLE,
+      at,
+      declaredAs: "ordersTable",
+      name: "orders",
+      columns: [],
     },
     // An event of another application.
     {
@@ -227,6 +244,7 @@ mockApi(
 );
 
 beforeEach(() => {
+  files[SCHEMA] = schemaText;
   drafts.clear();
   batches.length = 0;
   fileExists = false;
@@ -423,5 +441,107 @@ describe("a new function", () => {
         "Le nom s'écrit en minuscules, chiffres et tirets, sans tiret au bout : compute-shipping.",
       );
     expect(batches).toEqual([]);
+  });
+});
+
+describe("a new table", () => {
+  it("writes its file in the tables of the project with its columns, exported by the schema, then opens it", async () => {
+    const screen = await renderApp(editor);
+    // From any folder: a table goes in the tables of the project.
+    await fromMenu(screen, "Nouvelle table…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    await expect.element(dialog.getByText("packages/db/src/tables/")).toBeVisible();
+
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("shipments");
+    await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+    await expect
+      .element(dialog.getByText("Son nom en base ; le code la lit par shipmentsTable."))
+      .toBeVisible();
+    // Its key and its date, there from the start; the columns typed go between them.
+    const columns = dialog.getByRole("group", { name: "Colonnes" });
+    await expect.element(columns).toMatchTextContent(/id\s*uuid\s*clé/);
+    await expect.element(columns).toMatchTextContent(/created_at\s*datetime\s*à la création/);
+    await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
+    await expect
+      .element(columns.getByRole("textbox", { name: "Nom de la colonne 1" }))
+      .toHaveFocus();
+    await userEvent.keyboard("order_id");
+    await columns
+      .getByRole("combobox", { name: "Type de la colonne order_id" })
+      .selectOptions("uuid");
+    await expect
+      .element(dialog.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée tables/shipments.table.ts et l'exporte dans schema.ts. La migration n'est pas écrite : drizzle-kit l'écrit depuis le schéma, par pnpm --filter @repo/db db:generate. En brouillon, jusqu'au commit.",
+      );
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "shipments.table.ts" }), SOON)
+      .toBeVisible();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.map(({ path, base, baseSha }) => [path, base, baseSha])).toEqual([
+      ["packages/db/src/tables/shipments.table.ts", HEAD, null],
+      [SCHEMA, HEAD, SHA],
+    ]);
+    const [table, schema] = batches[0]!.map((draft) => draft.content);
+    expect(table).toContain('export const shipmentsTable = snakeCase.table("shipments", {');
+    expect(table).toContain("order_id: uuid().notNull(),");
+    expect(schema).toContain(
+      'export * from "./tables/orders.table";\nexport * from "./tables/shipments.table";',
+    );
+  });
+
+  it("says what stops it, and creates nothing", async () => {
+    const screen = await renderApp(editor);
+    await screen
+      .getByRole("region", { name: "Créer" })
+      .getByRole("button", { name: "Nouvelle table" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+
+    // A name another table has in the database.
+    await name.fill("orders");
+    await expect.element(dialog.getByText("Déjà le nom de orders.table.ts"), SOON).toBeVisible();
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(`Le nom orders est déjà celui de ${ORDERS_TABLE}.`);
+
+    await name.fill("Shipments");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.",
+      );
+
+    // A column of the name of its key.
+    await name.fill("shipments");
+    const columns = dialog.getByRole("group", { name: "Colonnes" });
+    await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
+    await userEvent.keyboard("id");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("La table a déjà sa colonne id.");
+    expect(batches).toEqual([]);
+  });
+
+  it("is refused in a project with no schema for drizzle-kit", async () => {
+    delete files[SCHEMA];
+    const screen = await renderApp(editor);
+    await screen
+      .getByRole("region", { name: "Créer" })
+      .getByRole("button", { name: "Nouvelle table" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    await expect
+      .element(dialog.getByRole("alert"), SOON)
+      .toHaveTextContent(
+        "Le projet n'a pas de packages/db/src/schema.ts : drizzle-kit n'y verrait pas la table.",
+      );
+    await expect.element(dialog.getByRole("button", { name: "Créer" })).toBeDisabled();
   });
 });

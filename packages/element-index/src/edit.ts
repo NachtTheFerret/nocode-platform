@@ -1,5 +1,6 @@
 import { replaceCode, replaceMethod } from "./edit-code";
 import { editDatabase, setColumn } from "./edit-database";
+import { editField, type FieldEdit } from "./edit-fields";
 import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
 import { removePart } from "./edit-remove";
@@ -122,6 +123,8 @@ export type Edit =
   | { kind: "insert"; place: PartPlace; part: NewPart }
   /** The constraints of a field of a zod schema, as the popover « Contraintes · champ » sets them. */
   | ({ kind: "constraints" } & FieldConstraintsEdit)
+  /** A field of a zod schema added, renamed, retyped, made a list or optional, or taken off. */
+  | FieldEdit
   | ValueEdit
   | DatabaseEdit
   | WorkflowEdit;
@@ -315,6 +318,14 @@ function make(writer: Writer, edit: Edit) {
       break;
     case "constraints":
       constrainField(writer, edit);
+      break;
+    case "field-add":
+    case "field-name":
+    case "field-type":
+    case "field-array":
+    case "field-optional":
+    case "field-remove":
+      editField(writer, edit);
       break;
     default:
       editSetting(writer, edit);

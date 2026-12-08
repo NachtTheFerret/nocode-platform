@@ -45,7 +45,7 @@ export function importsOf(source: Source) {
 }
 
 /** A top-level `export const x = …` or `const x = …`: its name and its value. */
-function constants(source: Source) {
+export function constants(source: Source) {
   const found: { name: string; value: SyntaxNode; node: SyntaxNode }[] = [];
   for (const node of children(source.top)) {
     const declaration =

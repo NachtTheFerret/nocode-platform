@@ -45,7 +45,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 5,
+      revision: 6,
       features: [
         "meta",
         "workflows.counts",
@@ -59,6 +59,7 @@ describe("the reads of the admin API", () => {
         "runs.facets",
         "meta.branch",
         "test",
+        "tables",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -67,7 +68,7 @@ describe("the reads of the admin API", () => {
       test: false,
       startedAt: expect.any(Date),
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([5, 12]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([6, 13]);
     // The test mode an app opens in development.
     expect((await adminOf(t.db, { app: { id: "shipping" }, test: true }).meta()).test).toBe(true);
     // The branch the app gives, as its start read it.

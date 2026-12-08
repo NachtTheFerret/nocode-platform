@@ -1,6 +1,8 @@
 // Copied into each API of the project that check-project creates, next to contract.ts, a copy of
 // packages/schemas/src/admin.ts of the platform: the real answers of the admin API must pass the
 // schemas the platform reads them with, and each app must say what it is.
+import { randomUUID } from "node:crypto";
+
 import { type INestApplication, Module } from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { defineEvent, type Engine, Step, waitFor } from "@repo/workflow";
@@ -11,12 +13,16 @@ import { z } from "zod";
 import {
   ADMIN_FEATURES,
   adminAppSchema,
+  adminDeletedSchema,
   adminEngineSchema,
   adminMetaSchema,
+  adminRowSchema,
+  adminRowsSchema,
   adminRunSchema,
   adminRunFacetsSchema,
   adminRunsSchema,
   adminStepSchema,
+  adminTablesSchema,
   adminTestAnswerSchema,
   adminTestBreakpointsSchema,
   adminTestCreatedSchema,
@@ -217,7 +223,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(5);
+    expect(meta.revision).toBe(6);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.
@@ -238,6 +244,51 @@ describe("the admin API, as the platform reads it", () => {
       ["flaky", "step", "the carrier answered 500"],
       ["paid", "wait", null],
     ]);
+  });
+
+  it("describes, reads and writes the tables of the code in the shape the console reads (revision 6)", async () => {
+    const described = adminTablesSchema.parse((await get("/admin/v1/tables")).body);
+    // The tests do not run in production: the data may be written.
+    expect(described.writes).toBe(true);
+    expect(described.tables.map((table) => table.name)).toEqual(
+      expect.arrayContaining(["gadgets", "orders", "products"]),
+    );
+    const gadgets = described.tables.find((table) => table.name === "gadgets");
+    expect(gadgets?.primaryKey).toEqual(["id"]);
+    expect(gadgets?.foreignKeys).toEqual([
+      { columns: ["parent_id"], table: "gadgets", foreignColumns: ["id"] },
+    ]);
+
+    const title = `contract-probe-${randomUUID()}`;
+    const added = adminRowSchema.parse(
+      (
+        await asAdmin(app, "post", "/admin/v1/tables/gadgets/rows")
+          .send({ values: { title, weight: "2.5", spec: { size: "M" } } })
+          .expect(201)
+      ).body,
+    );
+    expect(added.row).toMatchObject({ title, active: true, spec: { size: "M" } });
+    const filter = JSON.stringify([{ column: "title", op: "eq", value: title }]);
+    const found = adminRowsSchema.parse(
+      (await get(`/admin/v1/tables/gadgets/rows?filter=${encodeURIComponent(filter)}`)).body,
+    );
+    expect(found).toEqual({ rows: [added.row], total: 1 });
+    const changed = adminRowSchema.parse(
+      (
+        await asAdmin(app, "patch", "/admin/v1/tables/gadgets/rows")
+          .send({ key: { id: added.row.id }, values: { active: false } })
+          .expect(200)
+      ).body,
+    );
+    expect(changed.row).toMatchObject({ title, active: false });
+    const deleted = adminDeletedSchema.parse(
+      (
+        await asAdmin(app, "delete", "/admin/v1/tables/gadgets/rows")
+          .send({ keys: [{ id: added.row.id }] })
+          .expect(200)
+      ).body,
+    );
+    expect(deleted).toEqual({ deleted: 1 });
   });
 
   it("says which app it is, and the workflows it runs as the definition has them", async () => {

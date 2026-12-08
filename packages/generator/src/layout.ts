@@ -178,6 +178,11 @@ export const BASE_OPERATIONS = new Map([
     "adminReadStep",
     "adminReadEngine",
     "adminReadApp",
+    "adminListTables",
+    "adminListRows",
+    "adminInsertRow",
+    "adminUpdateRow",
+    "adminDeleteRows",
   ].map((operation): [string, string] => [operation, "its admin API"]),
   ...[
     "adminTestListBreakpoints",

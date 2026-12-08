@@ -240,13 +240,16 @@ const SCHEMA_THINGS: Record<string, string> = {
 };
 
 /**
- * What drizzle-kit could not tell a rename from, when it stopped for want of an answer (exit code
- * 2): each `Rename or create  —  column  public.shipments.shipper` of its output, said in words.
- * Undefined when the job did not stop for that.
+ * What drizzle-kit could not tell a rename from, when it stopped for want of an answer: each
+ * `Rename or create  —  column  public.shipments.shipper` of its report, said in words. Told by
+ * the report, not by its code: drizzle-kit ends with 2, but pnpm, which runs it in its package
+ * (`--filter`), ends with 1 whatever the code. Undefined when the job did not stop for that.
  */
 export function migrationRefusal(job: Job) {
   const generate = job.steps.find((step) => step.name === "generate");
-  if (generate?.status !== "failed" || generate.exitCode !== 2) return undefined;
+  if (generate?.status !== "failed" || !/^missing_hints: \d+ unresolved/m.test(generate.output)) {
+    return undefined;
+  }
   return [...generate.output.matchAll(/Rename or create\s+\S+\s+(.+?)\s{2,}(\S+)/g)].map(
     ([, kind, entity]) => `${SCHEMA_THINGS[kind!] ?? kind} ${entity!.replace(/^public\./, "")}`,
   );

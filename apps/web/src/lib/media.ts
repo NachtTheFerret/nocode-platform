@@ -8,6 +8,8 @@ import { useSyncExternalStore } from "react";
 export const WIDE = "(width >= 64rem)";
 /** Below `md`: a phone, cards rather than tables, no side pane. */
 export const PHONE = "(width < 48rem)";
+/** From `xl`: room in the header for the four environments of a project side by side. */
+export const ROOMY = "(width >= 80rem)";
 /** A touch screen: targets of 44 px where a layout is computed, not styled (the Flux). */
 export const COARSE = "(pointer: coarse)";
 

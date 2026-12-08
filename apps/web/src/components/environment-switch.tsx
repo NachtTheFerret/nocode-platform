@@ -9,7 +9,7 @@ import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { accentOf, PLACE_ICON } from "#src/lib/appearance";
 import { countOf, plural } from "#src/lib/format";
 import { type EnvironmentSlugs, overviewLink, placeOf, runsLink } from "#src/lib/links";
-import { usePhone } from "#src/lib/media";
+import { ROOMY, useMediaQuery } from "#src/lib/media";
 import { POLL_MS } from "#src/lib/polling";
 import { PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
@@ -71,15 +71,16 @@ export function overallOf(health: EnvironmentHealth | undefined, failed: boolean
  */
 export function EnvironmentSwitch({ place }: { place: EnvironmentSlugs }) {
   const projects = useListProjects();
-  const phone = usePhone();
+  const roomy = useMediaQuery(ROOMY);
   const project = projects.data?.projects.find((candidate) => candidate.slug === place.project);
   if (!project || project.environments.length === 0) {
     return null;
   }
   const current = project.environments.find((item) => item.slug === place.environment);
-  // More than four do not hold beside the crumbs, nor any on a phone: the menu then. Rendered only
-  // where they show, the segments read the health of their environments only there.
-  if (!phone && project.environments.length <= 4) {
+  // The four of a project hold beside the crumbs from 1 280 px only (a tablet squeezed its crumbs
+  // to nothing), and more than four nowhere: the menu then. Rendered only where they show, the
+  // segments read the health of their environments only there.
+  if (roomy && project.environments.length <= 4) {
     return (
       <ul
         aria-label="Environnement"

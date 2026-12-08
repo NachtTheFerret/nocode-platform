@@ -1,20 +1,26 @@
-// A new event and a new function written in the project (V3-nouvel-element): the file of each in
+// A new event, function or table written in the project (V3-nouvel-element): the file of each in
 // the folder of its kind, and its module told of it, an event declared to the engine through
-// `WorkflowsModule.forFeature`, a function in the providers. What is written reads again as asked.
+// `WorkflowsModule.forFeature`, a function in the providers; a table exported by the schema that
+// drizzle-kit reads. What is written reads again as asked.
 import { describe, expect, it } from "vitest";
 
 import {
   checkNewEvent,
   checkNewFunction,
+  checkNewTable,
   createEvent,
   createFunction,
+  createTable,
   eventPathOf,
   functionPathOf,
   type NewEvent,
+  type NewTable,
+  SCHEMA_PATH,
+  tablePathOf,
 } from "./create-elements";
 import type { WrittenFile } from "./create-workflow";
 import { readFile } from "./read-file";
-import type { IndexedEvent, IndexedFunction } from "./types";
+import type { IndexedEvent, IndexedFunction, IndexedTable } from "./types";
 
 const ORDERS = "apps/api/src/orders/orders.module.ts";
 
@@ -266,5 +272,148 @@ export class OrdersModule {}
       refused:
         "Les providers de ce module ne sont pas une liste de classes : ajoutez la fonction dans la vue Code.",
     });
+  });
+});
+
+describe("a new table", () => {
+  // The schema as the generator writes it, with one table and with none.
+  const schema = `// The tables of the project, one file each in tables/, exported here for drizzle-kit.
+export * from "./tables/orders.table";
+// Those of the workflow engine, which share these migrations.
+export * from "@repo/workflow/tables";
+`;
+  const emptySchema = `// The tables of the project, one file each in tables/, exported here for drizzle-kit.
+// Those of the workflow engine, which share these migrations.
+export * from "@repo/workflow/tables";
+`;
+  const shipments = (columns: NewTable["columns"] = []): NewTable => ({
+    name: "shipments",
+    columns,
+  });
+
+  it("goes in the tables of the project with its key, its columns and its date, exported after the other tables", () => {
+    const table = shipments([
+      { name: "order_id", type: "uuid" },
+      { name: "parcels", type: "int" },
+      { name: "weight", type: "number" },
+      { name: "carrier", type: "string" },
+      { name: "insured", type: "boolean" },
+      { name: "shipped_at", type: "datetime" },
+    ]);
+    const files = written(createTable(table, { path: SCHEMA_PATH, text: schema }));
+
+    const path = "packages/db/src/tables/shipments.table.ts";
+    expect(tablePathOf(table.name)).toBe(path);
+    expect([...files.keys()]).toEqual([path, SCHEMA_PATH]);
+    expect(files.get(path)?.added).toBe(true);
+    expect(files.get(SCHEMA_PATH)?.added).toBe(false);
+
+    expect(files.get(path)?.text).toBe(`import { sql } from "drizzle-orm";
+import { boolean, doublePrecision, integer, snakeCase, text, timestamp, uuid } from "drizzle-orm/pg-core";
+
+export const shipmentsTable = snakeCase.table("shipments", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  order_id: uuid().notNull(),
+  parcels: integer().notNull(),
+  weight: doublePrecision().notNull(),
+  carrier: text().notNull(),
+  insured: boolean().notNull(),
+  shipped_at: timestamp({ withTimezone: true }).notNull(),
+  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+`);
+    const read = readFile(path, files.get(path)!.text);
+    expect(read.problems).toEqual([]);
+    const [declared] = read.elements as IndexedTable[];
+    expect(declared).toMatchObject({
+      kind: "table",
+      name: "shipments",
+      declaredAs: "shipmentsTable",
+    });
+    expect(declared?.columns.map(({ name, type }) => [name, type])).toEqual([
+      ["id", "uuid"],
+      ["order_id", "uuid"],
+      ["parcels", "integer"],
+      ["weight", "doublePrecision"],
+      ["carrier", "text"],
+      ["insured", "boolean"],
+      ["shipped_at", "timestamp"],
+      ["created_at", "timestamp"],
+    ]);
+
+    expect(files.get(SCHEMA_PATH)?.text)
+      .toBe(`// The tables of the project, one file each in tables/, exported here for drizzle-kit.
+export * from "./tables/orders.table";
+export * from "./tables/shipments.table";
+// Those of the workflow engine, which share these migrations.
+export * from "@repo/workflow/tables";
+`);
+  });
+
+  it("starts with its key and its date alone, and is the first a schema with no table exports", () => {
+    const files = written(
+      createTable({ name: "order_items", columns: [] }, { path: SCHEMA_PATH, text: emptySchema }),
+    );
+    const path = "packages/db/src/tables/order_items.table.ts";
+    expect(files.get(path)?.text).toBe(`import { sql } from "drizzle-orm";
+import { snakeCase, timestamp, uuid } from "drizzle-orm/pg-core";
+
+export const orderItemsTable = snakeCase.table("order_items", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+`);
+    expect(files.get(SCHEMA_PATH)?.text)
+      .toBe(`// The tables of the project, one file each in tables/, exported here for drizzle-kit.
+export * from "./tables/order_items.table";
+// Those of the workflow engine, which share these migrations.
+export * from "@repo/workflow/tables";
+`);
+    // A schema with no export at all takes it at its end.
+    expect(
+      written(createTable(shipments(), { path: SCHEMA_PATH, text: "// Nothing yet." })).get(
+        SCHEMA_PATH,
+      )?.text,
+    ).toBe(`// Nothing yet.
+export * from "./tables/shipments.table";
+`);
+  });
+
+  it("says what stops it, and writes nothing", () => {
+    const refusals: [NewTable, string][] = [
+      [{ name: " ", columns: [] }, "Le nom est vide."],
+      [
+        { name: "Shipments", columns: [] },
+        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.",
+      ],
+      [
+        { name: "2shipments", columns: [] },
+        "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.",
+      ],
+      [shipments([{ name: "", type: "string" }]), "La colonne 1 n'a pas de nom."],
+      [
+        shipments([{ name: "orderId", type: "uuid" }]),
+        "Le nom de la colonne orderId s'écrit en minuscules, chiffres et _, sans chiffre au début.",
+      ],
+      [shipments([{ name: "id", type: "uuid" }]), "La table a déjà sa colonne id."],
+      [
+        shipments([{ name: "created_at", type: "datetime" }]),
+        "La table a déjà sa colonne created_at.",
+      ],
+      [
+        shipments([
+          { name: "carrier", type: "string" },
+          { name: "carrier", type: "int" },
+        ]),
+        "Deux colonnes s'appellent carrier.",
+      ],
+    ];
+    for (const [table, refused] of refusals) {
+      expect(checkNewTable(table)).toBe(refused);
+      expect(createTable(table, { path: SCHEMA_PATH, text: schema })).toEqual({ refused });
+    }
+    expect(
+      createTable({ name: "orders", columns: [] }, { path: SCHEMA_PATH, text: schema }),
+    ).toEqual({ refused: "schema.ts exporte déjà ./tables/orders.table." });
   });
 });

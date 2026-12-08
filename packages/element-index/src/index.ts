@@ -3,8 +3,10 @@ export { type Constant, constantsOf, type ImportedName, importedNames } from "./
 export {
   checkNewEvent,
   checkNewFunction,
+  checkNewTable,
   createEvent,
   createFunction,
+  createTable,
   eventPathOf,
   eventVariableOf,
   functionClassOf,
@@ -13,6 +15,12 @@ export {
   type NewEvent,
   type NewFieldType,
   type NewFunction,
+  type NewTable,
+  SCHEMA_PATH,
+  TABLE_OWN_COLUMNS,
+  tablePathOf,
+  TABLES_FOLDER,
+  tableVariableOf,
 } from "./create-elements";
 export {
   checkNewWorkflow,

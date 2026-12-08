@@ -6,11 +6,12 @@ import { importsOf } from "./read-file";
 import { argumentsOf, children } from "./syntax";
 import { calleeOf } from "./workflow";
 
-// A new event and a new function, written where the project's conventions want them (board
-// V3-nouvel-element, lot 8 of the big test; ADR 0020, revision of 22 November): each in the
-// folder of its kind, `events/` or `functions/`, of the folder chosen; an event declared to the
-// engine by its module (`WorkflowsModule.forFeature({ events })`), a function in its providers.
-// A function is a class of steps (ADR 0023): it starts with one, empty, as a new workflow does.
+// A new event, function or table, written where the project's conventions want them (board
+// V3-nouvel-element, lot 8 of the big test; ADR 0020, revision of 22 November): an event or a
+// function in the folder of its kind, `events/` or `functions/`, of the folder chosen; an event
+// declared to the engine by its module (`WorkflowsModule.forFeature({ events })`), a function in
+// its providers. A function is a class of steps (ADR 0023): it starts with one, empty, as a new
+// workflow does. A table goes where the generator writes them, exported for drizzle-kit.
 
 const WORKFLOWS = "#src/workflows/workflows.module";
 const ENGINE = "@repo/workflow";
@@ -41,9 +42,35 @@ export interface NewFunction {
   slug: string;
 }
 
+export interface NewTable {
+  /** Its name in the database: `shipments`. */
+  name: string;
+  /** Its columns, besides `id`, its key, and `created_at`, which it starts with. */
+  columns: { name: string; type: NewFieldType }[];
+}
+
+/** Where the tables of a project are, and the file that exports them to drizzle-kit. */
+export const TABLES_FOLDER = "packages/db/src/tables";
+export const SCHEMA_PATH = "packages/db/src/schema.ts";
+
+/** The columns every new table has, as the generator writes them: its key, and when it was made. */
+export const TABLE_OWN_COLUMNS = ["id", "created_at"] as const;
+
+/** The column of each type, as the generator writes it (`fields.ts` of the generator). */
+const COLUMN_TYPES: Record<NewFieldType, { pg: string; call: string }> = {
+  string: { pg: "text", call: "text()" },
+  int: { pg: "integer", call: "integer()" },
+  number: { pg: "doublePrecision", call: "doublePrecision()" },
+  boolean: { pg: "boolean", call: "boolean()" },
+  uuid: { pg: "uuid", call: "uuid()" },
+  datetime: { pg: "timestamp", call: "timestamp({ withTimezone: true })" },
+};
+
 /** As the definition format wrote event names: words separated by dots. */
 const EVENT_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A name in the database, as the definition format wrote those of tables. */
+const SQL_NAME = /^[a-z][a-z0-9_]*$/;
 
 /** The folder of a kind under the one chosen: `orders` gives `orders/events`; `orders/events` stays. */
 const folderOfKind = (folder: string, kind: "events" | "functions") =>
@@ -56,6 +83,13 @@ export const eventVariableOf = (name: string) =>
 /** The file of a new event: `order.shipped` goes in `events/order-shipped.event.ts`. */
 export const eventPathOf = (event: Pick<NewEvent, "folder" | "name">) =>
   `${folderOfKind(event.folder, "events")}/${event.name.replaceAll(".", "-")}.event.ts`;
+
+/** The variable of a table, as the generator names it: `order_items` gives `orderItemsTable`. */
+export const tableVariableOf = (name: string) =>
+  `${name.replace(/[-_.]+(.)/g, (_match, letter: string) => letter.toUpperCase())}Table`;
+
+/** The file of a new table: `packages/db/src/tables/shipments.table.ts`. */
+export const tablePathOf = (name: string) => `${TABLES_FOLDER}/${name}.table.ts`;
 
 /** The class of a new function: `send-reminders` gives `SendReminders`. */
 export const functionClassOf = (slug: string) => pascal(slug);
@@ -99,6 +133,29 @@ export function checkNewFunction(fn: NewFunction): string | undefined {
   return undefined;
 }
 
+/** Why a new table cannot be written as given, or nothing. */
+export function checkNewTable(table: NewTable): string | undefined {
+  if (table.name.trim() === "") return "Le nom est vide.";
+  if (!SQL_NAME.test(table.name)) {
+    return "Le nom s'écrit en minuscules, chiffres et _, sans chiffre au début : shipments.";
+  }
+  const own: readonly string[] = TABLE_OWN_COLUMNS;
+  const seen = new Set<string>();
+  for (const [at, column] of table.columns.entries()) {
+    if (column.name.trim() === "") return `La colonne ${at + 1} n'a pas de nom.`;
+    if (!SQL_NAME.test(column.name)) {
+      return `Le nom de la colonne ${column.name} s'écrit en minuscules, chiffres et _, sans chiffre au début.`;
+    }
+    if (own.includes(column.name)) return `La table a déjà sa colonne ${column.name}.`;
+    if (seen.has(column.name)) return `Deux colonnes s'appellent ${column.name}.`;
+    seen.add(column.name);
+    if (!Object.hasOwn(COLUMN_TYPES, column.type)) {
+      return `Le type ${column.type} n'est pas un de ${Object.keys(COLUMN_TYPES).join(", ")}.`;
+    }
+  }
+  return undefined;
+}
+
 /** The text of a new event: its name and the schema of its payload. */
 function eventSource(event: NewEvent) {
   const fields = event.fields.map((field) => `${field.name}: ${NEW_FIELD_TYPES[field.type]}`);
@@ -122,6 +179,28 @@ function functionSource(fn: NewFunction) {
     "  @Step()",
     "  async run() {}",
     "}",
+    "",
+  ].join("\n");
+}
+
+/**
+ * The text of a new table, as the generator writes one: its key made by the database, its columns
+ * required, and when each row was made.
+ */
+function tableSource(table: NewTable) {
+  const pg = new Set(["snakeCase", "timestamp", "uuid"]);
+  for (const column of table.columns) pg.add(COLUMN_TYPES[column.type].pg);
+  return [
+    'import { sql } from "drizzle-orm";',
+    `import { ${[...pg].toSorted().join(", ")} } from "drizzle-orm/pg-core";`,
+    "",
+    `export const ${tableVariableOf(table.name)} = snakeCase.table(${quoted(table.name)}, {`,
+    "  id: uuid().primaryKey().default(sql`uuidv7()`),",
+    ...table.columns.map(
+      (column) => `  ${column.name}: ${COLUMN_TYPES[column.type].call}.notNull(),`,
+    ),
+    "  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),",
+    "});",
     "",
   ].join("\n");
 }
@@ -194,6 +273,38 @@ function declareEvent(writer: Writer, variable: string): boolean {
   return false;
 }
 
+/**
+ * `export * from "./tables/<name>.table"` in the schema, after those of the other tables. With
+ * none, before the first export, and the comment line just above it, which is that export's.
+ */
+function exportTable(writer: Writer, name: string) {
+  const own = `./tables/${name}.table`;
+  const { source } = writer;
+  const exports = source.top.getChildren("ExportDeclaration");
+  const fromOf = (node: (typeof exports)[number]) => source.string(node.getChild("String"));
+  if (exports.some((node) => fromOf(node) === own)) refuse(`schema.ts exporte déjà ${own}.`);
+  const line = `export * from ${quoted(own)};`;
+  const last = exports.filter((node) => fromOf(node)?.startsWith("./tables/")).at(-1);
+  if (last) {
+    const end = writer.lineAt(last.to).to;
+    writer.change(end, end, `\n${line}`);
+    return;
+  }
+  const first = exports[0];
+  if (!first) {
+    const end = writer.text.length;
+    const before = writer.text === "" || writer.text.endsWith("\n") ? "" : "\n";
+    writer.change(end, end, `${before}${line}\n`);
+    return;
+  }
+  let at = writer.lineAt(first.from).from;
+  if (at > 0) {
+    const above = writer.lineAt(at - 1);
+    if (above.text.trim().startsWith("//")) at = above.from;
+  }
+  writer.change(at, at, `${line}\n`);
+}
+
 /** Runs `write`, a refusal given back as one. */
 function creation(write: () => WrittenFile[]): Creation {
   try {
@@ -255,6 +366,23 @@ export function createFunction(fn: NewFunction, module: { path: string; text: st
     return [
       { path, text: functionSource(fn), added: true },
       { path: module.path, text, added: false },
+    ];
+  });
+}
+
+/**
+ * Writes a new table: its file, and its export in `schema`, which drizzle-kit reads. The migration
+ * is not written: drizzle-kit writes it from the schema. The files are not formatted: the API
+ * formats what it saves.
+ */
+export function createTable(table: NewTable, schema: { path: string; text: string }): Creation {
+  const refusal = checkNewTable(table);
+  if (refusal) return { refused: refusal };
+  return creation(() => {
+    const [text] = edited(schema.path, schema.text, (writer) => exportTable(writer, table.name));
+    return [
+      { path: tablePathOf(table.name), text: tableSource(table), added: true },
+      { path: schema.path, text, added: false },
     ];
   });
 }

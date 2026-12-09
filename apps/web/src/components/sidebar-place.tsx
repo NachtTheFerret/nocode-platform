@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { Link, type LinkProps, useParams } from "@tanstack/react-router";
+import { Link, type LinkProps, useMatch, useParams } from "@tanstack/react-router";
 import {
   Activity,
   AppWindow,
@@ -50,7 +50,7 @@ import {
   workflowsLink,
 } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
-import { usePreference } from "#src/lib/preferences";
+import { setPreferences, usePreference } from "#src/lib/preferences";
 import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
 import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
@@ -233,7 +233,7 @@ function ProjectPicker({
 /**
  * The environment of the console, and a menu to go to another one: to the same page there on a
  * page of an environment (to its runs from a run, which is in one environment only), else to its
- * dashboard.
+ * dashboard. The editor stays: the environment chosen there is the one its test mode drives.
  */
 function EnvironmentPicker({
   project,
@@ -245,6 +245,7 @@ function EnvironmentPicker({
   rail: boolean;
 }) {
   const params = useParams({ strict: false }) as { environment?: string; runId?: string };
+  const editor = useMatch({ from: "/projects/$project/editor/", shouldThrow: false });
   const accent = accentOf(environment);
   const linkTo = (other: Environment) => {
     const place = placeOf(project, other);
@@ -293,7 +294,19 @@ function EnvironmentPicker({
       </Menu.Trigger>
       <MenuPopup className="w-60">
         {project.environments.map((item) => (
-          <Menu.Item key={item.id} className={menuItem} render={linkTo(item)}>
+          <Menu.Item
+            key={item.id}
+            className={menuItem}
+            // The last place visited is the environment of the sidebar on a page that has none.
+            {...(editor
+              ? {
+                  onClick: () =>
+                    setPreferences({
+                      lastPlace: { project: project.slug, environment: item.slug },
+                    }),
+                }
+              : { render: linkTo(item) })}
+          >
             <span className={cn("flex [&_svg]:size-4", accentOf(item)?.text)}>
               <EnvironmentIcon environment={item} />
             </span>

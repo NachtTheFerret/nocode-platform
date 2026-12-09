@@ -20,6 +20,7 @@ import {
   orderRows,
   PROJECT,
   project,
+  RUN,
   tables,
   workflows,
 } from "#src/test-fixtures";
@@ -421,6 +422,105 @@ describe("Local, read by this browser", () => {
 
     expect(refused.status).toBe(403);
     expect((await refused.json()).message).toMatch(/protected/);
+    expect(sent).toEqual([]);
+    expect(toTool).toEqual([]);
+  });
+
+  /** Local in development, its test mode open unless `open` says otherwise; what it was asked. */
+  function testableLocal({ open = true } = {}) {
+    createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const sent: unknown[] = [];
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 5,
+          features: [...localMeta.features, "meta.app", "test"],
+          test: open,
+        }),
+      ),
+      http.all(`${ADMIN}/test/*`, async ({ request }) => {
+        const url = new URL(request.url);
+        const body = request.method === "GET" ? undefined : await request.json();
+        sent.push({
+          method: request.method,
+          path: url.pathname + url.search,
+          authorization: request.headers.get("authorization"),
+          ...(body !== undefined && { body }),
+        });
+        if (url.pathname.endsWith("/advance")) {
+          return HttpResponse.json(
+            { statusCode: 409, message: "This run neither sleeps nor waits" },
+            { status: 409 },
+          );
+        }
+        if (url.pathname.endsWith("/events") && request.method === "POST") {
+          return HttpResponse.json({ id: RUN }, { status: 201 });
+        }
+        if (url.pathname.endsWith("/events")) {
+          return HttpResponse.json({ emissions: [], last: null });
+        }
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    return {
+      sent,
+      test: `/projects/${PROJECT}/environments/${LOCAL}/applications/${MAIN_API}/test`,
+    };
+  }
+
+  it("drives the test mode of Local as the tool drives Dev's: each call sent once, what it sends checked first", async () => {
+    const { sent, test } = testableLocal();
+
+    const emitted = (await localAnswer(`${test}/events`, {
+      method: "POST",
+      body: JSON.stringify({ event: "order.created", payload: { order: 7 } }),
+    }))!;
+    const listed = (await localAnswer(`${test}/events?after=3`, {}))!;
+    const reset = (await localAnswer(`${test}/reset`, { method: "POST" }))!;
+    const advanced = (await localAnswer(`${test}/runs/${RUN}/advance`, { method: "POST" }))!;
+    const noEvent = (await localAnswer(`${test}/events`, {
+      method: "POST",
+      body: JSON.stringify({ payload: {} }),
+    }))!;
+    const tooMany = (await localAnswer(`${test}/events?limit=1000`, {}))!;
+
+    expect([emitted.status, listed.status, reset.status, advanced.status]).toEqual([
+      201, 200, 204, 409,
+    ]);
+    expect(await emitted.json()).toEqual({ id: RUN });
+    expect(await listed.json()).toEqual({ emissions: [], last: null });
+    // What Local refuses, with what it says, as the tool relays Dev's refusals.
+    expect((await advanced.json()).message).toBe("This run neither sleeps nor waits");
+    expect([noEvent.status, tooMany.status]).toEqual([400, 400]);
+    const bearer = `Bearer ${KEY}`;
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        path: "/admin/v1/test/events",
+        authorization: bearer,
+        body: { event: "order.created", payload: { order: 7 } },
+      },
+      { method: "GET", path: "/admin/v1/test/events?after=3", authorization: bearer },
+      { method: "POST", path: "/admin/v1/test/reset", authorization: bearer, body: {} },
+      {
+        method: "POST",
+        path: `/admin/v1/test/runs/${RUN}/advance`,
+        authorization: bearer,
+        body: {},
+      },
+    ]);
+    expect(toTool).toEqual([]);
+  });
+
+  it("calls no route of the test mode of a Local that does not open it: 409", async () => {
+    const { sent, test } = testableLocal({ open: false });
+
+    const refused = (await localAnswer(`${test}/reset`, { method: "POST" }))!;
+
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).message).toMatch(/^The test mode is not open/);
     expect(sent).toEqual([]);
     expect(toTool).toEqual([]);
   });

@@ -3,7 +3,8 @@
 Date : 15 novembre 2026. Statut : accepté. Complète l'ADR 0019, et en remplace les points cités plus bas.
 Sa section « L'infrastructure » est remplacée par l'ADR 0021 : une seule image. Révisé le 22 novembre 2026 :
 chaque module range ses workflows et ses événements dans ses dossiers (voir « Révision du 22 novembre
-2026 »).
+2026 »). Révisé le 9 décembre 2026 : le mode test suit l'environnement choisi, Local ou Dev (voir
+« Révision du 9 décembre 2026 »).
 
 ## Contexte
 
@@ -30,8 +31,9 @@ Postgres source de vérité, BullMQ seulement pour le réveil, les tables `wf`.
   - **La console le lit directement depuis le navigateur**, sur `http://localhost:<port>`, même quand l'outil
     est hébergé sur un serveur distant. Ses données ne passent jamais par le serveur de l'outil.
   - **Sa clé d'administration** reste dans ce navigateur.
-  - **Le mode test tourne sur Local** : points d'arrêt, « Avancer le temps », envoi d'événements, base de
-    test. Il fait tourner toutes les applications du projet ensemble. L'outil ne démarre pas le projet
+  - **Le mode test tourne sur Local, et sur Dev** (révision du 9 décembre 2026) : points d'arrêt,
+    « Avancer le temps », envoi d'événements, base de test. Il fait tourner toutes les applications du
+    projet ensemble. L'outil ne démarre pas le projet
     local : il affiche « Connecté à votre projet local », ou « Lancez-le avec pnpm dev ».
 - **Dev est l'application que fait tourner l'exécuteur** (plus bas), redéployée à chaque commit sur la
   branche `dev`. Son adresse et sa clé sont automatiques.
@@ -74,7 +76,8 @@ Postgres source de vérité, BullMQ seulement pour le réveil, les tables `wf`.
   Le client de la console sert depuis le navigateur les routes d'un environnement lu par le navigateur, avec
   les mêmes réponses que l'API de l'outil.
 - **Les outils du mode test** (point d'arrêt, avancer le temps, envoyer un événement, réinitialiser la base)
-  sont des routes de l'API d'administration actives en développement seulement.
+  sont des routes de l'API d'administration actives en développement, et dans Dev, que l'exécuteur lance
+  avec `ADMIN_TEST_MODE=on` (révision du 9 décembre 2026).
 - **Un projet local éteint** n'efface rien : la console affiche « Votre projet local ne répond pas », avec
   les dernières valeurs grisées.
 - **Le site d'abord.** Une application de bureau viendra plus tard, en emballant la même application web avec
@@ -208,7 +211,7 @@ L'outil se lance avec docker compose, de la même façon sur la machine du propr
   derrière un proxy du socket Docker) : remplacés par un exécuteur unique, sans accès à Docker, avec un
   dossier et un utilisateur par projet.
 - **Le passage des changements du moteur « par le template »** : tout se fait dans nocode-platform.
-- **Le mode test sur un environnement Test à part** : il tourne sur Local.
+- **Le mode test sur un environnement Test à part** : il tourne sur Local et sur Dev.
 
 ## Premier lot de code
 
@@ -262,3 +265,26 @@ Le propriétaire veut des dossiers rangés : **chaque module range ses workflows
 - **Le suffixe reste ce qui dit ce qu'est un fichier** : l'index des éléments le reconnaît dans
   n'importe quel dossier, et un fichier écrit à la main ailleurs reste lu.
 - **Les fonctions** iront de même dans `functions/` quand le générateur les écrira.
+
+## Révision du 9 décembre 2026
+
+Le propriétaire, en testant depuis Dev, est tombé sur le mode test de Local : « les tests sur dev
+doivent refléter dev ». **Le mode test suit l'environnement choisi dans le projet : Local ou Dev.**
+Staging et Production n'en ont pas : on les teste sur l'application déployée elle-même, depuis la branche
+`staging` ou `main`.
+
+- **Dev ouvre son mode test.** L'exécuteur le lance avec `ADMIN_TEST_MODE=on`, à côté de
+  `ADMIN_DATA_WRITES`. Sans ce réglage, une application lancée en production n'a pas de mode test :
+  Staging et Production restent comme avant. `ADMIN_TEST_MODE=off` le ferme en développement.
+- **L'outil relaie le mode test de Dev**, comme ses autres routes, avec la clé qu'il garde : des routes
+  `/projects/:projectId/environments/:environmentId/applications/:applicationId/test/…`. Il refuse
+  Staging et Production (403), et Local (409), que le navigateur lit lui-même.
+- **Le navigateur répond aux mêmes routes pour Local**, avec le même lecteur
+  (`@repo/environment-reader`) : la console appelle le mode test de la même façon dans les deux
+  environnements.
+- **Dans l'éditeur, « Tester » vise l'environnement de la console**, celui que montre la barre latérale,
+  et l'en-tête le dit : « Mode test · Dev ». Sur Staging et Production, « Tester » est indisponible et dit
+  pourquoi, comme sur un Local que ce navigateur n'a pas encore relié.
+- **Un Dev déployé avant ce réglage** n'a pas encore son mode test : la console dit de le redéployer.
+  **Un projet généré avant ce réglage** ne le lit pas : redéployé, son Dev reste fermé tant que son
+  code ne l'a pas repris (`apps/api/src/env.ts` et ce qui en dépend, comme la base du générateur).

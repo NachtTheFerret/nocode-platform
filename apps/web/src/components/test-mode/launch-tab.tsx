@@ -1,30 +1,28 @@
-import type { AdminTestAnswer } from "@repo/schemas";
 import { type ReactNode, useId, useState } from "react";
 
-import { useReadApplicationRoutes } from "#src/api/generated/api";
+import {
+  emitTestEvent,
+  sendTestRequest,
+  startTestRun,
+  useReadApplicationRoutes,
+} from "#src/api/generated/api";
+import type { TestAnswer } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
 import { routeOf } from "#src/components/routes";
-import { useLocalAction } from "#src/components/test-mode/use-local-action";
+import { useTestAction } from "#src/components/test-mode/use-test-action";
 import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
 import { exampleOf, type JsonSchema } from "#src/lib/json-schema";
-import {
-  emitEvent,
-  type LocalApi,
-  type LocalPlace,
-  rememberSent,
-  sendRequest,
-  startRun,
-} from "#src/lib/local/test-mode";
+import { rememberSent, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
 import { cn } from "#src/lib/utils";
 
-/** A workflow of Local as the description of its app gives it: what starts it, and where. */
+/** A workflow of the environment tested, as the description of its app gives it: what starts it. */
 export interface TestWorkflow {
   slug: string;
   name: string;
-  api: LocalApi;
+  api: TestedApi;
   inRequest: boolean;
   trigger: {
     type: string;
@@ -86,7 +84,7 @@ function JsonField({
 }
 
 /** What a route answered to a request of the test mode. */
-function RouteAnswer({ answer }: { answer: AdminTestAnswer }) {
+function RouteAnswer({ answer }: { answer: TestAnswer }) {
   let body = answer.body;
   if (answer.contentType?.includes("json")) {
     try {
@@ -127,6 +125,8 @@ const LAUNCH_FAILED = "Le lancement a échoué.";
  * the field shows `start`, as it comes, and says where it comes from.
  */
 function JsonLaunch({
+  tested,
+  api,
   intro,
   label,
   description,
@@ -135,6 +135,9 @@ function JsonLaunch({
   send,
   onLaunched,
 }: {
+  tested: TestedEnvironment;
+  /** The API it asks. */
+  api: TestedApi;
   /** What the launch does, above its field. */
   intro: ReactNode;
   label: string;
@@ -150,7 +153,7 @@ function JsonLaunch({
   const [typed, setTyped] = useState<string>();
   const shown = typed === undefined ? start : undefined;
   const text = typed ?? pretty(shown ? shown.value : {});
-  const launch = useLocalAction(LAUNCH_FAILED);
+  const launch = useTestAction(tested, LAUNCH_FAILED);
   const json = parsed(text);
   return (
     <div className="flex flex-col gap-3">
@@ -167,7 +170,7 @@ function JsonLaunch({
           disabled={launch.busy || !json.ok}
           onClick={() => {
             if (!json.ok) return;
-            void launch.run(async () => {
+            void launch.run(api, async () => {
               // What the field holds, null included; an empty field sends `{}`.
               await send(json.value === undefined ? {} : json.value);
               onLaunched();
@@ -184,18 +187,18 @@ function JsonLaunch({
 
 /** Sends a request to the route of the workflow, through the admin API of its app. */
 function RequestLaunch({
-  place,
+  tested,
   workflow,
   onLaunched,
 }: {
-  place: LocalPlace;
+  tested: TestedEnvironment;
   workflow: TestWorkflow;
   onLaunched: () => void;
 }) {
   const id = useId();
   const routes = useReadApplicationRoutes(
-    place.projectId,
-    place.environmentId,
+    tested.projectId,
+    tested.environmentId,
     workflow.api.applicationId,
     {
       query: { staleTime: 60_000, retry: false },
@@ -211,16 +214,16 @@ function RequestLaunch({
   // Typed, the body stays; until then, the example of the route as it comes.
   const [typed, setTyped] = useState<string>();
   const text = typed ?? (example === undefined ? "" : pretty(example));
-  const request = useLocalAction(LAUNCH_FAILED);
-  const [answer, setAnswer] = useState<AdminTestAnswer>();
+  const request = useTestAction(tested, LAUNCH_FAILED);
+  const [answer, setAnswer] = useState<TestAnswer>();
   const json = parsed(text);
   const withBody = method !== "GET" && method !== "DELETE";
   const send = () => {
     if (withBody && !json.ok) return;
-    void request.run(async () => {
+    void request.run(workflow.api, async () => {
       setAnswer(undefined);
       setAnswer(
-        await sendRequest(place, workflow.api, {
+        await sendTestRequest(tested.projectId, tested.environmentId, workflow.api.applicationId, {
           method,
           path,
           ...(withBody && json.ok && json.value !== undefined ? { body: json.value } : {}),
@@ -286,18 +289,18 @@ function RequestLaunch({
 }
 
 /**
- * « Lancer »: a workflow of Local, started as it is in real use: by its event, emitted with the
+ * « Lancer »: a workflow of the environment tested, started as it is in real use: by its event, emitted with the
  * JSON typed; by a request to its route; or, for another trigger, by a run with its input.
  */
 export function LaunchTab({
-  place,
+  tested,
   workflows,
   chosen,
   onChoose,
   lastPayloadOf,
   onLaunched,
 }: {
-  place: LocalPlace;
+  tested: TestedEnvironment;
   workflows: TestWorkflow[];
   /** The workflow chosen: kept by the test mode, while the tab of a step is shown. */
   chosen: string | undefined;
@@ -311,8 +314,8 @@ export function LaunchTab({
   if (!workflow) {
     return (
       <p className="text-sm text-muted-foreground">
-        Aucun workflow à lancer : les applications de Local n'en décrivent aucun, ou ne répondent
-        pas.
+        Aucun workflow à lancer : les applications de {tested.name} n'en décrivent aucun, ou ne
+        répondent pas.
       </p>
     );
   }
@@ -339,6 +342,8 @@ export function LaunchTab({
         <JsonLaunch
           // Keyed by its kind too: a workflow whose trigger changes keeps nothing typed for the other.
           key={`${workflow.slug}:event:${event}`}
+          tested={tested}
+          api={workflow.api}
           intro={
             <>
               Émet l'événement qui déclenche <code className="font-mono">{workflow.slug}</code>,
@@ -354,20 +359,28 @@ export function LaunchTab({
           }
           action={`Émettre ${event}`}
           send={async (payload) => {
-            rememberSent(place.environmentId, await emitEvent(place, workflow.api, event, payload));
+            const { id } = await emitTestEvent(
+              tested.projectId,
+              tested.environmentId,
+              workflow.api.applicationId,
+              { event, payload },
+            );
+            rememberSent(tested.environmentId, id);
           }}
           onLaunched={onLaunched}
         />
       ) : workflow.trigger.type === "http" ? (
         <RequestLaunch
           key={workflow.slug}
-          place={place}
+          tested={tested}
           workflow={workflow}
           onLaunched={onLaunched}
         />
       ) : (
         <JsonLaunch
           key={`${workflow.slug}:run`}
+          tested={tested}
+          api={workflow.api}
           intro={
             <>
               Lance un run de <code className="font-mono">{workflow.slug}</code> avec cette entrée.
@@ -376,7 +389,12 @@ export function LaunchTab({
           label="Entrée (JSON)"
           description="Le schéma d'entrée du workflow la vérifie au lancement."
           action="Lancer un run"
-          send={(input) => startRun(place, workflow.api, workflow.slug, input)}
+          send={(input) =>
+            startTestRun(tested.projectId, tested.environmentId, workflow.api.applicationId, {
+              workflow: workflow.slug,
+              input,
+            })
+          }
           onLaunched={onLaunched}
         />
       )}

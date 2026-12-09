@@ -1,79 +1,125 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { FlaskConical, Unplug } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { useListEnvironmentRuns, useReadEnvironmentPlan } from "#src/api/generated/api";
+import {
+  advanceTestRun,
+  startTestRun,
+  useListEnvironmentRuns,
+  useListTestEmissions,
+  useReadEnvironmentPlan,
+} from "#src/api/generated/api";
 import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
-import { QueryState, StaleNotice } from "#src/components/load-state";
+import { QueryState, StaleNotice, StateBlock } from "#src/components/load-state";
 import { useLocalKey } from "#src/components/local-link";
 import { RunTimeline } from "#src/components/run-timeline";
 import { RunFacts } from "#src/components/run/run-facts";
 import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
+import { useSidebarPlace } from "#src/components/sidebar-place";
 import { RunStatusPill } from "#src/components/status";
 import { LaunchTab, type TestWorkflow } from "#src/components/test-mode/launch-tab";
 import { TestDock } from "#src/components/test-mode/test-dock";
-import { useLocalAction } from "#src/components/test-mode/use-local-action";
+import { useTestAction } from "#src/components/test-mode/use-test-action";
 import { Time } from "#src/components/time";
 import { Button, buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
-import { overviewLink, placeOf, runLink, type EnvironmentPlace } from "#src/lib/links";
-import {
-  advanceRun,
-  type LocalApi,
-  listEmissions,
-  startRun,
-  testModeFailure,
-} from "#src/lib/local/test-mode";
+import { overviewLink, placeOf, runLink } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
 import { useRun } from "#src/lib/run-queries";
-import { isFinal } from "#src/lib/runs";
+import { isFinal, problemOf } from "#src/lib/runs";
+import {
+  closedText,
+  type TestedApi,
+  type TestedEnvironment,
+  testable,
+  testedApis,
+  testedOf,
+  testFailure,
+  testModeClosed,
+  untestable,
+} from "#src/lib/test-mode";
 import { useEngineNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
-/** The runs of Local the test mode lists: the last ones, the newest first. */
+/** The runs the test mode lists: the last ones, the newest first. */
 const RECENT_RUNS = 20;
 
-/** Why the test mode is not there yet, and the way to what it needs when there is one. */
-function TestModeNotice({ children, action }: { children: ReactNode; action?: ReactNode }) {
+/**
+ * How often a test mode that is not open is asked again: Dev deployed again opens it, and each ask
+ * makes the tool read the description of the app afresh.
+ */
+const CLOSED_POLL_MS = 15_000;
+
+/**
+ * The environment the test mode drives: the one of the console, which the sidebar shows (the last
+ * one visited in the project, else its Dev). The owner decided on 2026-12-09 that the test mode
+ * follows it: Local or Dev.
+ */
+export function useTestedEnvironment(project: Project | undefined) {
+  const { project: shown, environment } = useSidebarPlace();
+  return project && shown?.id === project.id ? environment : undefined;
+}
+
+/** Why the test mode is not there, centred where it would be, and the way to what it needs. */
+function TestModeNotice({
+  heading,
+  children,
+  action,
+  icon = FlaskConical,
+}: {
+  heading: string;
+  children: ReactNode;
+  action?: ReactNode;
+  icon?: typeof FlaskConical;
+}) {
   return (
-    <div className="flex max-w-prose flex-col gap-3 p-6 text-sm">
-      <h2 className="text-base font-semibold">Mode test</h2>
-      <p>{children}</p>
-      {action !== undefined && <div>{action}</div>}
+    <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+      <StateBlock
+        icon={icon}
+        heading={<h2 className="text-base font-semibold text-foreground">{heading}</h2>}
+        actions={action}
+      >
+        <p>{children}</p>
+      </StateBlock>
     </div>
   );
 }
 
 /**
- * The test mode of the editor (ADR 0020): the project running on this machine, Local, read and
- * driven from this browser. Its workflows are started as they are in real use, their runs shown
- * with the timeline of the console until the organigramme comes, and its emissions and database
- * at hand. Nothing passes through the server of the tool.
+ * The test mode of the editor (ADR 0020, revised on 2026-12-09): the environment chosen, Local or
+ * Dev, driven from the editor. Its workflows are started as they are in real use, their runs shown
+ * with the timeline of the console until the organigramme comes, and its emissions at hand. Local
+ * is read by this browser, Dev through the tool; Staging and Production have none.
  */
 export function TestMode({ project }: { project: Project }) {
-  const local = project.environments.find((environment) => environment.readByBrowser);
-  // Every project comes with its Local (ADR 0020): one made before has none.
-  if (!local) {
+  const environment = useTestedEnvironment(project);
+  if (!environment) {
     return (
-      <TestModeNotice>
-        Le mode test tourne sur Local, le projet que <code className="font-mono">pnpm dev</code>{" "}
-        lance sur votre machine, et que ce navigateur lit directement. Ce projet n'a pas
-        d'environnement Local.
+      <TestModeNotice heading="Mode test">
+        Ce projet n'a pas d'environnement : le mode test tourne sur Local et sur Dev.
       </TestModeNotice>
     );
   }
-  return <LocalTestMode key={local.id} project={project} local={local} />;
+  const heading = `Mode test · ${environment.name}`;
+  if (!testable(environment)) {
+    return <TestModeNotice heading={heading}>{untestable(environment)}</TestModeNotice>;
+  }
+  if (environment.readByBrowser) {
+    return <LocalTestMode key={environment.id} project={project} local={environment} />;
+  }
+  return <EnvironmentTestMode key={environment.id} project={project} environment={environment} />;
 }
 
 function LocalTestMode({ project, local }: { project: Project; local: ProjectEnvironmentsItem }) {
   const key = useLocalKey(project.id, local.id);
-  const ids = placeOf(project, local);
   if (key === null) {
     return (
       <TestModeNotice
+        heading={`Mode test · ${local.name}`}
+        icon={Unplug}
         action={
-          <Link {...overviewLink(ids)} className={buttonVariants({ variant: "outline" })}>
+          <Link {...overviewLink(placeOf(project, local))} className={buttonVariants()}>
             Relier votre projet local
           </Link>
         }
@@ -83,45 +129,51 @@ function LocalTestMode({ project, local }: { project: Project; local: ProjectEnv
       </TestModeNotice>
     );
   }
-  return <Linked project={project} local={local} ids={ids} />;
+  return <EnvironmentTestMode project={project} environment={local} />;
 }
 
-function Linked({
+function EnvironmentTestMode({
   project,
-  local,
-  ids,
+  environment,
 }: {
   project: Project;
-  local: ProjectEnvironmentsItem;
-  ids: EnvironmentPlace;
+  environment: ProjectEnvironmentsItem;
 }) {
-  const apis: LocalApi[] = local.deployments.flatMap((deployment) => {
-    const application = project.applications.find((item) => item.id === deployment.applicationId);
-    return application?.type === "api"
-      ? [
-          {
-            applicationId: application.id,
-            slug: application.slug,
-            name: application.name,
-            url: deployment.url,
-          },
-        ]
-      : [];
-  });
-  const plan = useReadEnvironmentPlan(project.id, local.id, { query: { staleTime: 30_000 } });
+  const tested = testedOf(project, environment);
+  const apis = testedApis(project, environment);
+  if (apis.length === 0) {
+    return (
+      <TestModeNotice heading={`Mode test · ${tested.name}`}>
+        {tested.name} ne déploie aucune API : rien à tester.
+      </TestModeNotice>
+    );
+  }
+  return <Tested tested={tested} apis={apis} />;
+}
+
+function Tested({ tested, apis }: { tested: TestedEnvironment; apis: TestedApi[] }) {
+  const { projectId, environmentId } = tested;
+  const plan = useReadEnvironmentPlan(projectId, environmentId, { query: { staleTime: 30_000 } });
   const runs = useListEnvironmentRuns(
-    project.id,
-    local.id,
+    projectId,
+    environmentId,
     { limit: RECENT_RUNS },
     { query: { refetchInterval: POLL_MS.run, retry: false } },
   );
-  const emissions = useQuery({
-    queryKey: ["local-emissions", local.id],
-    queryFn: () => listEmissions(ids, apis[0]!),
-    enabled: apis.length > 0,
-    refetchInterval: POLL_MS.run,
-    retry: false,
-  });
+  // The emissions of the first API: the engine of the project is one, whatever API it asks.
+  const emissions = useListTestEmissions(
+    projectId,
+    environmentId,
+    apis[0]!.applicationId,
+    {},
+    {
+      query: {
+        refetchInterval: (query) =>
+          testModeClosed(query.state.error) ? CLOSED_POLL_MS : POLL_MS.run,
+        retry: false,
+      },
+    },
+  );
 
   const workflows: TestWorkflow[] = (plan.data?.applications ?? []).flatMap((application) => {
     const api = apis.find((candidate) => candidate.applicationId === application.applicationId);
@@ -147,6 +199,31 @@ function Linked({
   const [chosenStep, setChosenStep] = useState<string>();
   const [drawer, setDrawer] = useState<"launch" | "step">("launch");
   const [chosenWorkflow, setChosenWorkflow] = useState<string>();
+
+  // A test mode that is not open there, or that the project does not have: nothing to drive.
+  if (
+    !emissions.data &&
+    emissions.isError &&
+    (testModeClosed(emissions.error) || problemOf(emissions.error) === "outdated")
+  ) {
+    return (
+      <TestModeNotice
+        heading={`Mode test · ${tested.name}`}
+        action={
+          tested.local ? undefined : (
+            <Link {...overviewLink(tested)} className={buttonVariants()}>
+              Ouvrir le tableau de bord de {tested.name}
+            </Link>
+          )
+        }
+      >
+        {testModeClosed(emissions.error)
+          ? closedText(tested)
+          : testFailure(emissions.error, apis[0], tested, "")}
+      </TestModeNotice>
+    );
+  }
+
   const listed = runs.data?.runs ?? [];
   // Nothing chosen: the newest run, the one just started once it is there.
   const showNewest = () => {
@@ -159,10 +236,11 @@ function Linked({
   const lastPayloadOf = (event: string) =>
     emissions.data?.emissions.findLast((emission) => emission.event === event)?.payload;
 
-  // Whether Local answers is said by the state of the project, in the header of the editor.
+  // Whether Local answers is said by the state of the project, in the header of the editor; whether
+  // Dev does, by the sidebar.
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] grid-rows-[minmax(0,1fr)_minmax(10rem,16rem)]">
-      <section aria-label="Runs de Local" className="flex min-h-0 flex-col">
+      <section aria-label={`Runs de ${tested.name}`} className="flex min-h-0 flex-col">
         <nav aria-label="Derniers runs" className="max-h-36 shrink-0 overflow-auto border-b">
           <StaleNotice query={runs} className="border-b px-3 py-2">
             Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
@@ -173,7 +251,7 @@ function Linked({
               {(data) =>
                 data.runs.length === 0 ? (
                   <p className={cn(PLACEHOLDER, "p-3")}>
-                    Aucun run dans Local : lancez un workflow, à droite.
+                    Aucun run dans {tested.name} : lancez un workflow, à droite.
                   </p>
                 ) : (
                   <ul className="flex flex-col">
@@ -208,7 +286,7 @@ function Linked({
           {runId ? (
             <TestRun
               key={runId}
-              ids={ids}
+              tested={tested}
               runId={runId}
               step={chosenStep}
               appOf={appOf}
@@ -238,7 +316,7 @@ function Linked({
               label: "Lancer",
               content: (
                 <LaunchTab
-                  place={ids}
+                  tested={tested}
                   workflows={workflows}
                   chosen={chosenWorkflow}
                   onChoose={setChosenWorkflow}
@@ -252,7 +330,7 @@ function Linked({
               label: chosenStep ? `Étape ${chosenStep}` : "Étape",
               content:
                 runId && chosenStep ? (
-                  <TestStep ids={ids} runId={runId} stepKey={chosenStep} />
+                  <TestStep tested={tested} runId={runId} stepKey={chosenStep} />
                 ) : (
                   <p className={PLACEHOLDER}>
                     Choisissez une étape du run pour voir ce sur quoi elle a travaillé.
@@ -264,11 +342,14 @@ function Linked({
       </aside>
 
       <TestDock
-        place={ids}
+        tested={tested}
         emissions={emissions.data?.emissions}
         emissionsFailure={
           emissions.isError
-            ? testModeFailure(emissions.error, "Les émissions de Local n'ont pas pu se lire.")
+            ? {
+                summary: `Les émissions de ${tested.name} n'ont pas pu se lire.`,
+                reason: testFailure(emissions.error, apis[0], tested, ""),
+              }
             : undefined
         }
       />
@@ -278,23 +359,24 @@ function Linked({
 
 /** A run of the test mode: its facts, its timeline, and what can be done to it. */
 function TestRun({
-  ids,
+  tested,
   runId,
   step,
   appOf,
   onStep,
   onLaunched,
 }: {
-  ids: EnvironmentPlace;
+  tested: TestedEnvironment;
   runId: string;
   step: string | undefined;
-  appOf: (workflow: string) => LocalApi | undefined;
+  appOf: (workflow: string) => TestedApi | undefined;
   onStep: (key: string) => void;
   onLaunched: () => void;
 }) {
-  const run = useRun(ids.projectId, ids.environmentId, runId);
+  const { projectId, environmentId } = tested;
+  const run = useRun(projectId, environmentId, runId);
   const now = useEngineNow(run.data?.now);
-  const action = useLocalAction("L'action a échoué.");
+  const action = useTestAction(tested, "L'action a échoué.");
   if (!run.data) {
     return (
       <p className={PLACEHOLDER}>
@@ -305,8 +387,8 @@ function TestRun({
   const data = run.data;
   const api = appOf(data.workflow);
   // What it did shows at once: the run is read again.
-  const act = (call: () => Promise<unknown>) =>
-    action.run(async () => {
+  const act = (target: TestedApi, call: () => Promise<unknown>) =>
+    action.run(target, async () => {
       await call();
       void run.refetch();
     });
@@ -324,7 +406,11 @@ function TestRun({
               size="sm"
               variant="outline"
               disabled={action.busy}
-              onClick={() => void act(() => advanceRun(ids, api, data.id))}
+              onClick={() =>
+                void act(api, () =>
+                  advanceTestRun(projectId, environmentId, api.applicationId, data.id),
+                )
+              }
             >
               Avancer le temps
             </Button>
@@ -335,8 +421,11 @@ function TestRun({
               variant="outline"
               disabled={action.busy}
               onClick={() =>
-                void act(async () => {
-                  await startRun(ids, api, data.workflow, data.input);
+                void act(api, async () => {
+                  await startTestRun(projectId, environmentId, api.applicationId, {
+                    workflow: data.workflow,
+                    input: data.input,
+                  });
                   onLaunched();
                 })
               }
@@ -345,7 +434,7 @@ function TestRun({
             </Button>
           )}
           <Link
-            {...runLink({ ...ids, runId: data.id })}
+            {...runLink({ ...tested, runId: data.id })}
             className={buttonVariants({ size: "sm", variant: "ghost" })}
           >
             Ouvrir dans la console
@@ -361,15 +450,15 @@ function TestRun({
 
 /** The step chosen in the run, in the drawer: what it worked on, gave, or why it failed. */
 function TestStep({
-  ids,
+  tested,
   runId,
   stepKey,
 }: {
-  ids: EnvironmentPlace;
+  tested: TestedEnvironment;
   runId: string;
   stepKey: string;
 }) {
-  const run = useRun(ids.projectId, ids.environmentId, runId);
+  const run = useRun(tested.projectId, tested.environmentId, runId);
   const now = useEngineNow(run.data?.now);
   if (!run.data) {
     return <p className={PLACEHOLDER}>Chargement du run…</p>;
@@ -377,8 +466,8 @@ function TestStep({
   return (
     <StepDetail
       key={runId}
-      projectId={ids.projectId}
-      environmentId={ids.environmentId}
+      projectId={tested.projectId}
+      environmentId={tested.environmentId}
       runId={runId}
       stepKey={stepKey}
       run={run.data}

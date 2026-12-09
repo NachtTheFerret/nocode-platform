@@ -29,14 +29,14 @@ Une plateforme no-code qui **génère du vrai code** : un monorepo entier par pr
 ```
 Machine du développeur
   ├─ Navigateur : la console et l'éditeur ──▶ lit Local directement (localhost)
-  └─ Projet local (pnpm dev) : l'environnement Local, et le mode test
+  └─ Projet local (pnpm dev) : l'environnement Local, et son mode test
 
 Serveur de l'outil (une seule image, ADR 0021)
   ├─ Outil : API et site ──▶ base de l'outil (Postgres, Valkey)
   │        │ liste fermée d'actions
   │        ▼
   └─ Exécuteur : un dossier et un utilisateur par projet
-       (git, pnpm, tsc, drizzle-kit, serveur de langage, Dev de chaque projet et sa base)
+       (git, pnpm, tsc, drizzle-kit, serveur de langage, Dev de chaque projet, sa base et son mode test)
               │ git fetch, commit, push
               ▼
 Dépôt git du projet, la référence : un monorepo TypeScript
@@ -54,7 +54,7 @@ Staging et Production ──▶ API d'administration ──▶ console de l'outi
   - Ce que les développeurs poussent, l'outil le relit.
   - Un brouillon parti d'un commit plus ancien se fusionne à trois avec le code du moment (`git merge-file`).
 - **L'exécuteur (ADR 0020, 0021).** Un processus de l'image de l'outil fait tout le travail des projets, avec un dossier et un utilisateur système par projet : récupérer et pousser le dépôt, installer, `tsc`, le lint, drizzle-kit, le serveur de langage de l'éditeur de code. Il fait aussi tourner l'environnement Dev de chaque projet. L'outil ne lui parle que par une liste fermée d'actions, et le code des projets ne voit jamais la base ni les secrets de l'outil.
-- **Quatre environnements (ADR 0020).** Local (la machine du développeur, lue par le navigateur), Dev (dans l'exécuteur, sur `dev`), Staging et Production (chez l'hébergeur).
+- **Quatre environnements (ADR 0020).** Local (la machine du développeur, lue par le navigateur), Dev (dans l'exécuteur, sur `dev`), Staging et Production (chez l'hébergeur). Le mode test de l'éditeur suit l'environnement choisi : Local ou Dev ; Staging et Production se testent sur l'application déployée elle-même (révision du 9 décembre 2026).
 - **Une base à part pour les monorepos générés.** `packages/generator/base`, que la plateforme maîtrise entièrement. Rien ne vient de template-monorepo, qui n'a rien à voir avec ce projet.
 - **Nos propres générateurs.** Un par type d'application (API Nest, web Vite, bot Necord, mobile Expo), plus les packages ; pas de `turbo gen`, pour contrôler exactement ce qui est écrit. Ils créent le monorepo de départ d'un projet, et le squelette d'un nouvel élément ; ensuite, le code vit dans le dépôt.
 - **Un projet minimal (ADR 0025).** Un projet part du socle seul : pnpm, Turborepo, TypeScript, oxlint et oxfmt, son README. Aucune application n'est imposée. Le premier élément qui en a besoin apporte sa pièce : une API avec « Nouvelle application », la base de données (`packages/db`, Postgres) avec la première table, le moteur (`packages/workflow`, `packages/queue`, Valkey) avec le premier workflow, événement ou fonction. Une pièce inutilisée ne part que si l'utilisateur la retire.
@@ -651,7 +651,7 @@ La maquette finale (60 écrans) passe avant le développement.
    - les brouillons, la fenêtre « Changements » et le commit ;
    - Dev redéployé dans l'exécuteur à chaque commit sur `dev`.
 6. L'explorateur de tous les fichiers, et l'éditeur de code (CodeMirror, avec le serveur de langage de l'exécuteur).
-7. Local lu par le navigateur, et le mode test sur Local. Puis les conventions du code allégées (section 3), l'index des éléments, l'organigramme et la pile, en lecture. Le cœur de l'éditeur : ce qu'une étape peut référencer, et les opérations permises à une place.
+7. Local lu par le navigateur, et le mode test sur Local (sur Dev aussi depuis le 9 décembre 2026). Puis les conventions du code allégées (section 3), l'index des éléments, l'organigramme et la pile, en lecture. Le cœur de l'éditeur : ce qu'une étape peut référencer, et les opérations permises à une place.
 8. La modification visuelle : la réimpression, et ses tests d'aller-retour sur Boutique. La documentation d'un workflow (sa `description` en Markdown) s'y modifie, avec le même aperçu que la console (demandé par le propriétaire le 12 novembre 2026).
 9. Les modifications sûres au déploiement :
    - `nocode check --env` ;

@@ -1,0 +1,166 @@
+// The test mode of the editor (ADR 0020, revised on 2026-12-09): the routes `/admin/v1/test` of
+// the APIs of the environment chosen, Local or Dev, called through the generated client. The API
+// of the tool relays them for Dev; this browser answers them for Local (`lib/local/relay.ts`), with
+// the key it keeps.
+import type { Project, ProjectEnvironmentsItem } from "#src/api/generated/api.schemas";
+import { type EnvironmentPlace, placeOf } from "#src/lib/links";
+import { PROBLEM, problemOf, statusOf } from "#src/lib/runs";
+
+/** An API of the environment tested: where it answers, and how the console names it. */
+export interface TestedApi {
+  applicationId: string;
+  slug: string;
+  name: string;
+  url: string;
+}
+
+/** The environment of the test mode: Local, read by this browser, or Dev, through the tool. */
+export interface TestedEnvironment extends EnvironmentPlace {
+  name: string;
+  /** Local: this browser calls it, with its key. */
+  local: boolean;
+  /** The other environments of the project, which its emissions never reach. */
+  others: string[];
+}
+
+/** Whether the test mode runs on an environment: Local and Dev only. */
+export function testable(
+  environment: Pick<ProjectEnvironmentsItem, "readByBrowser" | "deployedByTool">,
+) {
+  return environment.readByBrowser || environment.deployedByTool;
+}
+
+/** Why an environment that is neither Local nor Dev has no test mode. */
+export function untestable(environment: Pick<ProjectEnvironmentsItem, "name">) {
+  return `${environment.name} n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.`;
+}
+
+export function testedOf(
+  project: Project,
+  environment: ProjectEnvironmentsItem,
+): TestedEnvironment {
+  return {
+    ...placeOf(project, environment),
+    name: environment.name,
+    local: environment.readByBrowser,
+    others: project.environments
+      .filter((other) => other.id !== environment.id)
+      .map((other) => other.name),
+  };
+}
+
+/** The APIs an environment deploys, which the test mode drives. */
+export function testedApis(project: Project, environment: ProjectEnvironmentsItem): TestedApi[] {
+  return environment.deployments.flatMap((deployment) => {
+    const application = project.applications.find((item) => item.id === deployment.applicationId);
+    return application?.type === "api"
+      ? [
+          {
+            applicationId: application.id,
+            slug: application.slug,
+            name: application.name,
+            url: deployment.url,
+          },
+        ]
+      : [];
+  });
+}
+
+/** What the project said of a refusal, as the tool or the browser's relay gave it. */
+function messageOf(error: unknown) {
+  const message = (error as { info?: { message?: unknown } } | null)?.info?.message;
+  return Array.isArray(message) ? message.join(" ; ") : typeof message === "string" ? message : "";
+}
+
+/** The 409 of an environment whose test mode is not open: Dev not deployed again since. */
+export function testModeClosed(error: unknown) {
+  return statusOf(error) === 409 && messageOf(error).startsWith("The test mode is not open");
+}
+
+/**
+ * Why the test mode is not open in an environment, and what opens it. Dev opens it once deployed
+ * again (ADMIN_TEST_MODE=on), if the code of the project reads that setting: one generated before
+ * it does not, and the console cannot tell the two apart.
+ */
+export function closedText(environment: Pick<TestedEnvironment, "name" | "local">) {
+  return environment.local
+    ? "Le mode test n'est pas ouvert dans Local : lancez le projet en développement (pnpm dev), sans ADMIN_TEST_MODE=off."
+    : `Le mode test de ${environment.name} n'est pas ouvert. Redéployez ${environment.name} depuis son tableau de bord : il l'ouvre en démarrant. S'il reste fermé, le code du projet est d'avant le réglage ADMIN_TEST_MODE et doit le reprendre.`;
+}
+
+/**
+ * What a failure of the test mode says, in French: what the project or the tool said of it, or
+ * `fallback` for another one.
+ */
+export function testFailure(
+  error: unknown,
+  api: TestedApi | undefined,
+  environment: Pick<TestedEnvironment, "name" | "local">,
+  fallback: string,
+) {
+  const status = statusOf(error);
+  const said = messageOf(error);
+  const name = api?.name ?? environment.name;
+  if (status === 400) {
+    return said === "" ? `${name} refuse ces valeurs.` : `${name} refuse : ${said}`;
+  }
+  if (status === 403) {
+    return untestable(environment);
+  }
+  if (testModeClosed(error)) {
+    return closedText(environment);
+  }
+  if (status === 404 && said.startsWith("No API of this id")) {
+    return `${name} n'est pas déployée dans ${environment.name}.`;
+  }
+  if (status === 404 && said.startsWith("No test mode")) {
+    return `${name} n'ouvre pas son mode test : ${said}`;
+  }
+  if (status === 404 || status === 409) {
+    return said === "" ? `${name} a répondu ${status}.` : `${name} a répondu ${status} : ${said}`;
+  }
+  const problem = problemOf(error);
+  if (problem === "unreachable") {
+    return environment.local && api
+      ? `${api.name} ne répond pas sur ${api.url} : lancez votre projet avec pnpm dev.`
+      : `${name} ne répond pas dans ${environment.name}.`;
+  }
+  if (problem === "refused" && environment.local) {
+    return `${name} refuse la clé de ce navigateur : reliez votre projet local de nouveau.`;
+  }
+  if (problem === "failed" && said.includes("a redirect")) {
+    return environment.local && api
+      ? `${api.name} répond sur ${api.url} par une redirection, que le mode test ne suit pas : elle pourrait emporter la clé de ce navigateur. Donnez à Local l'adresse de l'API elle-même.`
+      : `${name} répond par une redirection, que le mode test ne suit pas.`;
+  }
+  if (problem === "outdated") {
+    return `${name} n'a pas de mode test : régénérez le projet pour la révision 5 de l'API d'administration.`;
+  }
+  return problem ? `${PROBLEM[problem]}.` : fallback;
+}
+
+const SENT_PREFIX = "nocode.local-sent";
+/** The emissions this browser sent, remembered: at most so many, the latest. */
+const MAX_SENT = 200;
+
+/** The emissions sent from this browser, which the list says « envoyé par vous ». */
+export function sentIds(environmentId: string): Set<string> {
+  try {
+    return new Set(
+      JSON.parse(
+        window.localStorage.getItem(`${SENT_PREFIX}.${environmentId}`) ?? "[]",
+      ) as string[],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+export function rememberSent(environmentId: string, id: string) {
+  const ids = [...sentIds(environmentId), id].slice(-MAX_SENT);
+  try {
+    window.localStorage.setItem(`${SENT_PREFIX}.${environmentId}`, JSON.stringify(ids));
+  } catch {
+    // This browser keeps nothing: the emission says « reçu ».
+  }
+}

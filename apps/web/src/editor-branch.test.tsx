@@ -193,9 +193,22 @@ describe("the branch the editor opens on", () => {
   });
 });
 
+/** Boutique, whose first environment is a Dev the executor runs: one the test mode drives. */
+const testable = {
+  ...project,
+  environments: project.environments.map((environment) =>
+    environment.id === LOCAL
+      ? { ...environment, slug: "dev", name: "Dev", deployedByTool: true }
+      : environment,
+  ),
+};
+
 describe("the test mode button of the editor", () => {
   it("keeps the branch and the file, and leaves the test mode without a trace in the address", async () => {
-    worker.use(http.get("*/projects/:projectId/repository", () => HttpResponse.json(withDefault)));
+    worker.use(
+      getListProjectsMockHandler({ projects: [testable] }),
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(withDefault)),
+    );
     const screen = await renderApp(`${editor}?branch=main&path=README.md`);
 
     await expect

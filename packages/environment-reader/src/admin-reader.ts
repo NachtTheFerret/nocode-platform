@@ -15,6 +15,12 @@ import { type OpenApiDocument, openApiDocumentSchema } from "./routes";
 /** Long enough for a server far away, short enough for a page that waits on it. */
 export const ADMIN_TIMEOUT_MS = 5000;
 
+/**
+ * The time of a write of the test mode: a route of the app called from the console has 30 s in the
+ * project, and resetting the database writes its test data again.
+ */
+export const TEST_TIMEOUT_MS = 35_000;
+
 /** How long the platform trusts what an environment said of its revision: a deploy may change it. */
 export const META_TTL_MS = 60_000;
 
@@ -81,10 +87,25 @@ export interface Answer {
   } | null;
 }
 
-/** A write the reader sends: its method, and its body in JSON. */
+/**
+ * A write the reader sends: its method, and its body in JSON; with the time it has, for one that
+ * takes longer than a read (a route of the app called by the test mode).
+ */
 export interface Sent {
-  method: "POST" | "PATCH" | "DELETE";
+  method: "POST" | "PUT" | "PATCH" | "DELETE";
   body: string;
+  timeoutMs?: number;
+}
+
+/** A call of the test mode: its method, what it sends, how its answer reads, the time it has. */
+export interface TestCall<Schema extends z.ZodType> {
+  method?: "GET" | "POST" | "PUT";
+  /** Sent as JSON; `{}` for a write that takes nothing. */
+  body?: unknown;
+  query?: Record<string, string>;
+  /** None: a route that answers 204, of which nothing is read. */
+  schema?: Schema;
+  timeoutMs?: number;
 }
 
 /**
@@ -172,7 +193,8 @@ function unreachable(target: AdminTarget, error: unknown, timeoutMs: number) {
 /**
  * How a transport asks `target`: its key, the time it has, body included (an answer that stalls
  * halfway is an environment that does not answer), and no redirect followed, which could carry the
- * key to another host. A write (`sent`) carries its method and its JSON.
+ * key to another host. A write (`sent`) carries its method and its JSON, and the time it has when
+ * it says one.
  */
 export function requestOf(target: AdminTarget, timeoutMs = ADMIN_TIMEOUT_MS, sent?: Sent) {
   return {
@@ -187,7 +209,7 @@ export function requestOf(target: AdminTarget, timeoutMs = ADMIN_TIMEOUT_MS, sen
             ...(sent ? { "content-type": "application/json" } : {}),
           },
     ...(sent ? { body: sent.body } : {}),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(sent?.timeoutMs ?? timeoutMs),
     redirect: "manual" as const,
   };
 }
@@ -465,6 +487,58 @@ export class AdminReader {
     );
   }
 
+  /**
+   * Calls a route of the test mode (revision 5, `test/<path>` under /admin/v1) of one app, and
+   * gives its answer once `schema` reads it; nothing for a route that answers 204. Only where its
+   * meta says the test mode is open: a meta kept from before a deploy is asked again first. A
+   * write is sent once, with `timeoutMs`; what the project refuses, a 400, a 404 (an event or a
+   * workflow it does not know, a run of another app) or a 409 (a run not stopped), is relayed with
+   * what it says.
+   */
+  async test<Schema extends z.ZodType>(
+    target: AdminTarget,
+    path: string,
+    { method = "GET", body, query = {}, schema, timeoutMs = this.timeoutMs }: TestCall<Schema> = {},
+  ): Promise<z.output<Schema>> {
+    let meta = await this.require(target, "test");
+    if (meta.test !== true) {
+      meta = await this.meta(target, { fresh: true });
+    }
+    if (meta.test !== true) {
+      throw new RelayRefusal(
+        409,
+        "The test mode is not open in this environment: a project opens it in development, or with ADMIN_TEST_MODE=on (Dev, once deployed again)",
+      );
+    }
+    const url = new URL(`${target.url}/admin/v1/test/${path}`);
+    for (const [name, value] of Object.entries(query)) {
+      url.searchParams.set(name, value);
+    }
+    const sent: Sent | undefined =
+      method === "GET" ? undefined : { method, body: JSON.stringify(body ?? {}), timeoutMs };
+    const response = await this.transport(target, url, sent);
+    if (response.status === 400 || response.status === 404 || response.status === 409) {
+      const reason = reasonOf(parse(await this.text(target, path, response)));
+      throw new RelayRefusal(response.status, echo(reason));
+    }
+    if (!response.ok) {
+      await discard(response);
+      throw problemOf(response.status, response.headers.get("location"), url);
+    }
+    const text = await this.text(target, path, response, MAX_ANSWER_BYTES, timeoutMs);
+    if (!schema) {
+      return undefined as z.output<Schema>;
+    }
+    const parsed = schema.safeParse(parse(text));
+    if (!parsed.success) {
+      throw new EnvironmentError(
+        "incompatible",
+        `The answer of test/${path} does not follow version 1 of the admin API`,
+      );
+    }
+    return parsed.data;
+  }
+
   private async read<Schema extends z.ZodType>(
     target: AdminTarget,
     url: URL,
@@ -508,12 +582,16 @@ export class AdminReader {
     return parsed.data;
   }
 
-  /** The body of the answer to `path` as text, decompressed, up to `maxBytes`. */
+  /**
+   * The body of the answer to `path` as text, decompressed, up to `maxBytes`; `timeoutMs` is the
+   * time the call had, said when it ran out.
+   */
   private async text(
     target: AdminTarget,
     path: string,
     response: Answer,
     maxBytes = MAX_ANSWER_BYTES,
+    timeoutMs = this.timeoutMs,
   ) {
     if (Number(response.headers.get("content-length")) > maxBytes) {
       await discard(response);
@@ -531,7 +609,7 @@ export class AdminReader {
       const chunk = await reader.read().catch((error: unknown) => {
         // A body that stopped coming: the time ran out, or the connection was lost.
         if (isTimeout(error) || this.lost(error)) {
-          throw unreachable(target, error, this.timeoutMs);
+          throw unreachable(target, error, timeoutMs);
         }
         // An answer that came and cannot be read: a body that does not decompress (Z_DATA_ERROR…).
         throw new EnvironmentError(

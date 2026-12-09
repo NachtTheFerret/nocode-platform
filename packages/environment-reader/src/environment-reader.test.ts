@@ -281,3 +281,72 @@ describe("a write an environment reader sends", () => {
     ]);
   });
 });
+
+describe("the test mode of an environment", () => {
+  /** The environment of one API, and a web app beside it, of which the test mode runs on `testable`. */
+  function testing(testable?: (deployed: Deployed) => boolean) {
+    const { admin, asked, deployments } = environment();
+    const web: Deployed = {
+      ...deployments[0]!,
+      deploymentId: "web",
+      applicationId: "0198f0b2-0000-7000-8000-000000000007",
+      slug: "site",
+      type: "web",
+    };
+    const reader = new EnvironmentReader({
+      admin,
+      deployed: async () => [...deployments, web],
+      ...(testable && { testable }),
+    });
+    return { asked, reader, web };
+  }
+
+  it("calls the API asked for, once, with its admin API opened", async () => {
+    const { reader } = testing(() => true);
+    const call = vi.fn(async (target: AdminTarget) => target.url);
+
+    await expect(reader.test(params, APPLICATION, call)).resolves.toBe(API);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an environment the test mode does not run on, by default, before asking anything: 403", async () => {
+    const { asked, reader } = testing();
+    const call = vi.fn(async () => "called");
+
+    await expect(reader.test(params, APPLICATION, call)).rejects.toMatchObject({
+      name: "RelayRefusal",
+      status: 403,
+    });
+    expect(call).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses an application that is no API, or not deployed there: 404", async () => {
+    const { reader, web } = testing(() => true);
+    const call = vi.fn(async () => "called");
+
+    for (const applicationId of [web.applicationId, "0198f0b2-0000-7000-8000-000000000099"]) {
+      await expect(reader.test(params, applicationId, call)).rejects.toMatchObject({
+        name: "RelayRefusal",
+        status: 404,
+      });
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("never calls another application that answers at the address: mismatch", async () => {
+    const { reader } = testing(() => true);
+    answers.meta = { ...meta, app: { id: "billing" } };
+    try {
+      const call = vi.fn(async () => "called");
+
+      await expect(reader.test(params, APPLICATION, call)).rejects.toMatchObject({
+        name: "EnvironmentError",
+        problem: "mismatch",
+      });
+      expect(call).not.toHaveBeenCalled();
+    } finally {
+      answers.meta = meta;
+    }
+  });
+});

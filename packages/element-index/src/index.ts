@@ -24,6 +24,12 @@ export {
 } from "./create-elements";
 export { checkNewModule, createModule, moduleClassOf, modulePathOf } from "./create-module";
 export {
+  afterDeletion,
+  type DeletedFile,
+  deletedFile,
+  type FileAfterDeletion,
+} from "./delete-file";
+export {
   checkNewWorkflow,
   type ControllerPlace,
   controllerOf,

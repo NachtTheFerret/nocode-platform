@@ -4856,6 +4856,134 @@ describe("the drafts of a project", () => {
     });
   });
 
+  describe("files deleted with the files that listed them (F-deplacer)", () => {
+    const SHIP = "apps/api/src/orders/functions/ship.function.ts";
+    const MODULE = "apps/api/src/orders/orders.module.ts";
+    const texts = {
+      ship: "export class Ship {}\n",
+      module:
+        'import { Ship } from "./functions/ship.function";\n\nexport const providers = [Ship];\n',
+      without: "export const providers = [];\n",
+    };
+    const remove = (id: string, body: object) =>
+      api()
+        .post(`/projects/${id}/repository/drafts/delete`)
+        .send({ branch: "main", ...body });
+    const listed = async (id: string) => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts`)
+        .query({ branch: "main" })
+        .expect(200);
+      return body.drafts.map((draft: { path: string; kind: string }) => [draft.path, draft.kind]);
+    };
+
+    /** A project whose main has a function and the module that provides it, and the head. */
+    async function withModule() {
+      const { id, head } = await started();
+      const { commit } = await executor.commit(id, {
+        branch: "main",
+        parent: head,
+        message: "Ship",
+        author,
+        changes: [
+          { path: SHIP, content: texts.ship },
+          { path: MODULE, content: texts.module },
+        ],
+      });
+      return { id, head: commit };
+    }
+
+    it("deletes a file of the branch, and saves the files that listed it with it", async () => {
+      const { id, head } = await withModule();
+      const ship = await read(id, SHIP);
+      const module = await read(id, MODULE);
+      const { body } = await remove(id, {
+        path: SHIP,
+        rewrites: [{ path: MODULE, content: texts.without, base: head, baseSha: module.sha }],
+      }).expect(200);
+      expect(body).toEqual({
+        file: expect.objectContaining({ path: SHIP, content: null, base: head, baseSha: ship.sha }),
+        rewritten: [
+          {
+            path: MODULE,
+            draft: expect.objectContaining({
+              content: texts.without,
+              base: head,
+              baseSha: module.sha,
+            }),
+          },
+        ],
+      });
+      // By path: functions/ comes before orders.module.ts.
+      expect(await listed(id)).toEqual([
+        [SHIP, "deleted"],
+        [MODULE, "modified"],
+      ]);
+    });
+
+    it("deletes a file with its draft, and gives up a draft only it made", async () => {
+      const { id, head } = await withModule();
+      const module = await read(id, MODULE);
+      // A file a creation added, and the module it listed itself in: both drafts.
+      await save(id, {
+        path: "apps/api/src/new.ts",
+        content: "a\n",
+        base: head,
+        baseSha: null,
+      }).expect(200);
+      await save(id, {
+        path: MODULE,
+        content: `${texts.module}// new\n`,
+        base: head,
+        baseSha: module.sha,
+      }).expect(200);
+      const { body } = await remove(id, {
+        path: "apps/api/src/new.ts",
+        // The module back to the branch's text: its draft goes.
+        rewrites: [{ path: MODULE, content: texts.module, base: head, baseSha: module.sha }],
+      }).expect(200);
+      expect(body).toEqual({ file: null, rewritten: [{ path: MODULE, draft: null }] });
+      expect(await listed(id)).toEqual([]);
+
+      // A file of the branch its draft changed: the deletion takes the draft's place.
+      const ship = await read(id, SHIP);
+      await save(id, { path: SHIP, content: "changé\n", base: head, baseSha: ship.sha }).expect(
+        200,
+      );
+      const changed = await remove(id, { path: SHIP }).expect(200);
+      expect(changed.body).toMatchObject({ file: { content: null, baseSha: ship.sha } });
+      expect(await listed(id)).toEqual([[SHIP, "deleted"]]);
+    });
+
+    it("deletes no file that is not there, or that a draft deletes, nor saves what listed it", async () => {
+      const { id, head } = await withModule();
+      const module = await read(id, MODULE);
+      const rewrites = [{ path: MODULE, content: texts.without, base: head, baseSha: module.sha }];
+      const missing = await remove(id, { path: "nowhere.ts", rewrites }).expect(404);
+      expect(missing.body).toMatchObject({ problem: "not_found" });
+      expect(await listed(id)).toEqual([]);
+
+      const ship = await read(id, SHIP);
+      await save(id, { path: SHIP, content: null, base: head, baseSha: ship.sha }).expect(200);
+      const deleted = await remove(id, { path: SHIP, rewrites }).expect(404);
+      expect(deleted.body).toMatchObject({ problem: "not_found" });
+      expect(await listed(id)).toEqual([[SHIP, "deleted"]]);
+    });
+
+    it("refuses the file deleted among its rewrites, a file twice, and too many", async () => {
+      const { id, head } = await withModule();
+      const rewrite = (path: string) => ({ path, content: "x\n", base: head, baseSha: null });
+      await remove(id, { path: SHIP, rewrites: [rewrite(SHIP)] }).expect(400);
+      await remove(id, { path: SHIP, rewrites: [rewrite(MODULE), rewrite(MODULE)] }).expect(400);
+      const many = Array.from({ length: MAX_REWRITES + 1 }, (_, index) =>
+        rewrite(`src/file-${index}.ts`),
+      );
+      await remove(id, { path: SHIP, rewrites: many }).expect(400);
+      await remove(id, { path: "../x.ts" }).expect(400);
+      expect(await listed(id)).toEqual([]);
+    });
+  });
+
   describe("the search in the files of a branch", () => {
     const search = (id: string, body: object) =>
       api()
@@ -5277,6 +5405,21 @@ describe("the protected branches of a project", () => {
         branch: "main",
         drafts: [{ path: "src/new.workflow.ts", content: "x\n", base: head, baseSha: null }],
       })
+      .expect(409);
+    expect(body).toMatchObject({ problem: "branch_protected" });
+    const { body: drafts } = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    expect(drafts.drafts).toEqual([]);
+  });
+
+  it("deletes no file on the branch of a protected environment", async () => {
+    // Production protects main from the start.
+    const { id } = await started();
+    const { body } = await api()
+      .post(`/projects/${id}/repository/drafts/delete`)
+      .send({ branch: "main", path: "README.md" })
       .expect(409);
     expect(body).toMatchObject({ problem: "branch_protected" });
     const { body: drafts } = await api()

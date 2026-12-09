@@ -40,6 +40,8 @@ import {
   repositorySearchResultSchema,
   repositorySearchSchema,
   saveDraftSchema,
+  deleteFileSchema,
+  deletedFileSchema,
   moveDraftSchema,
   movedDraftsSchema,
   saveDraftsSchema,
@@ -165,6 +167,29 @@ export class DraftsController {
     >,
   ) {
     return this.drafts.move(projectId, body);
+  }
+
+  /**
+   * Deletes a file as a draft (F-deplacer), all or none: from the head of the branch, or, a file
+   * only a draft adds, that draft given up; and the files that listed it, as the editor wrote them
+   * again without it.
+   */
+  @Post("drafts/delete")
+  @HttpCode(200)
+  @OnTheDrafts()
+  @SerializeOptions({ schema: deletedFileSchema })
+  @ApiOkResponse({ standardSchema: deletedFileSchema.meta({ id: "DeletedFile" }) })
+  @ApiConflictResponse({
+    description: "The branch is the one of a protected environment (branch_protected)",
+    standardSchema: error,
+  })
+  deleteRepositoryFile(
+    @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
+    @Body({ schema: deleteFileSchema.meta({ id: "DeleteFile" }) }) body: z.output<
+      typeof deleteFileSchema
+    >,
+  ) {
+    return this.drafts.deleteFile(projectId, body);
   }
 
   @Delete("drafts")

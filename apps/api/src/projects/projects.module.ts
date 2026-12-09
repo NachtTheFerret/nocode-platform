@@ -20,6 +20,7 @@ import { ProjectsController } from "#src/projects/projects.controller";
 import { ProjectsService } from "#src/projects/projects.service";
 import { RepositoryController } from "#src/projects/repository.controller";
 import { RepositoryService } from "#src/projects/repository.service";
+import { TestModeController } from "#src/projects/test-mode.controller";
 import { ViewsService } from "#src/projects/views.service";
 
 /**
@@ -35,6 +36,7 @@ import { ViewsService } from "#src/projects/views.service";
     DraftsController,
     JobsController,
     DevController,
+    TestModeController,
   ],
   providers: [
     ProjectsService,

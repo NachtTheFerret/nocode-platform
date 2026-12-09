@@ -6393,3 +6393,405 @@ describe("Local, read by the browser", () => {
     ]);
   });
 });
+
+describe("the test mode of an environment, relayed by the platform", () => {
+  const DEV_KEY = "a-key-of-the-admin-api-of-dev-for-the-tests";
+  const EMISSION = "0198f0b2-7f1c-7a3e-9b2d-4c5e6f708193";
+
+  /** A project of revision 7, whose test mode is open unless a test closes it. */
+  let devTestOpen = true;
+  /** What the test mode of the fake app answers, by method and path (its query left out). */
+  let devAnswers: Record<string, { status: number; body?: unknown; delayMs?: number }> = {};
+  /** What the fake app was asked, its meta left out. */
+  const devReceived: { method: string; path: string; authorization?: string; body?: unknown }[] =
+    [];
+
+  function devMeta(): AdminMeta {
+    return {
+      api: "admin",
+      version: 1,
+      revision: 7,
+      features: ADMIN_FEATURES.filter((feature) => !feature.startsWith("tables")),
+      limits: { runs: 100, steps: 2000 },
+      now: "2026-12-09T10:00:00.000Z",
+      app: { id: "api" },
+      branch: null,
+      test: devTestOpen,
+      startedAt: "2026-12-09T09:00:00.000Z",
+    };
+  }
+
+  async function devBodyOf(request: IncomingMessage) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+      chunks.push(chunk as Buffer);
+    }
+    const text = Buffer.concat(chunks).toString("utf8");
+    return text === "" ? undefined : (JSON.parse(text) as unknown);
+  }
+
+  /** The API of Dev, as the executor runs it: its admin API, of which its test mode. */
+  const devApi = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const reply = (status: number, body?: unknown) => {
+      if (body === undefined) {
+        response.writeHead(status).end();
+      } else {
+        response
+          .writeHead(status, { "content-type": "application/json" })
+          .end(JSON.stringify(body));
+      }
+    };
+    if (request.headers.authorization !== `Bearer ${DEV_KEY}`) {
+      reply(401, { statusCode: 401, message: "Unauthorized" });
+      return;
+    }
+    if (url.pathname === "/admin/v1/meta") {
+      reply(200, devMeta());
+      return;
+    }
+    const body = await devBodyOf(request);
+    devReceived.push({
+      method: request.method ?? "GET",
+      path: url.pathname + url.search,
+      authorization: request.headers.authorization,
+      ...(body !== undefined && { body }),
+    });
+    const answer = devAnswers[`${request.method} ${url.pathname}`];
+    if (!answer) {
+      reply(404, { statusCode: 404, message: `Cannot ${request.method} ${url.pathname}` });
+      return;
+    }
+    if (answer.delayMs) {
+      await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
+    }
+    reply(answer.status, answer.body);
+  });
+
+  let app: INestApplication;
+  let db: Db;
+  let devUrl: string;
+  let projectId: string;
+  let applicationId: string;
+  let siteId: string;
+  const environments: Record<string, string> = {};
+  const api = () => request(app.getHttpServer());
+  const testOf = (environment: string, path: string, application = applicationId) =>
+    `/projects/${projectId}/environments/${environments[environment]}/applications/${application}/test/${path}`;
+
+  /** Where Dev deploys the API of the project: at `url`, with its key, as the executor gives it. */
+  async function deployDev(url: string) {
+    await db.delete(deploymentsTable).where(eq(deploymentsTable.environmentId, environments.dev!));
+    const id = randomUUID();
+    await db.insert(deploymentsTable).values({
+      id,
+      projectId,
+      environmentId: environments.dev!,
+      applicationId,
+      url,
+      adminKey: app.get(KeyVault).seal(DEV_KEY, { deploymentId: id, url }),
+      keySetAt: new Date(),
+    });
+  }
+
+  beforeAll(async () => {
+    devApi.listen(0, "127.0.0.1");
+    await once(devApi, "listening");
+    devUrl = `http://127.0.0.1:${(devApi.address() as AddressInfo).port}`;
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET, ENVIRONMENT_ADDRESSES: "any" },
+    });
+    await app.listen(0, "127.0.0.1");
+    db = app.get<Db>(DB);
+    await db.delete(projectsTable);
+    const { body } = await api()
+      .post("/projects")
+      .send({
+        name: "Boutique",
+        applications: [
+          { slug: "api", name: "API principale", type: "api" },
+          { slug: "site", name: "Site", type: "web" },
+        ],
+      })
+      .expect(201);
+    projectId = body.id;
+    applicationId = body.applications[0].id;
+    for (const environment of body.environments as { slug: string; id: string }[]) {
+      environments[environment.slug] = environment.id;
+    }
+    siteId = body.applications[1].id;
+    // Staging and Production deploy the same API at the same address, with its key: its test mode
+    // is closed to the platform all the same.
+    for (const [slug, name] of [
+      ["staging", "Staging"],
+      ["production", "Production"],
+    ]) {
+      await api()
+        .put(`/projects/${projectId}/environments/${environments[slug!]}`)
+        .send({
+          name,
+          deployments: [
+            { application: applicationId, deployed: true, url: devUrl, key: DEV_KEY },
+            { application: siteId, deployed: false },
+          ],
+        })
+        .expect(200);
+    }
+  });
+
+  beforeEach(async () => {
+    devTestOpen = true;
+    devAnswers = {};
+    devReceived.length = 0;
+    app.get(AdminClient).forget();
+    await deployDev(devUrl);
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+    devApi.closeAllConnections();
+    devApi.close();
+  });
+
+  it("relays each route to the API of Dev, with its key, its method and its body, and answers as it did", async () => {
+    const breakpoints = { breakpoints: [{ workflow: "ship-order", step: "label" }] };
+    const emissions = {
+      emissions: [
+        {
+          id: EMISSION,
+          seq: 4,
+          event: "orders.paid",
+          payload: { order: 7 },
+          sourceRunId: null,
+          sourceStepKey: null,
+          createdAt: "2026-12-09T10:00:00.000Z",
+          dispatchedAt: null,
+        },
+      ],
+      last: 4,
+    };
+    const answer = {
+      status: 201,
+      contentType: "application/json",
+      body: "{}",
+      truncated: false,
+      ms: 12,
+    };
+    devAnswers = {
+      "GET /admin/v1/test/breakpoints": { status: 200, body: breakpoints },
+      "PUT /admin/v1/test/breakpoints": { status: 200, body: breakpoints },
+      "POST /admin/v1/test/runs": { status: 201, body: { id: RUN } },
+      [`POST /admin/v1/test/runs/${RUN}/resume`]: { status: 204 },
+      [`POST /admin/v1/test/runs/${RUN}/advance`]: { status: 204 },
+      "GET /admin/v1/test/events": { status: 200, body: emissions },
+      "POST /admin/v1/test/events": { status: 201, body: { id: EMISSION } },
+      "POST /admin/v1/test/reset": { status: 204 },
+      "POST /admin/v1/test/request": { status: 200, body: answer },
+    };
+
+    expect((await api().get(testOf("dev", "breakpoints")).expect(200)).body).toEqual(breakpoints);
+    expect(
+      (await api().put(testOf("dev", "breakpoints")).send(breakpoints).expect(200)).body,
+    ).toEqual(breakpoints);
+    expect(
+      (
+        await api()
+          .post(testOf("dev", "runs"))
+          .send({ workflow: "ship-order", input: { order: 7 } })
+          .expect(201)
+      ).body,
+    ).toEqual({ id: RUN });
+    await api()
+      .post(testOf("dev", `runs/${RUN}/resume`))
+      .send({ step: true })
+      .expect(204);
+    await api()
+      .post(testOf("dev", `runs/${RUN}/advance`))
+      .expect(204);
+    expect((await api().get(testOf("dev", "events")).query({ after: 3 }).expect(200)).body).toEqual(
+      emissions,
+    );
+    expect(
+      (
+        await api()
+          .post(testOf("dev", "events"))
+          .send({ event: "orders.paid", payload: { order: 7 } })
+          .expect(201)
+      ).body,
+    ).toEqual({ id: EMISSION });
+    await api().post(testOf("dev", "reset")).expect(204);
+    expect(
+      (
+        await api()
+          .post(testOf("dev", "request"))
+          .send({ method: "POST", path: "/orders", body: { product: 1 } })
+          .expect(200)
+      ).body,
+    ).toEqual(answer);
+
+    const bearer = `Bearer ${DEV_KEY}`;
+    expect(devReceived).toEqual([
+      { method: "GET", path: "/admin/v1/test/breakpoints", authorization: bearer },
+      {
+        method: "PUT",
+        path: "/admin/v1/test/breakpoints",
+        authorization: bearer,
+        body: breakpoints,
+      },
+      {
+        method: "POST",
+        path: "/admin/v1/test/runs",
+        authorization: bearer,
+        body: { workflow: "ship-order", input: { order: 7 } },
+      },
+      {
+        method: "POST",
+        path: `/admin/v1/test/runs/${RUN}/resume`,
+        authorization: bearer,
+        body: { step: true },
+      },
+      {
+        method: "POST",
+        path: `/admin/v1/test/runs/${RUN}/advance`,
+        authorization: bearer,
+        body: {},
+      },
+      { method: "GET", path: "/admin/v1/test/events?after=3", authorization: bearer },
+      {
+        method: "POST",
+        path: "/admin/v1/test/events",
+        authorization: bearer,
+        body: { event: "orders.paid", payload: { order: 7 } },
+      },
+      { method: "POST", path: "/admin/v1/test/reset", authorization: bearer, body: {} },
+      {
+        method: "POST",
+        path: "/admin/v1/test/request",
+        authorization: bearer,
+        body: { method: "POST", path: "/orders", body: { product: 1 } },
+      },
+    ]);
+  });
+
+  it("checks what it sends before Dev is asked: 400, nothing sent", async () => {
+    await api().post(testOf("dev", "events")).send({ payload: {} }).expect(400);
+    await api()
+      .post(testOf("dev", "request"))
+      .send({ method: "TRACE", path: "/orders" })
+      .expect(400);
+    await api()
+      .post(testOf("dev", "request"))
+      .send({ method: "GET", path: "//elsewhere" })
+      .expect(400);
+    await api().post(testOf("dev", "runs/not-a-run/advance")).expect(400);
+    await api().get(testOf("dev", "events")).query({ limit: 101 }).expect(400);
+    expect(devReceived).toEqual([]);
+  });
+
+  it("relays what Dev refuses with what it says: 400, 404, 409", async () => {
+    devAnswers = {
+      "POST /admin/v1/test/events": {
+        status: 404,
+        body: { statusCode: 404, message: "This app knows no event orders.lost" },
+      },
+      [`POST /admin/v1/test/runs/${RUN}/advance`]: {
+        status: 409,
+        body: { statusCode: 409, message: "The run neither sleeps nor waits" },
+      },
+      "POST /admin/v1/test/runs": {
+        status: 400,
+        body: { statusCode: 400, message: "Invalid input: expected number, received string" },
+      },
+    };
+
+    const lost = await api()
+      .post(testOf("dev", "events"))
+      .send({ event: "orders.lost", payload: {} })
+      .expect(404);
+    expect(lost.body.message).toBe("This app knows no event orders.lost");
+    const awake = await api()
+      .post(testOf("dev", `runs/${RUN}/advance`))
+      .expect(409);
+    expect(awake.body.message).toBe("The run neither sleeps nor waits");
+    const refused = await api()
+      .post(testOf("dev", "runs"))
+      .send({ workflow: "ship-order", input: { order: "seven" } })
+      .expect(400);
+    expect(refused.body.message).toBe("Invalid input: expected number, received string");
+  });
+
+  it("refuses a Dev whose test mode is not open, without calling its routes: 409", async () => {
+    devTestOpen = false;
+    devAnswers = { "POST /admin/v1/test/reset": { status: 204 } };
+
+    const { body } = await api().post(testOf("dev", "reset")).expect(409);
+
+    expect(body.message).toMatch(/ADMIN_TEST_MODE=on/);
+    expect(devReceived).toEqual([]);
+  });
+
+  it("refuses Staging and Production, without asking them: 403", async () => {
+    devAnswers = { "POST /admin/v1/test/reset": { status: 204 } };
+
+    for (const environment of ["staging", "production"]) {
+      const { body } = await api().post(testOf(environment, "reset")).expect(403);
+      expect(body.message).toMatch(/Local and Dev only/);
+    }
+    expect(devReceived).toEqual([]);
+  });
+
+  it("never calls Local, which the browser reads: 409", async () => {
+    await api().post(testOf("local", "reset")).expect(409);
+    await api().get(testOf("local", "events")).expect(409);
+    expect(devReceived).toEqual([]);
+  });
+
+  it("refuses a web app, an application Dev does not deploy, a project or an environment that is not there: 404", async () => {
+    await api()
+      .get(testOf("dev", "events", siteId))
+      .expect(404);
+    await api()
+      .get(testOf("dev", "events", randomUUID()))
+      .expect(404);
+    await api()
+      .get(
+        `/projects/${randomUUID()}/environments/${environments.dev}/applications/${applicationId}/test/events`,
+      )
+      .expect(404);
+    expect(devReceived).toEqual([]);
+  });
+
+  it("says a Dev that does not answer, as for its other routes: 502", async () => {
+    await deployDev(`http://${nowhere}`);
+
+    const { body } = await api().get(testOf("dev", "events")).expect(502);
+
+    expect(body).toMatchObject({ problem: "unreachable" });
+  });
+
+  it("gives a write the time of a route of the app, longer than a read's", async () => {
+    // The 5 s of a read, made 200 ms: a write of the test mode keeps its own time.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      timeout(ms === ADMIN_TIMEOUT_MS ? 200 : ms),
+    );
+    try {
+      const answer = { status: 200, contentType: null, body: "", truncated: false, ms: 400 };
+      devAnswers = {
+        "POST /admin/v1/test/request": { status: 200, body: answer, delayMs: 400 },
+        "GET /admin/v1/test/events": {
+          status: 200,
+          body: { emissions: [], last: null },
+          delayMs: 400,
+        },
+      };
+
+      await api().post(testOf("dev", "request")).send({ method: "GET", path: "/slow" }).expect(200);
+      const read = await api().get(testOf("dev", "events")).expect(502);
+      expect(read.body).toMatchObject({ problem: "unreachable" });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});

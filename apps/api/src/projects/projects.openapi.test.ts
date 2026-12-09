@@ -31,6 +31,8 @@ describe("the document of the routes of the projects", () => {
     const relayed = ["200", "400", "404", "409", "502"];
     /** A write relayed: refused too in a protected environment, or by the project (403). */
     const written = (success: string) => [success, "400", "403", "404", "409", "502"];
+    /** A route of the test mode, relayed to Dev: refused on Staging and Production (403). */
+    const tested = (success: string) => [success, "400", "403", "404", "409", "502"];
     /** What the executor or the remote may answer, on top of `more`. */
     const repository = (...more: string[]) => [...more, "400", "404", "502", "503"].toSorted();
     /** What the executor may answer of drafts, on top of `more`. */
@@ -64,6 +66,15 @@ describe("the document of the routes of the projects", () => {
       readEnvironmentPlan: ["200", "400", "404", "409"],
       readApplicationRoutes: relayed,
       readEnvironmentRunFacets: relayed,
+      listTestBreakpoints: tested("200"),
+      setTestBreakpoints: tested("200"),
+      startTestRun: tested("201"),
+      resumeTestRun: tested("204"),
+      advanceTestRun: tested("204"),
+      listTestEmissions: tested("200"),
+      emitTestEvent: tested("201"),
+      resetTestDatabase: tested("204"),
+      sendTestRequest: tested("200"),
       listSavedViews: ["200", "400", "404"],
       createSavedView: ["201", "400", "404", "409"],
       saveView: ["200", "400", "404", "409"],

@@ -76,6 +76,13 @@ function movedTarget(target: string, { from, to }: FileMove) {
   return undefined;
 }
 
+/**
+ * Whether an import that resolves to `target` names the file at `path`: the path itself, without
+ * its extension, or its folder for an `index` file. A file deleted is named so too.
+ */
+export const namesFile = (target: string, path: string) =>
+  movedTarget(target, { from: path, to: path }) !== undefined;
+
 /** The module written again in the quotes it had, or in double quotes when they would not hold it. */
 function written(module: string, quote: string) {
   return quote === "'" && !/['\\\n]/.test(module) ? `'${module}'` : JSON.stringify(module);

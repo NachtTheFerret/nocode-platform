@@ -313,6 +313,16 @@ function namesRead(writer: Writer, ranges: readonly { from: number; to: number }
   return { used, inRanges };
 }
 
+/** The names of `names` this file imports, taken out of its imports: an import left empty goes. */
+export function dropImports(writer: Writer, names: ReadonlySet<string>) {
+  for (const declaration of writer.source.top.getChildren("ImportDeclaration")) {
+    const specifiers = specifiersOf(writer, declaration);
+    if (!specifiers) continue;
+    const kept = specifiers.filter((specifier) => !names.has(specifier.local));
+    if (kept.length !== specifiers.length) writeImport(writer, declaration, kept);
+  }
+}
+
 /** The names this file imports that nothing reads once `ranges` are gone: they go too. */
 export function dropUnusedImports(writer: Writer, ranges: readonly { from: number; to: number }[]) {
   const { source } = writer;

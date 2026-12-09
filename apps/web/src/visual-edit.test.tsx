@@ -1249,8 +1249,11 @@ describe("adding, removing and renaming parts", () => {
     await expect.element(field).toHaveFocus();
     const offered = (group: string) =>
       menu.getByRole("group", { name: group }).getByRole("option").elements().map(label);
+    // No table in the project, no function in its modules: the kinds that need one stay, to
+    // create it (owner's ask, 2026-12-09).
+    expect(offered("Données")).toEqual(["Lire une ligne", "Insérer une ligne", "Mettre à jour"]);
     expect(offered("Contrôle")).toEqual(["Si", "Pour chaque", "Essayer", "Groupe", "Dormir"]);
-    expect(offered("Appels")).toEqual(["Appel HTTP", "Étape de code"]);
+    expect(offered("Appels")).toEqual(["Appel HTTP", "Étape de code", "Appeler une fonction"]);
     expect(offered("Événements")).toEqual(["Émettre", "Attendre un événement"]);
     expect(offered("Fin")).toEqual(["Échouer"]);
     // At its button: under it, or over it when the page has no room below.
@@ -1259,11 +1262,22 @@ describe("adding, removing and renaming parts", () => {
     expect(box.top >= button.bottom - 1 || box.bottom <= button.top + 1).toBe(true);
     expect(box.left < button.right && box.right > button.left).toBe(true);
 
-    // The first is highlighted, and previewed: what it does, the code it writes.
-    const first = menu.getByRole("option", { name: "Si", exact: true });
+    // The first is highlighted, and previewed: what it does, and here the table it lacks.
+    const first = menu.getByRole("option", { name: "Lire une ligne", exact: true });
     await expect.element(first).toHaveAttribute("aria-selected", "true");
     expect(field.element().getAttribute("aria-activedescendant")).toBe(first.element().id);
+    await expect
+      .element(
+        menu
+          .getByRole("region", { name: "Aperçu : Lire une ligne" })
+          .getByRole("button", { name: "Nouvelle table…" }),
+      )
+      .toBeVisible();
+
+    // One that writes at once: what it does, the code it writes.
+    await menu.getByRole("option", { name: "Si", exact: true }).hover();
     const preview = menu.getByRole("region", { name: "Aperçu : Si" });
+    await expect.element(preview).toBeVisible();
     expect(preview.element().textContent).toContain(
       "Fait une chose ou une autre selon une condition",
     );
@@ -1290,7 +1304,8 @@ describe("adding, removing and renaming parts", () => {
     const field = menu.getByRole("combobox", { name: "Filtrer les éléments" });
     const offered = () => menu.getByRole("option").elements().map(label);
     await field.fill("etape de");
-    expect(offered()).toEqual(["Étape de code"]);
+    // « une étape de celui-ci » is in what Appeler une fonction does.
+    expect(offered()).toEqual(["Étape de code", "Appeler une fonction"]);
     // What they do: « pause » is in what Dormir and Attendre do.
     await field.fill("pause");
     expect(offered()).toEqual(["Dormir", "Attendre un événement"]);
@@ -1314,7 +1329,8 @@ describe("adding, removing and renaming parts", () => {
     await expect
       .element(menu.getByRole("option", { name: "Échouer", exact: true }))
       .toHaveAttribute("aria-selected", "true");
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    // Round to the first, then down the rows of Données to Si and Pour chaque.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     await expect.element(menu.getByRole("region", { name: "Aperçu : Pour chaque" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(menu).not.toBeInTheDocument();
@@ -1322,7 +1338,7 @@ describe("adding, removing and renaming parts", () => {
     expect(formatRequests).toBe(0);
 
     await end.click();
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
     await expect
       .poll(code, SOON)
       .toContain(
@@ -1482,7 +1498,7 @@ describe("adding, removing and renaming parts", () => {
     expect(project.getByRole("option").elements().map(label)).toEqual(["archive-order", "sweep"]);
   });
 
-  it("says why it launches no workflow when none starts on an event of its application", async () => {
+  it("leaves out launching a workflow when none starts on an event of its application, without a word", async () => {
     const screen = await open();
     await screen
       .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
@@ -1493,13 +1509,8 @@ describe("adding, removing and renaming parts", () => {
     expect(
       menu.getByRole("option", { name: "Lancer un workflow", exact: true }).query(),
     ).toBeNull();
-    await expect
-      .element(
-        menu.getByText(
-          "Pas ici : Lancer un workflow. Aucun autre workflow de l'application ne démarre sur un événement sans revenir à celui-ci.",
-        ),
-      )
-      .toBeVisible();
+    // The owner's ask of 2026-12-09: the foot of the menu no longer lists what is left out.
+    expect(menu.getByText(/^Pas ici/).query()).toBeNull();
   });
 
   /** A function of the index, its steps by method and parameters, provided by `modules`. */
@@ -1600,7 +1611,7 @@ describe("adding, removing and renaming parts", () => {
       .toBeVisible();
   });
 
-  it("says why it calls no function when no module of this workflow provides one", async () => {
+  it("offers to create a function when no module of this workflow provides one", async () => {
     worker.use(
       http.get("*/projects/:projectId/repository/index", () =>
         indexOf([
@@ -1616,16 +1627,21 @@ describe("adding, removing and renaming parts", () => {
     const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
     await expect.element(menu.getByRole("option", { name: "Dormir", exact: true })).toBeVisible();
     expect(menu.getByRole("group", { name: "Fonctions du projet" }).query()).toBeNull();
+    // The kind stays (owner's ask, 2026-12-09): chosen, it creates the function to call.
+    await menu.getByRole("combobox", { name: "Filtrer les éléments" }).fill("Appeler une");
+    const preview = menu.getByRole("region", { name: "Aperçu : Appeler une fonction" });
     await expect
       .element(
-        menu.getByText(
-          "Pas ici : Appeler une fonction. Aucun module de ce workflow ne fournit de fonction qui ait une étape.",
+        preview.getByText(
+          "Aucun module de ce workflow ne fournit encore de fonction : créez-en une, l'élément appellera sa première étape, run.",
         ),
       )
       .toBeVisible();
+    await expect.element(preview.getByRole("button", { name: "Nouvelle fonction…" })).toBeVisible();
+    expect(menu.getByText(/^Pas ici/).query()).toBeNull();
   });
 
-  it("leaves out what cannot go there, and says why at its foot", async () => {
+  it("leaves out what cannot go there, without a word at its foot", async () => {
     worker.use(
       http.get("*/projects/:projectId/repository/index", () =>
         indexOf(INDEXED.filter((element) => !element.path.startsWith("apps/"))),
@@ -1637,19 +1653,15 @@ describe("adding, removing and renaming parts", () => {
       .click();
     const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
     await expect.element(menu.getByRole("option", { name: "Dormir", exact: true })).toBeVisible();
-    for (const name of ["Appel HTTP", "Étape de code", "Émettre", "Attendre un événement"]) {
+    for (const name of ["Appel HTTP", "Étape de code"]) {
       expect(menu.getByRole("option", { name, exact: true }).query(), name).toBeNull();
     }
-    await expect
-      .element(menu.getByText(/^Pas ici : Appel HTTP, Étape de code\. Une étape en méthode/))
-      .toBeVisible();
-    await expect
-      .element(
-        menu.getByText(
-          "Pas ici : Émettre, Attendre un événement. L'application n'a pas d'événement.",
-        ),
-      )
-      .toBeVisible();
+    // The owner's ask of 2026-12-09: the foot of the menu no longer lists what is left out, and
+    // what lacks only its event stays, to create it.
+    expect(menu.getByText(/^Pas ici/).query()).toBeNull();
+    for (const name of ["Émettre", "Attendre un événement"]) {
+      await expect.element(menu.getByRole("option", { name, exact: true })).toBeVisible();
+    }
   });
 
   it("adds at the end of a workflow that answers before what it returns", async () => {
@@ -1857,6 +1869,8 @@ describe("adding, removing and renaming parts", () => {
       .getByRole("button", { name: "Ajouter une partie à la fin du workflow", includeHidden: true })
       .click();
     const menu = screen.getByRole("dialog", { name: "Ajouter à la fin du workflow" });
+    // The rows come first, and lack a table here: Si is a part the writer writes at once.
+    await menu.getByRole("option", { name: "Si", exact: true }).hover();
     await expect.element(menu.getByRole("region", { name: "Aperçu : Si" })).toBeVisible();
     // Once the menu shows what each kind writes: the part added is the one the writer fails on.
     vi.mocked(elementIndex.editWorkflow).mockImplementationOnce(() => {
@@ -4242,20 +4256,29 @@ return orderRow;`);
       .toBeVisible();
   });
 
-  it("leaves the rows out of the menu when the project has no table, and says why", async () => {
+  it("keeps the rows in the menu when the project has no table, and offers to create one", async () => {
     worker.use(http.get("*/projects/:projectId/repository/index", () => indexOf(INDEXED)));
     const screen = await open(CHARGE_ORDER);
     await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
     await screen.getByRole("button", { name: "Ajouter après" }).click();
     const menu = screen.getByRole("dialog", { name: "Ajouter après mark" });
+    // The owner's ask of 2026-12-09: the rows stay, and create the table they need.
+    const rows = menu.getByRole("group", { name: "Données" });
+    await expect.element(rows).toBeVisible();
+    expect(rows.getByRole("option").elements().map(label)).toEqual([
+      "Lire une ligne",
+      "Insérer une ligne",
+      "Mettre à jour",
+    ]);
+    await menu.getByRole("combobox", { name: "Filtrer les éléments" }).fill("Mettre à jour");
     await expect
       .element(
-        menu.getByText(
-          "Pas ici : Lire une ligne, Insérer une ligne, Mettre à jour. Le projet n'a pas de table.",
-        ),
+        menu
+          .getByRole("region", { name: "Aperçu : Mettre à jour" })
+          .getByRole("button", { name: "Nouvelle table…" }),
       )
       .toBeVisible();
-    expect(menu.getByRole("group", { name: "Données" }).query()).toBeNull();
+    expect(menu.getByText(/^Pas ici/).query()).toBeNull();
   });
 });
 

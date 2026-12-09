@@ -95,6 +95,8 @@ export interface KnownTable {
   local: string;
   from: string;
   columns: readonly string[];
+  /** The file that declares it: what the add menu creates is found by it. */
+  path?: string;
 }
 
 /** Opens the Code view at a value, given its places as the writer would write it. */

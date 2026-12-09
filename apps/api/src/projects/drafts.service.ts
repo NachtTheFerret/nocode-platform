@@ -45,6 +45,11 @@ const draftOf = (row: Row): Draft => ({
   updatedAt: row.updatedAt.toISOString(),
 });
 
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** A file whose imports the editor wrote again, as the API receives it. */
+type Rewrite = z.output<typeof moveDraftSchema>["rewrites"][number];
+
 /** What a draft holds, as a commit writes it: its text, or its bytes. */
 const bytesOf = (content: string, encoding: Row["encoding"]) =>
   encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content);
@@ -374,56 +379,85 @@ export class DraftsService {
       }
 
       // `from`: deleted from the head, or, not on the branch, its draft given up.
-      let left: Draft | null = null;
-      if (fromSha === null) {
-        await tx.delete(draftsTable).where(this.where(projectId, branch, from));
-      } else {
-        const values = {
-          content: null,
-          encoding: "utf-8" as const,
-          base: status.head,
-          baseSha: fromSha,
-          updatedAt: sql`now()`,
-        };
-        const [row] = await tx
-          .insert(draftsTable)
-          .values({ projectId, branch, path: from, ...values })
-          .onConflictDoUpdate({
-            target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
-            set: values,
-          })
-          .returning();
-        left = draftOf(row!);
-      }
-
+      const left = await this.deleteIn(tx, projectId, branch, from, status.head, fromSha);
       // The files whose imports name it at its new place.
-      const saved: { path: string; draft: Draft | null }[] = [];
-      for (const rewrite of rewrites) {
-        const headSha = shaOf(rewrite.path);
-        if (headSha !== null && blobOf(bytesOf(rewrite.content, "utf-8")) === headSha) {
-          await tx.delete(draftsTable).where(this.where(projectId, branch, rewrite.path));
-          saved.push({ path: rewrite.path, draft: null });
-          continue;
-        }
-        const values = {
-          content: rewrite.content,
-          encoding: "utf-8" as const,
-          base: rewrite.base,
-          baseSha: rewrite.baseSha,
-          updatedAt: sql`now()`,
-        };
-        const [row] = await tx
-          .insert(draftsTable)
-          .values({ projectId, branch, path: rewrite.path, ...values })
-          .onConflictDoUpdate({
-            target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
-            set: values,
-          })
-          .returning();
-        saved.push({ path: rewrite.path, draft: draftOf(row!) });
-      }
+      const saved = await this.rewriteIn(tx, projectId, branch, rewrites, shaOf);
       return { from: left, to: moved, rewritten: saved };
     });
+  }
+
+  /**
+   * A file deleted as a draft, in a transaction: from the head (`sha`, its blob there), or, not on
+   * the branch (`sha` null), its draft given up. Its draft then, none for one given up.
+   */
+  private async deleteIn(
+    tx: Tx,
+    projectId: string,
+    branch: string,
+    path: string,
+    head: string,
+    sha: string | null,
+  ): Promise<Draft | null> {
+    if (sha === null) {
+      await tx.delete(draftsTable).where(this.where(projectId, branch, path));
+      return null;
+    }
+    const values = {
+      content: null,
+      encoding: "utf-8" as const,
+      base: head,
+      baseSha: sha,
+      updatedAt: sql`now()`,
+    };
+    const [row] = await tx
+      .insert(draftsTable)
+      .values({ projectId, branch, path, ...values })
+      .onConflictDoUpdate({
+        target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
+        set: values,
+      })
+      .returning();
+    return draftOf(row!);
+  }
+
+  /**
+   * Files whose imports the editor wrote again, saved in a transaction as they are typed, the last
+   * save winning; one that comes back to the text of the head (`shaOf` its blob there) has its
+   * draft given up. Their drafts, in the order given, null for one given up.
+   */
+  private async rewriteIn(
+    tx: Tx,
+    projectId: string,
+    branch: string,
+    rewrites: readonly Rewrite[],
+    shaOf: (path: string) => string | null,
+  ) {
+    const saved: { path: string; draft: Draft | null }[] = [];
+    for (const rewrite of rewrites) {
+      const headSha = shaOf(rewrite.path);
+      if (headSha !== null && blobOf(bytesOf(rewrite.content, "utf-8")) === headSha) {
+        await tx.delete(draftsTable).where(this.where(projectId, branch, rewrite.path));
+        saved.push({ path: rewrite.path, draft: null });
+        continue;
+      }
+      const values = {
+        content: rewrite.content,
+        encoding: "utf-8" as const,
+        base: rewrite.base,
+        baseSha: rewrite.baseSha,
+        updatedAt: sql`now()`,
+      };
+      const [row] = await tx
+        .insert(draftsTable)
+        .values({ projectId, branch, path: rewrite.path, ...values })
+        .onConflictDoUpdate({
+          target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
+          set: values,
+        })
+        .returning();
+      saved.push({ path: rewrite.path, draft: draftOf(row!) });
+    }
+    return saved;
   }
 
   /** Gives up a draft: the file is as the branch has it. */

@@ -50,4 +50,4 @@ Le package d'un sous-module joint son chemin par des tirets (`orders/shipping` �
 
 Une table de plus : un fichier dans `packages/db/src/tables`, exporté par `schema.ts`, puis
 `pnpm --filter @repo/db db:generate`. Le jeu d'essai est dans `packages/db/src/seed.ts` : le mode test de
-l'outil no-code l'écrit dans la base de développement quand il la réinitialise.
+l'outil no-code l'écrit dans la base de développement, ou dans celle de Dev, quand il la réinitialise.

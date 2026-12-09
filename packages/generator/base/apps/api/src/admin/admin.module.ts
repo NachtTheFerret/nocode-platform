@@ -9,7 +9,7 @@ import { createData, tablesOf } from "#src/admin/data";
 import { AdminDataController, DATA } from "#src/admin/data.controller";
 import { branchOf } from "#src/admin/local";
 import { AdminTestController, TestModeGuard } from "#src/admin/test.controller";
-import { type ApiEnv, ENV } from "#src/env";
+import { type ApiEnv, ENV, testModeOpen } from "#src/env";
 import { IDENTITY } from "#src/identity";
 
 export const ADMIN_DB = Symbol("ADMIN_DB");
@@ -49,13 +49,13 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
     {
       provide: ADMIN,
       inject: [ADMIN_DB, ENV],
-      // In development, the branch the developer checked out: the console says what Local runs;
-      // and the test mode is open.
+      // In development, the branch the developer checked out: the console says what Local runs.
+      // The test mode is open there, and where ADMIN_TEST_MODE opens it.
       useFactory: async (db: Db, env: ApiEnv) =>
         createAdmin(db, {
           app: { id: IDENTITY.id },
           branch: env.NODE_ENV === "production" ? null : await branchOf(process.cwd()),
-          test: env.NODE_ENV !== "production",
+          test: testModeOpen(env),
         }),
     },
     {

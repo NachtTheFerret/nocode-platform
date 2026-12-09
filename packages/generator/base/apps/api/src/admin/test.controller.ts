@@ -41,7 +41,7 @@ import { z } from "zod";
 import { ADMIN } from "#src/admin/admin.controller";
 import { AdminKeyGuard } from "#src/admin/admin.guard";
 import { DB } from "#src/database";
-import { type ApiEnv, ENV } from "#src/env";
+import { type ApiEnv, ENV, testModeOpen } from "#src/env";
 import { ENGINE, WORKFLOW_CATALOG, type WorkflowCatalog } from "#src/workflows/workflows.module";
 
 /**
@@ -64,7 +64,10 @@ const MAX_ANSWER_BYTES = 1024 * 1024;
 /** A route of the app that takes longer is given up on. */
 const REQUEST_TIMEOUT_MS = 30_000;
 
-/** The test mode is the development's: in production, its routes are not there. */
+/**
+ * The test mode is the development's, and that of an app ADMIN_TEST_MODE opens it in (the Dev of
+ * the platform): elsewhere, its routes are not there.
+ */
 @Injectable()
 export class TestModeGuard implements CanActivate {
   constructor(
@@ -73,8 +76,12 @@ export class TestModeGuard implements CanActivate {
   ) {}
 
   canActivate() {
-    if (this.env.NODE_ENV === "production" || this.engine.test === undefined) {
-      throw new NotFoundException("No test mode in production");
+    if (!testModeOpen(this.env) || this.engine.test === undefined) {
+      throw new NotFoundException(
+        this.env.NODE_ENV === "production"
+          ? "No test mode in production: ADMIN_TEST_MODE=on opens it"
+          : "No test mode here: ADMIN_TEST_MODE=off closes it",
+      );
     }
     return true;
   }
@@ -185,14 +192,16 @@ const OWN_HEADERS = new Set([
 ]);
 
 /**
- * The test mode of the console of the platform, in development only (`meta.test`): breakpoints,
- * runs let go on or moved on in time, emissions, the database reset to its test data, and a
- * route of the app called from the console.
+ * The test mode of the console of the platform, in development or with ADMIN_TEST_MODE=on
+ * (`meta.test`): breakpoints, runs let go on or moved on in time, emissions, the database reset to
+ * its test data, and a route of the app called from the console.
  */
 @ApiTags("admin")
 @ApiBearerAuth()
 @ApiUnauthorizedResponse({ description: "No key, or another one than ADMIN_API_KEY" })
-@ApiNotFoundResponse({ description: "In production, or no ADMIN_API_KEY: no test mode" })
+@ApiNotFoundResponse({
+  description: "In production without ADMIN_TEST_MODE=on, or no ADMIN_API_KEY: no test mode",
+})
 @UseGuards(AdminKeyGuard, TestModeGuard)
 @Controller("admin/v1/test")
 export class AdminTestController {

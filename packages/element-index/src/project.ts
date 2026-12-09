@@ -1,7 +1,14 @@
 import { placeOf, withoutExtension } from "./places";
 import { readFile } from "./read-file";
-import { resolveWorkflow } from "./resolve";
-import type { IndexedEvent, IndexedFile, IndexedWorkflow, Problem, ProjectIndex } from "./types";
+import { type KnownElement, resolveWorkflow } from "./resolve";
+import type {
+  IndexedElement,
+  IndexedEvent,
+  IndexedFile,
+  IndexedWorkflow,
+  Problem,
+  ProjectIndex,
+} from "./types";
 
 export { resolveImport } from "./places";
 
@@ -166,4 +173,96 @@ export function combine(read: IndexedFile[]): ProjectIndex {
   }
 
   return { elements, problems };
+}
+
+/** Where a class or a constant of an element stands, as `path-without-extension#name`. */
+const placeOfElement = (element: { path: string; declaredAs?: string }) =>
+  element.declaredAs === undefined
+    ? undefined
+    : `${withoutExtension(element.path)}#${element.declaredAs}`;
+
+/**
+ * The elements of a branch with its drafts over them (V3-ajouter-etape): those of the files the
+ * drafts change or delete give way to what each draft declares, and a module a draft changes
+ * provides what its draft lists. What a creation saves as drafts (a table, an event, a function and
+ * its module) is known at once, before its commit. The problems between files stay as the branch
+ * had them, and a workflow of the branch keeps the name of its trigger's event.
+ */
+export function withDrafts<Element extends KnownElement & { modules?: string[] }>(
+  elements: readonly Element[],
+  /** Each draft of an element file or a module, read. */
+  drafts: readonly IndexedFile[],
+  /** The files drafts delete. */
+  deleted: readonly string[] = [],
+): (Element | IndexedElement)[] {
+  const touched = new Set([...drafts.map((file) => file.path), ...deleted]);
+  if (touched.size === 0) return [...elements];
+  // The modules that provided a class on the branch: its file read again from its draft keeps
+  // those no draft changes.
+  const before = new Map<string, string[]>();
+  for (const element of elements) {
+    const place = placeOfElement(element);
+    if (place !== undefined && touched.has(element.path) && element.modules) {
+      before.set(place, element.modules);
+    }
+  }
+  // What the modules the drafts change provide, by place.
+  const provided = new Map<string, string[]>();
+  for (const file of drafts) {
+    for (const module of file.modules) {
+      for (const provider of module.providers) {
+        const place = placeOf(file.path, provider);
+        const listed = provided.get(place) ?? [];
+        if (!listed.includes(file.path)) provided.set(place, [...listed, file.path]);
+      }
+    }
+  }
+  const modulesOf = (element: { path: string; declaredAs?: string; modules?: string[] }) => {
+    const place = placeOfElement(element);
+    const own = touched.has(element.path)
+      ? place === undefined
+        ? undefined
+        : before.get(place)
+      : element.modules;
+    const modules = [
+      ...(own ?? []).filter((module) => !touched.has(module)),
+      ...(place === undefined ? [] : (provided.get(place) ?? [])),
+    ];
+    return modules.length > 0 ? { modules } : {};
+  };
+  const kept = elements.filter((element) => !touched.has(element.path));
+  const read = drafts.flatMap((file) => file.elements);
+  const found: readonly KnownElement[] = [...kept, ...read];
+  const events = new Map(
+    found.flatMap((element) => {
+      const place = placeOfElement(element);
+      return element.kind === "event" && place !== undefined ? [[place, element.name]] : [];
+    }),
+  );
+  return [
+    ...kept.map((element) => {
+      if (element.kind !== "function" && element.kind !== "workflow") return element;
+      const { modules: _was, ...rest } = element;
+      return { ...rest, ...modulesOf(element) } as Element;
+    }),
+    ...read.map((element): IndexedElement => {
+      if (element.kind === "function") {
+        const { modules: _was, ...rest } = element;
+        return { ...rest, ...modulesOf(element) };
+      }
+      if (element.kind !== "workflow") return element;
+      const { modules: _was, ...resolved } = resolveWorkflow(element, found);
+      const { trigger } = resolved;
+      const event =
+        trigger.type === "event" && trigger.event === undefined && trigger.reference
+          ? events.get(placeOf(element.path, trigger.reference))
+          : undefined;
+      return {
+        ...resolved,
+        trigger:
+          trigger.type === "event" && event !== undefined ? { ...trigger, event } : { ...trigger },
+        ...modulesOf(element),
+      };
+    }),
+  ];
 }

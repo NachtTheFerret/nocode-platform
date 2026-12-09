@@ -251,7 +251,9 @@ function ChecksState({ projectId, branch }: { projectId: string; branch: string 
             <p className="text-muted-foreground">Lecture…</p>
           )
         ) : latest === undefined ? (
-          <Quiet>Pas encore lancées : « Vérifier », dans l'explorateur, les lance.</Quiet>
+          <Quiet>
+            Pas encore lancées : « Vérifier » les lance, sous « Non vérifiée » en haut de la page.
+          </Quiet>
         ) : (
           <JobLine
             job={latest}

@@ -1,7 +1,17 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, CircleX, LoaderCircle, Play, RefreshCw } from "lucide-react";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import {
+  CircleCheck,
+  CircleX,
+  Database,
+  ListChecks,
+  LoaderCircle,
+  Play,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
+import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
 
 import {
   getListJobsQueryKey,
@@ -11,10 +21,12 @@ import {
 } from "#src/api/generated/api";
 import type { Job } from "#src/api/generated/api.schemas";
 import { Loading } from "#src/components/load-state";
+import { badgeClassName, type Tone } from "#src/components/project-status";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
+import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
 import { cn } from "#src/lib/utils";
 
@@ -47,16 +59,20 @@ export function JobDialog({
   open,
   onOpenChange,
   title,
+  finalFocus,
 }: {
   job: Job;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: ReactNode;
+  /** What takes the focus once it closes, when what opened it is gone. */
+  finalFocus?: RefObject<HTMLElement | null>;
 }) {
   return (
     <DialogShell
       open={open}
       onOpenChange={onOpenChange}
+      finalFocus={finalFocus}
       className="flex max-h-[min(calc(100dvh-2rem),48rem)] w-[min(calc(100vw-2rem),56rem)] max-w-none flex-col gap-3 p-5"
     >
       <Dialog.Title className="text-base font-semibold">{title}</Dialog.Title>
@@ -101,8 +117,66 @@ export function JobDialog({
 }
 
 /**
- * The checks of the branch, the CI of the tool (ADR 0019): the latest job, read again while it
- * runs; its steps and what they wrote in a dialog; a button to run them again.
+ * A badge of the header for a job of the branch, beside the state of the project and with its
+ * look (the owner's ask of 2026-12-09: the explorer keeps nothing under « Changements »): an icon
+ * alone when all is well, an icon and a word otherwise, the whole sentence on hover and in its
+ * name. What it says in full, and what acts on it, opens under it.
+ */
+function JobBadge({
+  tone,
+  icon,
+  word,
+  message,
+  label,
+  open,
+  onOpenChange,
+  trigger,
+  className,
+  children,
+}: {
+  tone: Tone;
+  icon: ReactNode;
+  /** A word or two, shown unless all is well: the start of `message`, which names the badge. */
+  word?: string | undefined;
+  message: string;
+  /** The name of what opens under it. */
+  label: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger: RefObject<HTMLButtonElement | null>;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <PopoverRoot open={open} onOpenChange={onOpenChange}>
+      <Popover.Trigger
+        ref={trigger}
+        title={message}
+        aria-label={message}
+        className={badgeClassName(tone, word !== undefined)}
+      >
+        {icon}
+        {word !== undefined && <span>{word}</span>}
+      </Popover.Trigger>
+      <PopoverPopup
+        label={label}
+        align="end"
+        className={cn("flex max-w-[calc(100vw-2rem)] flex-col gap-2 p-3 text-xs", className)}
+      >
+        {children}
+      </PopoverPopup>
+    </PopoverRoot>
+  );
+}
+
+/** The step a job is at, as a sentence ends with it. */
+const stepAt = (job: Job) =>
+  STEP_NAMES[job.steps.find((step) => step.status === "running")?.name ?? "checkout"].toLowerCase();
+
+/**
+ * The checks of the branch, the CI of the tool (ADR 0019), in the header of the editor: the
+ * latest job, read again while it runs; under its badge, its state, a button to run them again,
+ * and its steps with what they wrote in a dialog.
  */
 export function ChecksStatus({ projectId, branch }: { projectId: string; branch: string }) {
   const queryClient = useQueryClient();
@@ -116,6 +190,8 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
     },
   );
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [failure, setFailure] = useState<string>();
   const [starting, setStarting] = useState(false);
   const latest = jobs.data?.jobs[0];
@@ -138,90 +214,148 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
   const failedStep = latest?.steps.find((step) => step.status === "failed");
   // The jobs first: a later read that fails keeps them. Without them, reading or failed is not
   // « none ».
-  if (jobs.data === undefined) {
-    return (
-      <div className="flex flex-col gap-1 text-xs">
-        {jobs.isPending ? (
-          <Loading>Lecture des vérifications…</Loading>
+  const badge: { tone: Tone; icon: ReactNode; word?: string; message: string } =
+    jobs.data === undefined
+      ? jobs.isPending
+        ? {
+            tone: "neutral",
+            icon: <LoaderCircle aria-hidden className="animate-spin" />,
+            message: "Lecture des vérifications…",
+          }
+        : {
+            tone: "warning",
+            icon: <TriangleAlert aria-hidden />,
+            word: "Vérifications illisibles",
+            message: `Vérifications illisibles : ${repositoryRefusal(jobs.error)}`,
+          }
+      : latest === undefined
+        ? {
+            tone: "neutral",
+            icon: <ListChecks aria-hidden />,
+            word: "Non vérifiée",
+            message: "Non vérifiée : aucune vérification sur cette branche.",
+          }
+        : running(latest)
+          ? {
+              tone: "neutral",
+              icon: <LoaderCircle aria-hidden className="animate-spin" />,
+              word: "Vérifications en cours",
+              message: `Vérifications en cours : ${stepAt(latest)}`,
+            }
+          : latest.status === "passed"
+            ? {
+                tone: "ok",
+                icon: <ListChecks aria-hidden />,
+                message: "Vérifications réussies",
+              }
+            : {
+                tone: "danger",
+                icon: <CircleX aria-hidden />,
+                word: "Vérifications en échec",
+                message: `Vérifications en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
+              };
+  return (
+    <>
+      <JobBadge
+        {...badge}
+        label={`Vérifications de la branche ${branch}`}
+        open={shown}
+        onOpenChange={setShown}
+        trigger={trigger}
+        className="w-80"
+      >
+        {jobs.data === undefined ? (
+          jobs.isPending ? (
+            <Loading>Lecture des vérifications…</Loading>
+          ) : (
+            <>
+              <p className="text-destructive">
+                Les vérifications n'ont pas pu se lire. {repositoryRefusal(jobs.error)}
+              </p>
+              <div className="flex gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-1.5 text-xs"
+                  onClick={() => void jobs.refetch()}
+                >
+                  <RefreshCw aria-hidden /> Réessayer
+                </Button>
+              </div>
+            </>
+          )
         ) : (
           <>
-            <p className="text-destructive">
-              Les vérifications n'ont pas pu se lire. {repositoryRefusal(jobs.error)}
-            </p>
+            <div className="flex items-center gap-1.5">
+              {latest === undefined ? (
+                <span className="text-muted-foreground">
+                  Aucune vérification sur cette branche.
+                </span>
+              ) : running(latest) ? (
+                <>
+                  <LoaderCircle
+                    aria-hidden
+                    className="size-3.5 animate-spin text-muted-foreground"
+                  />
+                  <span>Vérifications en cours : {stepAt(latest)}</span>
+                </>
+              ) : latest.status === "passed" ? (
+                <>
+                  <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
+                  <span>
+                    Vérifications réussies <Time value={latest.endedAt} />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <CircleX aria-hidden className="size-3.5 text-destructive" />
+                  <span>
+                    Vérifications en échec
+                    {failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}
+                  </span>
+                </>
+              )}
+            </div>
             <div className="flex gap-1">
+              {latest !== undefined && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-1.5 text-xs"
+                  onClick={() => {
+                    setShown(false);
+                    setOpen(true);
+                  }}
+                >
+                  Voir le détail
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
                 className="h-6 px-1.5 text-xs"
-                onClick={() => void jobs.refetch()}
+                disabled={starting || running(latest)}
+                onClick={() => void run()}
               >
-                <RefreshCw aria-hidden /> Réessayer
+                <Play aria-hidden /> {latest === undefined ? "Vérifier" : "Relancer"}
               </Button>
             </div>
+            {failure !== undefined && <p className="text-destructive">{failure}</p>}
           </>
         )}
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-1 text-xs">
-      <div className="flex items-center gap-1.5">
-        {latest === undefined ? (
-          <span className="text-muted-foreground">Aucune vérification sur cette branche.</span>
-        ) : running(latest) ? (
-          <>
-            <LoaderCircle aria-hidden className="size-3.5 animate-spin text-muted-foreground" />
-            <span role="status">
-              Vérifications en cours :{" "}
-              {STEP_NAMES[
-                latest.steps.find((step) => step.status === "running")?.name ?? "checkout"
-              ].toLowerCase()}
-            </span>
-          </>
-        ) : latest.status === "passed" ? (
-          <>
-            <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
-            <span>
-              Vérifications réussies <Time value={latest.endedAt} />
-            </span>
-          </>
-        ) : (
-          <>
-            <CircleX aria-hidden className="size-3.5 text-destructive" />
-            <span>
-              Vérifications en échec
-              {failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}
-            </span>
-          </>
-        )}
-      </div>
-      <div className="flex gap-1">
-        {latest !== undefined && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 px-1.5 text-xs"
-            onClick={() => setOpen(true)}
-          >
-            Voir le détail
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 px-1.5 text-xs"
-          disabled={starting || running(latest)}
-          onClick={() => void run()}
-        >
-          <Play aria-hidden /> {latest === undefined ? "Vérifier" : "Relancer"}
-        </Button>
-      </div>
-      {failure !== undefined && <p className="text-destructive">{failure}</p>}
+      </JobBadge>
+      {/* Said as it runs, the popover closed too, as the line in the explorer said it. */}
+      {latest !== undefined && running(latest) && (
+        <span role="status" className="sr-only">
+          Vérifications en cours : {stepAt(latest)}
+        </span>
+      )}
       {latest !== undefined && (
         <JobDialog
           job={latest}
           open={open}
           onOpenChange={setOpen}
+          finalFocus={trigger}
           title={
             <>
               Vérifications de <code className="font-mono">{branch}</code>
@@ -229,7 +363,7 @@ export function ChecksStatus({ projectId, branch }: { projectId: string; branch:
           }
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -411,9 +545,10 @@ const latestMigration = (jobs: { jobs: Job[] } | undefined) =>
 
 /**
  * The latest migration of the tables of the branch, which the tool writes and commits after a
- * commit that changed them: said once there is one. drizzle-kit asks nothing there, so a change
- * it cannot tell a rename from is refused: its questions are answered here, or, when the executor
- * could not read them, the line says to write it on a developer's machine.
+ * commit that changed them, in the header of the editor once there is one. drizzle-kit asks
+ * nothing there, so a change it cannot tell a rename from is refused: its questions are answered
+ * under its badge, or, when the executor could not read them, it says to write it on a
+ * developer's machine.
  */
 export function MigrationsStatus({ projectId, branch }: { projectId: string; branch: string }) {
   const jobs = useListJobs(
@@ -427,10 +562,12 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
   );
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string>();
   const latest = latestMigration(jobs.data);
-  // Nothing before the first one. A read that fails says nothing either: the checks above read
+  // Nothing before the first one. A read that fails says nothing either: the checks beside read
   // the same route of the executor, and say it.
   if (latest === undefined) return null;
   const refused = migrationRefusal(latest);
@@ -453,90 +590,138 @@ export function MigrationsStatus({ projectId, branch }: { projectId: string; bra
   const commit = /^Commit ([0-9a-f]{7,40})/m.exec(
     latest.steps.find((step) => step.name === "commit")?.output ?? "",
   )?.[1];
+  const badge: { tone: Tone; icon: ReactNode; word?: string; message: string } = running(latest)
+    ? {
+        tone: "neutral",
+        icon: <LoaderCircle aria-hidden className="animate-spin" />,
+        word: "Migration en cours",
+        message: `Migration en cours : ${stepAt(latest)}`,
+      }
+    : latest.status === "passed"
+      ? {
+          tone: "ok",
+          icon: <Database aria-hidden />,
+          message:
+            commit === undefined
+              ? "Base à jour : aucune migration à écrire"
+              : `Migration de la base commitée : ${commit.slice(0, 7)}`,
+        }
+      : refused
+        ? {
+            tone: "warning",
+            icon: <TriangleAlert aria-hidden />,
+            word: "Migration refusée",
+            message: "Migration refusée : renommages ou ajouts à préciser",
+          }
+        : {
+            tone: "danger",
+            icon: <CircleX aria-hidden />,
+            word: "Migration en échec",
+            message: `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`,
+          };
   return (
-    <div className="flex flex-col gap-1 text-xs">
-      <div className="flex items-center gap-1.5">
-        {running(latest) ? (
-          <>
-            <LoaderCircle aria-hidden className="size-3.5 animate-spin text-muted-foreground" />
-            <span role="status">
-              Migration de la base en cours :{" "}
-              {STEP_NAMES[
-                latest.steps.find((step) => step.status === "running")?.name ?? "checkout"
-              ].toLowerCase()}
-            </span>
-          </>
-        ) : latest.status === "passed" ? (
-          <>
-            <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
-            <span>
-              {commit === undefined ? (
-                "Base à jour : aucune migration à écrire"
+    <>
+      <JobBadge
+        {...badge}
+        label={`Migration de la branche ${branch}`}
+        open={shown}
+        onOpenChange={setShown}
+        trigger={trigger}
+        className="w-96"
+      >
+        <div className="flex items-center gap-1.5">
+          {running(latest) ? (
+            <>
+              <LoaderCircle aria-hidden className="size-3.5 animate-spin text-muted-foreground" />
+              <span>Migration de la base en cours : {stepAt(latest)}</span>
+            </>
+          ) : latest.status === "passed" ? (
+            <>
+              <CircleCheck aria-hidden className="size-3.5 text-status-completed" />
+              <span>
+                {commit === undefined ? (
+                  "Base à jour : aucune migration à écrire"
+                ) : (
+                  <>
+                    Migration de la base commitée :{" "}
+                    <code className="font-mono">{commit.slice(0, 7)}</code>
+                  </>
+                )}{" "}
+                <Time value={latest.endedAt} />
+              </span>
+            </>
+          ) : (
+            <>
+              {/* Refused waits for an answer, as its badge says: not a failure. */}
+              {refused ? (
+                <TriangleAlert aria-hidden className="size-3.5 text-status-waiting" />
               ) : (
-                <>
-                  Migration de la base commitée :{" "}
-                  <code className="font-mono">{commit.slice(0, 7)}</code>
-                </>
-              )}{" "}
-              <Time value={latest.endedAt} />
-            </span>
-          </>
-        ) : (
-          <>
-            <CircleX aria-hidden className="size-3.5 text-destructive" />
-            <span>
-              {refused
-                ? "Migration refusée"
-                : `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`}
-            </span>
-          </>
-        )}
-      </div>
-      {refused &&
-        (questions.length > 0 ? (
-          <MigrationAnswers key={latest.id} projectId={projectId} branch={branch} job={latest} />
-        ) : (
-          <p className="text-muted-foreground">
-            drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts
-            {refused.length > 0 ? ` : ${refused.join(", ")}` : ""}. Écrivez cette migration sur
-            votre poste (<code className="font-mono">pnpm --filter @repo/db db:generate</code>),
-            puis commitez-la.
-          </p>
-        ))}
-      <div className="flex gap-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 px-1.5 text-xs"
-          aria-label="Voir le détail de la migration"
-          onClick={() => setOpen(true)}
-        >
-          Voir le détail
-        </Button>
-        {latest.status === "failed" && questions.length === 0 && (
+                <CircleX aria-hidden className="size-3.5 text-destructive" />
+              )}
+              <span>
+                {refused
+                  ? "Migration refusée"
+                  : `Migration en échec${failedStep ? ` : ${STEP_NAMES[failedStep.name].toLowerCase()}` : ""}`}
+              </span>
+            </>
+          )}
+        </div>
+        {refused &&
+          (questions.length > 0 ? (
+            <MigrationAnswers key={latest.id} projectId={projectId} branch={branch} job={latest} />
+          ) : (
+            <p className="text-muted-foreground">
+              drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts
+              {refused.length > 0 ? ` : ${refused.join(", ")}` : ""}. Écrivez cette migration sur
+              votre poste (<code className="font-mono">pnpm --filter @repo/db db:generate</code>),
+              puis commitez-la.
+            </p>
+          ))}
+        <div className="flex gap-1">
           <Button
             variant="ghost"
             size="sm"
             className="h-6 px-1.5 text-xs"
-            aria-label="Relancer la migration"
-            disabled={starting}
-            onClick={() => void runAgain()}
+            aria-label="Voir le détail de la migration"
+            onClick={() => {
+              setShown(false);
+              setOpen(true);
+            }}
           >
-            <Play aria-hidden /> Relancer
+            Voir le détail
           </Button>
-        )}
-      </div>
-      {failure !== undefined && <p className="text-destructive">{failure}</p>}
+          {latest.status === "failed" && questions.length === 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-xs"
+              aria-label="Relancer la migration"
+              disabled={starting}
+              onClick={() => void runAgain()}
+            >
+              <Play aria-hidden /> Relancer
+            </Button>
+          )}
+        </div>
+        {failure !== undefined && <p className="text-destructive">{failure}</p>}
+      </JobBadge>
+      {/* Said as it runs, the popover closed too, as the line in the explorer said it. */}
+      {running(latest) && (
+        <span role="status" className="sr-only">
+          Migration de la base en cours : {stepAt(latest)}
+        </span>
+      )}
       <JobDialog
         job={latest}
         open={open}
         onOpenChange={setOpen}
+        finalFocus={trigger}
         title={
           <>
             Migration de la base sur <code className="font-mono">{branch}</code>
           </>
         }
       />
-    </div>
+    </>
   );
 }

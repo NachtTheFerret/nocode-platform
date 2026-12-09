@@ -2,6 +2,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useQueryClient } from "@tanstack/react-query";
 import { GitCommitHorizontal, Plus } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import {
   deleteRepositoryFile,
@@ -96,6 +97,7 @@ export function EditorWorkspace({
   onClose,
   onArrived,
   onBranch,
+  statusSlot,
 }: {
   project: Project;
   repository: Repository;
@@ -111,6 +113,11 @@ export function EditorWorkspace({
   /** The caret went to `at`. */
   onArrived?: () => void;
   onBranch: (branch: string) => void;
+  /**
+   * Where the header of the page shows the state of the branch, beside that of the project: its
+   * checks and its migration (the owner's ask of 2026-12-09, the explorer kept to its files).
+   */
+  statusSlot?: HTMLElement | null | undefined;
 }) {
   const drafts = useListDrafts(project.id, { branch }, { query: { staleTime: 10_000 } });
   const queryClient = useQueryClient();
@@ -352,6 +359,18 @@ export function EditorWorkspace({
           : { gridTemplateColumns: `${explorerWidth.width}px minmax(0, 1fr)` }
       }
     >
+      {statusSlot &&
+        createPortal(
+          <div
+            role="group"
+            aria-label={`État de la branche ${branch}`}
+            className="flex shrink-0 items-center gap-1.5 pointer-coarse:gap-3"
+          >
+            <ChecksStatus projectId={project.id} branch={branch} />
+            <MigrationsStatus projectId={project.id} branch={branch} />
+          </div>,
+          statusSlot,
+        )}
       <nav aria-label="Explorateur" className="relative flex min-h-0 flex-col border-r">
         <DrawerEdge
           label="Largeur de l'explorateur"
@@ -383,8 +402,6 @@ export function EditorWorkspace({
           >
             <GitCommitHorizontal aria-hidden /> Changements · {list.length}
           </Button>
-          <ChecksStatus projectId={project.id} branch={branch} />
-          <MigrationsStatus projectId={project.id} branch={branch} />
           {drafts.isError && !paneSaysIt && (
             <p className="text-xs text-destructive">{draftsFailed}</p>
           )}

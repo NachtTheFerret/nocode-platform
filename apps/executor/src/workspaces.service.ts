@@ -989,8 +989,9 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         VALKEY_PREFIX: name,
         ADMIN_API_KEY: app.adminKey,
         // Dev is the environment the tool deploys to try a branch: its rows are written from the
-        // console, as in development, though it runs built.
+        // console, and its test mode is open, as in development, though it runs built.
         ADMIN_DATA_WRITES: "on",
+        ADMIN_TEST_MODE: "on",
         NODE_OPTIONS: "--max-old-space-size=512 --enable-source-maps",
       };
       // The executor's own Node: the version of the tool, which the projects ask for too.

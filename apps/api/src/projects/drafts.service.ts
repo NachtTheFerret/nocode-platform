@@ -9,6 +9,7 @@ import {
   type DraftSummary,
   MAX_DRAFT_LENGTH,
   type MigrationHint,
+  type deleteFileSchema,
   type moveDraftSchema,
   type RepositorySearch,
   type saveDraftSchema,
@@ -383,6 +384,40 @@ export class DraftsService {
       // The files whose imports name it at its new place.
       const saved = await this.rewriteIn(tx, projectId, branch, rewrites, shaOf);
       return { from: left, to: moved, rewritten: saved };
+    });
+  }
+
+  /**
+   * Deletes a file as a draft (F-deplacer), all or none: from the head, or, not on the branch, its
+   * draft given up; a draft that changed it gives way to the deletion. With it, the files that
+   * listed it, as the editor wrote them again without it, saved as {@link move} saves the files it
+   * rewrote. A file that is not there, or that a draft deletes already, is not found.
+   */
+  async deleteFile(projectId: string, body: z.output<typeof deleteFileSchema>) {
+    await this.repositories.existing(projectId);
+    await this.refuseProtected(projectId, body.branch);
+    const { branch, path, rewrites } = body;
+    const status = await this.executor.status(projectId, {
+      branch,
+      paths: [path, ...rewrites.map((rewrite) => rewrite.path)],
+    });
+    const shaOf = (file: string) => status.files.find((one) => one.path === file)?.sha ?? null;
+    const sha = shaOf(path);
+    return this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(draftsTable)
+        .where(this.where(projectId, branch, path))
+        .for("update");
+      if (row?.content === null) {
+        throw new ExecutorError(404, "not_found", `${path} is deleted by a draft on ${branch}`);
+      }
+      if (!row && sha === null) {
+        throw new ExecutorError(404, "not_found", `No file ${path} on ${branch}`);
+      }
+      const file = await this.deleteIn(tx, projectId, branch, path, status.head, sha);
+      const rewritten = await this.rewriteIn(tx, projectId, branch, rewrites, shaOf);
+      return { file, rewritten };
     });
   }
 

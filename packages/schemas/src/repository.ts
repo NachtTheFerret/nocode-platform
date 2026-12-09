@@ -357,6 +357,29 @@ export const moveDraftSchema = z
     { message: "Chaque fichier une fois, sans celui déplacé", path: ["rewrites"] },
   );
 
+/**
+ * A file deleted in the editor as a draft (F-deplacer, the owner's ask of 2026-12-09), with what
+ * creating its element wrote in other files taken out of them, as the editor wrote them again:
+ * all or none. A deletion the other way is « Garder le fichier ».
+ */
+export const deleteFileSchema = z
+  .object({
+    branch: branchNameSchema,
+    path: repositoryPathSchema,
+    /**
+     * The other files that listed it, without it: saved with the deletion, each from what it was
+     * read at. One that comes back to the text the branch has at its head has no draft any more.
+     */
+    rewrites: rewritesSchema,
+  })
+  .refine(
+    ({ path, rewrites }) => {
+      const paths = rewrites.map((rewrite) => rewrite.path);
+      return new Set([path, ...paths]).size === paths.length + 1;
+    },
+    { message: "Chaque fichier une fois, sans celui supprimé", path: ["rewrites"] },
+  );
+
 export const draftKindSchema = z.enum(["added", "modified", "deleted"]);
 
 export const draftSummarySchema = z.object({
@@ -401,6 +424,15 @@ export const savedDraftsSchema = z.object({ drafts: z.array(draftSchema) });
 export const movedDraftsSchema = z.object({
   from: draftSchema.nullable(),
   to: draftSchema.nullable(),
+  rewritten: z.array(z.object({ path: z.string(), draft: draftSchema.nullable() })),
+});
+
+/**
+ * The draft of a file deleted, null when only a draft added it and that draft is given up; those
+ * of the files that listed it, in the order given, null for one back to its file.
+ */
+export const deletedFileSchema = z.object({
+  file: draftSchema.nullable(),
   rewritten: z.array(z.object({ path: z.string(), draft: draftSchema.nullable() })),
 });
 

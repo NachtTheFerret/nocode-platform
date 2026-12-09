@@ -1,37 +1,46 @@
 import { useState } from "react";
 
+import type { TestEmissionsEmissionsItem as Emission } from "#src/api/generated/api.schemas";
 import { Time } from "#src/components/time";
 import { PageTabs } from "#src/components/ui/page-tabs";
-import { type AdminEmission, type LocalPlace, sentIds } from "#src/lib/local/test-mode";
+import { sentIds, type TestedEnvironment } from "#src/lib/test-mode";
 
 /** Where an emission comes from, as the test mode says it. */
-function directionOf(emission: AdminEmission, sent: Set<string>) {
+function directionOf(emission: Emission, sent: Set<string>) {
   if (sent.has(emission.id)) {
     return "envoyé par vous";
   }
   return emission.sourceRunId === null ? "reçu" : "émis";
 }
 
-/** The emissions of Local, oldest first, as its runs and its routes made them. */
+/** Why the emissions could not be read: in a sentence, then what the project or the tool said. */
+export interface EmissionsFailure {
+  summary: string;
+  reason: string;
+}
+
+/** The emissions of the environment tested, oldest first, as its runs and its routes made them. */
 function EventsPanel({
-  place,
+  tested,
   emissions,
   failure,
 }: {
-  place: LocalPlace;
-  emissions: AdminEmission[] | undefined;
-  failure: string | undefined;
+  tested: TestedEnvironment;
+  emissions: Emission[] | undefined;
+  failure: EmissionsFailure | undefined;
 }) {
-  const sent = sentIds(place.environmentId);
+  const sent = sentIds(tested.environmentId);
   return (
     <div className="flex flex-col gap-2 text-sm">
       <p className="text-muted-foreground">
-        Les émissions de votre projet local. Elles restent dans Local : aucune ne part vers Dev,
-        Staging ou Production.
+        Les émissions de {tested.local ? "votre projet local" : tested.name}. Elles restent dans{" "}
+        {tested.name}
+        {tested.others.length > 0 && ` : aucune ne part vers ${listOf(tested.others)}`}.
       </p>
       {failure !== undefined && (
         <p role="alert" className="text-destructive">
-          {failure}
+          <span>{failure.summary}</span>
+          {failure.reason !== "" && <span> {failure.reason}</span>}
         </p>
       )}
       {emissions === undefined ? null : emissions.length === 0 ? (
@@ -79,15 +88,20 @@ function EventsPanel({
 
 type DockTab = "events" | "logs";
 
-/** The bottom of the test mode: the emissions of Local, and its logs (later). */
+/** « Dev, Staging ou Production ». */
+function listOf(names: string[]) {
+  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} ou ${names.at(-1)!}`;
+}
+
+/** The bottom of the test mode: the emissions of the environment tested, and its logs (later). */
 export function TestDock({
-  place,
+  tested,
   emissions,
   emissionsFailure,
 }: {
-  place: LocalPlace;
-  emissions: AdminEmission[] | undefined;
-  emissionsFailure: string | undefined;
+  tested: TestedEnvironment;
+  emissions: Emission[] | undefined;
+  emissionsFailure: EmissionsFailure | undefined;
 }) {
   const [tab, setTab] = useState<DockTab>("events");
   return (
@@ -101,14 +115,16 @@ export function TestDock({
             value: "events",
             label: "Événements",
             count: emissions?.length,
-            content: <EventsPanel place={place} emissions={emissions} failure={emissionsFailure} />,
+            content: (
+              <EventsPanel tested={tested} emissions={emissions} failure={emissionsFailure} />
+            ),
           },
           {
             value: "logs",
             label: "Journaux",
             content: (
               <p className="text-sm text-muted-foreground">
-                Plus tard : les journaux de chaque application de Local, en direct.
+                Plus tard : les journaux de chaque application de {tested.name}, en direct.
               </p>
             ),
           },

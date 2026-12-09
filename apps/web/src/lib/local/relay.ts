@@ -1,4 +1,5 @@
 import {
+  ADMIN_TIMEOUT_MS,
   AdminReader,
   type AdminTarget,
   type Answer,
@@ -12,6 +13,7 @@ import {
   requestOf,
   routesOf,
   type Sent,
+  TEST_TIMEOUT_MS,
 } from "@repo/environment-reader";
 // The relay of the browser (ADR 0020): the routes of an environment the browser reads, Local,
 // answered here as the API of the tool answers them for the others, by the same reader
@@ -28,6 +30,9 @@ import {
   adminRunsSchema,
   adminStepSchema,
   adminTablesSchema,
+  adminTestAnswerSchema,
+  adminTestCreatedSchema,
+  adminTestEmissionsSchema,
   deleteRowsSchema,
   type EnvironmentHealth,
   insertRowSchema,
@@ -35,6 +40,12 @@ import {
   RUN_SORTS,
   runConditionsSchema,
   tableNameSchema,
+  testBreakpointsSchema,
+  testEmissionsQuerySchema,
+  testEmitEventSchema,
+  testRequestSchema,
+  testResumeRunSchema,
+  testStartRunSchema,
   updateRowSchema,
 } from "@repo/schemas";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
@@ -227,7 +238,7 @@ async function transport(target: AdminTarget, url: URL, sent?: Sent): Promise<An
     throw new EnvironmentError(
       "unreachable",
       isTimeout(error)
-        ? `${target.url} did not answer within 5 s`
+        ? `${target.url} did not answer within ${(sent?.timeoutMs ?? ADMIN_TIMEOUT_MS) / 1000} s`
         : `${target.url} cannot be reached from this browser: the project is not started, or the browser refused to reach this machine`,
     );
   }
@@ -245,6 +256,9 @@ const admin = new AdminReader({ transport, lost: (error) => error instanceof Typ
 
 const reader = new EnvironmentReader({
   admin,
+  // The environments of this relay are those this browser reads, Local: its test mode is driven
+  // from here, as the API of the tool drives Dev's.
+  testable: () => true,
   deployed: ({ environmentId }) => {
     const local = registry.get(environmentId);
     if (!local) {
@@ -354,7 +368,9 @@ function answerOf(error: unknown) {
     return json(error.status, {
       statusCode: error.status,
       message: error.message,
-      error: { 403: "Forbidden", 404: "Not Found" }[error.status as number] ?? "Bad Request",
+      error:
+        { 403: "Forbidden", 404: "Not Found", 409: "Conflict" }[error.status as number] ??
+        "Bad Request",
     });
   }
   if (error instanceof z.ZodError) {
@@ -365,6 +381,123 @@ function answerOf(error: unknown) {
 
 const ROUTE =
   /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes|tables|tables\/([^/]+)\/rows)$/;
+
+/** The routes of the test mode of an API (`TestModeController` of the API of the tool). */
+const TEST_ROUTE =
+  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/applications\/([0-9a-f-]{36})\/test\/(breakpoints|runs|runs\/([0-9a-f-]{36})\/(resume|advance)|events|reset|request)$/;
+
+/**
+ * A route of the test mode of an API of Local, as the API of the tool answers it for Dev: the
+ * body or the query checked first, then sent once to the app (EnvironmentReader.test), a write
+ * with the time a route of the app has.
+ */
+async function testAnswer(
+  params: { projectId: string; environmentId: string },
+  applicationId: string,
+  method: string,
+  route: string,
+  query: Record<string, string>,
+  body: RequestInit["body"],
+) {
+  const call = <T>(fn: (target: AdminTarget) => Promise<T>) =>
+    reader.test(params, applicationId, fn);
+  const write = { timeoutMs: TEST_TIMEOUT_MS };
+  const run = /^runs\/([^/]+)\/(resume|advance)$/.exec(route);
+  switch (`${method} ${run ? `runs/:runId/${run[2]}` : route}`) {
+    case "GET breakpoints":
+      return json(
+        200,
+        await call((target) =>
+          admin.test(target, "breakpoints", { schema: testBreakpointsSchema }),
+        ),
+      );
+    case "PUT breakpoints": {
+      const given = testBreakpointsSchema.parse(jsonOf(body));
+      return json(
+        200,
+        await call((target) =>
+          admin.test(target, "breakpoints", {
+            method: "PUT",
+            body: given,
+            schema: testBreakpointsSchema,
+            ...write,
+          }),
+        ),
+      );
+    }
+    case "POST runs": {
+      const given = testStartRunSchema.parse(jsonOf(body));
+      return json(
+        201,
+        await call((target) =>
+          admin.test(target, "runs", {
+            method: "POST",
+            body: given,
+            schema: adminTestCreatedSchema,
+            ...write,
+          }),
+        ),
+      );
+    }
+    case "POST runs/:runId/resume": {
+      const given = testResumeRunSchema.parse(jsonOf(body) ?? {});
+      await call((target) => admin.test(target, route, { method: "POST", body: given, ...write }));
+      return new Response(null, { status: 204 });
+    }
+    case "POST runs/:runId/advance":
+      await call((target) => admin.test(target, route, { method: "POST", ...write }));
+      return new Response(null, { status: 204 });
+    case "GET events": {
+      const parsed = testEmissionsQuerySchema.parse(query);
+      return json(
+        200,
+        await call((target) =>
+          admin.test(target, "events", {
+            query: Object.fromEntries(
+              Object.entries(parsed).flatMap(([name, value]) =>
+                value === undefined ? [] : [[name, String(value)]],
+              ),
+            ),
+            schema: adminTestEmissionsSchema,
+          }),
+        ),
+      );
+    }
+    case "POST events": {
+      const given = testEmitEventSchema.parse(jsonOf(body));
+      return json(
+        201,
+        await call((target) =>
+          admin.test(target, "events", {
+            method: "POST",
+            body: given,
+            schema: adminTestCreatedSchema,
+            ...write,
+          }),
+        ),
+      );
+    }
+    case "POST reset":
+      await call((target) => admin.test(target, "reset", { method: "POST", ...write }));
+      return new Response(null, { status: 204 });
+    case "POST request": {
+      const given = testRequestSchema.parse(jsonOf(body));
+      return json(
+        200,
+        await call((target) =>
+          admin.test(target, "request", {
+            method: "POST",
+            body: given,
+            schema: adminTestAnswerSchema,
+            ...write,
+          }),
+        ),
+      );
+    }
+    default:
+      throw new RelayRefusal(404, `Cannot ${method} test/${route}`);
+  }
+}
 
 /** The writes of the rows of a table, and what each sends, as the API of the tool checks it. */
 const WRITES = {
@@ -416,17 +549,36 @@ async function written(
  * The answer to a request of the generated client, when it asks a route of an environment this
  * browser reads; undefined for any other, which the API of the tool answers. A route of an
  * environment asked before the relay has a list of the projects waits for it. Of the writes, only
- * those of the rows of a table are answered here.
+ * those of the rows of a table and those of the test mode are answered here.
  */
 export async function localAnswer(
   url: string,
   options: RequestInit,
 ): Promise<Response | undefined> {
   const method = (options.method ?? "GET").toUpperCase();
+  const address = new URL(url, window.location.origin);
+  const test = TEST_ROUTE.exec(address.pathname);
+  if (test) {
+    await listed(options.signal);
+    if (!registry.has(test[2]!)) {
+      return undefined;
+    }
+    try {
+      return await testAnswer(
+        { projectId: test[1]!, environmentId: test[2]! },
+        test[3]!,
+        method,
+        test[4]!,
+        Object.fromEntries(address.searchParams),
+        options.body,
+      );
+    } catch (error) {
+      return answerOf(error);
+    }
+  }
   if (method !== "GET" && !isWrite(method)) {
     return undefined;
   }
-  const address = new URL(url, window.location.origin);
   const match = ROUTE.exec(address.pathname);
   if (!match) {
     return undefined;

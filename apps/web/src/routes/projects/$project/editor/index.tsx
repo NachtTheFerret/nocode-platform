@@ -12,18 +12,20 @@ import { PageBody, PageTitle } from "#src/components/page-frame";
 import { HeaderAction, PageHeader, projectCrumb } from "#src/components/page-header";
 import { PageHeading } from "#src/components/page-heading";
 import { useLocalState } from "#src/components/project-status";
+import { useTestedEnvironment } from "#src/components/test-mode/test-mode";
 import { buttonVariants } from "#src/components/ui/button";
 import { InlineCode } from "#src/components/ui/inline-code";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { fileName } from "#src/lib/files";
 import { projectEditorLink, projectSettingsLink } from "#src/lib/links";
 import { useWide } from "#src/lib/media";
+import { testable, untestable } from "#src/lib/test-mode";
 
 export const Route = createFileRoute("/projects/$project/editor/")({
   validateSearch: z.object({
     branch: z.string().optional().catch(undefined),
     path: z.string().optional().catch(undefined),
-    /** The test mode: Local, driven from the editor (ADR 0020). */
+    /** The test mode: the environment of the console, Local or Dev, driven from the editor. */
     test: z.boolean().optional().catch(undefined),
     /** A workflow to open, by its slug: the file of its newest version in the branch. */
     workflow: z.string().optional().catch(undefined),
@@ -47,8 +49,20 @@ function EditorPage() {
   const search = Route.useSearch();
   const { projects, project, missing } = useProjectOf(params.project);
   const wide = useWide();
-  // The test mode runs on Local: off while Local does not answer. Leaving it never is.
-  const local = useLocalState(project, wide);
+  // The test mode runs on the environment of the console, Local or Dev (ADR 0020, revised on
+  // 2026-12-09): off elsewhere, and on a Local this browser has not linked or that does not answer.
+  // Leaving it never is.
+  const environment = useTestedEnvironment(project);
+  const local = useLocalState(project, wide && environment?.readByBrowser === true);
+  const why = !environment
+    ? "Ce projet n'a pas d'environnement à tester."
+    : !testable(environment)
+      ? untestable(environment)
+      : local.kind === "unlinked"
+        ? "Reliez votre projet local pour tester : ce navigateur n'a pas encore sa clé."
+        : local.kind === "off"
+          ? "Lancez Local (pnpm dev) pour tester."
+          : undefined;
   return (
     <>
       <PageTitle parts={[search.path ? fileName(search.path) : "Éditeur", project?.name]} />
@@ -57,7 +71,9 @@ function EditorPage() {
         crumbs={[
           projectCrumb(params.project, { project, missing }),
           { label: "Éditeur" },
-          ...(search.test ? [{ label: "Mode test" }] : []),
+          ...(search.test
+            ? [{ label: environment ? `Mode test · ${environment.name}` : "Mode test" }]
+            : []),
         ]}
         actions={
           project &&
@@ -70,11 +86,7 @@ function EditorPage() {
                 ...search,
                 test: search.test ? undefined : true,
               })}
-              unavailable={
-                !search.test && local.kind === "off"
-                  ? "Lancez Local (pnpm dev) pour tester."
-                  : undefined
-              }
+              unavailable={search.test ? undefined : why}
             />
           )
         }

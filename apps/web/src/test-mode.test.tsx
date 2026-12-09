@@ -8,6 +8,7 @@ import { getListProjectsMockHandler } from "#src/api/generated/api.msw";
 import type { AdminMeta, AdminRun, Project, Repository } from "#src/api/generated/api.schemas";
 import { forgetLocal } from "#src/lib/local/relay";
 import { POLL_MS } from "#src/lib/polling";
+import { PREFERENCES_KEY } from "#src/lib/preferences";
 import { PROBLEM } from "#src/lib/runs";
 import {
   engine,
@@ -77,12 +78,51 @@ const app: AdminApp = {
   events: [{ name: "order.created", label: "Commande créée" }],
 };
 
+/** Local in development: its test mode is open. */
 const localMeta: AdminMeta = {
   ...meta,
   revision: 5,
   features: [...meta.features, "meta.app", "app", "test"],
   app: { id: "api" },
+  test: true,
 };
+
+const DEV = "0198f0b2-0000-7000-8000-0000000000d1";
+
+/** Boutique with its Dev, which the executor runs: the environment of the console by default. */
+const withDev: Project = {
+  ...boutique,
+  environments: [
+    ...boutique.environments,
+    {
+      id: DEV,
+      slug: "dev",
+      name: "Dev",
+      icon: null,
+      color: null,
+      branch: "dev",
+      protected: false,
+      deployedByTool: true,
+      readByBrowser: false,
+      createdAt: "2026-11-10T09:02:00.000Z",
+      deployments: [
+        {
+          applicationId: MAIN_API,
+          url: "http://127.0.0.1:41000",
+          keySetAt: "2026-11-10T09:02:00.000Z",
+        },
+      ],
+    },
+  ],
+};
+
+/** The environment of the console the next page opens on: the last one visited in Boutique. */
+function lastVisited(environment: string) {
+  localStorage.setItem(
+    PREFERENCES_KEY,
+    JSON.stringify({ lastPlace: { project: "boutique", environment } }),
+  );
+}
 
 const sleeping: AdminRun = { ...run, workflow: "ship-order", status: "sleeping" };
 
@@ -206,13 +246,26 @@ beforeEach(() => {
 });
 
 describe("the test mode of the editor", () => {
-  it("says the project has no Local when it has none, and offers no way to add one", async () => {
-    worker.use(getListProjectsMockHandler({ projects: [project] }));
-    const screen = await renderApp(page);
+  it("has none on Production, which is tested as deployed: it says so, centred, and asks nothing", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    lastVisited("production");
+    const screen = await renderApp(page, { keepPreferences: true });
     await expect
-      .element(screen.getByText(/Ce projet n'a pas d'environnement Local\./))
+      .element(
+        screen
+          .getByRole("region", { name: "Mode test" })
+          .getByRole("heading", { name: "Mode test · Production" }),
+      )
       .toBeVisible();
-    await expect.element(screen.getByRole("link", { name: /Ajouter/ })).not.toBeInTheDocument();
+    await expect
+      .element(
+        screen.getByText(
+          "Production n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: /Émettre/ }).query()).toBeNull();
+    expect(asked).toEqual([]);
   });
 
   it("sends to the dashboard of Local to link it, until this browser has its key", async () => {
@@ -220,6 +273,17 @@ describe("the test mode of the editor", () => {
     await expect
       .element(screen.getByRole("link", { name: "Relier votre projet local" }))
       .toBeVisible();
+  });
+
+  it("says, centred, that the test mode of Local is not open when Local runs without it", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(http.get(`${ADMIN}/meta`, () => HttpResponse.json({ ...localMeta, test: false })));
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByText(/^Le mode test n'est pas ouvert dans Local : lancez le projet/))
+      .toBeVisible();
+    // Its routes are never called.
+    expect(asked).toEqual([]);
   });
 
   it("emits the event of a workflow, from the payload of its last emission, and says it sent it", async () => {
@@ -496,13 +560,149 @@ describe("Local in the state of the project, in the header of the editor", () =>
       .toHaveAttribute("href", "/projects/boutique/editor");
   });
 
-  it("says this browser has no key of Local yet, the way to its dashboard", async () => {
+  it("says this browser has no key of Local yet, the way to its dashboard; « Tester » says why", async () => {
     const screen = await renderApp(editor);
 
     const badge = statusOf(screen).getByRole("link", { name: /^Local non relié : / });
     await expect.element(badge).toHaveTextContent("Local non relié");
     await expect.element(badge).toHaveAttribute("href", "/projects/boutique/environments/local");
-    // The test mode itself says how to link it.
-    await expect.element(screen.getByRole("link", { name: "Tester" })).toBeVisible();
+    const test = screen.getByRole("button", { name: "Tester" });
+    await expect.element(test).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(test)
+      .toHaveAccessibleDescription(
+        "Reliez votre projet local pour tester : ce navigateur n'a pas encore sa clé.",
+      );
+  });
+
+  it("keeps « Tester » off on Production, and says why: it is tested as deployed", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    lastVisited("production");
+    const screen = await renderApp(editor, { keepPreferences: true });
+
+    const test = screen.getByRole("button", { name: "Tester" });
+    await expect.element(test).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(test)
+      .toHaveAccessibleDescription(
+        "Production n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.",
+      );
+    expect(screen.getByRole("link", { name: "Tester" }).query()).toBeNull();
+  });
+});
+
+describe("the test mode of Dev, through the tool", () => {
+  /** What the tool was asked of the test mode of Dev. */
+  let toDev: { method: string; path: string; body: unknown }[] = [];
+  let devEmissions: ReturnType<typeof emission>[] = [];
+  const devTest = `*/projects/:projectId/environments/${DEV}/applications/${MAIN_API}/test`;
+
+  beforeEach(() => {
+    toDev = [];
+    devEmissions = [emission("0198f0b2-0000-7000-8000-0000000000f1", 4, { order_id: "o-7" })];
+    worker.use(
+      getListProjectsMockHandler({ projects: [withDev] }),
+      http.get(`*/projects/:projectId/environments/${DEV}/plan`, () =>
+        HttpResponse.json({
+          applications: [
+            {
+              applicationId: MAIN_API,
+              source: "live",
+              readAt: "2026-12-09T10:00:00.000Z",
+              plan: app,
+            },
+          ],
+        }),
+      ),
+      http.get(`*/projects/:projectId/environments/${DEV}/runs`, () =>
+        HttpResponse.json({ runs: [], next: null }),
+      ),
+      http.all(`${devTest}/*`, async ({ request }) => {
+        const path = new URL(request.url).pathname.replace(/^.*\/test\//, "");
+        const body =
+          request.method === "GET" ? undefined : await request.json().catch(() => undefined);
+        toDev.push({ method: request.method, path, body });
+        if (path === "events" && request.method === "GET") {
+          return HttpResponse.json({ emissions: devEmissions, last: devEmissions.at(-1)?.seq });
+        }
+        if (path === "events") {
+          const sent = emission(
+            "0198f0b2-0000-7000-8000-0000000000f9",
+            9,
+            (body as { payload: unknown }).payload,
+          );
+          devEmissions = [...devEmissions, sent];
+          return HttpResponse.json({ id: sent.id }, { status: 201 });
+        }
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+  });
+
+  it("drives Dev through the tool, which the header says: « Mode test · Dev »", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("Mode test · Dev")).toBeVisible();
+
+    const field = screen.getByLabelText("Contenu de order.created");
+    await expect.element(field).toHaveValue(JSON.stringify({ order_id: "o-7" }, null, 2));
+    await screen.getByRole("button", { name: "Émettre order.created" }).click();
+
+    await expect
+      .poll(() => toDev.find((call) => call.path === "events" && call.method === "POST")?.body)
+      .toEqual({ event: "order.created", payload: { order_id: "o-7" } });
+    await expect.element(screen.getByRole("cell", { name: "envoyé par vous" })).toBeVisible();
+    await expect
+      .element(screen.getByText(/Elles restent dans Dev : aucune ne part vers Local/))
+      .toBeVisible();
+    // Local, which this browser reads, is not asked.
+    expect(asked).toEqual([]);
+  });
+
+  it("lets « Tester » open on Dev, whatever Local does", async () => {
+    worker.use(http.get(`${ADMIN}/*`, () => HttpResponse.error()));
+    const screen = await renderApp("/projects/boutique/editor");
+    await expect
+      .element(screen.getByRole("link", { name: "Tester" }))
+      .toHaveAttribute("href", "/projects/boutique/editor?test=true");
+  });
+
+  it("says, centred, that the test mode of Dev opens once Dev is deployed again, and the way there", async () => {
+    worker.use(
+      http.get(`${devTest}/events`, () =>
+        HttpResponse.json(
+          {
+            statusCode: 409,
+            message:
+              "The test mode is not open in this environment: a project opens it in development, or with ADMIN_TEST_MODE=on (Dev, once deployed again)",
+            error: "Conflict",
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByText(/^Le mode test de Dev n'est pas ouvert\. Redéployez Dev depuis/))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Ouvrir le tableau de bord de Dev" }))
+      .toHaveAttribute("href", "/projects/boutique/environments/dev");
+    expect(screen.getByRole("button", { name: /Émettre/ }).query()).toBeNull();
+  });
+
+  it("follows the environment chosen in the sidebar, and stays in the editor", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("Mode test · Dev")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Dev, environnement de la console" }).click();
+    await screen.getByRole("menuitem", { name: "Local" }).click();
+
+    await expect.element(screen.getByText("Mode test · Local")).toBeVisible();
+    await expect
+      .poll(() => asked.some((call) => call.path === "events" && call.method === "GET"))
+      .toBe(true);
+    expect(screen.router.state.location.href).toBe(page);
   });
 });

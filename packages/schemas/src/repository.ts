@@ -312,6 +312,22 @@ export const draftRefSchema = z.object({ branch: branchNameSchema, path: reposit
 export const MAX_REWRITES = 200;
 
 /**
+ * Files whose imports an editor wrote again for a change of another file, saved with it, all or
+ * none, each from what it was read at.
+ */
+const rewritesSchema = z
+  .array(
+    z.object({
+      path: repositoryPathSchema,
+      content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
+      base: objectIdSchema,
+      baseSha: objectIdSchema.nullable(),
+    }),
+  )
+  .max(MAX_REWRITES, `${MAX_REWRITES} fichiers au plus`)
+  .default([]);
+
+/**
  * A file moved or renamed in the editor (F-deplacer), as drafts: `to` gets the text of `from`,
  * which is deleted. The same move the other way undoes it.
  */
@@ -330,17 +346,7 @@ export const moveDraftSchema = z
      * with the move, all or none, each from what it was read at. One that comes back to the text
      * the branch has at its head, as the same move the other way makes it, has no draft any more.
      */
-    rewrites: z
-      .array(
-        z.object({
-          path: repositoryPathSchema,
-          content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
-          base: objectIdSchema,
-          baseSha: objectIdSchema.nullable(),
-        }),
-      )
-      .max(MAX_REWRITES, `${MAX_REWRITES} fichiers au plus`)
-      .default([]),
+    rewrites: rewritesSchema,
   })
   .refine((move) => move.from !== move.to, { message: "Un autre chemin", path: ["to"] })
   .refine(

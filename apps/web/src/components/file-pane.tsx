@@ -51,7 +51,6 @@ import {
   mergeDraft,
   saveDraft,
   useReadDraft,
-  useReadElementIndex,
   useReadRepositoryFile,
 } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Project } from "#src/api/generated/api.schemas";
@@ -65,6 +64,7 @@ import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
 import type { Constrain } from "#src/components/field-constraints";
 import type { AddField, EditField } from "#src/components/field-table";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
+import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { MarkdownPreview } from "#src/components/markdown-preview";
 import {
@@ -346,7 +346,8 @@ export function FilePane({
     file.data?.encoding === "binary" || draftBytes !== undefined || replaced !== undefined;
   // An element file says what it declares, read again from what it shows (ADR 0020); the index of
   // the branch names the event a trigger imports.
-  const index = useReadElementIndex(project.id, { branch }, { query: { staleTime: 30_000 } });
+  // Drafts included: what a creation just saved is known before its commit.
+  const index = useIndexWithDrafts(project.id, branch);
   const read = useElementFile(path, shown);
   // Once per reading: the marks of the code are drawn again only when the outline changes.
   const elementFile = useMemo(
@@ -564,6 +565,7 @@ export function FilePane({
                 from: "#src/" + element.path.slice(appSource.length).replace(/\.ts$/, ""),
                 fields: element.fields,
                 schema: element.schema,
+                path: element.path,
               },
             ]
           : [],
@@ -643,6 +645,7 @@ export function FilePane({
           local: declaredAs,
           from,
           field,
+          path: element.path,
         }));
       })
       .toSorted((a, b) => `${a.slug}.${a.method}`.localeCompare(`${b.slug}.${b.method}`));
@@ -664,10 +667,28 @@ export function FilePane({
           if (from === undefined) return [];
           const name = element.name ?? element.declaredAs;
           const columns = element.columns.map((column) => column.name);
-          return [{ name, local: element.declaredAs, from, columns }];
+          return [{ name, local: element.declaredAs, from, columns, path: element.path }];
         })
         .toSorted((a, b) => a.name.localeCompare(b.name)),
     [index.data, appSource],
+  );
+
+  // What the add menu creates when a part needs it (a table, an event, a function): beside the
+  // workflow, as the explorer would make it from its folder, its `workflows/` left; and the files
+  // the index reads elements of, for the menu to know when what it made is read.
+  const indexed = useMemo(
+    () => new Set((index.data?.elements ?? []).map((element) => element.path)),
+    [index.data],
+  );
+  const creatingHere = useMemo(
+    () =>
+      index.drafts && {
+        projectId: project.id,
+        branch,
+        folder: folderOf(path).replace(/\/workflows$/, ""),
+        drafts: index.drafts,
+      },
+    [index.drafts, project.id, branch, path],
   );
 
   // What the values of a part can refer to: the names of the file where it is, the fields of the
@@ -1350,7 +1371,8 @@ export function FilePane({
             <AddPartMenu
               open={visual.adding.open}
               onOpenChange={(open) => {
-                if (!open) visual.stopAdding();
+                if (open) visual.reopenAdding();
+                else visual.stopAdding();
               }}
               anchor={visual.adding.opener}
               where={visual.adding.where}
@@ -1358,6 +1380,8 @@ export function FilePane({
               tables={tables}
               workflows={workflows}
               functions={functions}
+              indexed={indexed}
+              create={creatingHere}
               // While it merges, adding waits, as for an edit on its way: no part is refused for
               // it, and no refusal stays once it ends.
               waiting={visual.editing || mergeLocked}

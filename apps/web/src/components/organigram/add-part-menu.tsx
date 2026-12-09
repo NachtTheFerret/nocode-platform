@@ -8,6 +8,7 @@ import {
   type LucideIcon,
   Moon,
   OctagonX,
+  Plus,
   Repeat,
   Search,
   Send,
@@ -17,23 +18,38 @@ import {
   Type,
   Workflow,
 } from "lucide-react";
-import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
+import type { Drafts } from "#src/api/generated/api.schemas";
 import { CodeText } from "#src/components/code-text";
 import { FormError } from "#src/components/form";
+import { NewEventDialog } from "#src/components/new-event-dialog";
+import { NewFunctionDialog } from "#src/components/new-function-dialog";
+import { NewTableDialog } from "#src/components/new-table-dialog";
 import { describe } from "#src/components/organigram/outline-words";
 import { WRITE_FAILED } from "#src/components/organigram/part-settings";
 import type { KnownTable } from "#src/components/organigram/part-values";
 import type { AddPreview } from "#src/components/organigram/use-visual-edits";
+import { Button } from "#src/components/ui/button";
 import { PopoverPopup, PopoverRoot } from "#src/components/ui/menu";
 import { Select } from "#src/components/ui/select";
+import { fileName } from "#src/lib/files";
 import { cn } from "#src/lib/utils";
 
 // Adding a part to a workflow (P7 A of the big test, board R-ajouter): a menu under what opened
 // it, the kinds of part in groups, filtered as one types, and the preview of the one highlighted:
 // its row as the pile will show it, what it does, when to use it, the code it writes, and the name
 // it is given. No name is asked: the part takes that of its kind, numbered when it is taken, and
-// its drawer opens on it once added.
+// its drawer opens on it once added. A table, an event or a function the project lacks is created
+// from the menu, and the part added on it (owner's ask, 2026-12-09).
 
 /** An event the workflow can wait for or emit: its name, and how the file imports it. */
 export interface KnownEvent extends Imported {
@@ -42,6 +58,8 @@ export interface KnownEvent extends Imported {
   fields: readonly string[];
   /** Its schema field by field, when the index reads it: what a value of each is (P15). */
   schema?: SchemaShape | undefined;
+  /** The file that declares it: what the menu creates is found by it. */
+  path?: string;
 }
 
 /**
@@ -63,6 +81,8 @@ export interface KnownFunctionStep extends Imported {
   method: string;
   /** The field the class holds it in when it has none typed with it yet: its slug, camelCased. */
   field: string;
+  /** The file of its function: what the menu creates is found by it. */
+  path?: string;
 }
 
 /** A kind of part the writer adds. */
@@ -370,6 +390,64 @@ const NO_WORKFLOW =
   "aucun autre workflow de l'application ne démarre sur un événement sans revenir à celui-ci.";
 const NO_FUNCTION = "aucun module de ce workflow ne fournit de fonction qui ait une étape.";
 
+/** What a kind needs that the project may lack, and the menu then creates. */
+type Need = "table" | "event" | "function";
+
+const needOf = (kind: Kind): Need | undefined =>
+  DATABASE.has(kind)
+    ? "table"
+    : kind === "emit" || kind === "wait"
+      ? "event"
+      : kind === "call"
+        ? "function"
+        : undefined;
+
+/** What the preview says of a need the project lacks, and the button that creates one. */
+const NEEDS: Record<Need, { missing: string; create: string }> = {
+  table: {
+    missing: "Le projet n'a pas encore de table : créez-en une, l'élément l'utilisera.",
+    create: "Nouvelle table…",
+  },
+  event: {
+    missing: "L'application n'a pas encore d'événement : créez-en un, l'élément l'utilisera.",
+    create: "Nouvel événement…",
+  },
+  function: {
+    missing:
+      "Aucun module de ce workflow ne fournit encore de fonction : créez-en une, l'élément appellera sa première étape, run.",
+    create: "Nouvelle fonction…",
+  },
+};
+
+/** Where what the menu creates is saved, and what is drafted already. */
+export interface CreateHere {
+  projectId: string;
+  branch: string;
+  /** The folder of the workflow, without its `workflows/`: an event goes in its `events/`. */
+  folder: string;
+  drafts: Drafts;
+}
+
+/**
+ * Stand-ins for what is not created yet, to know whether a kind goes here once it is: what the
+ * writer refuses there (a step in a method, …) it would refuse whatever the table or the event.
+ */
+const SOME_EVENT: KnownEvent = { name: "", local: "newEvent", from: "#src/new.event", fields: [] };
+const SOME_TABLE: KnownTable = { name: "", local: "newTable", from: "@repo/db", columns: [] };
+const SOME_STEP: KnownFunctionStep = {
+  slug: "new-function",
+  method: "run",
+  local: "NewFunction",
+  from: "#src/new.function",
+  field: "newFunction",
+};
+
+/** What an item offers here: the part it adds, or what to create first; refused, why not. */
+type Offer = AddPreview | { needs: Need };
+
+/** How long a creation waits to be read by the index before the menu says so. */
+const CREATED_READ_MS = 15_000;
+
 /** A row of the preview, as the pile draws it: its icon, its key, its type, what it does. */
 function PreviewRow({ node, added = false }: { node: OutlineNode; added?: boolean }) {
   const { icon: Icon, type, title, detail } = describe(node);
@@ -394,7 +472,49 @@ function PreviewRow({ node, added = false }: { node: OutlineNode; added?: boolea
   );
 }
 
-/** What the highlighted kind would add: its row among its neighbours, its words, its code. */
+/** A select of the preview: what the part takes, and the button that creates another. */
+function Choice({
+  id,
+  label,
+  value,
+  options,
+  onChange,
+  create,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  options: readonly string[];
+  onChange: (value: string) => void;
+  /** The button that creates another, beside it. */
+  create: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </label>
+      <Select
+        id={id}
+        value={value}
+        onChange={(change) => onChange(change.target.value)}
+        className="h-7 w-auto font-mono text-xs"
+      >
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </Select>
+      {create}
+    </div>
+  );
+}
+
+/**
+ * What the highlighted kind would add: its row among its neighbours, its words, its code. A kind
+ * whose table, event or function the project lacks says so instead, and offers to create one.
+ */
 function Preview({
   item,
   preview,
@@ -410,9 +530,10 @@ function Preview({
   functions,
   step,
   onStep,
+  onCreate,
 }: {
   item: Item;
-  preview: AddPreview;
+  preview: Offer;
   events: readonly KnownEvent[];
   event: KnownEvent | undefined;
   onEvent: (name: string) => void;
@@ -425,10 +546,20 @@ function Preview({
   functions: readonly KnownFunctionStep[];
   step: KnownFunctionStep | undefined;
   onStep: (name: string) => void;
+  /** Creates what a kind needs, then adds the part on it; undefined where nothing is created. */
+  onCreate: ((need: Need) => void) | undefined;
 }) {
   const id = useId();
   const heading = "text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
-  const name = "refused" in preview ? undefined : nameOf(preview.part);
+  const name = "part" in preview ? nameOf(preview.part) : undefined;
+  // Beside the select of a table, an event or a function: another, made here and taken.
+  const another = (need: Need) =>
+    onCreate && (
+      <Button type="button" variant="ghost" size="xs" onClick={() => onCreate(need)}>
+        <Plus aria-hidden />
+        {NEEDS[need].create}
+      </Button>
+    );
   return (
     <section
       aria-label={`Aperçu : ${item.label}`}
@@ -439,7 +570,7 @@ function Preview({
         <FormError message={preview.refused} />
       ) : (
         <>
-          {preview.node && (
+          {"node" in preview && preview.node && (
             <div aria-hidden className="flex flex-col rounded-lg border bg-canvas p-1">
               {preview.before && <PreviewRow node={preview.before} />}
               <PreviewRow node={preview.node} added />
@@ -450,90 +581,80 @@ function Preview({
           <p className="text-[12.5px] leading-normal text-muted-foreground">
             <span className="text-foreground/80">Quand l'utiliser :</span> {item.when}
           </p>
-          {(item.kind === "wait" || item.kind === "emit") && event && (
-            <div className="flex items-center gap-2">
-              <label htmlFor={`${id}-event`} className="text-xs text-muted-foreground">
-                Événement
-              </label>
-              <Select
-                id={`${id}-event`}
-                value={event.name}
-                onChange={(change) => onEvent(change.target.value)}
-                className="h-7 w-auto font-mono text-xs"
-              >
-                {events.map((known) => (
-                  <option key={known.name} value={known.name}>
-                    {known.name}
-                  </option>
-                ))}
-              </Select>
+          {"needs" in preview ? (
+            <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3">
+              <p className="text-[12.5px] leading-normal">{NEEDS[preview.needs].missing}</p>
+              {onCreate && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onCreate(preview.needs)}
+                >
+                  <Plus aria-hidden />
+                  {NEEDS[preview.needs].create}
+                </Button>
+              )}
+              <p className="text-xs text-muted-foreground">
+                En brouillon jusqu'au commit, comme l'élément ajouté.
+              </p>
             </div>
-          )}
-          {DATABASE.has(item.kind) && table && (
-            <div className="flex items-center gap-2">
-              <label htmlFor={`${id}-table`} className="text-xs text-muted-foreground">
-                Table
-              </label>
-              <Select
-                id={`${id}-table`}
-                value={table.name}
-                onChange={(change) => onTable(change.target.value)}
-                className="h-7 w-auto font-mono text-xs"
-              >
-                {tables.map((known) => (
-                  <option key={known.name} value={known.name}>
-                    {known.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          )}
-          {item.kind === "launch" && !item.workflow && workflow && (
-            <div className="flex items-center gap-2">
-              <label htmlFor={`${id}-workflow`} className="text-xs text-muted-foreground">
-                Workflow
-              </label>
-              <Select
-                id={`${id}-workflow`}
-                value={workflow.slug}
-                onChange={(change) => onWorkflow(change.target.value)}
-                className="h-7 w-auto font-mono text-xs"
-              >
-                {workflows.map((known) => (
-                  <option key={known.slug} value={known.slug}>
-                    {known.slug}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          )}
-          {item.kind === "call" && !item.step && step && (
-            <div className="flex items-center gap-2">
-              <label htmlFor={`${id}-function`} className="text-xs text-muted-foreground">
-                Fonction
-              </label>
-              <Select
-                id={`${id}-function`}
-                value={stepName(step)}
-                onChange={(change) => onStep(change.target.value)}
-                className="h-7 w-auto font-mono text-xs"
-              >
-                {functions.map((known) => (
-                  <option key={stepName(known)} value={stepName(known)}>
-                    {stepName(known)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          )}
-          <h3 className={heading}>Le code qu'il écrit</h3>
-          <CodeText code={preview.code} className="text-xs" />
-          {name !== undefined && (
-            <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              <Type aria-hidden className="size-3.5" />
-              Nom donné <span className="font-mono text-foreground">{name}</span>
-              <span>· à changer dans son tiroir, ou d'un double-clic sur sa ligne</span>
-            </p>
+          ) : (
+            <>
+              {(item.kind === "wait" || item.kind === "emit") && event && (
+                <Choice
+                  id={`${id}-event`}
+                  label="Événement"
+                  value={event.name}
+                  options={events.map((known) => known.name)}
+                  onChange={onEvent}
+                  create={another("event")}
+                />
+              )}
+              {DATABASE.has(item.kind) && table && (
+                <Choice
+                  id={`${id}-table`}
+                  label="Table"
+                  value={table.name}
+                  options={tables.map((known) => known.name)}
+                  onChange={onTable}
+                  create={another("table")}
+                />
+              )}
+              {item.kind === "launch" && !item.workflow && workflow && (
+                <Choice
+                  id={`${id}-workflow`}
+                  label="Workflow"
+                  value={workflow.slug}
+                  options={workflows.map((known) => known.slug)}
+                  onChange={onWorkflow}
+                  create={undefined}
+                />
+              )}
+              {item.kind === "call" && !item.step && step && (
+                <Choice
+                  id={`${id}-function`}
+                  label="Fonction"
+                  value={stepName(step)}
+                  options={functions.map(stepName)}
+                  onChange={onStep}
+                  create={another("function")}
+                />
+              )}
+              {"code" in preview && (
+                <>
+                  <h3 className={heading}>Le code qu'il écrit</h3>
+                  <CodeText code={preview.code} className="text-xs" />
+                </>
+              )}
+              {name !== undefined && (
+                <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <Type aria-hidden className="size-3.5" />
+                  Nom donné <span className="font-mono text-foreground">{name}</span>
+                  <span>· à changer dans son tiroir, ou d'un double-clic sur sa ligne</span>
+                </p>
+              )}
+            </>
           )}
         </>
       )}
@@ -544,8 +665,9 @@ function Preview({
 /**
  * The menu that adds a part where its opener says: after a part, first in a block, at the end. The
  * field filters the kinds by their name or what they do; ↑ ↓ move, Entrée adds, Échap closes. A
- * kind that cannot go there is left out, and the foot of the menu says why. Each opening starts
- * afresh.
+ * kind that cannot go there is left out. One whose table, event or function the project lacks
+ * stays: chosen, it opens the dialog that creates one, then adds the part on it once the index
+ * reads it, its drawer open. Each opening starts afresh.
  */
 export function AddPartMenu({
   open,
@@ -556,6 +678,8 @@ export function AddPartMenu({
   tables,
   workflows,
   functions,
+  indexed,
+  create,
   waiting = false,
   preview,
   onAdd,
@@ -573,6 +697,10 @@ export function AddPartMenu({
   workflows: readonly KnownWorkflow[];
   /** The steps of the functions this one can call, each an item of its own. */
   functions: readonly KnownFunctionStep[];
+  /** The files the index knows elements of, drafts included: a file created is read once there. */
+  indexed?: ReadonlySet<string>;
+  /** Where what a kind needs is created; undefined, the menu creates nothing. */
+  create?: CreateHere | undefined;
   /** Another edit is on its way: the part is added once it has landed. */
   waiting?: boolean;
   /** What a part would write here, in the code as last read. */
@@ -590,6 +718,12 @@ export function AddPartMenu({
   const [stepChosen, setStepChosen] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // The dialog that creates what an item needs, the menu closed meanwhile; then the file it made,
+  // until the index reads it and the part is added on it.
+  const [creating, setCreating] = useState<{ need: Need; item: Item }>();
+  const [awaiting, setAwaiting] = useState<{ item: Item; path: string }>();
+  // Why the part was not added after a creation: said by the menu opened again.
+  const [carried, setCarried] = useState<string>();
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -600,13 +734,15 @@ export function AddPartMenu({
       setTableName(undefined);
       setWorkflowSlug(undefined);
       setStepChosen(undefined);
-      setError(undefined);
+      setError(carried);
+      setCarried(undefined);
     }
   }
   const event = events.find((known) => known.name === eventName) ?? events[0];
   const table = tables.find((known) => known.name === tableName) ?? tables[0];
   const workflow = workflows.find((known) => known.slug === workflowSlug) ?? workflows[0];
   const step = functions.find((known) => stepName(known) === stepChosen) ?? functions[0];
+  const creates = create !== undefined;
   // After « Appels », the workflows and the functions of the project, each one click
   // (V3-ajouter-etape).
   const catalogue = useMemo(
@@ -628,19 +764,31 @@ export function AddPartMenu({
   );
 
   // What each item would write here: once per reading of the code, and per event, table,
-  // workflow or function chosen.
+  // workflow or function chosen. One whose table, event or function the project lacks offers to
+  // create it, when it would go here once made.
   const previews = useMemo(() => {
-    const all = new Map<string, AddPreview>();
+    const all = new Map<string, Offer>();
     for (const group of catalogue) {
       for (const item of group.items) {
         const part = partOf(item.kind, event, table, item.workflow ?? workflow, item.step ?? step);
-        all.set(idOf(item), typeof part === "string" ? { refused: part } : preview(part));
+        if (typeof part !== "string") {
+          all.set(idOf(item), preview(part));
+          continue;
+        }
+        const need = needOf(item.kind);
+        const made = partOf(item.kind, SOME_EVENT, SOME_TABLE, workflow, SOME_STEP);
+        const fits =
+          creates &&
+          need !== undefined &&
+          typeof made !== "string" &&
+          !("refused" in preview(made));
+        all.set(idOf(item), fits ? { needs: need } : { refused: part });
       }
     }
     return all;
-  }, [catalogue, preview, event, table, workflow, step]);
+  }, [catalogue, preview, event, table, workflow, step, creates]);
 
-  // The items that go here, those the field finds; the others, and why they do not.
+  // The items that go here, those the field finds.
   const words = folded(query.trim());
   const groups = catalogue
     .map((group) => ({
@@ -656,22 +804,30 @@ export function AddPartMenu({
     }))
     .filter((group) => group.items.length > 0);
   const shown = groups.flatMap((group) => group.items);
-  const left = new Map<string, string[]>();
-  for (const group of catalogue) {
-    for (const item of group.items) {
-      const found = previews.get(idOf(item));
-      if (found && "refused" in found) {
-        left.set(found.refused, [...(left.get(found.refused) ?? []), item.label]);
-      }
-    }
-  }
   const current = shown.find((item) => idOf(item) === active) ?? shown[0];
   const currentPreview = current && previews.get(idOf(current));
   const optionId = (item: Item) => `${id}-${idOf(item)}`;
 
+  /** Opens the dialog that creates what `item` needs: the menu closes meanwhile. */
+  const startCreating = (need: Need, item: Item) => {
+    if (!create || busy || waiting) return;
+    setError(undefined);
+    setCreating({ need, item });
+    onOpenChange(false);
+  };
+  /** Opens the menu again, saying why. */
+  const reopen = (why: string | undefined) => {
+    setCarried(why);
+    onOpenChange(true);
+  };
+
   const add = async (item: Item | undefined) => {
     const found = item && previews.get(idOf(item));
     if (!found || "refused" in found || busy || waiting) return;
+    if ("needs" in found) {
+      startCreating(found.needs, item);
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
@@ -685,6 +841,69 @@ export function AddPartMenu({
       setBusy(false);
     }
   };
+
+  // Once the index reads what was created, the part is added on it, its drawer open; one the
+  // index reads that does not go here (a function no module of this workflow provides) is said.
+  useEffect(() => {
+    if (!awaiting || busy || waiting) return;
+    const { item, path } = awaiting;
+    const need = needOf(item.kind);
+    const made =
+      need === "table"
+        ? tables.find((known) => known.path === path)
+        : need === "event"
+          ? events.find((known) => known.path === path)
+          : functions.find((known) => known.path === path);
+    if (!made) {
+      if (indexed?.has(path)) {
+        setAwaiting(undefined);
+        reopen(
+          need === "function"
+            ? `${fileName(path)} est créé, mais aucun module de ce workflow ne fournit sa fonction : il ne peut pas l'appeler.`
+            : `${fileName(path)} est créé, mais ne peut pas servir ici.`,
+        );
+      }
+      return;
+    }
+    setAwaiting(undefined);
+    const part = partOf(
+      item.kind,
+      need === "event" ? (made as KnownEvent) : event,
+      need === "table" ? (made as KnownTable) : table,
+      item.workflow ?? workflow,
+      need === "function" ? (made as KnownFunctionStep) : step,
+    );
+    const found = typeof part === "string" ? { refused: part } : preview(part);
+    if ("refused" in found) {
+      reopen(found.refused);
+      return;
+    }
+    setBusy(true);
+    onAdd(found.part)
+      .then(
+        (why) => {
+          if (why) reopen(why);
+        },
+        (failure: unknown) => {
+          console.error(failure);
+          reopen(WRITE_FAILED);
+        },
+      )
+      .finally(() => setBusy(false));
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the creation and the lists: the callbacks change at each render
+  }, [awaiting, busy, waiting, tables, events, functions, indexed]);
+  // A creation the index does not read in time: the menu says so, the file stays a draft.
+  useEffect(() => {
+    if (!awaiting) return;
+    const timer = setTimeout(() => {
+      setAwaiting(undefined);
+      reopen(
+        `${fileName(awaiting.path)} est créé en brouillon, mais l'éditeur ne le lit pas encore : choisissez-le ici dans un instant.`,
+      );
+    }, CREATED_READ_MS);
+    return () => clearTimeout(timer);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the creation awaited, once
+  }, [awaiting]);
 
   const move = (by: number) => {
     if (shown.length === 0) return;
@@ -712,148 +931,174 @@ export function AddPartMenu({
     keyed.preventDefault();
   };
 
+  const dialogs = create && (
+    <>
+      {(
+        [
+          ["table", NewTableDialog],
+          ["event", NewEventDialog],
+          ["function", NewFunctionDialog],
+        ] as const
+      ).map(([need, NewDialog]) => (
+        <NewDialog
+          key={need}
+          projectId={create.projectId}
+          branch={create.branch}
+          folder={create.folder}
+          drafts={create.drafts}
+          open={creating?.need === need}
+          // Given up: back to the menu, as it was left.
+          onOpenChange={(next) => {
+            if (next || !creating) return;
+            setCreating(undefined);
+            reopen(undefined);
+          }}
+          onCreated={(path) => {
+            if (creating) setAwaiting({ item: creating.item, path });
+            setCreating(undefined);
+          }}
+        />
+      ))}
+    </>
+  );
+
   return (
-    <PopoverRoot
-      open={open}
-      onOpenChange={(next) => {
-        if (!busy) onOpenChange(next);
-      }}
-    >
-      <PopoverPopup
-        anchor={anchor}
-        label={`Ajouter ${where}`}
-        initialFocus={field}
-        // Back to what opened it, while it is still in the page.
-        finalFocus={() => (anchor?.isConnected ? anchor : true)}
-        className="flex w-[min(42.5rem,calc(100vw-1rem))] flex-col p-0"
+    <>
+      <PopoverRoot
+        open={open}
+        onOpenChange={(next) => {
+          if (!busy) onOpenChange(next);
+        }}
       >
-        <div className="border-b p-2">
-          <label className="flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/14 pointer-coarse:h-11">
-            <Search aria-hidden className="size-3.5 flex-none" />
-            <input
-              ref={field}
-              role="combobox"
-              aria-label="Filtrer les éléments"
-              aria-expanded
-              aria-controls={`${id}-list`}
-              aria-activedescendant={current ? optionId(current) : undefined}
-              aria-autocomplete="list"
-              value={query}
-              placeholder="Filtrer : un nom, ou ce qu'il fait"
-              onChange={(change) => {
-                setQuery(change.target.value);
-                setActive(undefined);
-                setError(undefined);
-              }}
-              onKeyDown={onKeyDown}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
-            />
-            <span className="flex-none text-[11px] whitespace-nowrap">{where}</span>
-          </label>
-        </div>
-        <div className="flex max-h-[min(26rem,60vh)] min-h-0">
-          <div
-            id={`${id}-list`}
-            role="listbox"
-            aria-label="Éléments"
-            className="flex w-60 flex-none flex-col overflow-y-auto border-r px-1.5 pt-0.5 pb-2 max-sm:w-full max-sm:border-r-0"
-          >
-            {shown.length === 0 && (
-              <p className="px-2.5 py-3 text-xs text-muted-foreground">
-                Aucun élément ne répond à « {query.trim()} ».
-              </p>
-            )}
-            {groups.map((group, place) => (
-              <div
-                key={group.label}
-                role="group"
-                // By its place: a label with spaces would be several ids.
-                aria-labelledby={`${id}-group-${place}`}
-                className="flex flex-col gap-px"
-              >
+        <PopoverPopup
+          anchor={anchor}
+          label={`Ajouter ${where}`}
+          initialFocus={field}
+          // Back to what opened it, while it is still in the page.
+          finalFocus={() => (anchor?.isConnected ? anchor : true)}
+          className="flex w-[min(42.5rem,calc(100vw-1rem))] flex-col p-0"
+        >
+          <div className="border-b p-2">
+            <label className="flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/14 pointer-coarse:h-11">
+              <Search aria-hidden className="size-3.5 flex-none" />
+              <input
+                ref={field}
+                role="combobox"
+                aria-label="Filtrer les éléments"
+                aria-expanded
+                aria-controls={`${id}-list`}
+                aria-activedescendant={current ? optionId(current) : undefined}
+                aria-autocomplete="list"
+                value={query}
+                placeholder="Filtrer : un nom, ou ce qu'il fait"
+                onChange={(change) => {
+                  setQuery(change.target.value);
+                  setActive(undefined);
+                  setError(undefined);
+                }}
+                onKeyDown={onKeyDown}
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+              />
+              <span className="flex-none text-[11px] whitespace-nowrap">{where}</span>
+            </label>
+          </div>
+          <div className="flex max-h-[min(26rem,60vh)] min-h-0">
+            <div
+              id={`${id}-list`}
+              role="listbox"
+              aria-label="Éléments"
+              className="flex w-60 flex-none flex-col overflow-y-auto border-r px-1.5 pt-0.5 pb-2 max-sm:w-full max-sm:border-r-0"
+            >
+              {shown.length === 0 && (
+                <p className="px-2.5 py-3 text-xs text-muted-foreground">
+                  Aucun élément ne répond à « {query.trim()} ».
+                </p>
+              )}
+              {groups.map((group, place) => (
                 <div
-                  id={`${id}-group-${place}`}
-                  className="h-6 px-2.5 pt-1.5 text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase"
+                  key={group.label}
+                  role="group"
+                  // By its place: a label with spaces would be several ids.
+                  aria-labelledby={`${id}-group-${place}`}
+                  className="flex flex-col gap-px"
                 >
-                  {group.label}
-                </div>
-                {group.items.map((item) => {
-                  const chosen = item === current;
-                  return (
-                    // A press on an option adds it; the field keeps the focus, and the keys.
-                    <div
-                      key={idOf(item)}
-                      id={optionId(item)}
-                      role="option"
-                      aria-selected={chosen}
-                      aria-disabled={busy || waiting || undefined}
-                      onPointerMove={() => setActive(idOf(item))}
-                      onMouseDown={(press) => press.preventDefault()}
-                      onClick={() => void add(item)}
-                      className={cn(
-                        "flex h-7 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] whitespace-nowrap pointer-coarse:min-h-11",
-                        chosen ? "bg-accent text-foreground" : "text-foreground/80",
-                      )}
-                    >
-                      <item.icon
-                        aria-hidden
+                  <div
+                    id={`${id}-group-${place}`}
+                    className="h-6 px-2.5 pt-1.5 text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase"
+                  >
+                    {group.label}
+                  </div>
+                  {group.items.map((item) => {
+                    const chosen = item === current;
+                    const needs = previews.get(idOf(item));
+                    return (
+                      // A press on an option adds it; the field keeps the focus, and the keys.
+                      <div
+                        key={idOf(item)}
+                        id={optionId(item)}
+                        role="option"
+                        aria-selected={chosen}
+                        aria-disabled={busy || waiting || undefined}
+                        onPointerMove={() => setActive(idOf(item))}
+                        onMouseDown={(press) => press.preventDefault()}
+                        onClick={() => void add(item)}
                         className={cn(
-                          "size-[15px] flex-none",
-                          chosen ? "text-primary" : "text-muted-foreground",
+                          "flex h-7 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] whitespace-nowrap pointer-coarse:min-h-11",
+                          chosen ? "bg-accent text-foreground" : "text-foreground/80",
                         )}
-                      />
-                      <span>{item.label}</span>
-                      {chosen && (
-                        // The hint repeats the keys of the footer: it is not part of the name.
-                        <span aria-hidden className="ml-auto text-[11px] text-muted-foreground">
-                          Entrée
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-          {current && currentPreview && (
-            <Preview
-              item={current}
-              preview={currentPreview}
-              events={events}
-              event={event}
-              onEvent={setEventName}
-              tables={tables}
-              table={table}
-              onTable={setTableName}
-              workflows={workflows}
-              workflow={workflow}
-              onWorkflow={setWorkflowSlug}
-              functions={functions}
-              step={step}
-              onStep={setStepChosen}
-            />
-          )}
-        </div>
-        <div className="flex flex-col gap-1.5 border-t px-3 py-2 text-[11.5px] text-muted-foreground">
-          {error && <FormError message={error} />}
-          {waiting && (
-            <p role="status">Une modification s'écrit : l'ajout attend qu'elle finisse.</p>
-          )}
-          <div className="flex items-start gap-3">
-            <p className="flex-1">
-              {[...left].map(([why, labels]) => (
-                <span key={why} className="block">
-                  Pas ici : {labels.join(", ")}. {why.charAt(0).toUpperCase()}
-                  {why.slice(1)}
-                </span>
+                      >
+                        <item.icon
+                          aria-hidden
+                          className={cn(
+                            "size-[15px] flex-none",
+                            chosen ? "text-primary" : "text-muted-foreground",
+                          )}
+                        />
+                        <span>{item.label}</span>
+                        {chosen && (
+                          // The hint repeats the keys of the footer: it is not part of the name.
+                          <span aria-hidden className="ml-auto text-[11px] text-muted-foreground">
+                            {needs && "needs" in needs ? "Entrée : créer" : "Entrée"}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               ))}
-            </p>
-            <span className="whitespace-nowrap max-sm:hidden">
-              ↑ ↓ choisir · Entrée ajouter · Échap fermer
-            </span>
+            </div>
+            {current && currentPreview && (
+              <Preview
+                item={current}
+                preview={currentPreview}
+                events={events}
+                event={event}
+                onEvent={setEventName}
+                tables={tables}
+                table={table}
+                onTable={setTableName}
+                workflows={workflows}
+                workflow={workflow}
+                onWorkflow={setWorkflowSlug}
+                functions={functions}
+                step={step}
+                onStep={setStepChosen}
+                onCreate={create && ((need) => startCreating(need, current))}
+              />
+            )}
           </div>
-        </div>
-      </PopoverPopup>
-    </PopoverRoot>
+          <div className="flex flex-col gap-1.5 border-t px-3 py-2 text-[11.5px] text-muted-foreground">
+            {error && <FormError message={error} />}
+            {waiting && (
+              <p role="status">Une modification s'écrit : l'ajout attend qu'elle finisse.</p>
+            )}
+            <p className="self-end whitespace-nowrap max-sm:hidden">
+              ↑ ↓ choisir · Entrée ajouter · Échap fermer
+            </p>
+          </div>
+        </PopoverPopup>
+      </PopoverRoot>
+      {dialogs}
+    </>
   );
 }

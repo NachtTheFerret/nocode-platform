@@ -379,6 +379,10 @@ export function useVisualEdits({
           })
       : undefined;
   const stopAdding = () => setAddOpen(false);
+  /** Opens the menu again where it adds: back from the dialog that created what it needed. */
+  const reopenAdding = () => {
+    if (adding) setAddOpen(true);
+  };
 
   // One edit at a time; each runs once the one before it has landed.
   const chain = useRef<Promise<unknown>>(Promise.resolve());
@@ -565,6 +569,7 @@ export function useVisualEdits({
     add,
     addInRun,
     stopAdding,
+    reopenAdding,
     submitAdd,
     previewAdd,
   };

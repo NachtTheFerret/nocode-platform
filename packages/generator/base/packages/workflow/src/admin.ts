@@ -30,9 +30,9 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 7;
+export const ADMIN_REVISION = 8;
 
-/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6 and 7. */
+/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7 and 8. */
 export const ADMIN_FEATURES = [
   "meta",
   "workflows.counts",
@@ -52,7 +52,41 @@ export const ADMIN_FEATURES = [
   "tables",
   // Revision 7: the values a column takes, where its code lists them (an enum).
   "tables.values",
+  // Revision 8: the statistics of the runs over a window (`/admin/v1/stats/*`).
+  "stats",
 ] as const;
+
+/** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
+export const STAT_BUCKETS = { "5m": 300, "1h": 3600, "1d": 86_400 } as const;
+export type StatBucket = keyof typeof STAT_BUCKETS;
+export const STAT_BUCKET_NAMES = Object.keys(STAT_BUCKETS) as [StatBucket, ...StatBucket[]];
+
+/** At most this many buckets in a window: 30 days fit by the hour, not by 5 minutes. */
+export const MAX_BUCKETS = 750;
+
+/** At most this many rows of a ranking: the slowest steps, the groups of errors. */
+export const MAX_STAT_ROWS = 50;
+
+/** At most this many characters of an error message, by which the errors are grouped. */
+const STAT_MESSAGE_LENGTH = 300;
+
+/**
+ * A window of the statistics. The buckets start at `from`, one after the other: a client that
+ * wants them on its own hours or days (its time zone) gives a `from` on one of them.
+ */
+export interface StatWindow {
+  from: Date;
+  /** Now, by the clock of Postgres, when not given. */
+  to?: Date | undefined;
+  bucket: StatBucket;
+  /** One workflow or several, by slug; all of them when not given. */
+  workflow?: string | readonly string[] | undefined;
+}
+
+/** A window the statistics refuse: it ends before it starts, or holds too many buckets. */
+export class StatWindowError extends Error {
+  override readonly name = "StatWindowError";
+}
 
 /** At most this many emissions in a page of the test mode. */
 export const MAX_EMISSIONS = 100;
@@ -208,6 +242,79 @@ async function clockOf(db: WorkflowDb) {
   const { rows } = await db.execute<{ now: string }>(sql`select now() as now`);
   return toDate(rows[0]?.now);
 }
+
+/** A span of the statistics, its end now by the clock of Postgres when not given. */
+async function spanOf(db: WorkflowDb, { from, to }: { from: Date; to?: Date | undefined }) {
+  const end = to ?? (await clockOf(db)) ?? new Date();
+  if (!(end.getTime() > from.getTime())) {
+    throw new StatWindowError("The window ends before it starts: `to` must come after `from`");
+  }
+  return { from, to: end };
+}
+
+/** A window and its buckets, from `from` on, the last one cut by `to`. */
+async function windowOf(db: WorkflowDb, window: StatWindow) {
+  const { from, to } = await spanOf(db, window);
+  const size = STAT_BUCKETS[window.bucket] * 1000;
+  const count = Math.ceil((to.getTime() - from.getTime()) / size);
+  if (count > MAX_BUCKETS) {
+    throw new StatWindowError(
+      `At most ${MAX_BUCKETS} buckets in a window, not ${count}: a longer bucket than ${window.bucket}`,
+    );
+  }
+  return {
+    from,
+    to,
+    bucket: window.bucket,
+    size,
+    buckets: Array.from({ length: count }, (_, index) => new Date(from.getTime() + index * size)),
+  };
+}
+type Window = Awaited<ReturnType<typeof windowOf>>;
+
+/** The bucket of an instant of the window, by its index from 0. */
+const bucketOf = (window: Window, instant: SQL) =>
+  sql`floor(extract(epoch from ${instant} - ${window.from.toISOString()}::timestamptz) * 1000 / ${window.size}::int)::int`;
+
+/**
+ * The runs `r` of the workflows a window names. On the runs' own column, as `conditionsOf` does:
+ * the planner then reads their runs off (workflow_id, created_at).
+ */
+function ofWorkflows(workflow: StatWindow["workflow"]) {
+  const workflows = listOf(workflow);
+  if (workflows === undefined) {
+    return sql``;
+  }
+  return workflows.length === 0
+    ? sql`and false`
+    : sql`and r.workflow_id in (select id from wf.workflows where slug in ${[...workflows]})`;
+}
+
+/**
+ * The key of a step without the numbers of its repetitions (`log#2` is `log`, `try#3.call` is
+ * `try.call`): a statistic counts a step of the code, whatever the turn of a loop.
+ */
+const stepOf = (key: SQL) => sql`regexp_replace(${key}, '#[0-9]+', '', 'g')`;
+
+/** How a run ended, as the statistics count it: running, sleeping or waiting is not ended yet. */
+export const RUN_OUTCOMES = ["completed", "failed", "cancelled", "unfinished"] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+const outcomeOf = (status: RunStatus): RunOutcome =>
+  status === "completed" || status === "failed" || status === "cancelled" ? status : "unfinished";
+
+/** A count per bucket, every bucket there, empty or not. */
+const zeros = (window: Window) => window.buckets.map(() => 0);
+
+function addTo(counts: number[], index: number, value: number) {
+  if (index >= 0 && index < counts.length) {
+    counts[index] = (counts[index] ?? 0) + value;
+  }
+}
+
+/** A duration out of Postgres, in whole milliseconds; none when no run gave one. */
+const milliseconds = (value: number | string | null | undefined) =>
+  value === null || value === undefined ? null : Math.round(Number(value));
 
 /** Which app of the project serves the admin API: its id in the definition. */
 export interface AdminApp {
@@ -454,6 +561,307 @@ export function createAdmin(
         status: counts(statuses) as Partial<Record<RunStatus, number>>,
         workflow: counts(workflows),
         version: counts(versions),
+      };
+    },
+
+    /**
+     * Revision 8: the runs started in each bucket of a window, by workflow and by how they ended
+     * so far. On the indexes of the runs by start: those of the window, never the whole table.
+     */
+    async runStats(filter: StatWindow) {
+      const window = await windowOf(db, filter);
+      const { rows } = await db.execute<{
+        workflow: string;
+        bucket: number;
+        status: RunStatus;
+        runs: number;
+      }>(sql`
+        select w.slug as workflow, ${bucketOf(window, sql`r.created_at`)} as bucket, r.status,
+          count(*)::int as runs
+        from wf.runs r
+        join wf.workflows w on w.id = r.workflow_id
+        where r.created_at >= ${window.from.toISOString()}
+          and r.created_at < ${window.to.toISOString()}
+          ${ofWorkflows(filter.workflow)}
+        group by 1, 2, 3
+      `);
+      const workflows = new Map<string, Record<RunOutcome, number[]>>();
+      for (const row of rows) {
+        let counts = workflows.get(row.workflow);
+        if (!counts) {
+          counts = {
+            completed: zeros(window),
+            failed: zeros(window),
+            cancelled: zeros(window),
+            unfinished: zeros(window),
+          };
+          workflows.set(row.workflow, counts);
+        }
+        addTo(counts[outcomeOf(row.status)], row.bucket, row.runs);
+      }
+      return {
+        from: window.from,
+        to: window.to,
+        bucket: window.bucket,
+        buckets: window.buckets,
+        /** Those that started a run in the window, by slug. */
+        workflows: [...workflows]
+          .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([slug, counts]) => ({ slug, ...counts })),
+      };
+    },
+
+    /**
+     * Revision 8: how long the runs started in each bucket lasted, once ended (completed or
+     * failed), in percentiles: in all, and active, without their sleeps and waits.
+     */
+    async durationStats(filter: StatWindow) {
+      const window = await windowOf(db, filter);
+      // Each pause from its start to its end, or to the end of the run if it never ended, and
+      // never below zero: the clock of Postgres can go back a little between two statements.
+      const { rows } = await db.execute<{
+        overall: number;
+        bucket: number | null;
+        runs: number;
+        total_p50: number | null;
+        total_p95: number | null;
+        total_p99: number | null;
+        active_p50: number | null;
+        active_p95: number | null;
+        active_p99: number | null;
+      }>(sql`
+        with ended as (
+          select ${bucketOf(window, sql`r.created_at`)} as bucket,
+            greatest(0, extract(epoch from r.finished_at - r.created_at) * 1000)::float8 as total,
+            greatest(0, extract(epoch from r.finished_at - r.created_at) * 1000 - coalesce((
+              select sum(greatest(0, extract(epoch from
+                least(coalesce(s.finished_at, r.finished_at), r.finished_at) - s.started_at) * 1000))
+              from wf.steps s
+              where s.run_id = r.id and s.kind in ('sleep', 'wait') and s.started_at is not null
+            ), 0))::float8 as active
+          from wf.runs r
+          where r.created_at >= ${window.from.toISOString()}
+            and r.created_at < ${window.to.toISOString()}
+            and r.status in ('completed', 'failed')
+            ${ofWorkflows(filter.workflow)}
+        )
+        select grouping(bucket) as overall, bucket, count(*)::int as runs,
+          percentile_cont(0.5) within group (order by total) as total_p50,
+          percentile_cont(0.95) within group (order by total) as total_p95,
+          percentile_cont(0.99) within group (order by total) as total_p99,
+          percentile_cont(0.5) within group (order by active) as active_p50,
+          percentile_cont(0.95) within group (order by active) as active_p95,
+          percentile_cont(0.99) within group (order by active) as active_p99
+        from ended
+        group by grouping sets ((bucket), ())
+      `);
+      const series = () => window.buckets.map((): number | null => null);
+      const total = { p50: series(), p95: series(), p99: series() };
+      const active = { p50: series(), p95: series(), p99: series() };
+      const runs = zeros(window);
+      let overall = {
+        runs: 0,
+        total: { p50: null, p95: null, p99: null } as Record<"p50" | "p95" | "p99", number | null>,
+        active: { p50: null, p95: null, p99: null } as Record<"p50" | "p95" | "p99", number | null>,
+      };
+      for (const row of rows) {
+        const percentiles = {
+          total: {
+            p50: milliseconds(row.total_p50),
+            p95: milliseconds(row.total_p95),
+            p99: milliseconds(row.total_p99),
+          },
+          active: {
+            p50: milliseconds(row.active_p50),
+            p95: milliseconds(row.active_p95),
+            p99: milliseconds(row.active_p99),
+          },
+        };
+        if (Number(row.overall) === 1) {
+          overall = { runs: row.runs, ...percentiles };
+          continue;
+        }
+        const index = row.bucket ?? -1;
+        if (index < 0 || index >= runs.length) {
+          continue;
+        }
+        runs[index] = row.runs;
+        for (const [kind, of] of [
+          ["total", total],
+          ["active", active],
+        ] as const) {
+          of.p50[index] = percentiles[kind].p50;
+          of.p95[index] = percentiles[kind].p95;
+          of.p99[index] = percentiles[kind].p99;
+        }
+      }
+      return {
+        from: window.from,
+        to: window.to,
+        bucket: window.bucket,
+        buckets: window.buckets,
+        /** The runs ended in each bucket, which the percentiles are of. */
+        runs,
+        total,
+        active,
+        /** The same over the whole window. */
+        overall,
+      };
+    },
+
+    /**
+     * Revision 8: the steps of the code that took the longest, by their 95th percentile, among the
+     * runs started in a window. Each step counted under its key without its repetitions (`log#2`
+     * is `log`); compensations, emissions, sleeps and waits are not steps of the code.
+     */
+    async stepStats(filter: Omit<StatWindow, "bucket"> & { limit?: number | undefined }) {
+      const { from, to } = await spanOf(db, filter);
+      const limit = Math.min(filter.limit ?? 10, MAX_STAT_ROWS);
+      const { rows } = await db.execute<{
+        workflow: string;
+        step: string;
+        count: number;
+        runs: number;
+        p50: number | null;
+        p95: number | null;
+        p99: number | null;
+        max: number | null;
+      }>(sql`
+        with timed as (
+          select r.workflow_id, s.run_id, ${stepOf(sql`s.step_key`)} as step,
+            greatest(0, extract(epoch from s.finished_at - s.started_at) * 1000)::float8 as took
+          from wf.runs r
+          join wf.steps s on s.run_id = r.id
+          where r.created_at >= ${from.toISOString()}
+            and r.created_at < ${to.toISOString()}
+            ${ofWorkflows(filter.workflow)}
+            and s.kind = 'step' and s.status in ('completed', 'failed')
+            and s.started_at is not null and s.finished_at is not null
+            and s.step_key not like 'undo:%'
+            and s.step_key !~ '(^|[.])emit:.+#[0-9]+$'
+        )
+        select w.slug as workflow, timed.step, count(*)::int as count,
+          count(distinct timed.run_id)::int as runs,
+          percentile_cont(0.5) within group (order by took) as p50,
+          percentile_cont(0.95) within group (order by took) as p95,
+          percentile_cont(0.99) within group (order by took) as p99,
+          max(took) as max
+        from timed
+        join wf.workflows w on w.id = timed.workflow_id
+        group by w.slug, timed.step
+        order by p95 desc, workflow, step
+        limit ${limit}
+      `);
+      return {
+        from,
+        to,
+        steps: rows.map((row) => ({
+          workflow: row.workflow,
+          step: row.step,
+          /** How many times it ran: a step in a loop runs several times in a run. */
+          count: row.count,
+          /** In how many runs. */
+          runs: row.runs,
+          p50: milliseconds(row.p50),
+          p95: milliseconds(row.p95),
+          p99: milliseconds(row.p99),
+          max: milliseconds(row.max),
+        })),
+      };
+    },
+
+    /**
+     * Revision 8: the runs that failed in a window (by when they failed, whenever they started),
+     * grouped by workflow, the step that failed, and the name and message of their error; the
+     * groups with the most failures first, each with its failures per bucket. On the index of the
+     * failed runs by when they ended.
+     */
+    async errorStats(filter: StatWindow & { limit?: number | undefined }) {
+      const window = await windowOf(db, filter);
+      const limit = Math.min(filter.limit ?? 10, MAX_STAT_ROWS);
+      const { rows } = await db.execute<{
+        workflow: string;
+        step: string | null;
+        name: string;
+        message: string;
+        runs: number;
+        first: string;
+        last: string;
+        series: [number, number][] | null;
+        failed: number;
+        groups: number;
+      }>(sql`
+        with failed as (
+          select w.slug as workflow, r.finished_at,
+            ${bucketOf(window, sql`r.finished_at`)} as bucket,
+            coalesce(r.error->>'name', 'Error') as name,
+            left(coalesce(r.error->>'message', ''), ${STAT_MESSAGE_LENGTH}::int) as message,
+            (
+              select ${stepOf(sql`s.step_key`)} from wf.steps s
+              where s.run_id = r.id and s.status = 'failed' and s.step_key not like 'undo:%'
+              order by s.finished_at desc nulls last, s.step_key
+              limit 1
+            ) as step
+          from wf.runs r
+          join wf.workflows w on w.id = r.workflow_id
+          where r.status = 'failed'
+            and r.finished_at >= ${window.from.toISOString()}
+            and r.finished_at < ${window.to.toISOString()}
+            ${ofWorkflows(filter.workflow)}
+        ),
+        grouped as (
+          select workflow, step, name, message, count(*)::int as runs,
+            min(finished_at) as first, max(finished_at) as last
+          from failed
+          group by workflow, step, name, message
+        ),
+        top as (
+          select * from grouped
+          order by runs desc, last desc, workflow, message
+          limit ${limit}
+        )
+        select top.*,
+          (
+            select json_agg(json_build_array(b.bucket, b.runs))
+            from (
+              select f.bucket, count(*)::int as runs
+              from failed f
+              where f.workflow = top.workflow and f.step is not distinct from top.step
+                and f.name = top.name and f.message = top.message
+              group by f.bucket
+            ) b
+          ) as series,
+          (select count(*)::int from failed) as failed,
+          (select count(*)::int from grouped) as groups
+        from top
+        order by top.runs desc, top.last desc, top.workflow, top.message
+      `);
+      return {
+        from: window.from,
+        to: window.to,
+        bucket: window.bucket,
+        buckets: window.buckets,
+        /** The runs that failed in the window, all groups together. */
+        failed: rows[0]?.failed ?? 0,
+        /** How many groups they make, of which `errors` gives the first ones. */
+        groups: rows[0]?.groups ?? 0,
+        errors: rows.map((row) => {
+          const series = zeros(window);
+          for (const [bucket, runs] of row.series ?? []) {
+            addTo(series, bucket, runs);
+          }
+          return {
+            workflow: row.workflow,
+            /** The step that failed, under its key without repetitions; none outside a step. */
+            step: row.step,
+            name: row.name,
+            message: row.message,
+            runs: row.runs,
+            first: toDate(row.first),
+            last: toDate(row.last),
+            series,
+          };
+        }),
       };
     },
 

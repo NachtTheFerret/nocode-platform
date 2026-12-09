@@ -48,6 +48,8 @@ export const ADMIN_FEATURES = [
   "tables",
   // Revision 7: the values a column takes, where its code lists them (an enum).
   "tables.values",
+  // Revision 8: the statistics of the runs over a window (`/admin/v1/stats/*`).
+  "stats",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -451,3 +453,148 @@ export const deleteRowsSchema = z.object({
 export type InsertRow = z.infer<typeof insertRowSchema>;
 export type UpdateRow = z.infer<typeof updateRowSchema>;
 export type DeleteRows = z.infer<typeof deleteRowsSchema>;
+
+// Revision 8: the statistics of the runs over a window (`/admin/v1/stats/*`).
+
+/** The sizes of the buckets the statistics count in: 5 minutes, an hour, a day. */
+export const STAT_BUCKETS = ["5m", "1h", "1d"] as const;
+export const statBucketSchema = z.enum(STAT_BUCKETS);
+export type StatBucket = z.infer<typeof statBucketSchema>;
+
+/** The length of each bucket, in milliseconds. */
+export const STAT_BUCKET_MS: Record<StatBucket, number> = {
+  "5m": 5 * 60_000,
+  "1h": 60 * 60_000,
+  "1d": 24 * 60 * 60_000,
+};
+
+/** At most this many buckets in a window: 30 days fit by the hour, not by 5 minutes. */
+export const MAX_STAT_BUCKETS = 750;
+
+/** At most this many rows of a ranking: the slowest steps, the groups of errors. */
+export const MAX_STAT_ROWS = 50;
+
+/**
+ * The window of the statistics, as the platform takes it and relays it as it is. Its buckets
+ * start at `from`: a client that wants them on its own hours or days gives a `from` on one of
+ * them. The project refuses, with a 400, a window that ends before it starts or holds too many
+ * buckets.
+ */
+export const statsQuerySchema = z.object({
+  from: z.iso.datetime({ offset: true }),
+  /** Now, by the clock of the project's database, when not given. */
+  to: z.iso.datetime({ offset: true }).optional(),
+  bucket: statBucketSchema.optional(),
+  /** One slug, or several with commas. */
+  workflow: commaList(z.string()).optional(),
+});
+export const rankedStatsQuerySchema = statsQuerySchema.extend({
+  limit: z
+    .string()
+    .regex(/^[1-9]\d?$/, "Un nombre de lignes")
+    .refine((value) => Number(value) <= MAX_STAT_ROWS, `${MAX_STAT_ROWS} lignes au plus`)
+    .optional(),
+});
+export const stepStatsQuerySchema = rankedStatsQuerySchema.omit({ bucket: true });
+export type StatsQuery = z.infer<typeof statsQuerySchema>;
+export type RankedStatsQuery = z.infer<typeof rankedStatsQuerySchema>;
+export type StepStatsQuery = z.infer<typeof stepStatsQuerySchema>;
+
+const statWindow = {
+  from: instant,
+  to: instant,
+  bucket: statBucketSchema,
+  /** Where each bucket starts, from `from` on. */
+  buckets: z.array(instant),
+};
+/** One value per bucket, in the order of `buckets`. */
+const perBucket = z.array(z.int());
+const percentiles = z.object({
+  p50: z.int().nullable(),
+  p95: z.int().nullable(),
+  p99: z.int().nullable(),
+});
+/** Per bucket; none for a bucket where no run ended. */
+const percentilesPerBucket = z.object({
+  p50: z.array(z.int().nullable()),
+  p95: z.array(z.int().nullable()),
+  p99: z.array(z.int().nullable()),
+});
+
+/** The runs started in each bucket, by workflow and by how they ended so far. */
+export const adminRunStatsSchema = z.object({
+  ...statWindow,
+  workflows: z.array(
+    z.object({
+      slug: z.string(),
+      completed: perBucket,
+      failed: perBucket,
+      cancelled: perBucket,
+      /** Pending, running, asleep, waiting or paused: not ended yet. */
+      unfinished: perBucket,
+    }),
+  ),
+});
+
+/**
+ * How long the runs started in each bucket lasted once ended, in milliseconds: in all, and
+ * active, without their sleeps and waits. `overall` is the same over the whole window.
+ */
+export const adminDurationStatsSchema = z.object({
+  ...statWindow,
+  runs: perBucket,
+  total: percentilesPerBucket,
+  active: percentilesPerBucket,
+  overall: z.object({ runs: z.int(), total: percentiles, active: percentiles }),
+});
+
+/** The steps of the code that took the longest, by their 95th percentile, in milliseconds. */
+export const adminStepStatsSchema = z.object({
+  from: instant,
+  to: instant,
+  steps: z.array(
+    z.object({
+      workflow: z.string(),
+      /** Its key without the numbers of its repetitions: `log#2` is `log`. */
+      step: z.string(),
+      /** How many times it ran. */
+      count: z.int(),
+      /** In how many runs. */
+      runs: z.int(),
+      p50: z.int().nullable(),
+      p95: z.int().nullable(),
+      p99: z.int().nullable(),
+      max: z.int().nullable(),
+    }),
+  ),
+});
+
+/**
+ * The runs that failed in the window, by when they failed: grouped by workflow, the step that
+ * failed and their error, the groups with the most failures first.
+ */
+export const adminErrorStatsSchema = z.object({
+  ...statWindow,
+  /** The runs that failed in the window, all groups together. */
+  failed: z.int(),
+  /** How many groups they make, of which `errors` gives the first ones. */
+  groups: z.int(),
+  errors: z.array(
+    z.object({
+      workflow: z.string(),
+      /** None when the run failed outside any step. */
+      step: z.string().nullable(),
+      name: z.string(),
+      message: z.string(),
+      runs: z.int(),
+      first: instant,
+      last: instant,
+      series: perBucket,
+    }),
+  ),
+});
+
+export type AdminRunStats = z.infer<typeof adminRunStatsSchema>;
+export type AdminDurationStats = z.infer<typeof adminDurationStatsSchema>;
+export type AdminStepStats = z.infer<typeof adminStepStatsSchema>;
+export type AdminErrorStats = z.infer<typeof adminErrorStatsSchema>;

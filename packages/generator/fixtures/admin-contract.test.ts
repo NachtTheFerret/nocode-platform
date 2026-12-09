@@ -14,14 +14,18 @@ import {
   ADMIN_FEATURES,
   adminAppSchema,
   adminDeletedSchema,
+  adminDurationStatsSchema,
   adminEngineSchema,
+  adminErrorStatsSchema,
   adminMetaSchema,
   adminRowSchema,
   adminRowsSchema,
   adminRunSchema,
   adminRunFacetsSchema,
+  adminRunStatsSchema,
   adminRunsSchema,
   adminStepSchema,
+  adminStepStatsSchema,
   adminTablesSchema,
   adminTestAnswerSchema,
   adminTestBreakpointsSchema,
@@ -184,6 +188,32 @@ describe("the admin API, as the platform reads it", () => {
     expect(facets.workflow["contract-probe"]).toBeGreaterThanOrEqual(1);
   });
 
+  it("counts the runs of a window in the shape the platform expects (revision 8)", async () => {
+    const from = new Date(Date.now() - 60 * 60_000).toISOString();
+    const window = `from=${from}&workflow=contract-probe`;
+
+    const runs = adminRunStatsSchema.parse(
+      (await get(`/admin/v1/stats/runs?${window}&bucket=5m`)).body,
+    );
+    const durations = adminDurationStatsSchema.parse(
+      (await get(`/admin/v1/stats/durations?${window}`)).body,
+    );
+    const steps = adminStepStatsSchema.parse((await get(`/admin/v1/stats/steps?${window}`)).body);
+    const errors = adminErrorStatsSchema.parse(
+      (await get(`/admin/v1/stats/errors?${window}&limit=50`)).body,
+    );
+
+    const probe = runs.workflows.find((workflow) => workflow.slug === "contract-probe");
+    // Its run waits for the payment: not ended yet, in a bucket of 5 minutes of the last hour.
+    expect(probe?.unfinished.reduce((total, count) => total + count, 0)).toBeGreaterThanOrEqual(1);
+    expect(probe?.unfinished).toHaveLength(runs.buckets.length);
+    expect(runs.buckets.length).toBeGreaterThanOrEqual(12);
+    expect(durations.bucket).toBe("1h");
+    expect(steps.steps.map((step) => step.step)).toContain("label");
+    // Its failing step is skipped: the run did not fail.
+    expect(errors).toMatchObject({ bucket: "1h", failed: 0, errors: [] });
+  });
+
   it("answers the test mode in the shape the console reads (revision 5)", async () => {
     const send = (method: "put" | "post", path: string, body: object) =>
       asAdmin(app, method, path).send(body);
@@ -223,7 +253,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(7);
+    expect(meta.revision).toBe(8);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.

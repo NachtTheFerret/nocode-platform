@@ -122,6 +122,9 @@ describe("the admin API", () => {
     await get(`/admin/v1/runs/${runId}`, "").expect(401);
     await anonymous("/admin/v1/app").expect(401);
     await get("/admin/v1/app", "another-key-of-the-admin-api-entirely").expect(401);
+    // Revision 8: the statistics too, before their window is even read.
+    await anonymous("/admin/v1/stats/runs?from=2026-01-01T00:00:00Z").expect(401);
+    await anonymous("/admin/v1/stats/errors").expect(401);
   });
 
   it("describes the app: which one, its workflows, what starts them, what they emit and wait for", async () => {
@@ -228,7 +231,7 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 7,
+      revision: 8,
       features: [
         "meta",
         "workflows.counts",
@@ -244,6 +247,7 @@ describe("the admin API", () => {
         "test",
         "tables",
         "tables.values",
+        "stats",
       ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),
@@ -429,6 +433,61 @@ describe("the admin API", () => {
     ).toBe(true);
     expect(facets.workflow["admin-probe-ship"]).toBeGreaterThanOrEqual(1);
     expect(Object.keys(facets)).toEqual(["status", "workflow", "version"]);
+  });
+
+  it("gives the statistics of a window: runs by bucket, durations, slowest steps, errors", async () => {
+    const from = new Date(Date.now() - 60 * 60_000).toISOString();
+    const to = new Date(Date.now() + 5 * 60_000).toISOString();
+    const window = `from=${from}&to=${to}&workflow=admin-probe-ship,admin-probe-charge`;
+    const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+    const runs = (await get(`/admin/v1/stats/runs?${window}&bucket=5m`).expect(200)).body;
+    const durations = (await get(`/admin/v1/stats/durations?${window}`).expect(200)).body;
+    const steps = (await get(`/admin/v1/stats/steps?${window}`).expect(200)).body;
+    const errors = (await get(`/admin/v1/stats/errors?${window}&limit=5`).expect(200)).body;
+
+    expect(runs).toMatchObject({ from, to, bucket: "5m" });
+    expect(runs.buckets).toHaveLength(13);
+    const of = (slug: string) =>
+      runs.workflows.find((workflow: { slug: string }) => workflow.slug === slug);
+    // The runs of ship sleep for an hour; the one of charge failed.
+    expect(sum(of("admin-probe-ship").unfinished)).toBeGreaterThanOrEqual(2);
+    expect(sum(of("admin-probe-charge").failed)).toBeGreaterThanOrEqual(1);
+    // By the hour, by default.
+    expect(durations).toMatchObject({ bucket: "1h", buckets: [from, expect.any(String)] });
+    expect(durations.overall.runs).toBeGreaterThanOrEqual(1);
+    expect(durations.overall.active.p50).toBeLessThanOrEqual(durations.overall.total.p50);
+    expect(steps.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ workflow: "admin-probe-ship", step: "label" }),
+        expect.objectContaining({ workflow: "admin-probe-charge", step: "charge" }),
+      ]),
+    );
+    // A sleep and an emission are not steps of the code.
+    expect(steps.steps.map((step: { step: string }) => step.step)).not.toContain("nap");
+    expect(steps.steps.some((step: { step: string }) => step.step.includes("emit:"))).toBe(false);
+    expect(errors.errors[0]).toMatchObject({
+      workflow: "admin-probe-charge",
+      step: "charge",
+      name: "Error",
+      message: "card declined",
+    });
+    expect(sum(errors.errors[0].series)).toBe(errors.errors[0].runs);
+  });
+
+  it("refuses a window it cannot count: no start, an end before it, too many buckets", async () => {
+    const now = new Date().toISOString();
+    const monthAgo = new Date(Date.now() - 30 * 24 * 3_600_000).toISOString();
+
+    await get("/admin/v1/stats/runs").expect(400);
+    await get(`/admin/v1/stats/runs?from=${now}&bucket=2h`).expect(400);
+    await get(`/admin/v1/stats/errors?from=${now}&limit=0`).expect(400);
+    const late = await get(`/admin/v1/stats/durations?from=${now}&to=${monthAgo}`).expect(400);
+    const many = await get(`/admin/v1/stats/runs?from=${monthAgo}&bucket=5m`).expect(400);
+
+    expect(late.body.message).toMatch(/ends before it starts/);
+    expect(many.body.message).toMatch(/At most 750 buckets/);
+    await get(`/admin/v1/stats/steps?from=${monthAgo}`).expect(200);
   });
 });
 

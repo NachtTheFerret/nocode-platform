@@ -3,7 +3,13 @@ import { randomUUID } from "node:crypto";
 import { type SQL, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { ADMIN_FEATURES, ADMIN_REVISION, createAdmin as adminOf, MAX_STEPS } from "./admin";
+import {
+  ADMIN_FEATURES,
+  ADMIN_REVISION,
+  createAdmin as adminOf,
+  MAX_STEPS,
+  StatWindowError,
+} from "./admin";
 import { wfEventOccurrences } from "./tables";
 import { testEvent, testWorkflow } from "./testing/fixtures";
 import { useHarness } from "./testing/harness";
@@ -45,7 +51,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 7,
+      revision: 8,
       features: [
         "meta",
         "workflows.counts",
@@ -61,6 +67,7 @@ describe("the reads of the admin API", () => {
         "test",
         "tables",
         "tables.values",
+        "stats",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -69,7 +76,7 @@ describe("the reads of the admin API", () => {
       test: false,
       startedAt: expect.any(Date),
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([7, 14]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([8, 15]);
     // The test mode an app opens in development.
     expect((await adminOf(t.db, { app: { id: "shipping" }, test: true }).meta()).test).toBe(true);
     // The branch the app gives, as its start read it.
@@ -495,5 +502,324 @@ describe("the reads of the admin API", () => {
       ship: ["step", "failed"],
       "undo:charge": ["undo", "completed"],
     });
+  });
+});
+
+/** The clock of Postgres, which the runs of a test are dated by. */
+async function clock() {
+  const { rows } = await t.db.execute<{ now: string }>(sql`select now() as now`);
+  return new Date(rows[0]!.now);
+}
+
+const minutes = (count: number) => count * 60_000;
+
+/** A row of the journal, dated by the clock of Postgres: `times` gives its start and its end. */
+async function addStep(runId: string, key: string, kind: string, status: string, times: SQL) {
+  await t.db.execute(
+    sql`insert into wf.steps (run_id, step_key, kind, status, started_at, finished_at) values (${runId}, ${key}, ${kind}, ${status}, ${times})`,
+  );
+}
+
+describe("the statistics of the admin API (revision 8)", () => {
+  it("counts the runs started in each bucket, by workflow and by how they ended so far", async () => {
+    const wf = await engine();
+    const [running, done, failed, cancelled, before] = [
+      await wf.trigger(ship.slug, { order: 1 }),
+      await wf.trigger(other.slug, {}),
+      await wf.trigger(other.slug, {}),
+      await wf.trigger(other.slug, {}),
+      await wf.trigger(other.slug, {}),
+    ];
+    await setRun(running, sql`status = 'sleeping', created_at = now() - interval '150 minutes'`);
+    await setRun(
+      done,
+      sql`status = 'completed', created_at = now() - interval '90 minutes', finished_at = now()`,
+    );
+    await setRun(
+      failed,
+      sql`status = 'failed', created_at = now() - interval '10 minutes', finished_at = now()`,
+    );
+    await setRun(
+      cancelled,
+      sql`status = 'cancelled', created_at = now() - interval '100 minutes', finished_at = now()`,
+    );
+    // Started before the window: not counted, even though it ended in it.
+    await setRun(
+      before,
+      sql`status = 'completed', created_at = now() - interval '5 hours', finished_at = now()`,
+    );
+    const now = await clock();
+    const from = new Date(now.getTime() - minutes(180));
+    const to = new Date(now.getTime() + minutes(1));
+    const admin = createAdmin(t.db);
+
+    const stats = await admin.runStats({ from, to, bucket: "1h" });
+    const shipOnly = await admin.runStats({ from, to, bucket: "1h", workflow: [ship.slug] });
+
+    expect(stats).toEqual({
+      from,
+      to,
+      bucket: "1h",
+      // From `from`, an hour each, the last one cut by `to`.
+      buckets: [0, 60, 120, 180].map((at) => new Date(from.getTime() + minutes(at))),
+      workflows: [
+        {
+          slug: other.slug,
+          completed: [0, 1, 0, 0],
+          failed: [0, 0, 1, 0],
+          cancelled: [0, 1, 0, 0],
+          unfinished: [0, 0, 0, 0],
+        },
+        {
+          slug: ship.slug,
+          completed: [0, 0, 0, 0],
+          failed: [0, 0, 0, 0],
+          cancelled: [0, 0, 0, 0],
+          unfinished: [1, 0, 0, 0],
+        },
+      ],
+    });
+    expect(shipOnly.workflows.map((workflow) => workflow.slug)).toEqual([ship.slug]);
+  });
+
+  it("ends a window now, by the clock of Postgres, when it is given no end", async () => {
+    const now = await clock();
+    const from = new Date(now.getTime() - minutes(30));
+
+    const stats = await createAdmin(t.db).runStats({ from, bucket: "5m" });
+
+    // Now again by Postgres, a moment later (its clock can step back a little in Docker).
+    expect(Math.abs(stats.to.getTime() - now.getTime())).toBeLessThan(minutes(1));
+    expect(stats.buckets.length).toBe(
+      Math.ceil((stats.to.getTime() - from.getTime()) / minutes(5)),
+    );
+    expect(stats.workflows).toEqual([]);
+  });
+
+  it("refuses a window that ends before it starts, or that holds too many buckets", async () => {
+    const admin = createAdmin(t.db);
+    const now = await clock();
+    const monthAgo = new Date(now.getTime() - 30 * 24 * minutes(60));
+
+    await expect(
+      admin.runStats({ from: now, to: new Date(now.getTime() - 1), bucket: "1h" }),
+    ).rejects.toThrow(StatWindowError);
+    await expect(admin.durationStats({ from: now, to: now, bucket: "1h" })).rejects.toThrow(
+      StatWindowError,
+    );
+    // 8 640 buckets of 5 minutes in 30 days: too many. By the hour, 720 fit.
+    await expect(admin.errorStats({ from: monthAgo, to: now, bucket: "5m" })).rejects.toThrow(
+      /At most 750 buckets/,
+    );
+    expect((await admin.runStats({ from: monthAgo, to: now, bucket: "1h" })).buckets).toHaveLength(
+      720,
+    );
+    await expect(admin.stepStats({ from: now, to: new Date(now.getTime() - 1) })).rejects.toThrow(
+      StatWindowError,
+    );
+  });
+
+  it("gives the percentiles of how long the ended runs lasted, in all and without their pauses", async () => {
+    const wf = await engine();
+    const slept = await wf.trigger(ship.slug, { order: 1 });
+    const quick = await wf.trigger(other.slug, {});
+    const running = await wf.trigger(other.slug, {});
+    // Ten minutes, eight of them asleep. The instants stay away from the edges of the buckets,
+    // as the clock moves between two statements.
+    await setRun(
+      slept,
+      sql`status = 'completed', created_at = now() - interval '52 minutes', finished_at = now() - interval '42 minutes'`,
+    );
+    await addStep(
+      slept,
+      "nap",
+      "sleep",
+      "completed",
+      sql`now() - interval '51 minutes', now() - interval '43 minutes'`,
+    );
+    await addStep(
+      slept,
+      "label",
+      "step",
+      "completed",
+      sql`now() - interval '52 minutes', now() - interval '51 minutes'`,
+    );
+    // Failed after four seconds, without a pause.
+    await setRun(
+      quick,
+      sql`status = 'failed', created_at = now() - interval '33 minutes', finished_at = now() - interval '33 minutes' + interval '4 seconds'`,
+    );
+    // Not ended: no duration yet.
+    await setRun(running, sql`status = 'running', created_at = now() - interval '20 minutes'`);
+    const now = await clock();
+    const from = new Date(now.getTime() - minutes(60));
+
+    const stats = await createAdmin(t.db).durationStats({
+      from,
+      to: new Date(now.getTime() + minutes(1)),
+      bucket: "5m",
+    });
+
+    expect(stats.buckets).toHaveLength(13);
+    expect(stats.runs).toEqual([0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    expect([stats.total.p50[1], stats.active.p50[1], stats.active.p99[1]]).toEqual([
+      minutes(10),
+      minutes(2),
+      minutes(2),
+    ]);
+    expect([stats.total.p95[5], stats.active.p95[5]]).toEqual([4000, 4000]);
+    // An empty bucket has no percentile, rather than a zero.
+    expect([stats.total.p50[0], stats.active.p99[0]]).toEqual([null, null]);
+    // Over the window: between the two runs, interpolated.
+    expect(stats.overall).toEqual({
+      runs: 2,
+      total: { p50: (minutes(10) + 4000) / 2, p95: 570_200, p99: 594_040 },
+      active: { p50: (minutes(2) + 4000) / 2, p95: 114_200, p99: 118_840 },
+    });
+  });
+
+  it("counts a pause that never ended up to the end of its run", async () => {
+    const wf = await engine();
+    const given = await wf.trigger(other.slug, {});
+    // Failed after twenty minutes, while it waited for ten of them: fixed instants, exact.
+    await setRun(
+      given,
+      sql`status = 'failed', created_at = '2026-01-01T10:00:00Z', finished_at = '2026-01-01T10:20:00Z'`,
+    );
+    await addStep(given, "paid", "wait", "pending", sql`'2026-01-01T10:10:00Z', null`);
+
+    const { overall } = await createAdmin(t.db).durationStats({
+      from: new Date("2026-01-01T09:30:00Z"),
+      to: new Date("2026-01-01T11:00:00Z"),
+      bucket: "1h",
+    });
+
+    expect([overall.total.p50, overall.active.p50]).toEqual([minutes(20), minutes(10)]);
+  });
+
+  it("ranks the steps of the code by their 95th percentile, each once whatever its repetitions", async () => {
+    const wf = await engine();
+    const first = await wf.trigger(ship.slug, { order: 1 });
+    const second = await wf.trigger(ship.slug, { order: 2 });
+    const quick = await wf.trigger(other.slug, {});
+    const old = await wf.trigger(other.slug, {});
+    await setRun(first, sql`status = 'completed', created_at = now() - interval '30 minutes'`);
+    await setRun(second, sql`status = 'failed', created_at = now() - interval '20 minutes'`);
+    await setRun(quick, sql`status = 'completed', created_at = now() - interval '10 minutes'`);
+    // Started before the window: its steps are not counted.
+    await setRun(old, sql`status = 'completed', created_at = now() - interval '3 hours'`);
+    const at = (start: number, seconds: number) =>
+      sql`now() - make_interval(mins => ${start}), now() - make_interval(mins => ${start}) + make_interval(secs => ${seconds})`;
+    await addStep(first, "label", "step", "completed", at(30, 2));
+    // A repetition of the same step of the code.
+    await addStep(first, "label#2", "step", "completed", at(29, 4));
+    await addStep(second, "label", "step", "failed", at(20, 6));
+    // Neither a sleep, nor a compensation, nor an emission, nor a step that has not ended.
+    await addStep(first, "nap", "sleep", "completed", at(28, 600));
+    await addStep(second, "undo:label", "step", "completed", at(19, 900));
+    await addStep(second, "label.emit:order.paid#0", "step", "completed", at(19, 900));
+    await addStep(quick, "call", "step", "running", sql`now() - interval '10 minutes', null`);
+    await addStep(quick, "sum", "step", "completed", at(10, 1));
+    await addStep(old, "sum", "step", "completed", at(180, 3600));
+    const now = await clock();
+    const admin = createAdmin(t.db);
+    const window = { from: new Date(now.getTime() - minutes(60)), to: now };
+
+    const { steps } = await admin.stepStats(window);
+    const limited = await admin.stepStats({ ...window, limit: 1, workflow: [other.slug] });
+
+    expect(steps).toEqual([
+      {
+        workflow: ship.slug,
+        step: "label",
+        count: 3,
+        runs: 2,
+        p50: 4000,
+        p95: 5800,
+        p99: 5960,
+        max: 6000,
+      },
+      {
+        workflow: other.slug,
+        step: "sum",
+        count: 1,
+        runs: 1,
+        p50: 1000,
+        p95: 1000,
+        p99: 1000,
+        max: 1000,
+      },
+    ]);
+    expect(limited.steps.map((step) => step.step)).toEqual(["sum"]);
+  });
+
+  it("groups the failures of a window by workflow, step and error, with their count per bucket", async () => {
+    const wf = await engine();
+    const runs = await Promise.all(
+      Array.from({ length: 5 }, (_, order) => wf.trigger(other.slug, { order })),
+    );
+    const [early, late, slept, apart, outside] = runs as [string, string, string, string, string];
+    const failure = (finished: number, message: string) =>
+      sql`status = 'failed', created_at = now() - make_interval(mins => ${finished + 1}), finished_at = now() - make_interval(mins => ${finished}), error = ${JSON.stringify({ name: "Error", message })}::jsonb`;
+    // Away from the edges of the buckets, as the clock moves between two statements.
+    await setRun(early, failure(52, "The carrier answered 500"));
+    await setRun(late, failure(3, "The carrier answered 500"));
+    // Started a day before, it failed in the window: counted by when it failed.
+    await setRun(
+      slept,
+      sql`status = 'failed', created_at = now() - interval '1 day', finished_at = now() - interval '7 minutes', error = '{"name":"Error","message":"The carrier answered 500"}'::jsonb`,
+    );
+    // Failed outside any step: no step to name.
+    await setRun(apart, failure(40, "Out of stock"));
+    await setRun(outside, failure(120, "The carrier answered 500"));
+    for (const id of [early, late, slept]) {
+      await addStep(
+        id,
+        "call#2",
+        "step",
+        "failed",
+        sql`now() - interval '2 hours', now() - interval '2 hours'`,
+      );
+    }
+    // A compensation that failed too is not the step that failed.
+    await addStep(late, "undo:call", "step", "failed", sql`now(), now()`);
+    const now = await clock();
+    const from = new Date(now.getTime() - minutes(60));
+    const admin = createAdmin(t.db);
+
+    const stats = await admin.errorStats({ from, to: now, bucket: "1h", limit: 10 });
+    const first = await admin.errorStats({ from, to: now, bucket: "5m", limit: 1 });
+
+    expect(stats).toMatchObject({ failed: 4, groups: 2, buckets: [from] });
+    expect(stats.errors).toEqual([
+      {
+        workflow: other.slug,
+        step: "call",
+        name: "Error",
+        message: "The carrier answered 500",
+        runs: 3,
+        first: expect.any(Date),
+        last: expect.any(Date),
+        series: [3],
+      },
+      {
+        workflow: other.slug,
+        step: null,
+        name: "Error",
+        message: "Out of stock",
+        runs: 1,
+        first: expect.any(Date),
+        last: expect.any(Date),
+        series: [1],
+      },
+    ]);
+    // From the first failure, 52 minutes ago, to the last, 3 minutes ago.
+    const { first: earliest, last: latest } = stats.errors[0]!;
+    expect(Math.round((latest!.getTime() - earliest!.getTime()) / minutes(1))).toBe(49);
+    expect(first.errors).toHaveLength(1);
+    expect(first.groups).toBe(2);
+    // By 5 minutes from an hour ago: 52 minutes ago in the second, 7 and 3 minutes ago in the
+    // last two.
+    expect(first.errors[0]!.series).toEqual([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
   });
 });

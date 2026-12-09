@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Inject,
@@ -19,8 +20,11 @@ import {
   type Admin,
   ADMIN_FEATURES,
   MAX_RUNS,
+  MAX_STAT_ROWS,
   RUN_SORTS,
   RUN_STATUSES,
+  STAT_BUCKET_NAMES,
+  StatWindowError,
   STEP_ROLES,
   WORKFLOW_COUNTS,
 } from "@repo/workflow/admin";
@@ -238,6 +242,119 @@ const engineResponse = z
   })
   .meta({ id: "AdminEngine" });
 
+/**
+ * Revision 8: the window of the statistics. Its buckets start at `from`: a client that wants them
+ * on its own hours or days gives a `from` on one of them.
+ */
+const statsQuery = z.object({
+  from: at.meta({ description: "Where the window starts, and its first bucket" }),
+  to: at.optional().meta({ description: "Where it ends: now when not given" }),
+  bucket: z.enum(STAT_BUCKET_NAMES).default("1h"),
+  workflow: listOf(z.string().min(1))
+    .optional()
+    .meta({ description: "One slug, or several with commas" }),
+});
+const rankedStatsQuery = statsQuery.extend({
+  limit: z.coerce.number().int().min(1).max(MAX_STAT_ROWS).default(10),
+});
+const stepStatsQuery = rankedStatsQuery.omit({ bucket: true });
+
+const statWindow = {
+  from: instant,
+  to: instant,
+  bucket: z.enum(STAT_BUCKET_NAMES),
+  /** Where each bucket starts, from `from` on. */
+  buckets: z.array(instant),
+};
+/** One value per bucket, in the order of `buckets`. */
+const perBucket = z.array(z.int());
+const percentiles = z.object({
+  p50: z.int().nullable(),
+  p95: z.int().nullable(),
+  p99: z.int().nullable(),
+});
+const percentilesPerBucket = z.object({
+  p50: z.array(z.int().nullable()),
+  p95: z.array(z.int().nullable()),
+  p99: z.array(z.int().nullable()),
+});
+
+const runStatsResponse = z
+  .object({
+    ...statWindow,
+    workflows: z.array(
+      z.object({
+        slug: z.string(),
+        completed: perBucket,
+        failed: perBucket,
+        cancelled: perBucket,
+        unfinished: perBucket,
+      }),
+    ),
+  })
+  .meta({ id: "AdminRunStats" });
+
+const durationStatsResponse = z
+  .object({
+    ...statWindow,
+    runs: perBucket,
+    total: percentilesPerBucket,
+    active: percentilesPerBucket,
+    overall: z.object({ runs: z.int(), total: percentiles, active: percentiles }),
+  })
+  .meta({ id: "AdminDurationStats" });
+
+const stepStatsResponse = z
+  .object({
+    from: instant,
+    to: instant,
+    steps: z.array(
+      z.object({
+        workflow: z.string(),
+        step: z.string(),
+        count: z.int(),
+        runs: z.int(),
+        p50: z.int().nullable(),
+        p95: z.int().nullable(),
+        p99: z.int().nullable(),
+        max: z.int().nullable(),
+      }),
+    ),
+  })
+  .meta({ id: "AdminStepStats" });
+
+const errorStatsResponse = z
+  .object({
+    ...statWindow,
+    failed: z.int(),
+    groups: z.int(),
+    errors: z.array(
+      z.object({
+        workflow: z.string(),
+        step: z.string().nullable(),
+        name: z.string(),
+        message: z.string(),
+        runs: z.int(),
+        first: instant,
+        last: instant,
+        series: perBucket,
+      }),
+    ),
+  })
+  .meta({ id: "AdminErrorStats" });
+
+/** A window the statistics refuse is the client's mistake: a 400 that says why. */
+async function statsOf<T>(read: () => Promise<T>) {
+  try {
+    return toResponse(await read());
+  } catch (error) {
+    if (error instanceof StatWindowError) {
+      throw new BadRequestException(error.message);
+    }
+    throw error;
+  }
+}
+
 const runParams = z.object({ id: z.uuid() });
 const stepParams = z.object({ id: z.uuid(), key: z.string().min(1) });
 
@@ -310,6 +427,38 @@ export class AdminController {
     @Query({ schema: conditionsQuery }) query: z.output<typeof conditionsQuery>,
   ) {
     return toResponse(await this.admin.facets(query));
+  }
+
+  /** Revision 8: the runs started in each bucket, by workflow and by how they ended so far. */
+  @Get("stats/runs")
+  @SerializeOptions({ schema: runStatsResponse })
+  @ApiOkResponse({ standardSchema: runStatsResponse })
+  adminRunStats(@Query({ schema: statsQuery }) query: z.output<typeof statsQuery>) {
+    return statsOf(() => this.admin.runStats(query));
+  }
+
+  /** Revision 8: how long the runs of each bucket lasted, in all and without their pauses. */
+  @Get("stats/durations")
+  @SerializeOptions({ schema: durationStatsResponse })
+  @ApiOkResponse({ standardSchema: durationStatsResponse })
+  adminDurationStats(@Query({ schema: statsQuery }) query: z.output<typeof statsQuery>) {
+    return statsOf(() => this.admin.durationStats(query));
+  }
+
+  /** Revision 8: the slowest steps of the code, by their 95th percentile. */
+  @Get("stats/steps")
+  @SerializeOptions({ schema: stepStatsResponse })
+  @ApiOkResponse({ standardSchema: stepStatsResponse })
+  adminStepStats(@Query({ schema: stepStatsQuery }) query: z.output<typeof stepStatsQuery>) {
+    return statsOf(() => this.admin.stepStats(query));
+  }
+
+  /** Revision 8: the failures of the window, grouped by workflow, step and error. */
+  @Get("stats/errors")
+  @SerializeOptions({ schema: errorStatsResponse })
+  @ApiOkResponse({ standardSchema: errorStatsResponse })
+  adminErrorStats(@Query({ schema: rankedStatsQuery }) query: z.output<typeof rankedStatsQuery>) {
+    return statsOf(() => this.admin.errorStats(query));
   }
 
   @Get("runs/:id")

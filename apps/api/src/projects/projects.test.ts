@@ -21,12 +21,16 @@ import { OPENAPI } from "@repo/environment-reader/routes.fixture";
 import {
   ADMIN_FEATURES,
   type AdminApp,
+  type AdminDurationStats,
   type AdminEngine,
+  type AdminErrorStats,
   type AdminMeta,
   type AdminRows,
   type AdminRun,
   type AdminRuns,
+  type AdminRunStats,
   type AdminStep,
+  type AdminStepStats,
   type AdminTables,
   type AdminWorkflows,
   MAX_DRAFT_LENGTH,
@@ -125,6 +129,70 @@ const tables: AdminTables = {
   ],
 };
 const rows: AdminRows = { rows: [{ id: RUN, product_id: null }], total: 41 };
+
+/** Revision 8: a window of two hours, by the hour. */
+const window = {
+  from: "2026-11-10T09:00:00.000Z",
+  to: "2026-11-10T11:00:00.000Z",
+  bucket: "1h" as const,
+  buckets: ["2026-11-10T09:00:00.000Z", "2026-11-10T10:00:00.000Z"],
+};
+const runStats: AdminRunStats = {
+  ...window,
+  workflows: [
+    {
+      slug: "fulfill-order",
+      completed: [3, 0],
+      failed: [0, 1],
+      cancelled: [0, 0],
+      unfinished: [0, 2],
+    },
+  ],
+};
+const durationStats: AdminDurationStats = {
+  ...window,
+  runs: [3, 1],
+  total: { p50: [1200, 900], p95: [4000, 900], p99: [4800, 900] },
+  active: { p50: [1100, 800], p95: [3900, 800], p99: [4700, 800] },
+  overall: {
+    runs: 4,
+    total: { p50: 1100, p95: 4000, p99: 4800 },
+    active: { p50: 1000, p95: 3900, p99: 4700 },
+  },
+};
+const stepStats: AdminStepStats = {
+  from: window.from,
+  to: window.to,
+  steps: [
+    {
+      workflow: "fulfill-order",
+      step: "label",
+      count: 5,
+      runs: 4,
+      p50: 300,
+      p95: 900,
+      p99: 980,
+      max: 1000,
+    },
+  ],
+};
+const errorStats: AdminErrorStats = {
+  ...window,
+  failed: 1,
+  groups: 1,
+  errors: [
+    {
+      workflow: "fulfill-order",
+      step: "label",
+      name: "Error",
+      message: "The carrier answered 500",
+      runs: 1,
+      first: "2026-11-10T10:00:01.000Z",
+      last: "2026-11-10T10:00:01.000Z",
+      series: [0, 1],
+    },
+  ],
+};
 
 const summary = {
   id: RUN,
@@ -359,6 +427,11 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
     return answer(404, { statusCode: 404, message: `Cannot GET ${url.pathname}` });
   }
   const active = !old && url.searchParams.get("counts") === "active";
+  // Revision 8: a window that ends before it starts, refused as the project does.
+  const [from, to] = [url.searchParams.get("from"), url.searchParams.get("to")];
+  if (path.startsWith("/admin/v1/stats/") && from && to && Date.parse(to) <= Date.parse(from)) {
+    return answer(400, { statusCode: 400, message: "The window ends before it starts" });
+  }
   const routes: Record<string, unknown> = {
     "/admin/v1/meta": meta,
     "/admin/v1/engine": engine,
@@ -374,6 +447,10 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
     [`/admin/v1/runs/${RUN}/steps/notify.3.send:mail#1`]: { ...step, key: "notify.3.send:mail#1" },
     "/admin/v1/tables": tables,
     "/admin/v1/tables/orders/rows": rows,
+    "/admin/v1/stats/runs": runStats,
+    "/admin/v1/stats/durations": durationStats,
+    "/admin/v1/stats/steps": stepStats,
+    "/admin/v1/stats/errors": errorStats,
   };
   const body = routes[path];
   const send = () =>
@@ -2385,6 +2462,102 @@ describe("the projects of the platform and their environments", () => {
       const asked = received.find((call) => call.path === "/r2/api/admin/v1/tables/orders/rows");
       expect(Object.fromEntries(new URLSearchParams(asked!.query))).toEqual(query);
       expect(missing.body).toMatchObject({ statusCode: 404 });
+    });
+
+    it("relays the statistics of revision 8, each with its window as it is", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+      const base = `/projects/${projectId}/environments/${environmentId}/stats`;
+      const query = {
+        from: "2026-11-10T09:00:00.000Z",
+        to: "2026-11-10T11:00:00.000Z",
+        workflow: "fulfill-order,ship",
+      };
+      const asked = (name: string) =>
+        Object.fromEntries(
+          new URLSearchParams(
+            received.find((call) => call.path === `/r2/api/admin/v1/stats/${name}`)!.query,
+          ),
+        );
+
+      const { body: runs } = await api()
+        .get(`${base}/runs?${new URLSearchParams({ ...query, bucket: "1h" }).toString()}`)
+        .expect(200);
+      const { body: durations } = await api()
+        .get(`${base}/durations?${new URLSearchParams(query).toString()}`)
+        .expect(200);
+      const { body: steps } = await api()
+        .get(`${base}/steps?${new URLSearchParams({ ...query, limit: "5" }).toString()}`)
+        .expect(200);
+      const { body: errors } = await api()
+        .get(
+          `${base}/errors?${new URLSearchParams({ ...query, bucket: "5m", limit: "50" }).toString()}`,
+        )
+        .expect(200);
+
+      expect([runs, durations, steps, errors]).toEqual([
+        runStats,
+        durationStats,
+        stepStats,
+        errorStats,
+      ]);
+      expect(asked("runs")).toEqual({ ...query, bucket: "1h" });
+      // No bucket given: the project's own default, not one the platform picks.
+      expect(asked("durations")).toEqual(query);
+      expect(asked("steps")).toEqual({ ...query, limit: "5" });
+      expect(asked("errors")).toEqual({ ...query, bucket: "5m", limit: "50" });
+    });
+
+    it("says to regenerate a project older than revision 8 asked its statistics", async () => {
+      const { projectId, environmentId } = await deployedAt([{ slug: "api", url: adminUrl }]);
+      const base = `/projects/${projectId}/environments/${environmentId}/stats`;
+      const from = "from=2026-11-10T09:00:00.000Z";
+
+      const answers = await Promise.all(
+        ["runs", "durations", "steps", "errors"].map((name) =>
+          api().get(`${base}/${name}?${from}`).expect(502),
+        ),
+      );
+
+      expect(answers.map((answer) => answer.body.problem)).toEqual([
+        "outdated",
+        "outdated",
+        "outdated",
+        "outdated",
+      ]);
+      expect(received.filter((call) => call.path.includes("/stats/"))).toEqual([]);
+    });
+
+    it.each([
+      ["no start", "runs", ""],
+      ["a start that is no instant", "runs", "from=yesterday"],
+      ["a bucket it does not know", "runs", "from=2026-11-10T09:00:00Z&bucket=2h"],
+      ["no row asked", "errors", "from=2026-11-10T09:00:00Z&limit=0"],
+      ["more than 50 rows", "steps", "from=2026-11-10T09:00:00Z&limit=51"],
+    ])("refuses statistics with %s, before asking the project", async (_name, route, query) => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+
+      await api()
+        .get(`/projects/${projectId}/environments/${environmentId}/stats/${route}?${query}`)
+        .expect(400);
+      expect(received.filter((call) => call.path.includes("/stats/"))).toEqual([]);
+    });
+
+    it("answers 400 with the words of the project when it refuses a window", async () => {
+      const { projectId, environmentId } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+
+      const { body } = await api()
+        .get(
+          `/projects/${projectId}/environments/${environmentId}/stats/runs?from=2026-11-10T11:00:00Z&to=2026-11-10T09:00:00Z`,
+        )
+        .expect(400);
+
+      expect(body.message).toMatch(/refuses this request: The window ends before it starts/);
     });
 
     it("says to regenerate a project older than revision 6 asked its tables", async () => {

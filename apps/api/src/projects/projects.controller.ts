@@ -37,10 +37,14 @@ import {
   adminMetaSchema,
   adminRunSchema,
   adminDeletedSchema,
+  adminDurationStatsSchema,
+  adminErrorStatsSchema,
   adminRowSchema,
   adminRowsSchema,
+  adminRunStatsSchema,
   adminRunsSchema,
   adminStepSchema,
+  adminStepStatsSchema,
   adminTablesSchema,
   adminWorkflowsSchema,
   applicationSchema,
@@ -61,9 +65,14 @@ import {
   renameProjectSchema,
   RUN_SORTS,
   MAX_ROWS,
+  MAX_STAT_ROWS,
+  rankedStatsQuerySchema,
   rowsQuerySchema,
   RUN_STATUSES,
   runConditionsSchema,
+  STAT_BUCKETS,
+  statsQuerySchema,
+  stepStatsQuerySchema,
   saveEnvironmentSchema,
   savedViewSchema,
   savedViewsSchema,
@@ -122,6 +131,39 @@ const RUN_CONDITIONS = [
   ApiQuery({ name: "step", required: false, schema: { type: "string" } }),
   ApiQuery({ name: "input", required: false, schema: { type: "string" } }),
 ];
+
+/** Revision 8: the window of the statistics, its buckets from `from` on. */
+const STAT_WINDOW = [
+  ApiQuery({
+    name: "from",
+    required: true,
+    description: "Where the window starts, and its first bucket",
+    schema: { type: "string", format: "date-time" },
+  }),
+  ApiQuery({
+    name: "to",
+    required: false,
+    description: "Where it ends: now by the clock of the project when not given",
+    schema: { type: "string", format: "date-time" },
+  }),
+  ApiQuery({
+    name: "workflow",
+    required: false,
+    description: "One slug, or several with commas",
+    schema: { type: "string" },
+  }),
+];
+const STAT_BUCKET = ApiQuery({
+  name: "bucket",
+  required: false,
+  description: "The size of each bucket: an hour when not given",
+  schema: { type: "string", enum: [...STAT_BUCKETS] },
+});
+const STAT_LIMIT = ApiQuery({
+  name: "limit",
+  required: false,
+  schema: { type: "integer", minimum: 1, maximum: MAX_STAT_ROWS },
+});
 
 const ids = (...names: string[]) =>
   names.map((name) =>
@@ -431,6 +473,77 @@ export class ProjectsController {
     return this.health.read(params, (target) =>
       this.admin.get(target, path, adminStepSchema, { on404: "resource" }),
     );
+  }
+
+  /**
+   * Revision 8: the runs started in each bucket of a window, by workflow and by how they ended so
+   * far. A window the project refuses (it ends before it starts, too many buckets) is a 400.
+   */
+  @Get(":projectId/environments/:environmentId/stats/runs")
+  @RelaysAnEnvironment(adminRunStatsSchema, "AdminRunStats")
+  @applyDecorators(...STAT_WINDOW, STAT_BUCKET)
+  async readEnvironmentRunStats(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+    @Query({ schema: statsQuerySchema }) query: z.output<typeof statsQuerySchema>,
+  ) {
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "stats");
+      return this.admin.get(target, "stats/runs", adminRunStatsSchema, {
+        query: asQuery(query),
+        on400: "relay",
+      });
+    });
+  }
+
+  /** Revision 8: how long the runs of each bucket lasted once ended, in all and active. */
+  @Get(":projectId/environments/:environmentId/stats/durations")
+  @RelaysAnEnvironment(adminDurationStatsSchema, "AdminDurationStats")
+  @applyDecorators(...STAT_WINDOW, STAT_BUCKET)
+  async readEnvironmentDurationStats(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+    @Query({ schema: statsQuerySchema }) query: z.output<typeof statsQuerySchema>,
+  ) {
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "stats");
+      return this.admin.get(target, "stats/durations", adminDurationStatsSchema, {
+        query: asQuery(query),
+        on400: "relay",
+      });
+    });
+  }
+
+  /** Revision 8: the slowest steps of the code in a window, by their 95th percentile. */
+  @Get(":projectId/environments/:environmentId/stats/steps")
+  @RelaysAnEnvironment(adminStepStatsSchema, "AdminStepStats")
+  @applyDecorators(...STAT_WINDOW, STAT_LIMIT)
+  async readEnvironmentStepStats(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+    @Query({ schema: stepStatsQuerySchema }) query: z.output<typeof stepStatsQuerySchema>,
+  ) {
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "stats");
+      return this.admin.get(target, "stats/steps", adminStepStatsSchema, {
+        query: asQuery(query),
+        on400: "relay",
+      });
+    });
+  }
+
+  /** Revision 8: the failures of a window, grouped by workflow, step and error. */
+  @Get(":projectId/environments/:environmentId/stats/errors")
+  @RelaysAnEnvironment(adminErrorStatsSchema, "AdminErrorStats")
+  @applyDecorators(...STAT_WINDOW, STAT_BUCKET, STAT_LIMIT)
+  async readEnvironmentErrorStats(
+    @Param({ schema: environmentParams }) params: z.output<typeof environmentParams>,
+    @Query({ schema: rankedStatsQuerySchema }) query: z.output<typeof rankedStatsQuerySchema>,
+  ) {
+    return this.health.read(params, async (target) => {
+      await this.admin.require(target, "stats");
+      return this.admin.get(target, "stats/errors", adminErrorStatsSchema, {
+        query: asQuery(query),
+        on400: "relay",
+      });
+    });
   }
 
   /** Revision 6: the tables of the code of the project, which its APIs share, and their keys. */

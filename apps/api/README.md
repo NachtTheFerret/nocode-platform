@@ -129,6 +129,9 @@ pris par les pages de la console).
 - `GET …/runs` relaie les conditions de la révision 3 (plusieurs workflows et statuts, version,
   période, durée, mots de l'erreur et de l'entrée, étape, tri) et `GET …/runs/facets` leurs
   comptes ; à un projet plus ancien, ce que seule la révision 3 lit répond `outdated` (ADR 0018).
+- `GET …/stats/runs|durations|steps|errors` relaie les statistiques d'une période (révision 8,
+  ADR 0026) : sa requête vérifiée puis envoyée telle quelle, une 400 du projet (une période qu'il
+  refuse) repartant en 400 ; à un projet plus ancien, `outdated`.
 - `GET|POST /projects/:id/views`, `PATCH|DELETE …/views/:viewId` : les vues enregistrées des runs
   du projet, un nom et les conditions de la page, cinquante au plus.
 - `GET …/applications/:applicationId/routes` lit les routes d'une API dans l'OpenAPI qu'elle sert

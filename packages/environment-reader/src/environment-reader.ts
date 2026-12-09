@@ -57,6 +57,11 @@ export interface EnvironmentReaderOptions {
   deployed: (params: EnvironmentParams) => Promise<Deployed[]>;
   /** Keeps the last description an app gave, while the deployment is still at `url`. */
   keepPlan?: (deploymentId: string, url: string, app: AdminApp) => Promise<void>;
+  /**
+   * Whether the test mode runs on an application deployed there: Local and Dev only (ADR 0020).
+   * None by default.
+   */
+  testable?: (deployed: Deployed) => boolean;
 }
 
 /** The error of an API that answers as another application of the project. */
@@ -89,11 +94,13 @@ export class EnvironmentReader {
   private readonly admin: AdminReader;
   private readonly deployed: EnvironmentReaderOptions["deployed"];
   private readonly keepPlan: EnvironmentReaderOptions["keepPlan"];
+  private readonly testable: (deployed: Deployed) => boolean;
 
-  constructor({ admin, deployed, keepPlan }: EnvironmentReaderOptions) {
+  constructor({ admin, deployed, keepPlan, testable = () => false }: EnvironmentReaderOptions) {
     this.admin = admin;
     this.deployed = deployed;
     this.keepPlan = keepPlan;
+    this.testable = testable;
   }
 
   /** Forgets the readers, the failures, the healths and the descriptions kept: for the tests. */
@@ -176,6 +183,37 @@ export class EnvironmentReader {
       return target;
     });
     return write(target);
+  }
+
+  /**
+   * Calls `call` once with the admin API of one API of the environment, for its test mode: what
+   * it does happens in that app, its engine and its breakpoints, never in another one. Refused
+   * where the test mode does not run (403), before the app is asked; an app that answers as
+   * another application of the project is a `mismatch`.
+   */
+  async test<T>(
+    params: EnvironmentParams,
+    applicationId: string,
+    call: (target: AdminTarget) => Promise<T>,
+  ): Promise<T> {
+    const deployed = (await this.deployed(params)).find(
+      (item) => item.applicationId === applicationId,
+    );
+    if (deployed?.type !== "api") {
+      throw new RelayRefusal(404, "No API of this id is deployed in this environment");
+    }
+    if (!this.testable(deployed)) {
+      throw new RelayRefusal(
+        403,
+        "The test mode runs on Local and Dev only: an app deployed by its developer is tested there itself",
+      );
+    }
+    const target = await deployed.target();
+    const self = (await this.admin.meta(target)).app?.id;
+    if (self !== undefined && self !== deployed.slug) {
+      throw mismatch(deployed, self);
+    }
+    return call(target);
   }
 
   /** The health of the environment, shared by the callers of the same 5 s. */

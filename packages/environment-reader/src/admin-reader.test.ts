@@ -1,7 +1,12 @@
-import { adminMetaSchema, adminRowSchema } from "@repo/schemas";
+import {
+  adminMetaSchema,
+  adminRowSchema,
+  adminTestCreatedSchema,
+  adminTestEmissionsSchema,
+} from "@repo/schemas";
 import { describe, expect, it } from "vitest";
 
-import { AdminReader, problemOf, requestOf } from "./admin-reader";
+import { AdminReader, problemOf, requestOf, type Sent, TEST_TIMEOUT_MS } from "./admin-reader";
 
 const asked = new URL("http://localhost:3000/admin/v1/meta");
 
@@ -139,5 +144,168 @@ describe("a write sent to an environment", () => {
 
     await expect(refused).rejects.toMatchObject({ name: "RelayRefusal", status });
     await expect(refused).rejects.toThrow(said);
+  });
+});
+
+describe("the test mode of an app", () => {
+  /** A project of revision 5 whose test mode is `open`, which answers its routes with `answer`. */
+  function project(open: () => boolean, answer: (url: URL, sent?: Sent) => Response) {
+    const calls: { path: string; method: string; body?: string; timeoutMs?: number }[] = [];
+    const reader = new AdminReader({
+      transport: async (_to, url, sent) => {
+        calls.push({
+          path: url.pathname + url.search,
+          method: sent?.method ?? "GET",
+          ...(sent && { body: sent.body, timeoutMs: sent.timeoutMs }),
+        });
+        if (url.pathname === "/admin/v1/meta") {
+          return Response.json({ ...meta, revision: 5, features: ["meta", "test"], test: open() });
+        }
+        return answer(url, sent);
+      },
+    });
+    return { reader, calls };
+  }
+
+  it("sends a write once, with its JSON and the time of the test mode, and reads its answer", async () => {
+    const id = "0193b7e4-5b1a-7000-8000-000000000001";
+    const { reader, calls } = project(
+      () => true,
+      () => Response.json({ id }, { status: 201 }),
+    );
+
+    const created = await reader.test(target, "events", {
+      method: "POST",
+      body: { event: "orders.paid", payload: { order: 7 } },
+      schema: adminTestCreatedSchema,
+      timeoutMs: TEST_TIMEOUT_MS,
+    });
+
+    expect(created).toEqual({ id });
+    expect(calls.filter((call) => call.path.startsWith("/admin/v1/test/"))).toEqual([
+      {
+        path: "/admin/v1/test/events",
+        method: "POST",
+        body: '{"event":"orders.paid","payload":{"order":7}}',
+        timeoutMs: TEST_TIMEOUT_MS,
+      },
+    ]);
+  });
+
+  it("reads a list with its query, and gives nothing for a route that answers 204", async () => {
+    const { reader, calls } = project(
+      () => true,
+      (url) =>
+        url.pathname.endsWith("/events")
+          ? Response.json({ emissions: [], last: 4 })
+          : new Response(null, { status: 204 }),
+    );
+
+    await expect(
+      reader.test(target, "events", { query: { after: "4" }, schema: adminTestEmissionsSchema }),
+    ).resolves.toEqual({ emissions: [], last: 4 });
+    await expect(reader.test(target, "reset", { method: "POST" })).resolves.toBeUndefined();
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toContain(
+      "GET /admin/v1/test/events?after=4",
+    );
+  });
+
+  it("asks a project that said its test mode was closed again, and calls it once it is open", async () => {
+    let open = false;
+    const { reader, calls } = project(
+      () => open,
+      () => new Response(null, { status: 204 }),
+    );
+    await reader.meta(target);
+    // Dev deployed again meanwhile, with its test mode: the meta kept a minute no longer holds.
+    open = true;
+
+    await reader.test(target, "reset", { method: "POST" });
+
+    expect(calls.map((call) => call.path)).toEqual([
+      "/admin/v1/meta",
+      "/admin/v1/meta",
+      "/admin/v1/test/reset",
+    ]);
+  });
+
+  it("refuses where the test mode is closed, without calling its routes: 409", async () => {
+    const { reader, calls } = project(
+      () => false,
+      () => new Response(null, { status: 204 }),
+    );
+
+    const refused = reader.test(target, "reset", { method: "POST" });
+
+    await expect(refused).rejects.toMatchObject({ name: "RelayRefusal", status: 409 });
+    await expect(refused).rejects.toThrow(/ADMIN_TEST_MODE=on/);
+    expect(calls.some((call) => call.path.startsWith("/admin/v1/test/"))).toBe(false);
+  });
+
+  it("says a project before revision 5 has no test mode: outdated", async () => {
+    const reader = new AdminReader({
+      transport: async () => Response.json({ ...meta, revision: 4, features: ["meta"] }),
+    });
+
+    await expect(reader.test(target, "breakpoints")).rejects.toMatchObject({
+      name: "EnvironmentError",
+      problem: "outdated",
+    });
+  });
+
+  it.each([
+    [400, "Invalid input: expected number, received string"],
+    [404, "This app knows no event orders.lost"],
+    [409, "The run neither sleeps nor waits"],
+  ] as const)("relays a %i of the project with what it says", async (status, message) => {
+    const { reader } = project(
+      () => true,
+      () => Response.json({ statusCode: status, message }, { status }),
+    );
+
+    const refused = reader.test(target, "events", {
+      method: "POST",
+      body: {},
+      schema: adminTestCreatedSchema,
+    });
+
+    await expect(refused).rejects.toMatchObject({ name: "RelayRefusal", status, message });
+  });
+
+  it("says a key the project refuses as for its other routes", async () => {
+    const { reader } = project(
+      () => true,
+      () => new Response(null, { status: 401 }),
+    );
+
+    await expect(reader.test(target, "breakpoints")).rejects.toMatchObject({
+      name: "EnvironmentError",
+      problem: "refused",
+    });
+  });
+});
+
+describe("two writes of the test mode at once", () => {
+  it("sends each, never shared as the reads are", async () => {
+    let sent = 0;
+    const reader = new AdminReader({
+      transport: async (_to, url) => {
+        if (url.pathname === "/admin/v1/meta") {
+          return Response.json({ ...meta, revision: 5, features: ["meta", "test"], test: true });
+        }
+        sent += 1;
+        return Response.json({ id: "0193b7e4-5b1a-7000-8000-000000000002" }, { status: 201 });
+      },
+    });
+    const emit = () =>
+      reader.test(target, "events", {
+        method: "POST",
+        body: { event: "orders.paid", payload: {} },
+        schema: adminTestCreatedSchema,
+      });
+
+    await Promise.all([emit(), emit()]);
+
+    expect(sent).toBe(2);
   });
 });

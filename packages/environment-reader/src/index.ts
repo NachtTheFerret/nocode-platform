@@ -10,6 +10,8 @@ export {
   type Reading,
   requestOf,
   type Sent,
+  TEST_TIMEOUT_MS,
+  type TestCall,
   type Transport,
 } from "./admin-reader";
 export { type Deployed, type EnvironmentParams, EnvironmentReader } from "./environment-reader";

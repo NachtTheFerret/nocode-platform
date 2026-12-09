@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { FolderGit2, Monitor, Play, SearchX, ServerOff, X } from "lucide-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { z } from "zod";
 
 import { useGetRepository, useReadElementIndex } from "#src/api/generated/api";
@@ -54,6 +54,8 @@ function EditorPage() {
   // Leaving it never is.
   const environment = useTestedEnvironment(project);
   const local = useLocalState(project, wide && environment?.readByBrowser === true);
+  // Where the editor shows the state of its branch: in the header, beside that of the project.
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const why = !environment
     ? "Ce projet n'a pas d'environnement à tester."
     : !testable(environment)
@@ -78,16 +80,19 @@ function EditorPage() {
         actions={
           project &&
           wide && (
-            <HeaderAction
-              icon={search.test ? <X aria-hidden /> : <Play aria-hidden />}
-              label={search.test ? "Quitter le mode test" : "Tester"}
-              // The branch and the file stay; a search value left undefined is not written.
-              link={projectEditorLink(project.slug, {
-                ...search,
-                test: search.test ? undefined : true,
-              })}
-              unavailable={search.test ? undefined : why}
-            />
+            <>
+              <div ref={setStatusSlot} className="contents" />
+              <HeaderAction
+                icon={search.test ? <X aria-hidden /> : <Play aria-hidden />}
+                label={search.test ? "Quitter le mode test" : "Tester"}
+                // The branch and the file stay; a search value left undefined is not written.
+                link={projectEditorLink(project.slug, {
+                  ...search,
+                  test: search.test ? undefined : true,
+                })}
+                unavailable={search.test ? undefined : why}
+              />
+            </>
           )
         }
       />
@@ -112,6 +117,7 @@ function EditorPage() {
           }
           asked={askedOf(search)}
           test={search.test === true}
+          statusSlot={statusSlot}
         />
       ) : (
         // No heading while the projects load: the editor's own comes with the project.
@@ -129,6 +135,7 @@ function RepositoryGate({
   at,
   asked,
   test,
+  statusSlot,
 }: {
   project: Project;
   branch: string | undefined;
@@ -136,6 +143,7 @@ function RepositoryGate({
   at: CodeTarget | undefined;
   asked: Asked | undefined;
   test: boolean;
+  statusSlot: HTMLElement | null;
 }) {
   const navigate = Route.useNavigate();
   const query = useGetRepository(project.id);
@@ -269,6 +277,7 @@ function RepositoryGate({
       path={path}
       at={at}
       test={test}
+      statusSlot={statusSlot}
       onOpen={(file, place) =>
         void navigate({
           search: (previous) => ({

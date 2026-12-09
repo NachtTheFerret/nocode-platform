@@ -1628,6 +1628,23 @@ describe("a protected branch", () => {
   });
 });
 
+type Screen = Awaited<ReturnType<typeof renderApp>>;
+/** The state of the branch, in the header of the page beside that of the project. */
+const branchState = (screen: Screen) =>
+  screen.getByRole("group", { name: "État de la branche main" });
+/** Opens a badge of the state of the branch, by its name, and gives what opens under it. */
+async function openBadge(screen: Screen, name: string | RegExp, popup: string) {
+  const badge = branchState(screen).getByRole("button", { name });
+  await expect.element(badge, { timeout: 5000 }).toBeVisible();
+  await badge.click();
+  const opened = screen.getByRole("dialog", { name: popup });
+  await expect.element(opened).toBeVisible();
+  return opened;
+}
+const SOON = { timeout: 5000 };
+const CHECKS = "Vérifications de la branche main";
+const MIGRATION = "Migration de la branche main";
+
 describe("the checks of the branch", () => {
   const step = (name: "checkout" | "install" | "checks", status: string, output = "") => ({
     name,
@@ -1668,14 +1685,50 @@ describe("the checks of the branch", () => {
       }),
     );
     const screen = await renderApp(editor);
-    await expect.element(screen.getByText("Aucune vérification sur cette branche.")).toBeVisible();
-    await screen.getByRole("button", { name: "Vérifier" }).click();
+    const popup = await openBadge(
+      screen,
+      "Non vérifiée : aucune vérification sur cette branche.",
+      CHECKS,
+    );
+    await expect.element(popup.getByText("Aucune vérification sur cette branche.")).toBeVisible();
+    await popup.getByRole("button", { name: "Vérifier" }).click();
 
     await expect
-      .element(screen.getByText("Vérifications en cours : installation (pnpm install)"))
+      .element(popup.getByText("Vérifications en cours : installation (pnpm install)"))
       .toBeVisible();
     expect(started).toEqual([{ branch: "main" }]);
-    await expect.element(screen.getByRole("button", { name: "Relancer" })).toBeDisabled();
+    await expect.element(popup.getByRole("button", { name: "Relancer" })).toBeDisabled();
+    // Its badge says it, and a screen reader hears it, the popover closed too.
+    await expect
+      .element(
+        branchState(screen).getByRole("button", {
+          name: "Vérifications en cours : installation (pnpm install)",
+        }),
+      )
+      .toHaveTextContent("Vérifications en cours");
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "Vérifications en cours" }))
+      .toHaveTextContent("Vérifications en cours : installation (pnpm install)");
+  });
+
+  it("keeps nothing under « Changements » in the explorer: the state of the branch is in the header", async () => {
+    resetDrafts();
+    worker.use(
+      http.get("*/projects/:projectId/repository/jobs", () => HttpResponse.json({ jobs: [] })),
+    );
+    const screen = await renderApp(editor);
+    await expect.element(branchState(screen), SOON).toBeVisible();
+    const explorer = screen.getByRole("navigation", { name: "Explorateur" });
+    await expect.element(explorer.getByRole("button", { name: /^Changements/ })).toBeVisible();
+    expect(explorer.getByText(/vérification|migration/i).query()).toBeNull();
+    expect(explorer.getByRole("button", { name: /^(Vérifier|Relancer)/ }).query()).toBeNull();
+    // In the header, beside the state of the project, before « Tester ».
+    const header = document.querySelector("header")!;
+    expect(header.contains(branchState(screen).element())).toBe(true);
+    const order = [...header.querySelectorAll('[role="group"], a, button')]
+      .map((element) => element.getAttribute("aria-label") ?? element.textContent)
+      .filter((name) => name === "État de la branche main" || name === "Tester");
+    expect(order).toEqual(["État de la branche main", "Tester"]);
   });
 
   it("says which step failed, and what it wrote", async () => {
@@ -1694,13 +1747,25 @@ describe("the checks of the branch", () => {
       ),
     );
     const screen = await renderApp(editor);
+    const badge = branchState(screen).getByRole("button", {
+      name: "Vérifications en échec : installation (pnpm install)",
+    });
+    await expect.element(badge, SOON).toHaveTextContent("Vérifications en échec");
+    const popup = await openBadge(
+      screen,
+      "Vérifications en échec : installation (pnpm install)",
+      CHECKS,
+    );
     await expect
-      .element(screen.getByText("Vérifications en échec : installation (pnpm install)"))
+      .element(popup.getByText("Vérifications en échec : installation (pnpm install)"))
       .toBeVisible();
-    await screen.getByRole("button", { name: "Voir le détail" }).click();
+    await popup.getByRole("button", { name: "Voir le détail" }).click();
     const dialog = screen.getByRole("dialog", { name: "Vérifications de main" });
     await expect.element(dialog.getByText("ERR_PNPM_FETCH_404 nope@1.0.0")).toBeVisible();
     await expect.element(dialog.getByText("sautée")).toBeVisible();
+    // Closed, the focus goes back to the badge: the popover that opened it is gone.
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+    await expect.element(badge).toHaveFocus();
   });
 
   it("says they are read, then that they could not be, rather than that there are none", async () => {
@@ -1719,25 +1784,26 @@ describe("the checks of the branch", () => {
       }),
     );
     const screen = await renderApp(editor);
-    await expect.element(screen.getByText("Lecture des vérifications…")).toBeVisible();
+    await expect
+      .element(branchState(screen).getByRole("button", { name: "Lecture des vérifications…" }))
+      .toBeVisible();
     expect(document.body.textContent).not.toContain("Aucune vérification");
 
     release();
+    const popup = await openBadge(
+      screen,
+      "Vérifications illisibles : Le serveur d'exécution ne répond pas : réessayez dans un instant.",
+      CHECKS,
+    );
     await expect
       .element(
-        screen.getByText(
+        popup.getByText(
           "Les vérifications n'ont pas pu se lire. Le serveur d'exécution ne répond pas : réessayez dans un instant.",
         ),
       )
       .toBeVisible();
     expect(document.body.textContent).not.toContain("Aucune vérification");
-    await expect
-      .element(
-        screen.getByRole("navigation", { name: "Explorateur" }).getByRole("button", {
-          name: "Réessayer",
-        }),
-      )
-      .toBeVisible();
+    await expect.element(popup.getByRole("button", { name: "Réessayer" })).toBeVisible();
   });
 
   it("says they passed", async () => {
@@ -1756,7 +1822,12 @@ describe("the checks of the branch", () => {
       ),
     );
     const screen = await renderApp(editor);
-    await expect.element(screen.getByText(/^Vérifications réussies/)).toBeVisible();
+    // All is well: an icon alone, as the state of the project has it.
+    const badge = branchState(screen).getByRole("button", { name: "Vérifications réussies" });
+    await expect.element(badge, SOON).toHaveTextContent("");
+    const popup = await openBadge(screen, "Vérifications réussies", CHECKS);
+    await expect.element(popup.getByText(/^Vérifications réussies/)).toBeVisible();
+    await expect.element(popup.getByRole("button", { name: "Relancer" })).toBeEnabled();
   });
 });
 describe("the migration of the tables", () => {
@@ -1800,8 +1871,15 @@ describe("the migration of the tables", () => {
     let migrations: ReturnType<typeof migration>[] = [];
     worker.use(...jobsOf(() => migrations));
     const screen = await renderApp(editor);
-    await expect.element(screen.getByText("Aucune vérification sur cette branche.")).toBeVisible();
+    await expect
+      .element(branchState(screen).getByRole("button", { name: /^Non vérifiée/ }), SOON)
+      .toBeVisible();
     expect(document.body.textContent).not.toContain("Migration");
+    expect(
+      branchState(screen)
+        .getByRole("button", { name: /^(Migration|Base)/ })
+        .query(),
+    ).toBeNull();
 
     // As a commit that changed the tables starts it: read again while it runs.
     migrations = [
@@ -1812,10 +1890,19 @@ describe("the migration of the tables", () => {
         step("commit", "pending"),
       ]),
     ];
-    await screen.getByRole("button", { name: "Vérifier" }).click();
+    const checks = await openBadge(screen, /^Non vérifiée/, CHECKS);
+    await checks.getByRole("button", { name: "Vérifier" }).click();
     await expect
       .element(screen.getByRole("status").filter({ hasText: "Migration de la base en cours" }))
       .toHaveTextContent("Migration de la base en cours : migrations (drizzle-kit)");
+    await expect
+      .element(
+        branchState(screen).getByRole("button", {
+          name: "Migration en cours : migrations (drizzle-kit)",
+        }),
+      )
+      .toHaveTextContent("Migration en cours");
+    await userEvent.keyboard("{Escape}");
     migrations = [
       migration("passed", [
         step("checkout", "passed"),
@@ -1828,9 +1915,8 @@ describe("the migration of the tables", () => {
         ),
       ]),
     ];
-    await expect
-      .element(screen.getByText(/^Migration de la base commitée : 4f5e6d7/), { timeout: 5000 })
-      .toBeVisible();
+    const popup = await openBadge(screen, "Migration de la base commitée : 4f5e6d7", MIGRATION);
+    await expect.element(popup.getByText(/^Migration de la base commitée : 4f5e6d7/)).toBeVisible();
   });
 
   it("says what drizzle-kit could not tell a rename from, and what to do", async () => {
@@ -1858,13 +1944,18 @@ describe("the migration of the tables", () => {
       ]),
     );
     const screen = await renderApp(editor);
-    await expect.element(screen.getByText("Migration refusée")).toBeVisible();
+    const popup = await openBadge(
+      screen,
+      "Migration refusée : renommages ou ajouts à préciser",
+      MIGRATION,
+    );
+    await expect.element(popup.getByText("Migration refusée")).toBeVisible();
     await expect
-      .element(screen.getByText(/^drizzle-kit ne peut pas savoir/))
+      .element(popup.getByText(/^drizzle-kit ne peut pas savoir/))
       .toHaveTextContent(
         "drizzle-kit ne peut pas savoir si ces changements sont des renommages ou des ajouts : la colonne shipments.shipper. Écrivez cette migration sur votre poste (pnpm --filter @repo/db db:generate), puis commitez-la.",
       );
-    await screen.getByRole("button", { name: "Voir le détail de la migration" }).click();
+    await popup.getByRole("button", { name: "Voir le détail de la migration" }).click();
     const dialog = screen.getByRole("dialog", { name: "Migration de la base sur main" });
     await expect.element(dialog.getByText(/Rename or create/)).toBeVisible();
   });
@@ -1928,8 +2019,13 @@ describe("the migration of the tables", () => {
       }),
     );
     const screen = await renderApp(editor);
-    await expect.element(screen.getByText("Migration refusée")).toBeVisible();
-    const form = screen.getByRole("form", { name: "Renommages de la migration" });
+    const popup = await openBadge(
+      screen,
+      "Migration refusée : renommages ou ajouts à préciser",
+      MIGRATION,
+    );
+    await expect.element(popup.getByText("Migration refusée")).toBeVisible();
+    const form = popup.getByRole("form", { name: "Renommages de la migration" });
     await expect
       .element(form.getByText(/^drizzle-kit ne peut pas savoir/))
       .toHaveTextContent(
@@ -1954,9 +2050,7 @@ describe("the migration of the tables", () => {
       .toHaveTextContent("À supprimer, données comprises : la colonne shipments.note.");
 
     await form.getByRole("button", { name: "Écrire la migration" }).click();
-    await expect
-      .element(screen.getByRole("status").filter({ hasText: "Migration de la base en cours" }))
-      .toBeVisible();
+    await expect.element(popup.getByText(/^Migration de la base en cours/)).toBeVisible();
     expect(sent).toEqual([
       {
         branch: "main",
@@ -1995,7 +2089,12 @@ describe("the migration of the tables", () => {
       }),
     );
     const screen = await renderApp(editor);
-    const form = screen.getByRole("form", { name: "Renommages de la migration" });
+    const popup = await openBadge(
+      screen,
+      "Migration refusée : renommages ou ajouts à préciser",
+      MIGRATION,
+    );
+    const form = popup.getByRole("form", { name: "Renommages de la migration" });
     await form
       .getByRole("combobox", { name: "la colonne shipments.carrier" })
       .selectOptions("Ajout");
@@ -2033,9 +2132,14 @@ describe("the migration of the tables", () => {
     ];
     worker.use(...jobsOf(() => migrations));
     const screen = await renderApp(editor);
-    await expect
-      .element(screen.getByText(/^Base à jour : aucune migration à écrire/))
-      .toBeVisible();
+    // All is well: an icon alone.
+    const badge = branchState(screen).getByRole("button", {
+      name: "Base à jour : aucune migration à écrire",
+    });
+    await expect.element(badge, SOON).toHaveTextContent("");
+    const popup = await openBadge(screen, "Base à jour : aucune migration à écrire", MIGRATION);
+    await expect.element(popup.getByText(/^Base à jour : aucune migration à écrire/)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
 
     migrations = [
       migration("failed", [
@@ -2045,9 +2149,16 @@ describe("the migration of the tables", () => {
         step("commit", "skipped"),
       ]),
     ];
-    await screen.getByRole("button", { name: "Vérifier" }).click();
+    const checks = await openBadge(screen, /^Non vérifiée/, CHECKS);
+    await checks.getByRole("button", { name: "Vérifier" }).click();
+    await userEvent.keyboard("{Escape}");
+    const failed = await openBadge(
+      screen,
+      "Migration en échec : installation (pnpm install)",
+      MIGRATION,
+    );
     await expect
-      .element(screen.getByText("Migration en échec : installation (pnpm install)"))
+      .element(failed.getByText("Migration en échec : installation (pnpm install)"))
       .toBeVisible();
     expect(document.body.textContent).not.toContain("drizzle-kit ne peut pas savoir");
   });
@@ -2079,11 +2190,16 @@ describe("the migration of the tables", () => {
       }),
     );
     const screen = await renderApp(editor);
-    await screen.getByRole("button", { name: "Relancer la migration" }).click();
+    const popup = await openBadge(
+      screen,
+      "Migration en échec : installation (pnpm install)",
+      MIGRATION,
+    );
+    await popup.getByRole("button", { name: "Relancer la migration" }).click();
     await expect
       .element(screen.getByRole("status").filter({ hasText: "Migration de la base en cours" }))
       .toHaveTextContent("Migration de la base en cours : récupération du code");
     expect(sent).toEqual([{ branch: "main" }]);
-    expect(screen.getByRole("button", { name: "Relancer la migration" }).query()).toBeNull();
+    expect(popup.getByRole("button", { name: "Relancer la migration" }).query()).toBeNull();
   });
 });

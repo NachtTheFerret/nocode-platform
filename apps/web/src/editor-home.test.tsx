@@ -407,7 +407,11 @@ describe("the state on the home of the editor", () => {
     await expect.element(state.getByText("Pas encore déployé.")).toBeVisible();
     await expect.element(state.getByText(/^Fait tourner main · /)).toBeVisible();
     await expect
-      .element(state.getByText("Pas encore lancées : « Vérifier », dans l'explorateur, les lance."))
+      .element(
+        state.getByText(
+          "Pas encore lancées : « Vérifier » les lance, sous « Non vérifiée » en haut de la page.",
+        ),
+      )
       .toBeVisible();
   });
 

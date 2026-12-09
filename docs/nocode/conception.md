@@ -57,6 +57,7 @@ Staging et Production ──▶ API d'administration ──▶ console de l'outi
 - **Quatre environnements (ADR 0020).** Local (la machine du développeur, lue par le navigateur), Dev (dans l'exécuteur, sur `dev`), Staging et Production (chez l'hébergeur).
 - **Une base à part pour les monorepos générés.** `packages/generator/base`, que la plateforme maîtrise entièrement. Rien ne vient de template-monorepo, qui n'a rien à voir avec ce projet.
 - **Nos propres générateurs.** Un par type d'application (API Nest, web Vite, bot Necord, mobile Expo), plus les packages ; pas de `turbo gen`, pour contrôler exactement ce qui est écrit. Ils créent le monorepo de départ d'un projet, et le squelette d'un nouvel élément ; ensuite, le code vit dans le dépôt.
+- **Un projet minimal (ADR 0025).** Un projet part du socle seul : pnpm, Turborepo, TypeScript, oxlint et oxfmt, son README. Aucune application n'est imposée. Le premier élément qui en a besoin apporte sa pièce : une API avec « Nouvelle application », la base de données (`packages/db`, Postgres) avec la première table, le moteur (`packages/workflow`, `packages/queue`, Valkey) avec le premier workflow, événement ou fonction. Une pièce inutilisée ne part que si l'utilisateur la retire.
 - **Packages partagés.** Ce qu'une seule application utilise reste chez elle. Ce que deux applications ou plus utilisent d'un dossier (événements, fonctions) devient le package de ce dossier (`packages/orders-shipping` pour `orders/shipping`, `packages/shared` pour la racine). Les tables vont toutes dans `packages/db`, car la base est commune. Plus tard viendront les schémas qu'une API échange avec son front…
 - **Des dossiers, pas de modules propres à l'outil (ADR 0019).** Les éléments se rangent dans des dossiers et des sous-dossiers. Un dossier a son module NestJS quand il en a besoin, et l'éditeur ajoute un nouvel élément aux `providers` du module le plus proche. L'utilisateur n'a jamais à créer de dossier pour avancer : l'éditeur range dans le dossier ouvert.
 - **La plateforme ne contient aucune application d'utilisateur :** ni ses tables, ni son code, ni ses tests. Le code généré se vérifie dans un projet à part (`pnpm --filter @repo/generator check-project`).
@@ -677,7 +678,10 @@ La maquette finale (60 écrans) passe avant le développement.
     - qui peut l'appeler (une garde, une clé) ;
     - les réponses qu'elle dit d'elle-même : 404 quand la ligne lue manque, 400 pour un corps refusé.
 
-12. Plus tard :
+12. Le projet minimal (ADR 0025), demandé par le propriétaire le 9 décembre 2026 : le socle seul à
+    la création, puis les pièces (une API, la base de données, le moteur) apportées par le premier
+    élément qui en a besoin, et retirées par l'utilisateur quand elles ne servent plus.
+13. Plus tard :
     - GitHub et GitLab par leur API (PR, webhooks, branches protégées), avec l'historique ;
     - l'ouverture aux utilisateurs et leurs comptes ;
     - les valeurs d'env dans l'outil ;

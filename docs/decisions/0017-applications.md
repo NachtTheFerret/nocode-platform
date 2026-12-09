@@ -2,7 +2,8 @@
 
 - Date : 11 novembre 2026
 - Statut : acceptée ; l'ADR 0022 la change sur un point : une seule clé par environnement, partagée
-  par ses API, au lieu d'une par déploiement
+  par ses API, au lieu d'une par déploiement ; l'ADR 0025 sur un autre : un projet n'a plus
+  d'application tant que l'utilisateur n'en crée pas, au lieu de l'« API principale »
 
 ## Contexte
 

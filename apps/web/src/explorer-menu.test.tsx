@@ -23,6 +23,8 @@ const SOON = { timeout: 5000 };
 
 const ORDER = "apps/api/src/billing/label-order.ts";
 const ADDED = "apps/api/src/billing/label-print.ts";
+const SCHEMA = "packages/db/src/schema.ts";
+const SHIPMENTS = "packages/db/src/tables/shipments.table.ts";
 
 const folder = (path: string) => ({
   name: path.slice(path.lastIndexOf("/") + 1),
@@ -37,12 +39,16 @@ const file = (path: string) => ({
   size: 12,
 });
 const trees: Record<string, ReturnType<typeof folder | typeof file>[]> = {
-  "": [folder("apps"), file("README.md")],
+  "": [folder("apps"), folder("packages"), file("README.md")],
   apps: [folder("apps/api")],
   "apps/api": [folder("apps/api/src")],
   "apps/api/src": [folder("apps/api/src/billing"), file("apps/api/src/app.module.ts")],
   "apps/api/src/billing": [folder("apps/api/src/billing/pdf"), file(ORDER)],
   "apps/api/src/billing/pdf": [],
+  packages: [folder("packages/db")],
+  "packages/db": [folder("packages/db/src")],
+  "packages/db/src": [folder("packages/db/src/tables"), file(SCHEMA)],
+  "packages/db/src/tables": [file(SHIPMENTS)],
 };
 
 interface Saved {
@@ -76,6 +82,11 @@ const moves: {
   rewrites?: Rewrite[];
 }[] = [];
 let moveTaken = false;
+/** The bodies of the deletions, and the executor not answering them. */
+const deletions: { branch: string; path: string; rewrites: Rewrite[] }[] = [];
+let deleteDown = false;
+/** What reached the drafts, in order: a save one by one, or a deletion. */
+const writes: ("save" | "delete")[] = [];
 /** The text of each file of the branch that is not `export {};`, by its path. */
 const texts = new Map<string, string>();
 const textOf = (path: string) => texts.get(path) ?? "export {};\n";
@@ -132,6 +143,7 @@ const worker = mockApi(
     }
     const body = (await request.json()) as (typeof saves)[number];
     saves.push(body);
+    writes.push("save");
     const { branch: _branch, path, ...draft } = body;
     drafts.set(path, draft);
     return HttpResponse.json(draftBody(path, draft));
@@ -194,6 +206,33 @@ const worker = mockApi(
       to: to && draftBody(body.to, to),
       rewritten,
     });
+  }),
+  // The deletion as the API makes it: from the head, or its draft given up when only a draft adds
+  // it; the files that listed it saved, those back to the branch's text with no draft.
+  http.post("*/projects/:projectId/repository/drafts/delete", async ({ request }) => {
+    const body = (await request.json()) as (typeof deletions)[number];
+    deletions.push(body);
+    writes.push("delete");
+    if (deleteDown) {
+      return HttpResponse.json(
+        { statusCode: 503, problem: "executor_unavailable", message: "The executor is down" },
+        { status: 503 },
+      );
+    }
+    let file: Saved | null = null;
+    if (onBranch(body.path)) {
+      file = { content: null, base: HEAD, baseSha: SHA };
+      drafts.set(body.path, file);
+    } else drafts.delete(body.path);
+    const rewritten = body.rewrites.map(({ path, ...rewrite }) => {
+      if (onBranch(path) && rewrite.content === textOf(path)) {
+        drafts.delete(path);
+        return { path, draft: null };
+      }
+      drafts.set(path, rewrite);
+      return { path, draft: draftBody(path, rewrite) };
+    });
+    return HttpResponse.json({ file: file && draftBody(body.path, file), rewritten });
   }),
   // The search as the API makes it, in the drafts in place of their files, line by line.
   http.post("*/projects/:projectId/repository/search", async ({ request }) => {
@@ -277,6 +316,9 @@ beforeEach(() => {
   saveDown = false;
   moves.length = 0;
   moveTaken = false;
+  deletions.length = 0;
+  deleteDown = false;
+  writes.length = 0;
   texts.clear();
   searches.length = 0;
   searchPartial = false;
@@ -303,13 +345,13 @@ function rightClick(element: Element) {
 }
 
 /**
- * Opens the folders down to `billing`, and the menu of a row of the tree, by its name: the file's
- * name and its marks, while the menu names the file alone.
+ * Opens the folders down to `billing`, or those named, and the menu of a row of the tree, by its
+ * name: the file's name and its marks, while the menu names the file alone.
  */
-async function menuOf(screen: Screen, name: string) {
+async function menuOf(screen: Screen, name: string, folders = ["api", "src", "billing"]) {
   const tree = screen.getByRole("tree");
   // `apps` is open from the start.
-  for (const step of ["api", "src", "billing"]) {
+  for (const step of folders) {
     const row = tree.getByRole("treeitem", { name: step, exact: true });
     await expect.element(row, SOON).toBeVisible();
     if (row.element().getAttribute("aria-expanded") === "false") await row.click();
@@ -647,14 +689,14 @@ describe("« Supprimer » in the menu of the explorer", () => {
       .element(dialog.getByText(/^Il sera supprimé de main au prochain commit\./))
       .toBeVisible();
     await expect.element(dialog.getByText(/modifications/)).not.toBeInTheDocument();
-    expect(saves).toEqual([]);
+    expect(deletions).toEqual([]);
 
     await dialog.getByRole("button", { name: "Supprimer" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
-    // From the branch as it is now: its head, the blob of the file there.
-    expect(saves).toEqual([
-      { branch: "main", path: ORDER, content: null, base: HEAD, baseSha: SHA },
-    ]);
+    // Nothing else lists it: the file alone, which the API deletes from the head.
+    expect(deletions).toEqual([{ branch: "main", path: ORDER, rewrites: [] }]);
+    expect(saves).toEqual([]);
+    expect(drafts.get(ORDER)).toEqual({ content: null, base: HEAD, baseSha: SHA });
     await expect.element(row(screen, "label-order.ts, supprimé"), SOON).toHaveFocus();
   });
 
@@ -681,8 +723,9 @@ describe("« Supprimer » in the menu of the explorer", () => {
       .element(screen.getByRole("heading", { level: 1, name: "Éditeur" }), SOON)
       .toBeVisible();
     // The text typed may have been saved before: never after the deletion.
-    await expect.poll(() => saves.at(-1)?.content, SOON).toBeNull();
+    await expect.poll(() => writes.at(-1), SOON).toBe("delete");
     await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(writes.at(-1)).toBe("delete");
     expect(drafts.get(ORDER)?.content).toBeNull();
 
     // Opened again, it says it goes at the next commit.
@@ -707,7 +750,8 @@ describe("« Supprimer » in the menu of the explorer", () => {
       .toBeVisible();
     await dialog.getByRole("button", { name: "Supprimer" }).click();
 
-    await expect.poll(() => discards).toEqual([ADDED]);
+    await expect.poll(() => deletions).toEqual([{ branch: "main", path: ADDED, rewrites: [] }]);
+    expect(drafts.has(ADDED)).toBe(false);
     expect(saves).toEqual([]);
     await expect
       .element(screen.getByRole("treeitem", { name: /^label-print\.ts/ }))
@@ -726,13 +770,13 @@ describe("« Supprimer » in the menu of the explorer", () => {
       .toBeVisible();
     await dialog.getByRole("button", { name: "Annuler" }).click();
     await expect.element(dialog).not.toBeInTheDocument();
-    expect(saves).toEqual([]);
+    expect(deletions).toEqual([]);
     expect(drafts.get(ORDER)?.content).toBe("changed\n");
     await expect.element(row(screen, "label-order.ts, modifié")).toHaveFocus();
   });
 
   it("keeps the dialog and says why when the API refuses, deleting nothing", async () => {
-    saveDown = true;
+    deleteDown = true;
     const screen = await renderApp(editor);
     const menu = await menuOf(screen, "label-order.ts");
     await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
@@ -779,6 +823,264 @@ describe("« Supprimer » in the menu of the explorer", () => {
     await expect
       .element(menu.getByRole("menuitem", { name: "Supprimer…" }))
       .toHaveAttribute("aria-disabled", "true");
+  });
+
+  describe("with the files that list it", () => {
+    const MODULE = "apps/api/src/app.module.ts";
+    const order = "export class LabelOrder {}\n";
+    const appModule = `import { Module } from "@nestjs/common";
+
+import { LabelOrder } from "./billing/label-order";
+import { LabelPrint } from "./billing/label-print";
+
+@Module({
+  providers: [
+    LabelOrder,
+    LabelPrint,
+  ],
+})
+export class AppModule {}
+`;
+    const appModuleAfter = `import { Module } from "@nestjs/common";
+
+import { LabelPrint } from "./billing/label-print";
+
+@Module({
+  providers: [
+    LabelPrint,
+  ],
+})
+export class AppModule {}
+`;
+    const typed = () => document.querySelector(".cm-content")?.textContent;
+    const deleteDialog = async (screen: Screen, name = "label-order.ts", folders?: string[]) => {
+      const menu = await menuOf(screen, name, folders);
+      await menu.getByRole("menuitem", { name: "Supprimer…" }).click();
+      return screen.getByRole("alertdialog", { name: `Supprimer ${name} ?` });
+    };
+
+    it("takes it out of the module that lists it, saved with the deletion, and says so", async () => {
+      texts.set(MODULE, appModule);
+      texts.set(ORDER, order);
+      const screen = await renderApp(editor);
+      const dialog = await deleteDialog(screen);
+      await expect
+        .element(
+          dialog.getByRole("region", { name: "Retiré avec lui" }).getByRole("listitem"),
+          SOON,
+        )
+        .toHaveTextContent(`${MODULE} : LabelOrder de ses providers`);
+      await expect
+        .element(dialog.getByRole("region", { name: "Encore nommé" }))
+        .not.toBeInTheDocument();
+      await expect.element(dialog.getByText(/n'ont pas pu être cherchés/)).not.toBeInTheDocument();
+      // Found by its name in quotes, the case counting; formatted as the project formats it.
+      expect(searches).toEqual([expect.objectContaining({ regex: true, caseSensitive: true })]);
+      expect(formats).toEqual([MODULE]);
+      expect(deletions).toEqual([]);
+
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions).toEqual([
+        {
+          branch: "main",
+          path: ORDER,
+          rewrites: [{ path: MODULE, content: appModuleAfter, base: HEAD, baseSha: SHA }],
+        },
+      ]);
+      await expect.element(row(screen, "app.module.ts, modifié"), SOON).toBeVisible();
+      await expect.element(row(screen, "label-order.ts, supprimé"), SOON).toHaveFocus();
+    });
+
+    it("lists the lines that still name it, each opening its file there, and deletes it all the same", async () => {
+      const reads = `import { LabelOrder } from "./billing/label-order";
+
+export const order = new LabelOrder();
+`;
+      texts.set(MODULE, reads);
+      texts.set(ORDER, order);
+      const screen = await renderApp(editor);
+      let dialog = await deleteDialog(screen);
+      const named = dialog.getByRole("region", { name: "Encore nommé" });
+      await expect.element(named, SOON).toBeVisible();
+      await expect
+        .element(dialog.getByRole("region", { name: "Retiré avec lui" }))
+        .not.toBeInTheDocument();
+      await named
+        .getByRole("button", { name: "Ligne 3 export const order = new LabelOrder();" })
+        .click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("heading", { level: 1, name: "app.module.ts" }), SOON)
+        .toBeVisible();
+      expect(screen.router.state.location.search).toMatchObject({ path: MODULE });
+      await expect
+        .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
+        .toBe("export const order = new LabelOrder();");
+      // The focus there, not back on the row of the file the dialog was about.
+      await expect
+        .poll(() => document.activeElement?.classList.contains("cm-content"), SOON)
+        .toBe(true);
+      expect(deletions).toEqual([]);
+
+      // Deleted all the same, the file that names it as it is.
+      dialog = await deleteDialog(screen);
+      await expect
+        .element(dialog.getByRole("region", { name: "Encore nommé" }), SOON)
+        .toBeVisible();
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions).toEqual([{ branch: "main", path: ORDER, rewrites: [] }]);
+      expect(drafts.has(MODULE)).toBe(false);
+    });
+
+    it("takes a table out of the schema, says the migration drops it, and lists what reads it", async () => {
+      const shipments = 'export const shipmentsTable = snakeCase.table("shipments", {});\n';
+      const schema = `// The tables of the project.
+export * from "./tables/orders.table";
+export * from "./tables/shipments.table";
+`;
+      const reads = `import { shipmentsTable } from "@repo/db";
+
+export const shipped = db.select().from(shipmentsTable);
+`;
+      texts.set(SHIPMENTS, shipments);
+      texts.set(SCHEMA, schema);
+      texts.set(ORDER, reads);
+      const screen = await renderApp(editor);
+      const dialog = await deleteDialog(screen, "shipments.table.ts", [
+        "packages",
+        "db",
+        "src",
+        "tables",
+      ]);
+      await expect
+        .element(
+          dialog.getByRole("region", { name: "Retiré avec lui" }).getByRole("listitem"),
+          SOON,
+        )
+        .toHaveTextContent(`${SCHEMA} : son export de ./tables/shipments.table`);
+      await expect
+        .element(
+          dialog.getByText(
+            "Au prochain commit, la migration de la base supprimera sa table, avec ses lignes.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(
+          dialog.getByRole("region", { name: "Encore nommé" }).getByRole("button", {
+            name: "Ligne 3 export const shipped = db.select().from(shipmentsTable);",
+          }),
+        )
+        .toBeVisible();
+      // Through the package of the database too, by its name as a word.
+      expect(searches.map((search) => search.query)).toContain(String.raw`\b(?:shipmentsTable)\b`);
+
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions).toEqual([
+        {
+          branch: "main",
+          path: SHIPMENTS,
+          rewrites: [
+            {
+              path: SCHEMA,
+              content: '// The tables of the project.\nexport * from "./tables/orders.table";\n',
+              base: HEAD,
+              baseSha: SHA,
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("says when the search does not read every file, and deletes what it found", async () => {
+      searchPartial = true;
+      texts.set(MODULE, appModule);
+      texts.set(ORDER, order);
+      const screen = await renderApp(editor);
+      const dialog = await deleteDialog(screen);
+      await expect
+        .element(
+          dialog.getByText(
+            "Des fichiers n'ont pas pu être cherchés : d'autres peuvent encore le nommer.",
+          ),
+          SOON,
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByRole("region", { name: "Retiré avec lui" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions[0]!.rewrites.map((rewrite) => rewrite.path)).toEqual([MODULE]);
+    });
+
+    it("deletes the file alone when the search does not answer, and says so", async () => {
+      searchDown = true;
+      texts.set(MODULE, appModule);
+      texts.set(ORDER, order);
+      const screen = await renderApp(editor);
+      const dialog = await deleteDialog(screen);
+      await expect
+        .element(
+          dialog.getByText(
+            "Des fichiers n'ont pas pu être cherchés : d'autres peuvent encore le nommer.",
+          ),
+          SOON,
+        )
+        .toBeVisible();
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions).toEqual([{ branch: "main", path: ORDER, rewrites: [] }]);
+    });
+
+    it("closes the file open that lists it, what was typed in it kept, and opens it again", async () => {
+      texts.set(MODULE, appModule);
+      texts.set(ORDER, order);
+      const screen = await renderApp(`${editor}?path=${MODULE}`);
+      await expect.poll(typed, SOON).toContain("LabelOrder");
+      document.querySelector<HTMLElement>(".cm-content")!.focus();
+      await userEvent.keyboard("{Control>}{End}{/Control}// typed");
+
+      const dialog = await deleteDialog(screen);
+      await expect
+        .element(dialog.getByRole("region", { name: "Retiré avec lui" }), SOON)
+        .toBeVisible();
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions[0]!.rewrites).toEqual([
+        { path: MODULE, content: `${appModuleAfter}// typed`, base: HEAD, baseSha: SHA },
+      ]);
+      await expect
+        .element(screen.getByRole("heading", { level: 1, name: "app.module.ts" }), SOON)
+        .toBeVisible();
+      expect(screen.router.state.location.search).toMatchObject({ path: MODULE });
+      await expect.poll(typed, SOON).not.toContain("LabelOrder");
+      expect(typed()).toContain("// typed");
+    });
+
+    it("deletes nothing while a file that lists it has a save to try again", async () => {
+      texts.set(MODULE, appModule);
+      texts.set(ORDER, order);
+      saveDown = true;
+      const screen = await renderApp(`${editor}?path=${MODULE}`);
+      await expect.poll(typed, SOON).toContain("LabelOrder");
+      document.querySelector<HTMLElement>(".cm-content")!.focus();
+      await userEvent.keyboard("{Control>}{End}{/Control}// typed");
+      await expect.element(screen.getByText(/^Brouillon non enregistré/), SOON).toBeVisible();
+
+      const dialog = await deleteDialog(screen);
+      await expect
+        .element(
+          dialog
+            .getByRole("alert")
+            .getByText(`Le brouillon de ${MODULE} n'est pas encore enregistré.`),
+          SOON,
+        )
+        .toBeVisible();
+      await expect.element(dialog.getByRole("button", { name: "Supprimer" })).toBeDisabled();
+      expect(deletions).toEqual([]);
+    });
   });
 });
 

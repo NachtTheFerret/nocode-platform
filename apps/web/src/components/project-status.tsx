@@ -20,7 +20,7 @@ import { ago, useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 /** The tone of a badge: its state at a glance. */
-type Tone = "ok" | "warning" | "danger" | "neutral";
+export type Tone = "ok" | "warning" | "danger" | "neutral";
 
 interface Badge {
   key: string;
@@ -41,6 +41,17 @@ const TONE: Record<Tone, string> = {
     "border-status-failed/50 bg-status-failed/10 text-status-failed hover:bg-status-failed/20",
   neutral: "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground",
 };
+
+/**
+ * The look of a badge of the header: its tone, and, with a word, as wide as it; an icon alone is
+ * square. On a touch screen, its box is 32 px.
+ */
+export const badgeClassName = (tone: Tone, worded: boolean) =>
+  cn(
+    "hit-area inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border text-xs font-medium whitespace-nowrap transition-colors pointer-coarse:h-8 [&_svg]:size-3.5 [&_svg]:shrink-0",
+    TONE[tone],
+    worded ? "px-2" : "w-6 justify-center pointer-coarse:w-8",
+  );
 
 /** The badges of the execution server and of the repository, from what the API says of them. */
 export function repositoryBadges(
@@ -227,11 +238,7 @@ export function ProjectStatus({ project, local }: { project: Project; local: boo
             title={badge.message}
             // Its name starts with the word it shows (WCAG 2.5.3), then says the whole message.
             aria-label={badge.word ? `${badge.word} : ${badge.message}` : badge.message}
-            className={cn(
-              "hit-area inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border text-xs font-medium whitespace-nowrap transition-colors pointer-coarse:h-8 [&_svg]:size-3.5 [&_svg]:shrink-0",
-              TONE[badge.tone],
-              worded ? "px-2" : "w-6 justify-center pointer-coarse:w-8",
-            )}
+            className={badgeClassName(badge.tone, worded)}
           >
             {badge.icon}
             {worded && <span>{badge.word}</span>}

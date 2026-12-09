@@ -12,6 +12,7 @@ import { z } from "zod";
 import { TEST_WRITES } from "#src/admin/test.controller";
 import { createOpenApiDocument } from "#src/app.setup";
 import { DB } from "#src/database";
+import { testModeOpen } from "#src/env";
 import { ADMIN_TEST_KEY, asAdmin, startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
@@ -289,26 +290,76 @@ describe("the test mode of the admin API, in development", () => {
   });
 });
 
+/** Its routes answer 404, saying what opens them, and its meta says it is closed. */
+async function expectClosed(app: INestApplication, message: RegExp) {
+  const meta = await asAdmin(app, "get", "/admin/v1/meta").expect(200);
+  expect(meta.body.test).toBe(false);
+  for (const [method, path] of [
+    ["get", "/admin/v1/test/breakpoints"],
+    ["post", "/admin/v1/test/reset"],
+    ["post", "/admin/v1/test/events"],
+  ] as const) {
+    const { body } = await asAdmin(app, method, path).expect(404);
+    expect(body.message).toMatch(message);
+  }
+}
+
 describe("the test mode of the admin API, in production", () => {
-  let app: INestApplication;
-
-  beforeAll(async () => {
-    app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY, NODE_ENV: "production" } });
-  });
-
-  afterAll(async () => {
-    await app.close();
-  });
-
   it("is not there", async () => {
-    const meta = await asAdmin(app, "get", "/admin/v1/meta").expect(200);
-    expect(meta.body.test).toBe(false);
-    for (const [method, path] of [
-      ["get", "/admin/v1/test/breakpoints"],
-      ["post", "/admin/v1/test/reset"],
-      ["post", "/admin/v1/test/events"],
-    ] as const) {
-      await asAdmin(app, method, path).expect(404);
+    const app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY, NODE_ENV: "production" } });
+    try {
+      await expectClosed(app, /ADMIN_TEST_MODE=on/);
+    } finally {
+      await app.close();
     }
+  });
+
+  // The Dev of the platform: built and run in production, tested from the console.
+  it("is there with ADMIN_TEST_MODE=on, its breakpoints in the engine, its writes cross-site refused", async () => {
+    const app = await startApp({
+      env: { ADMIN_API_KEY: ADMIN_TEST_KEY, NODE_ENV: "production", ADMIN_TEST_MODE: "on" },
+      imports: [ProbeModule],
+    });
+    try {
+      const meta = await asAdmin(app, "get", "/admin/v1/meta").expect(200);
+      expect(meta.body).toMatchObject({ test: true, branch: null });
+      expect(app.get<Engine>(ENGINE).test).toBeDefined();
+      const breakpoints = [{ workflow: "test-mode-probe-ship", step: "label" }];
+      await asAdmin(app, "put", "/admin/v1/test/breakpoints").send({ breakpoints }).expect(200);
+      expect((await asAdmin(app, "get", "/admin/v1/test/breakpoints").expect(200)).body).toEqual({
+        breakpoints,
+      });
+      // The console reaches it through the server of the tool, never from a page of its own:
+      // in production, a write from another site stays refused.
+      await asAdmin(app, "put", "/admin/v1/test/breakpoints")
+        .set("Origin", "https://outil.example.fr")
+        .set("Sec-Fetch-Site", "cross-site")
+        .send({ breakpoints: [] })
+        .expect(403);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("the test mode of the admin API, in development with ADMIN_TEST_MODE=off", () => {
+  it("is not there", async () => {
+    const app = await startApp({ env: { ADMIN_API_KEY: ADMIN_TEST_KEY, ADMIN_TEST_MODE: "off" } });
+    try {
+      await expectClosed(app, /ADMIN_TEST_MODE=off/);
+      expect(app.get<Engine>(ENGINE).test).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("who opens the test mode", () => {
+  it("opens it in development, and in production only when ADMIN_TEST_MODE says so", () => {
+    expect(testModeOpen({ NODE_ENV: "development", ADMIN_TEST_MODE: undefined })).toBe(true);
+    expect(testModeOpen({ NODE_ENV: "test", ADMIN_TEST_MODE: undefined })).toBe(true);
+    expect(testModeOpen({ NODE_ENV: "production", ADMIN_TEST_MODE: undefined })).toBe(false);
+    expect(testModeOpen({ NODE_ENV: "production", ADMIN_TEST_MODE: "on" })).toBe(true);
+    expect(testModeOpen({ NODE_ENV: "development", ADMIN_TEST_MODE: "off" })).toBe(false);
   });
 });

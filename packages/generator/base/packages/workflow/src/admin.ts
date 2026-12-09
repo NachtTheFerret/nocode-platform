@@ -228,7 +228,7 @@ export function createAdmin(
   }: {
     app: AdminApp;
     branch?: string | null;
-    /** Whether the test mode is open: in development only. */
+    /** Whether the test mode is open: in development by default. */
     test?: boolean;
   },
 ) {

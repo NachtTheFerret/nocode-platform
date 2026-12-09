@@ -26,7 +26,7 @@ import {
 import type { Redis } from "ioredis";
 
 import { DB } from "#src/database";
-import { type ApiEnv, ENV } from "#src/env";
+import { type ApiEnv, ENV, testModeOpen } from "#src/env";
 import { IDENTITY } from "#src/identity";
 import { VALKEY } from "#src/valkey";
 import {
@@ -139,8 +139,8 @@ class WorkflowEventsModule {}
           ),
           events: catalog.events,
           logger: new Logger("Workflows"),
-          // The breakpoints of the test mode: in development only.
-          ...(env.NODE_ENV !== "production" && { testTools: new TestTools() }),
+          // The breakpoints of the test mode: in development, or where ADMIN_TEST_MODE opens it.
+          ...(testModeOpen(env) && { testTools: new TestTools() }),
         });
       },
     },

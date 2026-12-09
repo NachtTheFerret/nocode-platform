@@ -49,7 +49,7 @@ export interface EngineOptions {
   logger?: EngineLogger;
   /** Interruptions injected by the tests. */
   faults?: Faults;
-  /** The tools of the test mode: in development only. */
+  /** The tools of the test mode: where it is open, in development by default. */
   testTools?: TestTools;
 }
 

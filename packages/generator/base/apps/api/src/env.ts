@@ -20,6 +20,9 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
       // Whether the admin API writes the rows of the tables (/admin/v1/tables): `on` or `off`.
       // Unset, it does in development only: in production, the key would write the data.
       ADMIN_DATA_WRITES: z.enum(["on", "off"]).optional(),
+      // Whether the admin API opens the test mode (/admin/v1/test): `on` or `off`. Unset, it does
+      // in development only: in production, the key would reset the database.
+      ADMIN_TEST_MODE: z.enum(["on", "off"]).optional(),
     },
     runtimeEnv,
     emptyStringAsUndefined: true,
@@ -27,6 +30,16 @@ export function apiEnv(runtimeEnv: RuntimeEnv = process.env) {
 }
 
 export type ApiEnv = ReturnType<typeof apiEnv>;
+
+/**
+ * Whether the test mode is open, its routes and the breakpoints of the engine: as ADMIN_TEST_MODE
+ * says, or in development only. The Dev of the platform, built and run in production, opens it.
+ */
+export function testModeOpen(env: Pick<ApiEnv, "ADMIN_TEST_MODE" | "NODE_ENV">) {
+  return env.ADMIN_TEST_MODE === undefined
+    ? env.NODE_ENV !== "production"
+    : env.ADMIN_TEST_MODE === "on";
+}
 
 export const ENV = Symbol("ENV");
 

@@ -60,6 +60,7 @@ import {
 import { getReadRepositoryTreeQueryOptions } from "#src/api/generated/api";
 import type { RepositoryTree } from "#src/api/generated/api.schemas";
 import { DeleteFileDialog } from "#src/components/delete-file-dialog";
+import type { DeletionPlan } from "#src/components/deletion-plan";
 import { MoveFileDialog } from "#src/components/move-file-dialog";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
@@ -67,6 +68,7 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { Input } from "#src/components/ui/input";
 import { menuItem } from "#src/components/ui/menu";
 import { Separator } from "#src/components/ui/separator";
+import type { CodeTarget } from "#src/components/use-code-commands";
 import { copyAndAnnounce } from "#src/lib/clipboard";
 import { fileName, folderOf, isSecondary, readOnlyReason } from "#src/lib/files";
 import { usePreference } from "#src/lib/preferences";
@@ -465,8 +467,8 @@ export function FileExplorer({
   /** Nothing is created on the branch: it is protected, or its drafts are not read yet. */
   readOnly?: boolean;
   onToggle: (folder: string, open: boolean) => void;
-  /** Opens a file, by its path. */
-  onOpen: (path: string) => void;
+  /** Opens a file, by its path; at a place of it, if given. */
+  onOpen: (path: string, at?: CodeTarget) => void;
   /** The folder of the row the keyboard or the pointer went to: where a new element goes. */
   onPlace?: (folder: string) => void;
   /** Creates an empty file, by its path: settles once its draft is saved, or is refused. */
@@ -483,8 +485,11 @@ export function FileExplorer({
   onNewTable?: (folder: string) => void;
   /** Opens the dialog that makes a folder of an application a NestJS module. */
   onMakeModule?: (folder: string) => void;
-  /** Deletes a file, by its path: settles once it is deleted, or is refused. */
-  onDeleteFile?: (path: string) => Promise<void>;
+  /**
+   * Deletes a file, by its path, with what its deletion takes out of the files that listed it:
+   * settles once it is deleted, or is refused.
+   */
+  onDeleteFile?: (path: string, plan: DeletionPlan) => Promise<void>;
   /**
    * Moves a file, from its path to another: settles once it is moved, with the imports it named
    * again, or is refused.
@@ -1136,13 +1141,19 @@ export function FileExplorer({
       </ContextMenu.Root>
       {deleting && onDeleteFile && (
         <DeleteFileDialog
+          projectId={projectId}
           path={deleting.path}
           branch={branch}
           kind={deleting.kind}
           open={deleting.open}
           onOpenChange={(open) => setDeleting({ ...deleting, open })}
           onDelete={onDeleteFile}
-          // Its row, still there with its letter; a file only a draft added, gone, its folder.
+          onShow={(file, line) => {
+            setDeleting({ ...deleting, open: false });
+            onOpen(file, { line, character: 0 });
+          }}
+          // Its row, still there with its letter; a file only a draft added, gone, its folder. A
+          // line shown takes the focus once its file is in the editor.
           finalFocus={() =>
             tree.current?.querySelector<HTMLElement>(
               `[data-path="${CSS.escape(deleting.path)}"]`,

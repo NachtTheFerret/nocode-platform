@@ -1,8 +1,10 @@
 import { Dialog } from "@base-ui/react/dialog";
+import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import type { DraftsDraftsItemKind } from "#src/api/generated/api.schemas";
+import { type DeletionPlan, DeletionWaits, deletionPlan } from "#src/components/deletion-plan";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
 import { DialogShell } from "#src/components/ui/dialog";
@@ -15,20 +17,28 @@ import { fileName } from "#src/lib/files";
  */
 const onDialog = "dark:bg-destructive/15 dark:hover:bg-destructive/25";
 
+/** The lines of a file shown before « et N autres » : the first ones say enough. */
+const SHOWN_LINES = 3;
+
 /**
  * « Supprimer » a file from the explorer's menu (F-deplacer), asked once: the deletion is a draft
  * until the next commit, which « Garder le fichier » gives up. What it does lose is said: the
- * changes of a file modified, the whole of a file that only a draft adds.
+ * changes of a file modified, the whole of a file that only a draft adds. Before it is asked, the
+ * other files are read (the owner's ask of 2026-12-09): what creating its element wrote in them
+ * goes with it, said here; what still names it is listed, each line opening its file there.
  */
 export function DeleteFileDialog({
+  projectId,
   path,
   branch,
   kind,
   open,
   onOpenChange,
   onDelete,
+  onShow,
   finalFocus,
 }: {
+  projectId: string;
   /** The file, kept while the dialog closes. */
   path: string;
   branch: string;
@@ -36,8 +46,10 @@ export function DeleteFileDialog({
   kind: DraftsDraftsItemKind | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Settles once it is deleted, or rejects with why not. */
-  onDelete: (path: string) => Promise<void>;
+  /** Settles once it is deleted, with the files that listed it, or rejects with why not. */
+  onDelete: (path: string, plan: DeletionPlan) => Promise<void>;
+  /** Opens a file at a line, from 1: the dialog closes. */
+  onShow: (path: string, line: number) => void;
   /** What takes the focus once it closes. */
   finalFocus?: Dialog.Popup.Props["finalFocus"];
 }) {
@@ -48,12 +60,23 @@ export function DeleteFileDialog({
     setWasOpen(open);
     if (open) setFailure(undefined);
   }
+  // Read again at each opening: the branch and its drafts may have changed since.
+  const plan = useQuery({
+    queryKey: ["deletion-plan", projectId, branch, path],
+    queryFn: () => deletionPlan(projectId, branch, path),
+    enabled: open,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const ready = plan.data !== undefined && !plan.isFetching && !plan.isError;
 
   const confirm = async () => {
+    if (!plan.data) return;
     setSending(true);
     setFailure(undefined);
     try {
-      await onDelete(path);
+      await onDelete(path, plan.data);
       onOpenChange(false);
     } catch (error) {
       setFailure(`Rien n'est supprimé : ${repositoryRefusal(error)}`);
@@ -70,7 +93,7 @@ export function DeleteFileDialog({
         if (!sending) onOpenChange(next);
       }}
       finalFocus={finalFocus}
-      className="flex w-[min(calc(100vw-2rem),28rem)] flex-col gap-3 p-5"
+      className="flex max-h-[calc(100dvh-2rem)] w-[min(calc(100vw-2rem),32rem)] flex-col gap-3 p-5"
     >
       <Dialog.Title className="text-base font-semibold">
         Supprimer <span className="font-mono">{fileName(path)}</span> ?
@@ -93,6 +116,27 @@ export function DeleteFileDialog({
           </>
         )}
       </Dialog.Description>
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto text-sm">
+        {/* Even over the plan of a former opening: deleting takes the one read now. */}
+        {plan.isError ? (
+          <div role="alert" className="flex flex-col items-start gap-2">
+            <p className="text-destructive">
+              {plan.error instanceof DeletionWaits
+                ? plan.error.message
+                : `Ce qui l'utilise n'a pas pu être cherché : ${repositoryRefusal(plan.error)}`}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void plan.refetch()}>
+              Réessayer
+            </Button>
+          </div>
+        ) : !ready ? (
+          <p role="status" className="text-muted-foreground">
+            Recherche de ce qui l'utilise…
+          </p>
+        ) : (
+          <PlanSaid plan={plan.data} onShow={onShow} />
+        )}
+      </div>
       {failure !== undefined && (
         <p role="alert" className="text-sm text-destructive">
           {failure}
@@ -105,12 +149,78 @@ export function DeleteFileDialog({
         <Button
           variant="destructive"
           className={onDialog}
-          disabled={sending}
+          disabled={sending || !ready}
           onClick={() => void confirm()}
         >
           <Trash2 aria-hidden /> {sending ? "Suppression…" : "Supprimer"}
         </Button>
       </div>
     </DialogShell>
+  );
+}
+
+/** What the deletion does to the other files: what it takes out of them, and what still names it. */
+function PlanSaid({
+  plan,
+  onShow,
+}: {
+  plan: DeletionPlan;
+  onShow: (path: string, line: number) => void;
+}) {
+  return (
+    <>
+      {plan.rewrites.length > 0 && (
+        <section aria-label="Retiré avec lui" className="flex flex-col gap-1">
+          <p>Retiré avec lui, dans les mêmes changements :</p>
+          <ul className="flex flex-col gap-1">
+            {plan.rewrites.map((rewrite) => (
+              <li key={rewrite.path} className="break-words">
+                <InlineCode>{rewrite.path}</InlineCode> : {rewrite.undone.join(", ")}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {plan.dropsTable && (
+        <p>Au prochain commit, la migration de la base supprimera sa table, avec ses lignes.</p>
+      )}
+      {plan.mentions.length > 0 && (
+        <section aria-label="Encore nommé" className="flex flex-col gap-1">
+          <p>
+            Ces fichiers le nomment encore : ils ne le trouveront plus. Ouvrez-les pour les
+            corriger, ou supprimez-le quand même.
+          </p>
+          <ul className="flex flex-col gap-2">
+            {plan.mentions.map((mention) => (
+              <li key={mention.path} className="flex flex-col gap-0.5">
+                <InlineCode className="self-start">{mention.path}</InlineCode>
+                {mention.lines.slice(0, SHOWN_LINES).map((line) => (
+                  <button
+                    key={line.line}
+                    type="button"
+                    onClick={() => onShow(mention.path, line.line)}
+                    className="flex min-w-0 gap-2 rounded-sm px-1 text-left text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    <span className="shrink-0 text-muted-foreground">Ligne {line.line}</span>{" "}
+                    <span className="truncate font-mono">{line.text}</span>
+                  </button>
+                ))}
+                {mention.lines.length > SHOWN_LINES && (
+                  <span className="px-1 text-xs text-muted-foreground">
+                    et {mention.lines.length - SHOWN_LINES} autre
+                    {mention.lines.length - SHOWN_LINES > 1 ? "s lignes" : " ligne"}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {!plan.complete && (
+        <p className="text-muted-foreground">
+          Des fichiers n'ont pas pu être cherchés : d'autres peuvent encore le nommer.
+        </p>
+      )}
+    </>
   );
 }

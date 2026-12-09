@@ -4,12 +4,10 @@ import { GitCommitHorizontal, Plus } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
 import {
-  discardDraft,
+  deleteRepositoryFile,
   getListDraftsQueryKey,
   getReadDraftQueryKey,
   moveDraft,
-  readRepositoryFile,
-  saveDraft,
   saveDrafts,
   useListDrafts,
 } from "#src/api/generated/api";
@@ -17,6 +15,7 @@ import type { Project, Repository } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { ChangesDialog } from "#src/components/changes-dialog";
 import { ChecksStatus, MigrationsStatus } from "#src/components/checks-status";
+import { type DeletionPlan, deletionPlan } from "#src/components/deletion-plan";
 import { EditorHome } from "#src/components/editor-home";
 import { type DraftMark, FileExplorer, type MoveOutcome } from "#src/components/file-explorer";
 import { FilePane } from "#src/components/file-pane";
@@ -231,40 +230,54 @@ export function EditorWorkspace({
   const paneGone = useRef<(() => void)[]>([]);
   const paneShown = !test && path !== undefined && drafts.data !== undefined;
 
-  // A file deleted from the explorer: a draft that deletes it from the branch as it is now (its
-  // head, its blob), or, a file that only a draft adds, that draft given up. Open, the file closes
-  // first, and waits for its pane to be gone: what it typed and still waits is queued then, and
-  // goes with the file, rather than writing it again after the deletion.
-  const deleteFile = async (file: string) => {
-    const added = list.find((draft) => draft.path === file)?.kind === "added";
-    if (file === path && paneShown) {
+  // A file deleted from the explorer: a draft that deletes it from the branch as it is now, or,
+  // a file that only a draft adds, that draft given up; with it, the files that listed it, as the
+  // plan of its deletion wrote them without it (the owner's ask of 2026-12-09), all or none. Open,
+  // the file closes first, and waits for its pane to be gone: what it typed and still waits is
+  // queued then, and goes with the file, rather than writing it again after the deletion. A file
+  // open among those that listed it closes too, and opens again with its new text: closed, it
+  // saves what was typed in it last, so the files that listed it are read again.
+  const deleteFile = async (file: string, shown: DeletionPlan) => {
+    const closePane = async () => {
       const gone = new Promise<void>((resolve) => paneGone.current.push(resolve));
       onClose();
       await gone;
-    }
-    const draftKey = getReadDraftQueryKey(project.id, { branch, path: file });
+    };
+    const rewritten = shown.rewrites.map((rewrite) => rewrite.path);
+    const listerShown =
+      paneShown && path !== undefined && rewritten.includes(path) ? path : undefined;
+    if ((file === path && paneShown) || listerShown !== undefined) await closePane();
     try {
+      const plan = listerShown === undefined ? shown : await deletionPlan(project.id, branch, file);
       await draftQueue(project.id, branch, file).giveUp(async () => {
-        if (added) {
-          await discardDraft(project.id, { branch, path: file });
-          queryClient.removeQueries({ queryKey: draftKey });
-          return;
-        }
-        const read = await readRepositoryFile(project.id, { branch, path: file });
-        const saved = await saveDraft(project.id, {
+        const deleted = await deleteRepositoryFile(project.id, {
           branch,
           path: file,
-          content: null,
-          base: read.commit,
-          baseSha: read.sha,
+          rewrites: plan.rewrites.map(({ path: listed, content, base, baseSha }) => ({
+            path: listed,
+            content,
+            base,
+            baseSha,
+          })),
         });
-        queryClient.setQueryData(draftKey, saved);
+        for (const [at, draft] of [
+          [file, deleted.file],
+          ...deleted.rewritten.map((rewrite) => [rewrite.path, rewrite.draft] as const),
+        ] as const) {
+          const key = getReadDraftQueryKey(project.id, { branch, path: at });
+          if (draft) queryClient.setQueryData(key, draft);
+          else queryClient.removeQueries({ queryKey: key });
+        }
       });
+    } catch (error) {
+      if (listerShown !== undefined) onOpen(listerShown);
+      throw error;
     } finally {
       await queryClient.invalidateQueries({
         queryKey: getListDraftsQueryKey(project.id, { branch }),
       });
     }
+    if (listerShown !== undefined) onOpen(listerShown);
   };
 
   // A file moved or renamed from the explorer (F-deplacer): its text, with what its pane still had

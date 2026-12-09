@@ -4,6 +4,7 @@ import {
   type ArgumentsHost,
   BadRequestException,
   Catch,
+  ConflictException,
   type ExceptionFilter,
   ForbiddenException,
   Inject,
@@ -21,6 +22,7 @@ import {
   RelayRefusal,
   requestOf,
   type Sent,
+  type TestCall,
 } from "@repo/environment-reader";
 import type { AdminFeature } from "@repo/schemas";
 import { type Dispatcher, errors, fetch } from "undici";
@@ -46,11 +48,17 @@ export class EnvironmentErrorFilter implements ExceptionFilter {
   }
 }
 
-/** A refusal of the reader as Nest answers it, a 404 or a 400 with its message; another error as it is. */
+/**
+ * A refusal of the reader as Nest answers it, with its status and its message; another error as
+ * it is.
+ */
 export function httpErrorOf(error: unknown) {
   if (error instanceof RelayRefusal) {
     if (error.status === 403) {
       return new ForbiddenException(error.message);
+    }
+    if (error.status === 409) {
+      return new ConflictException(error.message);
     }
     return error.status === 404
       ? new NotFoundException(error.message)
@@ -115,7 +123,7 @@ export class AdminClient implements OnApplicationShutdown {
       if (cause instanceof RefusedAddress) {
         throw blocked(target, cause);
       }
-      throw connectionError(target, error, ADMIN_TIMEOUT_MS);
+      throw connectionError(target, error, sent?.timeoutMs ?? ADMIN_TIMEOUT_MS);
     }
   }
 
@@ -161,6 +169,22 @@ export class AdminClient implements OnApplicationShutdown {
   ): Promise<z.output<Schema>> {
     try {
       return await this.reader.get(target, path, schema, options);
+    } catch (error) {
+      throw httpErrorOf(error);
+    }
+  }
+
+  /**
+   * Calls a route of the test mode of an app (AdminReader.test): where it is open, a write sent
+   * once; what the project refuses is a 400, a 404 or a 409 with what it says.
+   */
+  async test<Schema extends z.ZodType>(
+    target: AdminTarget,
+    path: string,
+    call?: TestCall<Schema>,
+  ): Promise<z.output<Schema>> {
+    try {
+      return await this.reader.test(target, path, call);
     } catch (error) {
       throw httpErrorOf(error);
     }

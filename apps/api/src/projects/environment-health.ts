@@ -24,6 +24,9 @@ export class EnvironmentHealthService {
       admin: admin.reader,
       deployed: (params) => projects.deployed(params),
       keepPlan: (deploymentId, url, app) => projects.keepPlan(deploymentId, url, app),
+      // Of the environments the platform calls, the test mode runs on Dev only (ADR 0020): Local
+      // is the browser's, Staging and Production are tested as deployed.
+      testable: (deployed) => deployed.dev === true,
     });
   }
 
@@ -62,6 +65,22 @@ export class EnvironmentHealthService {
   ): Promise<T> {
     try {
       return await this.reader.write(params, write);
+    } catch (error) {
+      throw httpErrorOf(error);
+    }
+  }
+
+  /**
+   * Calls `call` once with the admin API of one API of the environment, for its test mode
+   * (EnvironmentReader.test): Dev only, 403 elsewhere; none such deployed is a 404.
+   */
+  async test<T>(
+    params: EnvironmentParams,
+    applicationId: string,
+    call: (target: AdminTarget) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.reader.test(params, applicationId, call);
     } catch (error) {
       throw httpErrorOf(error);
     }

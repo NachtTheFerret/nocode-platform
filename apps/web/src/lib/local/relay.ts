@@ -22,13 +22,17 @@ import {
 import {
   type AdminApp,
   adminDeletedSchema,
+  adminDurationStatsSchema,
   adminEngineSchema,
+  adminErrorStatsSchema,
   adminRowSchema,
   adminRowsSchema,
   adminRunFacetsSchema,
   adminRunSchema,
+  adminRunStatsSchema,
   adminRunsSchema,
   adminStepSchema,
+  adminStepStatsSchema,
   adminTablesSchema,
   adminTestAnswerSchema,
   adminTestCreatedSchema,
@@ -36,9 +40,12 @@ import {
   deleteRowsSchema,
   type EnvironmentHealth,
   insertRowSchema,
+  rankedStatsQuerySchema,
   rowsQuerySchema,
   RUN_SORTS,
   runConditionsSchema,
+  statsQuerySchema,
+  stepStatsQuerySchema,
   tableNameSchema,
   testBreakpointsSchema,
   testEmissionsQuerySchema,
@@ -380,7 +387,15 @@ function answerOf(error: unknown) {
 }
 
 const ROUTE =
-  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes|tables|tables\/([^/]+)\/rows)$/;
+  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/(meta|workflows|engine|runs|runs\/facets|runs\/([0-9a-f-]{36})|runs\/([0-9a-f-]{36})\/steps\/([^/]+)|health|plan|applications\/([0-9a-f-]{36})\/routes|stats\/(?:runs|durations|steps|errors)|tables|tables\/([^/]+)\/rows)$/;
+
+/** The statistics of revision 8: the query each takes, and what it answers. */
+const STATS = {
+  "stats/runs": { query: statsQuerySchema, schema: adminRunStatsSchema },
+  "stats/durations": { query: statsQuerySchema, schema: adminDurationStatsSchema },
+  "stats/steps": { query: stepStatsQuerySchema, schema: adminStepStatsSchema },
+  "stats/errors": { query: rankedStatsQuerySchema, schema: adminErrorStatsSchema },
+} as const;
 
 /** The routes of the test mode of an API (`TestModeController` of the API of the tool). */
 const TEST_ROUTE =
@@ -652,6 +667,21 @@ export async function localAnswer(
       }
       case "plan":
         return json(200, await reader.plan(params));
+      case "stats/runs":
+      case "stats/durations":
+      case "stats/steps":
+      case "stats/errors": {
+        // As the API of the tool: the window checked here, then relayed as it is (revision 8).
+        const { query: of, schema } = STATS[route];
+        const parsed = of.parse(query);
+        return json(
+          200,
+          await reader.read(params, async (target) => {
+            await admin.require(target, "stats");
+            return admin.get(target, route, schema, { query: asQuery(parsed), on400: "relay" });
+          }),
+        );
+      }
       case "tables":
         return json(
           200,

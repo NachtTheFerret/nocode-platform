@@ -332,6 +332,57 @@ describe("Local, read by this browser", () => {
     expect(toTool).toEqual([]);
   });
 
+  it("reads the statistics of Local, the window checked before Local is asked and its refusal relayed", async () => {
+    createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const asked: string[] = [];
+    const from = "2026-11-10T09:00:00.000Z";
+    const runStats = {
+      from,
+      to: "2026-11-10T10:00:00.000Z",
+      bucket: "1h",
+      buckets: [from],
+      workflows: [
+        { slug: "fulfill-order", completed: [2], failed: [1], cancelled: [0], unfinished: [0] },
+      ],
+    };
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 8,
+          features: [...localMeta.features, "stats"],
+        }),
+      ),
+      http.get(`${ADMIN}/stats/runs`, ({ request }) => {
+        const { searchParams } = new URL(request.url);
+        asked.push(searchParams.toString());
+        return searchParams.has("to") && searchParams.get("to")! <= from
+          ? HttpResponse.json(
+              { statusCode: 400, message: "The window ends before it starts" },
+              { status: 400 },
+            )
+          : HttpResponse.json(runStats);
+      }),
+    );
+    const base = `/projects/${PROJECT}/environments/${LOCAL}/stats`;
+
+    const runs = (await localAnswer(`${base}/runs?from=${from}&workflow=fulfill-order`, {}))!;
+    const refused = (await localAnswer(`${base}/runs?from=${from}&to=${from}`, {}))!;
+    const noStart = (await localAnswer(`${base}/runs`, {}))!;
+    const tooMany = (await localAnswer(`${base}/steps?from=${from}&limit=51`, {}))!;
+
+    expect(await runs.json()).toEqual(runStats);
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).message).toMatch(/The window ends before it starts/);
+    expect([noStart.status, tooMany.status]).toEqual([400, 400]);
+    expect(asked.map((search) => Object.fromEntries(new URLSearchParams(search)))).toEqual([
+      { from, workflow: "fulfill-order" },
+      { from, to: from },
+    ]);
+    expect(toTool).toEqual([]);
+  });
+
   /**
    * Local of revision 6, whose writes of the orders are kept as they came; `protect` marks it
    * protected in the list of the projects.

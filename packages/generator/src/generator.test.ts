@@ -714,7 +714,9 @@ describe("generate", () => {
     for (const app of ["api", "shipping"]) {
       const module = contentOf(files, `apps/${app}/src/app.module.ts`);
       expect(module).toContain(`import { AdminModule } from "#src/admin/admin.module";`);
-      expect(module).toContain("HealthModule, AdminModule");
+      expect(module).toContain("HealthModule, AdminModule, TelemetryModule");
+      // Its lines to the standard output and to the end of the log the admin API reads.
+      expect(module).toContain("pinoHttp: [createLoggerOptions(env.LOG_LEVEL), logDestination()]");
     }
   });
 
@@ -1517,7 +1519,7 @@ describe("generateMonorepo", () => {
       "app: IDENTITY.id",
     );
     expect(contentOf(generated, "apps/shipping/Dockerfile")).toContain("turbo prune shipping");
-    expect(contentOf(generated, "apps/shipping/src/main.ts")).toContain("migrateExclusively");
+    expect(contentOf(generated, "apps/shipping/src/server.ts")).toContain("migrateExclusively");
     expect(generated.some((file) => file.content.includes("{{APP_"))).toBe(false);
   });
 

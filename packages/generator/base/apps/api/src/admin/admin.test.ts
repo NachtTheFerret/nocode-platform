@@ -12,6 +12,7 @@ import { ADMIN_DB, ADMIN_POOL } from "#src/admin/admin.module";
 import { DB } from "#src/database";
 import { type ApiEnv, ENV } from "#src/env";
 import { IDENTITY } from "#src/identity";
+import { INSTANCE } from "#src/instance";
 import { ADMIN_TEST_KEY, asAdmin, startApp } from "#src/testing";
 import { Workflow, type WorkflowRun } from "#src/workflows/workflow.decorator";
 import { ENGINE, WorkflowsModule } from "#src/workflows/workflows.module";
@@ -231,7 +232,7 @@ describe("the admin API", () => {
     expect(body).toEqual({
       api: "admin",
       version: 1,
-      revision: 8,
+      revision: 9,
       features: [
         "meta",
         "workflows.counts",
@@ -248,6 +249,9 @@ describe("the admin API", () => {
         "tables",
         "tables.values",
         "stats",
+        "metrics",
+        "logs",
+        "meta.instance",
       ],
       limits: { runs: 100, steps: 2000 },
       now: expect.any(String),
@@ -255,7 +259,9 @@ describe("the admin API", () => {
       branch: expect.toSatisfy((value: unknown) => value === null || typeof value === "string"),
       // Outside production: the test mode is open.
       test: true,
-      startedAt: expect.any(String),
+      // This process, as its telemetry names it.
+      startedAt: INSTANCE.startedAt.toISOString(),
+      instance: { id: INSTANCE.id },
     });
     expect(Math.abs(Date.parse(body.now) - Date.now())).toBeLessThan(60_000);
   });

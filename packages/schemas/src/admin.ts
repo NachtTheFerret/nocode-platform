@@ -50,6 +50,11 @@ export const ADMIN_FEATURES = [
   "tables.values",
   // Revision 8: the statistics of the runs over a window (`/admin/v1/stats/*`).
   "stats",
+  // Revision 9: what the app measures of itself and the end of its log (`/admin/v1/metrics`,
+  // `/admin/v1/logs`), and which instance answers (`meta.instance`).
+  "metrics",
+  "logs",
+  "meta.instance",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -72,6 +77,11 @@ export const adminMetaSchema = z.object({
   test: z.boolean().optional(),
   /** Revision 5: when the process started; the breakpoints of the test mode go with it. */
   startedAt: z.iso.datetime({ offset: true }).optional(),
+  /**
+   * Revision 9: which process answers, as its telemetry names it (`service.instance.id`): behind
+   * a load balancer, each instance measures and logs its own.
+   */
+  instance: z.object({ id: z.string() }).optional(),
 });
 
 /** A step of the journal for an operator: a compensation and an emission are not steps of the flow. */
@@ -598,3 +608,114 @@ export type AdminRunStats = z.infer<typeof adminRunStatsSchema>;
 export type AdminDurationStats = z.infer<typeof adminDurationStatsSchema>;
 export type AdminStepStats = z.infer<typeof adminStepStatsSchema>;
 export type AdminErrorStats = z.infer<typeof adminErrorStatsSchema>;
+
+/** Revision 9: the windows of the measures, the last hour by minute and the last 24 hours by hour. */
+export const METRIC_WINDOWS = ["1h", "24h"] as const;
+export type MetricWindow = (typeof METRIC_WINDOWS)[number];
+/** Revision 9: the window of the measures, the last hour when not given. */
+export const adminMetricsQuerySchema = z.object({ window: z.enum(METRIC_WINDOWS).optional() });
+
+/** A value by bucket, in the order of `buckets`; none where nothing was measured. */
+const measured = z.array(z.number().nullable());
+const counted = z.array(z.int());
+
+/**
+ * Revision 9: what the app measures of itself since it started, in memory: its process each minute
+ * and its HTTP requests by route, the admin API and the health checks left out.
+ */
+export const adminMetricsSchema = z.object({
+  instance: z.object({ id: z.string() }),
+  now: instant,
+  startedAt: instant,
+  window: z.enum(METRIC_WINDOWS),
+  bucket: z.enum(["1m", "1h"]),
+  buckets: z.array(instant),
+  /** Where the measures start: the first bucket, or the start of the process if later. */
+  from: instant,
+  /** The bounds the durations are counted in, in milliseconds (those of OpenTelemetry). */
+  durationBounds: z.array(z.number()),
+  process: z.object({
+    /** In megabytes, the highest of each bucket. */
+    rss: measured,
+    heapUsed: measured,
+    /** The share of one core, the mean of each bucket. */
+    cpu: measured,
+    /** The delay of the event loop, in milliseconds: the mean of its median, the highest p99. */
+    eventLoopP50: measured,
+    eventLoopP99: measured,
+    current: z.object({
+      rss: z.number(),
+      heapUsed: z.number(),
+      cpu: z.number(),
+      eventLoopP50: z.number(),
+      eventLoopP99: z.number(),
+    }),
+  }),
+  /** By route as declared (`GET /orders/:id`), the busiest first. */
+  routes: z.array(
+    z.object({
+      method: z.string(),
+      route: z.string(),
+      requests: counted,
+      clientErrors: counted,
+      serverErrors: counted,
+      /** The 95th percentile of each bucket, in milliseconds. */
+      p95: measured,
+      /** Over the window, in milliseconds. */
+      durations: z.object({
+        p50: z.number().nullable(),
+        p95: z.number().nullable(),
+        p99: z.number().nullable(),
+      }),
+    }),
+  ),
+  /** The requests that matched no route, by bucket. */
+  unmatched: counted,
+});
+export type AdminMetrics = z.infer<typeof adminMetricsSchema>;
+
+/** Revision 9: pino's levels, the lowest first. */
+export const LOG_LEVELS = ["trace", "debug", "info", "warn", "error", "fatal"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+/** At most this many lines in one read of the log. */
+export const MAX_LOG_LINES = 500;
+
+/** Revision 9: what the log is read by; the lines after `after`, from `level` up. */
+export const adminLogsQuerySchema = z.object({
+  after: z.coerce.number().int().min(0).optional(),
+  level: z.enum(LOG_LEVELS).optional(),
+  q: z.string().trim().max(200).optional(),
+  traceId: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
+  runId: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_LOG_LINES).optional(),
+});
+export type AdminLogsQuery = z.infer<typeof adminLogsQuerySchema>;
+
+/** Revision 9: the last lines of the log of the app, oldest first, as it wrote them. */
+export const adminLogsSchema = z.object({
+  instance: z.object({ id: z.string() }),
+  lines: z.array(
+    z.object({
+      /** Its number, from 1 at the start of the process. */
+      seq: z.int(),
+      time: z.string().nullable(),
+      level: z.enum(LOG_LEVELS).nullable(),
+      message: z.string().nullable(),
+      /** The trace it was written in (`trace_id` of OpenTelemetry): one request. */
+      traceId: z.string().nullable(),
+      runId: z.string().nullable(),
+      /** The line as written, JSON, cut where it was too long. */
+      text: z.string(),
+      truncated: z.boolean(),
+    }),
+  ),
+  /** The oldest line still kept: a reader further behind lost the lines in between. */
+  first: z.int(),
+  /** The last line written: `after` of the next read. */
+  last: z.int(),
+  limits: z.object({ lines: z.int(), bytes: z.int(), line: z.int() }),
+});
+export type AdminLogs = z.infer<typeof adminLogsSchema>;

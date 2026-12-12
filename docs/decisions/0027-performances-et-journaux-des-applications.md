@@ -44,7 +44,8 @@ seul ; les journaux suivent OpenTelemetry (section suivante).
   - **Le processus**, relevé chaque minute :
     - la mémoire (RSS, tas utilisé) ;
     - le processeur (en % d'un cœur) ;
-    - le retard de la boucle d'événements (p50, p99, par `monitorEventLoopDelay`) ;
+    - le retard de la boucle d'événements (p50, p99, par `monitorEventLoopDelay`), sans l'intervalle
+      de sa propre mesure, que son histogramme compte ;
     - l'heure de démarrage.
   - **Les requêtes HTTP, par route**. Une route est sa méthode et son chemin déclaré
     (`GET /orders/:id`), jamais l'URL appelée : un identifiant n'en fait pas une route de plus. Les
@@ -94,6 +95,9 @@ du marché, et des SDK. Les API générées le suivent.
   - un appelant qui envoie `traceparent` la continue ;
   - les appels HTTP sortants, ceux des étapes `httpRequest` compris, la propagent ;
   - `/health` et l'API d'administration n'en ouvrent pas : Docker et l'outil les appellent sans cesse.
+- **Le journal d'accès** (une ligne par requête, de pino-http) laisse de côté `/health` et les
+  lectures de l'API d'administration, que la console fait toutes les quelques secondes : elles
+  rempliraient le tampon. Les écritures de l'API d'administration y restent.
 - **L'export passe par le SDK Node d'OpenTelemetry et OTLP**, réglé par les variables standard :
   `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME`,
   `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_TRACES_EXPORTER`, `OTEL_LOGS_EXPORTER`,

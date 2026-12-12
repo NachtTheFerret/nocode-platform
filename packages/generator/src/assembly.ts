@@ -82,12 +82,14 @@ export function appModuleSource(parts: ModuleParts) {
   const own = new Map(entries);
   const imports = [
     "EnvModule",
-    "LoggerModule.forRootAsync({ inject: [ENV], useFactory: (env: ApiEnv) => ({ pinoHttp: createLoggerOptions(env.LOG_LEVEL) }) })",
+    // The lines go to the standard output, and to the end of the log the admin API reads.
+    "LoggerModule.forRootAsync({ inject: [ENV], useFactory: (env: ApiEnv) => ({ pinoHttp: [createLoggerOptions(env.LOG_LEVEL), logDestination()] }) })",
     "DatabaseModule",
     "ValkeyModule",
     "WorkflowsModule",
     "HealthModule",
     "AdminModule",
+    "TelemetryModule",
     ...(own.get("imports") ?? []),
   ];
   const lists = (key: string) => {
@@ -101,9 +103,11 @@ export function appModuleSource(parts: ModuleParts) {
     `import { LoggerModule } from "nestjs-pino";`,
     "",
     `import { AdminModule } from "#src/admin/admin.module";`,
+    `import { logDestination } from "#src/admin/log-tail";`,
     `import { DatabaseModule } from "#src/database";`,
     `import { type ApiEnv, ENV, EnvModule } from "#src/env";`,
     `import { HealthModule } from "#src/health/health.module";`,
+    `import { TelemetryModule } from "#src/telemetry.module";`,
     `import { ValkeyModule } from "#src/valkey";`,
     ...importLines([WORKFLOWS_MODULE, ...used.filter((item) => item !== WORKFLOWS_MODULE)]),
     "",

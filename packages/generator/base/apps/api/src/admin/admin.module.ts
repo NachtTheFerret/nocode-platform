@@ -1,4 +1,10 @@
-import { Inject, Logger, Module, type OnApplicationShutdown } from "@nestjs/common";
+import {
+  Inject,
+  Logger,
+  Module,
+  type OnApplicationShutdown,
+  type OnModuleInit,
+} from "@nestjs/common";
 import * as schema from "@repo/db";
 import { createDb, type Db } from "@repo/db";
 import { createAdmin } from "@repo/workflow/admin";
@@ -8,9 +14,17 @@ import { AdminKeyGuard } from "#src/admin/admin.guard";
 import { createData, tablesOf } from "#src/admin/data";
 import { AdminDataController, DATA } from "#src/admin/data.controller";
 import { branchOf } from "#src/admin/local";
+import { LOG_TAIL } from "#src/admin/log-tail";
+import { METRICS, type Metrics } from "#src/admin/metrics";
+import {
+  AdminProcessController,
+  PROCESS_LOGS,
+  PROCESS_METRICS,
+} from "#src/admin/process.controller";
 import { AdminTestController, TestModeGuard } from "#src/admin/test.controller";
 import { type ApiEnv, ENV, testModeOpen } from "#src/env";
 import { IDENTITY } from "#src/identity";
+import { INSTANCE } from "#src/instance";
 
 export const ADMIN_DB = Symbol("ADMIN_DB");
 /** The pool that writes the rows of the tables, or none where writing them is closed. */
@@ -38,7 +52,7 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
 
 /** The admin API of the project: `/admin/v1`, behind ADMIN_API_KEY. */
 @Module({
-  controllers: [AdminController, AdminTestController, AdminDataController],
+  controllers: [AdminController, AdminTestController, AdminDataController, AdminProcessController],
   providers: [
     {
       provide: ADMIN_DB,
@@ -56,6 +70,7 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
           app: { id: IDENTITY.id },
           branch: env.NODE_ENV === "production" ? null : await branchOf(process.cwd()),
           test: testModeOpen(env),
+          instance: INSTANCE,
         }),
     },
     {
@@ -73,17 +88,27 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
       useFactory: (read: Db, write: Db | null) =>
         createData(tablesOf(schema as Record<string, unknown>), { read, write }),
     },
+    // What the process measures of itself and the lines it wrote, from its start (revision 9).
+    { provide: PROCESS_METRICS, useValue: METRICS },
+    { provide: PROCESS_LOGS, useValue: LOG_TAIL },
     AdminKeyGuard,
     TestModeGuard,
   ],
 })
-export class AdminModule implements OnApplicationShutdown {
+export class AdminModule implements OnModuleInit, OnApplicationShutdown {
   constructor(
     @Inject(ADMIN_DB) private readonly db: Db,
     @Inject(ADMIN_WRITE_DB) private readonly writeDb: Db | null,
+    @Inject(PROCESS_METRICS) private readonly metrics: Metrics,
   ) {}
 
+  /** The process sampled each minute; its requests are counted by configureApp. */
+  onModuleInit() {
+    this.metrics.start();
+  }
+
   async onApplicationShutdown() {
+    this.metrics.stop();
     await Promise.all([this.db.$client.end(), this.writeDb?.$client.end()]);
   }
 }

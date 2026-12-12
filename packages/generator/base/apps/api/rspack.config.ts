@@ -7,6 +7,6 @@ const migrations = fileURLToPath(new URL("../migrations", import.meta.resolve("@
 export default defineNestRspackConfig({
   appDir: import.meta.dirname,
   entry: { main: "./src/main.ts", openapi: "./src/openapi.ts" },
-  // Applied at startup, see src/main.ts.
+  // Applied at startup, see src/server.ts.
   copy: [{ from: migrations, to: "migrations" }],
 });

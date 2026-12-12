@@ -178,6 +178,8 @@ export const BASE_OPERATIONS = new Map([
     "adminDurationStats",
     "adminStepStats",
     "adminErrorStats",
+    "adminReadMetrics",
+    "adminReadLogs",
     "adminReadRun",
     "adminReadStep",
     "adminReadEngine",

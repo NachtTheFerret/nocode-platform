@@ -59,6 +59,11 @@ const metaResponse = z
     test: z.boolean(),
     /** Revision 5: when this process started; the breakpoints of the test mode go with it. */
     startedAt: z.iso.datetime({ offset: true }),
+    /**
+     * Revision 9: which process answers, as its telemetry names it (`service.instance.id`):
+     * behind a load balancer, each instance measures and logs its own.
+     */
+    instance: z.object({ id: z.string() }),
   })
   .meta({ id: "AdminMeta" });
 

@@ -3,10 +3,11 @@
 // schemas the platform reads them with, and each app must say what it is.
 import { randomUUID } from "node:crypto";
 
-import { type INestApplication, Module } from "@nestjs/common";
+import { Controller, Get, type INestApplication, Module, Param } from "@nestjs/common";
 import type { Db } from "@repo/db";
 import { defineEvent, type Engine, Step, waitFor } from "@repo/workflow";
 import { sql } from "drizzle-orm";
+import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -17,7 +18,9 @@ import {
   adminDurationStatsSchema,
   adminEngineSchema,
   adminErrorStatsSchema,
+  adminLogsSchema,
   adminMetaSchema,
+  adminMetricsSchema,
   adminRowSchema,
   adminRowsSchema,
   adminRunSchema,
@@ -67,7 +70,20 @@ class ProbeWorkflow implements WorkflowRun<{ order: number }> {
   }
 }
 
-@Module({ imports: [WorkflowsModule.forFeature({ events: [paid] })], providers: [ProbeWorkflow] })
+/** A route of the app, which its measures count by its declared path. */
+@Controller("contract-probe")
+class ProbeController {
+  @Get(":id")
+  contractProbeRead(@Param("id") id: string) {
+    return { id };
+  }
+}
+
+@Module({
+  imports: [WorkflowsModule.forFeature({ events: [paid] })],
+  controllers: [ProbeController],
+  providers: [ProbeWorkflow],
+})
 class ProbeModule {}
 
 /**
@@ -245,6 +261,45 @@ describe("the admin API, as the platform reads it", () => {
     expect(answer.status).toBe(200);
   });
 
+  it("measures the app and gives the end of its log in the shape the console reads (revision 9)", async () => {
+    const server = request(app.getHttpServer());
+    await server.get("/contract-probe/7").expect(200);
+    await server.get("/contract-probe/8").expect(200);
+    await server.get("/contract-probe-nowhere").expect(404);
+
+    const meta = adminMetaSchema.parse((await get("/admin/v1/meta")).body);
+    const hour = adminMetricsSchema.parse((await get("/admin/v1/metrics")).body);
+    const day = adminMetricsSchema.parse((await get("/admin/v1/metrics?window=24h")).body);
+    const logs = adminLogsSchema.parse((await get("/admin/v1/logs?q=contract-probe")).body);
+
+    // One instance answers all three.
+    expect([hour.instance, day.instance, logs.instance]).toEqual([
+      meta.instance,
+      meta.instance,
+      meta.instance,
+    ]);
+    expect([hour.bucket, hour.buckets.length, day.bucket, day.buckets.length]).toEqual([
+      "1m",
+      60,
+      "1h",
+      24,
+    ]);
+    // By its declared path: the two ids make one route. The admin API is not measured.
+    const probe = hour.routes.find((route) => route.route === "/contract-probe/:id");
+    expect(probe).toMatchObject({ method: "GET" });
+    expect(probe?.requests.reduce((total, count) => total + count, 0)).toBe(2);
+    expect(hour.routes.some((route) => route.route.startsWith("/admin"))).toBe(false);
+    expect(hour.unmatched.reduce((total, count) => total + count, 0)).toBeGreaterThanOrEqual(1);
+    expect(hour.process.current.rss).toBeGreaterThan(0);
+    // The access log of the probe's requests, the reads of the admin API left out of it.
+    expect(logs.lines.map((line) => line.text).join("\n")).toContain("/contract-probe/7");
+    expect(logs.lines.every((line) => line.level !== null && line.time !== null)).toBe(true);
+    const after = adminLogsSchema.parse(
+      (await get(`/admin/v1/logs?q=contract-probe&after=${logs.last}`)).body,
+    );
+    expect(after.lines).toEqual([]);
+  });
+
   it("serves the revision the platform knows, with every feature it reads", async () => {
     const meta = adminMetaSchema.parse((await get("/admin/v1/meta")).body);
     const active = adminWorkflowsSchema.parse(
@@ -253,7 +308,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(8);
+    expect(meta.revision).toBe(9);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.
@@ -261,6 +316,7 @@ describe("the admin API, as the platform reads it", () => {
     // The tests do not run in production: the test mode is open.
     expect(meta.test).toBe(true);
     expect(meta.startedAt).toEqual(expect.any(String));
+    expect(meta.instance).toEqual({ id: expect.any(String) });
     expect(engine.overdue.workflows).toEqual(expect.any(Array));
     const probe = active.workflows.find((workflow) => workflow.slug === "contract-probe");
     // Its failing step is skipped: the run did not fail.

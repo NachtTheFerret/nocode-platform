@@ -1,6 +1,6 @@
 import type { RuntimeEnv } from "@repo/env";
 import { createEnv } from "@t3-oss/env-core";
-import type { LevelWithSilent, LoggerOptions } from "pino";
+import { type LevelWithSilent, type LoggerOptions, pino } from "pino";
 import { z } from "zod";
 
 export function loggerEnv(runtimeEnv: RuntimeEnv = process.env) {
@@ -17,10 +17,13 @@ export function loggerEnv(runtimeEnv: RuntimeEnv = process.env) {
 
 /** pino's options, and those of pino-http, which writes the access log of the Nest apps. */
 export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
-  autoLogging: { ignore: (request: { url?: string }) => boolean };
+  autoLogging: { ignore: (request: { method?: string; url?: string }) => boolean };
 } {
   return {
     level,
+    // ISO 8601 in UTC, which people and the collectors of OpenTelemetry read alike; `level` stays
+    // a number, as they expect too.
+    timestamp: pino.stdTimeFunctions.isoTime,
     // No headers: they hold cookies, tokens, the address of the client (X-Forwarded-For) and its
     // browser, a kilobyte a line. No query nor fragment either: a token, an email may be in them.
     serializers: {
@@ -42,7 +45,11 @@ export function createLoggerOptions(level: LevelWithSilent): LoggerOptions & {
       ],
       censor: "[redacted]",
     },
-    // Docker checks the health every 10 s: a line each time would bury the others.
-    autoLogging: { ignore: (request) => request.url === "/health" },
+    // Docker checks the health every 10 s, and the console of the platform reads the admin API every
+    // few seconds: a line each time would bury the others. Its writes are still logged.
+    autoLogging: {
+      ignore: ({ method, url = "" }) =>
+        url === "/health" || (method === "GET" && url.startsWith("/admin/")),
+    },
   };
 }

@@ -117,6 +117,8 @@ const files = {
   // Valid UTF-8 whose NUL comes after the 8,000 bytes looked at.
   "late-nul.txt": `${"a".repeat(8000)}\u0000b`,
   "nul-at-7999.txt": `${"a".repeat(7999)}\u0000`,
+  // A CSV as Excel writes it: UTF-8 with a BOM.
+  "bom.csv": Buffer.from([0xef, 0xbb, 0xbf, 0x63, 0x61, 0x66, 0xc3, 0xa9]),
 } satisfies Record<string, string | Buffer>;
 
 let head: string;
@@ -169,6 +171,15 @@ describe("a file of a branch", () => {
     const exact = await repository.readFile("main", "exact.txt", MAX);
     expect(exact).toMatchObject({ size: MAX, encoding: "utf-8" });
     expect(exact.content).toHaveLength(MAX);
+  });
+
+  it("keeps the BOM of a text, so that it is written back as it was", async () => {
+    const { repository } = watched();
+    expect(await repository.readFile("main", "bom.csv", MAX)).toMatchObject({
+      size: 8,
+      encoding: "utf-8",
+      content: "\uFEFFcafé",
+    });
   });
 
   it("refuses a file one byte over the limit without reading it", async () => {

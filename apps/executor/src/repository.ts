@@ -291,7 +291,7 @@ export class Repository {
         try {
           files.push({
             path: file.path,
-            text: new TextDecoder("utf-8", { fatal: true }).decode(content),
+            text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content),
           });
         } catch {
           // Not text, which is all this reads: left out.
@@ -319,7 +319,8 @@ export class Repository {
     let content: string | null = null;
     if (!bytes.subarray(0, 8000).includes(0)) {
       try {
-        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        // The BOM kept, as U+FEFF: a text saved back, or moved, is then the bytes it was.
+        content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       } catch {
         content = null;
       }

@@ -10,6 +10,7 @@ import {
   getReadApplicationRoutesMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
+  getReadEnvironmentRunStatsMockHandler,
 } from "#src/api/generated/api.msw";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { POLL_MS } from "#src/lib/polling";
@@ -335,6 +336,48 @@ describe("the page of an application", () => {
       .toMatchTextContent(/Les descriptions des API n'ont pas pu se lire/);
     expect(section.getByText(/régénérez le projet/).elements()).toEqual([]);
     await expect.element(screen.getByRole("tab", { name: "Workflows", exact: true })).toBeVisible();
+  });
+
+  it("draws the runs of its workflows by the hour from revision 8, as the Workflows page does", async () => {
+    const buckets = Array.from({ length: 24 }, (_, index) =>
+      new Date(Date.parse("2026-11-09T13:00:00.000Z") + index * 3_600_000).toISOString(),
+    );
+    const at = (hour: number, count: number) =>
+      buckets.map((_, index) => (index === hour ? count : 0));
+    worker.use(
+      getReadEnvironmentHealthMockHandler({
+        ...local,
+        environment: {
+          ...(local.environment as Extract<EnvironmentHealth["environment"], { state: "up" }>),
+          revision: 8,
+        },
+      }),
+      getReadEnvironmentRunStatsMockHandler({
+        from: buckets[0]!,
+        to: "2026-11-10T12:30:00.000Z",
+        bucket: "1h",
+        buckets,
+        workflows: [
+          {
+            slug: "fulfill-order",
+            completed: at(3, 6),
+            failed: at(4, 1),
+            cancelled: at(0, 0),
+            unfinished: at(0, 0),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp(`${api}?tab=workflows`);
+    const section = screen.getByRole("region", { name: "Workflows" });
+
+    await expect
+      .element(
+        section.getByRole("table", { name: "Workflows" }).getByRole("img", {
+          name: "Runs de fulfill-order par heure sur 24 h : 6 terminés, 1 échoué.",
+        }),
+      )
+      .toBeVisible();
   });
 
   it("keeps its figures when a later check of the environment fails, and says so", async () => {

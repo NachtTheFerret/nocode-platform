@@ -17,7 +17,7 @@ import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
-import { WorkflowRows } from "#src/components/workflows-list";
+import { useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
 import { filedBy } from "#src/lib/application-groups";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
@@ -102,6 +102,8 @@ export function ApplicationView({
       enabled: upOf(health) !== undefined && application.type === "api",
     },
   });
+  // Its workflows by the hour, as on the Workflows page; a site runs none.
+  const days = useWorkflowDays(place, application.type === "api" ? health.data : undefined);
   const deployment = environment.deployments.find(
     (candidate) => candidate.applicationId === application.id,
   );
@@ -363,6 +365,7 @@ export function ApplicationView({
             <WorkflowRows
               groups={groups}
               place={place}
+              days={days}
               editor={{ project: project.slug, branch: environment.branch ?? undefined }}
             />
           )}

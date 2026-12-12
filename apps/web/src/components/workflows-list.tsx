@@ -268,11 +268,7 @@ export function WorkflowsList({
         <p id={`${id}-count`} role="status" className="sr-only">
           {countOf(count, "workflow affiché", "workflows affichés")}
         </p>
-        {days?.failed && (
-          <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-            Les runs par heure n'ont pas pu se lire : chaque workflow montre ses comptes sans eux.
-          </p>
-        )}
+        <DaysUnread days={days} />
         {count === 0 ? (
           <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
         ) : (
@@ -304,6 +300,18 @@ export interface GroupHeads {
  * head of its application when `heads` are given (the rows come by application), its rows by
  * module, the root first, in the order they came in within each.
  */
+/** Said where the runs by the hour of the workflows could not be read, never left as empty bars. */
+export function DaysUnread({ days }: { days: ReturnType<typeof useWorkflowDays> }) {
+  if (!days?.failed) {
+    return null;
+  }
+  return (
+    <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+      Les runs par heure n'ont pas pu se lire : chaque workflow montre ses comptes sans eux.
+    </p>
+  );
+}
+
 export function WorkflowRows({
   groups,
   place,

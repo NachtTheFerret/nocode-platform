@@ -19,7 +19,7 @@ import { Time } from "#src/components/time";
 import { buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
-import { useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
+import { DaysUnread, useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
 import { filedBy } from "#src/lib/application-groups";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
@@ -361,12 +361,15 @@ export function ApplicationView({
                 : "Elle ne décrit pas ses workflows : régénérez le projet pour les voir ici."}
             </p>
           ) : (
-            <WorkflowRows
-              groups={groups}
-              place={place}
-              days={days}
-              editor={{ project: project.slug, branch: environment.branch ?? undefined }}
-            />
+            <>
+              <DaysUnread days={days} />
+              <WorkflowRows
+                groups={groups}
+                place={place}
+                days={days}
+                editor={{ project: project.slug, branch: environment.branch ?? undefined }}
+              />
+            </>
           )}
         </>
       )}

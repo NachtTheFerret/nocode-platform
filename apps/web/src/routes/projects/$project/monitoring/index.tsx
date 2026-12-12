@@ -1,24 +1,35 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 
 import { useProjectOf } from "#src/components/environment-state";
-import { MissingProject, StaleNotice, TOOL_FAILED } from "#src/components/load-state";
-import { Monitoring } from "#src/components/monitoring";
+import { Loading, MissingProject } from "#src/components/load-state";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { PageHeader, projectCrumb } from "#src/components/page-header";
-import { PageHeading } from "#src/components/page-heading";
-import { POLL_MS } from "#src/lib/polling";
+import { defaultEnvironmentOf } from "#src/lib/environment";
+import { monitoringLink, placeOf } from "#src/lib/links";
+import { usePreference } from "#src/lib/preferences";
 
 export const Route = createFileRoute("/projects/$project/monitoring/")({
-  component: MonitoringPage,
+  component: MonitoringOfTheSidebar,
 });
 
 /**
- * How each environment of a project is doing (G6 of the big test): what the console already reads
- * of them, side by side. The charts per hour and the failures per workflow come with lot 4.
+ * The address the Monitoring of a project had while it showed every environment: it leads to the
+ * Monitoring of the environment of the sidebar, which the page now shows alone.
  */
-function MonitoringPage() {
+function MonitoringOfTheSidebar() {
   const params = Route.useParams();
   const { projects, project, missing } = useProjectOf(params.project);
+  // The environment of the sidebar: the one visited last in this project, else its Dev.
+  const last = usePreference((preferences) => preferences.lastPlace);
+  if (project) {
+    const environment =
+      (last?.project === project.slug
+        ? project.environments.find((candidate) => candidate.slug === last.environment)
+        : undefined) ?? defaultEnvironmentOf(project);
+    if (environment) {
+      return <Navigate {...monitoringLink(placeOf(project, environment))} replace />;
+    }
+  }
   return (
     <>
       <PageTitle parts={["Monitoring", project?.name]} />
@@ -26,18 +37,8 @@ function MonitoringPage() {
         crumbs={[projectCrumb(params.project, { project, missing }), { label: "Monitoring" }]}
       />
       {project ? (
-        <PageBody className="gap-6">
-          <div className="flex flex-col gap-1">
-            <PageHeading>Monitoring</PageHeading>
-            <p className="text-sm text-muted-foreground">
-              Chaque environnement du projet, relu toutes les {POLL_MS.environment / 1000} secondes.
-            </p>
-          </div>
-          <StaleNotice query={projects} why={TOOL_FAILED}>
-            Le projet n'a pas pu être relu : il est montré tel qu'il était.
-          </StaleNotice>
-          {/* Another project, other environments: nothing of the previous one stays. */}
-          <Monitoring key={project.id} project={project} />
+        <PageBody>
+          <Loading>Ouverture du Monitoring…</Loading>
         </PageBody>
       ) : (
         <MissingProject query={projects} heading="Monitoring" />

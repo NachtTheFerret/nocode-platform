@@ -1,290 +1,421 @@
-import { Link, type LinkProps } from "@tanstack/react-router";
-import {
-  CircleCheck,
-  CircleDashed,
-  CircleHelp,
-  CircleX,
-  KeyRound,
-  Layers,
-  LoaderCircle,
-  type LucideIcon,
-} from "lucide-react";
-import { useId } from "react";
+import { keepPreviousData } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Activity, AppWindow, ChartColumn, CircleX, Server } from "lucide-react";
 
-import type { Environment, Project } from "#src/api/generated/api.schemas";
-import { ProductionMark } from "#src/components/page-header";
-import { type Health, useHealths } from "#src/components/project-matrix";
-import { textLink } from "#src/components/ui/text-link";
-import { accentOf, PLACE_ICON } from "#src/lib/appearance";
-import { upOf } from "#src/lib/environment";
-import { countOf, formatCount, plural } from "#src/lib/format";
+import { useReadEnvironmentRunStats } from "#src/api/generated/api";
+import type { AdminRunStats, Environment, Project } from "#src/api/generated/api.schemas";
+import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import {
-  type EnvironmentSlugs,
-  overviewLink,
-  placeOf,
+  LaunchesChart,
+  NO_RUN_STATS,
+  NotCounted,
+  STATS_REVISION,
+} from "#src/components/overview/run-charts";
+import type { UpState } from "#src/components/overview/tiles";
+import { Panel, PanelQuery } from "#src/components/panel";
+import { lookOf, StateDisc, type useEnvironmentHealth } from "#src/components/sidebar-place";
+import { Time } from "#src/components/time";
+import { sentenceLink, textLink } from "#src/components/ui/text-link";
+import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
+import { countOf, formatCount, ofName } from "#src/lib/format";
+import {
+  applicationLink,
+  type EnvironmentPlace,
+  environmentSettingsLink,
   runsLink,
   workflowsLink,
 } from "#src/lib/links";
-import { PROBLEM_SHORT } from "#src/lib/runs";
+import { statsQuery } from "#src/lib/polling";
+import { usePreference } from "#src/lib/preferences";
+import { PROBLEM } from "#src/lib/runs";
+import { PERIODS, windowStart } from "#src/lib/stats";
+import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 /** The statuses of a run not finished, as the overview counts them. */
 const UNFINISHED = ["pending", "running", "sleeping", "waiting"] as const;
 
+const percents = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 1 });
+
 /**
- * How each environment of a project is doing, side by side: its applications that answer, and
- * what its runs did in the last hours. Only what the console reads already; the charts per hour
- * and the failures per workflow wait for lot 4.
+ * How an environment is doing (F-monitoring, one environment at a time, the one of the sidebar):
+ * each of its applications in detail, what its runs wait for now, then its runs by the hour and
+ * its failures by workflow over 24 hours. Nothing twice: the numbers of the last 24 hours are
+ * those of the charts.
  */
-export function Monitoring({ project }: { project: Project }) {
-  const healths = useHealths(project);
-  const id = useId();
-  return (
-    <>
-      <section aria-labelledby={id} className="min-w-0">
-        <h2 id={id} className="sr-only">
-          Environnements
-        </h2>
-        {/* Four side by side where they hold, else two, else one: by the width of the page. */}
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(15rem,100%),1fr))] gap-3">
-          {project.environments.map((environment, index) => (
-            <EnvironmentCard
-              key={environment.id}
-              project={project}
-              environment={environment}
-              health={healths[index] ?? { data: undefined, failed: false }}
-            />
-          ))}
-        </div>
-      </section>
-      <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <span className="rounded border px-1.5 text-xs">Plus tard</span>
-        Les runs par heure, les échecs par workflow et les métriques des applications (temps de
-        réponse, mémoire).
-      </p>
-    </>
-  );
-}
-
-/** What the applications of an environment answer: in a few words, in a tone, with an icon. */
-interface Answer {
-  words: string;
-  /** Those that do not answer, and why, when some others do. */
-  detail: string | null;
-  tone: string;
-  Icon: LucideIcon;
-}
-
-function answerOf(project: Project, health: Health): Answer {
-  // A check that failed keeps the data of the one before, which is no longer known to hold.
-  if (health.failed) {
-    return { words: "Non vérifié", detail: null, tone: "text-status-waiting", Icon: CircleHelp };
-  }
-  if (!health.data) {
-    return {
-      words: "Vérification…",
-      detail: null,
-      tone: "text-muted-foreground",
-      Icon: LoaderCircle,
-    };
-  }
-  const applications = health.data.applications;
-  if (applications.length === 0) {
-    return {
-      words: "Aucune application déployée",
-      detail: null,
-      tone: "text-muted-foreground",
-      Icon: CircleDashed,
-    };
-  }
-  const down = applications.filter((application) => application.state !== "up");
-  const up = applications.length - down.length;
-  const counted = `${up} sur ${applications.length} ${plural(up, "répond", "répondent")}`;
-  if (down.length === 0) {
-    return { words: counted, detail: null, tone: "text-status-completed", Icon: CircleCheck };
-  }
-  const problems = new Set(down.map((application) => application.state));
-  const refused = problems.size === 1 && problems.has("refused");
-  const tone = refused ? "text-status-waiting" : "text-status-failed";
-  const Icon = refused ? KeyRound : CircleX;
-  const shortOf = (state: string) => PROBLEM_SHORT[state as keyof typeof PROBLEM_SHORT];
-  // None answers, all for the same reason: the reason says it all.
-  if (up === 0 && problems.size === 1) {
-    return { words: shortOf(down[0]!.state), detail: null, tone, Icon };
-  }
-  const nameOf = (applicationId: string) =>
-    project.applications.find((application) => application.id === applicationId)?.name ??
-    "Une application";
-  const detail = down
-    .map(
-      (application) =>
-        `${nameOf(application.applicationId)} : ${shortOf(application.state).toLowerCase()}`,
-    )
-    .join(" · ");
-  return { words: counted, detail, tone, Icon };
-}
-
-/** An environment: its name in its colour, its applications that answer, what its runs did. */
-function EnvironmentCard({
+export function Monitoring({
   project,
   environment,
+  place,
   health,
 }: {
   project: Project;
   environment: Environment;
-  health: Health;
+  place: EnvironmentPlace;
+  health: ReturnType<typeof useEnvironmentHealth>;
 }) {
-  const id = useId();
-  const place = placeOf(project, environment);
-  const answer = answerOf(project, health);
-  const EnvironmentIcon = environment.icon ? PLACE_ICON[environment.icon].icon : Layers;
+  // Only a check that answers now: a failed one keeps figures that no longer hold.
+  const up = upOf(health);
+  const none = !health.isError && health.data?.environment.state === "none";
   return (
-    <section
-      aria-labelledby={id}
-      className="flex min-w-0 flex-col rounded-xl border bg-card p-4 text-card-foreground"
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <EnvironmentIcon
-          aria-hidden
-          className={cn("size-4 shrink-0", accentOf(environment)?.text ?? "text-muted-foreground")}
-        />
-        <h3 id={id} title={environment.name} className="min-w-0 truncate text-sm font-semibold">
-          {environment.name}
-        </h3>
-        <ProductionMark name={environment.name} />
-        <Link
-          {...overviewLink(place)}
-          aria-label={`Tableau de bord de ${environment.name}`}
-          className={cn("hit-area ml-auto shrink-0 text-xs whitespace-nowrap", textLink)}
-        >
-          Tableau de bord ›
-        </Link>
-      </div>
-      <p className={cn("mt-2 flex items-center gap-1.5 text-sm", answer.tone)}>
-        <answer.Icon aria-hidden className="size-3.5 shrink-0" />
-        <span className="text-foreground">{answer.words}</span>
+    <>
+      <Applications project={project} environment={environment} place={place} health={health} />
+      {up && <Now place={place} up={up} />}
+      <RunsOfTheDay place={place} up={up} none={none} />
+      <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <span className="rounded border px-1.5 text-xs">Plus tard</span>
+        Métriques des applications (temps de réponse, mémoire).
       </p>
-      {answer.detail && <p className="mt-0.5 text-xs text-muted-foreground">{answer.detail}</p>}
-      <Figures place={place} environment={environment} health={health} />
-    </section>
+    </>
   );
 }
 
 /**
- * What the runs of an environment did, as the project counted them: started and failed in the last
- * hours, not finished, late. Each figure above zero leads to what it counts.
+ * Each application of the project in the environment, a row each: how it answers, at which
+ * address, and what its check says beyond that (what it serves, or why it does not answer).
  */
-function Figures({
-  place,
+function Applications({
+  project,
   environment,
+  place,
   health,
 }: {
-  place: EnvironmentSlugs;
+  project: Project;
   environment: Environment;
-  health: Health;
+  place: EnvironmentPlace;
+  health: ReturnType<typeof useEnvironmentHealth>;
 }) {
-  if (!health.failed && health.data?.environment.state === "none") {
-    return (
-      <p className="mt-3 text-sm text-muted-foreground">
-        Aucune API déployée : pas de runs à compter.
-      </p>
-    );
-  }
-  // Only a check that answers now: a failed one keeps figures that no longer hold.
-  const up = upOf({ data: health.data, isError: health.failed });
-  const recent = up?.recent ?? null;
-  const hours = recent?.hours ?? 24;
-  const unfinished = up
-    ? UNFINISHED.reduce((sum, status) => sum + (up.runs[status] ?? 0), 0)
-    : null;
-  // Several statuses, or a span back from now, are filters of revision 3 alone: an older project
-  // opens on all its runs.
-  const filters = (up?.revision ?? 0) >= 3;
-  const name = environment.name;
   return (
-    // Its text in line with the card's, the hover of a figure in the padding of the card.
-    <div className="-mx-2 mt-3 grid grid-cols-2 gap-x-2 gap-y-1">
-      <Figure
-        label={`Runs, ${hours} h`}
-        value={recent?.runs ?? null}
-        link={runsLink(place, filters ? { since: `${hours}h` } : {})}
-        said={(n) =>
-          `${countOf(n, "run")} ${plural(n, "lancé", "lancés")} dans ${name} en ${hours} h`
-        }
-      />
-      <Figure
-        label={`Échecs, ${hours} h`}
-        value={recent?.failed ?? null}
-        tone="text-status-failed"
-        link={runsLink(place, { status: "failed" })}
-        said={(n) => `${countOf(n, "échec")} dans ${name} en ${hours} h`}
-      />
-      <Figure
-        label="Pas finis"
-        value={unfinished}
-        link={runsLink(place, filters ? { status: UNFINISHED } : {})}
-        said={(n) => `${countOf(n, "run")} pas ${plural(n, "fini", "finis")} dans ${name}`}
-      />
-      <Figure
-        label="En retard"
-        value={up?.overdue?.runs ?? null}
-        tone="text-status-waiting"
-        link={workflowsLink(place, { show: "late" })}
-        said={(n) =>
-          `${countOf(n, "run")} en retard dans ${name}, dus depuis plus longtemps que le rattrapage ne le permet`
-        }
-      />
-    </div>
+    <Panel title="Applications" icon={Server}>
+      {project.applications.length === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">Le projet n'a aucune application.</p>
+      ) : health.data ? (
+        <>
+          <StaleNotice query={health} why={UNVERIFIED} className="px-4 pt-3">
+            {STALE_HEALTH}
+          </StaleNotice>
+          <p className="px-4 pt-3 text-xs text-muted-foreground">
+            Vérifiées <Time value={health.data.checkedAt} />.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b">
+                <tr>
+                  <th scope="col" className={HEAD}>
+                    Application
+                  </th>
+                  {/* Under the name of each application where the panel is narrow. */}
+                  <th scope="col" className={cn(HEAD, WIDE)}>
+                    État
+                  </th>
+                  <th scope="col" className={cn(HEAD, WIDE)}>
+                    Adresse
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Détail
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="[&>tr+tr]:border-t">
+                {project.applications.map((application) => {
+                  const deployment = environment.deployments.find(
+                    (candidate) => candidate.applicationId === application.id,
+                  );
+                  const state = health.data!.applications.find(
+                    (item) => item.applicationId === application.id,
+                  );
+                  const look = lookOf(deployment !== undefined, state, health.isError);
+                  const Icon = application.type === "web" ? AppWindow : Server;
+                  const address = deployment ? (
+                    <code className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                      {deployment.url}
+                    </code>
+                  ) : (
+                    <Link
+                      {...environmentSettingsLink(place)}
+                      hash={application.slug}
+                      aria-label={`Ajouter l'adresse ${ofName(application.name)}`}
+                      className={cn("hit-area whitespace-nowrap", sentenceLink)}
+                    >
+                      Ajouter son adresse
+                    </Link>
+                  );
+                  return (
+                    <tr key={application.id}>
+                      <th scope="row" className={cn(CELL, "font-normal")}>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span aria-hidden className="relative flex shrink-0">
+                            <Icon className={cn("size-4", look.tone)} />
+                            <StateDisc disc={look.disc} />
+                          </span>
+                          {/* Cut in its own box: the target of the link stays whole. */}
+                          <Link
+                            {...applicationLink(place, application.slug)}
+                            title={application.name}
+                            className={cn("hit-area flex min-w-0", textLink)}
+                          >
+                            <span className="truncate">{application.name}</span>
+                          </Link>
+                        </span>
+                        <span className="mt-1 flex flex-col gap-0.5 pl-6 @2xl:hidden">
+                          <span>{look.short}</span>
+                          <span>{address}</span>
+                        </span>
+                      </th>
+                      <td className={cn(CELL, WIDE, "whitespace-nowrap")}>{look.short}</td>
+                      <td className={cn(CELL, WIDE)}>{address}</td>
+                      <td className={cn(CELL, "min-w-48 text-muted-foreground")}>
+                        {deployment &&
+                          !health.isError &&
+                          state &&
+                          (state.state !== "up" ? (
+                            <>
+                              {PROBLEM[state.state]}
+                              {state.message && (
+                                <span className="block text-xs wrap-anywhere">{state.message}</span>
+                              )}
+                            </>
+                          ) : application.type === "web" ? (
+                            state.http ? (
+                              `HTTP ${state.http.status}`
+                            ) : null
+                          ) : state.revision === null ? null : (
+                            `Révision ${state.revision} de l'API d'administration`
+                          ))}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : health.isError ? (
+        <div className="p-4">
+          <LoadError onRetry={health.refetch}>{UNVERIFIED}.</LoadError>
+        </div>
+      ) : (
+        <div className="p-4">
+          <Loading>Vérification de l'environnement…</Loading>
+        </div>
+      )}
+    </Panel>
   );
 }
 
-/** A figure: a link to what it counts above zero, a dash when it cannot be told. */
-function Figure({
-  label,
-  value,
-  tone,
-  link,
-  said,
+/** The cells of a table of the page, as the rows of the console sit. */
+const CELL = "px-4 py-2 text-left align-baseline";
+const HEAD = "px-4 py-2 text-left text-xs font-medium text-muted-foreground";
+/** A column shown where the panel has room for it. */
+const WIDE = "hidden @2xl:table-cell";
+
+/** What the runs wait for now: not finished, late, and when the last one failed. */
+function Now({ place, up }: { place: EnvironmentPlace; up: UpState }) {
+  const unfinished = UNFINISHED.reduce((sum, status) => sum + (up.runs[status] ?? 0), 0);
+  // Several statuses are a filter of revision 3 alone: an older project opens on all its runs.
+  const filters = up.revision >= 3;
+  const late = up.overdue?.runs ?? null;
+  return (
+    <Panel title="En ce moment" icon={Activity}>
+      <dl className="grid grid-cols-1 gap-4 p-4 text-sm @md:grid-cols-3">
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">Pas finis</dt>
+          <dd className="font-mono text-xl font-semibold tabular-nums">
+            {unfinished === 0 ? (
+              <span className="text-muted-foreground">0</span>
+            ) : (
+              <Link
+                {...runsLink(place, filters ? { status: UNFINISHED } : {})}
+                aria-label={`${countOf(unfinished, "run")} pas ${unfinished > 1 ? "finis" : "fini"}`}
+                className={cn("hit-area", textLink)}
+              >
+                {formatCount(unfinished)}
+              </Link>
+            )}
+          </dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">En retard</dt>
+          <dd className="font-mono text-xl font-semibold tabular-nums">
+            {late === null ? (
+              <span
+                className="text-muted-foreground"
+                title="Inconnu : le projet ne compte pas ses runs en retard"
+              >
+                —
+              </span>
+            ) : late === 0 ? (
+              <span className="text-muted-foreground">0</span>
+            ) : (
+              <Link
+                {...workflowsLink(place, { show: "late" })}
+                aria-label={`${countOf(late, "run")} en retard`}
+                className={cn("hit-area", textLink, "text-status-waiting")}
+              >
+                {formatCount(late)}
+              </Link>
+            )}
+          </dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">Dernier échec</dt>
+          <dd className="text-base">
+            {up.lastFailedAt ? (
+              <Time value={up.lastFailedAt} />
+            ) : (
+              <span className="text-muted-foreground">Aucun</span>
+            )}
+          </dd>
+        </div>
+      </dl>
+    </Panel>
+  );
+}
+
+/** The runs of the last 24 hours, by the hour, read once for both panels that show them. */
+function useDay(place: EnvironmentPlace, enabled: boolean) {
+  const timeZone = usePreference((preferences) => preferences.timeZone);
+  const now = useNow();
+  const from = windowStart("24h", now, timeZone);
+  const day = useReadEnvironmentRunStats(
+    place.projectId,
+    place.environmentId,
+    { from, bucket: PERIODS["24h"].bucket },
+    { query: { ...statsQuery, enabled, placeholderData: keepPreviousData } },
+  );
+  return { day, from };
+}
+
+/**
+ * « Runs par heure, 24 h » and « Échecs par workflow, 24 h », from one read of the statistics
+ * (revision 8); in their place, why the environment does not give them.
+ */
+function RunsOfTheDay({
+  place,
+  up,
+  none,
 }: {
-  label: string;
-  value: number | null;
-  tone?: string;
-  link: LinkProps;
-  /** What it counts, in a sentence: its tooltip. */
-  said: (value: number) => string;
+  place: EnvironmentPlace;
+  up: UpState | undefined;
+  none: boolean;
 }) {
-  const body = (
+  const counted = up !== undefined && up.revision >= STATS_REVISION;
+  const { day, from } = useDay(place, counted);
+  const unavailable = none ? (
+    <p className="p-4 text-sm text-muted-foreground">
+      Aucune API déployée : pas de runs à compter.
+    </p>
+  ) : !up ? (
+    <p className="p-4 text-sm text-muted-foreground">
+      Aucune API ne répond : les runs ne se lisent pas.
+    </p>
+  ) : !counted ? (
+    <NotCounted revision={up.revision} className="p-4" />
+  ) : null;
+  return (
     <>
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span
-        className={cn(
-          "font-mono text-xl font-semibold tabular-nums",
-          value ? tone : "text-muted-foreground",
+      <Panel title="Runs par heure, 24 h" icon={ChartColumn}>
+        {unavailable ?? (
+          <>
+            <StaleNotice query={day} className="px-4 pt-3">
+              Les runs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+            </StaleNotice>
+            <PanelQuery query={day} loading="Lecture des runs…" ghost={NO_RUN_STATS}>
+              {(data) => <LaunchesChart data={data} period="24h" />}
+            </PanelQuery>
+          </>
         )}
-      >
-        {value === null ? "—" : formatCount(value)}
-      </span>
+      </Panel>
+      <Panel title="Échecs par workflow, 24 h" icon={CircleX}>
+        {unavailable ?? (
+          <PanelQuery query={day} loading="Lecture des échecs…" ghost={NO_RUN_STATS}>
+            {(data) => <FailuresByWorkflow place={place} data={data} from={data.from ?? from} />}
+          </PanelQuery>
+        )}
+      </Panel>
     </>
   );
-  if (!value) {
-    return (
-      <div
-        title={
-          value === null ? "Inconnu : l'environnement ne se lit pas, ou ne le compte pas" : said(0)
-        }
-        className="flex min-w-0 flex-col gap-0.5 px-2 py-1.5"
-      >
-        {body}
-      </div>
-    );
+}
+
+/**
+ * Each workflow that ran in the last 24 hours: its runs, its failures and their share of the runs
+ * that ended, the most failed first; a failure count leads to those runs. Counted by when the
+ * runs started, as the list of the runs filters them.
+ */
+function FailuresByWorkflow({
+  place,
+  data,
+  from,
+}: {
+  place: EnvironmentPlace;
+  data: AdminRunStats;
+  /** The start of the window the runs were counted in. */
+  from: string;
+}) {
+  const sum = (values: number[]) => values.reduce((total, n) => total + n, 0);
+  const rows = data.workflows
+    .map((workflow) => {
+      const completed = sum(workflow.completed);
+      const failed = sum(workflow.failed);
+      const cancelled = sum(workflow.cancelled);
+      const launched = completed + failed + cancelled + sum(workflow.unfinished);
+      return { slug: workflow.slug, launched, failed, ended: completed + failed + cancelled };
+    })
+    .filter((row) => row.launched > 0)
+    .toSorted((a, b) => b.failed - a.failed || b.launched - a.launched);
+  if (rows.length === 0) {
+    return <p className="p-4 text-sm text-muted-foreground">Aucun run lancé en 24 h.</p>;
   }
   return (
-    <Link
-      {...link}
-      title={said(value)}
-      className="flex min-w-0 flex-col gap-0.5 rounded-md px-2 py-1.5 hover:bg-muted"
-    >
-      {body}
-    </Link>
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="border-b">
+          <tr>
+            <th scope="col" className={HEAD}>
+              Workflow
+            </th>
+            <th scope="col" className={cn(HEAD, "text-right")}>
+              Lancés
+            </th>
+            <th scope="col" className={cn(HEAD, "text-right")}>
+              Échoués
+            </th>
+            <th scope="col" className={cn(HEAD, "text-right")}>
+              Taux d'échec
+            </th>
+          </tr>
+        </thead>
+        <tbody className="[&>tr+tr]:border-t">
+          {rows.map((row) => (
+            <tr key={row.slug}>
+              <th
+                scope="row"
+                className={cn(CELL, "font-mono text-[0.8rem] font-normal whitespace-nowrap")}
+              >
+                {row.slug}
+              </th>
+              <td className={cn(CELL, "text-right tabular-nums")}>{formatCount(row.launched)}</td>
+              <td className={cn(CELL, "text-right tabular-nums")}>
+                {row.failed === 0 ? (
+                  <span className="text-muted-foreground">0</span>
+                ) : (
+                  <Link
+                    {...runsLink(place, { workflow: row.slug, status: "failed", since: from })}
+                    aria-label={`${countOf(row.failed, "échec")} de ${row.slug} en 24 h`}
+                    className={cn("hit-area", textLink, "font-medium text-status-failed")}
+                  >
+                    {formatCount(row.failed)}
+                  </Link>
+                )}
+              </td>
+              <td className={cn(CELL, "text-right tabular-nums")}>
+                {/* Of the runs that ended: one still running has not failed yet. */}
+                {row.ended === 0 ? "—" : percents.format(row.failed / row.ended)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

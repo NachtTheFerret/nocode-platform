@@ -42,9 +42,12 @@ export const newProjectLink = () => linkOptions({ to: "/projects/new" });
 export const projectLink = (project: string) =>
   linkOptions({ to: "/projects/$project", params: { project } });
 
-/** How each environment of a project is doing: its applications, its runs of the last hours. */
-export const monitoringLink = (project: string) =>
-  linkOptions({ to: "/projects/$project/monitoring", params: { project } });
+/** How an environment is doing: its applications, its runs of the last 24 hours. */
+export const monitoringLink = ({ project, environment }: EnvironmentSlugs) =>
+  linkOptions({
+    to: "/projects/$project/environments/$environment/monitoring",
+    params: { project, environment },
+  });
 
 /**
  * The editor of a project: the files of a branch, and the one open; or the file of a workflow, by

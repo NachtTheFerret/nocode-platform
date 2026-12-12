@@ -13,30 +13,34 @@ import { cn } from "#src/lib/utils";
 export function Panel({
   title,
   icon: Icon,
+  level = 2,
   className,
   children,
 }: {
   title: string;
   /** Muted, as in every panel: the colours are for what the panel holds. */
   icon?: LucideIcon;
+  /** 3 for a panel of a section that has its own heading. */
+  level?: 2 | 3;
   className?: string;
   children: ReactNode;
 }) {
   const id = useId();
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     // Clipped to its corners: a row that hovers at its bottom stays inside the rounded border.
     <section
       aria-labelledby={id}
       className={cn("@container min-w-0 overflow-hidden rounded-xl border bg-card", className)}
     >
-      <h2
+      <Heading
         id={id}
         tabIndex={-1}
         className="flex items-center gap-2 border-b px-4 py-2.5 text-sm font-semibold outline-none"
       >
         {Icon && <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
         {title}
-      </h2>
+      </Heading>
       {children}
     </section>
   );

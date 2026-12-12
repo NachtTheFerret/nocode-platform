@@ -156,6 +156,10 @@ export const runsLink = (
     run?: string;
     status?: AdminRunStatus | readonly AdminRunStatus[];
     since?: string;
+    /** The key of a step the runs went through. */
+    step?: string;
+    /** Words of their error. */
+    error?: string;
   } = {},
 ) =>
   linkOptions({

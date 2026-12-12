@@ -5600,6 +5600,25 @@ describe("the drafts of a project", () => {
       expect((await listed(id)).drafts).toEqual([]);
       expect(executor.workspaces.get(id)!.branches.get("main")).toBe(commit);
     });
+
+    it("refuses as too large the move of a text past 2 MB, as one of bytes", async () => {
+      const { id, head } = await withBinary();
+      const move = (from: string, to: string) =>
+        api().post(`/projects/${id}/repository/drafts/move`).send({ branch: "main", from, to });
+      await executor.commit(id, {
+        branch: "main",
+        parent: head,
+        message: "Big text",
+        author,
+        changes: [{ path: "big.txt", content: "a".repeat(MAX_DRAFT_LENGTH + 1) }],
+      });
+      const refused = await move("big.txt", "data/big.txt").expect(413);
+      expect(refused.body).toMatchObject({
+        problem: "too_large",
+        message: "Ce fichier est trop gros pour un brouillon : plus de 2 Mo.",
+      });
+      expect((await listed(id)).drafts).toEqual([]);
+    });
   });
 });
 

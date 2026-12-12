@@ -268,7 +268,16 @@ export class DraftsService {
    * a text git does not read as UTF-8). Null content past the 2 MB a draft holds.
    */
   private async asDraft(projectId: string, branch: string, path: string) {
-    const file = await this.executor.file(projectId, branch, path);
+    let file;
+    try {
+      file = await this.executor.file(projectId, branch, path);
+    } catch (error) {
+      // The executor reads no file past 2 MB, text or bytes: too large for a draft.
+      if (error instanceof ExecutorError && error.statusCode === 413) {
+        return { content: null, encoding: "base64" as const };
+      }
+      throw error;
+    }
     if (file.content !== null) return { content: file.content, encoding: "utf-8" as const };
     if (file.size > MAX_DRAFT_LENGTH) return { content: null, encoding: "base64" as const };
     const raw = await this.executor.raw(projectId, branch, path);

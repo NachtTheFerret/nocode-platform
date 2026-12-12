@@ -22,12 +22,18 @@ import {
 import { PageHeading } from "#src/components/page-heading";
 import { RunTimeline } from "#src/components/run-timeline";
 import { Diagnosis } from "#src/components/run/diagnosis";
+import {
+  ActionsUnavailable,
+  RunActionButtons,
+  StoppingNotice,
+  useOperatorActions,
+} from "#src/components/run/run-actions";
 import { RunFacts } from "#src/components/run/run-facts";
 import { RunValues } from "#src/components/run/run-values";
 import { PLACEHOLDER, StepDetail } from "#src/components/run/step-detail";
 import { RunStatusPill } from "#src/components/status";
 import { shortId } from "#src/lib/format";
-import { type EnvironmentPlace, runsLink } from "#src/lib/links";
+import { type EnvironmentPlace, runLink, runsLink } from "#src/lib/links";
 import { useRun } from "#src/lib/run-queries";
 import { failureOf, isFinal, NO_SUCH_RUN, runStatus, STALE_RUN, statusOf } from "#src/lib/runs";
 import { useEngineNow } from "#src/lib/time";
@@ -92,21 +98,22 @@ function RunPage() {
     );
   }
 
-  return <RunView ids={place} runId={runId} projectName={project.name} environment={environment} />;
+  return <RunView ids={place} runId={runId} project={project} environment={environment} />;
 }
 
 /** The run, read by the ids of its place: its facts, its timeline, the step chosen in it. */
 function RunView({
   ids,
   runId,
-  projectName,
+  project,
   environment,
 }: {
   ids: EnvironmentPlace;
   runId: string;
-  projectName: string;
+  project: NonNullable<Place["project"]>;
   environment: NonNullable<Place["environment"]>;
 }) {
+  const projectName = project.name;
   const { step } = Route.useSearch();
   const navigate = Route.useNavigate();
   // The same read as the side pane of the list, and the same pace: they share its cache.
@@ -114,6 +121,17 @@ function RunView({
   // The clock of Postgres at the last read (every 2 s while the run moves): the engine's clock.
   // The page does not render on the ticks of its own clock.
   const now = useEngineNow(run.data?.now);
+  const operator = useOperatorActions({
+    ids,
+    project,
+    environment,
+    // The new run of a relaunch is where the operator goes next.
+    onDone: (action, _target, created) => {
+      if (action === "relaunch" && created) {
+        void navigate(runLink({ ...ids, runId: created }));
+      }
+    },
+  });
   const missing = run.data ? undefined : missingOf(run.error);
   const crumbs = environmentCrumbs(
     ids,
@@ -195,7 +213,17 @@ function RunView({
               label="Copier l'identifiant du run"
               className="text-xs text-muted-foreground"
             />
+            <div className="ml-auto">
+              <RunActionButtons operator={operator} run={data} />
+            </div>
           </div>
+          <StoppingNotice run={data} now={now} />
+          <ActionsUnavailable
+            operator={operator}
+            workflow={data.workflow}
+            environment={environment}
+          />
+          {operator.dialog}
           <StaleNotice query={run}>{STALE_RUN}</StaleNotice>
           <RunFacts run={data} now={now} />
           <Diagnosis run={data} />

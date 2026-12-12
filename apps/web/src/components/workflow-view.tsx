@@ -14,6 +14,11 @@ import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { Markdown } from "#src/components/markdown";
 import { PageHeading } from "#src/components/page-heading";
 import { RouteDoc, routeOf } from "#src/components/routes";
+import {
+  ActionsUnavailable,
+  useOperatorActions,
+  WorkflowSwitch,
+} from "#src/components/run/run-actions";
 import { useEnvironmentHealth } from "#src/components/sidebar-place";
 import { RunStatusLabel, STATUS_TEXT } from "#src/components/status";
 import { Time } from "#src/components/time";
@@ -162,6 +167,7 @@ export function WorkflowView({
   const read = workflows.data?.workflows.find((candidate) => candidate.slug === slug);
   const described = describedOf(plan.data, slug);
   const durable = row ? !row.inRequest : read !== undefined;
+  const operator = useOperatorActions({ ids: place, project, environment });
   const stale = (
     <StaleNotice query={health} why={UNVERIFIED}>
       {STALE_HEALTH}
@@ -414,18 +420,27 @@ export function WorkflowView({
             )}
           </p>
         </div>
-        {/* What the page of a workflow is for, most often: its code (lot 4 of the big test). */}
-        <Link
-          {...projectEditorLink(project.slug, {
-            branch: environment.branch ?? undefined,
-            workflow: slug,
-          })}
-          className={cn(buttonVariants(), "hit-area")}
-        >
-          <CodeXml aria-hidden data-icon="inline-start" />
-          Ouvrir dans l'éditeur
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* What the page of a workflow is for, most often: its code (lot 4 of the big test). */}
+          <Link
+            {...projectEditorLink(project.slug, {
+              branch: environment.branch ?? undefined,
+              workflow: slug,
+            })}
+            className={cn(buttonVariants(), "hit-area")}
+          >
+            <CodeXml aria-hidden data-icon="inline-start" />
+            Ouvrir dans l'éditeur
+          </Link>
+          {durable && read && (
+            <WorkflowSwitch operator={operator} workflow={slug} enabled={read.enabled} />
+          )}
+        </div>
       </div>
+      {durable && read && (
+        <ActionsUnavailable operator={operator} workflow={slug} environment={environment} />
+      )}
+      {operator.dialog}
       {stale}
       <StaleNotice query={plan}>
         Les descriptions des API n'ont pas pu être relues : elles sont montrées telles qu'elles

@@ -14,6 +14,7 @@ import { Loading, MissingEnvironment, QueryState, StaleNotice } from "#src/compo
 import { PageBody, pageColumn, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, PageHeader } from "#src/components/page-header";
 import { RunPeek } from "#src/components/run-peek";
+import { useOperatorActions } from "#src/components/run/run-actions";
 import { LiveToggle } from "#src/components/runs/live-toggle";
 import { NewRunsPill } from "#src/components/runs/new-runs-pill";
 import { RefreshButton } from "#src/components/runs/refresh-button";
@@ -94,7 +95,7 @@ function RunsPage() {
     );
   }
 
-  return <RunsList place={place} projectName={project.name} environment={environment} />;
+  return <RunsList place={place} project={project} environment={environment} />;
 }
 
 /**
@@ -119,13 +120,14 @@ function useUpRevision(health: EnvironmentHealth | undefined) {
  */
 function RunsList({
   place: ids,
-  projectName,
+  project,
   environment,
 }: {
   place: EnvironmentPlace;
-  projectName: string;
+  project: NonNullable<Place["project"]>;
   environment: NonNullable<Place["environment"]>;
 }) {
+  const projectName = project.name;
   const query = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const router = useRouter();
@@ -201,6 +203,7 @@ function RunsList({
     (run) => run.status,
   );
   const menu = useRowMenu();
+  const operator = useOperatorActions({ ids, project, environment });
 
   /** Another query: every condition from it, the first page; the run chosen stays. */
   const filter = (next: RunQuery, { focus = true } = {}) => {
@@ -376,7 +379,9 @@ function RunsList({
                       linkOf={linkOf}
                       onOpen={open}
                       onFilterWorkflow={(workflow) => filter({ ...filters, workflow })}
+                      operator={operator}
                     />
+                    {operator.dialog}
                   </div>
                 )}
                 <RunsPager

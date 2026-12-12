@@ -13,7 +13,10 @@ import { environmentQuery } from "#src/lib/polling";
 import { useRun } from "#src/lib/run-queries";
 import { failureIn } from "#src/lib/runs";
 
-/** The failures listed: the last ones, not a history (P5 B of the big test). */
+/**
+ * The failures listed: the last ones, not a history (P5 B of the big test). A project from revision 8
+ * of the admin API groups them instead, in the charts (P5 A).
+ */
 const LIMIT = 10;
 
 /**

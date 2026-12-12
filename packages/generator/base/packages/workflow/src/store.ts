@@ -573,15 +573,19 @@ export class Store {
 
   /**
    * Resumes a paused run. One whose step in flight has not finished goes on as if nothing had
-   * happened: woken now, a second worker would do the step again. Any other is due at once, and
-   * replayed: its sleep goes on until its time, its wait looks for what came during the pause.
+   * happened: woken now, a second worker would do the step again. One that waited to try a step
+   * again keeps that time: a replay tries a pending step at once, its delay is held by the run's
+   * `wake_at` alone. Any other is due at once, and replayed: its sleep goes on until its time,
+   * its wait looks for what came during the pause.
    */
   async resumeRun(runId: string) {
+    // The time of the step to try again, still to come; a breakpoint's step has none.
+    const retryAt = sql`(select ${wfSteps.wakeAt} from ${wfSteps} where ${wfSteps.runId} = ${wfRuns.id} and ${wfSteps.kind} = 'step' and ${wfSteps.status} = 'pending' and ${wfSteps.wakeAt} > ${CLOCK} order by ${wfSteps.wakeAt} desc limit 1)`;
     const [row] = await this.db
       .update(wfRuns)
       .set({
-        status: sql`case when ${LEASE_HELD} then 'running' else 'pending' end`,
-        wakeAt: sql`case when ${LEASE_HELD} then null else ${CLOCK} end`,
+        status: sql`case when ${LEASE_HELD} then 'running' when ${retryAt} is not null then 'sleeping' else 'pending' end`,
+        wakeAt: sql`case when ${LEASE_HELD} then null else coalesce(${retryAt}, ${CLOCK}) end`,
         leaseOwner: sql`case when ${LEASE_HELD} then ${wfRuns.leaseOwner} end`,
         leaseUntil: sql`case when ${LEASE_HELD} then ${wfRuns.leaseUntil} end`,
       })

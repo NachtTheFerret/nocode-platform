@@ -149,6 +149,20 @@ describe("the actions of the admin API on the runs", () => {
     expect(await engine.execute(relaunched.id)).toBe("completed");
   });
 
+  it("refuses to relaunch an input the current version of its workflow refuses: 400, no run", async () => {
+    const id = await trigger("actions-probe-ship", 11);
+    // Kept by an older version that took a text: the current one takes a number.
+    await app
+      .get<Db>(DB)
+      .execute(sql`update wf.runs set input = '{"order":"eleven"}'::jsonb where id = ${id}`);
+    const db = app.get<Db>(DB);
+    const before = await db.execute(sql`select count(*)::int as count from wf.runs`);
+
+    await call("post", `/admin/v1/runs/${id}/relaunch`).expect(400);
+    const after = await db.execute(sql`select count(*)::int as count from wf.runs`);
+    expect(after).toEqual(before);
+  });
+
   it("cuts a workflow and lets it go on again; never one of a route", async () => {
     const id = await trigger("actions-probe-ship", 3);
 

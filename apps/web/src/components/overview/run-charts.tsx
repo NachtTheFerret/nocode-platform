@@ -18,6 +18,7 @@ import type {
 } from "#src/api/generated/api.schemas";
 import { bucketAxes, useBucketLabels } from "#src/components/charts/buckets";
 import { baseOption, Chart, type ChartOption, useChartTheme } from "#src/components/charts/chart";
+import { Sparkline } from "#src/components/charts/sparkline";
 import { StaleNotice } from "#src/components/load-state";
 import type { UpState } from "#src/components/overview/tiles";
 import { Panel, PanelQuery } from "#src/components/panel";
@@ -549,7 +550,31 @@ const NO_ERROR_STATS: AdminErrorStats = {
   })),
 };
 
-/** « Erreurs regroupées »: the failures of the window, by workflow, step and error. */
+/** How the curve of a group of errors names its buckets, by their size. */
+const PER_BUCKET = {
+  "5m": { column: "Par 5 min", at: "à" },
+  "1h": { column: "Par heure", at: "à" },
+  "1d": { column: "Par jour", at: "le" },
+} as const;
+
+/** The sentence of a curve: its bucket with the most failures, « Par heure, le plus à 14 h : 5 ». */
+function peakOf(
+  series: number[],
+  labels: string[],
+  per: (typeof PER_BUCKET)[keyof typeof PER_BUCKET],
+) {
+  const max = Math.max(0, ...series);
+  if (max === 0) {
+    return `${per.column}, aucun échec`;
+  }
+  return `${per.column}, le plus ${per.at} ${labels[series.indexOf(max)]} : ${formatCount(max)}`;
+}
+
+/**
+ * « Erreurs regroupées »: the failures of the window, by workflow, step and error, each with its
+ * count, its curve over the buckets and its last failure (P5 A of the big test). From revision 8 it
+ * takes the place of the last failed runs, which listed the same failure ten times.
+ */
 function Errors({ scope, className }: { scope: StatWindow; className?: string }) {
   const stats = useReadEnvironmentErrorStats(
     scope.ids.projectId,
@@ -557,6 +582,10 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
     { ...scope.params, limit: ROWS },
     options(scope.enabled),
   );
+  const labels = useBucketLabels(stats.data);
+  const per = PER_BUCKET[PERIODS[scope.period].bucket];
+  // One scale for every curve of the table: the groups compare by their height.
+  const top = Math.max(0, ...(stats.data?.errors.flatMap((error) => error.series) ?? []));
   return (
     <Panel level={3} title="Erreurs regroupées" icon={CircleX} className={className}>
       <StaleNotice query={stats} className="px-4 pt-3">
@@ -594,6 +623,9 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
                         Nombre
                       </th>
                       <th scope="col" className={HEAD}>
+                        {per.column}
+                      </th>
+                      <th scope="col" className={HEAD}>
                         Dernière
                       </th>
                       <th scope="col" className={HEAD}>
@@ -629,6 +661,13 @@ function Errors({ scope, className }: { scope: StatWindow; className?: string })
                         </td>
                         <td className={cn(CELL, "text-right tabular-nums")}>
                           {formatCount(error.runs)}
+                        </td>
+                        <td className={cn(CELL, "py-1 align-middle")}>
+                          <Sparkline
+                            values={error.series}
+                            max={top}
+                            label={peakOf(error.series, labels, per)}
+                          />
                         </td>
                         <td className={cn(CELL, "text-muted-foreground")}>
                           <Time value={error.last} />

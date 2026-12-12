@@ -11,7 +11,7 @@ import {
   RunsByApplication,
 } from "#src/components/overview/environment-blocks";
 import { RecentFailures } from "#src/components/overview/recent-failures";
-import { RunCharts } from "#src/components/overview/run-charts";
+import { RunCharts, STATS_REVISION } from "#src/components/overview/run-charts";
 import { Tiles } from "#src/components/overview/tiles";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
@@ -189,7 +189,10 @@ function EnvironmentPage() {
             )}
             {/* Read live: nothing to show of them while Local sleeps. */}
             {up && !asleep && <RunCharts ids={ids} up={up} />}
-            {up && !asleep && <RecentFailures ids={ids} state={up} />}
+            {/* The failures grouped by the charts from revision 8 (P5 A), the last ones before. */}
+            {up && !asleep && up.revision < STATS_REVISION && (
+              <RecentFailures ids={ids} state={up} />
+            )}
             <ApplicationCards
               project={project}
               ids={ids}

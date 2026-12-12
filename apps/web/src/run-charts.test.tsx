@@ -27,6 +27,8 @@ const FROM = "2026-11-09T13:00:00.000Z";
 const BUCKETS = Array.from({ length: 24 }, (_, index) =>
   new Date(Date.parse(FROM) + index * HOUR).toISOString(),
 );
+/** How the axes write the hour of bucket `index`, on the clock of the test: « 4 h ». */
+const hourOf = (index: number) => `${new Date(BUCKETS[index]!).getHours()} h`;
 /** 24 buckets, zero but where `values` says. */
 const hours = (values: Record<number, number> = {}) =>
   BUCKETS.map((_, index) => values[index] ?? 0);
@@ -273,6 +275,7 @@ describe("the charts of an environment", () => {
       "fulfill-order",
       "reserve",
       "7",
+      `Par heure, le plus à ${hourOf(14)} : 5`,
       expect.any(String),
       "Voir ces runs",
     ]);
@@ -365,5 +368,53 @@ describe("the charts of an environment", () => {
       .toBeVisible();
     expect(charts.getByRole("button", { name: "24 h" }).elements()).toHaveLength(0);
     expect(asked).toHaveLength(0);
+    // Its last failures listed one by one, as before the charts (P5 B).
+    await expect.element(screen.getByRole("region", { name: "Derniers échecs" })).toBeVisible();
+  });
+
+  it("draws each group of errors over the buckets, its peak in words, in place of the last failures", async () => {
+    const screen = await renderApp(page);
+    const errors = screen.getByRole("region", { name: "Erreurs regroupées" });
+
+    await expect.element(errors.getByRole("columnheader", { name: "Par heure" })).toBeVisible();
+    const curve = errors
+      .getByRole("row", { name: /Stock insuffisant/ })
+      .getByRole("img", { name: `Par heure, le plus à ${hourOf(14)} : 5` });
+    await expect.element(curve).toBeVisible();
+    // A point a bucket, the peak at the top.
+    const points = curve
+      .element()
+      .querySelector("polyline")!
+      .getAttribute("points")!
+      .split(" ")
+      .map((point) => point.split(",").map(Number));
+    expect(points).toHaveLength(24);
+    expect(points[14]![1]).toBeLessThan(points[23]![1]!);
+    expect(Math.min(...points.map(([, y]) => y!))).toBe(points[14]![1]);
+    // On the scale of the table: one failure an hour rises a fifth as high as five.
+    const label = errors
+      .getByRole("row", { name: /Carrier timeout/ })
+      .getByRole("img")
+      .element()
+      .querySelector("polyline")!
+      .getAttribute("points")!
+      .split(" ")
+      .map((point) => Number(point.split(",")[1]));
+    const base = points[0]![1]!;
+    expect(base - Math.min(...label)).toBeCloseTo((base - points[14]![1]!) / 5, 1);
+    // The same failures are not listed one by one under them (P5 A of the big test).
+    await expect
+      .element(screen.getByRole("region", { name: "Derniers échecs" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("draws the curve of another period by its own buckets", async () => {
+    const screen = await renderApp(page);
+    const charts = screen.getByRole("region", { name: "Graphiques" });
+    await expect.element(charts.getByRole("columnheader", { name: "Par heure" })).toBeVisible();
+
+    await charts.getByRole("button", { name: "7 j" }).click();
+
+    await expect.element(charts.getByRole("columnheader", { name: "Par jour" })).toBeVisible();
   });
 });

@@ -7185,6 +7185,29 @@ describe("the test mode of an environment, relayed by the platform", () => {
     expect(devReceived).toEqual([]);
   });
 
+  it("refuses a Dev marked protected, as its data writes are, without asking it: 403", async () => {
+    devAnswers = { "POST /admin/v1/test/reset": { status: 204 } };
+    await db
+      .update(environmentsTable)
+      .set({ protected: true })
+      .where(eq(environmentsTable.id, environments.dev!));
+    onTestFinished(async () => {
+      await db
+        .update(environmentsTable)
+        .set({ protected: false })
+        .where(eq(environmentsTable.id, environments.dev!));
+    });
+
+    const { body } = await api().post(testOf("dev", "reset")).expect(403);
+    await api()
+      .post(testOf("dev", "runs"))
+      .send({ workflow: "ship-order", input: { order: 7 } })
+      .expect(403);
+
+    expect(body.message).toMatch(/protected/);
+    expect(devReceived).toEqual([]);
+  });
+
   it("never calls Local, which the browser reads: 409", async () => {
     await api().post(testOf("local", "reset")).expect(409);
     await api().get(testOf("local", "events")).expect(409);

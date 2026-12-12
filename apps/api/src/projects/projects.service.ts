@@ -490,14 +490,18 @@ export class ProjectsService {
   /**
    * Refuses to write the data of a protected environment (403): in the tool, its rows are read
    * only, and change in Local and in the environments that are not protected. None is a 404.
+   * `why` says what is refused, when it is more than a row.
    */
-  async refuseProtected({
-    projectId,
-    environmentId,
-  }: {
-    projectId: string;
-    environmentId: string;
-  }) {
+  async refuseProtected(
+    {
+      projectId,
+      environmentId,
+    }: {
+      projectId: string;
+      environmentId: string;
+    },
+    why = "This environment is protected: its data is read only here, and changes in Local and in the environments that are not protected",
+  ) {
     const [environment] = await this.db
       .select({ protected: environmentsTable.protected })
       .from(environmentsTable)
@@ -508,9 +512,7 @@ export class ProjectsService {
       throw new NotFoundException("No such environment in this project");
     }
     if (environment.protected) {
-      throw new ForbiddenException(
-        "This environment is protected: its data is read only here, and changes in Local and in the environments that are not protected",
-      );
+      throw new ForbiddenException(why);
     }
   }
 

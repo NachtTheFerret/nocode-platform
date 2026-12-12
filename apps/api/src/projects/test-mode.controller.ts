@@ -40,6 +40,7 @@ import { z } from "zod";
 
 import { AdminClient, EnvironmentErrorFilter } from "#src/projects/admin-client";
 import { EnvironmentHealthService } from "#src/projects/environment-health";
+import { ProjectsService } from "#src/projects/projects.service";
 
 const applicationParams = z.object({
   projectId: z.uuid(),
@@ -68,7 +69,8 @@ const RelaysTheTestMode = (...more: string[]) =>
         "No such project, environment or API deployed in it; or what the app does not know: a workflow, an event, a run of another app",
     }),
     ApiForbiddenResponse({
-      description: "Staging or Production: the test mode runs on Local and Dev only",
+      description:
+        "Staging or Production, where the test mode does not run; or a protected environment",
     }),
     ApiConflictResponse({
       description:
@@ -93,6 +95,7 @@ export class TestModeController {
   constructor(
     @Inject(EnvironmentHealthService) private readonly health: EnvironmentHealthService,
     @Inject(AdminClient) private readonly admin: AdminClient,
+    @Inject(ProjectsService) private readonly projects: ProjectsService,
   ) {}
 
   /** Its breakpoints, in the memory of the app: they go when it restarts. */
@@ -246,7 +249,16 @@ export class TestModeController {
 
   private call<T>(params: Params, call: (target: AdminTarget) => Promise<T>) {
     const { applicationId, ...environment } = params;
-    return this.health.test(environment, applicationId, call);
+    return this.health.test(environment, applicationId, async (target) => {
+      // A Dev marked protected keeps its data as its row writes do: the test mode starts runs,
+      // calls its routes and resets its database. Asked once the environment is one the test
+      // mode runs on, before the app is.
+      await this.projects.refuseProtected(
+        environment,
+        "This environment is protected: the test mode, which starts runs, calls its routes and resets its data, does not run here",
+      );
+      return call(target);
+    });
   }
 }
 

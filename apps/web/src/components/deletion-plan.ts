@@ -119,12 +119,15 @@ export async function deletionPlan(
     }
     // A file a draft deletes, or no text: it names nothing.
     if (!settled.shown) continue;
-    const after = afterDeletion(file, settled.shown.text, deleted);
-    let lines = after.mentions;
-    if (after.text !== settled.shown.text) {
+    const shown = settled.shown.text;
+    const after = afterDeletion(file, shown, deleted);
+    // Numbered as the file is now: that is the text a line of the dialog opens.
+    const lines = after.mentions.map((mention) => ({
+      ...mention,
+      line: lineBefore(shown, after.text, mention.line),
+    }));
+    if (after.text !== shown) {
       const content = await formatted(projectId, branch, file, after.text);
-      // Its lines as it is saved, formatted.
-      lines = afterDeletion(file, content, deleted).mentions;
       const { base, baseSha } = settled.shown;
       rewrites.push({ path: file, content, base, baseSha, undone: after.undone });
     }
@@ -141,4 +144,21 @@ export async function deletionPlan(
     complete: results.every((result) => result.complete),
     dropsTable: rewrites.some((rewrite) => rewrite.path === SCHEMA_PATH),
   };
+}
+
+/**
+ * The line of `before` that line `line` of `after` comes from, `after` being `before` with lines
+ * taken out (and some changed in place): the lines are walked in order, the same line matched to
+ * the next one of `before` that is the same, a changed one to where the walk is.
+ */
+export function lineBefore(before: string, after: string, line: number) {
+  const old = before.split("\n");
+  const now = after.split("\n");
+  let at = 0;
+  for (let index = 0; index < line - 1 && index < now.length; index += 1) {
+    const same = old.indexOf(now[index]!, at);
+    at = (same === -1 ? at : same) + 1;
+  }
+  const same = old.indexOf(now[line - 1] ?? "", at);
+  return (same === -1 ? at : same) + 1;
 }

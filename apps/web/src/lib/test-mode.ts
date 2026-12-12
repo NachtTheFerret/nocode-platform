@@ -23,15 +23,24 @@ export interface TestedEnvironment extends EnvironmentPlace {
   others: string[];
 }
 
-/** Whether the test mode runs on an environment: Local and Dev only. */
+/**
+ * Whether the test mode runs on an environment: Local, and Dev unless it is marked protected (the
+ * platform refuses it there, as it refuses the writes of its rows).
+ */
 export function testable(
-  environment: Pick<ProjectEnvironmentsItem, "readByBrowser" | "deployedByTool">,
+  environment: Pick<ProjectEnvironmentsItem, "readByBrowser" | "deployedByTool" | "protected">,
 ) {
-  return environment.readByBrowser || environment.deployedByTool;
+  return environment.readByBrowser || (environment.deployedByTool && !environment.protected);
 }
 
-/** Why an environment that is neither Local nor Dev has no test mode. */
-export function untestable(environment: Pick<ProjectEnvironmentsItem, "name">) {
+/** Why an environment has no test mode: neither Local nor Dev, or a Dev marked protected. */
+export function untestable(
+  environment: Pick<ProjectEnvironmentsItem, "name"> &
+    Partial<Pick<ProjectEnvironmentsItem, "deployedByTool" | "protected">>,
+) {
+  if (environment.deployedByTool && environment.protected) {
+    return `${environment.name} est protégé : le mode test, qui lance des runs et remet sa base à zéro, n'y tourne pas. Choisissez Local, ou retirez sa protection.`;
+  }
   return `${environment.name} n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.`;
 }
 

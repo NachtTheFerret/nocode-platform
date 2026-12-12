@@ -818,7 +818,9 @@ export class Store {
   }
 
   /**
-   * The oldest emission not dispatched, locked; another dispatcher moves on to the next. Not
+   * The oldest emission not dispatched, locked; another dispatcher moves on to the next. Oldest by
+   * `seq`, as a wait finds its emissions: `created_at` goes back with the clock of Postgres, and
+   * two successive waits would get two emissions the other way round. Not
    * `for update`: a wait that consumes this emission needs a key share on it for its foreign
    * key, with the row of its run locked, which is what the dispatcher would be waiting for.
    */
@@ -827,7 +829,7 @@ export class Store {
       .select({ id: wfEventOccurrences.id })
       .from(wfEventOccurrences)
       .where(sql`${wfEventOccurrences.dispatchedAt} is null`)
-      .orderBy(asc(wfEventOccurrences.createdAt), asc(wfEventOccurrences.id))
+      .orderBy(asc(wfEventOccurrences.seq))
       .limit(1)
       .for("no key update", { skipLocked: true });
     return occurrence?.id;

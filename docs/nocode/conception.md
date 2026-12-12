@@ -631,7 +631,7 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
    - Lot 3 : les statistiques (lancements par intervalle, percentiles de durée active ou totale, étapes, erreurs regroupées) et les graphiques. Les statistiques sont devenues la révision 8 (ADR 0026, 9 décembre 2026), la révision 4 étant prise par `meta.branch`.
    - Lot 4 : l'étape 3 ci-dessous, avec des garde-fous de production.
 
-3. Les actions : annuler, mettre en pause et reprendre, réessayer un run échoué depuis l'étape en échec, relancer avec la même entrée, activer et couper un workflow. Annuler ne défait rien ; une pause prend le statut `paused` (accepté par le propriétaire : `status` est un `text` sans contrainte, il n'y a pas de migration). Un run en cours s'arrête à sa prochaine étape, puisque chaque écriture d'un worker vérifie son bail et le statut `running`.
+3. Les actions : annuler, mettre en pause et reprendre, réessayer un run échoué depuis l'étape en échec, relancer avec la même entrée, activer et couper un workflow. Annuler ne défait rien ; une pause prend le statut `paused` (accepté par le propriétaire : `status` est un `text` sans contrainte, il n'y a pas de migration). Un run en cours finit son étape, puis s'arrête avant la suivante : la garde du worker vérifie son bail, et le statut ne l'arrête qu'avant l'étape suivante (ADR 0028, 12 décembre 2026, qui fixe aussi les refus et les garde-fous ; révision 10 de l'API d'administration).
 4. Les runs posés sur la pile de leur workflow.
 
 Les étapes suivantes ont été revues par l'ADR 0019 (13 novembre 2026), puis par l'ADR 0020 (15 novembre 2026), qui fixe :

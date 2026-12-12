@@ -114,7 +114,9 @@ export function testFailure(
     return said === "" ? `${name} refuse ces valeurs.` : `${name} refuse : ${said}`;
   }
   if (status === 403) {
-    return untestable(environment);
+    // A Dev protected since the console last read it: the tool refuses it, as it is now.
+    const isProtected = said.startsWith("This environment is protected");
+    return untestable({ ...environment, deployedByTool: isProtected, protected: isProtected });
   }
   if (testModeClosed(error)) {
     return closedText(environment);

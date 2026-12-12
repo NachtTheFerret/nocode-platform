@@ -11,6 +11,7 @@ import {
   RunsByApplication,
 } from "#src/components/overview/environment-blocks";
 import { RecentFailures } from "#src/components/overview/recent-failures";
+import { RunCharts } from "#src/components/overview/run-charts";
 import { Tiles } from "#src/components/overview/tiles";
 import { PageBody, PageTitle } from "#src/components/page-frame";
 import { environmentCrumbs, HeaderAction, PageHeader } from "#src/components/page-header";
@@ -186,7 +187,8 @@ function EnvironmentPage() {
                 <RunsByApplication project={project} health={data} />
               </section>
             )}
-            {/* Read live: nothing to show of it while Local sleeps. */}
+            {/* Read live: nothing to show of them while Local sleeps. */}
+            {up && !asleep && <RunCharts ids={ids} up={up} />}
             {up && !asleep && <RecentFailures ids={ids} state={up} />}
             <ApplicationCards
               project={project}

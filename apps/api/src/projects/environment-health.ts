@@ -94,9 +94,10 @@ export class EnvironmentHealthService {
     params: EnvironmentParams,
     applicationId: string,
     call: (target: AdminTarget) => Promise<T>,
+    guard?: () => Promise<void>,
   ): Promise<T> {
     try {
-      return await this.reader.test(params, applicationId, call);
+      return await this.reader.test(params, applicationId, call, guard);
     } catch (error) {
       throw httpErrorOf(error);
     }

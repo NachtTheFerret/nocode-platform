@@ -249,16 +249,15 @@ export class TestModeController {
 
   private call<T>(params: Params, call: (target: AdminTarget) => Promise<T>) {
     const { applicationId, ...environment } = params;
-    return this.health.test(environment, applicationId, async (target) => {
-      // A Dev marked protected keeps its data as its row writes do: the test mode starts runs,
-      // calls its routes and resets its database. Asked once the environment is one the test
-      // mode runs on, before the app is.
-      await this.projects.refuseProtected(
+    // A Dev marked protected keeps its data as its row writes do: the test mode starts runs,
+    // calls its routes and resets its database. Asked once the environment is one the test mode
+    // runs on (Staging and Production keep their own 403), before the app is asked anything.
+    return this.health.test(environment, applicationId, call, () =>
+      this.projects.refuseProtected(
         environment,
         "This environment is protected: the test mode, which starts runs, calls its routes and resets its data, does not run here",
-      );
-      return call(target);
-    });
+      ),
+    );
   }
 }
 

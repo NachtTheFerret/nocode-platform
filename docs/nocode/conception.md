@@ -627,11 +627,11 @@ On construit de bas en haut : chaque couche sert de cible à celle du dessus.
    La refonte de l'interface, décidée par le propriétaire le 10 novembre 2026 : une console sombre, la barre latérale et le panneau qui suit le clavier, au centre un vrai tableau de runs et sa barre de requête, les graphiques en accueil de chaque environnement ; ECharts pour les graphiques, une chronologie en SVG, CodeMirror 6 pour les valeurs. L'API d'administration reste en v1 et s'enrichit par révisions, que l'outil lit dans `GET /admin/v1/meta`. En lots :
    - Lot 1, fait : la console sur l'API d'aujourd'hui et la révision 1 (`meta`, les comptes des runs pas finis, le run complet avec le rôle et l'erreur de chaque étape, l'état du moteur, un pool à part en lecture seule avec un délai de 4 s, une 400 relayée en 400, les source maps des projets générés).
    - Lot « Console par application », décidé par le propriétaire le 11 novembre 2026, avant le lot 2 : la console rangée en Projet → Environnement → Applications, d'après la maquette hybride acceptée. Les applications se déclarent à la main dans l'outil, chacune avec son adresse et sa clé dans chaque environnement ; la révision 2 (`meta` dit quelle application répond, `GET /admin/v1/app` la décrit : ses workflows, leur déclencheur en mots, ce qu'ils émettent et attendent, ses événements, ce qu'elle sert ; le dernier échec et les retards de chaque workflow). Les runs restent une liste par environnement, lue par une seule API, et l'outil répartit les chiffres entre les applications. Puis le Tableau de bord, le Flux (un canevas façon MCD), Workflows, la page d'une application, les pages guidées et la suppression façon GitHub.
-   - Lot 2 : la révision 3 (période, version, plusieurs statuts, durée, texte d'erreur, étape, tri, recherche dans l'entrée, et les facettes), la barre de requête, les facettes, les vues enregistrées par projet dans l'outil (ADR 0018).
-   - Lot 3 : les statistiques (lancements par intervalle, percentiles de durée active ou totale, étapes, erreurs regroupées) et les graphiques. Les statistiques sont devenues la révision 8 (ADR 0026, 9 décembre 2026), la révision 4 étant prise par `meta.branch`.
-   - Lot 4 : l'étape 3 ci-dessous, avec des garde-fous de production.
+   - Lot 2, fait : la révision 3 (période, version, plusieurs statuts, durée, texte d'erreur, étape, tri, recherche dans l'entrée, et les facettes), la barre de requête, les facettes, les vues enregistrées par projet dans l'outil (ADR 0018).
+   - Lot 3, fait : les statistiques (lancements par intervalle, percentiles de durée active ou totale, étapes, erreurs regroupées) et les graphiques. Les statistiques sont devenues la révision 8 (ADR 0026, 9 décembre 2026), la révision 4 étant prise par `meta.branch`.
+   - Lot 4, fait : l'étape 3 ci-dessous, avec des garde-fous de production.
 
-3. Les actions : annuler, mettre en pause et reprendre, réessayer un run échoué depuis l'étape en échec, relancer avec la même entrée, activer et couper un workflow. Annuler ne défait rien ; une pause prend le statut `paused` (accepté par le propriétaire : `status` est un `text` sans contrainte, il n'y a pas de migration). Un run en cours finit son étape, puis s'arrête avant la suivante : la garde du worker vérifie son bail, et le statut ne l'arrête qu'avant l'étape suivante (ADR 0028, 12 décembre 2026, qui fixe aussi les refus et les garde-fous ; révision 10 de l'API d'administration).
+3. Fait (12 décembre 2026) : les actions : annuler, mettre en pause et reprendre, réessayer un run échoué depuis l'étape en échec, relancer avec la même entrée, activer et couper un workflow. Annuler ne défait rien ; une pause prend le statut `paused` (accepté par le propriétaire : `status` est un `text` sans contrainte, il n'y a pas de migration). Un run en cours finit son étape, puis s'arrête avant la suivante : la garde du worker vérifie son bail, et le statut ne l'arrête qu'avant l'étape suivante (ADR 0028, 12 décembre 2026, qui fixe aussi les refus et les garde-fous ; révision 10 de l'API d'administration).
 4. Les runs posés sur la pile de leur workflow.
 
 Les étapes suivantes ont été revues par l'ADR 0019 (13 novembre 2026), puis par l'ADR 0020 (15 novembre 2026), qui fixe :
@@ -674,9 +674,11 @@ La maquette finale (60 écrans) passe avant le développement.
       durable ne s'attend pas dans une requête (ADR 0019).
 
     À trancher avant de la construire :
-    - une route n'a pas de run : ce que la console en montre (ses erreurs, ses durées) ;
     - qui peut l'appeler (une garde, une clé) ;
     - les réponses qu'elle dit d'elle-même : 404 quand la ligne lue manque, 400 pour un corps refusé.
+
+    Ce que la console montre d'une route, qui n'a pas de run, est tranché par l'ADR 0027 : ses
+    requêtes, ses erreurs et ses durées dans les Performances, ses lignes dans les Journaux.
 
 12. Le projet minimal (ADR 0025), demandé par le propriétaire le 9 décembre 2026 : le socle seul à
     la création, puis les pièces (une API, la base de données, le moteur) apportées par le premier

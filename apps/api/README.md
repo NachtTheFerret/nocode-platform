@@ -132,6 +132,9 @@ pris par les pages de la console).
 - `GET …/stats/runs|durations|steps|errors` relaie les statistiques d'une période (révision 8,
   ADR 0026) : sa requête vérifiée puis envoyée telle quelle, une 400 du projet (une période qu'il
   refuse) repartant en 400 ; à un projet plus ancien, `outdated`.
+- `GET …/applications/:applicationId/metrics|logs` relaie ce qu'une API de l'environnement mesure
+  d'elle-même et la fin de ses journaux (révision 9, ADR 0027), lus à cette API seule : sa requête
+  vérifiée puis envoyée telle quelle ; à un projet plus ancien, `outdated`.
 - `GET|POST /projects/:id/views`, `PATCH|DELETE …/views/:viewId` : les vues enregistrées des runs
   du projet, un nom et les conditions de la page, cinquante au plus.
 - `GET …/applications/:applicationId/routes` lit les routes d'une API dans l'OpenAPI qu'elle sert

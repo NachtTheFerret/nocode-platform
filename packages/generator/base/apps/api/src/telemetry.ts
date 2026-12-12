@@ -1,5 +1,6 @@
 import { HttpInstrumentation } from "@opentelemetry/instrumentation-http";
 import { PinoInstrumentation } from "@opentelemetry/instrumentation-pino";
+import { UndiciInstrumentation } from "@opentelemetry/instrumentation-undici";
 import { startNodeSdk } from "@opentelemetry/sdk-node";
 
 import { TELEMETRY } from "#src/instance";
@@ -14,6 +15,9 @@ const sdk = startNodeSdk({
     // The fields of the specification on each line written in a trace: trace_id, span_id,
     // trace_flags. And the lines to the OpenTelemetry logs, where they are exported.
     new PinoInstrumentation(),
+    // fetch is undici, which the instrumentation of http does not see: the calls of the httpRequest
+    // steps carry the trace on through it.
+    new UndiciInstrumentation(),
   ],
 });
 TELEMETRY.shutdown = () => sdk.shutdown();

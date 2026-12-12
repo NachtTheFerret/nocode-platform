@@ -14,6 +14,7 @@ catalog:
   "@opentelemetry/api": ^1.10.0
   "@opentelemetry/instrumentation-http": ^0.302.0
   "@opentelemetry/instrumentation-pino": ^0.72.1
+  "@opentelemetry/instrumentation-undici": ^0.36.1
   "@opentelemetry/sdk-node": ^0.302.0
   "@rspack/core": ^2.3.0
   "@t3-oss/env-core": ^0.13.11

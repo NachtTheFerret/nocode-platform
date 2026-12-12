@@ -95,10 +95,10 @@ du marché, et des SDK. Les API générées le suivent.
     que fixe la spécification : `trace_id`, `span_id`, `trace_flags`.
 - **Chaque requête reçue ouvre une trace** (W3C Trace Context) :
   - un appelant qui envoie `traceparent` la continue ;
-  - les appels HTTP sortants faits par le module `http` de Node la propagent. Les étapes
-    `httpRequest`, elles, appellent par le `fetch` de Node (undici), que l'instrumentation HTTP ne
-    voit pas : elles ne la propagent pas encore (relevé à l'audit du 12 décembre 2026 ; à trancher
-    par le propriétaire : l'instrumentation d'undici est une dépendance de plus) ;
+  - les appels HTTP sortants la propagent : ceux du module `http` de Node par l'instrumentation
+    HTTP, ceux de son `fetch` (undici), dont les étapes `httpRequest`, par l'instrumentation
+    d'undici (relevé à l'audit du 12 décembre 2026, ajoutée le même jour sur le choix du
+    propriétaire) ;
   - `/health` et l'API d'administration n'en ouvrent pas : Docker et l'outil les appellent sans cesse.
 - **Le journal d'accès** (une ligne par requête, de pino-http) laisse de côté `/health` et les
   lectures de l'API d'administration, que la console fait toutes les quelques secondes : elles
@@ -123,7 +123,8 @@ du marché, et des SDK. Les API générées le suivent.
   - `@opentelemetry/api` 1.10.0 ;
   - `@opentelemetry/sdk-node` 0.302.0 ;
   - `@opentelemetry/instrumentation-http` 0.302.0 ;
-  - `@opentelemetry/instrumentation-pino` 0.72.1.
+  - `@opentelemetry/instrumentation-pino` 0.72.1 ;
+  - `@opentelemetry/instrumentation-undici` 0.36.1.
 
 ### Dans la console
 

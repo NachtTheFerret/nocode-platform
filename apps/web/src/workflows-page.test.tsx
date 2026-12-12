@@ -8,8 +8,14 @@ import {
   getListProjectsMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
+  getReadEnvironmentRunStatsMockHandler,
 } from "#src/api/generated/api.msw";
-import type { AdminWorkflows, EnvironmentPlan } from "#src/api/generated/api.schemas";
+import type {
+  AdminRunStats,
+  AdminWorkflows,
+  EnvironmentHealth,
+  EnvironmentPlan,
+} from "#src/api/generated/api.schemas";
 import { POLL_MS } from "#src/lib/polling";
 import { health, MAIN_API, project, workflows } from "#src/test-fixtures";
 import { mockApi, pollingClock, renderApp } from "#src/testing";
@@ -82,6 +88,46 @@ const read: AdminWorkflows = {
       name: "Ancienne synchro",
       enabled: false,
       recent: { hours: 24, since: null, runs: 0, failed: 0 },
+    },
+  ],
+};
+
+/** The environment read by an API of revision 8: it counts its runs by the hour. */
+const revision8: EnvironmentHealth = {
+  ...health,
+  environment: {
+    ...(health.environment as Extract<EnvironmentHealth["environment"], { state: "up" }>),
+    revision: 8,
+  },
+};
+
+const FROM = "2026-11-09T13:00:00.000Z";
+const BUCKETS = Array.from({ length: 24 }, (_, index) =>
+  new Date(Date.parse(FROM) + index * 3_600_000).toISOString(),
+);
+const hours = (values: Record<number, number> = {}) =>
+  BUCKETS.map((_, index) => values[index] ?? 0);
+
+/** The last 24 hours by the hour: fulfill-order peaks at 40 in its third hour. */
+const day: AdminRunStats = {
+  from: FROM,
+  to: "2026-11-10T12:30:00.000Z",
+  bucket: "1h",
+  buckets: BUCKETS,
+  workflows: [
+    {
+      slug: "fulfill-order",
+      completed: hours({ 2: 30 }),
+      failed: hours({ 2: 10, 5: 4 }),
+      cancelled: hours(),
+      unfinished: hours(),
+    },
+    {
+      slug: "old-sync",
+      completed: hours({ 7: 10 }),
+      failed: hours(),
+      cancelled: hours(),
+      unfinished: hours(),
     },
   ],
 };
@@ -175,6 +221,90 @@ describe("the workflows of an environment", () => {
     // A workflow that did not fail says so, with no link to no runs.
     await expect.element(table.getByText("0 échec", { exact: true })).toBeVisible();
     expect(table.getByRole("link", { name: /échecs? de old-sync/ }).elements()).toEqual([]);
+  });
+
+  it("draws each workflow's runs by the hour from revision 8, on one scale for the page (P13 A)", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision8),
+      getReadEnvironmentRunStatsMockHandler(day),
+    );
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Workflows" });
+    const bars = table.getByRole("img", {
+      name: "Runs de fulfill-order par heure sur 24 h : 30 terminés, 14 échoués.",
+    });
+
+    await expect.element(bars).toBeVisible();
+    expect(bars.element().querySelectorAll("g")).toHaveLength(24);
+    // Its tallest hour, 30 finished and 10 failed, fills the height: the top of the page.
+    const height = (svg: Element, hour: number, fill: string) =>
+      Number(
+        svg.querySelectorAll("g")[hour]!.querySelector(`rect.${fill}`)?.getAttribute("height") ?? 0,
+      );
+    expect(height(bars.element(), 2, "fill-status-completed")).toBeCloseTo(24, 1);
+    expect(height(bars.element(), 2, "fill-status-failed")).toBeCloseTo(8, 1);
+    // Ten runs of another workflow rise a quarter as high: the same scale.
+    const other = table.getByRole("img", {
+      name: "Runs de old-sync par heure sur 24 h : 10 terminés, 0 échoué.",
+    });
+    expect(height(other.element(), 7, "fill-status-completed")).toBeCloseTo(8, 1);
+    // Its counts of the health check, each a way to those runs of the last 24 h.
+    // As shown: the titles of the bars are read on hover only.
+    const cell = bars.element().closest("td")!;
+    expect(cell.innerText).toContain("767 · 192 échecs");
+    await expect
+      .element(table.getByRole("link", { name: "767 runs de fulfill-order en 24 h" }))
+      .toHaveAttribute(
+        "href",
+        "/projects/boutique/environments/local/runs?workflow=fulfill-order&since=24h",
+      );
+    await expect
+      .element(table.getByRole("link", { name: "192 échecs de fulfill-order en 24 h" }))
+      .toHaveAttribute(
+        "href",
+        "/projects/boutique/environments/local/runs?workflow=fulfill-order&since=24h&status=failed",
+      );
+    // A count at zero leads nowhere; a workflow run in the request has no bars.
+    const quiet = table.getByRole("row").filter({ hasText: "old-sync" });
+    expect((quiet.getByRole("img").element().closest("td") as HTMLElement).innerText).toContain(
+      "0 · 0 échec",
+    );
+    expect(quiet.getByRole("link", { name: /de old-sync en/ }).elements()).toEqual([]);
+    const inRequest = table.getByRole("row").filter({ hasText: "create-order" });
+    expect(inRequest.getByRole("img").elements()).toEqual([]);
+  });
+
+  it("says when each workflow last ran beside its bars, on a phone", async () => {
+    await browser.viewport(390, 844);
+    onTestFinished(() => browser.viewport(1280, 800));
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision8),
+      getReadEnvironmentRunStatsMockHandler(day),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("listitem").filter({ hasText: "fulfill-order" });
+
+    await expect.element(card.getByRole("img", { name: /^Runs de fulfill-order/ })).toBeVisible();
+    await expect.element(card.getByText(/^dernier run /)).toBeVisible();
+  });
+
+  it("keeps each workflow's counts when its runs by the hour cannot be read, and says so", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision8),
+      http.get("*/projects/:projectId/environments/:environmentId/stats/runs", () =>
+        HttpResponse.json({ statusCode: 502, message: "down" }, { status: 502 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const table = screen.getByRole("table", { name: "Workflows" });
+
+    await expect
+      .element(screen.getByText(/^Les runs par heure n'ont pas pu se lire/))
+      .toBeVisible();
+    await expect
+      .element(table.getByRole("link", { name: "192 échecs de fulfill-order en 24 h" }))
+      .toBeVisible();
+    expect(table.getByRole("img").elements()).toEqual([]);
   });
 
   it("names the other versions of a workflow under its +1", async () => {

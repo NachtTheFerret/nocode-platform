@@ -4,7 +4,10 @@ import { Fragment, useId } from "react";
 
 import { useListEnvironmentWorkflows, useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { Environment, EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
+import { useBucketLabels } from "#src/components/charts/buckets";
+import { MiniBars } from "#src/components/charts/mini-bars";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
+import { STATS_REVISION } from "#src/components/overview/run-charts";
 import { PageHeading } from "#src/components/page-heading";
 import { type BarLanguage, QueryBar } from "#src/components/query-bar";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
@@ -15,8 +18,9 @@ import { Segmented } from "#src/components/ui/segmented";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { byGroup, filedBy } from "#src/lib/application-groups";
+import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { lastUpOf, STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
-import { countOf } from "#src/lib/format";
+import { countOf, formatCount } from "#src/lib/format";
 import { type EnvironmentPlace, projectEditorLink, runsLink, workflowLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
 import { cn } from "#src/lib/utils";
@@ -94,6 +98,7 @@ export function WorkflowsList({
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
+  const days = useWorkflowDays(place, health.data);
   const groups = workflowGroups({
     applications: project.applications,
     plan: plan.data,
@@ -263,12 +268,18 @@ export function WorkflowsList({
         <p id={`${id}-count`} role="status" className="sr-only">
           {countOf(count, "workflow affiché", "workflows affichés")}
         </p>
+        {days?.failed && (
+          <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+            Les runs par heure n'ont pas pu se lire : chaque workflow montre ses comptes sans eux.
+          </p>
+        )}
         {count === 0 ? (
           <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
         ) : (
           <WorkflowRows
             groups={shown}
             place={place}
+            days={days}
             editor={{ project: project.slug, branch: environment.branch ?? undefined }}
             heads={
               described ? { environment, health: health.data, failed: health.isError } : undefined
@@ -298,17 +309,26 @@ export function WorkflowRows({
   place,
   heads,
   editor,
+  days,
 }: {
   groups: WorkflowGroup[];
   place: EnvironmentPlace;
   heads?: GroupHeads | undefined;
+  /** Their runs by the hour, from revision 8; their two counts alone (P13 B) without them. */
+  days?: WorkflowDays | undefined;
   /** Where each row opens its file; no editor column without it. */
   editor?: EditorPlace | undefined;
 }) {
   return (
     <>
-      <WorkflowsTable groups={groups} place={place} heads={heads} editor={editor} />
-      <WorkflowCards groups={groups} place={place} headed={heads !== undefined} editor={editor} />
+      <WorkflowsTable groups={groups} place={place} heads={heads} editor={editor} days={days} />
+      <WorkflowCards
+        groups={groups}
+        place={place}
+        headed={heads !== undefined}
+        editor={editor}
+        days={days}
+      />
     </>
   );
 }
@@ -356,8 +376,8 @@ const FAILED = statusClass("failed");
 const ZERO = "bg-muted text-muted-foreground";
 
 /**
- * What it did in the last hours (P13 B of the big test, until the statistics of the admin API draw
- * them hour by hour): its runs and its failures as two pills, each leading to them, and when it
+ * What it did in the last hours (P13 B of the big test, for a project before revision 8, which does
+ * not count its runs hour by hour): its runs and its failures as two pills, each leading to them, and when it
  * last failed; « dans la requête » for a workflow that runs in the request that calls it.
  */
 function Activity({ row, place }: { row: WorkflowRow; place: EnvironmentPlace }) {
@@ -394,6 +414,128 @@ function Activity({ row, place }: { row: WorkflowRow; place: EnvironmentPlace })
         </>
       ) : (
         <span className={cn(PILL, ZERO)}>0 échec</span>
+      )}
+    </span>
+  );
+}
+
+/** The runs of the last 24 hours of the workflows of an environment, by the hour (revision 8). */
+export interface WorkflowDays {
+  /** Each workflow's runs by bucket; none for a workflow with no run in the window. */
+  of: (slug: string) => { completed: number[]; failed: number[] } | undefined;
+  /** How the buckets are named, and how many they are; empty while they are read. */
+  labels: string[];
+  /** The tallest bucket of any workflow: the bars of every row on one scale. */
+  max: number;
+  /** The read failed, with nothing to show. */
+  failed: boolean;
+}
+
+/**
+ * The runs of the last 24 hours of each workflow by the hour, for P13 A of the big test: one read
+ * of the statistics, shared with the Monitoring and the dashboard. `undefined` for a project
+ * before revision 8, which keeps its pills (P13 B).
+ */
+export function useWorkflowDays(
+  place: EnvironmentPlace,
+  health: EnvironmentHealth | undefined,
+): WorkflowDays | undefined {
+  const up = lastUpOf(health);
+  const counted = up !== undefined && up.revision >= STATS_REVISION;
+  const { day } = useRunsOfTheDay(place, counted);
+  const labels = useBucketLabels(day.data);
+  if (!counted) {
+    return undefined;
+  }
+  const workflows = day.data?.workflows ?? [];
+  return {
+    of: (slug) => workflows.find((workflow) => workflow.slug === slug),
+    labels,
+    max: Math.max(
+      0,
+      ...workflows.flatMap((workflow) =>
+        workflow.completed.map((n, index) => n + (workflow.failed[index] ?? 0)),
+      ),
+    ),
+    failed: day.isError && !day.data,
+  };
+}
+
+/**
+ * What it did in the last 24 hours (P13 A of the big test): its runs by the hour, finished then
+ * failed, on the scale of the whole page; then « 192 · 3 échecs », each a way to those runs, and
+ * when it last ran, where no column says it (`lastRun`, the classes of that line).
+ */
+function DayActivity({
+  row,
+  place,
+  days,
+  lastRun = "",
+}: {
+  row: WorkflowRow;
+  place: EnvironmentPlace;
+  days: WorkflowDays;
+  lastRun?: string;
+}) {
+  if (row.inRequest) {
+    return <span className="text-xs text-muted-foreground">dans la requête</span>;
+  }
+  const series = days.of(row.slug);
+  const zeros = days.labels.map(() => 0);
+  const completed = series?.completed ?? zeros;
+  const failed = series?.failed ?? zeros;
+  const done = completed.reduce((sum, n) => sum + n, 0);
+  const lost = failed.reduce((sum, n) => sum + n, 0);
+  const recent = row.recent;
+  const hours = recent?.hours ?? 24;
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {/* Its place kept while the hours are read, and when they cannot be. */}
+      <span className="flex h-5 w-24 shrink-0 items-end">
+        {days.labels.length > 0 && (
+          <MiniBars
+            completed={completed}
+            failed={failed}
+            buckets={days.labels}
+            max={days.max}
+            label={`Runs de ${row.slug} par heure sur 24 h : ${countOf(done, "terminé", "terminés")}, ${countOf(lost, "échoué", "échoués")}.`}
+            className="h-5"
+          />
+        )}
+      </span>
+      {recent ? (
+        <span className="text-xs whitespace-nowrap tabular-nums">
+          {recent.runs > 0 ? (
+            <Link
+              {...runsLink(place, { workflow: row.slug, since: `${hours}h` })}
+              aria-label={`${countOf(recent.runs, "run")} de ${row.slug} en ${hours} h`}
+              className={cn("hit-area", textLink)}
+            >
+              {formatCount(recent.runs)}
+            </Link>
+          ) : (
+            <span className="text-muted-foreground">0</span>
+          )}
+          <span className="text-muted-foreground"> · </span>
+          {recent.failed > 0 ? (
+            <Link
+              {...runsLink(place, { workflow: row.slug, status: "failed", since: `${hours}h` })}
+              aria-label={`${countOf(recent.failed, "échec")} de ${row.slug} en ${hours} h`}
+              className={cn("hit-area", textLink, "text-status-failed")}
+            >
+              {countOf(recent.failed, "échec")}
+            </Link>
+          ) : (
+            <span className="text-muted-foreground">0 échec</span>
+          )}
+        </span>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      )}
+      {row.lastRunAt && (
+        <span className={cn("text-xs whitespace-nowrap text-muted-foreground", lastRun)}>
+          dernier run <Time value={row.lastRunAt} />
+        </span>
       )}
     </span>
   );
@@ -480,11 +622,13 @@ function WorkflowsTable({
   place,
   heads,
   editor,
+  days,
 }: {
   groups: WorkflowGroup[];
   place: EnvironmentPlace;
   heads: GroupHeads | undefined;
   editor: EditorPlace | undefined;
+  days: WorkflowDays | undefined;
 }) {
   const wide = "hidden @5xl/page:table-cell";
   const columns = editor ? 7 : 6;
@@ -564,7 +708,17 @@ function WorkflowsTable({
                         <Version row={row} />
                       </td>
                       <td className="px-3 py-2">
-                        <Activity row={row} place={place} />
+                        {days ? (
+                          // The column of the last run shows from 64rem: under it, the cell says it.
+                          <DayActivity
+                            row={row}
+                            place={place}
+                            days={days}
+                            lastRun="@5xl/page:hidden"
+                          />
+                        ) : (
+                          <Activity row={row} place={place} />
+                        )}
                       </td>
                       <td className={cn("px-3 py-2 whitespace-nowrap text-muted-foreground", wide)}>
                         {row.inRequest ? (
@@ -601,11 +755,13 @@ function WorkflowCards({
   place,
   headed,
   editor,
+  days,
 }: {
   groups: WorkflowGroup[];
   place: EnvironmentPlace;
   headed: boolean;
   editor: EditorPlace | undefined;
+  days: WorkflowDays | undefined;
 }) {
   return (
     <div className="flex flex-col gap-4 @3xl/page:hidden">
@@ -653,7 +809,11 @@ function WorkflowCards({
                       </span>
                       {row.name !== row.slug && <span>{row.name}</span>}
                       <span>{row.trigger}</span>
-                      <Activity row={row} place={place} />
+                      {days ? (
+                        <DayActivity row={row} place={place} days={days} />
+                      ) : (
+                        <Activity row={row} place={place} />
+                      )}
                     </li>
                   ))}
                 </Fragment>

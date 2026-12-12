@@ -186,6 +186,19 @@ export class EnvironmentReader {
   }
 
   /**
+   * Calls `call` once with the admin API of one API of the environment, for what only that app
+   * says: its own measures, its own log (revision 9). None such deployed is a 404; an app that
+   * answers as another application of the project is a `mismatch`.
+   */
+  async application<T>(
+    params: EnvironmentParams,
+    applicationId: string,
+    call: (target: AdminTarget) => Promise<T>,
+  ): Promise<T> {
+    return call(await this.targetOf(params, applicationId));
+  }
+
+  /**
    * Calls `call` once with the admin API of one API of the environment, for its test mode: what
    * it does happens in that app, its engine and its breakpoints, never in another one. Refused
    * where the test mode does not run (403), before the app is asked; an app that answers as
@@ -196,13 +209,22 @@ export class EnvironmentReader {
     applicationId: string,
     call: (target: AdminTarget) => Promise<T>,
   ): Promise<T> {
+    return call(await this.targetOf(params, applicationId, { test: true }));
+  }
+
+  /** The admin API of one API of the environment, once it said it is that app. */
+  private async targetOf(
+    params: EnvironmentParams,
+    applicationId: string,
+    { test = false }: { test?: boolean } = {},
+  ): Promise<AdminTarget> {
     const deployed = (await this.deployed(params)).find(
       (item) => item.applicationId === applicationId,
     );
     if (deployed?.type !== "api") {
       throw new RelayRefusal(404, "No API of this id is deployed in this environment");
     }
-    if (!this.testable(deployed)) {
+    if (test && !this.testable(deployed)) {
       throw new RelayRefusal(
         403,
         "The test mode runs on Local and Dev only: an app deployed by its developer is tested there itself",
@@ -213,7 +235,7 @@ export class EnvironmentReader {
     if (self !== undefined && self !== deployed.slug) {
       throw mismatch(deployed, self);
     }
-    return call(target);
+    return target;
   }
 
   /** The health of the environment, shared by the callers of the same 5 s. */

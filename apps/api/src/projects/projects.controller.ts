@@ -39,6 +39,10 @@ import {
   adminDeletedSchema,
   adminDurationStatsSchema,
   adminErrorStatsSchema,
+  adminLogsQuerySchema,
+  adminLogsSchema,
+  adminMetricsQuerySchema,
+  adminMetricsSchema,
   adminRowSchema,
   adminRowsSchema,
   adminRunStatsSchema,
@@ -63,6 +67,9 @@ import {
   projectsSchema,
   renameApplicationSchema,
   renameProjectSchema,
+  LOG_LEVELS,
+  METRIC_WINDOWS,
+  MAX_LOG_LINES,
   RUN_SORTS,
   MAX_ROWS,
   MAX_STAT_ROWS,
@@ -164,6 +171,45 @@ const STAT_LIMIT = ApiQuery({
   required: false,
   schema: { type: "integer", minimum: 1, maximum: MAX_STAT_ROWS },
 });
+
+/** Revision 9: what the end of the log of an API is read by. */
+const LOG_QUERY = [
+  ApiQuery({
+    name: "after",
+    required: false,
+    description: "The lines after this number: what came since the last read",
+    schema: { type: "integer", minimum: 0 },
+  }),
+  ApiQuery({
+    name: "level",
+    required: false,
+    description: "From this level up",
+    schema: { type: "string", enum: [...LOG_LEVELS] },
+  }),
+  ApiQuery({
+    name: "q",
+    required: false,
+    description: "Words of the line, in any case",
+    schema: { type: "string", maxLength: 200 },
+  }),
+  ApiQuery({
+    name: "traceId",
+    required: false,
+    description: "The lines of one trace: those of one request",
+    schema: { type: "string", pattern: "^[0-9a-f]{32}$" },
+  }),
+  ApiQuery({
+    name: "runId",
+    required: false,
+    description: "The lines that name this run",
+    schema: { type: "string", format: "uuid" },
+  }),
+  ApiQuery({
+    name: "limit",
+    required: false,
+    schema: { type: "integer", minimum: 1, maximum: MAX_LOG_LINES },
+  }),
+];
 
 const ids = (...names: string[]) =>
   names.map((name) =>
@@ -661,6 +707,42 @@ export class ProjectsController {
     }
     const document = await this.admin.openApi(deployed.url, { dev: deployed.dev });
     return { readAt: new Date().toISOString(), routes: routesOf(document) };
+  }
+
+  /**
+   * Revision 9: what an API of the environment measures of itself since it started, in memory: its
+   * process, and its requests by route, by minute over the last hour or by hour over 24 h.
+   */
+  @Get(":projectId/environments/:environmentId/applications/:applicationId/metrics")
+  @RelaysAnEnvironment(adminMetricsSchema, "AdminMetrics", "applicationId")
+  @ApiQuery({
+    name: "window",
+    required: false,
+    description: "The last hour by minute, or the last 24 hours by hour: the hour when not given",
+    schema: { type: "string", enum: [...METRIC_WINDOWS] },
+  })
+  async readApplicationMetrics(
+    @Param({ schema: deploymentParams }) params: z.output<typeof deploymentParams>,
+    @Query({ schema: adminMetricsQuerySchema }) query: z.output<typeof adminMetricsQuerySchema>,
+  ) {
+    return this.health.application(params, params.applicationId, async (target) => {
+      await this.admin.require(target, "metrics");
+      return this.admin.get(target, "metrics", adminMetricsSchema, { query: asQuery(query) });
+    });
+  }
+
+  /** Revision 9: the last lines an API of the environment wrote, oldest first, in memory. */
+  @Get(":projectId/environments/:environmentId/applications/:applicationId/logs")
+  @RelaysAnEnvironment(adminLogsSchema, "AdminLogs", "applicationId")
+  @applyDecorators(...LOG_QUERY)
+  async readApplicationLogs(
+    @Param({ schema: deploymentParams }) params: z.output<typeof deploymentParams>,
+    @Query({ schema: adminLogsQuerySchema }) query: z.output<typeof adminLogsQuerySchema>,
+  ) {
+    return this.health.application(params, params.applicationId, async (target) => {
+      await this.admin.require(target, "logs");
+      return this.admin.get(target, "logs", adminLogsSchema, { query: asQuery(query) });
+    });
   }
 
   /** What each API of the environment says it runs: read now, or kept from its last answer. */

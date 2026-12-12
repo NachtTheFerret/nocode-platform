@@ -69,6 +69,8 @@ describe("the document of the routes of the projects", () => {
       readEnvironmentHealth: ["200", "400", "404", "409"],
       readEnvironmentPlan: ["200", "400", "404", "409"],
       readApplicationRoutes: relayed,
+      readApplicationMetrics: relayed,
+      readApplicationLogs: relayed,
       readEnvironmentRunFacets: relayed,
       listTestBreakpoints: tested("200"),
       setTestBreakpoints: tested("200"),

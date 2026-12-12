@@ -71,6 +71,22 @@ export class EnvironmentHealthService {
   }
 
   /**
+   * Calls `call` once with the admin API of one API of the environment, for what only it says:
+   * its measures, its log (EnvironmentReader.application); none such deployed is a 404.
+   */
+  async application<T>(
+    params: EnvironmentParams,
+    applicationId: string,
+    call: (target: AdminTarget) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.reader.application(params, applicationId, call);
+    } catch (error) {
+      throw httpErrorOf(error);
+    }
+  }
+
+  /**
    * Calls `call` once with the admin API of one API of the environment, for its test mode
    * (EnvironmentReader.test): Dev only, 403 elsewhere; none such deployed is a 404.
    */

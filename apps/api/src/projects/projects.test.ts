@@ -24,7 +24,9 @@ import {
   type AdminDurationStats,
   type AdminEngine,
   type AdminErrorStats,
+  type AdminLogs,
   type AdminMeta,
+  type AdminMetrics,
   type AdminRows,
   type AdminRun,
   type AdminRuns,
@@ -192,6 +194,56 @@ const errorStats: AdminErrorStats = {
       series: [0, 1],
     },
   ],
+};
+
+/** Revision 9: what an API measures of itself, and the end of its log. */
+const metrics: AdminMetrics = {
+  instance: { id: "instance-1" },
+  now: "2026-11-10T10:00:30.000Z",
+  startedAt: "2026-11-10T09:00:00.000Z",
+  window: "1h",
+  bucket: "1m",
+  buckets: ["2026-11-10T09:59:00.000Z", "2026-11-10T10:00:00.000Z"],
+  from: "2026-11-10T09:59:00.000Z",
+  durationBounds: [5, 10, 25],
+  process: {
+    rss: [110.5, 112],
+    heapUsed: [50, 52.5],
+    cpu: [0.05, null],
+    eventLoopP50: [0.2, null],
+    eventLoopP99: [3.1, null],
+    current: { rss: 112, heapUsed: 52.5, cpu: 0.04, eventLoopP50: 0.1, eventLoopP99: 2 },
+  },
+  routes: [
+    {
+      method: "POST",
+      route: "/orders",
+      requests: [4, 1],
+      clientErrors: [1, 0],
+      serverErrors: [0, 0],
+      p95: [24.5, 9],
+      durations: { p50: 8, p95: 24, p99: 25 },
+    },
+  ],
+  unmatched: [0, 2],
+};
+const logs: AdminLogs = {
+  instance: { id: "instance-1" },
+  lines: [
+    {
+      seq: 12,
+      time: "2026-11-10T10:00:01.000Z",
+      level: "warn",
+      message: "A wake-up failed",
+      traceId: null,
+      runId: RUN,
+      text: '{"level":40,"msg":"A wake-up failed"}',
+      truncated: false,
+    },
+  ],
+  first: 1,
+  last: 12,
+  limits: { lines: 2000, bytes: 1048576, line: 8192 },
 };
 
 const summary = {
@@ -451,6 +503,8 @@ function serveAdminApi(incoming: IncomingMessage, response: ServerResponse) {
     "/admin/v1/stats/durations": durationStats,
     "/admin/v1/stats/steps": stepStats,
     "/admin/v1/stats/errors": errorStats,
+    "/admin/v1/metrics": metrics,
+    "/admin/v1/logs": logs,
   };
   const body = routes[path];
   const send = () =>
@@ -2558,6 +2612,80 @@ describe("the projects of the platform and their environments", () => {
         .expect(400);
 
       expect(body.message).toMatch(/refuses this request: The window ends before it starts/);
+    });
+
+    it("relays the measures and the log of the API asked for, its query as it is", async () => {
+      const { projectId, environmentId, idOf } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+        { slug: "shipping", url: `${adminUrl}/r2/shipping` },
+      ]);
+      const base = `/projects/${projectId}/environments/${environmentId}/applications/${idOf("shipping")}`;
+      const trace = "0af7651916cd43dd8448eb211c80319c";
+      const query = { after: "11", level: "warn", q: "wake-up", traceId: trace, limit: "50" };
+
+      const { body: measured } = await api().get(`${base}/metrics?window=24h`).expect(200);
+      const { body: logged } = await api()
+        .get(`${base}/logs?${new URLSearchParams(query).toString()}`)
+        .expect(200);
+      await api().get(`${base}/metrics`).expect(200);
+
+      expect([measured, logged]).toEqual([metrics, logs]);
+      // Only the API asked for, each query as it came; none given, the project's own window.
+      const asked = received.filter((call) => /\/admin\/v1\/(metrics|logs)$/.test(call.path));
+      expect(
+        asked.map((call) => [call.path, Object.fromEntries(new URLSearchParams(call.query))]),
+      ).toEqual([
+        ["/r2/shipping/admin/v1/metrics", { window: "24h" }],
+        ["/r2/shipping/admin/v1/logs", query],
+        ["/r2/shipping/admin/v1/metrics", {}],
+      ]);
+    });
+
+    it("says to regenerate a project older than revision 9 asked its measures or its log", async () => {
+      const { projectId, environmentId, idOf } = await deployedAt([{ slug: "api", url: adminUrl }]);
+      const base = `/projects/${projectId}/environments/${environmentId}/applications/${idOf("api")}`;
+
+      const answers = await Promise.all(
+        ["metrics", "logs"].map((name) => api().get(`${base}/${name}`).expect(502)),
+      );
+
+      expect(answers.map((answer) => answer.body.problem)).toEqual(["outdated", "outdated"]);
+      expect(received.filter((call) => /\/(metrics|logs)$/.test(call.path))).toEqual([]);
+    });
+
+    it.each([
+      ["a window it does not know", "metrics", "window=7d"],
+      ["a level it does not know", "logs", "level=verbose"],
+      ["a trace that is no trace", "logs", "traceId=xyz"],
+      ["a run that is no UUID", "logs", "runId=42"],
+      ["a number below zero", "logs", "after=-1"],
+      ["no line asked", "logs", "limit=0"],
+      ["more than 500 lines", "logs", "limit=501"],
+    ])("refuses a read of an API with %s, before asking it", async (_name, route, query) => {
+      const { projectId, environmentId, idOf } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+      ]);
+
+      await api()
+        .get(
+          `/projects/${projectId}/environments/${environmentId}/applications/${idOf("api")}/${route}?${query}`,
+        )
+        .expect(400);
+      expect(received).toEqual([]);
+    });
+
+    it("answers 404 for an application that is no API deployed in the environment", async () => {
+      const { projectId, environmentId, idOf } = await deployedAt([
+        { slug: "api", url: `${adminUrl}/r2/api` },
+        { slug: "site", type: "web", url: elsewhereUrl },
+      ]);
+      const base = `/projects/${projectId}/environments/${environmentId}/applications`;
+
+      await api()
+        .get(`${base}/${idOf("site")}/metrics`)
+        .expect(404);
+      await api().get(`${base}/0198f0b2-0000-7000-8000-000000000099/logs`).expect(404);
+      expect(received).toEqual([]);
     });
 
     it("says to regenerate a project older than revision 6 asked its tables", async () => {

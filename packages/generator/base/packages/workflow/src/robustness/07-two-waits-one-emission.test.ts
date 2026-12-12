@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { FaultPlan } from "../faults";
@@ -76,6 +77,33 @@ describe("two successive waitFor on the same event, a single emission", () => {
     await t.waitForDispatch(await engine.emit("ping", { n: 2 }));
     gate.release();
 
+    expect((await t.waitForRun(runId, "completed")).output).toEqual({
+      first: { n: 1 },
+      second: { n: 2 },
+    });
+  });
+
+  it("gives two emissions to two successive waits in the order they came, the clock gone back between them", async () => {
+    const workflow = testWorkflow("two-waits", async (ctx) => {
+      const first = await ctx.waitFor("first", "ping", { timeout: "30s" });
+      const second = await ctx.waitFor("second", "ping", { timeout: "30s" });
+      return { first, second };
+    });
+    const engine = await t.engine({ workflows: [workflow], events: [ping], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+    expect(await engine.execute(runId)).toBe("suspended");
+
+    const older = await engine.emit("ping", { n: 1 });
+    const newer = await engine.emit("ping", { n: 2 });
+    // The clock of Postgres went back between them: the newer one says it came first.
+    await t.db.execute(
+      sql`update wf.event_occurrences set created_at = (select created_at - interval '1 second' from wf.event_occurrences where id = ${older}) where id = ${newer}`,
+    );
+
+    // Both in one go, oldest first: the first wait gets the older, the second finds the newer.
+    expect(await engine.dispatchOnce()).toBe(2);
+    expect((await t.stepOf(runId, "first")).matchedOccurrenceId).toBe(older);
+    expect(await engine.execute(runId)).toBe("completed");
     expect((await t.waitForRun(runId, "completed")).output).toEqual({
       first: { n: 1 },
       second: { n: 2 },

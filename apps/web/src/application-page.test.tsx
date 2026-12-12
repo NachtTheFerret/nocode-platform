@@ -382,6 +382,31 @@ describe("the page of an application", () => {
       .toBeVisible();
   });
 
+  it("says when its runs by the hour could not be read, as the Workflows page does", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler({
+        ...local,
+        environment: {
+          ...(local.environment as Extract<EnvironmentHealth["environment"], { state: "up" }>),
+          revision: 8,
+        },
+      }),
+      http.get("*/projects/:projectId/environments/:environmentId/stats/runs", () =>
+        HttpResponse.json({ statusCode: 500, message: "Internal" }, { status: 500 }),
+      ),
+    );
+    const screen = await renderApp(`${api}?tab=workflows`);
+    const section = screen.getByRole("region", { name: "Workflows" });
+
+    await expect
+      .element(
+        section.getByText(
+          "Les runs par heure n'ont pas pu se lire : chaque workflow montre ses comptes sans eux.",
+        ),
+      )
+      .toBeVisible();
+  });
+
   it("keeps its figures when a later check of the environment fails, and says so", async () => {
     let checks = 0;
     worker.use(

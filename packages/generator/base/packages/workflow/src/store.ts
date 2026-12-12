@@ -29,6 +29,30 @@ export const EMISSIONS_CHANNEL = "wf_emissions";
  */
 const CLOCK = sql`clock_timestamp()`;
 
+/** The statuses of a run that is not over. */
+const UNFINISHED_STATUSES = ["pending", "running", "sleeping", "waiting", "paused"] as const;
+
+/**
+ * The steps a retry of a failed run starts again: those that failed with no `catch` or `finally`
+ * around them that ran a step. None (`undefined`) when the run handled its failure: a
+ * compensation ran, or every step that failed was handled. Their effects took place: the step done
+ * again after them would find the data half undone. A step handled earlier in the run stays as it
+ * is: done again, it would change the path the run took. Keys are scoped by their block:
+ * `<try>.try.<step>`, `<try>.catch.<step>`, `<try>.finally.<step>`.
+ */
+export function retriedSteps(keys: readonly string[], failed: readonly string[]) {
+  if (keys.some((key) => key.startsWith("undo:"))) {
+    return undefined;
+  }
+  const handlers = keys.flatMap((key) =>
+    [...key.matchAll(/\.(?:catch|finally)\./g)].map(({ index }) => key.slice(0, index)),
+  );
+  const unhandled = failed.filter(
+    (step) => !handlers.some((block) => step.startsWith(`${block}.try.`)),
+  );
+  return failed.length > 0 && unhandled.length === 0 ? undefined : unhandled;
+}
+
 /** Once per statement: an index can compare with a sub-select, not with a volatile function. */
 const STATEMENT_CLOCK = sql`(select clock_timestamp())`;
 
@@ -42,6 +66,25 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  */
 const DUE = sql`${wfRuns.status} in ('pending', 'sleeping', 'waiting') and ${wfRuns.wakeAt} <= ${STATEMENT_CLOCK}`;
 const LEASE_EXPIRED = sql`${wfRuns.status} = 'running' and ${wfRuns.leaseUntil} <= ${STATEMENT_CLOCK}`;
+
+/**
+ * The statuses of a run its worker holds: `running`, and those the admin API gives a run in
+ * flight, which keeps its lease until its step is recorded. A run paused or cancelled
+ * whose worker died needs no one: its lease is not taken over, as `LEASE_EXPIRED` says.
+ */
+const HELD_STATUSES = ["running", "paused", "cancelled"] as const;
+
+/** Stopped from the admin API: what the worker writes after it does not change it back. */
+const STOPPED = sql`${wfRuns.status} in ('paused', 'cancelled')`;
+
+/**
+ * Whether the worker of a run still holds it, its step in flight not finished. The time of the
+ * statement: every expression of an update reads it the same.
+ */
+const LEASE_HELD = sql<boolean>`(${wfRuns.leaseOwner} is not null and ${wfRuns.leaseUntil} > statement_timestamp())`;
+
+/** What an action of the admin API gives back: the run as it now is. */
+const ACTED = { status: wfRuns.status, stopping: sql<boolean>`(${STOPPED} and ${LEASE_HELD})` };
 
 function clockPlus(milliseconds: number): SQL {
   return sql`${CLOCK} + ${milliseconds}::double precision * interval '1 millisecond'`;
@@ -284,6 +327,14 @@ export class Store {
     return { runId: existing.id };
   }
 
+  /** What a run was started with, as stored: « Relancer avec la même entrée ». */
+  async inputOf(runId: string) {
+    const row = single(
+      await this.db.select({ input: wfRuns.input }).from(wfRuns).where(eq(wfRuns.id, runId)),
+    );
+    return row.input;
+  }
+
   async workflowOf(runId: string) {
     const [row] = await this.db
       .select({ slug: wfWorkflows.slug, version: wfRuns.version })
@@ -321,10 +372,14 @@ export class Store {
     return run as ClaimedRun | undefined;
   }
 
+  /**
+   * The worker still holds the run. Paused or cancelled from the admin API, it holds it until its
+   * step in flight is recorded, and gives it back before the next one.
+   */
   private holdsLease(runId: string, leaseOwner: string) {
     return and(
       eq(wfRuns.id, runId),
-      eq(wfRuns.status, "running"),
+      inArray(wfRuns.status, HELD_STATUSES),
       eq(wfRuns.leaseOwner, leaseOwner),
       sql`${wfRuns.leaseUntil} > ${CLOCK}`,
     );
@@ -345,24 +400,34 @@ export class Store {
    * before the writes of a checkpoint, but after the function of a transactional step: taken
    * earlier, the lock would block the heartbeat for as long as the step runs.
    */
-  async guard(tx: WorkflowDb, runId: string, leaseOwner: string) {
-    const held = await tx
-      .select({ id: wfRuns.id })
+  async guard(tx: WorkflowDb, runId: string, leaseOwner: string): Promise<RunRow["status"]> {
+    const [held] = await tx
+      .select({ status: wfRuns.status })
       .from(wfRuns)
       .where(this.holdsLease(runId, leaseOwner))
       .for("no key update");
-    if (held.length === 0) {
+    if (!held) {
       throw new LeaseLost();
     }
+    return held.status;
+  }
+
+  /** Gives back the lease of a run paused or cancelled from the admin API, before its next step. */
+  async release(tx: WorkflowDb, runId: string) {
+    await tx
+      .update(wfRuns)
+      .set({ wakeAt: null, leaseOwner: null, leaseUntil: null })
+      .where(eq(wfRuns.id, runId));
   }
 
   /** Gives the run back until its step `stepKey` is due. */
   async suspend(tx: WorkflowDb, runId: string, status: "sleeping" | "waiting", stepKey: string) {
+    // Paused or cancelled while its step ran, it stays so, and nothing wakes it.
     await tx
       .update(wfRuns)
       .set({
-        status,
-        wakeAt: sql`(select ${wfSteps.wakeAt} from ${wfSteps} where ${wfSteps.runId} = ${runId} and ${wfSteps.stepKey} = ${stepKey})`,
+        status: sql`case when ${STOPPED} then ${wfRuns.status} else ${status} end`,
+        wakeAt: sql`case when ${STOPPED} then null else (select ${wfSteps.wakeAt} from ${wfSteps} where ${wfSteps.runId} = ${runId} and ${wfSteps.stepKey} = ${stepKey}) end`,
         leaseOwner: null,
         leaseUntil: null,
       })
@@ -467,6 +532,133 @@ export class Store {
 
   failRun(runId: string, leaseOwner: string, error: Json) {
     return this.finishRun(runId, leaseOwner, { status: "failed", error });
+  }
+
+  // The actions of the admin API. Each is one statement, on the row a worker's guard
+  // locks: one waits for the other, and Postgres reads the row again once it has it.
+
+  /** The run as an action finds it, when it changes nothing; none for a run that is not there. */
+  async runState(runId: string) {
+    const [row] = await this.db.select(ACTED).from(wfRuns).where(eq(wfRuns.id, runId));
+    return row;
+  }
+
+  /**
+   * Cancels a run that is not over. Nothing is undone. A run in flight finishes its step first,
+   * and gives its lease back before the next one.
+   */
+  async cancelRun(runId: string) {
+    const [row] = await this.db
+      .update(wfRuns)
+      .set({ status: "cancelled", wakeAt: null, finishedAt: CLOCK })
+      .where(and(eq(wfRuns.id, runId), inArray(wfRuns.status, UNFINISHED_STATUSES)))
+      .returning(ACTED);
+    return row;
+  }
+
+  /** Pauses a run that waits for its turn, sleeps, waits or runs: then, after its step in flight. */
+  async pauseRun(runId: string) {
+    const [row] = await this.db
+      .update(wfRuns)
+      .set({ status: "paused", wakeAt: null })
+      .where(
+        and(
+          eq(wfRuns.id, runId),
+          inArray(wfRuns.status, ["pending", "running", "sleeping", "waiting"]),
+        ),
+      )
+      .returning(ACTED);
+    return row;
+  }
+
+  /**
+   * Resumes a paused run. One whose step in flight has not finished goes on as if nothing had
+   * happened: woken now, a second worker would do the step again. Any other is due at once, and
+   * replayed: its sleep goes on until its time, its wait looks for what came during the pause.
+   */
+  async resumeRun(runId: string) {
+    const [row] = await this.db
+      .update(wfRuns)
+      .set({
+        status: sql`case when ${LEASE_HELD} then 'running' else 'pending' end`,
+        wakeAt: sql`case when ${LEASE_HELD} then null else ${CLOCK} end`,
+        leaseOwner: sql`case when ${LEASE_HELD} then ${wfRuns.leaseOwner} end`,
+        leaseUntil: sql`case when ${LEASE_HELD} then ${wfRuns.leaseUntil} end`,
+      })
+      .where(and(eq(wfRuns.id, runId), eq(wfRuns.status, "paused")))
+      .returning({ ...ACTED, dueAt: dueAtOf(wfRuns.wakeAt) });
+    return row;
+  }
+
+  /**
+   * Makes a failed run due again, from its step that failed: that step's row goes, and it starts
+   * again with all its attempts; the steps that succeeded are read, not done again. Refused for a
+   * run that handled its failure (`retriedSteps`).
+   */
+  async retryRun(runId: string): Promise<WakeUp | "not-failed" | "handled"> {
+    return this.transaction(async (tx) => {
+      const [run] = await tx
+        .select({ status: wfRuns.status })
+        .from(wfRuns)
+        .where(eq(wfRuns.id, runId))
+        .for("no key update");
+      if (run?.status !== "failed") {
+        return "not-failed";
+      }
+      const steps = await tx
+        .select({ key: wfSteps.stepKey, kind: wfSteps.kind, status: wfSteps.status })
+        .from(wfSteps)
+        .where(eq(wfSteps.runId, runId));
+      const retried = retriedSteps(
+        steps.map((step) => step.key),
+        steps
+          .filter((step) => step.kind === "step" && step.status === "failed")
+          .map((step) => step.key),
+      );
+      if (!retried) {
+        return "handled";
+      }
+      if (retried.length > 0) {
+        await tx
+          .delete(wfSteps)
+          .where(and(eq(wfSteps.runId, runId), inArray(wfSteps.stepKey, retried)));
+      }
+      const row = single(
+        await tx
+          .update(wfRuns)
+          .set({
+            status: "pending",
+            output: null,
+            error: null,
+            finishedAt: null,
+            wakeAt: CLOCK,
+            leaseOwner: null,
+            leaseUntil: null,
+          })
+          .where(eq(wfRuns.id, runId))
+          .returning({ dueAt: dueAtOf(wfRuns.wakeAt) }),
+      );
+      return { runId, dueAt: row.dueAt };
+    });
+  }
+
+  /** Whether a workflow takes new runs. None for a slug the database does not know. */
+  async workflowEnabled(slug: string) {
+    const [row] = await this.db
+      .select({ enabled: wfWorkflows.enabled })
+      .from(wfWorkflows)
+      .where(eq(wfWorkflows.slug, slug));
+    return row?.enabled;
+  }
+
+  /** Cuts a workflow, or lets it take new runs again. None for a slug the database does not know. */
+  async setEnabled(slug: string, enabled: boolean) {
+    const [row] = await this.db
+      .update(wfWorkflows)
+      .set({ enabled, updatedAt: CLOCK })
+      .where(eq(wfWorkflows.slug, slug))
+      .returning({ enabled: wfWorkflows.enabled });
+    return row?.enabled;
   }
 
   /**

@@ -9,6 +9,7 @@ import * as schema from "@repo/db";
 import { createDb, type Db } from "@repo/db";
 import { createAdmin } from "@repo/workflow/admin";
 
+import { AdminActionsController } from "#src/admin/actions.controller";
 import { ADMIN, AdminController } from "#src/admin/admin.controller";
 import { AdminKeyGuard } from "#src/admin/admin.guard";
 import { createData, tablesOf } from "#src/admin/data";
@@ -52,7 +53,13 @@ export function dataWritesOpen(env: Pick<ApiEnv, "ADMIN_DATA_WRITES" | "NODE_ENV
 
 /** The admin API of the project: `/admin/v1`, behind ADMIN_API_KEY. */
 @Module({
-  controllers: [AdminController, AdminTestController, AdminDataController, AdminProcessController],
+  controllers: [
+    AdminController,
+    AdminTestController,
+    AdminDataController,
+    AdminProcessController,
+    AdminActionsController,
+  ],
   providers: [
     {
       provide: ADMIN_DB,

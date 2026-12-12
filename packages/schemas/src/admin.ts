@@ -55,6 +55,9 @@ export const ADMIN_FEATURES = [
   "metrics",
   "logs",
   "meta.instance",
+  // Revision 10: the actions on the runs and the workflows (ADR 0028): cancel, pause, resume,
+  // retry and relaunch a run, cut a workflow and let it go on again.
+  "actions",
 ] as const;
 export type AdminFeature = (typeof ADMIN_FEATURES)[number];
 
@@ -719,3 +722,25 @@ export const adminLogsSchema = z.object({
   limits: z.object({ lines: z.int(), bytes: z.int(), line: z.int() }),
 });
 export type AdminLogs = z.infer<typeof adminLogsSchema>;
+
+/** Revision 10: the actions on a run that answer the run as they leave it (ADR 0028). */
+export const RUN_ACTIONS = ["cancel", "pause", "resume", "retry"] as const;
+export type RunAction = (typeof RUN_ACTIONS)[number];
+
+/** Revision 10: a run as an action leaves it. */
+export const adminRunActedSchema = z.object({
+  id: z.uuid(),
+  status: runStatusSchema,
+  /** Paused or cancelled while its step in flight finishes: it stops before the next one. */
+  stopping: z.boolean(),
+});
+export type AdminRunActed = z.infer<typeof adminRunActedSchema>;
+
+/** Revision 10: the new run of « Relancer avec la même entrée ». */
+export const adminRunRelaunchedSchema = z.object({ id: z.uuid() });
+
+/** Revision 10: what « Couper » and « Réactiver » send. */
+export const workflowEnabledBodySchema = z.object({ enabled: z.boolean() });
+
+/** Revision 10: whether a workflow takes new runs, as « Couper » and « Réactiver » leave it. */
+export const adminWorkflowEnabledSchema = z.object({ slug: z.string(), enabled: z.boolean() });

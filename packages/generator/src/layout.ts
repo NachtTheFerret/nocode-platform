@@ -189,6 +189,12 @@ export const BASE_OPERATIONS = new Map([
     "adminInsertRow",
     "adminUpdateRow",
     "adminDeleteRows",
+    "adminCancelRun",
+    "adminPauseRun",
+    "adminResumeRun",
+    "adminRetryRun",
+    "adminRelaunchRun",
+    "adminSetWorkflowEnabled",
   ].map((operation): [string, string] => [operation, "its admin API"]),
   ...[
     "adminTestListBreakpoints",

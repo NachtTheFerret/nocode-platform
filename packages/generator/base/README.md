@@ -56,6 +56,10 @@ l'importe en premier, puis `src/server.ts`.
 L'API d'administration donne aussi ce que chaque API mesure d'elle-même depuis son démarrage
 (`/admin/v1/metrics`) et la fin de ses journaux (`/admin/v1/logs`), en mémoire.
 
+Elle sert enfin les actions de la console sur les runs (`/admin/v1/runs/:id/cancel`, `pause`,
+`resume`, `retry`, `relaunch`) et sur les workflows (`PUT /admin/v1/workflows/:slug/enabled`, qui
+coupe ou réactive un workflow). Un run en cours finit son étape, puis s'arrête avant la suivante.
+
 ## Organisation
 
 | Dossier                  | Contenu                                                                                                               |

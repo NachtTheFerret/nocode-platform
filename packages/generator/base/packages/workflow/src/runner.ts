@@ -23,6 +23,9 @@ import type { TestTools } from "./test-tools";
 /** Stops a replay at a sleep or a wait: nothing stays in memory, a wake-up starts over. */
 class Suspend extends Error {}
 
+/** Stops a replay before a step, its run paused or cancelled from the admin API. */
+class Stopped extends Error {}
+
 /** The database or a write failed: the run is left as a dead worker leaves it, not failed. */
 class Interrupted extends Error {}
 
@@ -42,6 +45,7 @@ export class StepFailedError extends Error {
 function isHalt(error: unknown) {
   return (
     error instanceof Suspend ||
+    error instanceof Stopped ||
     error instanceof LeaseLost ||
     error instanceof Interrupted ||
     error instanceof SimulatedCrash
@@ -288,6 +292,28 @@ class DurableContext implements EngineContext {
     );
   }
 
+  /**
+   * Before a step begins: a run paused or cancelled from the admin API stops here, its step not
+   * begun, and gives its lease back. What its step in flight did was recorded first.
+   */
+  private async beginStep<T>(work: (tx: WorkflowDb) => Promise<T>): Promise<T> {
+    const begun = await engineCall(this.execution, () =>
+      this.store.transaction(async (tx) => {
+        const status = await this.store.guard(tx, this.runId, this.leaseOwner);
+        if (status !== "running") {
+          await this.store.release(tx, this.runId);
+          return undefined;
+        }
+        return { value: await work(tx) };
+      }),
+    );
+    if (!begun) {
+      this.execution.halt = new Stopped();
+      throw this.execution.halt;
+    }
+    return begun.value;
+  }
+
   private throwSuspend(): never {
     this.execution.halt = new Suspend();
     throw this.execution.halt;
@@ -432,7 +458,7 @@ class DurableContext implements EngineContext {
   ): Promise<Settled<StepRow>> {
     // For the journal, and to check the lease before the effect: the transactional variant has
     // nothing to show before its commit.
-    await this.guarded((tx) =>
+    await this.beginStep((tx) =>
       this.store.writeStep(tx, this.runId, key, { status: "running", input }),
     );
 
@@ -455,6 +481,9 @@ class DurableContext implements EngineContext {
     fn: (info: StepInfo) => Promise<unknown>,
     input: Json | undefined,
   ): Promise<Settled<StepRow>> {
+    // Its own transaction: held during the function, the lock of the guard would stop the
+    // heartbeat (see Store.guard).
+    await this.beginStep(async () => undefined);
     // What the function threw, told apart from a failure of the checkpoint or of the commit.
     let failure: Failure | undefined;
     try {
@@ -762,6 +791,9 @@ class DurableContext implements EngineContext {
 function outcomeOf(execution: Execution, halt: Error): ExecutionOutcome {
   if (halt instanceof Suspend) {
     return "suspended";
+  }
+  if (halt instanceof Stopped) {
+    return "stopped";
   }
   if (halt instanceof LeaseLost) {
     return "lease-lost";

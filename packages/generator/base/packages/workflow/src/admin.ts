@@ -32,9 +32,9 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 9;
+export const ADMIN_REVISION = 10;
 
-/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8 and 9. */
+/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8, 9 and 10. */
 export const ADMIN_FEATURES = [
   "meta",
   "workflows.counts",
@@ -61,6 +61,9 @@ export const ADMIN_FEATURES = [
   "metrics",
   "logs",
   "meta.instance",
+  // Revision 10: the actions on the runs and the workflows: cancel, pause, resume,
+  // retry and relaunch a run, cut a workflow and let it go on again.
+  "actions",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */

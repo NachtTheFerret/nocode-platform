@@ -60,13 +60,15 @@ describe("the console in the sidebar", () => {
     await expect
       .element(sidebar.getByRole("link", { name: "Réglages de Local" }))
       .toHaveAttribute("href", "/projects/boutique/environments/local/settings");
-    // In the order of a chain: what runs, what links them, what they keep, how it is set.
+    // How it is doing, then in the order of a chain: what runs, what links them, what they keep,
+    // how it is set.
     const names = [...sidebar.element().querySelectorAll("a")].map(
       (link) => link.getAttribute("aria-label") ?? link.textContent,
     );
     const from = names.indexOf("Tableau de bord");
-    expect(names.slice(from, from + 7)).toEqual([
+    expect(names.slice(from, from + 8)).toEqual([
       "Tableau de bord",
+      "Monitoring",
       "Flux",
       "Workflows",
       "Runs",

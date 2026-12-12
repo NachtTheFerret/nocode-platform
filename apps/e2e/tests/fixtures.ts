@@ -35,12 +35,12 @@ function pathsOf(fixture: E2eFixture) {
     settings: "/settings",
     shop: `/projects/${fixture.shop.id}`,
     projectSettings: `/projects/${fixture.shop.id}/settings`,
-    monitoring: `/projects/${fixture.shop.id}/monitoring`,
     environmentSettings: (name: ShopEnvironment = "staging") => `${environment(name)}/settings`,
     long: `/projects/${fixture.long.id}`,
     longEnvironment: `/projects/${fixture.long.id}/environments/${fixture.long.environment}`,
     environment,
     workflows: (name: ShopEnvironment = "staging") => `${environment(name)}/workflows`,
+    monitoring: (name: ShopEnvironment = "staging") => `${environment(name)}/monitoring`,
     database: (name: ShopEnvironment = "staging") => `${environment(name)}/database`,
     flux: (search = "") =>
       `/projects/${fixture.flux.id}/environments/${fixture.flux.environment}/flux${search}`,

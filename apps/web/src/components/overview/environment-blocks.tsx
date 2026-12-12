@@ -9,6 +9,8 @@ import {
 } from "#src/api/generated/api";
 import type { EnvironmentHealth, Project } from "#src/api/generated/api.schemas";
 import { overallOf } from "#src/components/environment-switch";
+import { ApplicationRuns, useApplicationDays } from "#src/components/overview/application-runs";
+import { STATS_REVISION } from "#src/components/overview/run-charts";
 import type { UpState } from "#src/components/overview/tiles";
 import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
@@ -302,6 +304,8 @@ export function ApplicationCards({
 }) {
   const environment = project.environments.find((candidate) => candidate.id === ids.environmentId);
   const dayBefore = useDayBefore(ids, health);
+  // From revision 8, the runs of each API by the hour (P6 A); its tiles before (P6 B).
+  const days = useApplicationDays(ids, health);
   return (
     <section
       id="applications"
@@ -396,6 +400,14 @@ export function ApplicationCards({
                       Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows.
                       Régénérez le projet pour la révision 2 de l'API d'administration.
                     </p>
+                  ) : days.counted ? (
+                    <ApplicationRuns
+                      ids={ids}
+                      name={application.name}
+                      figures={state?.figures ?? null}
+                      day={days.dayOf(application.id)}
+                      failed={days.failed}
+                    />
                   ) : (
                     <ApplicationTiles
                       figures={state?.figures ?? null}
@@ -425,7 +437,12 @@ type Figures = NonNullable<EnvironmentHealth["applications"][number]["figures"]>
 function useDayBefore(ids: EnvironmentPlace, health: EnvironmentHealth) {
   const environment = health.environment;
   const recent = environment.state === "up" ? environment.recent : null;
-  const enabled = environment.state === "up" && environment.revision >= 3 && recent !== null;
+  // Its tiles alone compare with the day before: from revision 8, the bars say when.
+  const enabled =
+    environment.state === "up" &&
+    environment.revision >= 3 &&
+    environment.revision < STATS_REVISION &&
+    recent !== null;
   const hours = (recent?.hours ?? 24) * 3_600_000;
   const step = 5 * 60_000;
   const to = Math.floor((Date.parse(health.checkedAt) - hours) / step) * step;

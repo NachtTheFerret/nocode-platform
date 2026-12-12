@@ -983,6 +983,21 @@ describe("the drafts of the editor", () => {
     expect(saves).toEqual([]);
   });
 
+  it("keeps the CRLF of a file in what it saves, not only in what it shows", async () => {
+    resetDrafts();
+    files["notes.txt"] = "première\r\nseconde\r\n";
+    onTestFinished(() => {
+      delete files["notes.txt"];
+    });
+    const screen = await renderApp(`${editor}?path=notes.txt`);
+    await expect.poll(editorText).toContain("seconde");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{Control>}{End}{/Control}troisième");
+
+    await expect.element(screen.getByText("Brouillon enregistré")).toBeVisible();
+    expect((saves.at(-1) as { content: string }).content).toBe("première\r\nseconde\r\ntroisième");
+  });
+
   it("reads the file again once what is typed is the file as read: given up, or committed", async () => {
     const path = "apps/api/app.module.ts";
     for (const way of ["given up", "committed"]) {

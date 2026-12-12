@@ -892,6 +892,24 @@ export class AppModule {}
       await expect.element(row(screen, "label-order.ts, supprimé"), SOON).toHaveFocus();
     });
 
+    it("numbers the lines that still name it in a file it rewrites as that file is now, where they open", async () => {
+      // Its import and its provider go with it: two lines above the one that still names it.
+      texts.set(MODULE, `${appModule}\nexport const order = new LabelOrder();\n`);
+      texts.set(ORDER, order);
+      const screen = await renderApp(editor);
+      const dialog = await deleteDialog(screen);
+      const line = dialog
+        .getByRole("region", { name: "Encore nommé" })
+        .getByRole("button", { name: "Ligne 14 export const order = new LabelOrder();" });
+      await expect.element(line, SOON).toBeVisible();
+
+      await line.click();
+      await expect
+        .poll(() => document.querySelector(".cm-activeLine")?.textContent, SOON)
+        .toBe("export const order = new LabelOrder();");
+      expect(deletions).toEqual([]);
+    });
+
     it("lists the lines that still name it, each opening its file there, and deletes it all the same", async () => {
       const reads = `import { LabelOrder } from "./billing/label-order";
 

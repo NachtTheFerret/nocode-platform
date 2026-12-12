@@ -1,19 +1,16 @@
-import { keepPreviousData } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { useReadEnvironmentPlan, useReadEnvironmentRunStats } from "#src/api/generated/api";
+import { useReadEnvironmentPlan } from "#src/api/generated/api";
 import type { EnvironmentHealth } from "#src/api/generated/api.schemas";
 import { useBucketLabels } from "#src/components/charts/buckets";
 import { MiniBars } from "#src/components/charts/mini-bars";
 import { STATS_REVISION } from "#src/components/overview/run-charts";
 import { Time } from "#src/components/time";
 import { ACTIVE } from "#src/components/workflow-view";
+import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
-import { statsQuery } from "#src/lib/polling";
-import { usePreference } from "#src/lib/preferences";
-import { PERIODS, sumPerBucket, windowStart } from "#src/lib/stats";
-import { useNow } from "#src/lib/time";
+import { sumPerBucket } from "#src/lib/stats";
 import { cn } from "#src/lib/utils";
 
 /** What the workflows of an application did, as the project counted them. */
@@ -30,21 +27,13 @@ export type ApplicationDay = {
 /**
  * The runs of the last 24 hours of each API of an environment, by the hour (P6 A of the big test):
  * one read of the statistics of revision 8 for every workflow, summed by the workflows each API
- * describes in the plan. The same read as the launches of the charts: React Query asks once.
+ * describes in the plan.
  * `undefined` while either is read, `null` for a project that does not count by the hour.
  */
 export function useApplicationDays(ids: EnvironmentPlace, health: EnvironmentHealth) {
   const environment = health.environment;
   const counted = environment.state === "up" && environment.revision >= STATS_REVISION;
-  const timeZone = usePreference((preferences) => preferences.timeZone);
-  const now = useNow();
-  const from = windowStart("24h", now, timeZone);
-  const stats = useReadEnvironmentRunStats(
-    ids.projectId,
-    ids.environmentId,
-    { from, bucket: PERIODS["24h"].bucket },
-    { query: { ...statsQuery, enabled: counted, placeholderData: keepPreviousData } },
-  );
+  const { day: stats } = useRunsOfTheDay(ids, counted);
   const plan = useReadEnvironmentPlan(ids.projectId, ids.environmentId, {
     query: { enabled: counted, retry: false, staleTime: 60_000 },
   });

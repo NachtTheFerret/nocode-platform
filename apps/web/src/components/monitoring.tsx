@@ -1,8 +1,6 @@
-import { keepPreviousData } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Activity, AppWindow, ChartColumn, CircleX, Server } from "lucide-react";
 
-import { useReadEnvironmentRunStats } from "#src/api/generated/api";
 import type { AdminRunStats, Environment, Project } from "#src/api/generated/api.schemas";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import {
@@ -16,6 +14,7 @@ import { Panel, PanelQuery } from "#src/components/panel";
 import { lookOf, StateDisc, type useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
+import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import {
@@ -25,11 +24,7 @@ import {
   runsLink,
   workflowsLink,
 } from "#src/lib/links";
-import { statsQuery } from "#src/lib/polling";
-import { usePreference } from "#src/lib/preferences";
 import { PROBLEM } from "#src/lib/runs";
-import { PERIODS, windowStart } from "#src/lib/stats";
-import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
 /** The statuses of a run not finished, as the overview counts them. */
@@ -272,20 +267,6 @@ function Now({ place, up }: { place: EnvironmentPlace; up: UpState }) {
   );
 }
 
-/** The runs of the last 24 hours, by the hour, read once for both panels that show them. */
-function useDay(place: EnvironmentPlace, enabled: boolean) {
-  const timeZone = usePreference((preferences) => preferences.timeZone);
-  const now = useNow();
-  const from = windowStart("24h", now, timeZone);
-  const day = useReadEnvironmentRunStats(
-    place.projectId,
-    place.environmentId,
-    { from, bucket: PERIODS["24h"].bucket },
-    { query: { ...statsQuery, enabled, placeholderData: keepPreviousData } },
-  );
-  return { day, from };
-}
-
 /**
  * « Runs par heure, 24 h » and « Échecs par workflow, 24 h », from one read of the statistics
  * (revision 8); in their place, why the environment does not give them.
@@ -300,7 +281,7 @@ function RunsOfTheDay({
   none: boolean;
 }) {
   const counted = up !== undefined && up.revision >= STATS_REVISION;
-  const { day, from } = useDay(place, counted);
+  const { day, from } = useRunsOfTheDay(place, counted);
   const unavailable = none ? (
     <p className="p-4 text-sm text-muted-foreground">
       Aucune API déployée : pas de runs à compter.

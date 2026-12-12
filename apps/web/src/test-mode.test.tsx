@@ -667,6 +667,31 @@ describe("the test mode of Dev, through the tool", () => {
       .toHaveAttribute("href", "/projects/boutique/editor?test=true");
   });
 
+  it("has none on a Dev marked protected, which keeps its data: « Tester » off, and why", async () => {
+    worker.use(
+      getListProjectsMockHandler({
+        projects: [
+          {
+            ...withDev,
+            environments: withDev.environments.map((environment) =>
+              environment.id === DEV ? { ...environment, protected: true } : environment,
+            ),
+          },
+        ],
+      }),
+    );
+    const screen = await renderApp("/projects/boutique/editor");
+
+    const test = screen.getByRole("button", { name: "Tester" });
+    await expect.element(test).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(test)
+      .toHaveAccessibleDescription(
+        "Dev est protégé : le mode test, qui lance des runs et remet sa base à zéro, n'y tourne pas. Choisissez Local, ou retirez sa protection.",
+      );
+    expect(toDev).toEqual([]);
+  });
+
   it("says, centred, that the test mode of Dev opens once Dev is deployed again, and the way there", async () => {
     worker.use(
       http.get(`${devTest}/events`, () =>

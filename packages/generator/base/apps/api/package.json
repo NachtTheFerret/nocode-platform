@@ -22,6 +22,7 @@
     "@opentelemetry/api": "catalog:",
     "@opentelemetry/instrumentation-http": "catalog:",
     "@opentelemetry/instrumentation-pino": "catalog:",
+    "@opentelemetry/instrumentation-undici": "catalog:",
     "@opentelemetry/sdk-node": "catalog:",
     "@repo/db": "workspace:*",
     "@repo/env": "workspace:*",

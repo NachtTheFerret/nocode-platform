@@ -164,7 +164,15 @@ function options(enabled: boolean) {
 }
 
 /** A swatch and its words, as a legend writes them. */
-function Key({ color, dash, children }: { color: string; dash?: string; children: ReactNode }) {
+export function Key({
+  color,
+  dash,
+  children,
+}: {
+  color: string;
+  dash?: string;
+  children: ReactNode;
+}) {
   return (
     <li className="flex items-center gap-1.5">
       {dash ? (

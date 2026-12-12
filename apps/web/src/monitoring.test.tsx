@@ -5,10 +5,14 @@ import { page as browser } from "vitest/browser";
 
 import {
   getListProjectsMockHandler,
+  getReadApplicationLogsMockHandler,
+  getReadApplicationMetricsMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentRunStatsMockHandler,
 } from "#src/api/generated/api.msw";
 import type {
+  AdminLogs,
+  AdminMetrics,
   AdminRunStats,
   Environment,
   EnvironmentHealth,
@@ -483,5 +487,300 @@ describe("the monitoring of an environment", () => {
     await expect
       .element(screen.getByRole("heading", { name: "Projet introuvable", level: 1 }))
       .toBeVisible();
+  });
+});
+
+/** Local at revision 9: its API measures itself and keeps the end of its log. */
+const measured: EnvironmentHealth = {
+  ...counted,
+  applications: [{ ...counted.applications[0]!, revision: 9 }],
+  environment: { ...(counted.environment as typeof up), revision: 9 },
+};
+
+const MINUTE = 60_000;
+const SINCE = "2026-11-10T11:30:00.000Z";
+const MINUTES = Array.from({ length: 60 }, (_, index) =>
+  new Date(Date.parse(SINCE) + index * MINUTE).toISOString(),
+);
+/** 60 minutes, `fill` but where `values` says. */
+const minutes = <T,>(fill: T, values: Record<number, T> = {}) =>
+  MINUTES.map((_, index) => values[index] ?? fill);
+/** Nothing before the start of the API, 20 minutes ago, then from `first` to `last`. */
+const sinceStart = (first: number, last: number) =>
+  MINUTES.map((_, index) =>
+    index < 40 ? null : Math.round((first + ((last - first) * (index - 40)) / 19) * 100) / 100,
+  );
+
+/**
+ * The last hour of the API of Local, up for 20 minutes: `GET /orders/:id` asked 30 times with 2
+ * refusals and 1 failure, `POST /orders` 4 times, and 3 requests to no route.
+ */
+const metrics: AdminMetrics = {
+  instance: { id: "0198f0b2-aaaa-7000-8000-00000000beef" },
+  now: "2026-11-10T12:30:00.000Z",
+  startedAt: "2026-11-10T12:10:00.000Z",
+  window: "1h",
+  bucket: "1m",
+  buckets: MINUTES,
+  from: "2026-11-10T12:10:00.000Z",
+  durationBounds: [5, 10, 25, 50, 75, 100, 250, 500, 750, 1000],
+  process: {
+    rss: sinceStart(170, 182),
+    heapUsed: sinceStart(60, 64),
+    cpu: sinceStart(0.02, 0.05),
+    eventLoopP50: sinceStart(0.4, 0.5),
+    eventLoopP99: sinceStart(3, 4.2),
+    current: { rss: 182.4, heapUsed: 64.1, cpu: 0.051, eventLoopP50: 0.5, eventLoopP99: 4.2 },
+  },
+  routes: [
+    {
+      method: "GET",
+      route: "/orders/:id",
+      requests: minutes(0, { 45: 20, 59: 10 }),
+      clientErrors: minutes(0, { 45: 2 }),
+      serverErrors: minutes(0, { 59: 1 }),
+      p95: minutes<number | null>(null, { 45: 40, 59: 90 }),
+      durations: { p50: 12, p95: 85, p99: 240 },
+    },
+    {
+      method: "POST",
+      route: "/orders",
+      requests: minutes(0, { 50: 4 }),
+      clientErrors: minutes(0),
+      serverErrors: minutes(0),
+      p95: minutes<number | null>(null, { 50: 30 }),
+      durations: { p50: 20, p95: 30, p99: null },
+    },
+  ],
+  unmatched: minutes(0, { 52: 3 }),
+};
+
+const TRACE = "0af7651916cd43dd8448eb211c80319c";
+const RUN = "0198f0b2-7f1c-7a3e-9b2d-4c5e6f708192";
+type LogLine = AdminLogs["lines"][number];
+const lineOf = (
+  seq: number,
+  level: LogLine["level"],
+  message: string,
+  rest: Partial<LogLine> = {},
+): LogLine => ({
+  seq,
+  time: `2026-11-10T12:2${seq}:00.000Z`,
+  level,
+  message,
+  traceId: null,
+  runId: null,
+  text: JSON.stringify({ level, msg: message }),
+  truncated: false,
+  ...rest,
+});
+
+/** The end of the log of the API of Local, the oldest first as the API gives it. */
+const logs: AdminLogs = {
+  instance: metrics.instance,
+  lines: [
+    lineOf(1, "info", "Nest application successfully started"),
+    lineOf(2, "info", "request completed", { traceId: TRACE }),
+    lineOf(3, "error", "label printer unreachable", { traceId: TRACE, runId: RUN }),
+  ],
+  first: 1,
+  last: 3,
+  limits: { lines: 2000, bytes: 1_048_576, line: 8192 },
+};
+
+describe("what an API of the environment says of itself", () => {
+  /** What the page asked of the measures and of the log of an API. */
+  const read: URL[] = [];
+  const listen = () => {
+    read.length = 0;
+    worker.use(
+      getReadApplicationMetricsMockHandler(({ request }) => {
+        const url = new URL(request.url);
+        read.push(url);
+        return { ...metrics, window: url.searchParams.get("window") === "24h" ? "24h" : "1h" };
+      }),
+      getReadApplicationLogsMockHandler(({ request }) => {
+        const url = new URL(request.url);
+        read.push(url);
+        const traceId = url.searchParams.get("traceId");
+        const level = url.searchParams.get("level");
+        return {
+          ...logs,
+          lines: logs.lines.filter(
+            (line) =>
+              (traceId === null || line.traceId === traceId) &&
+              (level !== "error" || line.level === "error"),
+          ),
+        };
+      }),
+    );
+  };
+  /** Local at revision 9, its measures and its log listened to. */
+  const measuring = () => {
+    listen();
+    worker.use(
+      getReadEnvironmentHealthMockHandler(({ params }) =>
+        params.environmentId === LOCAL ? measured : healths[params.environmentId as string]!,
+      ),
+    );
+  };
+  const logsRead = () =>
+    read.filter((url) => url.pathname.endsWith("/logs")).map((url) => url.searchParams);
+
+  it("measures its process over the last hour, then over a day when asked", async () => {
+    measuring();
+    const screen = await renderApp(pageOf("local"));
+    const performance = panelOf(screen, "Performances");
+
+    await expect
+      .element(
+        performance.getByRole("img", {
+          name: "Mémoire, maintenant : Totale (RSS) 182,4 Mo, Tas JavaScript 64,1 Mo.",
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(performance.getByRole("img", { name: "Processeur, maintenant : D'un cœur 5,1 %." }))
+      .toBeVisible();
+    await expect
+      .element(
+        performance.getByRole("img", {
+          name: "Boucle d'événements, maintenant : Retard médian 0,5 ms, p99 4,2 ms.",
+        }),
+      )
+      .toBeVisible();
+    await expect.element(performance.getByText(/^Instance 0198f0b2…beef, démarrée/)).toBeVisible();
+    const measures = () =>
+      read
+        .filter((url) => url.pathname.endsWith(`/applications/${MAIN_API}/metrics`))
+        .map((url) => url.searchParams.get("window"));
+    expect(measures()).toEqual(["1h"]);
+
+    await performance.getByRole("button", { name: "24 h" }).click();
+    await expect.poll(measures).toContain("24h");
+  });
+
+  it("lists its routes by their requests, with their errors and durations", async () => {
+    measuring();
+    const screen = await renderApp(pageOf("local"));
+    const routes = panelOf(screen, "Routes");
+    const table = routes.getByRole("table");
+
+    await expect.element(table).toBeVisible();
+    expect(cellsOf(table)).toEqual([
+      ["GET /orders/:id", "30", "", "2", "1", "12 ms", "85 ms", "240 ms"],
+      ["POST /orders", "4", "", "0", "0", "20 ms", "30 ms", "—"],
+    ]);
+    await expect
+      .element(
+        routes.getByRole("img", {
+          name: "30 requêtes sur la dernière heure, au plus 20 en une minute",
+        }),
+      )
+      .toBeInTheDocument();
+    await expect
+      .element(
+        routes.getByText("3 requêtes sur la dernière heure à une adresse qu'aucune route ne sert."),
+      )
+      .toBeVisible();
+  });
+
+  it("reads the end of its log, the newest first, each line opening on what it wrote", async () => {
+    measuring();
+    const screen = await renderApp(pageOf("local"));
+    const journal = panelOf(screen, "Journaux");
+    const table = journal.getByRole("table");
+
+    await expect.element(table).toBeVisible();
+    expect(cellsOf(table).map((cells) => cells.slice(1).join(" | ").split("\n")[0])).toEqual([
+      "ERROR | label printer unreachable",
+      "INFO | request completed",
+      "INFO | Nest application successfully started",
+    ]);
+    await expect
+      .element(journal.getByRole("link", { name: "Run 0198f0b2…8192" }))
+      .toHaveAttribute("href", `/projects/boutique/environments/local/runs/${RUN}`);
+    await journal.getByText("label printer unreachable", { exact: true }).click();
+    await expect.element(journal.getByText(/"msg": "label printer unreachable"/)).toBeVisible();
+    await expect
+      .element(journal.getByText(/^3 lignes, les plus récentes\. L'API garde en mémoire/))
+      .toBeVisible();
+    expect(logsRead().map((search) => search.get("limit"))).toEqual(["200"]);
+  });
+
+  it("filters its log by level, by words and by request, as the API reads it", async () => {
+    measuring();
+    const screen = await renderApp(pageOf("local"));
+    const journal = panelOf(screen, "Journaux");
+    const level = journal.getByRole("combobox", { name: "Niveau" });
+    const search = journal.getByRole("searchbox", { name: "Chercher dans les lignes" });
+
+    await expect.element(journal.getByRole("table")).toBeVisible();
+    await level.selectOptions("error et plus");
+    await expect.poll(() => logsRead().at(-1)?.get("level")).toBe("error");
+    await expect.element(journal.getByText("request completed")).not.toBeInTheDocument();
+
+    await level.selectOptions("Tous");
+    await search.fill("printer");
+    await expect.poll(() => logsRead().at(-1)?.get("q")).toBe("printer");
+    await search.fill("");
+    await expect.poll(() => logsRead().at(-1)?.has("q")).toBe(false);
+
+    await journal.getByRole("button", { name: "Requête 0af76519…319c" }).first().click();
+    await expect.poll(() => logsRead().at(-1)?.get("traceId")).toBe(TRACE);
+    await expect
+      .element(journal.getByText("Nest application successfully started"))
+      .not.toBeInTheDocument();
+    await journal.getByRole("button", { name: "Retirer le filtre Requête 0af76519…319c" }).click();
+    await expect.element(journal.getByText("Nest application successfully started")).toBeVisible();
+  });
+
+  it("says an API before revision 9 gives neither, and asks it nothing", async () => {
+    listen();
+    const screen = await renderApp(pageOf("local"));
+
+    await expect
+      .element(
+        panelOf(screen, "Performances").getByText(
+          "API principale ne donne pas ses mesures : elle sert la révision 8 de l'API d'administration. Régénérez le projet pour la révision 9.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(panelOf(screen, "Journaux").getByText(/^API principale ne donne pas ses journaux/))
+      .toBeVisible();
+    await expect
+      .element(panelOf(screen, "Performances").getByRole("group", { name: "Période des mesures" }))
+      .not.toBeInTheDocument();
+    expect(read).toEqual([]);
+  });
+
+  it("says an API that does not answer, and an environment that deploys none", async () => {
+    listen();
+    const staging = await renderApp(pageOf("staging"));
+    await expect
+      .element(
+        panelOf(staging, "Performances").getByText(
+          "API principale ne répond pas : ses mesures ne se lisent pas.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        panelOf(staging, "Journaux").getByText(
+          "API principale ne répond pas : ses journaux ne se lisent pas.",
+        ),
+      )
+      .toBeVisible();
+    await staging.unmount();
+
+    const dev = await renderApp(pageOf("dev"));
+    await expect
+      .element(panelOf(dev, "Performances").getByText("Aucune API déployée : rien à mesurer."))
+      .toBeVisible();
+    await expect
+      .element(panelOf(dev, "Journaux").getByText("Aucune API déployée : pas de journaux à lire."))
+      .toBeVisible();
+    expect(read).toEqual([]);
   });
 });

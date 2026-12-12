@@ -1,7 +1,16 @@
 import { Link } from "@tanstack/react-router";
-import { Activity, AppWindow, ChartColumn, CircleX, Server } from "lucide-react";
+import { Activity, AppWindow, ChartColumn, CircleX, ScrollText, Server } from "lucide-react";
+import { useId, useState } from "react";
 
 import type { AdminRunStats, Environment, Project } from "#src/api/generated/api.schemas";
+import { Logs } from "#src/components/app-logs";
+import {
+  type MeasureWindow,
+  measures,
+  NotMeasured,
+  Performance,
+  WindowChoice,
+} from "#src/components/app-performance";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import {
   LaunchesChart,
@@ -13,6 +22,7 @@ import type { UpState } from "#src/components/overview/tiles";
 import { Panel, PanelQuery } from "#src/components/panel";
 import { lookOf, StateDisc, type useEnvironmentHealth } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
+import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
@@ -35,8 +45,8 @@ const percents = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFract
 /**
  * How an environment is doing (F-monitoring, one environment at a time, the one of the sidebar):
  * each of its applications in detail, what its runs wait for now, then its runs by the hour and
- * its failures by workflow over 24 hours. Nothing twice: the numbers of the last 24 hours are
- * those of the charts.
+ * its failures by workflow over 24 hours, then what an API measures of itself and the end of its
+ * log (ADR 0027). Nothing twice: the numbers of the last 24 hours are those of the charts.
  */
 export function Monitoring({
   project,
@@ -57,10 +67,7 @@ export function Monitoring({
       <Applications project={project} environment={environment} place={place} health={health} />
       {up && <Now place={place} up={up} />}
       <RunsOfTheDay place={place} up={up} none={none} />
-      <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <span className="rounded border px-1.5 text-xs">Plus tard</span>
-        Métriques des applications (temps de réponse, mémoire).
-      </p>
+      <OfAnApi project={project} environment={environment} place={place} health={health} />
     </>
   );
 }
@@ -398,5 +405,105 @@ function FailuresByWorkflow({
         </tbody>
       </table>
     </div>
+  );
+}
+
+/**
+ * « Performances » and « Journaux » of one API of the environment, the first deployed unless the
+ * viewer picks another: both follow the same choice. In their place, why that API does not give
+ * them: none deployed, not answering, or before revision 9.
+ */
+function OfAnApi({
+  project,
+  environment,
+  place,
+  health,
+}: {
+  project: Project;
+  environment: Environment;
+  place: EnvironmentPlace;
+  health: ReturnType<typeof useEnvironmentHealth>;
+}) {
+  const apis = project.applications.filter(
+    (application) =>
+      application.type === "api" &&
+      environment.deployments.some((deployment) => deployment.applicationId === application.id),
+  );
+  const [chosen, setChosen] = useState<string>();
+  const [span, setSpan] = useState<MeasureWindow>("1h");
+  const headingId = useId();
+  const selectId = useId();
+  const api = apis.find((application) => application.id === chosen) ?? apis[0];
+  const state = api && health.data?.applications.find((item) => item.applicationId === api.id);
+  const readable = state?.state === "up" && measures(state.revision);
+
+  /** Why the API gives no measures or no log, or undefined when it gives them. */
+  const unavailable = (what: "ses mesures" | "ses journaux") =>
+    !api ? (
+      <p className="text-sm text-muted-foreground">
+        Aucune API déployée : {what === "ses mesures" ? "rien à mesurer" : "pas de journaux à lire"}
+        .
+      </p>
+    ) : !state ? (
+      health.isError ? (
+        <p className="text-sm text-muted-foreground">{UNVERIFIED}.</p>
+      ) : (
+        <Loading>Vérification de l'API…</Loading>
+      )
+    ) : state.state !== "up" ? (
+      <p className="text-sm text-muted-foreground">
+        {api.name} ne répond pas : {what} ne se lisent pas.
+      </p>
+    ) : !readable ? (
+      <NotMeasured name={api.name} revision={state.revision} what={what} />
+    ) : undefined;
+
+  const performance = unavailable("ses mesures");
+  const log = unavailable("ses journaux");
+  return (
+    <>
+      <section aria-labelledby={headingId} className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <h2 id={headingId} className="text-base font-semibold">
+            Performances
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {apis.length > 1 && (
+              <>
+                <label htmlFor={selectId} className="text-sm text-muted-foreground">
+                  API
+                </label>
+                <Select
+                  id={selectId}
+                  value={api!.id}
+                  onChange={(event) => setChosen(event.target.value)}
+                  className="h-7 text-sm"
+                >
+                  {apis.map((application) => (
+                    <option key={application.id} value={application.id}>
+                      {application.name}
+                    </option>
+                  ))}
+                </Select>
+              </>
+            )}
+            {readable && <WindowChoice value={span} onChange={setSpan} />}
+          </div>
+        </div>
+        {performance ?? (
+          <Performance key={api!.id} place={place} applicationId={api!.id} span={span} />
+        )}
+      </section>
+      <Panel
+        title={apis.length > 1 ? `Journaux ${ofName(api!.name)}` : "Journaux"}
+        icon={ScrollText}
+      >
+        {log ? (
+          <div className="p-4">{log}</div>
+        ) : (
+          <Logs key={api!.id} place={place} applicationId={api!.id} />
+        )}
+      </Panel>
+    </>
   );
 }

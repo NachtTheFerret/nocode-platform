@@ -16,12 +16,15 @@ export function Sparkline({
   values,
   max: top,
   label,
+  tone = "failed",
   className,
 }: {
   values: number[];
   /** The value at the top: the highest of the rows it is compared with. Its own by default. */
   max?: number;
   label: string;
+  /** Failures in their colour; a count that is no failure (requests) in the colour of text. */
+  tone?: "failed" | "neutral";
   className?: string;
 }) {
   const max = Math.max(1, top ?? 0, ...values);
@@ -52,7 +55,7 @@ export function Sparkline({
       <polyline
         points={points}
         fill="none"
-        className="stroke-status-failed"
+        className={tone === "failed" ? "stroke-status-failed" : "stroke-foreground"}
         strokeWidth={1.5}
         strokeLinejoin="round"
         strokeLinecap="round"

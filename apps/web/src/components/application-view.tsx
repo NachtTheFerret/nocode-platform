@@ -7,6 +7,8 @@ import {
   useReadEnvironmentPlan,
 } from "#src/api/generated/api";
 import type { Application, Environment, Project } from "#src/api/generated/api.schemas";
+import { LogsTab } from "#src/components/app-logs";
+import { PerformanceTab } from "#src/components/app-performance";
 import { CopyButton } from "#src/components/copy-button";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { PageHeading } from "#src/components/page-heading";
@@ -68,7 +70,7 @@ function Figure({
 }
 
 /** The parts of the page of an API. */
-export const APPLICATION_TABS = ["overview", "workflows", "routes"] as const;
+export const APPLICATION_TABS = ["overview", "workflows", "routes", "performance", "logs"] as const;
 export type ApplicationTab = (typeof APPLICATION_TABS)[number];
 
 /**
@@ -88,7 +90,7 @@ export function ApplicationView({
   environment: Environment;
   application: Application;
   place: EnvironmentPlace;
-  /** The part of an API shown: its overview, its workflows or its routes. */
+  /** The part of an API shown: its overview, its workflows, its routes, its measures or its log. */
   tab?: ApplicationTab;
   onTab: (tab: ApplicationTab) => void;
 }) {
@@ -229,7 +231,6 @@ export function ApplicationView({
         >
           {PROBLEM[mine.state]}
         </LoadError>
-        <Resources />
       </>
     );
   }
@@ -243,7 +244,6 @@ export function ApplicationView({
           <Figure label="Réponse" value={mine?.http ? `HTTP ${mine.http.status}` : "—"} />
           <Figure label="Vérifiée" value="" hint={<Time value={health.data.checkedAt} />} />
         </dl>
-        <Resources />
       </>
     );
   }
@@ -330,7 +330,6 @@ export function ApplicationView({
           </ul>
         </section>
       )}
-      <Resources />
     </>
   );
   const its = (
@@ -402,25 +401,32 @@ export function ApplicationView({
               />
             ),
           },
+          {
+            value: "performance",
+            label: "Performances",
+            content: (
+              <PerformanceTab
+                place={place}
+                name={application.name}
+                applicationId={application.id}
+                revision={mine?.revision ?? null}
+              />
+            ),
+          },
+          {
+            value: "logs",
+            label: "Journaux",
+            content: (
+              <LogsTab
+                place={place}
+                name={application.name}
+                applicationId={application.id}
+                revision={mine?.revision ?? null}
+              />
+            ),
+          },
         ]}
       />
     </>
-  );
-}
-
-function Resources() {
-  return (
-    <section
-      aria-labelledby="its-resources"
-      className="flex flex-col gap-1 rounded-xl border border-dashed p-4"
-    >
-      <div className="flex items-center gap-2">
-        <h2 id="its-resources" className="text-base font-semibold">
-          Ressources
-        </h2>
-        <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">À venir</span>
-      </div>
-      <p className="text-sm text-muted-foreground">Mémoire, processeur, réseau et journaux.</p>
-    </section>
   );
 }

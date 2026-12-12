@@ -383,6 +383,46 @@ describe("Local, read by this browser", () => {
     expect(toTool).toEqual([]);
   });
 
+  it("reads the measures and the log of an API of Local, the query checked before it is asked", async () => {
+    createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const asked: string[] = [];
+    const logs = {
+      instance: { id: "instance-1" },
+      lines: [],
+      first: 1,
+      last: 0,
+      limits: { lines: 2000, bytes: 1048576, line: 8192 },
+    };
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision: 9,
+          features: [...localMeta.features, "metrics", "logs"],
+        }),
+      ),
+      http.get(`${ADMIN}/logs`, ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json(logs);
+      }),
+    );
+    const base = `/projects/${PROJECT}/environments/${LOCAL}/applications/${MAIN_API}`;
+
+    const read = (await localAnswer(`${base}/logs?after=3&level=warn`, {}))!;
+    const badLevel = (await localAnswer(`${base}/logs?level=verbose`, {}))!;
+    const badWindow = (await localAnswer(`${base}/metrics?window=7d`, {}))!;
+    const elsewhere = (await localAnswer(
+      `/projects/${PROJECT}/environments/${LOCAL}/applications/0198f0b2-0000-7000-8000-000000000099/logs`,
+      {},
+    ))!;
+
+    expect(await read.json()).toEqual(logs);
+    expect([badLevel.status, badWindow.status, elsewhere.status]).toEqual([400, 400, 404]);
+    expect(asked).toEqual(["?after=3&level=warn"]);
+    expect(toTool).toEqual([]);
+  });
+
   /**
    * Local of revision 6, whose writes of the orders are kept as they came; `protect` marks it
    * protected in the list of the projects.

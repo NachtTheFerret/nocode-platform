@@ -25,6 +25,10 @@ import {
   adminDurationStatsSchema,
   adminEngineSchema,
   adminErrorStatsSchema,
+  adminLogsQuerySchema,
+  adminLogsSchema,
+  adminMetricsQuerySchema,
+  adminMetricsSchema,
   adminRowSchema,
   adminRowsSchema,
   adminRunFacetsSchema,
@@ -397,6 +401,16 @@ const STATS = {
   "stats/errors": { query: rankedStatsQuerySchema, schema: adminErrorStatsSchema },
 } as const;
 
+/** Revision 9: what one API of the environment says of itself, read to it alone. */
+const APPLICATION_ROUTE =
+  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/applications\/([0-9a-f-]{36})\/(metrics|logs)$/;
+
+/** The query each takes, and what it answers. */
+const OF_ITSELF = {
+  metrics: { query: adminMetricsQuerySchema, schema: adminMetricsSchema },
+  logs: { query: adminLogsQuerySchema, schema: adminLogsSchema },
+} as const;
+
 /** The routes of the test mode of an API (`TestModeController` of the API of the tool). */
 const TEST_ROUTE =
   /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/applications\/([0-9a-f-]{36})\/test\/(breakpoints|runs|runs\/([0-9a-f-]{36})\/(resume|advance)|events|reset|request)$/;
@@ -586,6 +600,32 @@ export async function localAnswer(
         test[4]!,
         Object.fromEntries(address.searchParams),
         options.body,
+      );
+    } catch (error) {
+      return answerOf(error);
+    }
+  }
+  const own = method === "GET" ? APPLICATION_ROUTE.exec(address.pathname) : null;
+  if (own) {
+    await listed(options.signal);
+    if (!registry.has(own[2]!)) {
+      return undefined;
+    }
+    // As the API of the tool: the query checked here, then sent as it is to that API alone.
+    const name = own[4] as keyof typeof OF_ITSELF;
+    const { query: of, schema } = OF_ITSELF[name];
+    try {
+      const parsed = of.parse(Object.fromEntries(address.searchParams));
+      return json(
+        200,
+        await reader.application(
+          { projectId: own[1]!, environmentId: own[2]! },
+          own[3]!,
+          async (target) => {
+            await admin.require(target, name);
+            return admin.get(target, name, schema, { query: asQuery(parsed) });
+          },
+        ),
       );
     } catch (error) {
       return answerOf(error);

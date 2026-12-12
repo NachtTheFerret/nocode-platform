@@ -1,6 +1,7 @@
 import {
   adminMetaSchema,
   adminRowSchema,
+  adminRunActedSchema,
   adminTestCreatedSchema,
   adminTestEmissionsSchema,
 } from "@repo/schemas";
@@ -144,6 +145,68 @@ describe("a write sent to an environment", () => {
 
     await expect(refused).rejects.toMatchObject({ name: "RelayRefusal", status });
     await expect(refused).rejects.toThrow(said);
+  });
+});
+
+describe("an action of the operator on a run (revision 10)", () => {
+  const id = "0193b7e4-5b1a-7000-8000-000000000002";
+
+  /** A project of `revision`, which answers its actions with `answer`. */
+  function project(revision: number, answer: () => Response) {
+    const calls: { path: string; method: string; body?: string }[] = [];
+    const reader = new AdminReader({
+      transport: async (_to, url, sent) => {
+        calls.push({
+          path: url.pathname,
+          method: sent?.method ?? "GET",
+          ...(sent && { body: sent.body }),
+        });
+        if (url.pathname === "/admin/v1/meta") {
+          return Response.json({
+            ...meta,
+            revision,
+            features: revision >= 10 ? ["meta", "actions"] : ["meta"],
+          });
+        }
+        return answer();
+      },
+    });
+    return { reader, calls };
+  }
+
+  it("sends it once, with its JSON, and reads the run as it leaves it", async () => {
+    const { reader, calls } = project(10, () =>
+      Response.json({ id, status: "paused", stopping: true }),
+    );
+
+    const acted = await reader.act(target, `runs/${id}/pause`, { schema: adminRunActedSchema });
+
+    expect(acted).toEqual({ id, status: "paused", stopping: true });
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([
+      { path: `/admin/v1/runs/${id}/pause`, method: "POST", body: "{}" },
+    ]);
+  });
+
+  it.each([
+    [404, "No run of a workflow of this app with this id"],
+    [409, "The run is completed: it cannot be paused"],
+  ] as const)("relays a %i of the project with what it says", async (status, message) => {
+    const { reader } = project(10, () =>
+      Response.json({ statusCode: status, message }, { status }),
+    );
+
+    await expect(
+      reader.act(target, `runs/${id}/pause`, { schema: adminRunActedSchema }),
+    ).rejects.toMatchObject({ name: "RelayRefusal", status, message });
+  });
+
+  it("says a project before revision 10 has none, without sending it: outdated", async () => {
+    const { reader, calls } = project(9, () => Response.json({}));
+
+    await expect(
+      reader.act(target, `runs/${id}/cancel`, { schema: adminRunActedSchema }),
+    ).rejects.toMatchObject({ name: "EnvironmentError", problem: "outdated" });
+    expect(calls.map((call) => call.path)).toEqual(["/admin/v1/meta"]);
   });
 });
 

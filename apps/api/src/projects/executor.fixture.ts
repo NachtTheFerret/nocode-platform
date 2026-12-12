@@ -4,6 +4,7 @@ import { indexProject, kindOfPath } from "@repo/element-index";
 import {
   CONFLICT_MARKER,
   type Job,
+  MAX_DRAFT_LENGTH,
   type MigrationHint,
   type RepositorySearch,
 } from "@repo/schemas";
@@ -207,6 +208,15 @@ export class FakeExecutor implements Public<ExecutorClient> {
     const files = this.files(projectId, branch);
     const content = files.get(path);
     if (content === undefined) throw new ExecutorError(404, "not_found", `No file ${path}`);
+    // As the executor: a file past what it reads is refused, text or bytes.
+    const size = Buffer.byteLength(content);
+    if (size > MAX_DRAFT_LENGTH) {
+      throw new ExecutorError(
+        413,
+        "too_large",
+        `${path} is ${size} bytes, over ${MAX_DRAFT_LENGTH}`,
+      );
+    }
     const read = {
       branch,
       path,

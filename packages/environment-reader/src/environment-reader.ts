@@ -117,8 +117,9 @@ export class EnvironmentReader {
    * again, after its key changed. A read that started before writes nothing it would share.
    */
   forgetHealth(environmentId: string) {
-    this.healths.delete(environmentId);
-    this.inflight.delete(environmentId);
+    for (const map of [this.healths, this.inflight]) {
+      for (const key of map.keys()) if (key.endsWith(` ${environmentId}`)) map.delete(key);
+    }
   }
 
   /** The APIs of the environment, the last one that read its runs first, those that failed lately last. */
@@ -202,21 +203,23 @@ export class EnvironmentReader {
    * Calls `call` once with the admin API of one API of the environment, for its test mode: what
    * it does happens in that app, its engine and its breakpoints, never in another one. Refused
    * where the test mode does not run (403), before the app is asked; an app that answers as
-   * another application of the project is a `mismatch`.
+   * another application of the project is a `mismatch`. `guard`, the caller's own refusal,
+   * comes after that 403 and before the app is asked anything.
    */
   async test<T>(
     params: EnvironmentParams,
     applicationId: string,
     call: (target: AdminTarget) => Promise<T>,
+    guard?: () => Promise<void>,
   ): Promise<T> {
-    return call(await this.targetOf(params, applicationId, { test: true }));
+    return call(await this.targetOf(params, applicationId, { test: true, guard }));
   }
 
   /** The admin API of one API of the environment, once it said it is that app. */
   private async targetOf(
     params: EnvironmentParams,
     applicationId: string,
-    { test = false }: { test?: boolean } = {},
+    { test = false, guard }: { test?: boolean; guard?: (() => Promise<void>) | undefined } = {},
   ): Promise<AdminTarget> {
     const deployed = (await this.deployed(params)).find(
       (item) => item.applicationId === applicationId,
@@ -230,6 +233,7 @@ export class EnvironmentReader {
         "The test mode runs on Local and Dev only: an app deployed by its developer is tested there itself",
       );
     }
+    await guard?.();
     const target = await deployed.target();
     const self = (await this.admin.meta(target)).app?.id;
     if (self !== undefined && self !== deployed.slug) {
@@ -240,28 +244,30 @@ export class EnvironmentReader {
 
   /** The health of the environment, shared by the callers of the same 5 s. */
   async health(params: EnvironmentParams): Promise<EnvironmentHealth> {
-    const known = this.healths.get(params.environmentId);
+    // By project too: one kept for its project is not the answer under another, whose route is a 404.
+    const key = `${params.projectId} ${params.environmentId}`;
+    const known = this.healths.get(key);
     if (known && known.until > Date.now()) {
       return known.health;
     }
-    const pending = this.inflight.get(params.environmentId);
+    const pending = this.inflight.get(key);
     if (pending) {
       return pending;
     }
     const started: Promise<EnvironmentHealth> = this.compute(params)
       .then((health) => {
         // Unless forgotten meanwhile: what it read may no longer hold (another key).
-        if (this.inflight.get(params.environmentId) === started) {
-          this.healths.set(params.environmentId, { health, until: Date.now() + HEALTH_TTL_MS });
+        if (this.inflight.get(key) === started) {
+          this.healths.set(key, { health, until: Date.now() + HEALTH_TTL_MS });
         }
         return health;
       })
       .finally(() => {
-        if (this.inflight.get(params.environmentId) === started) {
-          this.inflight.delete(params.environmentId);
+        if (this.inflight.get(key) === started) {
+          this.inflight.delete(key);
         }
       });
-    this.inflight.set(params.environmentId, started);
+    this.inflight.set(key, started);
     return started;
   }
 

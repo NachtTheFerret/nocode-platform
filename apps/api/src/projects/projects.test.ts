@@ -992,6 +992,16 @@ describe("the projects of the platform and their environments", () => {
     ]);
   });
 
+  it("reads the health of an environment under its own project only, read a moment before or not", async () => {
+    const projectId = await project();
+    const environmentId = await environment(projectId);
+    await healthOf(projectId, environmentId).expect(200);
+
+    // Within the 5 s its health is kept: still the environment of that project alone.
+    const { body } = await healthOf(randomUUID(), environmentId).expect(404);
+    expect(body.message).toBe("No such environment in this project");
+  });
+
   it("says an environment is up, with all its runs by status, and calls it with its key", async () => {
     const projectId = await project();
     const environmentId = await environment(projectId);
@@ -6847,6 +6857,8 @@ describe("the test mode of an environment, relayed by the platform", () => {
   /** What the test mode of the fake app answers, by method and path (its query left out). */
   let devAnswers: Record<string, { status: number; body?: unknown; delayMs?: number }> = {};
   /** What the fake app was asked, its meta left out. */
+  /** How many times Dev was asked who it is, which devReceived leaves out. */
+  let devMetaAsked = 0;
   const devReceived: { method: string; path: string; authorization?: string; body?: unknown }[] =
     [];
 
@@ -6891,6 +6903,7 @@ describe("the test mode of an environment, relayed by the platform", () => {
       return;
     }
     if (url.pathname === "/admin/v1/meta") {
+      devMetaAsked += 1;
       reply(200, devMeta());
       return;
     }
@@ -7197,6 +7210,8 @@ describe("the test mode of an environment, relayed by the platform", () => {
         .set({ protected: false })
         .where(eq(environmentsTable.id, environments.dev!));
     });
+    app.get(AdminClient).forget();
+    devMetaAsked = 0;
 
     const { body } = await api().post(testOf("dev", "reset")).expect(403);
     await api()
@@ -7205,7 +7220,9 @@ describe("the test mode of an environment, relayed by the platform", () => {
       .expect(403);
 
     expect(body.message).toMatch(/protected/);
+    // Not even who it is: a protected Dev that is down, or another app, is refused as protected.
     expect(devReceived).toEqual([]);
+    expect(devMetaAsked).toBe(0);
   });
 
   it("never calls Local, which the browser reads: 409", async () => {

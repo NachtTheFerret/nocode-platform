@@ -539,6 +539,41 @@ export class AdminReader {
     return parsed.data;
   }
 
+  /**
+   * Sends an action of the operator (revision 10, ADR 0028) to `path` under /admin/v1, and gives
+   * its answer once `schema` reads it. Sent once and shared with no one: an action that did not
+   * answer may have been made. What the project refuses is relayed with what it says: a 400, a 404
+   * (a run or a workflow of another app) or a 409 (a run the action does not apply to).
+   */
+  async act<Schema extends z.ZodType>(
+    target: AdminTarget,
+    path: string,
+    { method = "POST", body, schema }: { method?: "POST" | "PUT"; body?: unknown; schema: Schema },
+  ): Promise<z.output<Schema>> {
+    await this.require(target, "actions");
+    const url = new URL(`${target.url}/admin/v1/${path}`);
+    const response = await this.transport(target, url, {
+      method,
+      body: JSON.stringify(body ?? {}),
+    });
+    if (response.status === 400 || response.status === 404 || response.status === 409) {
+      const reason = reasonOf(parse(await this.text(target, path, response)));
+      throw new RelayRefusal(response.status, echo(reason));
+    }
+    if (!response.ok) {
+      await discard(response);
+      throw problemOf(response.status, response.headers.get("location"), url);
+    }
+    const parsed = schema.safeParse(parse(await this.text(target, path, response)));
+    if (!parsed.success) {
+      throw new EnvironmentError(
+        "incompatible",
+        `The answer of ${path} does not follow version 1 of the admin API`,
+      );
+    }
+    return parsed.data;
+  }
+
   private async read<Schema extends z.ZodType>(
     target: AdminTarget,
     url: URL,

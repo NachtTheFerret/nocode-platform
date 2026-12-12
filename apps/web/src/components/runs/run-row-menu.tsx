@@ -3,9 +3,11 @@ import { ArrowRight, Copy, Ellipsis, ExternalLink, Filter } from "lucide-react";
 import { useState } from "react";
 
 import type { AdminRunsRunsItem } from "#src/api/generated/api.schemas";
+import { ACTION_ICONS, actionable, type OperatorActions } from "#src/components/run/run-actions";
 import { IconButton } from "#src/components/ui/icon-button";
 import { MenuPopup, MenuRoot, menuItem } from "#src/components/ui/menu";
 import { copyAndAnnounce } from "#src/lib/clipboard";
+import { ACTIONS, actionsOf } from "#src/lib/run-actions";
 import { cn } from "#src/lib/utils";
 
 // One menu for every run of a list: each row holds only its button, which opens the menu with its
@@ -63,11 +65,14 @@ export function RowMenu({
   linkOf,
   onOpen,
   onFilterWorkflow,
+  operator,
 }: {
   menu: RowMenuHandle;
   linkOf: (id: string) => string;
   onOpen: (id: string) => void;
   onFilterWorkflow: (workflow: string) => void;
+  /** The actions on the runs of the environment (ADR 0028), offered by the status of each. */
+  operator?: OperatorActions;
 }) {
   const item = cn(menuItem, "[&_svg]:size-4 [&_svg]:text-muted-foreground");
   return (
@@ -77,6 +82,7 @@ export function RowMenu({
           return null;
         }
         const link = linkOf(run.id);
+        const actions = operator && actionable(operator, run.workflow) ? actionsOf(run.status) : [];
         // Within the room the screen leaves: a phone held sideways has less than its height.
         return (
           <MenuPopup
@@ -109,6 +115,20 @@ export function RowMenu({
                 Seulement {run.workflow}
               </span>
             </Menu.Item>
+            {actions.length > 0 && <Menu.Separator className="my-1 h-px bg-border" />}
+            {actions.map((action) => {
+              const Icon = ACTION_ICONS[action];
+              return (
+                <Menu.Item
+                  key={action}
+                  className={cn(item, ACTIONS[action].destructive && "text-destructive")}
+                  disabled={operator?.busy}
+                  onClick={() => operator?.start(action, { workflow: run.workflow, runId: run.id })}
+                >
+                  <Icon aria-hidden /> {ACTIONS[action].label}
+                </Menu.Item>
+              );
+            })}
           </MenuPopup>
         );
       }}

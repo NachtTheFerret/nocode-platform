@@ -384,6 +384,33 @@ describe("a relaunch with the same input", () => {
       message: "The workflow echo is disabled",
     });
   });
+
+  it("is refused once the workflow runs in the requests of its route", async () => {
+    const moved = (version: number, trigger: { type: "cron" } | { type: "http" }) =>
+      defineWorkflow({
+        slug: "moved",
+        version,
+        trigger,
+        input: z.unknown(),
+        run: (ctx) => ctx.step("echo", async () => 1),
+      });
+    const durable = moved(1, { type: "cron" });
+    const old = await t.engine({ workflows: [durable], roles: false });
+    const first = await old.trigger(durable.slug, {});
+    await old.execute(first);
+
+    // As the app gives it its workflows: the durable version, and the version of its route.
+    const engine = await t.engine({
+      workflows: [durable, moved(2, { type: "http" })],
+      roles: false,
+    });
+
+    await expect(engine.actions.relaunch(first)).rejects.toMatchObject({
+      status: 409,
+      message: "moved now runs in the requests of its route: call the route",
+    });
+    expect(await t.allRuns()).toHaveLength(1);
+  });
 });
 
 describe("a workflow cut and let go on again", () => {

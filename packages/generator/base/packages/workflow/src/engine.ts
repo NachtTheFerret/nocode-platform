@@ -382,6 +382,14 @@ export function createEngine(options: EngineOptions): Engine {
       if ((await store.workflowEnabled(slug)) === false) {
         throw new RunActionError(409, `The workflow ${slug} is disabled`);
       }
+      // Its current version runs in the requests of its route: a run of it here would run it
+      // outside of any request, which no code of the app expects.
+      if (registry.latest(slug).trigger.type === "http") {
+        throw new RunActionError(
+          409,
+          `${slug} now runs in the requests of its route: call the route`,
+        );
+      }
       return trigger(slug, decode(await store.inputOf(runId)));
     },
 

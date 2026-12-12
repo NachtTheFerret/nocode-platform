@@ -381,7 +381,6 @@ function RunsList({
                       onFilterWorkflow={(workflow) => filter({ ...filters, workflow })}
                       operator={operator}
                     />
-                    {operator.dialog}
                   </div>
                 )}
                 <RunsPager
@@ -394,6 +393,8 @@ function RunsList({
               </>
             )}
           </QueryState>
+          {/* Outside the list: a dialog of an action stays when the list is read again, or empty. */}
+          {operator.dialog}
         </PageBody>
         {peeking && (
           <div

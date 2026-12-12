@@ -205,6 +205,16 @@ const REFUSALS: [RegExp, (match: RegExpExecArray, app: string) => string][] = [
   [/^This app runs no workflow (.+)$/, ([, slug], app) => `${app} ne fait pas tourner ${slug}.`],
 ];
 
+/**
+ * Whether a failed action may have been made all the same, so that it is never offered again: a
+ * relaunch that got no answer may have created its run, and sent again it would create a second.
+ * The other actions do nothing more the second time (a run already paused, cancelled or retried
+ * is refused with why).
+ */
+export function mayHaveBeenMade(action: Action, error: unknown) {
+  return action === "relaunch" && problemOf(error) === "unreachable";
+}
+
 /** What a failed action says, in French: what the project or the tool said of it. */
 export function actionFailure(
   error: unknown,
@@ -233,6 +243,9 @@ export function actionFailure(
   const problem = problemOf(error);
   if (problem === "outdated") {
     return `${app.name} n'a pas les actions sur les runs : régénérez le projet pour la révision ${ACTIONS_REVISION} de l'API d'administration.`;
+  }
+  if (problem === "refused" && environment.readByBrowser) {
+    return `${app.name} refuse la clé de ce navigateur : reliez votre projet local de nouveau.`;
   }
   if (problem === "unreachable") {
     return environment.readByBrowser && app.url

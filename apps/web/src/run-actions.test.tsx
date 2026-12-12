@@ -246,6 +246,51 @@ describe("the actions on a run", () => {
 
     await expect.poll(() => sent).toEqual([{ method: "POST", path: `/runs/${OTHER_RUN}/pause` }]);
   });
+
+  it("keeps the refusal of an action in sight when the list it came from is read again empty", async () => {
+    answers = {
+      cancel: {
+        status: 409,
+        body: { statusCode: 409, message: "The run is completed: it cannot be cancelled" },
+      },
+    };
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/runs", () =>
+        HttpResponse.json(sent.length > 0 ? { runs: [], next: null } : runs),
+      ),
+    );
+    const screen = await renderApp("/projects/boutique/environments/local/runs");
+
+    await screen.getByRole("button", { name: `Actions sur le run ${OTHER_RUN}` }).click();
+    await screen.getByRole("menu").getByRole("menuitem", { name: "Annuler le run" }).click();
+    await screen.getByRole("alertdialog").getByRole("button", { name: "Annuler le run" }).click();
+
+    await expect.poll(() => sent).toHaveLength(1);
+    // The list read again after the action, empty now.
+    await expect.element(screen.getByText(/Aucun run pour l'instant/)).toBeVisible();
+    await expect
+      .element(screen.getByRole("alertdialog").getByRole("alert"))
+      .toHaveTextContent("Ce run est « Terminé » : il ne s'annule plus.");
+  });
+
+  it("never offers again a relaunch that got no answer: it may have made its run", async () => {
+    runAs("completed");
+    answers = {
+      relaunch: { status: 502, body: { problem: "unreachable", message: "No answer" } },
+    };
+    const screen = await renderApp(runPage("local"));
+
+    await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+
+    const dialog = screen.getByRole("dialog");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "API principale n'a pas répondu : le nouveau run a peut-être été créé. Regardez la liste des runs avant de relancer.",
+      );
+    expect(dialog.getByRole("button", { name: /de nouveau/ }).query()).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
 });
 
 describe("cutting a workflow", () => {
@@ -320,5 +365,15 @@ describe("the rules of the actions", () => {
     expect(
       actionFailure(error, { name: "API principale" }, { name: "Local", readByBrowser: false }),
     ).toBe(said);
+  });
+
+  it("says a key refused on Local as the test mode does: link the local project again", () => {
+    const error = Object.assign(new Error("refused"), {
+      status: 502,
+      info: { problem: "refused" },
+    });
+    expect(
+      actionFailure(error, { name: "API principale" }, { name: "Local", readByBrowser: true }),
+    ).toBe("API principale refuse la clé de ce navigateur : reliez votre projet local de nouveau.");
   });
 });

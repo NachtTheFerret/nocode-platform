@@ -27,6 +27,7 @@ import {
   type Action,
   actingApplication,
   actionFailure,
+  mayHaveBeenMade,
   actionsOf,
   confirmationOf,
   rereadAfterAction,
@@ -68,6 +69,8 @@ interface Asked {
   applicationId: string;
   /** Why the last try failed: a dialog that opened without asking shows it. */
   failure?: string;
+  /** The last try may have been made: it is not offered again. */
+  final?: boolean;
 }
 
 /**
@@ -149,9 +152,14 @@ export function useOperatorActions({
       const url = environment.deployments.find(
         (item) => item.applicationId === next.applicationId,
       )?.url;
+      const final = mayHaveBeenMade(next.action, error);
+      const name = application?.name ?? "L'API";
       setAsked({
         ...next,
-        failure: actionFailure(error, { name: application?.name ?? "L'API", url }, environment),
+        failure: final
+          ? `${name} n'a pas répondu : le nouveau run a peut-être été créé. Regardez la liste des runs avant de relancer.`
+          : actionFailure(error, { name, url }, environment),
+        final,
       });
       setOpen(true);
     } finally {
@@ -187,7 +195,7 @@ export function useOperatorActions({
       environment={environment}
       named={confirmationOf(asked.action, environment) === "named"}
       busy={busy}
-      onConfirm={() => void run({ ...asked, failure: undefined })}
+      onConfirm={() => void run({ ...asked, failure: undefined, final: undefined })}
     />
   );
 
@@ -239,9 +247,11 @@ function ActionDialog({
       setTyped("");
     }
   }
-  const { action, target, failure } = asked;
+  const { action, target, failure, final } = asked;
   const about = ACTIONS[action];
-  const exact = !named || typed === environment.name;
+  // Nothing to confirm for an action that is not offered again.
+  const asking = named && !final;
+  const exact = !asking || typed === environment.name;
   return (
     <DialogShell
       alert={about.destructive}
@@ -272,7 +282,7 @@ function ActionDialog({
           </p>
         </div>
         <Dialog.Description className="text-sm">{about.does}</Dialog.Description>
-        {named && (
+        {asking && (
           <Field>
             <FieldLabel htmlFor={`${id}-name`}>
               {/* One run of text: the label lays its children out as flex items. */}
@@ -302,14 +312,16 @@ function ActionDialog({
           <Dialog.Close render={<Button variant="ghost" />} disabled={busy}>
             Retour
           </Dialog.Close>
-          <Button
-            type="submit"
-            variant={about.destructive ? "destructive" : "default"}
-            className={about.destructive ? onDialog : undefined}
-            disabled={!exact || busy}
-          >
-            {failure === undefined ? about.label : `${about.label} de nouveau`}
-          </Button>
+          {!final && (
+            <Button
+              type="submit"
+              variant={about.destructive ? "destructive" : "default"}
+              className={about.destructive ? onDialog : undefined}
+              disabled={!exact || busy}
+            >
+              {failure === undefined ? about.label : `${about.label} de nouveau`}
+            </Button>
+          )}
         </div>
         {!exact && (
           <p className="text-xs text-muted-foreground">

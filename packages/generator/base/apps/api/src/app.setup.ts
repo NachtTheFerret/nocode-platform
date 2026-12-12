@@ -4,6 +4,7 @@ import { Logger } from "nestjs-pino";
 import type { z } from "zod";
 import { createSchema } from "zod-openapi";
 
+import { RUN_ACTIONS } from "#src/admin/actions.controller";
 import { DATA_WRITES } from "#src/admin/data.controller";
 import { localCors } from "#src/admin/local";
 import { recordRequests } from "#src/admin/metrics";
@@ -30,9 +31,11 @@ export function configureApp(app: INestApplication) {
   // the app (revision 9).
   app.use(recordRequests());
   app.useSecurityHeaders();
-  // In development, the test mode and the data of the console write from its own site, behind
-  // the key.
-  app.enableCsrfProtection(development ? { exclude: [...TEST_WRITES, ...DATA_WRITES] } : {});
+  // In development, the test mode, the data and the actions of the console write from its own
+  // site, behind the key.
+  app.enableCsrfProtection(
+    development ? { exclude: [...TEST_WRITES, ...DATA_WRITES, ...RUN_ACTIONS] } : {},
+  );
   return app;
 }
 

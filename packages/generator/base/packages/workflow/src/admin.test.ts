@@ -51,7 +51,7 @@ describe("the reads of the admin API", () => {
     expect(meta).toEqual({
       api: "admin",
       version: 1,
-      revision: 9,
+      revision: 10,
       features: [
         "meta",
         "workflows.counts",
@@ -71,6 +71,7 @@ describe("the reads of the admin API", () => {
         "metrics",
         "logs",
         "meta.instance",
+        "actions",
       ],
       limits: { runs: 100, steps: MAX_STEPS },
       now: expect.any(Date),
@@ -80,7 +81,7 @@ describe("the reads of the admin API", () => {
       startedAt: expect.any(Date),
       instance: { id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     });
-    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([9, 18]);
+    expect([ADMIN_REVISION, ADMIN_FEATURES.length]).toEqual([10, 19]);
     // The process the app gives, as its telemetry names it: its id and its start.
     const instance = { id: "instance-1", startedAt: new Date("2026-01-02T03:04:05.000Z") };
     expect(await adminOf(t.db, { app: { id: "shipping" }, instance }).meta()).toMatchObject({

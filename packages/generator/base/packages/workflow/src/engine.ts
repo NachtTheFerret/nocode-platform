@@ -6,12 +6,12 @@ import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 
 import { BackgroundLoop } from "./background-loop";
-import { encode } from "./codec";
+import { decode, encode } from "./codec";
 import { Dispatcher } from "./dispatcher";
 import type { Faults } from "./faults";
 import { createRegistry, type EventDefinition, type WorkflowDefinition } from "./registry";
 import { executeRun, type RunnerDeps } from "./runner";
-import { Store } from "./store";
+import { type RunRow, Store } from "./store";
 import { runSync } from "./sync-context";
 import type { TestTools } from "./test-tools";
 import { createWakeQueue, wakeJobOf, type WakeUp } from "./wake";
@@ -67,6 +67,8 @@ export type ExecutionOutcome =
   | "failed"
   /** Asleep or waiting, with the lease given back. */
   | "suspended"
+  /** Paused or cancelled from the admin API: stopped before a step, the lease given back. */
+  | "stopped"
   /** The lease was lost during the execution: its writes were rejected. */
   | "lease-lost"
   /** A crash, simulated, or the database gone: the lease stays until it expires. */
@@ -84,12 +86,54 @@ export interface EngineTestMode {
   advance(runId: string): Promise<boolean>;
 }
 
+/**
+ * Why an action of the admin API on a run does not happen, in English as its other answers: 404
+ * for a run, or a workflow, of another app; 409 for one the action does not apply to.
+ */
+export class RunActionError extends Error {
+  // Not a parameter property: Node runs this code as it is, its types stripped only.
+  readonly status: 404 | 409;
+
+  constructor(status: 404 | 409, message: string) {
+    super(message);
+    this.name = "RunActionError";
+    this.status = status;
+  }
+}
+
+/** A run as an action leaves it: `stopping` while its step in flight finishes. */
+export interface RunActed {
+  status: RunRow["status"];
+  stopping: boolean;
+}
+
+/**
+ * What the operator does to the runs of this engine's workflows from the admin API.
+ * An action already done changes nothing, and gives the run as it is. Each throws a
+ * RunActionError where it does not apply.
+ */
+export interface EngineActions {
+  /** Nothing is undone. A run in flight finishes its step first. */
+  cancel(runId: string): Promise<RunActed>;
+  /** A run in flight finishes its step first. */
+  pause(runId: string): Promise<RunActed>;
+  /** A run stopped at a breakpoint of the test mode goes past it, as the test mode lets it go on. */
+  resume(runId: string): Promise<RunActed>;
+  /** A failed run, from its step that failed, with all its attempts. */
+  retry(runId: string): Promise<RunActed>;
+  /** A new run of its workflow, at its current version, with the same input. Gives its id. */
+  relaunch(runId: string): Promise<string>;
+  /** Cuts a workflow, or lets it take new runs again. Not a workflow of a route. */
+  setEnabled(slug: string, enabled: boolean): Promise<boolean>;
+}
+
 export interface Engine {
   readonly workerId: string;
   /** Whether a run is of a workflow, at a version, that this engine has the code for. */
   owns(runId: string): Promise<boolean>;
   /** The tools of the test mode, when the engine was made with them. */
   readonly test?: EngineTestMode;
+  readonly actions: EngineActions;
   /** Records the workflows and the events of the code. Safe to run from several processes. */
   sync(): Promise<void>;
   start(roles?: EngineRoles): Promise<void>;
@@ -241,10 +285,129 @@ export function createEngine(options: EngineOptions): Engine {
     },
   };
 
+  async function trigger(slug: string, input: unknown, idempotencyKey?: string) {
+    registry.latest(slug).input.parse(input);
+    const wakeUp = await store.createRun(slug, encode(input), idempotencyKey);
+    await faults?.at({ point: "before-enqueue", runId: wakeUp.runId });
+    await wake([wakeUp]);
+    return wakeUp.runId;
+  }
+
+  /** A run of a workflow of this engine, whatever its version: what an action may touch. */
+  async function ownRun(runId: string) {
+    const identity = await store.workflowOf(runId);
+    if (!identity || !workflows.some((workflow) => workflow.slug === identity.slug)) {
+      throw new RunActionError(404, "No run of a workflow of this app with this id");
+    }
+    return identity;
+  }
+
+  /** The run an action did not change: as it is if that is what was asked, refused otherwise. */
+  async function asIs(
+    runId: string,
+    wanted: RunRow["status"],
+    refusal: (status: string) => string,
+  ) {
+    const state = await store.runState(runId);
+    if (!state) {
+      throw new RunActionError(404, "No run of a workflow of this app with this id");
+    }
+    if (state.status !== wanted) {
+      throw new RunActionError(409, refusal(state.status));
+    }
+    return state;
+  }
+
+  const actions: EngineActions = {
+    async cancel(runId) {
+      await ownRun(runId);
+      return (
+        (await store.cancelRun(runId)) ??
+        asIs(runId, "cancelled", (status) => `The run is ${status}: it cannot be cancelled`)
+      );
+    },
+
+    async pause(runId) {
+      await ownRun(runId);
+      return (
+        (await store.pauseRun(runId)) ??
+        asIs(runId, "paused", (status) => `The run is ${status}: it cannot be paused`)
+      );
+    },
+
+    async resume(runId) {
+      await ownRun(runId);
+      if (test && (await test.resume(runId))) {
+        return { status: "pending", stopping: false };
+      }
+      const resumed = await store.resumeRun(runId);
+      if (!resumed) {
+        const state = await store.runState(runId);
+        throw new RunActionError(409, `The run is ${state?.status ?? "gone"}, not paused`);
+      }
+      if (resumed.status === "pending") {
+        await wake([{ runId, dueAt: resumed.dueAt }]);
+      }
+      return { status: resumed.status, stopping: resumed.stopping };
+    },
+
+    async retry(runId) {
+      const { slug, version } = await ownRun(runId);
+      if (!registry.workflow(slug, version)) {
+        throw new RunActionError(
+          409,
+          `This app no longer has the code of version ${version} of ${slug}: relaunch the run`,
+        );
+      }
+      const retried = await store.retryRun(runId);
+      if (retried === "handled") {
+        throw new RunActionError(
+          409,
+          "The run handled its failure (a catch, a finally or a compensation ran): relaunch it",
+        );
+      }
+      if (retried === "not-failed") {
+        const state = await store.runState(runId);
+        throw new RunActionError(
+          409,
+          `The run is ${state?.status ?? "gone"}: only a failed run is retried`,
+        );
+      }
+      await wake([retried]);
+      return { status: "pending", stopping: false };
+    },
+
+    async relaunch(runId) {
+      const { slug } = await ownRun(runId);
+      if ((await store.workflowEnabled(slug)) === false) {
+        throw new RunActionError(409, `The workflow ${slug} is disabled`);
+      }
+      return trigger(slug, decode(await store.inputOf(runId)));
+    },
+
+    async setEnabled(slug, enabled) {
+      if (!workflows.some((workflow) => workflow.slug === slug)) {
+        throw new RunActionError(404, `This app runs no workflow ${slug}`);
+      }
+      if (registry.latest(slug).trigger.type === "http") {
+        throw new RunActionError(
+          409,
+          `${slug} runs in the requests of its route, and is not disabled: remove its route`,
+        );
+      }
+      const set = await store.setEnabled(slug, enabled);
+      if (set === undefined) {
+        throw new RunActionError(404, `This app runs no workflow ${slug}`);
+      }
+      return set;
+    },
+  };
+
   return {
     workerId,
     owns,
     ...(test && { test }),
+    actions,
 
     sync: () => store.sync(workflows, events),
 
@@ -279,13 +442,8 @@ export function createEngine(options: EngineOptions): Engine {
       outages.dispose();
     },
 
-    async trigger(slug, input, triggerOptions = {}) {
-      registry.latest(slug).input.parse(input);
-      const wakeUp = await store.createRun(slug, encode(input), triggerOptions.idempotencyKey);
-      await faults?.at({ point: "before-enqueue", runId: wakeUp.runId });
-      await wake([wakeUp]);
-      return wakeUp.runId;
-    },
+    trigger: (slug, input, triggerOptions = {}) =>
+      trigger(slug, input, triggerOptions.idempotencyKey),
 
     // Async: a payload the schema refuses must reject, not throw at the call.
     async emit(event, payload) {

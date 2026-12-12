@@ -23,6 +23,8 @@ import {
   adminMetricsSchema,
   adminRowSchema,
   adminRowsSchema,
+  adminRunActedSchema,
+  adminRunRelaunchedSchema,
   adminRunSchema,
   adminRunFacetsSchema,
   adminRunStatsSchema,
@@ -34,6 +36,7 @@ import {
   adminTestBreakpointsSchema,
   adminTestCreatedSchema,
   adminTestEmissionsSchema,
+  adminWorkflowEnabledSchema,
   adminWorkflowsSchema,
 } from "#src/admin/contract";
 import { DB } from "#src/database";
@@ -308,7 +311,7 @@ describe("the admin API, as the platform reads it", () => {
     const engine = adminEngineSchema.parse((await get("/admin/v1/engine")).body);
     const run = adminRunSchema.parse((await get(`/admin/v1/runs/${runId}`)).body);
 
-    expect(meta.revision).toBe(9);
+    expect(meta.revision).toBe(10);
     expect(meta.features).toEqual([...ADMIN_FEATURES]);
     expect(meta.app).toEqual({ id: IDENTITY.id });
     // The project of check-project runs on a branch, or a commit checked out: never a production.
@@ -407,5 +410,41 @@ describe("the admin API, as the platform reads it", () => {
         module: null,
       }),
     );
+  });
+
+  it("acts on the runs and the workflows in the shape the console reads (revision 10)", async () => {
+    const send = (method: "put" | "post", path: string, body: object = {}) =>
+      asAdmin(app, method, path).send(body);
+    const engine = app.get<Engine>(ENGINE);
+    const id = await engine.trigger("contract-probe", { order: 41 });
+
+    const paused = adminRunActedSchema.parse(
+      (await send("post", `/admin/v1/runs/${id}/pause`).expect(200)).body,
+    );
+    expect(paused).toEqual({ id, status: "paused", stopping: false });
+    const resumed = adminRunActedSchema.parse(
+      (await send("post", `/admin/v1/runs/${id}/resume`).expect(200)).body,
+    );
+    expect(resumed.status).toBe("pending");
+    const relaunched = adminRunRelaunchedSchema.parse(
+      (await send("post", `/admin/v1/runs/${id}/relaunch`).expect(201)).body,
+    );
+    expect(relaunched.id).not.toBe(id);
+    for (const run of [id, relaunched.id]) {
+      const cancelled = adminRunActedSchema.parse(
+        (await send("post", `/admin/v1/runs/${run}/cancel`).expect(200)).body,
+      );
+      expect(cancelled.status).toBe("cancelled");
+    }
+
+    const cut = adminWorkflowEnabledSchema.parse(
+      (
+        await send("put", "/admin/v1/workflows/contract-probe/enabled", {
+          enabled: false,
+        }).expect(200)
+      ).body,
+    );
+    expect(cut).toEqual({ slug: "contract-probe", enabled: false });
+    await send("put", "/admin/v1/workflows/contract-probe/enabled", { enabled: true }).expect(200);
   });
 });

@@ -24,6 +24,7 @@ import { lookOf, StateDisc, type useEnvironmentHealth } from "#src/components/si
 import { Time } from "#src/components/time";
 import { Select } from "#src/components/ui/select";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
+import { ACTIVE } from "#src/components/workflow-view";
 import { useRunsOfTheDay } from "#src/lib/day-stats";
 import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
@@ -37,8 +38,8 @@ import {
 import { PROBLEM } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
-/** The statuses of a run not finished, as the overview counts them. */
-const UNFINISHED = ["pending", "running", "sleeping", "waiting"] as const;
+/** The statuses of a run not finished, as the overview counts them: a paused one is not finished. */
+const UNFINISHED = ACTIVE;
 
 const percents = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 1 });
 
@@ -66,7 +67,7 @@ export function Monitoring({
     <>
       <Applications project={project} environment={environment} place={place} health={health} />
       {up && <Now place={place} up={up} />}
-      <RunsOfTheDay place={place} up={up} none={none} />
+      <RunsOfTheDay place={place} up={up} none={none} health={health} />
       <OfAnApi project={project} environment={environment} place={place} health={health} />
     </>
   );
@@ -282,10 +283,12 @@ function RunsOfTheDay({
   place,
   up,
   none,
+  health,
 }: {
   place: EnvironmentPlace;
   up: UpState | undefined;
   none: boolean;
+  health: ReturnType<typeof useEnvironmentHealth>;
 }) {
   const counted = up !== undefined && up.revision >= STATS_REVISION;
   const { day, from } = useRunsOfTheDay(place, counted);
@@ -293,6 +296,13 @@ function RunsOfTheDay({
     <p className="p-4 text-sm text-muted-foreground">
       Aucune API déployée : pas de runs à compter.
     </p>
+  ) : !up && health.isError ? (
+    // Not checked now: the panel of the applications offers to check again.
+    <p className="p-4 text-sm text-muted-foreground">{UNVERIFIED}.</p>
+  ) : !up && health.data === undefined ? (
+    <div className="p-4">
+      <Loading>Vérification de l'environnement…</Loading>
+    </div>
   ) : !up ? (
     <p className="p-4 text-sm text-muted-foreground">
       Aucune API ne répond : les runs ne se lisent pas.
@@ -316,9 +326,14 @@ function RunsOfTheDay({
       </Panel>
       <Panel title="Échecs par workflow, 24 h" icon={CircleX}>
         {unavailable ?? (
-          <PanelQuery query={day} loading="Lecture des échecs…" ghost={NO_RUN_STATS}>
-            {(data) => <FailuresByWorkflow place={place} data={data} from={data.from ?? from} />}
-          </PanelQuery>
+          <>
+            <StaleNotice query={day} className="px-4 pt-3">
+              Les échecs n'ont pas pu être relus : ils sont montrés tels qu'ils étaient.
+            </StaleNotice>
+            <PanelQuery query={day} loading="Lecture des échecs…" ghost={NO_RUN_STATS}>
+              {(data) => <FailuresByWorkflow place={place} data={data} from={data.from ?? from} />}
+            </PanelQuery>
+          </>
         )}
       </Panel>
     </>

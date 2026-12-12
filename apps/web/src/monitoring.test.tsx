@@ -1,5 +1,5 @@
 import "./styles.css";
-import { HttpResponse, http } from "msw";
+import { delay, HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser } from "vitest/browser";
 
@@ -18,6 +18,7 @@ import type {
   EnvironmentHealth,
   Project,
 } from "#src/api/generated/api.schemas";
+import { UNVERIFIED } from "#src/lib/environment";
 import { PREFERENCES_KEY } from "#src/lib/preferences";
 import { health, LOCAL, MAIN_API, PRODUCTION, project } from "#src/test-fixtures";
 import { mockApi, renderApp } from "#src/testing";
@@ -77,7 +78,7 @@ const counted: EnvironmentHealth = {
   environment: {
     ...up,
     revision: 8,
-    runs: { pending: 1, running: 2, sleeping: 3, waiting: 4, failed: 9 },
+    runs: { pending: 1, running: 2, sleeping: 3, waiting: 4, paused: 2, failed: 9 },
     overdue: { runs: 2, oldest: "2026-11-10T08:00:00.000Z", workflows: [] },
     lastFailedAt: "2026-11-10T09:00:00.000Z",
   },
@@ -280,9 +281,10 @@ describe("the monitoring of an environment", () => {
     const screen = await renderApp(pageOf("local"));
     const now = panelOf(screen, "En ce moment");
 
-    const unfinished = now.getByRole("link", { name: "10 runs pas finis" });
-    await expect.element(unfinished).toHaveTextContent("10");
-    expect(searchOf(unfinished).get("status")).toBe("pending,running,sleeping,waiting");
+    // A paused run is not finished: counted, and in the runs it leads to.
+    const unfinished = now.getByRole("link", { name: "12 runs pas finis" });
+    await expect.element(unfinished).toHaveTextContent("12");
+    expect(searchOf(unfinished).get("status")).toBe("pending,running,sleeping,waiting,paused");
     await expect
       .element(now.getByRole("link", { name: "2 runs en retard" }))
       .toHaveAttribute("href", "/projects/boutique/environments/local/workflows?show=late");
@@ -346,6 +348,30 @@ describe("the monitoring of an environment", () => {
       status: "failed",
       since: FROM,
     });
+  });
+
+  it("keeps the failures it read when a reading again fails, and says they are old", async () => {
+    const screen = await renderApp(pageOf("local"));
+    const failures = panelOf(screen, "Échecs par workflow, 24 h");
+    await expect.element(failures.getByRole("link", { name: /^7 échecs/ })).toBeVisible();
+
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/stats/runs", () =>
+        HttpResponse.json({ message: "down" }, { status: 500 }),
+      ),
+    );
+    await screen.queryClient.refetchQueries({
+      predicate: (query) => String(query.queryKey[0]).includes("/stats/runs"),
+    });
+
+    await expect
+      .element(
+        failures.getByText(
+          /Les échecs n.ont pas pu être relus : ils sont montrés tels qu.ils étaient/,
+        ),
+      )
+      .toBeVisible();
+    await expect.element(failures.getByRole("link", { name: /^7 échecs/ })).toBeVisible();
   });
 
   it("says a day with no run", async () => {
@@ -432,6 +458,26 @@ describe("the monitoring of an environment", () => {
     await expect
       .element(panelOf(screen, "Applications").getByRole("button", { name: "Réessayer" }))
       .toBeVisible();
+    // Not checked is not « no API answers »: the runs are not read, and why.
+    for (const title of ["Runs par heure, 24 h", "Échecs par workflow, 24 h"]) {
+      await expect.element(panelOf(screen, title).getByText(`${UNVERIFIED}.`)).toBeVisible();
+      expect(
+        panelOf(screen, title)
+          .getByText(/Aucune API ne répond/)
+          .query(),
+      ).toBeNull();
+    }
+  });
+
+  it("says the check is on its way, not that no API answers, while it has not answered", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/environments/:environmentId/health", () => delay("infinite")),
+    );
+    const screen = await renderApp(pageOf("local"));
+
+    const runs = panelOf(screen, "Runs par heure, 24 h");
+    await expect.element(runs.getByText("Vérification de l'environnement…")).toBeVisible();
+    expect(runs.getByText(/Aucune API ne répond/).query()).toBeNull();
   });
 
   it("has its place in the console of the sidebar, after the dashboard, current on its page", async () => {

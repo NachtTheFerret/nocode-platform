@@ -34,6 +34,7 @@ import {
   servesActions,
   stillStopping,
 } from "#src/lib/run-actions";
+import { problemOf } from "#src/lib/runs";
 
 /** What an action is about: a run of a workflow, or the workflow itself. */
 export interface ActionTarget {
@@ -157,7 +158,7 @@ export function useOperatorActions({
       setAsked({
         ...next,
         failure: final
-          ? `${name} n'a pas répondu : le nouveau run a peut-être été créé. Regardez la liste des runs avant de relancer.`
+          ? `${name} ${problemOf(error) === "unreachable" ? "n'a pas répondu" : "n'a pas confirmé la relance"} : le nouveau run a peut-être été créé. Regardez la liste des runs avant de relancer.`
           : actionFailure(error, { name, url }, environment),
         final,
       });

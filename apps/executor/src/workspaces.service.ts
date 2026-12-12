@@ -841,17 +841,22 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   /**
    * Stops the Dev of a project and removes it: its configuration and its applications at once,
    * then its folders, its database and its Valkey user after the job running, which still uses
-   * them. A deploy asked for afterwards comes after that.
+   * them. A deploy asked for afterwards comes after that. Those stay marked to drop until they
+   * are: a drop that fails is tried again by the next deploy or the deletion of the project.
    */
   async deleteDev(projectId: string) {
     const id = validProjectId(projectId);
     await this.devStore.update(async () => {
       if (!(await this.hasDev(id))) throw new NotFound("This project has no Dev", "no_dev");
+      await this.devStore.markTeardown(id);
       await this.devStore.remove(id);
     });
     await this.stopDevApps(id);
     void this.locks
-      .run(`${id}#work`, () => this.teardownDev(id))
+      .run(`${id}#work`, async () => {
+        await this.teardownDev(id);
+        await this.devStore.clearTeardown(id);
+      })
       .catch((error: unknown) =>
         this.logger.warn(`The Dev of ${id} is not all removed: ${(error as Error).message}`),
       );
@@ -866,15 +871,19 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
-  /** The Dev of a project that is deleted: its configuration, then all the rest. */
+  /**
+   * The Dev of a project that is deleted: all it holds, then its configuration. In that order: a
+   * drop that fails keeps the configuration, and the deletion tried again drops it then. The
+   * deletion holds the work of the project: no deploy comes in between.
+   */
   private async removeDev(projectId: string) {
-    const had = await this.devStore.update(async () => {
-      const had = await this.hasDev(projectId);
-      await this.devStore.remove(projectId);
-      return had;
-    });
+    const had = (await this.hasDev(projectId)) || (await this.devStore.teardownPending(projectId));
     if (had) await this.teardownDev(projectId);
     else await this.stopDevApps(projectId);
+    await this.devStore.update(async () => {
+      await this.devStore.remove(projectId);
+      await this.devStore.clearTeardown(projectId);
+    });
   }
 
   /** What a Dev leaves once its configuration is gone: its applications, bases and folders. */
@@ -932,6 +941,11 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
               ),
       database: async () => {
         const name = projectUser(projectId);
+        // A Dev removed whose drop failed: its old rows and keys go first, the new one starts empty.
+        if (this.devBackends.available && (await this.devStore.teardownPending(projectId))) {
+          await this.devBackends.drop(name);
+          await this.devStore.clearTeardown(projectId);
+        }
         await this.devBackends.ensure(name, {
           database: built.databasePassword,
           valkey: built.valkeyPassword,

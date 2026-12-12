@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Locks } from "#src/locks";
@@ -122,6 +122,29 @@ export class DevStore {
 
   async remove(projectId: string) {
     await rm(this.path(projectId), { force: true });
+  }
+
+  /**
+   * Marks the database and the Valkey user of a removed Dev as still to drop, until they are: a
+   * drop that failed is tried again by the next deploy or the deletion of the project, which the
+   * configuration gone would no longer tell.
+   */
+  async markTeardown(projectId: string) {
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    await writeFile(`${this.path(projectId)}.teardown`, "", { mode: 0o600 });
+  }
+
+  async teardownPending(projectId: string) {
+    try {
+      await stat(`${this.path(projectId)}.teardown`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async clearTeardown(projectId: string) {
+    await rm(`${this.path(projectId)}.teardown`, { force: true });
   }
 
   /**

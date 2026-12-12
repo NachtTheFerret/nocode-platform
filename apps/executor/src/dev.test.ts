@@ -11,7 +11,7 @@ import { Test } from "@nestjs/testing";
 import { Redis } from "ioredis";
 import pg from "pg";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AppModule } from "#src/app.module";
 import { configureApp } from "#src/app.setup";
@@ -757,6 +757,47 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
     } finally {
       await call("delete", `/v1/projects/${id}/dev`).expect(204);
     }
+  });
+
+  /** A Dev on record, and its bases, whose next drop fails once: its Postgres down a moment. */
+  async function devOnRecord(id: string) {
+    const service = app.get(WorkspacesService) as unknown as {
+      devStore: { write(id: string, config: DevConfig): Promise<void> };
+      devBackends: { drop(name: string): Promise<void> };
+    };
+    await service.devStore.write(id, {
+      branch: "dev",
+      apps: [],
+      databasePassword: "1".repeat(48),
+      valkeyPassword: "2".repeat(48),
+      slot: null,
+      commit: null,
+    });
+    const drop = vi.spyOn(service.devBackends, "drop");
+    drop.mockRejectedValueOnce(new Error("Postgres is down"));
+    onTestFinished(() => drop.mockRestore());
+    return drop;
+  }
+
+  it("drops the bases of a Dev when its project's deletion is tried again after a drop that failed", async () => {
+    const { id } = await project();
+    const drop = await devOnRecord(id);
+
+    await call("delete", `/v1/projects/${id}/workspace`).expect(500);
+    await call("delete", `/v1/projects/${id}/workspace`).expect(204);
+    expect(drop.mock.calls).toEqual([[projectUser(id)], [projectUser(id)]]);
+  });
+
+  it("drops the bases of a Dev removed whose drop failed once its project is deleted", async () => {
+    const { id } = await project();
+    const drop = await devOnRecord(id);
+
+    await call("delete", `/v1/projects/${id}/dev`).expect(204);
+    await vi.waitFor(() => expect(drop).toHaveBeenCalledOnce());
+    // The Dev is gone for the console, its bases still marked to drop.
+    await call("get", `/v1/projects/${id}/dev`).expect(404);
+    await call("delete", `/v1/projects/${id}/workspace`).expect(204);
+    expect(drop.mock.calls).toEqual([[projectUser(id)], [projectUser(id)]]);
   });
 
   it("removes a Dev at once while a job runs, and deploys it again after", async () => {

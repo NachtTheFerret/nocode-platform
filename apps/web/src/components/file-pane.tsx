@@ -265,7 +265,6 @@ export function FilePane({
       },
     },
   );
-  const [typed, setTyped] = useState<string>();
   // The bytes an image was replaced by, in base64, drawn until the draft that holds them is read.
   const [replaced, setReplaced] = useState<string>();
   // Why a give up failed, or the save a merge makes first; a save that failed says it through the
@@ -280,6 +279,9 @@ export function FilePane({
   const [queued, setQueued] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
   const queue = draftQueue(project.id, branch, path);
+  // Opened again while a save of it waits, or is to be tried again: from its text, not from the
+  // server's draft, which lacks it and which the next keystroke would save over it.
+  const [typed, setTyped] = useState<string | undefined>(queue.unsavedText);
   const save = useSyncExternalStore(queue.subscribe, queue.read);
   // When a save the tool did not answer is tried again: what is typed stays in the page meanwhile.
   const retryAt = save.state === "failed" ? save.retryAt : undefined;
@@ -409,7 +411,7 @@ export function FilePane({
     editor: handle,
     readOnly,
     locked: mergeLocked,
-    saveDetached: (text) => queue.save(latest.current.persist(text)),
+    saveDetached: (text) => queue.save(latest.current.persist(text), text),
   });
   const { chosen } = visual;
   // Go to a definition, find the references, rename, format (F-code-outils, F-raccourcis).
@@ -807,7 +809,9 @@ export function FilePane({
   useEffect(
     () => () => {
       clearTimeout(timer.current);
-      if (pending.current !== undefined) queue.save(latest.current.persist(pending.current));
+      if (pending.current !== undefined) {
+        queue.save(latest.current.persist(pending.current), pending.current);
+      }
     },
     [queue],
   );
@@ -844,7 +848,7 @@ export function FilePane({
     timer.current = setTimeout(() => {
       pending.current = undefined;
       setQueued(false);
-      queue.save(persist(text));
+      queue.save(persist(text), text);
     }, SAVE_DELAY_MS);
   };
 
@@ -859,7 +863,7 @@ export function FilePane({
     clearTimeout(timer.current);
     pending.current = undefined;
     setQueued(false);
-    queue.save(persist(waiting));
+    queue.save(persist(waiting), waiting);
   });
 
   /** What waits to be saved is dropped: it goes with the draft, or was typed before a merge. */

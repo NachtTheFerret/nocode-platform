@@ -1158,6 +1158,48 @@ describe("the drafts of the editor", () => {
     await expect.poll(leaving).toBe(false);
   });
 
+  it("shows what waits to be tried again in a file opened again, and keeps it with what is typed next", async () => {
+    resetDrafts();
+    let down = true;
+    worker.use(
+      http.put("*/projects/:projectId/repository/drafts", () =>
+        down
+          ? HttpResponse.json(
+              { statusCode: 503, problem: "executor_unavailable", message: "Down" },
+              { status: 503 },
+            )
+          : undefined,
+      ),
+    );
+    const screen = await renderApp(`${editor}?path=apps/api/app.module.ts`);
+    await expect.poll(editorText).toContain("AppModule");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("// premier");
+    await expect.element(screen.getByText(/^· nouvel essai dans [12] s$/)).toBeVisible();
+
+    // Another file, then back, while the save waits to be tried again.
+    const tree = screen.getByRole("tree");
+    await tree.getByRole("treeitem", { name: "package.json" }).click();
+    await expect.poll(editorText).not.toContain("AppModule");
+    // Leaving the file while its save waits: closing the tab still asks first.
+    const leaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leaving()).toBe(true);
+    await tree.getByRole("treeitem", { name: /^app\.module\.ts/ }).click();
+    await expect.poll(editorText).toContain("// premier");
+
+    down = false;
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("{End} // second");
+    await expect.element(screen.getByText("Brouillon enregistré"), { timeout: 5000 }).toBeVisible();
+    const content = (saves.at(-1) as { content: string }).content;
+    expect(content).toContain("// premier");
+    expect(content).toContain("// second");
+  });
+
   it("tries a save again at once with « Réessayer » or Ctrl S, each try that fails waiting longer", async () => {
     resetDrafts();
     let tries = 0;

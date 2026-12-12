@@ -16,6 +16,8 @@ type Job = () => Promise<unknown>;
 
 interface Waiting {
   job: Job;
+  /** The text a save writes, when it is a text: shown again by a pane that opens the file. */
+  text?: string | undefined;
   kind: "save" | "discard" | "merge";
   /** The save a merge makes first: the text waiting, or one that waits to be tried again. */
   before?: Job | undefined;
@@ -54,7 +56,11 @@ class DraftQueue {
   private state: DraftSaveState = IDLE;
   private locked = false;
   /** The save that failed unanswered, and the timer that tries it again. */
-  private retry: { job: Job; timer: ReturnType<typeof setTimeout> } | undefined;
+  private retry:
+    | { job: Job; text: string | undefined; timer: ReturnType<typeof setTimeout> }
+    | undefined;
+  /** The text of the save on its way, if it is a text. */
+  private sending: string | undefined;
   /** The tries that failed unanswered since the last save that landed. */
   private failures = 0;
   private readonly listeners = new Set<() => void>();
@@ -91,11 +97,27 @@ class DraftQueue {
    */
   readonly unsaved = () => this.retry !== undefined;
 
+  /**
+   * Whether a write is on its way, waits, or waits to be tried again: what closing the page would
+   * lose, whether a pane still shows the file or not.
+   */
+  readonly busy = () => this.running || this.waiting !== undefined || this.retry !== undefined;
+
+  /**
+   * The latest text not yet in the server's draft: the one waiting, the one on its way, or the one
+   * to try again. A pane that opens the file again starts from it: from the server's draft, the
+   * next keystroke would save a text without it.
+   */
+  readonly unsavedText = () =>
+    this.waiting?.kind === "save" && this.waiting.text !== undefined
+      ? this.waiting.text
+      : (this.sending ?? this.retry?.text);
+
   /** Tries at once the save that waits to be tried again, if there is one. */
   retryNow() {
     const retry = this.retry;
     if (retry === undefined) return;
-    this.push({ job: retry.job, kind: "save" });
+    this.push({ job: retry.job, text: retry.text, kind: "save" });
   }
 
   /** A merge is on its way: no pane of the file takes an edit, the one that merges or another. */
@@ -111,9 +133,12 @@ class DraftQueue {
     for (const listener of this.listeners) listener();
   }
 
-  /** Saves the latest text with `job`, after the write on its way, in place of the text waiting. */
-  save(job: Job) {
-    this.push({ job, kind: "save" });
+  /**
+   * Saves the latest text with `job`, after the write on its way, in place of the text waiting;
+   * `text` is that text, when the save writes one.
+   */
+  save(job: Job, text?: string) {
+    this.push({ job, text, kind: "save" });
   }
 
   /**
@@ -168,10 +193,11 @@ class DraftQueue {
     this.running = true;
     let outcome = IDLE;
     /** The save that failed last, to try again if the tool did not answer it. */
-    let failedSave: Job | undefined;
+    let failedSave: { job: Job; text: string | undefined } | undefined;
     while (this.waiting !== undefined) {
-      const { job, kind, before, settle, fail } = this.waiting;
+      const { job, text, kind, before, settle, fail } = this.waiting;
       this.waiting = undefined;
+      this.sending = kind === "save" ? text : undefined;
       // A merge after a save that failed would drop the text it held: refused with its error.
       if (kind === "merge" && outcome.state === "failed") {
         fail?.(outcome.error);
@@ -194,11 +220,12 @@ class DraftQueue {
         // A save that fails, alone or before a merge, says it, and is tried again if the tool did
         // not answer it. A discard or a merge that fails says it to whoever asked for it.
         outcome = saving === undefined ? IDLE : { state: "failed", error };
-        failedSave = saving;
+        failedSave = saving === undefined ? undefined : { job: saving, text: this.sending };
         fail?.(error);
       }
     }
     this.running = false;
+    this.sending = undefined;
     if (outcome.state === "failed" && failedSave !== undefined && unanswered(outcome.error)) {
       outcome = { ...outcome, retryAt: this.tryAgain(failedSave) };
     }
@@ -212,23 +239,46 @@ class DraftQueue {
     this.retry = undefined;
   }
 
-  /** Tries `job` again later, the longer the more tries failed; when, as a time of `Date.now()`. */
-  private tryAgain(job: Job) {
+  /** Tries a save again later, the longer the more tries failed; when, as a time of `Date.now()`. */
+  private tryAgain({ job, text }: { job: Job; text: string | undefined }) {
     const delay = RETRY_DELAYS_MS[Math.min(this.failures, RETRY_DELAYS_MS.length - 1)]!;
     this.failures += 1;
     const timer = setTimeout(() => {
       this.retry = undefined;
-      this.push({ job, kind: "save" });
+      this.push({ job, text, kind: "save" });
     }, delay);
-    this.retry = { job, timer };
+    this.retry = { job, text, timer };
     return Date.now() + delay;
   }
 
   private set(state: DraftSaveState) {
+    notifyBusy();
     if (state === this.state) return;
     this.state = state;
     for (const listener of this.listeners) listener();
   }
+}
+
+/** Whoever watches whether any draft has a write left: the hold on closing the page. */
+const busyListeners = new Set<() => void>();
+
+function notifyBusy() {
+  for (const listener of busyListeners) listener();
+}
+
+/** Watches {@link anyDraftUnsaved}, for `useSyncExternalStore`. */
+export function subscribeDraftsUnsaved(listener: () => void) {
+  busyListeners.add(listener);
+  return () => busyListeners.delete(listener);
+}
+
+/**
+ * Whether a draft of any file has a write on its way, waiting, or to try again: a file left in
+ * the editor still saves, and closing the page would lose it.
+ */
+export function anyDraftUnsaved() {
+  for (const queue of queues.values()) if (queue.busy()) return true;
+  return false;
 }
 
 /** The queues of the drafts, by file: few, one per file written in the life of the page. */

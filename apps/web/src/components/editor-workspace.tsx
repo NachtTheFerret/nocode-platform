@@ -1,7 +1,14 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useQueryClient } from "@tanstack/react-query";
 import { GitCommitHorizontal, Plus } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -36,8 +43,9 @@ import { IconButton } from "#src/components/ui/icon-button";
 import { TabList } from "#src/components/ui/page-tabs";
 import type { CodeTarget } from "#src/components/use-code-commands";
 import { LANGUAGE_IDS, useLanguageServer } from "#src/components/use-language-server";
-import { draftQueue } from "#src/lib/draft-queue";
+import { anyDraftUnsaved, draftQueue, subscribeDraftsUnsaved } from "#src/lib/draft-queue";
 import { folderOf, foldersAbove, languageOf } from "#src/lib/files";
+import { useHoldUnload } from "#src/lib/hold-unload";
 import { KEYMAP, useShortcut } from "#src/lib/keymap";
 import { rememberFile } from "#src/lib/preferences";
 
@@ -121,6 +129,9 @@ export function EditorWorkspace({
 }) {
   const drafts = useListDrafts(project.id, { branch }, { query: { staleTime: 10_000 } });
   const queryClient = useQueryClient();
+  // A file left while its save is on its way, waits or is to be tried again: its pane is gone,
+  // but closing the page would still lose it.
+  useHoldUnload(useSyncExternalStore(subscribeDraftsUnsaved, anyDraftUnsaved));
   // `apps` open from the start: the applications are what one comes to the editor for.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(["apps", ...(path ? foldersAbove(path) : [])]),

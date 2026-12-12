@@ -11,6 +11,10 @@ catalog:
   "@nestjs/swagger": ^12.1.0
   "@nestjs/terminus": ^12.1.0
   "@nestjs/testing": ^12.3.2
+  "@opentelemetry/api": ^1.10.0
+  "@opentelemetry/instrumentation-http": ^0.302.0
+  "@opentelemetry/instrumentation-pino": ^0.72.1
+  "@opentelemetry/sdk-node": ^0.302.0
   "@rspack/core": ^2.3.0
   "@t3-oss/env-core": ^0.13.11
   "@types/node": ^26.6.6
@@ -48,4 +52,7 @@ permissions:
   esbuild:
     build: false
   msgpackr-extract:
+    build: false
+  # Its script only warns a package that depends on it of the version scheme to use (OpenTelemetry).
+  protobufjs:
     build: false

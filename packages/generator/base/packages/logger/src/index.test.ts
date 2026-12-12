@@ -43,6 +43,23 @@ describe("createLoggerOptions", () => {
     expect(urlOf("/orders/1")).toBe("/orders/1");
   });
 
+  // OpenTelemetry and the collectors read an ISO 8601 time; a level they read as a number.
+  it("writes its time in ISO 8601, in UTC, and its level as a number", () => {
+    const line = logged((logger) => logger.info("started"));
+    expect(line.time).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(line.level).toBe(30);
+  });
+
+  it("leaves the health checks and the reads of the admin API out of the access log", () => {
+    const { ignore } = createLoggerOptions("info").autoLogging;
+    expect(ignore({ method: "GET", url: "/health" })).toBe(true);
+    expect(ignore({ method: "GET", url: "/admin/v1/logs?after=12" })).toBe(true);
+    // A write of the admin API is logged: it changes the data, or resets the base.
+    expect(ignore({ method: "POST", url: "/admin/v1/test/reset" })).toBe(false);
+    expect(ignore({ method: "GET", url: "/orders" })).toBe(false);
+    expect(ignore({ method: "GET", url: "/administrators" })).toBe(false);
+  });
+
   it("redacts the URL and the body of an HTTP error, and the client of a pg error", () => {
     const line = logged((logger) =>
       logger.error(

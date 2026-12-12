@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 
 import { type Json, readable } from "./codec";
@@ -30,9 +32,9 @@ export const MAX_RUNS = 100;
  * The revision of version 1 this engine serves. A revision only adds: a client reads `features`
  * before it asks for what an older project would not know, and would answer as if unasked.
  */
-export const ADMIN_REVISION = 8;
+export const ADMIN_REVISION = 9;
 
-/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7 and 8. */
+/** What each revision adds to the one before, by name: revision 1, then 2, 3, 4, 5, 6, 7, 8 and 9. */
 export const ADMIN_FEATURES = [
   "meta",
   "workflows.counts",
@@ -54,6 +56,11 @@ export const ADMIN_FEATURES = [
   "tables.values",
   // Revision 8: the statistics of the runs over a window (`/admin/v1/stats/*`).
   "stats",
+  // Revision 9: what the app measures of itself and the end of its log (`/admin/v1/metrics`,
+  // `/admin/v1/logs`), and which instance answers (`meta.instance`).
+  "metrics",
+  "logs",
+  "meta.instance",
 ] as const;
 
 /** Revision 8: the sizes of the buckets the statistics count in, in seconds. */
@@ -332,15 +339,21 @@ export function createAdmin(
     app,
     branch = null,
     test = false,
+    instance = { id: randomUUID(), startedAt: new Date() },
   }: {
     app: AdminApp;
     branch?: string | null;
     /** Whether the test mode is open: in development by default. */
     test?: boolean;
+    /**
+     * Revision 9: this process, as its telemetry names it (`service.instance.id`): several
+     * instances of one app each answer for themselves. When it started: a console of the test mode
+     * sends its breakpoints again after it.
+     */
+    instance?: { id: string; startedAt: Date };
   },
 ) {
-  // When this process started: a console of the test mode sends its breakpoints again after it.
-  const startedAt = new Date();
+  const { startedAt } = instance;
   return {
     /** What this admin API serves, for a client that reads projects of several revisions. */
     async meta() {
@@ -357,6 +370,7 @@ export function createAdmin(
         branch,
         test,
         startedAt,
+        instance: { id: instance.id },
       };
     },
 

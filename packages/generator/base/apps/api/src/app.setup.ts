@@ -6,6 +6,7 @@ import { createSchema } from "zod-openapi";
 
 import { DATA_WRITES } from "#src/admin/data.controller";
 import { localCors } from "#src/admin/local";
+import { recordRequests } from "#src/admin/metrics";
 import { TEST_WRITES } from "#src/admin/test.controller";
 import { type ApiEnv, ENV } from "#src/env";
 
@@ -25,6 +26,9 @@ export function configureApp(app: INestApplication) {
   const development = app.get<ApiEnv>(ENV).NODE_ENV !== "production";
   // Before every other rule: the console of the platform reads Local from a browser.
   if (development) app.use(localCors);
+  // Each request counted by its route as it ends: what the admin API says of the performance of
+  // the app (revision 9).
+  app.use(recordRequests());
   app.useSecurityHeaders();
   // In development, the test mode and the data of the console write from its own site, behind
   // the key.

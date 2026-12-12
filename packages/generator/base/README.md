@@ -33,6 +33,29 @@ pnpm turbo run lint typecheck test build
 
 La CI de GitHub fait la même chose à chaque push.
 
+## Journaux et traces
+
+Chaque API écrit une ligne JSON par événement sur la sortie standard (pino) : `level` en nombre,
+`time` en ISO 8601 UTC, `msg`. Chaque requête ouvre une trace OpenTelemetry (W3C Trace Context : un
+`traceparent` reçu est continué, les appels sortants le propagent), et chaque ligne écrite pendant
+une requête porte `trace_id`, `span_id` et `trace_flags`. `/health` et l'API d'administration
+n'ouvrent pas de trace.
+
+Rien ne part ailleurs tant qu'aucune variable `OTEL_*` ne le dit. Pour envoyer traces et journaux à
+un collecteur OTLP, dans le `.env` d'une API :
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+```
+
+`OTEL_SERVICE_NAME` (par défaut l'identifiant de l'application), `OTEL_RESOURCE_ATTRIBUTES`,
+`OTEL_TRACES_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER` et `OTEL_SDK_DISABLED`
+suivent la spécification. `src/telemetry.ts` démarre le SDK avant le reste de l'API : `src/main.ts`
+l'importe en premier, puis `src/server.ts`.
+
+L'API d'administration donne aussi ce que chaque API mesure d'elle-même depuis son démarrage
+(`/admin/v1/metrics`) et la fin de ses journaux (`/admin/v1/logs`), en mémoire.
+
 ## Organisation
 
 | Dossier                  | Contenu                                                                                                               |

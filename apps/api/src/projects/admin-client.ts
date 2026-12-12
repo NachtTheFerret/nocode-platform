@@ -207,4 +207,20 @@ export class AdminClient implements OnApplicationShutdown {
       throw httpErrorOf(error);
     }
   }
+
+  /**
+   * Sends an action of the operator on a run or a workflow (AdminReader.act, revision 10), once:
+   * what the project refuses is a 400, a 404 or a 409 with what it says.
+   */
+  async act<Schema extends z.ZodType>(
+    target: AdminTarget,
+    path: string,
+    call: { method?: "POST" | "PUT"; body?: unknown; schema: Schema },
+  ): Promise<z.output<Schema>> {
+    try {
+      return await this.reader.act(target, path, call);
+    } catch (error) {
+      throw httpErrorOf(error);
+    }
+  }
 }

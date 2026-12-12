@@ -33,6 +33,8 @@ describe("the document of the routes of the projects", () => {
     const written = (success: string) => [success, "400", "403", "404", "409", "502"];
     /** A route of the test mode, relayed to Dev: refused on Staging and Production (403). */
     const tested = (success: string) => [success, "400", "403", "404", "409", "502"];
+    /** An action of the operator, relayed to the API that runs the workflow (ADR 0028). */
+    const acted = (success: string) => [success, "400", "404", "409", "502"];
     /** What the executor or the remote may answer, on top of `more`. */
     const repository = (...more: string[]) => [...more, "400", "404", "502", "503"].toSorted();
     /** What the executor may answer of drafts, on top of `more`. */
@@ -81,6 +83,12 @@ describe("the document of the routes of the projects", () => {
       emitTestEvent: tested("201"),
       resetTestDatabase: tested("204"),
       sendTestRequest: tested("200"),
+      cancelRun: acted("200"),
+      pauseRun: acted("200"),
+      resumeRun: acted("200"),
+      retryRun: acted("200"),
+      relaunchRun: acted("201"),
+      setWorkflowEnabled: acted("200"),
       listSavedViews: ["200", "400", "404"],
       createSavedView: ["201", "400", "404", "409"],
       saveView: ["200", "400", "404", "409"],

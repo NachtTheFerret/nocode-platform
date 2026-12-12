@@ -7239,3 +7239,236 @@ describe("the test mode of an environment, relayed by the platform", () => {
     }
   });
 });
+
+describe("the actions of the operator on the runs, relayed by the platform", () => {
+  const KEY = "a-key-of-the-admin-api-for-the-actions";
+  const RUN_ID = "0198f0b2-7f1c-7a3e-9b2d-4c5e6f708194";
+  const NEW_RUN = "0198f0b2-7f1c-7a3e-9b2d-4c5e6f708195";
+
+  /** The revision of the fake app: 10 has the actions. */
+  let revision = 10;
+  /** What the fake app answers its actions, by method and path. */
+  let answers: Record<string, { status: number; body?: unknown }> = {};
+  /** What the fake app was asked, its meta left out. */
+  const asked: { method: string; path: string; authorization?: string; body?: unknown }[] = [];
+
+  const appApi = createServer(async (incoming: IncomingMessage, response: ServerResponse) => {
+    const url = new URL(incoming.url ?? "/", "http://localhost");
+    const reply = (status: number, body: unknown) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (incoming.headers.authorization !== `Bearer ${KEY}`) {
+      reply(401, { statusCode: 401, message: "Unauthorized" });
+      return;
+    }
+    if (url.pathname === "/admin/v1/meta") {
+      const meta: AdminMeta = {
+        api: "admin",
+        version: 1,
+        revision,
+        features: revision >= 10 ? [...ADMIN_FEATURES] : ["meta"],
+        limits: { runs: 100, steps: 2000 },
+        now: "2026-12-12T10:00:00.000Z",
+        app: { id: "api" },
+        branch: null,
+        test: false,
+        startedAt: "2026-12-12T09:00:00.000Z",
+      };
+      reply(200, meta);
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of incoming) {
+      chunks.push(chunk as Buffer);
+    }
+    const text = Buffer.concat(chunks).toString("utf8");
+    asked.push({
+      method: incoming.method ?? "GET",
+      path: url.pathname,
+      authorization: incoming.headers.authorization,
+      ...(text !== "" && { body: JSON.parse(text) as unknown }),
+    });
+    const answer = answers[`${incoming.method} ${url.pathname}`];
+    if (!answer) {
+      reply(404, { statusCode: 404, message: `Cannot ${incoming.method} ${url.pathname}` });
+      return;
+    }
+    reply(answer.status, answer.body);
+  });
+
+  let app: INestApplication;
+  let db: Db;
+  let projectId: string;
+  let applicationId: string;
+  let siteId: string;
+  const environments: Record<string, string> = {};
+  const api = () => request(app.getHttpServer());
+  const actionOf = (environment: string, path: string, application = applicationId) =>
+    `/projects/${projectId}/environments/${environments[environment]}/applications/${application}/${path}`;
+
+  beforeAll(async () => {
+    appApi.listen(0, "127.0.0.1");
+    await once(appApi, "listening");
+    const url = `http://127.0.0.1:${(appApi.address() as AddressInfo).port}`;
+    app = await startApp({
+      env: { ENVIRONMENT_KEYS_SECRET: SECRET, ENVIRONMENT_ADDRESSES: "any" },
+    });
+    db = app.get<Db>(DB);
+    await db.delete(projectsTable);
+    const { body } = await api()
+      .post("/projects")
+      .send({
+        name: "Boutique",
+        applications: [
+          { slug: "api", name: "API principale", type: "api" },
+          { slug: "site", name: "Site", type: "web" },
+        ],
+      })
+      .expect(201);
+    projectId = body.id;
+    applicationId = body.applications[0].id;
+    siteId = body.applications[1].id;
+    for (const environment of body.environments as { slug: string; id: string }[]) {
+      environments[environment.slug] = environment.id;
+    }
+    // Production deploys the API with its key: the actions go there too, confirmed in the console.
+    await api()
+      .put(`/projects/${projectId}/environments/${environments.production}`)
+      .send({
+        name: "Production",
+        deployments: [
+          { application: applicationId, deployed: true, url, key: KEY },
+          { application: siteId, deployed: false },
+        ],
+      })
+      .expect(200);
+  });
+
+  beforeEach(() => {
+    revision = 10;
+    answers = {};
+    asked.length = 0;
+    app.get(AdminClient).forget();
+  });
+
+  afterAll(async () => {
+    await db.delete(projectsTable);
+    await app.close();
+    appApi.closeAllConnections();
+    appApi.close();
+  });
+
+  it("relays each action to the API, with its key, its method and its body, and answers as it did", async () => {
+    const acted = (status: string, stopping = false) => ({ id: RUN_ID, status, stopping });
+    answers = {
+      [`POST /admin/v1/runs/${RUN_ID}/cancel`]: { status: 200, body: acted("cancelled", true) },
+      [`POST /admin/v1/runs/${RUN_ID}/pause`]: { status: 200, body: acted("paused") },
+      [`POST /admin/v1/runs/${RUN_ID}/resume`]: { status: 200, body: acted("pending") },
+      [`POST /admin/v1/runs/${RUN_ID}/retry`]: { status: 200, body: acted("pending") },
+      [`POST /admin/v1/runs/${RUN_ID}/relaunch`]: { status: 201, body: { id: NEW_RUN } },
+      "PUT /admin/v1/workflows/ship-order/enabled": {
+        status: 200,
+        body: { slug: "ship-order", enabled: false },
+      },
+    };
+
+    const answered = [];
+    for (const action of ["cancel", "pause", "resume", "retry"]) {
+      answered.push(
+        (
+          await api()
+            .post(actionOf("production", `runs/${RUN_ID}/${action}`))
+            .expect(200)
+        ).body,
+      );
+    }
+    const relaunched = await api()
+      .post(actionOf("production", `runs/${RUN_ID}/relaunch`))
+      .expect(201);
+    const cut = await api()
+      .put(actionOf("production", "workflows/ship-order/enabled"))
+      .send({ enabled: false })
+      .expect(200);
+
+    expect(answered).toEqual([
+      acted("cancelled", true),
+      acted("paused"),
+      acted("pending"),
+      acted("pending"),
+    ]);
+    expect(relaunched.body).toEqual({ id: NEW_RUN });
+    expect(cut.body).toEqual({ slug: "ship-order", enabled: false });
+    const bearer = `Bearer ${KEY}`;
+    expect(asked).toEqual([
+      ...["cancel", "pause", "resume", "retry", "relaunch"].map((action) => ({
+        method: "POST",
+        path: `/admin/v1/runs/${RUN_ID}/${action}`,
+        authorization: bearer,
+        body: {},
+      })),
+      {
+        method: "PUT",
+        path: "/admin/v1/workflows/ship-order/enabled",
+        authorization: bearer,
+        body: { enabled: false },
+      },
+    ]);
+  });
+
+  it("checks what it sends before the API is asked: 400, nothing sent", async () => {
+    await api().post(actionOf("production", "runs/not-a-run/cancel")).expect(400);
+    await api().put(actionOf("production", "workflows/ship-order/enabled")).send({}).expect(400);
+    await api()
+      .put(actionOf("production", "workflows/ship-order/enabled"))
+      .send({ enabled: "no" })
+      .expect(400);
+    expect(asked).toEqual([]);
+  });
+
+  it.each([
+    [404, "No run of a workflow of this app with this id"],
+    [409, "The run is completed: it cannot be paused"],
+  ])("relays a %i of the API with what it says", async (status, message) => {
+    answers = {
+      [`POST /admin/v1/runs/${RUN_ID}/pause`]: { status, body: { statusCode: status, message } },
+    };
+
+    const { body } = await api()
+      .post(actionOf("production", `runs/${RUN_ID}/pause`))
+      .expect(status);
+
+    expect(body.message).toBe(message);
+  });
+
+  it("says to regenerate a project older than revision 10, without sending the action: 502", async () => {
+    revision = 9;
+
+    const { body } = await api()
+      .post(actionOf("production", `runs/${RUN_ID}/cancel`))
+      .expect(502);
+
+    expect(body).toMatchObject({ problem: "outdated" });
+    expect(asked).toEqual([]);
+  });
+
+  it("never calls Local, which the browser reads: 409", async () => {
+    await api()
+      .post(actionOf("local", `runs/${RUN_ID}/cancel`))
+      .expect(409);
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses a web app, an application not deployed there, a project that is not there: 404", async () => {
+    await api()
+      .post(actionOf("production", `runs/${RUN_ID}/cancel`, siteId))
+      .expect(404);
+    await api()
+      .post(actionOf("production", `runs/${RUN_ID}/cancel`, randomUUID()))
+      .expect(404);
+    await api()
+      .post(
+        `/projects/${randomUUID()}/environments/${environments.production}/applications/${applicationId}/runs/${RUN_ID}/cancel`,
+      )
+      .expect(404);
+    expect(asked).toEqual([]);
+  });
+});

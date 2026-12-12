@@ -649,12 +649,14 @@ describe("what an API of the environment says of itself", () => {
         const url = new URL(request.url);
         read.push(url);
         const traceId = url.searchParams.get("traceId");
+        const runId = url.searchParams.get("runId");
         const level = url.searchParams.get("level");
         return {
           ...logs,
           lines: logs.lines.filter(
             (line) =>
               (traceId === null || line.traceId === traceId) &&
+              (runId === null || line.runId === runId) &&
               (level !== "error" || line.level === "error"),
           ),
         };
@@ -778,6 +780,24 @@ describe("what an API of the environment says of itself", () => {
       .element(journal.getByText("Nest application successfully started"))
       .not.toBeInTheDocument();
     await journal.getByRole("button", { name: "Retirer le filtre Requête 0af76519…319c" }).click();
+    await expect.element(journal.getByText("Nest application successfully started")).toBeVisible();
+  });
+
+  it("filters its log by run, as the API reads it, until the filter is taken off", async () => {
+    measuring();
+    const screen = await renderApp(pageOf("local"));
+    const journal = panelOf(screen, "Journaux");
+
+    await journal
+      .getByRole("button", { name: "Les lignes du run 0198f0b2…8192 seulement" })
+      .click();
+    await expect.poll(() => logsRead().at(-1)?.get("runId")).toBe(RUN);
+    await expect
+      .element(journal.getByText("Nest application successfully started"))
+      .not.toBeInTheDocument();
+
+    await journal.getByRole("button", { name: "Retirer le filtre Run 0198f0b2…8192" }).click();
+    await expect.poll(() => logsRead().at(-1)?.has("runId")).toBe(false);
     await expect.element(journal.getByText("Nest application successfully started")).toBeVisible();
   });
 

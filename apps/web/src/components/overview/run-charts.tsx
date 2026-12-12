@@ -129,12 +129,19 @@ export function RunCharts({ ids, up }: { ids: EnvironmentPlace; up: UpState }) {
           <Errors scope={scope} className="lg:col-span-2" />
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">
-          Le projet ne compte pas ses runs dans le temps : il sert la révision {up.revision} de
-          l'API d'administration. Régénérez-le pour la révision {STATS_REVISION}.
-        </p>
+        <NotCounted revision={up.revision} />
       )}
     </section>
+  );
+}
+
+/** What a project before revision 8 says in place of its charts: the revision it serves. */
+export function NotCounted({ revision, className }: { revision: number; className?: string }) {
+  return (
+    <p className={cn("text-sm text-muted-foreground", className)}>
+      Le projet ne compte pas ses runs dans le temps : il sert la révision {revision} de l'API
+      d'administration. Régénérez-le pour la révision {STATS_REVISION}.
+    </p>
   );
 }
 
@@ -188,7 +195,7 @@ function Empty({ children }: { children: ReactNode }) {
   );
 }
 
-const NO_RUN_STATS: AdminRunStats = {
+export const NO_RUN_STATS: AdminRunStats = {
   from: "2026-01-01T00:00:00.000Z",
   to: "2026-01-01T00:00:00.000Z",
   bucket: "1h",
@@ -216,7 +223,8 @@ function Launches({ scope, className }: { scope: StatWindow; className?: string 
   );
 }
 
-function LaunchesChart({ data, period }: { data: AdminRunStats; period: StatPeriod }) {
+/** The launches of a window, with their totals: on the dashboard and on the Monitoring page. */
+export function LaunchesChart({ data, period }: { data: AdminRunStats; period: StatPeriod }) {
   const theme = useChartTheme();
   const labels = useBucketLabels(data);
   const length = data.buckets.length;

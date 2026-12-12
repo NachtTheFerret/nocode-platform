@@ -11,9 +11,11 @@ import {
   getReadEnvironmentPlanMockHandler,
   getReadEnvironmentRunFacetsMockHandler,
   getReadEnvironmentRunMockHandler,
+  getReadEnvironmentRunStatsMockHandler,
 } from "#src/api/generated/api.msw";
 import type {
   AdminRunFacets,
+  AdminRunStats,
   EnvironmentHealth,
   EnvironmentPlan,
   Project,
@@ -95,6 +97,53 @@ const revision3: EnvironmentHealth = {
     ...(local.environment as Extract<typeof local.environment, { state: "up" }>),
     revision: 3,
   },
+};
+
+/** Local, read by an API of revision 8: it counts its runs by the hour. */
+const revision8: EnvironmentHealth = {
+  ...local,
+  environment: {
+    ...(local.environment as Extract<typeof local.environment, { state: "up" }>),
+    revision: 8,
+  },
+};
+
+const FROM = "2026-11-09T13:00:00.000Z";
+const BUCKETS = Array.from({ length: 24 }, (_, index) =>
+  new Date(Date.parse(FROM) + index * 3_600_000).toISOString(),
+);
+const hours = (values: Record<number, number> = {}) =>
+  BUCKETS.map((_, index) => values[index] ?? 0);
+
+/** The last 24 hours by the hour: label-order is not API principale's. */
+const day: AdminRunStats = {
+  from: FROM,
+  to: "2026-11-10T12:30:00.000Z",
+  bucket: "1h",
+  buckets: BUCKETS,
+  workflows: [
+    {
+      slug: "fulfill-order",
+      completed: hours({ 3: 10 }),
+      failed: hours({ 3: 2 }),
+      cancelled: hours(),
+      unfinished: hours(),
+    },
+    {
+      slug: "ship-order",
+      completed: hours({ 20: 6 }),
+      failed: hours({ 21: 1 }),
+      cancelled: hours(),
+      unfinished: hours(),
+    },
+    {
+      slug: "label-order",
+      completed: hours({ 5: 40 }),
+      failed: hours({ 5: 9 }),
+      cancelled: hours(),
+      unfinished: hours(),
+    },
+  ],
 };
 
 /** What API principale says it runs: two workflows; Expéditions describes none here. */
@@ -305,6 +354,106 @@ describe("the dashboard of an environment", () => {
 
     await expect.element(api.getByText("12")).toBeVisible();
     expect(api.getByText(/la veille/).elements()).toEqual([]);
+  });
+
+  it("draws each API's runs by the hour from revision 8, its counts each a way to its runs (P6 A)", async () => {
+    const facets: URL[] = [];
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision8),
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      getReadEnvironmentRunStatsMockHandler(day),
+      http.get("*/projects/:projectId/environments/:environmentId/runs/facets", ({ request }) => {
+        facets.push(new URL(request.url));
+        return HttpResponse.json({ status: {}, workflow: {}, version: {} });
+      }),
+    );
+    const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+
+    // Its own workflows alone: label-order is another application's.
+    const bars = api.getByRole("img", {
+      name: "Runs d'API principale par heure sur 24 h : 16 terminés, 3 échoués.",
+    });
+    await expect.element(bars).toBeVisible();
+    expect(bars.element().querySelectorAll("g")).toHaveLength(24);
+    const linkOf = (name: string) =>
+      new URL(api.getByRole("link", { name }).element().getAttribute("href")!, location.origin);
+    const active = linkOf("3 en cours, runs d'API principale");
+    expect(Object.fromEntries(active.searchParams)).toEqual({
+      workflow: "fulfill-order,ship-order",
+      status: "pending,running,sleeping,waiting,paused",
+    });
+    expect(
+      Object.fromEntries(linkOf("12 lancés en 24 h, runs d'API principale").searchParams),
+    ).toEqual({
+      workflow: "fulfill-order,ship-order",
+      since: "24h",
+    });
+    expect(Object.fromEntries(linkOf("2 échecs en 24 h d'API principale").searchParams)).toEqual({
+      workflow: "fulfill-order,ship-order",
+      status: "failed",
+      since: "24h",
+    });
+    await expect.element(api.getByText(/^Dernier échec /)).toBeVisible();
+    // No tiles, and no day before to read: the bars say when.
+    expect(api.getByText(/la veille/).elements()).toEqual([]);
+    expect(api.getByRole("term").elements()).toEqual([]);
+    // Read again, nothing asks the day before (a read of the test before may still land first).
+    facets.length = 0;
+    await screen.queryClient.invalidateQueries();
+    expect(facets.map(String)).toEqual([]);
+  });
+
+  it("leads nowhere from a count of an API at zero", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler({
+        ...revision8,
+        applications: [
+          {
+            ...health.applications[0]!,
+            figures: {
+              ...health.applications[0]!.figures!,
+              active: 0,
+              recent: { hours: 24, runs: 12, failed: 0 },
+            },
+          },
+          ...revision8.applications.slice(1),
+        ],
+      }),
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      getReadEnvironmentRunStatsMockHandler(day),
+    );
+    const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+    const pills = api.getByRole("list", { name: "Runs d'API principale" });
+
+    await expect.element(pills.getByRole("link", { name: /^12 lancés/ })).toBeVisible();
+    expect(pills.getByRole("link").elements()).toHaveLength(1);
+    expect(
+      pills
+        .getByRole("listitem")
+        .elements()
+        .map((item) => item.textContent),
+    ).toEqual(["0en cours", "12lancés", "0échec"]);
+  });
+
+  it("keeps an API's counts when its runs by the hour cannot be read", async () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler(revision8),
+      getReadEnvironmentPlanMockHandler(apiPlan),
+      http.get("*/projects/:projectId/environments/:environmentId/stats/runs", () =>
+        HttpResponse.json({ statusCode: 502, message: "down" }, { status: 502 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    const api = screen.getByRole("region", { name: "Applications" }).getByRole("listitem").nth(0);
+
+    await expect.element(api.getByText("Ses runs par heure n'ont pas pu se lire.")).toBeVisible();
+    await expect.element(api.getByText("12", { exact: true })).toBeVisible();
+    // Its runs cannot be filtered by its workflows without them: no link from the counts.
+    expect(
+      api.getByRole("list", { name: "Runs d'API principale" }).getByRole("link").elements(),
+    ).toEqual([]);
   });
 
   it("tells the outbox late from the same wait as the page of the database: not at 20 s", async () => {

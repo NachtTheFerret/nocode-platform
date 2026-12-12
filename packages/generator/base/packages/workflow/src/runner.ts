@@ -417,8 +417,9 @@ class DurableContext implements EngineContext {
     };
     const input = this.journalInput(options);
     if (this.execution.deps.testTools?.stopsAt(this.runId, this.execution.slug, key)) {
-      // Before its function: the journal shows what the step is about to work on.
-      await this.guarded((tx) => this.store.pause(tx, this.runId, key, input));
+      // Before its function: the journal shows what the step is about to work on. Behind the
+      // status check of a step: a run paused or cancelled meanwhile stops as it is.
+      await this.beginStep((tx) => this.store.pause(tx, this.runId, key, input));
       return this.throwSuspend();
     }
     this.execution.stepping = key;
@@ -655,6 +656,9 @@ class DurableContext implements EngineContext {
     if (this.execution.steps.has(undoKey)) {
       return;
     }
+    // A run cancelled or paused meanwhile undoes nothing more: cancelled, nothing is undone;
+    // paused, the rollback goes on once it is resumed.
+    await this.beginStep(async () => undefined);
     const result = await this.settle(() => {
       const ctx = new DurableContext(this.execution, undoKey);
       return inPlace(ctx, () => run(ctx));

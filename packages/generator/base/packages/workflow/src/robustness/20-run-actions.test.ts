@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { defineWorkflow } from "../registry";
+import { TestTools } from "../test-tools";
 import { testEvent, testWorkflow } from "../testing/fixtures";
 import { useHarness } from "../testing/harness";
 
@@ -192,6 +193,82 @@ describe("a cancellation from the admin API", () => {
       status: 409,
       message: "The run is cancelled: it cannot be paused",
     });
+  });
+});
+
+describe("a cancellation that meets what stops a run on its own", () => {
+  it("undoes nothing when the step in flight fails the run after it", async () => {
+    const gate = t.gate();
+    const undone: string[] = [];
+    const workflow = testWorkflow("cancel-then-fail", async (ctx) => {
+      await ctx.step("label", async () => "printed", {
+        undo: async () => {
+          undone.push("label");
+        },
+      });
+      await ctx.step("charge", async () => {
+        await gate.hold();
+        throw new Error("card declined");
+      });
+    });
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+
+    const execution = engine.execute(runId);
+    await gate.reached;
+    await engine.actions.cancel(runId);
+    gate.release();
+
+    expect(await execution).toBe("stopped");
+    expect((await t.runOf(runId)).status).toBe("cancelled");
+    expect(undone).toEqual([]);
+    expect((await t.stepsOf(runId)).map((step) => step.stepKey)).not.toContain("undo:label");
+  });
+
+  it("stays cancelled when its next step has a breakpoint of the test mode", async () => {
+    const gate = t.gate();
+    const { ran, workflow } = parcel("cancel-before-breakpoint", gate);
+    const tools = new TestTools();
+    tools.setBreakpoints([{ workflow: workflow.slug, step: "ship" }]);
+    const engine = await t.engine({ workflows: [workflow], roles: false, testTools: tools });
+    const runId = await engine.trigger(workflow.slug, {});
+
+    const execution = engine.execute(runId);
+    await gate.reached;
+    await engine.actions.cancel(runId);
+    gate.release();
+
+    expect(await execution).toBe("stopped");
+    expect(await t.runOf(runId)).toMatchObject({ status: "cancelled", leaseOwner: null });
+    await expect(engine.actions.resume(runId)).rejects.toMatchObject({ status: 409 });
+    expect(ran).toEqual(["label"]);
+  });
+});
+
+describe("a pause during the delay before a step is tried again", () => {
+  it("keeps that delay once resumed: the step is not tried again before its time", async () => {
+    let calls = 0;
+    const workflow = testWorkflow("backoff", (ctx) =>
+      ctx.step(
+        "charge",
+        async () => {
+          calls += 1;
+          throw new Error("rate limited");
+        },
+        { attempts: 3, backoff: "1h" },
+      ),
+    );
+    const engine = await t.engine({ workflows: [workflow], roles: false });
+    const runId = await engine.trigger(workflow.slug, {});
+    expect(await engine.execute(runId)).toBe("suspended");
+    const { wakeAt } = await t.stepOf(runId, "charge");
+
+    await engine.actions.pause(runId);
+    await engine.actions.resume(runId);
+
+    expect(await t.runOf(runId)).toMatchObject({ status: "sleeping", wakeAt });
+    expect(await engine.execute(runId)).toBe("not-claimed");
+    expect(calls).toBe(1);
   });
 });
 

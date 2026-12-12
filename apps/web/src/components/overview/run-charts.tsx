@@ -16,6 +16,7 @@ import type {
   AdminRunStats,
   AdminStepStats,
 } from "#src/api/generated/api.schemas";
+import { bucketAxes, useBucketLabels } from "#src/components/charts/buckets";
 import { baseOption, Chart, type ChartOption, useChartTheme } from "#src/components/charts/chart";
 import { StaleNotice } from "#src/components/load-state";
 import type { UpState } from "#src/components/overview/tiles";
@@ -28,14 +29,7 @@ import { countOf, formatCount, formatMs } from "#src/lib/format";
 import { type EnvironmentPlace, runsLink } from "#src/lib/links";
 import { environmentQuery, statsQuery } from "#src/lib/polling";
 import { usePreference } from "#src/lib/preferences";
-import {
-  bucketLabel,
-  PERIODS,
-  STAT_PERIODS,
-  type StatPeriod,
-  sumPerBucket,
-  windowStart,
-} from "#src/lib/stats";
+import { PERIODS, STAT_PERIODS, type StatPeriod, sumPerBucket, windowStart } from "#src/lib/stats";
 import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
@@ -161,45 +155,6 @@ function options(enabled: boolean) {
   return { query: { ...statsQuery, enabled, placeholderData: keepPreviousData } };
 }
 
-/** The labels of the buckets of an answer, as its axis writes them. */
-function useLabels(
-  data: { buckets: (string | null)[]; bucket: AdminRunStats["bucket"] } | undefined,
-) {
-  const timeZone = usePreference((preferences) => preferences.timeZone);
-  return useMemo(
-    () =>
-      data?.buckets.map((start) =>
-        start === null ? "" : bucketLabel(start, data.bucket, timeZone),
-      ) ?? [],
-    [data, timeZone],
-  );
-}
-
-/** The axes of a chart over the buckets: the hours in mono, a grid that stays behind. */
-function axes(
-  theme: ReturnType<typeof useChartTheme>,
-  labels: string[],
-  value: (n: number) => string,
-): ChartOption {
-  return {
-    grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
-    xAxis: {
-      type: "category",
-      data: labels,
-      axisTick: { show: false },
-      axisLine: { lineStyle: { color: theme.border } },
-      axisLabel: { color: theme.muted, fontFamily: theme.mono, fontSize: 11, hideOverlap: true },
-    },
-    yAxis: {
-      type: "value",
-      minInterval: 1,
-      splitNumber: 3,
-      axisLabel: { color: theme.muted, fontSize: 11, formatter: value },
-      splitLine: { lineStyle: { color: theme.border, type: "dashed" } },
-    },
-  };
-}
-
 /** A swatch and its words, as a legend writes them. */
 function Key({ color, dash, children }: { color: string; dash?: string; children: ReactNode }) {
   return (
@@ -263,7 +218,7 @@ function Launches({ scope, className }: { scope: StatWindow; className?: string 
 
 function LaunchesChart({ data, period }: { data: AdminRunStats; period: StatPeriod }) {
   const theme = useChartTheme();
-  const labels = useLabels(data);
+  const labels = useBucketLabels(data);
   const length = data.buckets.length;
   const series = useMemo(
     () =>
@@ -281,7 +236,7 @@ function LaunchesChart({ data, period }: { data: AdminRunStats; period: StatPeri
   const option = useMemo<ChartOption>(
     () => ({
       ...baseOption(theme),
-      ...axes(theme, labels, formatCount),
+      ...bucketAxes(theme, labels, formatCount),
       tooltip: {
         ...(baseOption(theme).tooltip as object),
         trigger: "axis",
@@ -409,12 +364,12 @@ function DurationsChart({
   period: StatPeriod;
 }) {
   const theme = useChartTheme();
-  const labels = useLabels(data);
+  const labels = useBucketLabels(data);
   const overall = data.overall[kind];
   const option = useMemo<ChartOption>(
     () => ({
       ...baseOption(theme),
-      ...axes(theme, labels, (ms) => formatMs(ms)),
+      ...bucketAxes(theme, labels, (ms) => formatMs(ms)),
       tooltip: {
         ...(baseOption(theme).tooltip as object),
         trigger: "axis",

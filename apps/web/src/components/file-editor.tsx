@@ -36,7 +36,7 @@ import { setOutline, type StepOutline, stepMarks } from "#src/components/step-ma
 import { changeBetween } from "#src/lib/change-between";
 import type { TextEdit } from "#src/lib/code-locations";
 import type { Position } from "#src/lib/completion-items";
-import type { FileLanguage } from "#src/lib/files";
+import { type FileLanguage, lineEndings } from "#src/lib/files";
 import type { LanguageServerClient } from "#src/lib/language-server";
 import { dockerfileLanguage, envLanguage } from "#src/lib/stream-languages";
 
@@ -309,7 +309,11 @@ export default function FileEditor({
         filling,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            latest.current.onChange(update.state.doc.toString());
+            // The editor ends its lines with \n whatever the file: a file written with \r\n gets
+            // them back, or its first edit would save every line of it as changed.
+            const doc = update.state.doc.toString();
+            const crlf = lineEndings(latest.current.text) === "CRLF";
+            latest.current.onChange(crlf ? doc.replaceAll("\n", "\r\n") : doc);
           }
           if (update.selectionSet || update.docChanged) {
             const head = update.state.selection.main.head;

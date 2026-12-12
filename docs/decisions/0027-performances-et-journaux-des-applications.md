@@ -122,12 +122,16 @@ du marché, et des SDK. Les API générées le suivent.
 
 ### Dans la console
 
-- **Le Monitoring de l'environnement** ajoute deux sections, sous ses runs :
-  - **« Performances »** : par API, sa mémoire et son processeur sur l'heure ; puis le tableau de ses
-    routes, avec requêtes, erreurs, p95, et une mini-courbe comme les workflows.
-  - **« Journaux »** : les dernières lignes, relues toutes les 10 s, avec le niveau et des mots pour
-    filtrer. Une ligne qui porte un `runId` mène à son run.
-- **La page d'une application** reprend ses propres chiffres et ses journaux, dans un onglet.
+- **Le Monitoring de l'environnement** ajoute deux sections, sous ses runs, pour une API à la fois
+  (la première déployée, ou celle choisie) :
+  - **« Performances »** : sa mémoire, son processeur et le retard de sa boucle d'événements, sur
+    l'heure ou les 24 h, chacun sur son graphique ; puis le tableau de ses routes, avec requêtes,
+    erreurs, p50, p95, p99, et une mini-courbe comme les workflows.
+  - **« Journaux »** : les 200 dernières lignes, relues au rythme du direct (le réglage de la liste
+    des runs), avec le niveau et des mots pour filtrer. Une ligne s'ouvre sur son JSON ; sa trace
+    filtre les lignes de sa requête ; un `runId` mène à son run.
+- **La page d'une API** a les onglets « Performances » et « Journaux ». L'encadré « Ressources, à
+  venir » disparaît : un site n'est pas mesuré (plus bas).
 - **Une route d'API** (étape 11 de la conception) répond ainsi à sa question ouverte : sa page montre
   ses requêtes, ses erreurs et ses durées par ces mesures, et ses erreurs dans les journaux.
 - **Dev garde son tampon de l'exécuteur** pour une application qui ne démarre pas. Elle ne peut pas

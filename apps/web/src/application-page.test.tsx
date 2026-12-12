@@ -7,6 +7,8 @@ import { getReadApplicationRoutesQueryKey } from "#src/api/generated/api";
 import {
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
+  getReadApplicationLogsMockHandler,
+  getReadApplicationMetricsMockHandler,
   getReadApplicationRoutesMockHandler,
   getReadEnvironmentHealthMockHandler,
   getReadEnvironmentPlanMockHandler,
@@ -479,6 +481,111 @@ describe("the page of an application", () => {
 
     await expect
       .element(screen.getByRole("heading", { name: "Application introuvable", level: 1 }))
+      .toBeVisible();
+  });
+});
+
+describe("the measures and the log of an API on its page", () => {
+  /** Local at revision 9: its API measures itself and keeps the end of its log. */
+  const measuring = () => {
+    worker.use(
+      getReadEnvironmentHealthMockHandler({
+        ...local,
+        applications: [{ ...local.applications[0]!, revision: 9 }, local.applications[1]!],
+      }),
+      getReadApplicationMetricsMockHandler({
+        instance: { id: "0198f0b2-aaaa-7000-8000-00000000beef" },
+        now: "2026-11-10T12:30:00.000Z",
+        startedAt: "2026-11-10T12:10:00.000Z",
+        window: "1h",
+        bucket: "1m",
+        buckets: ["2026-11-10T12:29:00.000Z"],
+        from: "2026-11-10T12:10:00.000Z",
+        durationBounds: [5, 10],
+        process: {
+          rss: [180],
+          heapUsed: [60],
+          cpu: [0.1],
+          eventLoopP50: [1],
+          eventLoopP99: [2],
+          current: { rss: 180, heapUsed: 60, cpu: 0.1, eventLoopP50: 1, eventLoopP99: 2 },
+        },
+        routes: [
+          {
+            method: "POST",
+            route: "/orders",
+            requests: [4],
+            clientErrors: [0],
+            serverErrors: [0],
+            p95: [30],
+            durations: { p50: 20, p95: 30, p99: 40 },
+          },
+        ],
+        unmatched: [0],
+      }),
+      getReadApplicationLogsMockHandler({
+        instance: { id: "0198f0b2-aaaa-7000-8000-00000000beef" },
+        lines: [
+          {
+            seq: 1,
+            time: "2026-11-10T12:20:00.000Z",
+            level: "warn",
+            message: "slow label printer",
+            traceId: null,
+            runId: null,
+            text: '{"level":"warn","msg":"slow label printer"}',
+            truncated: false,
+          },
+        ],
+        first: 1,
+        last: 1,
+        limits: { lines: 2000, bytes: 1_048_576, line: 8192 },
+      }),
+    );
+  };
+
+  it("measures it in its tab « Performances », its address saying so", async () => {
+    measuring();
+    const screen = await renderApp(`${api}?tab=performance`);
+    const section = screen.getByRole("region", { name: "Performances" });
+
+    await expect
+      .element(screen.getByRole("tab", { name: "Performances" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect
+      .element(section.getByRole("img", { name: /^Mémoire, maintenant : Totale \(RSS\) 180 Mo/ }))
+      .toBeVisible();
+    await expect.element(section.getByRole("rowheader", { name: "POST /orders" })).toBeVisible();
+    // Nothing to come any more: its resources are in their tabs.
+    expect(screen.getByRole("region", { name: "Ressources" }).elements()).toEqual([]);
+  });
+
+  it("keeps the end of its log in its tab « Journaux »", async () => {
+    measuring();
+    const screen = await renderApp(`${api}?tab=logs`);
+    const section = screen.getByRole("region", { name: "Journaux" });
+
+    await expect.element(section.getByText("slow label printer", { exact: true })).toBeVisible();
+    await expect.element(section.getByRole("cell", { name: "warn" })).toBeVisible();
+  });
+
+  it("says an API before revision 9 gives neither", async () => {
+    const screen = await renderApp(`${api}?tab=performance`);
+
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Performances" })
+          .getByText(/^API principale ne donne pas ses mesures : elle sert la révision \d+ de/),
+      )
+      .toBeVisible();
+    await screen.getByRole("tab", { name: "Journaux" }).click();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Journaux" })
+          .getByText(/^API principale ne donne pas ses journaux/),
+      )
       .toBeVisible();
   });
 });

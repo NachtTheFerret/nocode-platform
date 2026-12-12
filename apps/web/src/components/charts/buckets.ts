@@ -7,7 +7,7 @@ import { bucketLabel } from "#src/lib/stats";
 
 /** The labels of the buckets of an answer of the statistics, as its axis writes them. */
 export function useBucketLabels(
-  data: { buckets: (string | null)[]; bucket: AdminRunStats["bucket"] } | undefined,
+  data: { buckets: (string | null)[]; bucket: AdminRunStats["bucket"] | "1m" } | undefined,
 ) {
   const timeZone = usePreference((preferences) => preferences.timeZone);
   return useMemo(

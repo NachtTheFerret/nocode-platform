@@ -81,7 +81,12 @@ const HALF_DAY_MS = 12 * 60 * 60_000;
  * by the day. A day bucket lasts 24 hours from local midnight: past a change of summer time, it
  * starts at 23 h or 1 h, so it is read at its middle, which stays on its day.
  */
-export function bucketLabel(iso: string, bucket: StatBucket, timeZone: Preferences["timeZone"]) {
+export function bucketLabel(
+  iso: string,
+  // A minute too: the measures of an app over its last hour (revision 9).
+  bucket: StatBucket | "1m",
+  timeZone: Preferences["timeZone"],
+) {
   const zone = timeZone === "utc" ? { timeZone: "UTC" } : {};
   const at = Date.parse(iso);
   if (bucket === "1d") {

@@ -1,6 +1,7 @@
 // The actions of the operator on the runs and the workflows (ADR 0028): what each does, which runs
 // it applies to, which API of the environment receives it, what is confirmed first, and what a
 // refusal says in French. The API of the tool relays them; this browser sends Local's itself.
+import type { EnvironmentProblem } from "@repo/schemas";
 import type { QueryClient } from "@tanstack/react-query";
 
 import type {
@@ -8,7 +9,7 @@ import type {
   EnvironmentPlan,
   ProjectEnvironmentsItem,
 } from "#src/api/generated/api.schemas";
-import { PROBLEM, problemOf, runStatus, statusOf } from "#src/lib/runs";
+import { isClientError, PROBLEM, problemOf, runStatus, statusOf } from "#src/lib/runs";
 
 /** The revision of the admin API that serves the actions. */
 export const ACTIONS_REVISION = 10;
@@ -205,14 +206,27 @@ const REFUSALS: [RegExp, (match: RegExpExecArray, app: string) => string][] = [
   [/^This app runs no workflow (.+)$/, ([, slug], app) => `${app} ne fait pas tourner ${slug}.`],
 ];
 
+/** What stops an action before the app acts on it: the app never got it, or refused it unread. */
+const BEFORE_ACTING = new Set<EnvironmentProblem>([
+  "refused",
+  "closed",
+  "outdated",
+  "blocked",
+  "mismatch",
+]);
+
 /**
  * Whether a failed action may have been made all the same, so that it is never offered again: a
- * relaunch that got no answer may have created its run, and sent again it would create a second.
- * The other actions do nothing more the second time (a run already paused, cancelled or retried
- * is refused with why).
+ * relaunch may have created its run before what went wrong (no answer, an answer the tool could
+ * not read, a failure after it), and sent again it would create a second. Only a refusal before
+ * the app acts (a 4xx, a key refused, another app) is sure to have made nothing. The other
+ * actions do nothing more the second time (a run already paused, cancelled or retried is refused
+ * with why).
  */
 export function mayHaveBeenMade(action: Action, error: unknown) {
-  return action === "relaunch" && problemOf(error) === "unreachable";
+  if (action !== "relaunch" || isClientError(error)) return false;
+  const problem = problemOf(error);
+  return problem === undefined || !BEFORE_ACTING.has(problem);
 }
 
 /** What a failed action says, in French: what the project or the tool said of it. */

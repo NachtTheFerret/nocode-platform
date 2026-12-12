@@ -95,6 +95,8 @@ const worker = mockApi(
       sent.push({ method: request.method, path, ...(body !== undefined && { body }) });
       const answer = answers[params.action as string];
       if (answer) {
+        // 0: no answer at all, as when the network drops.
+        if (answer.status === 0) return HttpResponse.error();
         return HttpResponse.json(answer.body as object, { status: answer.status });
       }
       if (params.action === "relaunch") {
@@ -290,6 +292,40 @@ describe("the actions on a run", () => {
       );
     expect(dialog.getByRole("button", { name: /de nouveau/ }).query()).toBeNull();
     expect(sent).toHaveLength(1);
+  });
+
+  // The app may have made the run before what went wrong: an answer it could not read, a failure
+  // after it, or no answer from the tool at all.
+  it.each([
+    ["an answer the tool could not read", 502, { problem: "incompatible", message: "Unreadable" }],
+    ["a failure after it acted", 502, { problem: "failed", message: "Bad gateway" }],
+    ["no answer from the tool", 0, {}],
+  ])("never offers again a relaunch after %s", async (_name, status, body) => {
+    runAs("completed");
+    answers = { relaunch: { status, body } };
+    const screen = await renderApp(runPage("local"));
+
+    await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+
+    const dialog = screen.getByRole("dialog");
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent(
+        "API principale n'a pas confirmé la relance : le nouveau run a peut-être été créé. Regardez la liste des runs avant de relancer.",
+      );
+    expect(dialog.getByRole("button", { name: /de nouveau/ }).query()).toBeNull();
+  });
+
+  it("offers again a relaunch refused before it was made: a key refused", async () => {
+    runAs("completed");
+    answers = { relaunch: { status: 502, body: { problem: "refused", message: "Refused" } } };
+    const screen = await renderApp(runPage("local"));
+
+    await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+
+    await expect
+      .element(screen.getByRole("dialog").getByRole("button", { name: /de nouveau/ }))
+      .toBeVisible();
   });
 });
 

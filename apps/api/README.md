@@ -135,6 +135,13 @@ pris par les pages de la console).
 - `GET …/applications/:applicationId/metrics|logs` relaie ce qu'une API de l'environnement mesure
   d'elle-même et la fin de ses journaux (révision 9, ADR 0027), lus à cette API seule : sa requête
   vérifiée puis envoyée telle quelle ; à un projet plus ancien, `outdated`.
+- `POST …/applications/:applicationId/runs/:runId/cancel|pause|resume|retry|relaunch` et
+  `PUT …/applications/:applicationId/workflows/:slug/enabled` relaient les actions sur les runs et
+  les workflows (révision 10, ADR 0028) à l'API qui fait tourner le workflow, une fois chacune :
+  un 404 ou un 409 de l'API (un run d'une autre application, une action qui ne s'applique pas à
+  son statut) repart avec ce qu'elle dit ; à un projet plus ancien, `outdated`. Staging et
+  Production les reçoivent aussi : c'est la console qui demande d'y taper le nom de
+  l'environnement.
 - `GET|POST /projects/:id/views`, `PATCH|DELETE …/views/:viewId` : les vues enregistrées des runs
   du projet, un nom et les conditions de la page, cinquante au plus.
 - `GET …/applications/:applicationId/routes` lit les routes d'une API dans l'OpenAPI qu'elle sert

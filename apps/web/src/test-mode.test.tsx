@@ -502,6 +502,15 @@ describe("the test mode of the editor", () => {
       .toBe(true);
   });
 
+  it("relaunches a run with the same input, as a new run of its workflow", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    await screen.getByRole("button", { name: "Relancer avec la même entrée" }).click();
+    await expect
+      .poll(() => asked.find((call) => call.method === "POST" && call.path === "runs")?.body)
+      .toEqual({ workflow: "ship-order", input: sleeping.input });
+  });
+
   it("has no tool to reset the database of Local for now", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
     const screen = await renderApp(page);

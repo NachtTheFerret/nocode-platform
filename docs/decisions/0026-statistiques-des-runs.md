@@ -82,8 +82,8 @@ relayé avec ses mots. Le navigateur fait de même pour Local (ADR 0020).
 
 ## Conséquences
 
-- Un projet généré avant cette révision continue de répondre : la console le dit (« Version ancienne
-  de l'API d'administration ») et n'affiche pas ses graphiques.
+- Un projet généré avant cette révision continue de répondre : la console le dit (« Le projet ne compte
+  pas ses runs dans le temps », avec la révision à régénérer) et n'affiche pas ses graphiques.
 - Les statistiques suivent la base du projet : un run purgé ne compte plus.
 - Les durées et les intervalles s'appuient sur l'horloge de Postgres ; un projet dont l'horloge
   recule peut montrer une durée active nulle, jamais négative.

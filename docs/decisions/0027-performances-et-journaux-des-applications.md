@@ -48,9 +48,11 @@ seul ; les journaux suivent OpenTelemetry (section suivante).
       de sa propre mesure, que son histogramme compte ;
     - l'heure de démarrage.
   - **Les requêtes HTTP, par route**. Une route est sa méthode et son chemin déclaré
-    (`GET /orders/:id`), jamais l'URL appelée : un identifiant n'en fait pas une route de plus. Les
-    noms suivent les conventions sémantiques d'OpenTelemetry (`http.request.method`, `http.route`,
-    `http.response.status_code`). Pour chacune :
+    (`GET /orders/:id`), jamais l'URL appelée : un identifiant n'en fait pas une route de plus. La
+    réponse les nomme `method` et `route`, et compte les erreurs en `clientErrors` (4xx) et
+    `serverErrors` (5xx) ; les noms sémantiques d'OpenTelemetry (`http.request.method`,
+    `http.route`, `http.response.status_code`) restent ceux des traces (corrigé à l'audit du
+    12 décembre 2026, le texte disait que la réponse les suivait). Pour chacune :
     - le nombre de requêtes ;
     - le nombre de réponses 4xx et 5xx ;
     - les durées p50, p95 et p99.
@@ -93,7 +95,10 @@ du marché, et des SDK. Les API générées le suivent.
     que fixe la spécification : `trace_id`, `span_id`, `trace_flags`.
 - **Chaque requête reçue ouvre une trace** (W3C Trace Context) :
   - un appelant qui envoie `traceparent` la continue ;
-  - les appels HTTP sortants, ceux des étapes `httpRequest` compris, la propagent ;
+  - les appels HTTP sortants faits par le module `http` de Node la propagent. Les étapes
+    `httpRequest`, elles, appellent par le `fetch` de Node (undici), que l'instrumentation HTTP ne
+    voit pas : elles ne la propagent pas encore (relevé à l'audit du 12 décembre 2026 ; à trancher
+    par le propriétaire : l'instrumentation d'undici est une dépendance de plus) ;
   - `/health` et l'API d'administration n'en ouvrent pas : Docker et l'outil les appellent sans cesse.
 - **Le journal d'accès** (une ligne par requête, de pino-http) laisse de côté `/health` et les
   lectures de l'API d'administration, que la console fait toutes les quelques secondes : elles

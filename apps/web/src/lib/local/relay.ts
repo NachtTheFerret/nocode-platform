@@ -31,7 +31,9 @@ import {
   adminMetricsSchema,
   adminRowSchema,
   adminRowsSchema,
+  adminRunActedSchema,
   adminRunFacetsSchema,
+  adminRunRelaunchedSchema,
   adminRunSchema,
   adminRunStatsSchema,
   adminRunsSchema,
@@ -41,6 +43,7 @@ import {
   adminTestAnswerSchema,
   adminTestCreatedSchema,
   adminTestEmissionsSchema,
+  adminWorkflowEnabledSchema,
   deleteRowsSchema,
   type EnvironmentHealth,
   insertRowSchema,
@@ -58,6 +61,7 @@ import {
   testResumeRunSchema,
   testStartRunSchema,
   updateRowSchema,
+  workflowEnabledBodySchema,
 } from "@repo/schemas";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
@@ -528,6 +532,49 @@ async function testAnswer(
   }
 }
 
+/** The actions of the operator on a run or a workflow of an API (`RunActionsController`). */
+const ACTION_ROUTE =
+  /\/projects\/([0-9a-f-]{36})\/environments\/([0-9a-f-]{36})\/applications\/([0-9a-f-]{36})\/(?:runs\/([0-9a-f-]{36})\/(cancel|pause|resume|retry|relaunch)|workflows\/([^/]+)\/enabled)$/;
+
+/**
+ * An action on a run or a workflow of an API of Local, as the API of the tool relays it for the
+ * others (revision 10): its body checked first, then sent once to that API alone.
+ */
+async function acted(
+  params: { projectId: string; environmentId: string },
+  applicationId: string,
+  method: string,
+  [runId, action, workflow]: (string | undefined)[],
+  body: RequestInit["body"],
+) {
+  if (workflow !== undefined && method === "PUT") {
+    const slug = decodeURIComponent(workflow);
+    const given = workflowEnabledBodySchema.parse(jsonOf(body));
+    return json(
+      200,
+      await reader.application(params, applicationId, (target) =>
+        admin.act(target, `workflows/${encodeURIComponent(slug)}/enabled`, {
+          method: "PUT",
+          body: given,
+          schema: adminWorkflowEnabledSchema,
+        }),
+      ),
+    );
+  }
+  if (runId !== undefined && action !== undefined && method === "POST") {
+    const relaunch = action === "relaunch";
+    return json(
+      relaunch ? 201 : 200,
+      await reader.application(params, applicationId, (target) =>
+        admin.act(target, `runs/${runId}/${action}`, {
+          schema: relaunch ? adminRunRelaunchedSchema : adminRunActedSchema,
+        }),
+      ),
+    );
+  }
+  throw new RelayRefusal(404, `Cannot ${method} this action`);
+}
+
 /** The writes of the rows of a table, and what each sends, as the API of the tool checks it. */
 const WRITES = {
   POST: insertRowSchema,
@@ -578,7 +625,8 @@ async function written(
  * The answer to a request of the generated client, when it asks a route of an environment this
  * browser reads; undefined for any other, which the API of the tool answers. A route of an
  * environment asked before the relay has a list of the projects waits for it. Of the writes, only
- * those of the rows of a table and those of the test mode are answered here.
+ * those of the rows of a table, those of the test mode and the actions on the runs are answered
+ * here.
  */
 export async function localAnswer(
   url: string,
@@ -599,6 +647,24 @@ export async function localAnswer(
         method,
         test[4]!,
         Object.fromEntries(address.searchParams),
+        options.body,
+      );
+    } catch (error) {
+      return answerOf(error);
+    }
+  }
+  const action = method === "GET" ? null : ACTION_ROUTE.exec(address.pathname);
+  if (action) {
+    await listed(options.signal);
+    if (!registry.has(action[2]!)) {
+      return undefined;
+    }
+    try {
+      return await acted(
+        { projectId: action[1]!, environmentId: action[2]! },
+        action[3]!,
+        method,
+        action.slice(4),
         options.body,
       );
     } catch (error) {

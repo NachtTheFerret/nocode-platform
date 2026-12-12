@@ -616,6 +616,89 @@ describe("Local, read by this browser", () => {
     expect(toTool).toEqual([]);
   });
 
+  it("sends the actions on a run of Local as the tool sends the others': each once, what it sends checked first", async () => {
+    createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    let revision = 10;
+    const sent: unknown[] = [];
+    worker.use(
+      http.get(`${ADMIN}/meta`, () =>
+        HttpResponse.json({
+          ...localMeta,
+          revision,
+          features: revision >= 10 ? [...localMeta.features, "actions"] : localMeta.features,
+        }),
+      ),
+      http.all(`${ADMIN}/runs/:runId/:action`, async ({ request, params }) => {
+        sent.push({
+          method: request.method,
+          path: new URL(request.url).pathname,
+          authorization: request.headers.get("authorization"),
+          body: await request.json(),
+        });
+        if (params.action === "relaunch") {
+          return HttpResponse.json({ id: ORDER }, { status: 201 });
+        }
+        if (params.action === "retry") {
+          return HttpResponse.json(
+            { statusCode: 409, message: "The run is completed: only a failed run is retried" },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json({ id: RUN, status: "paused", stopping: true });
+      }),
+      http.put(`${ADMIN}/workflows/:slug/enabled`, async ({ request, params }) => {
+        const body = (await request.json()) as { enabled: boolean };
+        sent.push({ method: "PUT", path: new URL(request.url).pathname, body });
+        return HttpResponse.json({ slug: params.slug, enabled: body.enabled });
+      }),
+    );
+    const base = `/projects/${PROJECT}/environments/${LOCAL}/applications/${MAIN_API}`;
+
+    const paused = (await localAnswer(`${base}/runs/${RUN}/pause`, { method: "POST" }))!;
+    const relaunched = (await localAnswer(`${base}/runs/${RUN}/relaunch`, { method: "POST" }))!;
+    const retried = (await localAnswer(`${base}/runs/${RUN}/retry`, { method: "POST" }))!;
+    const cut = (await localAnswer(`${base}/workflows/ship-order/enabled`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled: false }),
+    }))!;
+    const noBody = (await localAnswer(`${base}/workflows/ship-order/enabled`, {
+      method: "PUT",
+      body: "{}",
+    }))!;
+
+    expect([paused.status, relaunched.status, retried.status, cut.status, noBody.status]).toEqual([
+      200, 201, 409, 200, 400,
+    ]);
+    expect(await paused.json()).toEqual({ id: RUN, status: "paused", stopping: true });
+    expect(await relaunched.json()).toEqual({ id: ORDER });
+    expect((await retried.json()).message).toBe(
+      "The run is completed: only a failed run is retried",
+    );
+    expect(await cut.json()).toEqual({ slug: "ship-order", enabled: false });
+    const bearer = `Bearer ${KEY}`;
+    expect(sent).toEqual([
+      ...["pause", "relaunch", "retry"].map((action) => ({
+        method: "POST",
+        path: `/admin/v1/runs/${RUN}/${action}`,
+        authorization: bearer,
+        body: {},
+      })),
+      { method: "PUT", path: "/admin/v1/workflows/ship-order/enabled", body: { enabled: false } },
+    ]);
+
+    // A Local generated before revision 10 is not sent the action.
+    revision = 9;
+    forgetLocal();
+    createQueryClient().setQueryData(getListProjectsQueryKey(), { projects: [boutique] });
+    sent.length = 0;
+    const outdated = (await localAnswer(`${base}/runs/${RUN}/cancel`, { method: "POST" }))!;
+    expect(outdated.status).toBe(502);
+    expect((await outdated.json()).problem).toBe("outdated");
+    expect(sent).toEqual([]);
+    expect(toTool).toEqual([]);
+  });
+
   it("holds a route of an environment asked before the list of the projects, never for the tool", async () => {
     // Nothing is known yet of which environment this browser reads.
     const health = `/projects/${PROJECT}/environments/${LOCAL}/health`;

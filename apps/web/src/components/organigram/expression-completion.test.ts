@@ -108,8 +108,12 @@ const written = (place: Place, typed: string) => {
   return applyChanges(TEXT, result.changes);
 };
 
-const slotFor = (place: Place) => {
-  const slot = slotOf(PATH, TEXT, place({ expression: SENTINEL }));
+/** The slot of a place, written as the writer would write `typed` there. */
+const slotFor = (place: Place, typed = "") => {
+  const name = typed.match(/^[$\w]+/)?.[0];
+  const value = `[${name}]`;
+  const reading = name ? { edit: place({ expression: value }), value } : undefined;
+  const slot = slotOf(PATH, TEXT, place({ expression: SENTINEL }), reading);
   if (!slot) throw new Error("No slot");
   return slot;
 };
@@ -188,8 +192,9 @@ describe("asking TypeScript about an expression of the drawer", () => {
       field("wait", "match", "total"),
       address,
     ]) {
-      const slot = slotFor(place);
-      // The copy is the file as the writer would write the value, and nothing else.
+      // The copy is the file as the writer would write the value, and nothing else: in the step
+      // label(), run's input given to it too (J13).
+      const slot = slotFor(place, typed);
       expect(slot.before + typed + slot.after).toBe(written(place, typed));
     }
     const inCondition = slotFor(condition());
@@ -1029,6 +1034,21 @@ describe("asking TypeScript about an expression of the drawer", () => {
       "textDocument/completion",
       "textDocument/completion",
     ]);
+  });
+
+  it("gives TypeScript the copy with run's names given to the step its value reads them in (J13)", async () => {
+    const server = fakeServer();
+    const complete = completerIn(server.document(), PATH, TEXT)(address);
+
+    await complete({ typed: "input.", caret: 6, trigger: "." }, signal());
+
+    // As the writer would give it: label() is written with input, and called with it.
+    expect(server.copy()).toContain("async label(orderId: string, input: Input) {");
+    expect(server.copy()).toContain("await this.label(input.order_id, input);");
+    expect(server.copy()).toMatch(/url: input\.\)?,/);
+    // A value that reads no name of run: the copy gives the step nothing.
+    await complete({ typed: "orderId.", caret: 8, trigger: "." }, signal());
+    expect(server.copy()).toContain("async label(orderId: string) {");
   });
 
   it("asks with the trigger character typed, and invoked otherwise", async () => {

@@ -3057,12 +3057,12 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
       .toBeVisible();
     expect(formats).toHaveLength(2);
 
-    // The method label() takes nothing: run's input is not there.
+    // A name neither label() nor run has. (Run's input is given to label() since J13.)
     await address.getByRole("button", { name: "Référence" }).click();
-    await address.getByRole("combobox").fill("input.order_id");
+    await address.getByRole("combobox").fill("nowhere.order_id");
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(drawer.getByText("L'adresse : input n'est pas un nom connu à cet endroit."), SOON)
+      .element(drawer.getByText("L'adresse : nowhere n'est pas un nom connu à cet endroit."), SOON)
       .toBeVisible();
     expect(formats).toHaveLength(2);
 

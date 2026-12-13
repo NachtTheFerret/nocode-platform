@@ -132,13 +132,22 @@ export function copyUriOf(path: string) {
  * Where a value goes in the file, as the writer would write it: undefined when it refuses the
  * place. The names are those the code has there, which leave out the names declared further
  * down. They are read on the text with the sentinel: a half-typed value may hide some.
+ *
+ * `reading`: the same place with a value that reads the names typed (`[input]`), written in its
+ * place. The writer gives a step what run has at its call when its value reads it (`input:
+ * Input`, J13): the copy has it too, or TypeScript would not know `input` in the step. One run of
+ * the writer still: the sentinel goes where that value went. Refused, the copy is written without
+ * them.
  */
-export function slotOf(path: string, text: string, edit: ValueWrite): Slot | undefined {
-  const result = editWorkflow(path, text, edit);
-  if ("refused" in result) return undefined;
-  const { changes } = result;
-  const change = changes.find((one) => one.insert.includes(SENTINEL));
-  if (!change) return undefined;
+export function slotOf(
+  path: string,
+  text: string,
+  edit: ValueWrite,
+  reading?: { edit: ValueWrite; value: string },
+): Slot | undefined {
+  const changes = changesOf(path, text, edit, reading);
+  const change = changes?.find((one) => one.insert.includes(SENTINEL));
+  if (!changes || !change) return undefined;
   // The changes do not overlap: those before it move it by what they add.
   const shift = changes
     .filter((other) => other.from < change.from)
@@ -703,6 +712,57 @@ export class ExpressionDocument {
   }
 }
 
+/** The changes of a value written in a place, the sentinel in it. */
+function changesOf(
+  path: string,
+  text: string,
+  edit: ValueWrite,
+  reading?: { edit: ValueWrite; value: string },
+) {
+  if (reading) {
+    const result = editWorkflow(path, text, reading.edit);
+    const change =
+      "refused" in result
+        ? undefined
+        : result.changes.find((one) => one.insert.includes(reading.value));
+    if (change && !("refused" in result)) {
+      const at = change.insert.lastIndexOf(reading.value);
+      const insert =
+        change.insert.slice(0, at) + SENTINEL + change.insert.slice(at + reading.value.length);
+      return result.changes.map((one) => (one === change ? { ...one, insert } : one));
+    }
+  }
+  const result = editWorkflow(path, text, edit);
+  return "refused" in result ? undefined : result.changes;
+}
+
+/** Words of the language, which no value reads as a name. */
+const WORDS = new Set([
+  "await",
+  "false",
+  "in",
+  "instanceof",
+  "new",
+  "null",
+  "this",
+  "true",
+  "typeof",
+  "undefined",
+  "void",
+]);
+
+/**
+ * The names a value half typed reads (`input` in `input.or`): those not after a dot, sorted, a
+ * word of the language left out. A word of a text is taken too: the writer passes only what run
+ * has, so it changes nothing.
+ */
+export function namesTyped(typed: string): string[] {
+  const found = typed.matchAll(/(?<![$\p{ID_Continue}.])[$_\p{ID_Start}][$\p{ID_Continue}]*/gu);
+  return [
+    ...new Set(Array.from(found, (match) => match[0]).filter((name) => !WORDS.has(name))),
+  ].toSorted();
+}
+
 /**
  * The completion of the values of a file, for the text the outline was read in: a new one for
  * each reading. The writer runs only for a question asked while TypeScript is ready: never
@@ -710,10 +770,15 @@ export class ExpressionDocument {
  */
 export function completerIn(document: ExpressionDocument, path: string, text: string): CompleteAt {
   const slots = new Map<string, Slot | null>();
-  const slotAt = (place: Place) => {
+  const slotAt = (place: Place, typed: string) => {
     const edit = place({ expression: SENTINEL });
-    const key = JSON.stringify(edit);
-    if (!slots.has(key)) slots.set(key, slotOf(path, text, edit) ?? null);
+    const names = namesTyped(typed);
+    const key = JSON.stringify([edit, names]);
+    if (!slots.has(key)) {
+      const value = `[${names.join(", ")}]`;
+      const reading = names.length > 0 ? { edit: place({ expression: value }), value } : undefined;
+      slots.set(key, slotOf(path, text, edit, reading) ?? null);
+    }
     return slots.get(key) ?? undefined;
   };
   return (...places) =>
@@ -729,7 +794,7 @@ export function completerIn(document: ExpressionDocument, path: string, text: st
       if (rootedAtThis(typed, caret)) return none;
       let slot: Slot | undefined;
       for (const place of places) {
-        slot = slotAt(place);
+        slot = slotAt(place, typed);
         if (slot) break;
       }
       if (!slot) return none;

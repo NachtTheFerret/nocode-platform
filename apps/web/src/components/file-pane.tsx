@@ -708,7 +708,7 @@ export function FilePane({
     const fieldsOf = (event?: string) => eventOf(event)?.fields ?? [];
     const elements = index.data?.elements ?? [];
     return {
-      namesAt: (offset) => namesAt(outline.text, offset),
+      namesAt: (offset, call) => namesAt(outline.text, offset, call),
       inputFields: triggerFields ?? [],
       eventFields: (node) =>
         node.kind === "emit" || node.kind === "wait" ? fieldsOf(node.event) : [],

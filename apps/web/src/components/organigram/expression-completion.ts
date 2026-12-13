@@ -786,8 +786,10 @@ export function useFieldsOf(names: readonly ScopeName[]) {
     running.current = controller;
     const asked = new Set(fields.keys());
     try {
-      for (const { name, origin } of names) {
-        if (origin === "module" || asked.has(name)) continue;
+      for (const { name, origin, passed } of names) {
+        // A name passed to a step is not in scope where the value goes: TypeScript knows nothing
+        // of it there.
+        if (origin === "module" || passed || asked.has(name)) continue;
         asked.add(name);
         const typed = `${name}.`;
         const answer = await complete(

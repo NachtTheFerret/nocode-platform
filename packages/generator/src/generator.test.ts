@@ -1483,6 +1483,17 @@ describe("generateMonorepo", () => {
     expect(readme.split("\n")[0]).toBe("# Prix $& $$ $' $`");
   });
 
+  // A project made by the tool has no remote: « La CI de GitHub fait la même chose à chaque push »
+  // promised a CI it does not have (test of 2026-12-13).
+  it("says in the README that the CI runs once the repository is on GitHub", () => {
+    const readme = contentOf(generateMonorepo(boutique()).files, "README.md");
+
+    expect(readme).toContain(
+      "Poussé sur GitHub, le dépôt fait la même chose à chaque push (`.github/workflows/ci.yml`).",
+    );
+    expect(readme).not.toContain("La CI de GitHub fait la même chose");
+  });
+
   it("says in the README what the package of a module holds, by its folders", () => {
     const readme = contentOf(generateMonorepo(withShipping()).files, "README.md");
     const row = readme.split("\n").find((line) => line.startsWith("| `packages/<module>`"));

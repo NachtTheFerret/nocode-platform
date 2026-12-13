@@ -31,7 +31,7 @@ pnpm format:check
 pnpm turbo run lint typecheck test build
 ```
 
-La CI de GitHub fait la même chose à chaque push.
+Poussé sur GitHub, le dépôt fait la même chose à chaque push (`.github/workflows/ci.yml`).
 
 ## Journaux et traces
 

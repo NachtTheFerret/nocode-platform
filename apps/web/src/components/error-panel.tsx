@@ -167,6 +167,8 @@ export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?
             {causes.map((cause, index) => (
               <li key={index} style={{ paddingLeft: `${index}ch` }}>
                 {`${cause.name}${cause.code ? ` (${cause.code})` : ""} : ${cause.message || codeWords(cause.code) || "sans message"}`}
+                {/* Which row Postgres refused: « Key (number)=(F-1) already exists. » (J37). */}
+                {cause.detail && <span className="block opacity-80">{cause.detail}</span>}
               </li>
             ))}
           </ul>

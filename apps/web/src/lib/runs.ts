@@ -231,7 +231,12 @@ export function diagnosis(
       return { tone: "warning", text: "En pause : il reprend quand on le relance." };
     case "failed": {
       const { step: failed, message: said = "sans message", cause } = failureIn(run);
-      const message = cause ? `${said} — ${cause}` : said;
+      // Drizzle names the statement, which says nothing of why: what Postgres said is enough (J37).
+      const message = cause
+        ? said.startsWith("Failed query:")
+          ? cause
+          : `${said} — ${cause}`
+        : said;
       return {
         tone: "danger",
         text: failed

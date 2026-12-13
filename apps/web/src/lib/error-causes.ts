@@ -3,11 +3,18 @@
 // (`ENOTFOUND`). Read from what a project sends: bounded, and each field taken only when it has
 // the type it should.
 
+import { frenchPostgres } from "#src/lib/postgres-words";
+
 /** A cause of an error: its name, its code when it has one (`ENOTFOUND`, `23503`), its message. */
 export interface Cause {
   name: string;
   code?: string;
   message: string;
+  /** Where Postgres refused a statement, as pg gives it (J37). */
+  detail?: string;
+  table?: string;
+  column?: string;
+  constraint?: string;
 }
 
 /** The engine keeps five; a project of another version could send more. */
@@ -44,11 +51,16 @@ export function causesOf(error: unknown): Cause[] {
   let at = causeIn(error);
   while (at !== undefined && causes.length < MOST) {
     if (typeof at === "object") {
-      const { name, code, message } = at as { name?: unknown; code?: unknown; message?: unknown };
+      const fields = at as Record<string, unknown>;
+      const { name, code, message } = fields;
+      const place = Object.fromEntries(
+        PLACE.flatMap((key) => (typeof fields[key] === "string" ? [[key, fields[key]]] : [])),
+      );
       causes.push({
         name: typeof name === "string" && name !== "" ? name : "Error",
         ...(typeof code === "string" || typeof code === "number" ? { code: String(code) } : {}),
         message: typeof message === "string" ? message : "",
+        ...place,
       });
     } else {
       // A text, a number or a boolean: what JSON can hold besides an object.
@@ -61,6 +73,8 @@ export function causesOf(error: unknown): Cause[] {
   }
   return causes;
 }
+
+const PLACE = ["detail", "table", "column", "constraint"] as const;
 
 const causeIn = (error: unknown): unknown => {
   if (error === null || typeof error !== "object") return undefined;
@@ -79,5 +93,33 @@ export function causeWords(error: unknown): string | undefined {
   if (!cause) return undefined;
   const words = codeWords(cause.code);
   if (words) return cause.message ? `${words} (${cause.message})` : words;
+  const refused = postgresWords(cause);
+  if (refused) return refused;
   return [cause.code, cause.message].filter(Boolean).join(" : ") || undefined;
+}
+
+/** The columns a detail of Postgres names: « Key (site_id)=(…) is not present… » gives site_id. */
+const keyOf = (detail: string | undefined) => /^Key \(([^)]+)\)=/.exec(detail ?? "")?.[1];
+
+/** The table a detail of Postgres names last: « …in table "sites". » gives sites. */
+const otherTableOf = (detail: string | undefined) => /table "([^"]+)"\.?$/.exec(detail ?? "")?.[1];
+
+/**
+ * A refusal of Postgres in words (test of 2026-12-13, J37), as the generated API answers it: from
+ * its detail, which says which column and which row; else from its message, as the tab Données
+ * says it.
+ */
+function postgresWords(cause: Cause): string | undefined {
+  const columns = keyOf(cause.detail);
+  const other = otherTableOf(cause.detail);
+  const table = cause.table ?? "la table";
+  if (cause.code === "23505" && columns) {
+    return `Valeur déjà prise pour ${columns} : une autre ligne de ${table} l'a déjà.`;
+  }
+  if (cause.code === "23503" && other) {
+    return cause.detail?.includes("is still referenced")
+      ? `Des lignes de ${other} renvoient encore à cette ligne de ${table}.`
+      : columns && `${columns} ne renvoie à aucune ligne de ${other}.`;
+  }
+  return cause.code?.startsWith("2") ? frenchPostgres(cause.message) : undefined;
 }

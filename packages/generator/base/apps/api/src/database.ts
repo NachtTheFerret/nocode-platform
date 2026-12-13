@@ -1,6 +1,8 @@
 import { Global, Inject, Logger, Module, type OnApplicationShutdown } from "@nestjs/common";
+import { APP_FILTER } from "@nestjs/core";
 import { createDb, type Db } from "@repo/db";
 
+import { DatabaseErrorFilter } from "#src/database-errors";
 import { type ApiEnv, ENV } from "#src/env";
 
 export const DB = Symbol("DB");
@@ -13,6 +15,8 @@ export const DB = Symbol("DB");
       inject: [ENV],
       useFactory: (env: ApiEnv) => createDb(env.DATABASE_URL, new Logger("Postgres")),
     },
+    // A statement Postgres refuses in a request answers what is wrong, not a mute 500.
+    { provide: APP_FILTER, useClass: DatabaseErrorFilter },
   ],
   exports: [DB],
 })

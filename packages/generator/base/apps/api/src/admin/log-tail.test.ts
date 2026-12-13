@@ -89,4 +89,20 @@ describe("the end of the log", () => {
     }
     expect(tail.read({ limit: 10_000 }).lines).toHaveLength(LOG_LIMITS.read);
   });
+
+  it("titles the line of an error with what caused it, as pino writes it (test of 2026-12-13, J21)", () => {
+    const tail = new LogTail();
+    const logger = pino(tail);
+    const lookup = new Error("getaddrinfo ENOTFOUND chef.invalid");
+    logger.error({ err: new TypeError("fetch failed", { cause: lookup }) }, "fetch failed");
+    // A message of its own, which says what failed: kept.
+    logger.warn({ err: new Error("boom") }, "A wake-up failed");
+    logger.error({ err: new Error("no message of its own") });
+
+    expect(tail.read().lines.map((line) => line.message)).toEqual([
+      "fetch failed: getaddrinfo ENOTFOUND chef.invalid",
+      "A wake-up failed",
+      "no message of its own",
+    ]);
+  });
 });

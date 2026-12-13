@@ -290,7 +290,7 @@ describe("a new event", () => {
     await fromMenu(screen, "Nouvel événement…");
     const dialog = screen.getByRole("dialog", { name: "Nouvel événement" });
     await expect.element(dialog.getByText("apps/api/src/orders/")).toBeVisible();
-    await expect.element(dialog.getByRole("textbox", { name: "Nom" })).toHaveFocus();
+    await expect.element(dialog.getByRole("textbox", { name: "Libellé" })).toHaveFocus();
 
     await dialog.getByRole("textbox", { name: "Nom" }).fill("order.shipped");
     await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
@@ -362,15 +362,72 @@ describe("a new event", () => {
         "Le nom s'écrit en mots minuscules, chiffres et _, séparés par des points : order.shipped.",
       );
 
-    // A field left without a name; taken out, the focus goes back to the button that adds one.
+    // A field left without a name, said on Créer, not as it is added (test of 2026-12-13);
+    // taken out, the focus goes back to the button that adds one.
     await name.fill("order.shipped");
     const payload = dialog.getByRole("group", { name: "Charge utile" });
     await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
+    await create.click();
     await expect.element(dialog.getByRole("alert")).toHaveTextContent("Le champ 1 n'a pas de nom.");
     await payload.getByRole("button", { name: "Retirer le champ 1" }).click();
     await expect.element(payload.getByRole("button", { name: "Ajouter un champ" })).toHaveFocus();
     await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
     expect(batches).toEqual([]);
+  });
+});
+
+describe("a new event, from its label", () => {
+  // « Commande créée » was taken for a name, said free in the project and refused on Créer
+  // only; a field's type read `string`, « texte » everywhere else; a message that came moved the
+  // dialog, and the next click missed (test of 2026-12-13).
+  it("draws its name from its label, says a name that is not one as it is typed, and stays where it is", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvel événement…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvel événement" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+
+    await dialog.getByRole("textbox", { name: "Libellé" }).fill("Commande expédiée");
+    await expect.element(name).toHaveValue("commande.expediee");
+    await expect
+      .element(dialog.getByText("Tiré du libellé ; vous pouvez le changer."))
+      .toBeVisible();
+    await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+
+    await name.fill("Commande expédiée");
+    await expect
+      .element(dialog.getByText("Minuscules, chiffres et _, séparés par des points"))
+      .toBeVisible();
+    expect(dialog.getByText("Libre dans le projet").query()).toBeNull();
+    expect(dialog.getByRole("alert").query()).toBeNull();
+
+    const payload = dialog.getByRole("group", { name: "Charge utile" });
+    await payload.getByRole("button", { name: "Ajouter un champ" }).click();
+    await userEvent.keyboard("order_id");
+    expect(
+      [
+        ...payload
+          .getByRole("combobox", { name: "Type du champ order_id" })
+          .element()
+          .querySelectorAll("option"),
+      ].map((option) => option.text),
+    ).toEqual(["texte", "entier", "nombre", "booléen", "uuid", "date et heure"]);
+
+    // A message that comes leaves the dialog where it was: it is anchored at the top.
+    const top = () => dialog.element().getBoundingClientRect().top;
+    const before = top();
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect.element(dialog.getByRole("alert")).toBeVisible();
+    expect(top()).toBe(before);
+
+    await name.fill("commande.expediee");
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect
+      .element(screen.getByRole("heading", { level: 1, name: "commande-expediee.event.ts" }), SOON)
+      .toBeVisible();
+    expect(batches[0]![0]!.content).toContain(
+      'defineEvent("commande.expediee", z.object({ order_id: z.string() }), { description: "Commande expédiée" });',
+    );
   });
 });
 

@@ -132,6 +132,7 @@ export function NewFunctionDialog({
         if (!next) reset();
         onOpenChange(next);
       }}
+      placement="top"
       className="flex w-[min(calc(100vw-2rem),36rem)] max-w-none flex-col gap-4 p-5"
     >
       <div className="flex items-start gap-3">

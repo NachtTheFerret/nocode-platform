@@ -1,5 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { checkNewEvent, createEvent, eventPathOf, type NewEvent } from "@repo/element-index";
+import {
+  checkNewEvent,
+  createEvent,
+  eventNameOf,
+  eventPathOf,
+  isEventName,
+  type NewEvent,
+} from "@repo/element-index";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Zap } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
@@ -18,7 +25,9 @@ import { fileName } from "#src/lib/files";
 
 // « Nouvel événement » (mockup V3-nouvel-element, lot 8 of the big test): its file in the folder
 // `events/` of the one chosen, its payload from the fields given, and its declaration to the
-// engine in the nearest module. Saved as drafts, all or none.
+// engine in the nearest module. Saved as drafts, all or none. Its name is drawn from its label,
+// as the slug of a workflow from its name: « Commande créée » was taken for a name, said free,
+// and refused on Créer only (test of 2026-12-13).
 
 const PAYLOAD: FieldWords = {
   title: "Charge utile",
@@ -48,8 +57,10 @@ export function NewEventDialog({
   onCreated: (path: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const labelId = useId();
   const nameId = useId();
-  const [name, setName] = useState("");
+  const [label, setLabel] = useState("");
+  const [typedName, setTypedName] = useState<string>();
   const [rows, setRows] = useState<FieldRow[]>([]);
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
@@ -65,11 +76,15 @@ export function NewEventDialog({
     nothing: "rien ne déclarerait l'événement",
   });
 
+  const name = typedName ?? eventNameOf(label);
   const event: NewEvent = {
     folder,
     name: name.trim(),
+    description: label.trim(),
     fields: rows.map((row) => ({ name: row.name.trim(), type: row.type })),
   };
+  // The name alone, said as it is typed: the rest waits for Créer.
+  const badName = event.name !== "" && !isEventName(event.name);
   const file = eventPathOf(event);
   const elements = index.data?.elements ?? [];
   // An event's name is the project's: two events of a name, and a workflow waits for either.
@@ -86,7 +101,8 @@ export function NewEventDialog({
       : undefined);
 
   const reset = () => {
-    setName("");
+    setLabel("");
+    setTypedName(undefined);
     setRows([]);
     setTried(false);
     setFailure(undefined);
@@ -140,6 +156,7 @@ export function NewEventDialog({
         if (!next) reset();
         onOpenChange(next);
       }}
+      placement="top"
       className="flex w-[min(calc(100vw-2rem),36rem)] max-w-none flex-col gap-4 p-5"
     >
       <div className="flex items-start gap-3">
@@ -160,6 +177,18 @@ export function NewEventDialog({
         className="flex flex-col gap-4"
       >
         <Field>
+          <FieldLabel htmlFor={labelId}>Libellé</FieldLabel>
+          <Input
+            id={labelId}
+            value={label}
+            autoComplete="off"
+            placeholder="Commande expédiée"
+            aria-describedby={`${labelId}-hint`}
+            onChange={(changed) => setLabel(changed.target.value)}
+          />
+          <FieldDescription id={`${labelId}-hint`}>Ce que la console en montre.</FieldDescription>
+        </Field>
+        <Field>
           <FieldLabel htmlFor={nameId}>Nom</FieldLabel>
           <Input
             id={nameId}
@@ -167,17 +196,25 @@ export function NewEventDialog({
             className="font-mono"
             autoComplete="off"
             spellCheck={false}
-            placeholder="order.shipped"
+            placeholder="commande.expediee"
             aria-describedby={`${nameId}-hint`}
-            onChange={(changed) => setName(changed.target.value)}
+            onChange={(changed) => setTypedName(changed.target.value)}
           />
           <FieldDescription
             id={`${nameId}-hint`}
             className="flex flex-wrap justify-between gap-x-3"
           >
-            <span>Les workflows l'émettent et l'attendent par ce nom.</span>
+            <span>
+              {typedName === undefined
+                ? "Tiré du libellé ; vous pouvez le changer."
+                : "Les workflows l'émettent et l'attendent par ce nom."}
+            </span>
             {takenBy ? (
               <span className="text-destructive">Déjà le nom de {fileName(takenBy.path)}</span>
+            ) : badName ? (
+              <span className="text-destructive">
+                Minuscules, chiffres et _, séparés par des points
+              </span>
             ) : (
               event.name !== "" &&
               index.data && (
@@ -188,7 +225,13 @@ export function NewEventDialog({
             )}
           </FieldDescription>
         </Field>
-        <FieldRows words={PAYLOAD} rows={rows} onRowsChange={setRows} />
+        <FieldRows
+          words={PAYLOAD}
+          rows={rows}
+          onRowsChange={setRows}
+          // A field just added has no name yet: said on Créer, not before it is typed.
+          onAdd={() => setTried(false)}
+        />
         {modulePath && module.data && (
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />

@@ -134,6 +134,12 @@ export interface ExecutorRaw {
   content: string;
 }
 
+/** The drafts of a branch its checks put over its head: when the latest was saved, and each. */
+export interface ChecksDrafts {
+  savedAt: string;
+  changes: { path: string; content: string | null; encoding: "utf-8" | "base64" }[];
+}
+
 export interface ExecutorCommit {
   branch: string;
   parent: string | null;
@@ -281,9 +287,11 @@ export class ExecutorClient {
     );
   }
 
-  /** Starts the checks of a branch in the background. */
-  startChecks(projectId: string, branch: string) {
-    return this.call<Job>("POST", projectId, "jobs", { body: { kind: "checks", branch } });
+  /** Starts the checks of a branch in the background, of its drafts over its head if given. */
+  startChecks(projectId: string, branch: string, drafts?: ChecksDrafts) {
+    return this.call<Job>("POST", projectId, "jobs", {
+      body: { kind: "checks", branch, ...(drafts ? { drafts } : {}) },
+    });
   }
 
   /**

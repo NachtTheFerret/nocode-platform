@@ -6300,6 +6300,83 @@ describe("the checks of a project", () => {
     await api().post(`/projects/${bare.id}/repository/checks`).send({ branch: "main" }).expect(404);
     await api().get(`/projects/${bare.id}/repository/jobs`).expect(404);
   });
+
+  // The owner, 2026-12-13: « Vérifier » checks the drafts, not only the commit.
+  it("checks the drafts of the branch over its head when asked, the commit alone otherwise", async () => {
+    const { id, head } = await started();
+    const { commit } = await executor.commit(id, {
+      branch: "main",
+      parent: head,
+      message: "Notes",
+      author: { name: "Ada", email: "ada@example.com" },
+      changes: [{ path: "old.md", content: "ancien\n" }],
+    });
+    const old = await api()
+      .get(`/projects/${id}/repository/file`)
+      .query({ branch: "main", path: "old.md" })
+      .expect(200);
+    const put = (draft: object) =>
+      api()
+        .put(`/projects/${id}/repository/drafts`)
+        .send({ branch: "main", base: commit, baseSha: null, ...draft })
+        .expect(200);
+    await put({ path: "new.md", content: "nouveau\n" });
+    await put({ path: "old.md", content: null, baseSha: old.body.sha });
+    const bytes = Buffer.from([0, 1, 2, 255]).toString("base64");
+    await put({ path: "image.bin", content: bytes, encoding: "base64" });
+    await api()
+      .post(`/projects/${id}/repository/branches`)
+      .send({ name: "other", from: "main" })
+      .expect(201);
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({ branch: "other", path: "elsewhere.md", content: "x\n", base: commit, baseSha: null })
+      .expect(200);
+    const listed = await api()
+      .get(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main" })
+      .expect(200);
+    const savedAt = (listed.body.drafts as { updatedAt: string }[])
+      .map((draft) => draft.updatedAt)
+      .toSorted()
+      .at(-1);
+
+    const { body } = await api()
+      .post(`/projects/${id}/repository/checks`)
+      .send({ branch: "main", drafts: true })
+      .expect(202);
+    expect(body).toMatchObject({ branch: "main", status: "queued", drafts: { count: 3, savedAt } });
+    expect(executor.checks.at(-1)).toEqual({
+      projectId: id,
+      branch: "main",
+      drafts: {
+        savedAt,
+        changes: [
+          { path: "image.bin", content: bytes, encoding: "base64" },
+          { path: "new.md", content: "nouveau\n", encoding: "utf-8" },
+          { path: "old.md", content: null, encoding: "utf-8" },
+        ],
+      },
+    });
+
+    // Not asked, or with no draft: the commit alone.
+    const plain = await api()
+      .post(`/projects/${id}/repository/checks`)
+      .send({ branch: "main" })
+      .expect(202);
+    expect(plain.body.drafts).toBeUndefined();
+    expect(executor.checks.at(-1)).toEqual({ projectId: id, branch: "main" });
+    await api()
+      .post(`/projects/${id}/repository/branches`)
+      .send({ name: "clean", from: "main" })
+      .expect(201);
+    const clean = await api()
+      .post(`/projects/${id}/repository/checks`)
+      .send({ branch: "clean", drafts: true })
+      .expect(202);
+    expect(clean.body.drafts).toBeUndefined();
+    expect(executor.checks.at(-1)).toEqual({ projectId: id, branch: "clean" });
+  });
 });
 
 describe("the Dev of a project", () => {

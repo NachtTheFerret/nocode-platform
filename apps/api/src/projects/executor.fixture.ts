@@ -11,6 +11,7 @@ import {
 
 import { messageOf } from "#src/projects/background";
 import {
+  type ChecksDrafts,
   type ExecutorClient,
   type ExecutorCommit,
   type ExecutorDev,
@@ -80,6 +81,7 @@ export class FakeExecutor implements Public<ExecutorClient> {
     this.jobsOf.clear();
     this.devs.clear();
     this.migrations.length = 0;
+    this.checks.length = 0;
     this.down = false;
     this.devUnavailable = false;
   }
@@ -328,12 +330,18 @@ export class FakeExecutor implements Public<ExecutorClient> {
     return job;
   }
 
-  async startChecks(projectId: string, branch: string) {
+  /** The checks asked, in order, with the drafts given. */
+  readonly checks: { projectId: string; branch: string; drafts?: ChecksDrafts }[] = [];
+
+  async startChecks(projectId: string, branch: string, drafts?: ChecksDrafts) {
     this.record("startChecks", projectId);
     if (this.workspace(projectId).branches.get(branch) === undefined) {
       throw new ExecutorError(404, "not_found", `No branch ${branch}`);
     }
-    return this.queue(projectId, "checks", branch);
+    this.checks.push({ projectId, branch, ...(drafts ? { drafts } : {}) });
+    const job = this.queue(projectId, "checks", branch);
+    if (drafts) job.drafts = { count: drafts.changes.length, savedAt: drafts.savedAt };
+    return job;
   }
 
   async jobs(projectId: string, branch: string | undefined, kind: Job["kind"] = "checks") {

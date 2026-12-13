@@ -48,6 +48,12 @@ export interface FileAfterDeletion {
   undone: string[];
   /** The lines that still name the file deleted, from 1, each with its text trimmed. */
   mentions: { line: number; text: string }[];
+  /**
+   * Whether this deletion leaves it with nothing of its own: a controller it took the last route
+   * from, with nothing left in it but its constructor, as creating the workflow made it. It goes
+   * too (first pass of the staging test of 2026-12-13), and what lists it with it.
+   */
+  emptied: boolean;
 }
 
 /** The package the code imports the tables from. */
@@ -336,7 +342,7 @@ function mentionsIn(path: string, text: string, deleted: DeletedFile) {
  * what it saves, and reads it again for the lines.
  */
 export function afterDeletion(path: string, text: string, deleted: DeletedFile): FileAfterDeletion {
-  if (!readsImports(path)) return { text, undone: [], mentions: [] };
+  if (!readsImports(path)) return { text, undone: [], mentions: [], emptied: false };
   const undone: string[] = [];
   const emptied = new Set<string>();
   let next = text;
@@ -360,5 +366,31 @@ export function afterDeletion(path: string, text: string, deleted: DeletedFile):
     // file that had none such.
     if (!/\n\s*\n\s*\n/.test(text)) next = next.replace(/\n(?:[ \t]*\n){2,}/g, "\n\n");
   }
-  return { text: next, undone, mentions: mentionsIn(path, next, deleted) };
+  const mentions = mentionsIn(path, next, deleted);
+  return { text: next, undone, mentions, emptied: next !== text && onlyAnEmptyController(next) };
+}
+
+/**
+ * Whether a file holds only imports and one controller with no member but its constructor: no
+ * route, no field, nothing else declared beside it.
+ */
+function onlyAnEmptyController(text: string) {
+  const source = sourceOf(text);
+  const found = classes(source);
+  const [controller] = found;
+  if (found.length !== 1 || !controller?.body) return false;
+  if (!decoratorSettings(controller.decorators, "Controller", source)) return false;
+  const members = children(controller.body);
+  const constructorOnly = members.every(
+    (member) =>
+      member.name === "MethodDeclaration" &&
+      source.of(member.getChild("PropertyDefinition") ?? member) === "constructor",
+  );
+  if (!constructorOnly) return false;
+  // Its decorators may stand before `export`, apart from the class in the tree.
+  const from = Math.min(controller.node.from, ...controller.decorators.map((node) => node.from));
+  return children(source.top).every(
+    (node) =>
+      node.name === "ImportDeclaration" || (node.from >= from && node.to <= controller.node.to),
+  );
 }

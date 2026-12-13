@@ -217,7 +217,7 @@ export class OrdersModule {}
       "#src/carriers/notify-carrier.function",
     );
     const result = after(MODULE, other, NOTIFY, notifySource);
-    expect(result).toEqual({ text: other, undone: [], mentions: [] });
+    expect(result).toEqual({ text: other, undone: [], mentions: [], emptied: false });
   });
 });
 
@@ -242,6 +242,47 @@ export class OrdersController {
 `);
     expect(result.undone).toEqual(["la route createOrder"]);
     expect(result.mentions).toEqual([]);
+    expect(result.emptied).toBe(false);
+  });
+
+  // A workflow created with its controller, then deleted, left that controller behind, with
+  // nothing in it but its constructor (first pass of the staging test of 2026-12-13).
+  it("says a controller it takes the last route from is left with nothing: it goes too", () => {
+    const own = controller
+      .replace(/\n {2}@Get[\s\S]*?\n {2}\}\n/, "\n")
+      .replace(/\n\n\}\n$/, "\n}\n")
+      .replace(/import \{ listOrdersInput.*\n/, "");
+    const tagged = `import { ApiTags } from "@nestjs/swagger";\n${own.replace("@Controller()", '@ApiTags("orders")\n@Controller()')}`;
+    for (const text of [own, tagged]) {
+      const result = after(CONTROLLER, text, CREATE, createSource);
+      expect(result.undone).toEqual(["la route createOrder"]);
+      expect(result.text).not.toContain("createOrder");
+      expect(result.emptied).toBe(true);
+    }
+  });
+
+  it("keeps a controller that holds more than its constructor once the route goes", () => {
+    const own = controller
+      .replace(/\n {2}@Get[\s\S]*?\n {2}\}\n/, "\n")
+      .replace(/\n\n\}\n$/, "\n}\n")
+      .replace(/import \{ listOrdersInput.*\n/, "");
+    const withField = own.replace(
+      "  constructor(",
+      "  private readonly started = Date.now();\n\n  constructor(",
+    );
+    const withHelper = `${own}\nexport const ORDERS_PATH = "/orders";\n`;
+    for (const text of [withField, withHelper]) {
+      expect(after(CONTROLLER, text, CREATE, createSource).emptied).toBe(false);
+    }
+  });
+
+  it("leaves alone an empty controller it did not empty", () => {
+    const empty = `import { Controller } from "@nestjs/common";
+
+@Controller()
+export class OrdersController {}
+`;
+    expect(after(CONTROLLER, empty, CREATE, createSource).emptied).toBe(false);
   });
 
   it("keeps a route that does more than run it, and says where it names it", () => {

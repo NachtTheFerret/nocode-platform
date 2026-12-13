@@ -756,6 +756,29 @@ describe("what an API of the environment says of itself", () => {
     expect(logsRead().map((search) => search.get("limit"))).toEqual(["200"]);
   });
 
+  // Each line read « request completed », and had to be opened to know which (test of 2026-12-13).
+  it("says beside a line of the access log its request, its status and its time", async () => {
+    measuring();
+    const access = {
+      level: 30,
+      req: { id: 7, method: "GET", url: "/orders" },
+      res: { statusCode: 200 },
+      responseTime: 4,
+      msg: "request completed",
+    };
+    worker.use(
+      getReadApplicationLogsMockHandler({
+        ...logs,
+        lines: [lineOf(4, "info", "request completed", { text: JSON.stringify(access) })],
+      }),
+    );
+    const screen = await renderApp(pageOf("local"));
+    const journal = panelOf(screen, "Journaux");
+    await expect
+      .element(journal.getByText("GET /orders · 200 · 4 ms", { exact: true }))
+      .toBeVisible();
+  });
+
   it("filters its log by level, by words and by request, as the API reads it", async () => {
     measuring();
     const screen = await renderApp(pageOf("local"));

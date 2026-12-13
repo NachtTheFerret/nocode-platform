@@ -69,6 +69,33 @@ const MEGABYTE = 1_048_576;
 const megabytes = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
 
 /** The JSON of a line, laid out to be read; as it was written when it does not parse (cut). */
+/**
+ * What a line of the access log (pino-http) says of its request, to read it without opening the
+ * line: « GET /orders · 200 · 4 ms ». Undefined for any other line.
+ */
+export function requestOf(text: string): string | undefined {
+  let line: unknown;
+  try {
+    line = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof line !== "object" || line === null) return undefined;
+  const { req, res, responseTime } = line as {
+    req?: { method?: unknown; url?: unknown };
+    res?: { statusCode?: unknown };
+    responseTime?: unknown;
+  };
+  if (typeof req?.method !== "string" || typeof req.url !== "string") return undefined;
+  return [
+    `${req.method} ${req.url}`,
+    typeof res?.statusCode === "number" ? String(res.statusCode) : undefined,
+    typeof responseTime === "number" ? `${formatCount(responseTime)} ms` : undefined,
+  ]
+    .filter((part) => part !== undefined)
+    .join(" · ");
+}
+
 function laidOut(text: string) {
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
@@ -242,76 +269,86 @@ function Lines({
               </tr>
             </thead>
             <tbody className="[&>tr+tr]:border-t">
-              {lines.map((line) => (
-                <tr key={line.seq}>
-                  <td className={cn(CELL, "font-mono text-xs whitespace-nowrap")}>
-                    {line.time === null || Number.isNaN(Date.parse(line.time)) ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <time
-                        dateTime={line.time}
-                        title={absolute(line.time, timeZone, { milliseconds: true })}
-                      >
-                        {clocks[timeZone === "utc" ? "utc" : "local"].format(Date.parse(line.time))}
-                      </time>
-                    )}
-                  </td>
-                  <td
-                    className={cn(
-                      CELL,
-                      "font-mono text-xs uppercase",
-                      LEVEL_TONE[line.level ?? ""] ?? "text-muted-foreground",
-                    )}
-                  >
-                    {line.level ?? "—"}
-                  </td>
-                  <td className={cn(CELL, "w-full min-w-64")}>
-                    <details className="group">
-                      <summary className="cursor-pointer wrap-anywhere">
-                        {line.message ?? line.text}
-                        {line.truncated && (
-                          <span className="ml-2 text-xs text-muted-foreground">(coupée)</span>
-                        )}
-                      </summary>
-                      <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap">
-                        {laidOut(line.text)}
-                      </pre>
-                    </details>
-                    {(line.traceId !== null || line.runId !== null) && (
-                      <span className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-                        {line.traceId !== null && (
-                          <button
-                            type="button"
-                            onClick={() => onTrace(line.traceId!)}
-                            className={cn("hit-area", textLink)}
-                            title="Les lignes de cette requête seulement"
-                          >
-                            Requête {shortId(line.traceId)}
-                          </button>
-                        )}
-                        {line.runId !== null && (
-                          <>
-                            <Link
-                              {...runLink({ ...place, runId: line.runId })}
-                              className={cn("hit-area", textLink)}
-                            >
-                              Run {shortId(line.runId)}
-                            </Link>
+              {lines.map((line) => {
+                const request = requestOf(line.text);
+                return (
+                  <tr key={line.seq}>
+                    <td className={cn(CELL, "font-mono text-xs whitespace-nowrap")}>
+                      {line.time === null || Number.isNaN(Date.parse(line.time)) ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (
+                        <time
+                          dateTime={line.time}
+                          title={absolute(line.time, timeZone, { milliseconds: true })}
+                        >
+                          {clocks[timeZone === "utc" ? "utc" : "local"].format(
+                            Date.parse(line.time),
+                          )}
+                        </time>
+                      )}
+                    </td>
+                    <td
+                      className={cn(
+                        CELL,
+                        "font-mono text-xs uppercase",
+                        LEVEL_TONE[line.level ?? ""] ?? "text-muted-foreground",
+                      )}
+                    >
+                      {line.level ?? "—"}
+                    </td>
+                    <td className={cn(CELL, "w-full min-w-64")}>
+                      <details className="group">
+                        <summary className="cursor-pointer wrap-anywhere">
+                          {line.message ?? line.text}
+                          {request !== undefined && (
+                            <span className="ml-2 font-mono text-xs text-muted-foreground">
+                              {request}
+                            </span>
+                          )}
+                          {line.truncated && (
+                            <span className="ml-2 text-xs text-muted-foreground">(coupée)</span>
+                          )}
+                        </summary>
+                        <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap">
+                          {laidOut(line.text)}
+                        </pre>
+                      </details>
+                      {(line.traceId !== null || line.runId !== null) && (
+                        <span className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                          {line.traceId !== null && (
                             <button
                               type="button"
-                              onClick={() => onRun(line.runId!)}
+                              onClick={() => onTrace(line.traceId!)}
                               className={cn("hit-area", textLink)}
-                              aria-label={`Les lignes du run ${shortId(line.runId)} seulement`}
+                              title="Les lignes de cette requête seulement"
                             >
-                              ses lignes
+                              Requête {shortId(line.traceId)}
                             </button>
-                          </>
-                        )}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                          )}
+                          {line.runId !== null && (
+                            <>
+                              <Link
+                                {...runLink({ ...place, runId: line.runId })}
+                                className={cn("hit-area", textLink)}
+                              >
+                                Run {shortId(line.runId)}
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => onRun(line.runId!)}
+                                className={cn("hit-area", textLink)}
+                                aria-label={`Les lignes du run ${shortId(line.runId)} seulement`}
+                              >
+                                ses lignes
+                              </button>
+                            </>
+                          )}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

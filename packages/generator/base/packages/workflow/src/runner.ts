@@ -145,9 +145,27 @@ function causeOf(error: object, depth: number): { cause?: Json } {
       ...(typeof name === "string" && { name: storableText(name) }),
       ...codeOf(cause),
       message: storableText(typeof message === "string" ? message : ""),
+      ...placeOf(cause),
       ...causeOf(cause, depth + 1),
     },
   };
+}
+
+/** What pg gives of a statement Postgres refused, beside its code: which row, which rule. */
+const PLACE = ["detail", "constraint", "table", "column"] as const;
+
+/**
+ * Where a refusal of Postgres is: « Key (number)=(F-1) already exists. », the constraint, its
+ * table and column (test of 2026-12-13, J37). Not the other fields of pg (severity, position,
+ * routine): they say nothing to whoever wrote the workflow.
+ */
+function placeOf(error: object) {
+  const place: Record<string, string> = {};
+  for (const key of PLACE) {
+    const value = (error as Record<string, unknown>)[key];
+    if (typeof value === "string") place[key] = storableText(value);
+  }
+  return place;
 }
 
 export interface RunnerDeps {

@@ -895,3 +895,40 @@ describe("a refusal without a message (test of 2026-12-13, J20)", () => {
     });
   });
 });
+
+describe("the error of a statement Postgres refused (test of 2026-12-13, J37)", () => {
+  it("keeps the detail, the constraint, the table and the column Postgres gives in its cause", async () => {
+    const workflow = testWorkflow("invoice", async (ctx) => {
+      await ctx.step("create", async () => {
+        // As Drizzle wraps the error of pg, which has these fields.
+        const refused = Object.assign(
+          new Error('duplicate key value violates unique constraint "invoices_number_unique"'),
+          {
+            code: "23505",
+            detail: "Key (number)=(F-1) already exists.",
+            constraint: "invoices_number_unique",
+            table: "invoices",
+            severity: "ERROR",
+          },
+        );
+        throw new Error('Failed query: insert into "invoices" ("number") values ($1)', {
+          cause: refused,
+        });
+      });
+    });
+    const engine = await t.engine({ workflows: [workflow] });
+
+    const run = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
+
+    expect(run.error).toMatchObject({
+      cause: {
+        code: "23505",
+        detail: "Key (number)=(F-1) already exists.",
+        constraint: "invoices_number_unique",
+        table: "invoices",
+      },
+    });
+    // Not every field of pg: those that say which row and which rule.
+    expect((run.error as { cause: object }).cause).not.toHaveProperty("severity");
+  });
+});

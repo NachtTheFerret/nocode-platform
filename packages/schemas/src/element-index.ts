@@ -90,6 +90,10 @@ const tableColumnSchema = z.object({
   values: z.array(z.string()).optional(),
   mode: z.string().optional(),
   array: z.literal(true).optional(),
+  /** Not null, and nothing fills it: an insert gives it a value. */
+  required: z.literal(true).optional(),
+  /** The database or Drizzle fills it when an insert gives none: a default, a serial. */
+  filled: z.literal(true).optional(),
 });
 
 const common = {

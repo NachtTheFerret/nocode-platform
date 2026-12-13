@@ -322,18 +322,58 @@ export const ordersTable = snakeCase.table("orders", {
     expect(
       table?.kind === "table" && table.columns.map(({ at: _at, ...column }) => column),
     ).toEqual([
-      { name: "state", type: "text", values: ["new", "sent"] },
+      { name: "state", type: "text", values: ["new", "sent"], required: true },
       // After its name too.
       { name: "priority", type: "varchar", values: ["low", "high"] },
       // A pgEnum of its file gives its values.
-      { name: "status", type: "orderStatus", values: ["pending", "paid"] },
+      { name: "status", type: "orderStatus", values: ["pending", "paid"], required: true },
       // A list in a constant is code: no values read.
       { name: "kind", type: "text" },
       { name: "shipped_on", type: "date", mode: "date" },
       { name: "paid_at", type: "timestamp", mode: "string" },
-      { name: "paid", type: "boolean" },
+      { name: "paid", type: "boolean", required: true },
       // A list of them: what a value of it is not.
       { name: "tags", type: "text", values: ["gift", "fragile"], array: true },
+    ]);
+  });
+
+  // The drawer of an insert said the other columns took their default, of one not null with
+  // none too (test of 2026-12-13): what an insert must give is read from the definition.
+  it("reads which columns an insert must give, and which the database or Drizzle fills", () => {
+    const [table] = readFile(
+      "packages/db/src/tables/orders.table.ts",
+      `export const ordersTable = snakeCase.table("orders", {
+  id: uuid().primaryKey().default(sql\`uuidv7()\`),
+  number: serial(),
+  code: text().primaryKey(),
+  client: text().notNull(),
+  total: doublePrecision().notNull(),
+  status: text().notNull().default("new"),
+  token: text().notNull().$defaultFn(() => "x"),
+  updated_at: timestamp().notNull().$onUpdate(() => new Date()),
+  created_at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  rank: integer().generatedAlwaysAsIdentity(),
+  note: text(),
+});`,
+    ).elements;
+
+    expect(
+      table?.kind === "table" &&
+        table.columns.map(({ name, required, filled }) => ({ name, required, filled })),
+    ).toEqual([
+      { name: "id", required: undefined, filled: true },
+      { name: "number", required: undefined, filled: true },
+      // A primary key with nothing to fill it.
+      { name: "code", required: true, filled: undefined },
+      { name: "client", required: true, filled: undefined },
+      { name: "total", required: true, filled: undefined },
+      { name: "status", required: undefined, filled: true },
+      { name: "token", required: undefined, filled: true },
+      { name: "updated_at", required: undefined, filled: true },
+      { name: "created_at", required: undefined, filled: true },
+      { name: "rank", required: undefined, filled: true },
+      // Null when it is given nothing: neither.
+      { name: "note", required: undefined, filled: undefined },
     ]);
   });
 

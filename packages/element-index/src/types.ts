@@ -524,7 +524,9 @@ export interface IndexedTable {
  * A column of a table: the function it starts from (`uuid`, `text`, `timestamp`), the values a
  * text takes when it lists them (`text({ enum: ["paid", "sent"] })`, or a `pgEnum` of its file),
  * the `mode` it is given (`timestamp({ mode: "string" })`), and whether it holds a list of them
- * (`.array()`): what a value of it is.
+ * (`.array()`): what a value of it is. And what an insert must give it: nothing when the database
+ * or Drizzle fills it (`filled`: a default, a generated value, a serial), a value when it is not
+ * null and nothing fills it (`required`).
  */
 export interface TableColumn {
   name: string;
@@ -533,6 +535,8 @@ export interface TableColumn {
   values?: string[];
   mode?: string;
   array?: true;
+  required?: true;
+  filled?: true;
 }
 
 export type IndexedElement = IndexedWorkflow | IndexedFunction | IndexedEvent | IndexedTable;

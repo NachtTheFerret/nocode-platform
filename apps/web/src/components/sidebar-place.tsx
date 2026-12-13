@@ -50,8 +50,9 @@ import {
   workflowsLink,
 } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
-import { setPreferences, usePreference } from "#src/lib/preferences";
+import { usePreference } from "#src/lib/preferences";
 import { PROBLEM, PROBLEM_SHORT } from "#src/lib/runs";
+import { rememberPlace } from "#src/lib/test-mode";
 import { useNow } from "#src/lib/time";
 import { cn } from "#src/lib/utils";
 
@@ -293,12 +294,7 @@ function EnvironmentPicker({
             className={menuItem}
             // The last place visited is the environment of the sidebar on a page that has none.
             {...(editor
-              ? {
-                  onClick: () =>
-                    setPreferences({
-                      lastPlace: { project: project.slug, environment: item.slug },
-                    }),
-                }
+              ? { onClick: () => rememberPlace(project.slug, item) }
               : { render: linkTo(item) })}
           >
             <span className={cn("flex [&_svg]:size-4", accentOf(item)?.text)}>

@@ -117,6 +117,25 @@ describe("the console in the sidebar", () => {
       .toBeVisible();
   });
 
+  // A visit to Production turned the test mode of the editor to it, which has none (first pass
+  // of the staging test of 2026-12-13): the environment tested last is kept apart.
+  it("keeps apart the environment with a test mode visited last, which Production is not", async () => {
+    const screen = await renderApp("/projects/boutique/environments/dev");
+    await expect
+      .poll(() => getPreferences().lastTested)
+      .toEqual({
+        project: "boutique",
+        environment: "dev",
+      });
+
+    await screen.router.navigate({
+      to: "/projects/$project/environments/$environment",
+      params: { project: "boutique", environment: "production" },
+    });
+    await expect.poll(() => getPreferences().lastPlace?.environment).toBe("production");
+    expect(getPreferences().lastTested).toEqual({ project: "boutique", environment: "dev" });
+  });
+
   it("goes to the same page in the environment picked, to its dashboard from a project page", async () => {
     const screen = await renderApp("/projects/boutique/environments/local/runs");
     const sidebar = sidebarOf(screen);

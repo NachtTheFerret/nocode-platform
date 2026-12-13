@@ -8,6 +8,7 @@ import { type Health, healthOf } from "#src/lib/environment";
 import { formatCount, plural } from "#src/lib/format";
 import { placeOf } from "#src/lib/links";
 import { getPreferences, setPreferences } from "#src/lib/preferences";
+import { rememberPlace } from "#src/lib/test-mode";
 
 /** The runs that need someone to look at them, first. */
 const COUNTED: { status: RunStatus; label: (n: number) => string }[] = [
@@ -168,12 +169,7 @@ export function usePlace(projectRef: string, environmentRef: string) {
   // The place visited last, which the sidebar of a page with none shows.
   const visited = project && environment ? `${project.slug} ${environment.slug}` : undefined;
   useEffect(() => {
-    if (project && environment) {
-      const last = getPreferences().lastPlace;
-      if (last?.project !== project.slug || last.environment !== environment.slug) {
-        setPreferences({ lastPlace: { project: project.slug, environment: environment.slug } });
-      }
-    }
+    if (project && environment) rememberPlace(project.slug, environment);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the place, by its identifiers
   }, [visited]);
   return {

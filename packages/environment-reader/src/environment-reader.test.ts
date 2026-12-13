@@ -203,6 +203,38 @@ describe("the health an environment reader shares", () => {
   });
 });
 
+describe("the health an environment reader gives", () => {
+  // First pass of the staging test of 2026-12-13: an API of Dev that restarted was said to answer
+  // from its meta of the minute before, while its runs did not read (ECONNREFUSED).
+  it("says an API that stopped answering does not answer, within the minute its meta is known", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let down = false;
+    const { reader } = environment({
+      transport: async (_target, url) => {
+        if (down) {
+          throw new EnvironmentError("unreachable", "connect ECONNREFUSED 127.0.0.1:3000");
+        }
+        const body = answers[url.pathname.replace(/^\/admin\/v1\//, "")];
+        return body === undefined
+          ? Response.json({ statusCode: 404 }, { status: 404 })
+          : Response.json(body);
+      },
+    });
+    expect((await reader.health(params)).applications[0]).toMatchObject({ state: "up" });
+
+    down = true;
+    // Past the 5 s of a health, within the minute its meta is held.
+    vi.setSystemTime(Date.now() + 6000);
+    const health = await reader.health(params);
+
+    expect(health.applications[0]).toMatchObject({
+      state: "unreachable",
+      message: "connect ECONNREFUSED 127.0.0.1:3000",
+    });
+    expect(health.environment.state).toBe("unread");
+  });
+});
+
 /** A workflow as a description gives it. */
 function workflow(slug: string): AdminApp["workflows"][number] {
   return {

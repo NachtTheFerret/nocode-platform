@@ -409,6 +409,10 @@ export class EnvironmentReader {
         }
         this.failedAt.set(candidate.item.deploymentId, Date.now());
         message = error.message;
+        // Its reading came from its meta of the last minute, which the reader holds; asked now, it
+        // answers this. Said « up » beside runs that do not read (ECONNREFUSED), an API that
+        // restarted made the page say both (first pass of the staging test of 2026-12-13).
+        candidate.reading = { ...candidate.reading, state: error.problem, message: error.message };
       }
     }
     const failed = readings.find((reading) => reading.reading.message !== undefined);

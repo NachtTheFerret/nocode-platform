@@ -403,6 +403,39 @@ describe("the Flux of an environment", () => {
     await expect.element(screen.getByText("0 chaîne · 0 workflow · 0 événement")).toBeVisible();
   });
 
+  // An API that did not answer was said to describe no workflow: what the tool kept from an earlier
+  // read was shown as it is now (first pass of the staging test of 2026-12-13).
+  it("says an API that does not answer is shown as it described itself when last read", async () => {
+    worker.use(
+      getReadEnvironmentPlanMockHandler({
+        applications: [
+          {
+            ...plan.applications[0]!,
+            source: "kept",
+            readAt: "2026-11-10T09:00:00.000Z",
+            problem: "unreachable",
+            plan: { ...plan.applications[0]!.plan!, workflows: [] },
+          },
+          plan.applications[1]!,
+        ],
+      }),
+    );
+    const screen = await renderApp(flux);
+    const main = screen.getByRole("region", { name: /^API principale/ });
+
+    await expect
+      .element(main.getByText(/^Injoignable : le flux la montre telle qu'elle s'est décrite/))
+      .toBeVisible();
+    await expect
+      .element(main.getByText("Elle ne décrivait aucun workflow à sa dernière lecture."))
+      .toBeVisible();
+    await expect.element(main.getByText("Elle ne décrit aucun workflow.")).not.toBeInTheDocument();
+    // The other answers: nothing said of it.
+    await expect
+      .element(screen.getByRole("region", { name: /^Expéditions/ }).getByText(/le flux la montre/))
+      .not.toBeInTheDocument();
+  });
+
   it("keeps the Flux when the environment could not be checked again, and says so", async () => {
     let down = false;
     worker.use(

@@ -216,6 +216,8 @@ export function NewTableDialog({
           words={COLUMNS}
           rows={rows}
           onRowsChange={setRows}
+          // A column just added has no name yet: said at the next « Créer », not at once.
+          onAdd={() => setTried(false)}
           before={<OwnColumn name="id" type="uuid" role="clé" />}
           after={<OwnColumn name="created_at" type="datetime" role="à la création" />}
         />

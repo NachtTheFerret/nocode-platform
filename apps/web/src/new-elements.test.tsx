@@ -579,7 +579,11 @@ describe("a new table", () => {
     await name.fill("shipments");
     const columns = dialog.getByRole("group", { name: "Colonnes" });
     await columns.getByRole("button", { name: "Ajouter une colonne" }).click();
+    // Just added, it has no name yet: said at the next « Créer », not at once (first pass of the
+    // test of 2026-12-13).
+    expect(dialog.getByRole("alert").query()).toBeNull();
     await userEvent.keyboard("id");
+    await dialog.getByRole("button", { name: "Créer" }).click();
     await expect
       .element(dialog.getByRole("alert"))
       .toHaveTextContent("La table a déjà sa colonne id.");

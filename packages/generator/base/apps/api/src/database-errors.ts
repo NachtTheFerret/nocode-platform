@@ -1,11 +1,4 @@
-import {
-  type ArgumentsHost,
-  Catch,
-  HttpException,
-  HttpStatus,
-  InternalServerErrorException,
-  Logger,
-} from "@nestjs/common";
+import { type ArgumentsHost, Catch, HttpException, HttpStatus, Logger } from "@nestjs/common";
 import { BaseExceptionFilter } from "@nestjs/core";
 import { DrizzleQueryError } from "drizzle-orm";
 
@@ -44,6 +37,12 @@ const keyOf = (detail: string | undefined) => /^Key \(([^)]+)\)=/.exec(detail ??
 const tableOf = (detail: string | undefined) => /table "([^"]+)"\.?$/.exec(detail ?? "")?.[1];
 
 /**
+ * The table of a row deleted or changed that others still point to: pg gives as its `table` the
+ * one that points, and names this one in its message only.
+ */
+const pointedOf = (message: string) => /^update or delete on table "([^"]+)"/.exec(message)?.[1];
+
+/**
  * A statement that the values of the caller made Postgres refuse, as the answer of a request: 409
  * when the row conflicts with others (a value taken, rows that still point to it), 422 when a
  * value is wrong (a reference to no row, a value missing, a check). In French, as the console
@@ -67,7 +66,7 @@ export function refusalOf(error: PostgresError): { status: number; message: stri
       if (error.detail?.includes("is still referenced")) {
         return {
           status: HttpStatus.CONFLICT,
-          message: `Des lignes de ${other ?? "une autre table"} renvoient encore à cette ligne de ${table}.`,
+          message: `Des lignes de ${other ?? table} renvoient encore à cette ligne de ${pointedOf(error.message) ?? "la table"}.`,
         };
       }
       const columns = keyOf(error.detail);
@@ -115,6 +114,13 @@ export class DatabaseErrorFilter extends BaseExceptionFilter {
       { err: error, ...(postgres && { code: postgres.code }) },
       postgres?.message || error.message,
     );
-    super.catch(new InternalServerErrorException(), host);
+    // The body Nest answers for an error it does not know, which it would log a second time.
+    super.catch(
+      new HttpException(
+        { statusCode: HttpStatus.INTERNAL_SERVER_ERROR, message: "Internal server error" },
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      ),
+      host,
+    );
   }
 }

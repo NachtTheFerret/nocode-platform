@@ -54,7 +54,7 @@ const trees: Record<string, ReturnType<typeof file | typeof folder>[]> = {
   "": [folder("apps"), file("README.md")],
   apps: [folder("apps/api")],
   "apps/api": [folder("apps/api/src")],
-  "apps/api/src": [folder("apps/api/src/billing")],
+  "apps/api/src": [folder("apps/api/src/billing"), file("apps/api/src/app.module.ts")],
   "apps/api/src/billing": [file(ORDER)],
   "apps/api/src/orders": [file(SHIP)],
   "packages/db/src/tables": [file(PRODUCTS)],
@@ -318,6 +318,20 @@ describe("the home of the editor", () => {
       await expect.element(keys.getByText(keyLabel(shortcut.keys), { exact: true })).toBeVisible();
       await expect.element(keys.getByText(label, { exact: true })).toBeVisible();
     }
+  });
+
+  // « Nouveau workflow » opened at the root of the repository, which said before anything was
+  // typed to choose a folder of an application (first pass of the test of 2026-12-13).
+  it("creates in the code of the first API of the project, where no folder is chosen", async () => {
+    const screen = await renderApp(editor);
+    await screen
+      .getByRole("region", { name: "Créer" })
+      .getByRole("button", { name: "Nouveau workflow" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    await expect.element(dialog.getByText("Dans apps/api/src/")).toBeVisible();
+    await expect.element(dialog.getByRole("textbox", { name: "Nom" })).toBeVisible();
+    await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("creates nothing on a protected branch, nor opens its changes", async () => {

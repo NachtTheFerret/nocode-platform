@@ -144,6 +144,17 @@ export function EditorWorkspace({
   // The folder of the row last gone to in the tree: where a new element goes, before that of
   // the file open.
   const [place, setPlace] = useState<string>();
+  // Opened from the home before any folder of the tree is gone to: the element goes in the code
+  // of the first API of the project, not at the root of the repository, which takes none (the
+  // dialog said so before anything was typed).
+  const [fromHome, setFromHome] = useState(false);
+  const firstApi = project.applications.find(
+    (application) => application.type === "api" && application.missingSince === null,
+  );
+  const createFromHome = (kind: "workflow" | "function" | "event" | "table") => {
+    setFromHome(true);
+    setCreating(kind);
+  };
   // Each draft of the open file given up in Changements: the pane shows the file as read again.
   const [discards, setDiscards] = useState(0);
   const [side, setSide] = useState<Side>("files");
@@ -543,10 +554,10 @@ export function EditorWorkspace({
             creationRefused={creationRefused}
             onBranch={onBranch}
             onChanges={() => setChanges(true)}
-            onNewWorkflow={() => setCreating("workflow")}
-            onNewFunction={() => setCreating("function")}
-            onNewEvent={() => setCreating("event")}
-            onNewTable={() => setCreating("table")}
+            onNewWorkflow={() => createFromHome("workflow")}
+            onNewFunction={() => createFromHome("function")}
+            onNewEvent={() => createFromHome("event")}
+            onNewTable={() => createFromHome("table")}
           />
         )}
       </section>
@@ -580,12 +591,19 @@ export function EditorWorkspace({
             key={kind}
             projectId={project.id}
             branch={branch}
-            folder={place ?? (path ? folderOf(path) : "")}
+            folder={
+              place ??
+              (path ? folderOf(path) : fromHome && firstApi ? `apps/${firstApi.slug}/src` : "")
+            }
             drafts={drafts.data}
             open={creating === kind}
-            onOpenChange={(open) => setCreating(open ? kind : undefined)}
+            onOpenChange={(open) => {
+              setCreating(open ? kind : undefined);
+              if (!open) setFromHome(false);
+            }}
             onCreated={(file) => {
               setCreating(undefined);
+              setFromHome(false);
               onOpen(file);
             }}
           />

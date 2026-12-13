@@ -4,10 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Zap } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
-import { useReadElementIndex } from "#src/api/generated/api";
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { type FieldRow, FieldRows, type FieldWords } from "#src/components/field-rows";
 import { FormError } from "#src/components/form";
+import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import { saveCreation, settledFile, useNearestModule } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
@@ -55,11 +55,7 @@ export function NewEventDialog({
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string>();
 
-  const index = useReadElementIndex(
-    projectId,
-    { branch },
-    { query: { enabled: open, staleTime: 30_000 } },
-  );
+  const index = useIndexWithDrafts(projectId, branch, { enabled: open });
   const { entries, modulePath, module, placeProblem } = useNearestModule({
     projectId,
     branch,

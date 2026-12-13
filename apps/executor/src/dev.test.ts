@@ -405,8 +405,8 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
 
   /**
    * A project with one application and no dependency: its build copies its source to dist,
-   * unless state.txt says otherwise (`broken` fails, `slow` takes 4 s, `stuck` never ends). It
-   * answers with what Dev gave it.
+   * unless state.txt says otherwise (`broken` fails, `slow` takes 4 s, `stuck` never ends,
+   * `crashes` builds an application that stops as it starts). It answers with what Dev gave it.
    */
   const files = (version: string, state = "ok") => ({
     "package.json": JSON.stringify({
@@ -422,7 +422,9 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       "}\n" +
       "const build = () => {\n" +
       '  fs.mkdirSync("apps/api/dist", { recursive: true });\n' +
-      '  fs.copyFileSync("apps/api/src/main.js", "apps/api/dist/main.js");\n' +
+      '  if (state === "crashes") fs.writeFileSync("apps/api/dist/main.js",\n' +
+      "    'console.error(\"Le démarrage échoue\"); process.exit(1);\\n');\n" +
+      '  else fs.copyFileSync("apps/api/src/main.js", "apps/api/dist/main.js");\n' +
       "};\n" +
       'console.log("La construction commence");\n' +
       'if (state === "slow") setTimeout(build, 4_000);\n' +
@@ -644,6 +646,27 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       );
     } finally {
       await admin.end();
+    }
+  });
+
+  // First pass of the staging test of 2026-12-13: an API that stopped at each start kept its
+  // deploy « en cours : démarrage des applications » for the whole wait (2 min on the VPS), as it
+  // restarted again and again.
+  it("fails the deploy of an application that keeps stopping before it answers, without waiting for the end", async () => {
+    const { id } = await project("crashes");
+    try {
+      const started = Date.now();
+      const { body } = await deploy(id);
+      const job = await ended(id, body.job.id);
+
+      expect(job.status).toBe("failed");
+      expect(job.steps[4]).toMatchObject({ name: "start", status: "failed" });
+      expect(job.steps[4].output).toContain("stopped 3 times before it answered /health");
+      expect(job.steps[4].output).toContain("Le démarrage échoue");
+      // Its stops say it before the wait of 20 s ends: 1 s, 2 s, then 4 s apart.
+      expect(Date.now() - started).toBeLessThan(18_000);
+    } finally {
+      await call("delete", `/v1/projects/${id}/dev`).expect(204);
     }
   });
 

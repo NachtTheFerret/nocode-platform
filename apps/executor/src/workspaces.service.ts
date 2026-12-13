@@ -67,6 +67,12 @@ const KEPT_INDEXES = 32;
 const SEARCH_LIMITS = { files: 5000, bytes: 1024 * 1024, total: 32 * 1024 * 1024 };
 /** The most lines a search finds: past them it says there are more. */
 const SEARCH_RESULTS = 2000;
+/**
+ * How many times an application of Dev may stop before it answers /health once deployed: one stop
+ * may be a moment (a port still held), three in a row are a start that fails.
+ */
+const START_STOPS = 3;
+
 /** How long a search has to match, the start of its process included. */
 const SEARCH_TIMEOUT_MS = 5000;
 /** How much of a text a NUL byte makes it binary in, as git and the editor read it. */
@@ -1029,15 +1035,26 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     await Promise.all([...(apps?.values() ?? [])].map((app) => app.stop()));
   }
 
-  /** Waits for each application to answer /health: it migrates its database first. */
+  /**
+   * Waits for each application to answer /health: it migrates its database first. One that stops
+   * `START_STOPS` times before it answers fails the deploy then, not at the end of the wait: it
+   * stops at each start, and its restarts would keep the deploy running for the whole wait (first
+   * pass of the staging test of 2026-12-13). It is still started again, as any application of Dev.
+   */
   private async waitForDev(projectId: string, config: DevConfig) {
     const until = Date.now() + this.env.DEV_START_TIMEOUT_MS;
     const lines: string[] = [];
     let failed = false;
     for (const app of config.apps) {
       const url = `http://127.0.0.1:${app.port}/health`;
+      const running = this.devApps.get(projectId)?.get(app.id);
       let ok = false;
+      let stopping = false;
       while (!ok && Date.now() < until && !this.closing.has(projectId)) {
+        if ((running?.current.restarts ?? 0) >= START_STOPS) {
+          stopping = true;
+          break;
+        }
         try {
           ok = (await fetch(url, { signal: AbortSignal.timeout(2_000) })).ok;
         } catch {
@@ -1049,10 +1066,11 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         lines.push(`${app.id}: port ${app.port}, answers`);
       } else {
         failed = true;
-        const output = this.devApps.get(projectId)?.get(app.id)?.current.output ?? "";
-        lines.push(
-          `${app.id}: port ${app.port}, does not answer /health\n${tail(output, 8 * 1024)}`,
-        );
+        const output = running?.current.output ?? "";
+        const why = stopping
+          ? `stopped ${START_STOPS} times before it answered /health`
+          : "does not answer /health";
+        lines.push(`${app.id}: port ${app.port}, ${why}\n${tail(output, 8 * 1024)}`);
       }
     }
     return { exitCode: failed ? 1 : 0, output: `${lines.join("\n")}\n` };

@@ -590,6 +590,30 @@ describe("a new table", () => {
     expect(batches).toEqual([]);
   });
 
+  // First pass of the staging test of 2026-12-13: « Commandes été » was taken without a word, its
+  // note showed tables/Commandes été.table.ts, and the name was refused only at « Créer ».
+  it("says a name that is no SQL name as it is typed, and shows no file for it", async () => {
+    const screen = await renderApp(editor);
+    await fromMenu(screen, "Nouvelle table…");
+    const dialog = screen.getByRole("dialog", { name: "Nouvelle table" });
+    const name = dialog.getByRole("textbox", { name: "Nom" });
+
+    await name.fill("Commandes été");
+    await expect
+      .element(dialog.getByText("Minuscules, chiffres et _, sans chiffre au début"))
+      .toBeVisible();
+    expect(dialog.getByText("Libre dans le projet").query()).toBeNull();
+    expect(dialog.getByText(/Commandes été\.table\.ts/).query()).toBeNull();
+    expect(dialog.getByRole("alert").query()).toBeNull();
+
+    await name.fill("commandes_ete");
+    await expect.element(dialog.getByText("Libre dans le projet"), SOON).toBeVisible();
+    expect(dialog.getByText("Minuscules, chiffres et _, sans chiffre au début").query()).toBeNull();
+    await expect
+      .element(dialog.getByRole("note").getByText("tables/commandes_ete.table.ts", { exact: true }))
+      .toBeVisible();
+  });
+
   it("is refused in a project with no schema for drizzle-kit", async () => {
     delete files[SCHEMA];
     const screen = await renderApp(editor);

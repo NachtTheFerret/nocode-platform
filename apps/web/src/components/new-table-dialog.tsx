@@ -89,6 +89,9 @@ export function NewTableDialog({
   const file = tablePathOf(table.name);
   const variable = tableVariableOf(table.name);
   const nameValid = checkNewTable({ name: table.name, columns: [] }) === undefined;
+  // Said as it is typed, as an event's name is: refused only at « Créer », « Commandes été » went
+  // unsaid with a file named after it (first pass of the staging test of 2026-12-13).
+  const badName = table.name !== "" && !nameValid;
   const elements = index.data?.elements ?? [];
   // Its name in the database, and the variable the code reads it by: either taken is refused.
   const takenBy = elements.find(
@@ -202,6 +205,10 @@ export function NewTableDialog({
             </span>
             {takenBy ? (
               <span className="text-destructive">Déjà le nom de {fileName(takenBy.path)}</span>
+            ) : badName ? (
+              <span className="text-destructive">
+                Minuscules, chiffres et _, sans chiffre au début
+              </span>
             ) : (
               nameValid &&
               index.data && (
@@ -221,7 +228,7 @@ export function NewTableDialog({
           before={<OwnColumn name="id" type="uuid" role="clé" />}
           after={<OwnColumn name="created_at" type="datetime" role="à la création" />}
         />
-        {schema.data && (
+        {schema.data && !badName && (
           <div role="note" className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <FilePlus aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <p className="min-w-0">

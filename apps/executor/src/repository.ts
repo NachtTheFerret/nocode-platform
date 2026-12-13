@@ -84,7 +84,7 @@ export type TreeEntry = {
 const ZERO = "0".repeat(40);
 
 /** The paths of changes, each checked: none twice. */
-function changedPaths(changes: Change[]) {
+export function changedPaths(changes: Change[]) {
   const paths = changes.map((change) => repoPath(change.path));
   if (new Set(paths).size !== paths.length) throw new InvalidRequest("A path appears twice");
   return paths;
@@ -423,6 +423,14 @@ export class Repository {
   }
 
   /**
+   * A commit with changes over it, as a tree to check out: the drafts of a branch over its head,
+   * which its checks read. Nothing points to it, nor moves: git forgets it in time.
+   */
+  async treeOf(commit: string, changes: Change[]) {
+    return this.treeWith(objectId(commit), changes, changedPaths(changes));
+  }
+
+  /**
    * The tree of `parent` with `changes` in it, written in the repository and checked: what a
    * commit of them would hold. Nothing points to it.
    */
@@ -565,6 +573,10 @@ export class Repository {
   /**
    * Puts the files of a commit in a folder, as git would check them out: what the folder had of
    * the previous commit goes or changes, what git never wrote there (node_modules) stays.
+   */
+  /**
+   * Puts a commit, or a tree, in a folder: what the index of the folder knew and the commit has not
+   * goes, the other files stay (what an install made).
    */
   async checkout(commit: string, workTree: string, index: string) {
     await this.git([`--work-tree=${workTree}`, "read-tree", "-u", "--reset", objectId(commit)], {

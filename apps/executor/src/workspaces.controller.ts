@@ -92,6 +92,16 @@ const readSchema = z.object({
 
 const indexSchema = z.object({ branch: z.string().min(1).max(200) });
 
+const changeSchema = z.object({
+  path: z.string().min(1).max(1024),
+  // A text of 2 MB, or the base64 of 2 MB of bytes, a third longer: the API checks which.
+  content: z
+    .string()
+    .max(4 * Math.ceil((2 * 1024 * 1024) / 3))
+    .nullable(),
+  encoding: z.enum(["utf-8", "base64"]).default("utf-8"),
+});
+
 const commitSchema = z.object({
   branch: z.string().min(1).max(200),
   parent: z.string().length(40).nullable(),
@@ -100,20 +110,7 @@ const commitSchema = z.object({
     name: z.string().trim().min(1).max(200),
     email: z.string().trim().min(3).max(320),
   }),
-  changes: z
-    .array(
-      z.object({
-        path: z.string().min(1).max(1024),
-        // A text of 2 MB, or the base64 of 2 MB of bytes, a third longer: the API checks which.
-        content: z
-          .string()
-          .max(4 * Math.ceil((2 * 1024 * 1024) / 3))
-          .nullable(),
-        encoding: z.enum(["utf-8", "base64"]).default("utf-8"),
-      }),
-    )
-    .min(1)
-    .max(1000),
+  changes: z.array(changeSchema).min(1).max(1000),
   token: z.string().min(1).max(4096).optional(),
 });
 
@@ -161,7 +158,14 @@ const mergeSchema = z.object({
 });
 
 const jobSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("checks"), branch: z.string().min(1).max(200) }),
+  z.object({
+    kind: z.literal("checks"),
+    branch: z.string().min(1).max(200),
+    // The drafts of the branch, checked over its head, as a commit of them would be.
+    drafts: z
+      .object({ savedAt: z.iso.datetime(), changes: z.array(changeSchema).min(1).max(1000) })
+      .optional(),
+  }),
   // The migrations drizzle-kit writes, committed on the branch by the author given.
   z.object({
     kind: z.literal("migrations"),

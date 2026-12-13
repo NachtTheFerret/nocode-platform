@@ -34,6 +34,7 @@ import {
 import { branchName, InvalidRequest, projectId as validProjectId } from "#src/names";
 import { pnpmCommand } from "#src/pnpm";
 import {
+  changedPaths,
   Conflict,
   gitPrefix,
   NotFound,
@@ -247,6 +248,14 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     return join(this.home(projectId), "work", branch.replaceAll("/", "~"));
   }
 
+  /**
+   * Where the checks of a branch's drafts run: not in its folder, which its migrations, its
+   * language server and the checks of its commits read as committed.
+   */
+  private draftsFolder(projectId: string, branch: string) {
+    return join(this.home(projectId), "work-drafts", branch.replaceAll("/", "~"));
+  }
+
   private auth(token: string | undefined): RemoteAuth {
     return { askpass: this.askpass, token };
   }
@@ -413,19 +422,27 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
   /**
    * Checks a branch as a CI would: its head put in a folder of its own, installed with pnpm, then
    * checked (CHECK_ARGS). It runs in the background, one job of a project at a time, apart from
-   * the actions on its repository, which do not wait for it.
+   * the actions on its repository, which do not wait for it. With drafts, they are put over the
+   * head, in a folder of their own: what a commit of them would be.
    */
-  async startChecks(projectId: string, input: { branch: string }) {
+  async startChecks(
+    projectId: string,
+    input: { branch: string; drafts?: { savedAt: string; changes: Change[] } | undefined },
+  ) {
     const branch = branchName(input.branch);
+    const drafts = input.drafts;
+    if (drafts) changedPaths(drafts.changes);
     await this.locks.run(projectId, async () => {
       const { repository } = await this.repository(projectId);
       if ((await repository.head(branch)) === null) throw new NotFound(`No branch ${branch}`);
     });
-    const job = this.board.add(projectId, newJob(branch));
-    const work = this.workFolder(projectId, branch);
+    const job = newJob(branch);
+    if (drafts) job.drafts = { count: drafts.changes.length, savedAt: drafts.savedAt };
+    this.board.add(projectId, job);
+    const work = drafts ? this.draftsFolder(projectId, branch) : this.workFolder(projectId, branch);
     void this.locks.run(`${projectId}#work`, () =>
       this.runJob(projectId, job, {
-        checkout: () => this.checkout(projectId, job, work),
+        checkout: () => this.checkout(projectId, job, work, drafts?.changes),
         install: (live) => this.install(projectId, work, live),
         checks: (live) =>
           this.pnpm(projectId, work, this.env.CHECK_ARGS.split(/\s+/).filter(Boolean), {}, live),
@@ -487,8 +504,11 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
     job.endedAt = new Date().toISOString();
   }
 
-  /** The head of the branch in its folder, which the project's user makes: its own. */
-  private checkout(projectId: string, job: Job, work: string) {
+  /**
+   * The head of the branch in its folder, which the project's user makes: its own. With changes,
+   * the head with them over it.
+   */
+  private checkout(projectId: string, job: Job, work: string, changes?: Change[]) {
     return this.locks.run(projectId, async () => {
       const { repository, home, account } = await this.repository(projectId);
       const commit = await repository.head(job.branch);
@@ -503,8 +523,18 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
       }
       await this.isolation.folder(work, home, account);
       await this.isolation.moveFile(`${work}.index`, indexFile(work), home, account);
-      await repository.checkout(commit, work, indexFile(work));
-      return { exitCode: 0, output: `${commit}\n` };
+      if (!changes) {
+        await repository.checkout(commit, work, indexFile(work));
+        return { exitCode: 0, output: `${commit}\n` };
+      }
+      await repository.checkout(await repository.treeOf(commit, changes), work, indexFile(work));
+      const paths = changes.map(
+        (change) => `  ${change.path}${change.content === null ? " (deleted)" : ""}`,
+      );
+      return {
+        exitCode: 0,
+        output: `${commit}\nWith ${changes.length} drafts over it:\n${paths.join("\n")}\n`,
+      };
     });
   }
 

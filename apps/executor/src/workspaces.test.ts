@@ -1010,6 +1010,87 @@ describe("the checks of a branch", () => {
     ]);
   }, 120_000);
 
+  // The owner, 2026-12-13: « Vérifier » checks the drafts, not only the commit (first pass of the
+  // staging test of that day).
+  it("checks the head with drafts over it in a folder of its own, the branch's left as committed", async () => {
+    const { id, head } = await project();
+    const savedAt = "2026-12-13T20:00:00.000Z";
+    const bytes = Buffer.from([0, 1, 2, 255]);
+    const first = await call("post", `/v1/projects/${id}/jobs`)
+      .send({
+        kind: "checks",
+        branch: "main",
+        drafts: {
+          savedAt,
+          changes: [
+            { path: "state.txt", content: "cassé par un brouillon\n" },
+            { path: "notes/nouveau.txt", content: "nouveau\n" },
+            { path: "image.bin", content: bytes.toString("base64"), encoding: "base64" },
+          ],
+        },
+      })
+      .expect(202);
+    expect(first.body).toMatchObject({ kind: "checks", drafts: { count: 3, savedAt } });
+    const failed = await ended(id, first.body.id);
+    expect(failed).toMatchObject({ status: "failed", commit: head, drafts: { count: 3, savedAt } });
+    expect(failed.steps[0].output).toContain("notes/nouveau.txt");
+    expect(failed.steps[2].output).toContain("Vérification en échec : cassé par un brouillon");
+    const drafted = join(root, "checks", id, "work-drafts", "main");
+    expect(await readFile(join(drafted, "image.bin"))).toEqual(bytes);
+    expect(existsSync(join(drafted, "notes", "nouveau.txt"))).toBe(true);
+
+    // The drafts as they are now: the file of the drafts before is gone, a deleted one too.
+    const second = await call("post", `/v1/projects/${id}/jobs`)
+      .send({
+        kind: "checks",
+        branch: "main",
+        drafts: {
+          savedAt,
+          changes: [
+            { path: "image.bin", content: null },
+            { path: "check.mjs", content: 'console.log("Sans fichier d\'état");\n' },
+            { path: "state.txt", content: null },
+          ],
+        },
+      })
+      .expect(202);
+    expect((await ended(id, second.body.id)).status).toBe("passed");
+    expect(existsSync(join(drafted, "notes", "nouveau.txt"))).toBe(false);
+    expect(existsSync(join(drafted, "state.txt"))).toBe(false);
+
+    // The checks of the commit alone see none of them, in the folder of the branch.
+    const plain = await call("post", `/v1/projects/${id}/jobs`)
+      .send({ kind: "checks", branch: "main" })
+      .expect(202);
+    const committed = await ended(id, plain.body.id);
+    expect(committed.status).toBe("passed");
+    expect(committed.drafts).toBeUndefined();
+    const work = join(root, "checks", id, "work", "main");
+    expect(await readFile(join(work, "state.txt"), "utf8")).toBe("ok\n");
+    expect(existsSync(join(work, "notes"))).toBe(false);
+  }, 240_000);
+
+  it("refuses drafts that name a path twice, or one out of the repository", async () => {
+    const { id } = await project();
+    for (const changes of [
+      [
+        { path: "state.txt", content: "a" },
+        { path: "state.txt", content: "b" },
+      ],
+      [{ path: "../state.txt", content: "a" }],
+    ]) {
+      await call("post", `/v1/projects/${id}/jobs`)
+        .send({
+          kind: "checks",
+          branch: "main",
+          drafts: { savedAt: "2026-12-13T20:00:00.000Z", changes },
+        })
+        .expect(400);
+    }
+    const { body } = await call("get", `/v1/projects/${id}/jobs`).expect(200);
+    expect(body.jobs).toEqual([]);
+  });
+
   it("keeps apart the folders of `release` and `release.index`, whichever comes first", async () => {
     for (const order of [
       ["release", "release.index"],

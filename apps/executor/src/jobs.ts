@@ -47,6 +47,11 @@ export interface Job {
   startedAt: string | null;
   endedAt: string | null;
   steps: JobStep[];
+  /**
+   * A checks job of the drafts of its branch over its commit: how many, and when the latest of them
+   * was saved, as the API gave them. None: the commit alone.
+   */
+  drafts?: { count: number; savedAt: string };
   /** A migrations job: the answers drizzle-kit was given, when it was given some. */
   hints?: MigrationHint[];
   /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */

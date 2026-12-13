@@ -6,6 +6,7 @@ import {
   type StepRole,
 } from "@repo/schemas";
 
+import { causeWords } from "#src/lib/error-causes";
 import { plural } from "#src/lib/format";
 import { absolute, ago } from "#src/lib/time";
 
@@ -164,9 +165,12 @@ function workerOf(leaseOwner: string) {
  */
 export function failureIn(run: Pick<AdminRun, "steps" | "error">) {
   const step = run.steps.findLast((candidate) => candidate.status === "failed");
-  const message: string | undefined =
-    step?.error?.message ?? (run.error as { message?: string } | null)?.message ?? undefined;
-  return { step, message };
+  const recorded = run.error as { message?: string } | null;
+  const message: string | undefined = step?.error?.message ?? recorded?.message ?? undefined;
+  // Why it came, from the causes of the run's error: those of the step's, which it gives again.
+  const cause =
+    message !== undefined && recorded?.message === message ? causeWords(recorded) : undefined;
+  return { step, message, cause };
 }
 
 /**
@@ -226,7 +230,8 @@ export function diagnosis(
     case "paused":
       return { tone: "warning", text: "En pause : il reprend quand on le relance." };
     case "failed": {
-      const { step: failed, message = "sans message" } = failureIn(run);
+      const { step: failed, message: said = "sans message", cause } = failureIn(run);
+      const message = cause ? `${said} — ${cause}` : said;
       return {
         tone: "danger",
         text: failed

@@ -38,6 +38,34 @@ describe("diagnosis", () => {
     expect(diagnosis(run, now)?.text).toBe("Échoué à l'étape label après 3 essais : answered 500");
   });
 
+  it("says why its error came, from its causes: a code of the network in words (J29)", () => {
+    const failed = (cause: unknown) => ({
+      ...run,
+      steps: run.steps.map((step) =>
+        step.key === "label"
+          ? { ...step, error: { name: "TypeError", message: "fetch failed" } }
+          : step,
+      ),
+      error: { name: "TypeError", message: "fetch failed", cause },
+    });
+    const lookup = {
+      name: "Error",
+      code: "ENOTFOUND",
+      message: "getaddrinfo ENOTFOUND chef.invalid",
+    };
+    expect(diagnosis(failed(lookup), now)?.text).toBe(
+      "Échoué à l'étape label après 3 essais : fetch failed — adresse introuvable (getaddrinfo ENOTFOUND chef.invalid)",
+    );
+    // The deepest cause that has a code says it; a code it does not know, as it is.
+    const deep = { name: "Error", message: "socket", cause: { ...lookup, code: "EPROTO" } };
+    expect(diagnosis(failed(deep), now)?.text).toBe(
+      "Échoué à l'étape label après 3 essais : fetch failed — EPROTO : getaddrinfo ENOTFOUND chef.invalid",
+    );
+    expect(diagnosis(failed({ message: "the disk is full" }), now)?.text).toBe(
+      "Échoué à l'étape label après 3 essais : fetch failed — the disk is full",
+    );
+  });
+
   it("says a run due and not taken, which no worker of its app runs", () => {
     const due = { ...run, status: "pending" as const, wakeAt: before(2 * 60_000), steps: [] };
     expect(diagnosis(due, now)).toEqual({

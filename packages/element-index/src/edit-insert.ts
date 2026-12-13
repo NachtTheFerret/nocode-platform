@@ -475,7 +475,12 @@ function addStepMethod(
     default:
       lines = [`async ${part.name}() {}`];
   }
-  const written = ["@Step()", ...lines]
+  // A write in its step's transaction, as the generator writes it: its checkpoint and its write
+  // land together, and a crash between them does not write it twice. The editor left it out, and
+  // its own check then warned of the code it had just written (test of 2026-12-13).
+  const decorator =
+    part.does === "insert" || part.does === "update" ? "@Step({ transactional: true })" : "@Step()";
+  const written = [decorator, ...lines]
     .map((line) => `\n${line.startsWith(unit) ? inner + line.slice(unit.length) : member + line}`)
     .join("");
   const end = writer.lineAt(after.to).to;

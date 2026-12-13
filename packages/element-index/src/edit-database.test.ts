@@ -783,14 +783,20 @@ describe("a database step the writer adds (V3-ajouter-etape, « Données »)", (
       "mark",
     );
     expect(insert).toContain("    await this.insertRow();\n");
-    expect(insert).toContain("    await this.db.insert(customersTable).values({});\n");
+    // A write in the transaction of its step, as the generator writes it: the check of the file
+    // warned of the code the editor had just written (test of 2026-12-13).
+    expect(insert).toContain(
+      "  @Step({ transactional: true })\n  async insertRow() {\n    await this.db.insert(customersTable).values({});\n",
+    );
     expect(lineWith(insert, '"@repo/db"')).toBe(
       'import { customersTable, type Db, ordersTable, productsTable } from "@repo/db";',
     );
     expect(databaseOf(insert, "insertRow")).toMatchObject({ operation: "insert" });
     // An update with no condition and no column yet: Drizzle sets nothing, and refuses to.
     const update = added(step("update", "updateRows"), "mark");
-    expect(update).toContain("    await this.db.update(ordersTable).set({});\n");
+    expect(update).toContain(
+      "  @Step({ transactional: true })\n  async updateRows() {\n    await this.db.update(ordersTable).set({});\n",
+    );
     expect(databaseOf(update, "updateRows")).toMatchObject({
       operation: "update",
       where: { conditions: [] },

@@ -1,4 +1,5 @@
 import { kindOfPath } from "@repo/element-index";
+import { useQueries } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   CircleCheck,
@@ -14,7 +15,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
 
-import { useListJobs, useReadDev } from "#src/api/generated/api";
+import { getReadRepositoryTreeQueryOptions, useListJobs, useReadDev } from "#src/api/generated/api";
 import type { DraftsDraftsItem, Job, Project } from "#src/api/generated/api.schemas";
 import { BranchMenu } from "#src/components/branch-menu";
 import { running, STEP_NAMES } from "#src/components/checks-status";
@@ -38,6 +39,40 @@ import { cn } from "#src/lib/utils";
 // know; then the elements of the branch and what is wrong with them.
 
 const CARD = "flex flex-col gap-3 rounded-xl border bg-card p-4";
+
+const NO_FILES: readonly string[] = [];
+
+/**
+ * The files opened last that the branch still has, or that a draft of it writes: one deleted since
+ * (by a commit, on another branch, outside the tool) led to « Ce fichier n'existe pas ». Each is
+ * looked for in its folder, read as the explorer reads it, which shares the answer; a file whose
+ * folder is not read yet, or could not be, stays.
+ */
+function useStillThere(
+  projectId: string,
+  branch: string,
+  files: readonly string[],
+  drafts: readonly DraftsDraftsItem[] | undefined,
+) {
+  const folders = [...new Set(files.map(folderOf))];
+  const queries = useQueries({
+    queries: folders.map((path) =>
+      getReadRepositoryTreeQueryOptions(
+        projectId,
+        { branch, path },
+        { query: { staleTime: 30_000 } },
+      ),
+    ),
+  });
+  const byFolder = new Map(folders.map((path, index) => [path, queries[index]!]));
+  const drafted = new Set(drafts?.map((draft) => draft.path));
+  return files.filter((file) => {
+    if (drafted.has(file)) return true;
+    const folder = byFolder.get(folderOf(file))!;
+    if (folder.data) return folder.data.entries.some((entry) => entry.path === file);
+    return (folder.error as { status?: number } | null)?.status !== 404;
+  });
+}
 const ROW_LINK = "flex rounded-md px-2 py-1.5 transition-colors hover:bg-muted";
 
 const LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
@@ -297,7 +332,8 @@ export function EditorHome({
   onNewEvent: () => void;
   onNewTable: () => void;
 }) {
-  const recent = usePreference((preferences) => preferences.recentFiles[project.id]) ?? [];
+  const opened = usePreference((preferences) => preferences.recentFiles[project.id]) ?? NO_FILES;
+  const recent = useStillThere(project.id, branch, opened, drafts);
   const following = project.environments
     .filter((environment) => environment.branch === branch)
     .map((environment) => environment.name);

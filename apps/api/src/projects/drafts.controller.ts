@@ -114,7 +114,8 @@ export class DraftsController {
   @SerializeOptions({ schema: draftSchema })
   @ApiOkResponse({ standardSchema: draftSchema })
   @ApiConflictResponse({
-    description: "The branch is the one of a protected environment",
+    description:
+      "The branch is the one of a protected environment (branch_protected), or the draft the text was typed over was saved since (draft_changed)",
     standardSchema: error,
   })
   saveDraft(
@@ -131,7 +132,7 @@ export class DraftsController {
   @ApiOkResponse({ standardSchema: savedDraftsSchema.meta({ id: "SavedDrafts" }) })
   @ApiConflictResponse({
     description:
-      "The branch is the one of a protected environment (branch_protected), or a file a draft creates is there already (file_exists): nothing is saved",
+      "The branch is the one of a protected environment (branch_protected), a file a draft creates is there already (file_exists), or a draft written over another one finds it saved since (draft_changed): nothing is saved",
     standardSchema: error,
   })
   saveDrafts(

@@ -177,6 +177,8 @@ export const REPOSITORY_PROBLEMS = [
   "branch_protected",
   /** A file a draft would create is on the branch already, or has a draft. */
   "file_exists",
+  /** The draft a text was typed over was saved since, elsewhere: another tab, or someone else. */
+  "draft_changed",
   /** The executor has no Postgres or no Valkey to make the bases of Dev in. */
   "dev_unavailable",
 ] as const;
@@ -245,6 +247,15 @@ export const bytesOfBase64 = (base64: string) =>
 const MAX_BASE64_LENGTH = 4 * Math.ceil(MAX_DRAFT_LENGTH / 3);
 
 /**
+ * The draft a text was typed over, by the `updatedAt` the tool gave it; null: over no draft, the
+ * file as the branch has it. A save that says it is refused (`draft_changed`) when the draft is
+ * no longer that one: another tab, or someone else, saved it since, and the last save would win
+ * over a text the editor never showed. A draft gone since (committed, given up elsewhere) is made
+ * again: the text typed is kept. Left out, the last save wins.
+ */
+const previousDraftSchema = datetime.nullable().optional();
+
+/**
  * A draft saved as it is typed: its text, or its bytes in base64 (null: the file is deleted), and
  * where it started.
  */
@@ -258,6 +269,7 @@ export const saveDraftSchema = z
     base: objectIdSchema,
     /** The file's blob at `base`; null for a new file. */
     baseSha: objectIdSchema.nullable(),
+    previous: previousDraftSchema,
   })
   .superRefine((draft, context) => {
     if (draft.content === null) return;
@@ -282,7 +294,9 @@ export const MAX_DRAFTS_TOGETHER = 3;
 
 /**
  * Drafts saved together, all or none: a new element and the files that list it. A draft with no
- * `baseSha` creates its file, which neither the branch nor another draft may have.
+ * `baseSha` creates its file, which neither the branch nor another draft may have, unless it says
+ * the draft it was written over (`previous`): it then writes again a draft that adds its file, a
+ * module « En faire un module » made and not committed yet.
  */
 export const saveDraftsSchema = z.object({
   branch: branchNameSchema,
@@ -293,6 +307,7 @@ export const saveDraftsSchema = z.object({
         content: z.string().max(MAX_DRAFT_LENGTH, "2 Mo au plus"),
         base: objectIdSchema,
         baseSha: objectIdSchema.nullable(),
+        previous: previousDraftSchema,
       }),
     )
     .min(1)

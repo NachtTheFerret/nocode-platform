@@ -510,10 +510,32 @@ function stringsOf(node: SyntaxNode | null | undefined, source: Source) {
 }
 
 /**
+ * What gives a column a value on insert when none is given: the database (a default, a generated
+ * value) or Drizzle (`$defaultFn`, and `$onUpdate`, which runs on insert too when there is no
+ * default).
+ */
+const FILLS = new Set([
+  "default",
+  "defaultNow",
+  "defaultRandom",
+  "$default",
+  "$defaultFn",
+  "$onUpdate",
+  "$onUpdateFn",
+  "generatedAlwaysAs",
+  "generatedAlwaysAsIdentity",
+  "generatedByDefaultAsIdentity",
+]);
+
+/** Column types the database numbers itself. */
+const SERIALS = new Set(["serial", "smallserial", "bigserial"]);
+
+/**
  * A column as its definition says it: the function it starts from (`uuid().primaryKey()` is a
  * `uuid`), the values of a text that lists them, of its own or by a `pgEnum` of the file, and its
  * `mode`, and whether it holds a list (`.array()`). The options are the object given to that
- * function, after its name or without it.
+ * function, after its name or without it. The methods after it say whether an insert must give it
+ * a value (`.notNull()`, `.primaryKey()`) or may leave it to what fills it (`.defaultNow()`…).
  */
 function columnOf(
   node: SyntaxNode,
@@ -523,10 +545,13 @@ function columnOf(
   let head: SyntaxNode | null = node;
   let call: SyntaxNode | null = null;
   let array = false;
+  const methods = new Set<string>();
   while (head && (head.name === "CallExpression" || head.name === "MemberExpression")) {
     if (head.name === "CallExpression") call = head;
-    else if (head.lastChild?.name === "PropertyName" && source.of(head.lastChild) === "array") {
-      array = true;
+    else if (head.lastChild?.name === "PropertyName") {
+      const method = source.of(head.lastChild);
+      if (method === "array") array = true;
+      methods.add(method);
     }
     head = head.firstChild;
   }
@@ -537,11 +562,15 @@ function columnOf(
   );
   const values = enums.get(type) ?? stringsOf(options.get("enum"), source);
   const mode = source.string(options.get("mode"));
+  const filled = SERIALS.has(type) || [...methods].some((method) => FILLS.has(method));
+  const required = !filled && (methods.has("notNull") || methods.has("primaryKey"));
   return {
     type,
     ...(values === undefined ? {} : { values }),
     ...(mode === undefined ? {} : { mode }),
     ...(array ? { array: true as const } : {}),
+    ...(required ? { required: true as const } : {}),
+    ...(filled ? { filled: true as const } : {}),
   };
 }
 

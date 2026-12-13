@@ -27,6 +27,15 @@ export default defineConfig({
     // returns it from an arrow, which its callers await.
     "vitest/require-awaited-expect-poll": "off",
   },
+  overrides: [
+    {
+      // The editor of the tool writes a workflow a step at a time: a read step binds its row
+      // (`const order = await this.order();`) before the step that uses it is added. Committed in
+      // between, an error would fail the checks of each commit; a warning still shows it.
+      files: ["**/*.workflow.ts"],
+      rules: { "no-unused-vars": "warn" },
+    },
+  ],
   options: {
     typeAware: true,
   },

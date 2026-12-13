@@ -1,5 +1,6 @@
 import { replaceCode, replaceMethod } from "./edit-code";
 import { editDatabase, setColumn } from "./edit-database";
+import { syncDeclared } from "./edit-declared";
 import { editField, type FieldEdit } from "./edit-fields";
 import { insertPart } from "./edit-insert";
 import { editSetting } from "./edit-options";
@@ -10,6 +11,7 @@ import { constrainField, type FieldConstraintsEdit } from "./edit-schema";
 import { editValue } from "./edit-values";
 import { editWorkflowSetting } from "./edit-workflow";
 import { Refusal, Writer } from "./edit-writer";
+import type { KnownElement } from "./resolve";
 import { parseErrors, sourceOf } from "./syntax";
 import type { DbConnective, DbOperator, Reference } from "./types";
 
@@ -343,15 +345,37 @@ function make(writer: Writer, edit: Edit) {
   }
 }
 
+/** The edits that may change what a workflow's steps emit or wait for. */
+const CHANGES_STEPS = new Set<Edit["kind"]>(["insert", "remove", "code", "method"]);
+
 /**
  * Edits a part of a workflow in the text of its file (ADR 0019, revised): the changes to make, or
- * why it cannot be made. The text must be the one the outline was read in.
+ * why it cannot be made. The text must be the one the outline was read in. An edit of its steps
+ * keeps what its decorator says it emits and waits for in step with them (`syncDeclared`), the
+ * events named with `elements`, the index of the branch; never at the cost of the edit itself.
  */
-export function editWorkflow(path: string, text: string, edit: Edit): EditResult {
+export function editWorkflow(
+  path: string,
+  text: string,
+  edit: Edit,
+  elements: readonly KnownElement[] = [],
+): EditResult {
   try {
     const writer = new Writer(path, text);
     make(writer, edit);
-    return guarded(text, writer.changes, writer.source);
+    const made = guarded(text, writer.changes, writer.source);
+    if ("refused" in made || !CHANGES_STEPS.has(edit.kind)) return made;
+    const own = writer.changes.length;
+    try {
+      syncDeclared(writer, applyChanges(text, made.changes), elements);
+    } catch (error) {
+      // A declaration it cannot write leaves it as it is: the index warns of the gap.
+      if (!(error instanceof Refusal)) console.error(error);
+      return made;
+    }
+    if (writer.changes.length === own) return made;
+    const synced = guarded(text, writer.changes, writer.source);
+    return "refused" in synced ? made : synced;
   } catch (error) {
     if (error instanceof Refusal) return { refused: error.message };
     // A mistake of the writer: better no edit than a broken file, or an editor left waiting.

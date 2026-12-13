@@ -19,6 +19,16 @@ import { Select } from "#src/components/ui/select";
 
 const TYPES = Object.keys(NEW_FIELD_TYPES) as NewFieldType[];
 
+/** The types in words, as the tables of fields say them elsewhere: « texte », not `string`. */
+const TYPE_WORDS: Record<NewFieldType, string> = {
+  string: "texte",
+  int: "entier",
+  number: "nombre",
+  boolean: "booléen",
+  uuid: "uuid",
+  datetime: "date et heure",
+};
+
 export interface FieldRow {
   /** Kept as rows come and go: React keys them by it. */
   id: number;
@@ -43,10 +53,13 @@ export function FieldRows({
   onRowsChange,
   before,
   after,
+  onAdd,
 }: {
   words: FieldWords;
   rows: FieldRow[];
   onRowsChange: Dispatch<SetStateAction<FieldRow[]>>;
+  /** A row was added, its name still to type. */
+  onAdd?: () => void;
   /** Rows that are not typed, drawn before and after those that are: a table's key. */
   before?: ReactNode;
   after?: ReactNode;
@@ -76,6 +89,7 @@ export function FieldRows({
     nextRow.current += 1;
     focusTo.current = rows.length;
     onRowsChange((current) => [...current, { id: nextRow.current, name: "", type: "string" }]);
+    onAdd?.();
   };
 
   // The focus where the row was.
@@ -103,13 +117,12 @@ export function FieldRows({
           />
           <Select
             value={row.type}
-            className="font-mono"
             aria-label={words.type(row.name.trim() || String(at + 1))}
             onChange={(changed) => change(row.id, { type: changed.target.value as NewFieldType })}
           >
             {TYPES.map((type) => (
               <option key={type} value={type}>
-                {type}
+                {TYPE_WORDS[type]}
               </option>
             ))}
           </Select>

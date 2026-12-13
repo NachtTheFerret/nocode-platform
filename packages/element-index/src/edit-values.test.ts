@@ -226,16 +226,20 @@ describe("the values the writer writes", () => {
     expect(
       apply({ kind: "field", at, in: "body", name: "quantity", value: { fixed: 1 } }),
     ).toContain("body: { product: item.product_id, quantity: 1 },");
-    // The method sees its parameter, not what run declares.
-    expect(
-      apply({
-        kind: "field",
-        at,
-        in: "body",
-        name: "order",
-        value: { reference: "input.order_id" },
-      }),
-    ).toEqual({ refused: "Le champ order : input n'est pas un nom connu à cet endroit." });
+    // The method sees its parameter, not what run declares: what run has at its call is passed
+    // to it (test of 2026-12-13, J13).
+    const passed = apply({
+      kind: "field",
+      at,
+      in: "body",
+      name: "order",
+      value: { reference: "input.order_id" },
+    });
+    expect(passed).toContain("          const slot = await this.reserveSlot(item, input);\n");
+    expect(passed).toContain("  async reserveSlot(item: Item, input: Input) {\n");
+    expect(passed).toContain(
+      "body: { product: item.product_id, quantity: item.quantity, order: input.order_id },",
+    );
     expect(
       apply({
         kind: "field",
@@ -261,9 +265,13 @@ describe("the values the writer writes", () => {
     expect(apply({ kind: "request", at, body: { expression: "{ a: 1 " } })).toEqual({
       refused: "Le corps ne se lit pas comme une expression.",
     });
-    // A name the method does not see.
-    expect(apply({ kind: "request", at, body: { reference: "input.order_id" } })).toEqual({
-      refused: "Le corps : input n'est pas un nom connu à cet endroit.",
+    // A name neither the method nor run has; one in the step that undoes it, which the engine
+    // calls with what the step gave.
+    expect(apply({ kind: "request", at, body: { reference: "nowhere.order_id" } })).toEqual({
+      refused: "Le corps : nowhere n'est pas un nom connu à cet endroit.",
+    });
+    expect(apply({ kind: "request", at, undo: true, url: { reference: "input.url" } })).toEqual({
+      refused: "L'adresse : input n'est pas un nom connu à cet endroit.",
     });
     // The step that undoes reserveSlot is an HTTP step of its own.
     const undo = apply({ kind: "request", at, undo: true, method: "POST" });
@@ -345,9 +353,9 @@ describe("the values the writer writes", () => {
     expect(
       apply({ kind: "whole", at: atOf(headers, reserve), in: "headers", value: null }, headers),
     ).toBe(FULFILL);
-    // The method sees its parameter, not what run declares.
-    expect(whole("headers", { reference: "input.headers" }, reserved)).toEqual({
-      refused: "Les en-têtes : input n'est pas un nom connu à cet endroit.",
+    // A name neither the method nor run has.
+    expect(whole("headers", { reference: "nowhere.headers" }, reserved)).toEqual({
+      refused: "Les en-têtes : nowhere n'est pas un nom connu à cet endroit.",
     });
     expect(whole("headers", { fixed: 1 }, emit)).toEqual({
       refused: "Une requête est celle d'une étape HTTP.",

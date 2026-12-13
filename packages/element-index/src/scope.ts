@@ -7,11 +7,13 @@ import {
   bindings,
   boundBy,
   children,
+  findAll,
   importedBy,
   inlineType,
   type Source,
   sourceOf,
   topDeclarations,
+  TYPE_DECLARATIONS,
   VALUE_DECLARATIONS,
 } from "./syntax";
 import type { ScopeName } from "./types";
@@ -20,20 +22,43 @@ import { calleeOf, pathOf } from "./workflow";
 // The names a value can refer to at a place of a workflow (V3-valeur, « Référence »): what its
 // function takes, what the code declares before that place in the blocks around it, and what the
 // file imports or declares at its top. A step written as a method sees its own parameters, not
-// what `run` declares.
+// what `run` declares: what `run` has where it calls the step can be passed to it (`passed`, test
+// of 2026-12-13, J13), as the engine wants it, a parameter of its method and an argument of its
+// call; the writer passes it once a value reads it (edit-pass.ts).
 
 /**
- * The names the code may read at `offset` of a workflow's file: what the function there takes,
- * and what the blocks around it declare before it, in the order of the text; then what the file
- * imports and declares at its top (`module`), in the order of the text too.
+ * The names a value may read at `offset` of a workflow's file: what the function there takes,
+ * and what the blocks around it declare before it, in the order of the text; then those it can be
+ * given (`passed`): at the call of its step (`call`), what `run` has there, and the input of `run`
+ * when it takes none yet; then what the file imports and declares at its top (`module`), in the
+ * order of the text too.
  */
-export function namesAt(text: string, offset: number): ScopeName[] {
-  return scopeAt(sourceOf(text), offset);
+export function namesAt(text: string, offset: number, call?: number): ScopeName[] {
+  return reachableAt(sourceOf(text), offset, call);
+}
+
+/** {@link namesAt} on a file already read: the names in scope, then those that can be passed. */
+export function reachableAt(source: Source, offset: number, call?: number): ScopeName[] {
+  const own = scopeAt(source, offset);
+  const known = new Set(own.map((name) => name.name));
+  const passed = passableAt(source, offset, call)
+    .filter((name) => name.passAs !== undefined && !name.conflict && !known.has(name.name))
+    .map(({ passAs: _passAs, conflict: _conflict, missing: _missing, ...name }): ScopeName => ({
+      ...name,
+      passed: true,
+    }));
+  const file = own.findIndex((name) => name.origin === "module");
+  return file === -1 ? [...own, ...passed] : [...own.slice(0, file), ...passed, ...own.slice(file)];
 }
 
 /** Where a part may read the names of: the blocks, loops and functions around it, the file. */
 export function scopeAt(source: Source, offset: number): ScopeName[] {
-  const found: (ScopeName & { from: number })[] = [];
+  return declaredAt(source, offset).map(({ value: _value, ...name }) => name);
+}
+
+/** {@link scopeAt}, each name with the value its declaration gives it, when it gives one. */
+function declaredAt(source: Source, offset: number): (ScopeName & { value?: SyntaxNode })[] {
+  const found: (ScopeName & { from: number; value?: SyntaxNode })[] = [];
   const seen = new Set<string>();
   const add: Add = (name, origin, from, details = {}) => {
     // An inner name hides an outer one of the same name.
@@ -114,7 +139,7 @@ type Add = (
   name: string,
   origin: ScopeName["origin"],
   from: number,
-  details?: { type?: string; whole?: true },
+  details?: { type?: string; whole?: true; value?: SyntaxNode },
 ) => void;
 
 /** The type a node is annotated with, as {@link ScopeName} gives it: `string`. */
@@ -214,7 +239,8 @@ function declaredIn(
           source.of(definition),
           origin,
           definition.from,
-          definition === binding ? typed(type, source) : {},
+          // What the name holds, for the type it is passed to a step with: the whole value only.
+          definition === binding ? { ...typed(type, source), ...(value ? { value } : {}) } : {},
         );
       }
     }
@@ -260,4 +286,123 @@ function originOf(value: SyntaxNode | undefined, source: Source): ScopeName["ori
   if (callee?.[0] === "this" || callee?.[0] === "step") return "step";
   if (callee?.[0] === "waitFor") return "wait";
   return "variable";
+}
+
+/**
+ * A name a step can be given at its call: its type as its parameter takes it (none: it cannot be
+ * given one), whether its method already has that name (`conflict`), and whether it is the input
+ * `run` does not take yet (`missing`).
+ */
+export interface Passable extends ScopeName {
+  passAs?: string;
+  conflict?: true;
+  missing?: true;
+}
+
+/** The workflow class around `offset`: its method there, its `run`, its name. */
+export function stepPlaceAt(source: Source, offset: number) {
+  let method: SyntaxNode | null = source.top.resolveInner(offset, 1);
+  while (method && method.name !== "MethodDeclaration") method = method.parent;
+  const body = method?.parent;
+  if (!method || body?.name !== "ClassBody") return undefined;
+  const run = body
+    .getChildren("MethodDeclaration")
+    .find((node) => methodNameOf(node, source) === "run");
+  if (!run) return undefined;
+  const className = body.parent?.getChild("VariableDefinition");
+  return {
+    method,
+    run,
+    body,
+    name: methodNameOf(method, source),
+    className: className ? source.of(className) : undefined,
+  };
+}
+
+const methodNameOf = (method: SyntaxNode, source: Source) => {
+  const name = method.getChild("PropertyDefinition");
+  return name ? source.of(name) : undefined;
+};
+
+/**
+ * The calls of the step `name` in its class: `this.name(…)`, what gives it its arguments. The
+ * engine calls a step that undoes another: none for it.
+ */
+export function callsOfStep(body: SyntaxNode, name: string, source: Source) {
+  return findAll(body, (node) => node.name === "CallExpression").filter((call) => {
+    const path = pathOf(calleeOf(call), source);
+    return path?.length === 2 && path[0] === "this" && path[1] === name;
+  });
+}
+
+/**
+ * What a value at `offset` can be given that it does not see (J13): in a step written as a
+ * method, what `run` has at `call` (the start of the call of that step); in a workflow class,
+ * the input of `run` when it takes none and the file declares its type `Input`, as « Nouveau
+ * workflow » writes it (`run` takes its input once a value reads it: unused, the lint of the app
+ * warns of it).
+ */
+export function passableAt(source: Source, offset: number, call?: number): Passable[] {
+  const place = stepPlaceAt(source, offset);
+  if (!place) return [];
+  const { method, run, body, name, className } = place;
+  const list = run.getChild("ParamList");
+  const takesNone = !list || !children(list).some((parameter) => BINDS.has(parameter.name));
+  const declaresInput = topDeclarations(source).some(
+    ({ declared, names }) => TYPE_DECLARATIONS.has(declared.name) && names.includes("Input"),
+  );
+  const input: Passable[] =
+    takesNone && declaresInput
+      ? [
+          {
+            name: "input",
+            origin: "input",
+            type: "Input",
+            whole: true,
+            passAs: "Input",
+            missing: true,
+          },
+        ]
+      : [];
+  if (method.from === run.from) {
+    return scopeAt(source, offset).some((known) => known.name === "input") ? [] : input;
+  }
+  if (call === undefined || name === undefined || call < run.from || call > run.to) return [];
+  const called = callsOfStep(body, name, source).find((node) => node.from === call);
+  if (!called) return [];
+  const own = new Set(
+    findAll(method, (node) => node.name === "VariableDefinition").map((node) => source.of(node)),
+  );
+  const found: Passable[] = [];
+  for (const { value, ...known } of declaredAt(source, call)) {
+    if (known.origin === "module") continue;
+    const passAs = known.type ?? resultType(value, source, className);
+    found.push({
+      ...known,
+      ...(passAs === undefined ? {} : { passAs }),
+      ...(own.has(known.name) ? { conflict: true as const } : {}),
+    });
+  }
+  const missing = input.filter((name) => !found.some((known) => known.name === name.name));
+  return [
+    ...missing.map((name) => (own.has(name.name) ? { ...name, conflict: true as const } : name)),
+    ...found,
+  ];
+}
+
+/**
+ * The type of what a step or a function gave, from its method: `Awaited<ReturnType<
+ * XWorkflow["label"]>>` for `await this.label(…)`. None for anything else, nor for a class with
+ * no name.
+ */
+function resultType(value: SyntaxNode | undefined, source: Source, className: string | undefined) {
+  const call = awaited(value);
+  if (call?.name !== "CallExpression" || className === undefined) return undefined;
+  const path = pathOf(calleeOf(call), source);
+  if (!path || path[0] !== "this" || path.length < 2) return undefined;
+  const members = path
+    .slice(1)
+    .map((member) => `[${JSON.stringify(member)}]`)
+    .join("");
+  return `Awaited<ReturnType<${className}${members}>>`;
 }

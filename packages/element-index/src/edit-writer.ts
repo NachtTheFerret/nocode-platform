@@ -26,6 +26,17 @@ export class Writer {
   /** What one level of the file indents by: what `run` is indented by in its class or object. */
   readonly unit: string;
   readonly changes: TextChange[] = [];
+  /**
+   * What the values of the edit pass from `run` (edit-pass.ts), written once after them: `run`
+   * to give its input, and each step method with the call that gives it the names.
+   */
+  readonly passes: {
+    input?: SyntaxNode;
+    steps: Map<
+      number,
+      { method: SyntaxNode; call: SyntaxNode; names: { name: string; type: string }[] }
+    >;
+  } = { steps: new Map() };
 
   constructor(
     readonly path: string,

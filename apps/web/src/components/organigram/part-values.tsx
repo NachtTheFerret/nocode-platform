@@ -78,6 +78,8 @@ export interface ValuesContext {
   tableColumns: (node: OutlineNode) => readonly string[];
   /** The type of each of those columns, by name: `uuid`. */
   tableTypes?: ((node: OutlineNode) => Readonly<Record<string, string>>) | undefined;
+  /** What an insert must give each of those columns, by name, when the index reads it. */
+  tableFacts?: ((node: OutlineNode) => Readonly<Record<string, ColumnFacts>>) | undefined;
   /** What a value of a column of that table is, by its name, when the index reads it (P15). */
   columnType?: ((node: OutlineNode, column: string) => ValueType | undefined) | undefined;
   /** The tables a database step can name instead of its own, as the index knows them. */
@@ -86,6 +88,15 @@ export interface ValuesContext {
   completeAt?: CompleteAt | undefined;
   /** Opens the Code view at a value, at the first of its places the writer takes. */
   showAt?: ShowAt | undefined;
+}
+
+/**
+ * What an insert must give a column: a value when it is not null and nothing fills it
+ * (`required`), nothing when the database or Drizzle fills it (`filled`: a default, a serial).
+ */
+export interface ColumnFacts {
+  required?: true | undefined;
+  filled?: true | undefined;
 }
 
 /** A table of the project, as a file imports it: `ordersTable` from `@repo/db`. */
@@ -418,9 +429,12 @@ function NamesField({
   onKeyDown,
   onBlur,
   inputRef,
+  openOnClick = false,
   ...input
 }: {
   groups: readonly SuggestionGroup[];
+  /** A click in the field opens the whole list: names to pick among, rather than to type. */
+  openOnClick?: boolean;
   value: string;
   onChange: (value: string) => void;
   /** A name picked in the list. */
@@ -463,6 +477,7 @@ function NamesField({
       value={value}
       open={listOpen}
       onOpenChange={setOpen}
+      openOnInputClick={openOnClick}
       readOnly={input.readOnly}
       itemToStringValue={(item: Suggestion) => item.value}
       onItemHighlighted={(item) => {
@@ -891,6 +906,9 @@ export function FieldsEditor({
   label,
   fields,
   known,
+  suggest = plainSuggestions,
+  refuse,
+  startEmpty = false,
   fieldOf,
   names,
   inputFields,
@@ -912,6 +930,15 @@ export function FieldsEditor({
   words?: FieldWords;
   /** The names the fields can take, offered first: those of the event. */
   known: readonly string[];
+  /** How the names it can still take are offered: one list, unless it groups or marks them. */
+  suggest?: (free: readonly string[]) => SuggestionGroup[];
+  /** Why a name typed cannot be given a value, when it cannot: a column its table does not have. */
+  refuse?: ((name: string) => string | undefined) | undefined;
+  /**
+   * A new field starts with no name rather than the first it can take: columns, whose first is
+   * often the id the database fills.
+   */
+  startEmpty?: boolean;
   /** The field of the schema a name is, when it is known: what its value's control is (P15). */
   fieldOf?: ((name: string) => ValueType | undefined) | undefined;
   /** Whether two names in other letters are the same: those of headers, which HTTP reads so. */
@@ -970,6 +997,9 @@ export function FieldsEditor({
         if (!target) return;
         focusTo.current = undefined;
         target.focus();
+        // The name offered, selected: one typed takes its place, never goes after it (`idtotal`,
+        // test of 2026-12-13).
+        if (target instanceof HTMLInputElement) target.select();
         return;
       }
       case "field": {
@@ -1062,7 +1092,8 @@ export function FieldsEditor({
             <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
               <NamesField
                 inputRef={nameInput}
-                groups={[{ value: "", items: free.map((name) => ({ value: name })) }]}
+                groups={suggest(free)}
+                openOnClick
                 value={adding}
                 aria-label={words.name}
                 placeholder={words.name}
@@ -1094,6 +1125,8 @@ export function FieldsEditor({
                   const name = adding.trim();
                   if (name === "") return words.unnamed;
                   if (list.some((field) => same(field.name, name))) return words.exists;
+                  const refused = refuse?.(name);
+                  if (refused !== undefined) return refused;
                   setAddBusy(true);
                   try {
                     const why = await onSet(name, value);
@@ -1126,7 +1159,7 @@ export function FieldsEditor({
                 className="self-start"
                 disabled={removing !== undefined || disabled}
                 onClick={() => {
-                  setAdding(free[0] ?? "");
+                  setAdding(startEmpty ? "" : (free[0] ?? ""));
                   setError(undefined);
                   focusTo.current = { to: "name" };
                 }}
@@ -1139,6 +1172,51 @@ export function FieldsEditor({
       )}
       <FieldError className="text-xs">{error}</FieldError>
     </section>
+  );
+}
+
+/** The names a field can still take, in one list. */
+const plainSuggestions = (free: readonly string[]): SuggestionGroup[] => [
+  { value: "", items: free.map((name) => ({ value: name })) },
+];
+
+/**
+ * The columns an insert can still give a value, those it must give first and marked, those the
+ * database or Drizzle fills apart, last: its id, its date of creation.
+ */
+const insertSuggestions =
+  (facts: Readonly<Record<string, ColumnFacts>>) =>
+  (free: readonly string[]): SuggestionGroup[] => {
+    const required = free.filter((name) => facts[name]?.required);
+    const filled = free.filter((name) => facts[name]?.filled);
+    const others = free.filter((name) => !facts[name]?.required && !facts[name]?.filled);
+    return [
+      {
+        value: "",
+        items: [
+          ...required.map((name) => ({ value: name, hint: "obligatoire" })),
+          ...others.map((name) => ({ value: name })),
+        ],
+      },
+      { value: "Remplies par la base", items: filled.map((name) => ({ value: name })) },
+    ];
+  };
+
+/**
+ * Under the values of an insert: the columns it must give and does not yet, then what the others
+ * take. The database refuses a row without them; only TypeScript said so, in the Code view.
+ */
+function InsertHint({ missing }: { missing: readonly string[] }) {
+  return (
+    <>
+      {missing.length > 0 && (
+        <span className="block font-medium text-amber-800 dark:text-amber-400">
+          {missing.length === 1 ? "Obligatoire, sans valeur : " : "Obligatoires, sans valeur : "}
+          <span className="font-mono">{missing.join(", ")}</span>.
+        </span>
+      )}
+      Les autres colonnes prennent leur valeur par défaut, ou null.
+    </>
   );
 }
 
@@ -2300,6 +2378,7 @@ function DatabaseValues({
   columns,
   columnType,
   types,
+  facts,
   tables,
   part,
   names,
@@ -2317,6 +2396,8 @@ function DatabaseValues({
   columnType?: ((column: string) => ValueType | undefined) | undefined;
   /** The type of each column, by name. */
   types: Readonly<Record<string, string>>;
+  /** What an insert must give each column, by name. */
+  facts: Readonly<Record<string, ColumnFacts>>;
   /** The tables it can name instead; read only without them. */
   tables: readonly KnownTable[] | undefined;
   part: PartAt;
@@ -2329,6 +2410,13 @@ function DatabaseValues({
 }) {
   const insert = database.operation === "insert";
   const table = tableOfStep(database);
+  const written =
+    database.values && "fields" in database.values
+      ? database.values.fields.map((field) => field.name)
+      : [];
+  const missing = insert
+    ? columns.filter((column) => facts[column]?.required && !written.includes(column))
+    : [];
   // Its own table among them, or none: one the index does not know stays as the code names it.
   const choices =
     tables && tables.length > 1 && tables.some((known) => known.local === database.table.local)
@@ -2391,9 +2479,20 @@ function DatabaseValues({
           label="Valeurs"
           fields={database.values}
           known={columns}
+          startEmpty
+          suggest={insert ? insertSuggestions(facts) : undefined}
+          // Written, a column its table does not have failed only in the Code view.
+          refuse={
+            columns.length === 0
+              ? undefined
+              : (name) =>
+                  columns.includes(name)
+                    ? undefined
+                    : `La table ${table} n'a pas la colonne ${name}.`
+          }
           fieldOf={columnType}
           words={COLUMN_WORDS}
-          hint={insert ? "Les autres colonnes prennent leur valeur par défaut." : undefined}
+          hint={insert ? <InsertHint missing={missing} /> : undefined}
           names={names}
           inputFields={inputFields}
           readOnly={readOnly}
@@ -2578,6 +2677,7 @@ export function PartValues({
                 columns={context.tableColumns(node)}
                 columnType={context.columnType && ((column) => context.columnType?.(node, column))}
                 types={context.tableTypes?.(node) ?? {}}
+                facts={context.tableFacts?.(node) ?? {}}
                 tables={context.tables}
                 part={part}
                 names={names}

@@ -3019,6 +3019,21 @@ describe("the drawer writes the values of a part (V3-valeur)", () => {
       .toHaveValue("order_id");
   });
 
+  // A name typed went after the one offered: `order_idtracking` (test of 2026-12-13).
+  it("puts a field name typed in place of the one it offers", async () => {
+    const screen = await open(REFUND_ORDER);
+    await screen.getByRole("button", { name: /^shipped Attendre/ }).click();
+    const match = screen
+      .getByRole("complementary", { name: "shipped · Attendre" })
+      .getByRole("region", { name: "Correspondance" });
+    await match.getByRole("button", { name: "Ajouter un champ" }).click();
+    const name = match.getByRole("combobox", { name: "Nom du champ" });
+    await expect.element(name).toHaveValue("order_id");
+    await expect.element(name).toHaveFocus();
+    await userEvent.keyboard("tracking");
+    await expect.element(name).toHaveValue("tracking");
+  });
+
   it("writes the method, the address and the body of an HTTP step, with the names of its method", async () => {
     const screen = await open();
     await screen.getByRole("button", { name: /^label Appel HTTP/ }).click();
@@ -3784,7 +3799,7 @@ export class ChargeOrderWorkflow {
     await values.getByRole("button", { name: "Ajouter une valeur" }).click();
     // Among the columns of its table that it does not write yet.
     const column = values.getByRole("combobox", { name: "Colonne" });
-    await expect.element(column).toHaveValue("id");
+    await expect.element(column).toHaveValue("");
     await column.fill("t");
     expect(screen.getByRole("option", { name: "status" }).query()).toBeNull();
     await screen.getByRole("option", { name: "total_cents" }).click();
@@ -3816,6 +3831,103 @@ export class ChargeOrderWorkflow {
     await expect.poll(() => formats.at(-1), SOON).not.toContain("rows.length");
     expect(formats.at(-1)).toContain("    await this.db.update(ordersTable)");
     expect(formats).toHaveLength(5);
+  });
+
+  // The column of a new value started on `id`, a name typed went after it (`idtotal`), its list
+  // opened only with the down arrow, and the code took a column its table does not have (test of
+  // 2026-12-13).
+  it("starts a new value with no column, offers them on a click, and refuses one its table does not have", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    const values = drawer.getByRole("region", { name: "Valeurs" });
+    await values.getByRole("button", { name: "Ajouter une valeur" }).click();
+    const column = values.getByRole("combobox", { name: "Colonne" });
+    await expect.element(column).toHaveFocus();
+    await expect.element(column).toHaveValue("");
+    expect(screen.getByRole("listbox").getByRole("option").elements()).toHaveLength(0);
+    await column.click();
+    await expect
+      .poll(() =>
+        screen
+          .getByRole("listbox")
+          .getByRole("option")
+          .elements()
+          .map((option) => option.textContent),
+      )
+      .toEqual(["id", "total_cents"]);
+
+    await column.fill("totl");
+    const value = values.getByRole("group", { name: "totl", exact: true });
+    await value.getByRole("button", { name: "Valeur fixe" }).click();
+    await value.getByRole("textbox").fill("12");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(values.getByText("La table orders n'a pas la colonne totl."))
+      .toBeVisible();
+    expect(formats).toHaveLength(0);
+  });
+
+  // An insert said the other columns took their default, of one not null with none too: only
+  // TypeScript failed, in the Code view (test of 2026-12-13).
+  it("says which columns an insert must give and has no value for, and offers them first", async () => {
+    chargeOrder = STOCK.replace(
+      'await this.db.update(ordersTable).set({ status: "paid" }).where(eq(ordersTable.id, orderId));',
+      'await this.db.insert(ordersTable).values({ status: "paid" });',
+    );
+    const column = (name: string, more: object = {}) => ({ name, type: "text", at: AT, ...more });
+    worker.use(
+      http.get("*/projects/:projectId/repository/index", () =>
+        indexOf([
+          ...INDEXED,
+          {
+            ...ORDERS,
+            columns: [
+              column("id", { filled: true }),
+              column("client", { required: true }),
+              column("status", { filled: true }),
+              column("note"),
+              column("total_cents", { required: true }),
+              column("created_at", { filled: true }),
+            ],
+          },
+        ]),
+      ),
+    );
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Insérer une ligne/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Insérer une ligne" });
+    const values = drawer.getByRole("region", { name: "Valeurs" });
+    await expect
+      .element(values)
+      .toMatchTextContent(
+        "Obligatoires, sans valeur : client, total_cents.Les autres colonnes prennent leur valeur par défaut, ou null.",
+      );
+
+    // Those it must give first, then the others; those the database fills apart, last.
+    await values.getByRole("button", { name: "Ajouter une valeur" }).click();
+    await values.getByRole("combobox", { name: "Colonne" }).click();
+    await expect
+      .poll(() =>
+        screen
+          .getByRole("listbox")
+          .getByRole("option")
+          .elements()
+          .map((option) => option.textContent),
+      )
+      .toEqual(["clientobligatoire", "total_centsobligatoire", "note", "id", "created_at"]);
+    await expect.element(screen.getByText("Remplies par la base")).toBeVisible();
+    await screen.getByRole("option", { name: /^client/ }).click();
+    const client = values.getByRole("group", { name: "client", exact: true });
+    await client.getByRole("button", { name: "Valeur fixe" }).click();
+    await client.getByRole("textbox").fill("Ada");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain('.values({ status: "paid", client: "Ada" })');
+    await expect
+      .element(values, SOON)
+      .toMatchTextContent("Obligatoire, sans valeur : total_cents.Les autres colonnes");
   });
 
   it("gives a value of a column its own control, as its table types it: a value of its list, yes or no, a Date, a number (P15)", async () => {

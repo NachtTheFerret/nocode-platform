@@ -737,6 +737,20 @@ export function FilePane({
           ? Object.fromEntries(table.columns.map((column) => [column.name, column.type]))
           : {};
       },
+      tableFacts: (node) => {
+        const table =
+          node.kind === "step" && node.database
+            ? tableOf(path, node.database.table, elements)
+            : undefined;
+        return table?.kind === "table"
+          ? Object.fromEntries(
+              table.columns.map((column) => [
+                column.name,
+                { required: column.required, filled: column.filled },
+              ]),
+            )
+          : {};
+      },
       // What a value of one of them is: a yes or no, one of its values, a moment (P15).
       columnType: (node, name) => {
         const table =

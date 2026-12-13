@@ -188,4 +188,28 @@ describe("an error panel", () => {
       fn.getBoundingClientRect().height * 1.5,
     );
   });
+
+  it("says what caused the error, cause after cause, under its message (J29)", async () => {
+    const screen = await render(
+      <ErrorPanel
+        title="Son erreur"
+        error={{
+          name: "TypeError",
+          message: "fetch failed",
+          cause: {
+            name: "AggregateError",
+            code: "ECONNREFUSED",
+            message: "",
+            cause: { message: "the socket closed" },
+          },
+        }}
+      />,
+    );
+    const causes = screen.getByRole("list", { name: "Causée par" });
+    await expect.element(causes).toBeVisible();
+    expect([...causes.element().querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+      "AggregateError (ECONNREFUSED) : connexion refusée",
+      "Error : the socket closed",
+    ]);
+  });
 });

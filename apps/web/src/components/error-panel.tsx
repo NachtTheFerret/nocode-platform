@@ -3,6 +3,7 @@ import { Fragment, useMemo, useState } from "react";
 
 import { CodeView } from "#src/components/code-view";
 import { CopyButton } from "#src/components/copy-button";
+import { causesOf, codeWords } from "#src/lib/error-causes";
 import { countOf } from "#src/lib/format";
 import { cn } from "#src/lib/utils";
 
@@ -143,6 +144,7 @@ export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?
     };
   }, [error]);
   const extra = Object.keys(rest).some((key) => !["name", "message"].includes(key));
+  const causes = useMemo(() => causesOf(error), [error]);
 
   return (
     <section className="@container min-w-0 overflow-hidden rounded-lg border border-status-failed/40 bg-status-failed/5">
@@ -156,6 +158,19 @@ export function ErrorPanel({ error, title = "Erreur" }: { error: unknown; title?
           <span className="font-semibold">{name}</span>
           {status !== null && <span className="ml-1 opacity-80">({status})</span>} : {message}
         </p>
+        {/* What caused it: « fetch failed » says nothing of an address that does not exist (J29). */}
+        {causes.length > 0 && (
+          <ul
+            aria-label="Causée par"
+            className="col-span-2 col-start-2 flex flex-col gap-0.5 font-mono text-(length:--code-size) wrap-anywhere text-status-failed/85"
+          >
+            {causes.map((cause, index) => (
+              <li key={index} style={{ paddingLeft: `${index}ch` }}>
+                {`${cause.name}${cause.code ? ` (${cause.code})` : ""} : ${cause.message || codeWords(cause.code) || "sans message"}`}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       {parsed && parsed.frames.length > 0 && <Frames frames={parsed.frames} cut={parsed.cut} />}
       {extra && (

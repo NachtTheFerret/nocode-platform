@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { fieldOf, kindOf, typedOf } from "#src/components/database/column-kinds";
+import {
+  fieldOf,
+  kindOf,
+  numberKindOf,
+  numberOf,
+  typedOf,
+} from "#src/components/database/column-kinds";
 
 describe("the kind of a column, by its type in Postgres", () => {
   it("knows booleans, dates, moments, dates and times and times, with their precision", () => {
@@ -18,6 +24,32 @@ describe("the kind of a column, by its type in Postgres", () => {
     for (const type of ["text", "uuid", "integer", "jsonb", "time with time zone", "interval"]) {
       expect(kindOf(type)).toBe("text");
     }
+  });
+});
+
+describe("a number typed in the field of its column", () => {
+  it("knows the columns that hold a number, whole or not", () => {
+    for (const type of ["smallint", "integer", "bigint"])
+      expect(numberKindOf(type)).toBe("integer");
+    for (const type of ["real", "double precision", "numeric", "numeric(10,2)", "numeric(10, 2)"]) {
+      expect(numberKindOf(type)).toBe("decimal");
+    }
+    for (const type of ["text", "uuid", "interval", "integer[]"]) {
+      expect(numberKindOf(type)).toBeUndefined();
+    }
+  });
+
+  // « 25,5 » was refused by Postgres, in English (test of 2026-12-13).
+  it("reads a number as French writes it, and nothing that is not one", () => {
+    expect(numberOf("25,5", "decimal")).toBe("25.5");
+    expect(numberOf(" 1 250,75 ", "decimal")).toBe("1250.75");
+    expect(numberOf("1\u202f250", "integer")).toBe("1250");
+    expect(numberOf("-3", "integer")).toBe("-3");
+    expect(numberOf(",5", "decimal")).toBe(".5");
+    expect(numberOf("25,5", "integer")).toBeUndefined();
+    expect(numberOf("abc", "decimal")).toBeUndefined();
+    expect(numberOf("1,2,3", "decimal")).toBeUndefined();
+    expect(numberOf("1e3", "decimal")).toBeUndefined();
   });
 });
 

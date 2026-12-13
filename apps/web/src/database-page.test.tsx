@@ -342,6 +342,70 @@ describe("the rows of a table, written from the tab Données", () => {
     await expect.poll(() => asked.length).toBe(2);
   });
 
+  // A new row sent empty, then « abc » and « 25,5 » in a number: Postgres refused each in
+  // English, and nothing said which columns a row must give (test of 2026-12-13).
+  it("marks the columns a new row must give, says one missing and a number that is none, and reads a comma", async () => {
+    const [orders, products] = tables.tables;
+    worker.use(
+      getReadEnvironmentTablesMockHandler({
+        ...tables,
+        tables: [
+          {
+            ...orders!,
+            columns: [
+              ...orders!.columns,
+              {
+                name: "weight",
+                type: "double precision",
+                notNull: false,
+                hasDefault: false,
+                primaryKey: false,
+              },
+            ],
+          },
+          products!,
+        ],
+      }),
+    );
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText(ORDER)).toBeVisible();
+    await screen.getByRole("button", { name: "Ajouter une ligne" }).click();
+    const panel = screen.getByRole("region", { name: "Nouvelle ligne de orders" });
+    const quantity = panel.getByLabelText("quantity", { exact: true });
+    const weight = panel.getByLabelText("weight", { exact: true });
+    await expect.element(quantity).toHaveAccessibleDescription("integer · obligatoire");
+    await expect.element(weight).toHaveAccessibleDescription("double precision");
+    await expect.element(weight).toHaveAttribute("inputmode", "decimal");
+
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+    await expect
+      .element(panel.getByRole("alert"))
+      .toHaveTextContent("Il manque product_id et quantity, obligatoires.");
+
+    await panel.getByLabelText("product_id", { exact: true }).fill(PRODUCT);
+    await quantity.fill("abc");
+    await expect.element(quantity).toHaveAttribute("aria-invalid", "true");
+    await expect.element(panel.getByText("Un nombre entier : 25.")).toBeVisible();
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+    await expect.element(panel.getByRole("alert")).toHaveTextContent("quantity : pas un nombre.");
+    expect(sent).toEqual([]);
+
+    // As French writes them: a space between thousands, a comma before decimals.
+    await quantity.fill("1 250");
+    await weight.fill("25,5");
+    await expect.element(weight).not.toHaveAttribute("aria-invalid");
+    await panel.getByRole("button", { name: "Ajouter la ligne" }).click();
+    await expect
+      .poll(() => sent)
+      .toEqual([
+        {
+          method: "POST",
+          table: "orders",
+          body: { values: { product_id: PRODUCT, quantity: "1250", weight: "25.5" } },
+        },
+      ]);
+  });
+
   it("changes a row by its key, sending only the columns changed", async () => {
     const screen = await renderApp(page);
 
@@ -467,7 +531,7 @@ describe("the rows of a table, written from the tab Données", () => {
       answer: {
         message: 'The admin API refuses this request: invalid input syntax for type integer: "x"',
       },
-      said: 'Le projet refuse : invalid input syntax for type integer: "x"',
+      said: "Le projet refuse : « x » n'est pas un nombre entier.",
     },
     {
       why: "writes its API closes",
@@ -508,11 +572,12 @@ describe("the rows of a table, written from the tab Données", () => {
 
       await screen.getByRole("button", { name: `Ouvrir la ligne ${ORDER}` }).click();
       const panel = screen.getByRole("region", { name: `Ligne ${ORDER}` });
-      await panel.getByLabelText("quantity", { exact: true }).fill("x");
+      // A number: one that is none is refused before it is sent.
+      await panel.getByLabelText("quantity", { exact: true }).fill("7");
       await panel.getByRole("button", { name: "Enregistrer" }).click();
 
       await expect.element(panel.getByRole("alert")).toHaveTextContent(said);
-      await expect.element(panel.getByLabelText("quantity", { exact: true })).toHaveValue("x");
+      await expect.element(panel.getByLabelText("quantity", { exact: true })).toHaveValue("7");
       await expect.element(panel.getByRole("button", { name: "Enregistrer" })).toBeEnabled();
     },
   );

@@ -11,6 +11,9 @@ import {
   browserZone,
   fieldOf,
   kindOf,
+  NOT_A_NUMBER,
+  numberKindOf,
+  numberOf,
   typedOf,
 } from "#src/components/database/column-kinds";
 import { JsonPreview } from "#src/components/json-preview";
@@ -66,6 +69,17 @@ function fieldText(value: unknown) {
 
 /** Whether two values of a column are the same. */
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+/** Whether a new row must give a column: not null, and nothing fills it. */
+const requiredIn = (column: AdminTablesTablesItemColumnsItem) =>
+  column.notNull && !column.hasDefault;
+
+/** A number typed in the text of its field that is not one, or undefined. */
+function numberProblem(column: AdminTablesTablesItemColumnsItem, value: unknown) {
+  const kind = numberKindOf(column.type);
+  if (kind === undefined || typeof value !== "string" || value.trim() === "") return undefined;
+  return numberOf(value, kind) === undefined ? NOT_A_NUMBER[kind] : undefined;
+}
 
 /** What a write sends of a draft: the columns changed, or for a new row those given. */
 export function valuesOf(draft: Record<string, unknown>, from: AdminRowsRowsItem | undefined) {
@@ -130,8 +144,12 @@ function ColumnField({
   // A switch left alone in a new row says what it leaves: a field of the browser has no
   // placeholder, its description says it.
   const toDefault = creating && column.hasDefault && !given;
+  const required = creating && requiredIn(column);
+  const wrong = numberProblem(column, value);
+  const numeric = numberKindOf(column.type);
   const described = [
     said,
+    required && "obligatoire",
     asClock && clockKind === "instant" && `à l'heure de ${browserZone()}`,
     asClock && clockKind === "timestamp" && "sans fuseau",
     asClock && toDefault && "vide : sa valeur par défaut",
@@ -232,6 +250,12 @@ function ColumnField({
         id={id}
         value={fieldText(value)}
         placeholder={placeholder}
+        // A comma on a phone's keypad too: `25,5` is read as `25.5`.
+        inputMode={
+          numeric === "integer" ? "numeric" : numeric === "decimal" ? "decimal" : undefined
+        }
+        aria-invalid={wrong !== undefined || undefined}
+        aria-required={required || undefined}
         onChange={(event) => typed(event.target.value)}
         className="min-w-0 flex-1 font-mono text-xs"
       />
@@ -264,6 +288,7 @@ function ColumnField({
       </div>
       <FieldDescription id={`${id}-type`} className="text-xs">
         {described}
+        {wrong !== undefined && <span className="block text-destructive">{wrong}</span>}
       </FieldDescription>
     </Field>
   );
@@ -408,11 +433,43 @@ export function RowPanel({
   }, [onClose]);
 
   const save = async () => {
-    setSending(true);
     setFailure(undefined);
     setDone(undefined);
+    // Said here, before Postgres refuses it in English: a column the row must give, a number
+    // that is none (test of 2026-12-13).
+    const missing = creating
+      ? table.columns.filter((column) => requiredIn(column) && values[column.name] === undefined)
+      : [];
+    if (missing.length > 0) {
+      const names = missing.map((column) => column.name);
+      setFailure(
+        names.length === 1
+          ? `Il manque ${names[0]}, obligatoire.`
+          : `Il manque ${names.slice(0, -1).join(", ")} et ${names.at(-1)}, obligatoires.`,
+      );
+      return;
+    }
+    const wrong = table.columns.filter(
+      (column) => numberProblem(column, values[column.name]) !== undefined,
+    );
+    if (wrong.length > 0) {
+      setFailure(
+        `${wrong.map((column) => column.name).join(", ")} : ${wrong.length === 1 ? "pas un nombre" : "pas des nombres"}.`,
+      );
+      return;
+    }
+    const sent = Object.fromEntries(
+      Object.entries(values).map(([name, value]) => {
+        const kind = numberKindOf(table.columns.find((column) => column.name === name)?.type ?? "");
+        return [
+          name,
+          kind && typeof value === "string" && value.trim() !== "" ? numberOf(value, kind) : value,
+        ];
+      }),
+    );
+    setSending(true);
     try {
-      await onSave(values);
+      await onSave(sent);
       setDone(creating ? "Ligne ajoutée." : "Ligne enregistrée.");
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error));

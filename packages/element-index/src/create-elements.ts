@@ -32,6 +32,8 @@ export interface NewEvent {
   folder: string;
   /** Its name, as workflows wait for it: `order.shipped`. */
   name: string;
+  /** What the console shows of it, written when given: « Commande expédiée ». */
+  description?: string;
   fields: { name: string; type: NewFieldType }[];
 }
 
@@ -81,6 +83,29 @@ export const eventVariableOf = (name: string) =>
   `${name.replace(/[-_.]+(.)/g, (_match, letter: string) => letter.toUpperCase())}Event`;
 
 /** The file of a new event: `order.shipped` goes in `events/order-shipped.event.ts`. */
+/**
+ * The name of an event from its label, as the slug of a workflow comes from its name: « Commande
+ * créée » gives `commande.creee`. Its words go between points; a word that starts with a digit
+ * joins the one before (`lot_2`), and none starts the name.
+ */
+export function eventNameOf(label: string) {
+  const words = label
+    .normalize("NFD")
+    .replaceAll(/\p{M}/gu, "")
+    .toLowerCase()
+    // No mark to take off: two letters in one.
+    .replaceAll("œ", "oe")
+    .replaceAll("æ", "ae")
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== "");
+  const parts: string[] = [];
+  for (const word of words) {
+    if (!/^[0-9]/.test(word)) parts.push(word);
+    else if (parts.length > 0) parts[parts.length - 1] += `_${word}`;
+  }
+  return parts.join(".");
+}
+
 export const eventPathOf = (event: Pick<NewEvent, "folder" | "name">) =>
   `${folderOfKind(event.folder, "events")}/${event.name.replaceAll(".", "-")}.event.ts`;
 
@@ -99,6 +124,9 @@ export const functionPathOf = (fn: NewFunction) =>
   `${folderOfKind(fn.folder, "functions")}/${fn.slug}.function.ts`;
 
 /** Why a new event cannot be written as given, or nothing. */
+/** Whether a name is one an event can have: words in lowercase between points, `order.shipped`. */
+export const isEventName = (name: string) => EVENT_NAME.test(name);
+
 export function checkNewEvent(event: NewEvent): string | undefined {
   if (!APP_SOURCE.test(`${event.folder}/`)) {
     return "Un événement se crée dans le dossier src d'une application (apps/<application>/src).";
@@ -160,11 +188,13 @@ export function checkNewTable(table: NewTable): string | undefined {
 function eventSource(event: NewEvent) {
   const fields = event.fields.map((field) => `${field.name}: ${NEW_FIELD_TYPES[field.type]}`);
   const shape = fields.length === 0 ? "{}" : `{ ${fields.join(", ")} }`;
+  const description = event.description?.trim();
+  const options = description ? `, { description: ${quoted(description)} }` : "";
   return [
     `import { defineEvent } from ${quoted(ENGINE)};`,
     'import { z } from "zod";',
     "",
-    `export const ${eventVariableOf(event.name)} = defineEvent(${quoted(event.name)}, z.object(${shape}));`,
+    `export const ${eventVariableOf(event.name)} = defineEvent(${quoted(event.name)}, z.object(${shape})${options});`,
     "",
   ].join("\n");
 }

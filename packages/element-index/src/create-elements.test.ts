@@ -11,6 +11,7 @@ import {
   createEvent,
   createFunction,
   createTable,
+  eventNameOf,
   eventPathOf,
   functionPathOf,
   type NewEvent,
@@ -96,6 +97,26 @@ import { WorkflowsModule } from "#src/workflows/workflows.module";
 })
 export class OrdersModule {}
 `);
+  });
+
+  // « Commande créée » gave the file `events/Commande créée.event.ts`, refused on Créer only
+  // (test of 2026-12-13): the dialog takes a label and draws the name from it.
+  it("draws its name from its label, and writes the label as its description", () => {
+    expect(eventNameOf("Commande créée")).toBe("commande.creee");
+    expect(eventNameOf("  Paiement reçu — carte  ")).toBe("paiement.recu.carte");
+    expect(eventNameOf("Lot 2 expédié")).toBe("lot_2.expedie");
+    expect(eventNameOf("2 colis")).toBe("colis");
+    expect(eventNameOf("Œuvre de cœur")).toBe("oeuvre.de.coeur");
+    expect(checkNewEvent({ ...shipped(), name: eventNameOf("Lot 2 expédié") })).toBe(undefined);
+
+    const event = { ...shipped(), description: "Commande expédiée" };
+    const files = written(createEvent(event, { path: ORDERS, text: ordersModule }));
+    const path = "apps/api/src/orders/events/order-shipped.event.ts";
+    expect(files.get(path)?.text).toContain(
+      'defineEvent("order.shipped", z.object({}), { description: "Commande expédiée" });',
+    );
+    const [declared] = readFile(path, files.get(path)!.text).elements as IndexedEvent[];
+    expect(declared).toMatchObject({ name: "order.shipped", description: "Commande expédiée" });
   });
 
   it("stays in a folder named events, and takes a payload with no field", () => {

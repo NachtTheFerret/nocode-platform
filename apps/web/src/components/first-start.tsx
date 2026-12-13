@@ -5,6 +5,7 @@ import { readElementIndex, useListJobs, useReadElementIndex } from "#src/api/gen
 import type { Job, JobStepsItemName } from "#src/api/generated/api.schemas";
 import { running } from "#src/components/checks-status";
 import { Button } from "#src/components/ui/button";
+import { withoutAnsi } from "#src/lib/ansi";
 import { useApplicationsRead } from "#src/lib/applications-read";
 import { countOf, formatMs } from "#src/lib/format";
 import { duration } from "#src/lib/time";
@@ -28,7 +29,7 @@ const JOURNAL_LINES = 4;
 
 /** The last lines a step wrote that hold something. */
 export function lastLines(output: string, count = JOURNAL_LINES) {
-  return output
+  return withoutAnsi(output)
     .split(/\r?\n|\r/)
     .map((line) => line.trimEnd())
     .filter((line) => line !== "")

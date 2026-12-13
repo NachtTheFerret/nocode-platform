@@ -27,10 +27,22 @@ class Interrupted extends Error {}
 
 /** What a replay of a step that failed for good throws, as the first execution did. */
 export class StepFailedError extends Error {
+  /** The code and the causes the step's error recorded, which the run's failure records again. */
+  readonly recorded: { code?: Json; cause?: Json };
+
   constructor(error: unknown) {
-    const { name, message } = error as { name?: string; message?: string };
+    const { name, message, code, cause } = error as {
+      name?: string;
+      message?: string;
+      code?: Json;
+      cause?: Json;
+    };
     super(message ?? "The step failed");
     this.name = name ?? "StepFailedError";
+    this.recorded = {
+      ...(code !== undefined && { code }),
+      ...(cause !== undefined && { cause }),
+    };
   }
 }
 
@@ -84,8 +96,53 @@ function serializeError(error: unknown): Json {
         message: storableText(error.message),
         stack: error.stack === undefined ? null : storableText(error.stack),
         ...(error instanceof WorkflowError && { status: error.status }),
+        // A step's failure thrown again in a replay: what it recorded, as it recorded it.
+        ...(error instanceof StepFailedError
+          ? error.recorded
+          : { ...codeOf(error), ...causeOf(error, 1) }),
       }
     : { name: "Error", message: storableText(String(error)) };
+}
+
+/** How many causes an error keeps: fetch, then undici, then the system say why, at most. */
+const CAUSES = 5;
+
+/** The code of an error, which Node and Postgres give: `ENOTFOUND`, `23503`. */
+function codeOf(error: object): { code?: string } {
+  const { code } = error as { code?: unknown };
+  return typeof code === "string" || typeof code === "number"
+    ? { code: storableText(String(code)) }
+    : {};
+}
+
+/**
+ * What caused an error (`new Error(…, { cause })`), cause after cause: the name, the code and the
+ * message of each. « fetch failed » says nothing of an address that does not exist, its cause
+ * does (test of 2026-12-13, J29). Not their stacks: the error's own says where it was thrown.
+ */
+function causeOf(error: object, depth: number): { cause?: Json } {
+  const { cause } = error as { cause?: unknown };
+  if (cause === undefined || cause === null || depth > CAUSES) return {};
+  if (typeof cause !== "object") {
+    // A text, as `{ cause: "…" }` gives one, or a number; a function or a symbol says nothing.
+    const text =
+      typeof cause === "string"
+        ? cause
+        : typeof cause === "number" || typeof cause === "boolean" || typeof cause === "bigint"
+          ? String(cause)
+          : "";
+    return { cause: { message: storableText(text) } };
+  }
+  // An error, or what has its fields: undici and pg give errors, others give objects.
+  const { name, message } = cause as { name?: unknown; message?: unknown };
+  return {
+    cause: {
+      ...(typeof name === "string" && { name: storableText(name) }),
+      ...codeOf(cause),
+      message: storableText(typeof message === "string" ? message : ""),
+      ...causeOf(cause, depth + 1),
+    },
+  };
 }
 
 export interface RunnerDeps {

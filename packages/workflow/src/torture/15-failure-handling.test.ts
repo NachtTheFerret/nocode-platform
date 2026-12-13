@@ -821,3 +821,59 @@ describe("a step that may be skipped", () => {
     expect((await t.stepOf(run.id, "mail")).status).toBe("failed");
   });
 });
+
+describe("the error a failure records (test of 2026-12-13, J29)", () => {
+  it("keeps what caused it, cause after cause: the name, the code and the message of each", async () => {
+    const workflow = testWorkflow("alert", async (ctx) => {
+      await ctx.step("notify", async () => {
+        // As fetch fails on an address no server has: the reason is in its cause.
+        const lookup = Object.assign(new Error("getaddrinfo ENOTFOUND chef.invalid"), {
+          code: "ENOTFOUND",
+        });
+        throw new TypeError("fetch failed", { cause: lookup });
+      });
+    });
+    const engine = await t.engine({ workflows: [workflow] });
+
+    const run = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
+
+    const cause = {
+      name: "Error",
+      code: "ENOTFOUND",
+      message: "getaddrinfo ENOTFOUND chef.invalid",
+    };
+    expect(run.error).toMatchObject({ name: "TypeError", message: "fetch failed", cause });
+    expect((await t.stepOf(run.id, "notify")).error).toMatchObject({ cause });
+  });
+
+  it("keeps the code of the error itself, a cause that is no error as its text, five causes at most", async () => {
+    const looped = Object.assign(new Error("again"), { code: 57 });
+    looped.cause = looped;
+    const workflow = testWorkflow("chain", async (ctx) => {
+      await ctx.step("text", async () => {
+        throw Object.assign(new Error("refused", { cause: "the disk is full" }), { code: "23503" });
+      });
+    });
+    const loop = testWorkflow("loop", async (ctx) => {
+      await ctx.step("loop", async () => {
+        throw looped;
+      });
+    });
+    const engine = await t.engine({ workflows: [workflow, loop] });
+
+    const text = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
+    expect(text.error).toMatchObject({
+      code: "23503",
+      message: "refused",
+      cause: { message: "the disk is full" },
+    });
+    // An error that is its own cause: five, and no more.
+    const run = await t.waitForRun(await engine.trigger(loop.slug, {}), "failed");
+    let depth = 0;
+    for (let at = run.error as { cause?: unknown }; at.cause; at = at.cause as typeof at) {
+      expect(at.cause).toMatchObject({ name: "Error", code: "57", message: "again" });
+      depth += 1;
+    }
+    expect(depth).toBe(5);
+  });
+});

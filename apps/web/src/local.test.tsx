@@ -13,13 +13,15 @@ import { createQueryClient } from "#src/query-client";
 import {
   engine,
   health,
+  linkedRepository,
   LOCAL,
+  localRepository,
   MAIN_API,
   meta,
   ORDER,
   orderRows,
-  PROJECT,
   project,
+  PROJECT,
   RUN,
   tables,
   workflows,
@@ -144,6 +146,43 @@ describe("Local, read by this browser", () => {
     expect(toLocal.every((call) => call.authorization === `Bearer ${KEY}`)).toBe(true);
     // Neither its data nor its key went through the tool.
     expect(toTool).toEqual([]);
+  });
+
+  // First pass of the staging test of 2026-12-13: a project with no remote was asked to run
+  // `pnpm dev` on this machine, where its code cannot be: it lives on the execution server only.
+  it("says to link a remote and clone it first when the project has none", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(localRepository)),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Relier votre projet local" });
+
+    await expect
+      .element(card.getByText("1. Mettez le projet sur votre machine, puis lancez-le"))
+      .toBeVisible();
+    await expect
+      .element(card.getByText(/Son code n'est que sur le serveur d'exécution/))
+      .toBeVisible();
+    await expect
+      .element(card.getByRole("link", { name: "Relier un dépôt distant" }))
+      .toHaveAttribute("href", "/projects/boutique/settings?tab=repository");
+    await expect.element(card.getByText("pnpm install && pnpm dev")).toBeVisible();
+    // The other steps keep their place.
+    await expect
+      .element(card.getByLabelText("3. Collez la clé d'administration locale"))
+      .toBeVisible();
+  });
+
+  it("asks only to run the project when it has a remote", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository", () => HttpResponse.json(linkedRepository)),
+    );
+    const screen = await renderApp(page);
+    const card = screen.getByRole("region", { name: "Relier votre projet local" });
+
+    await expect.element(card.getByText("1. Lancez votre projet sur votre machine")).toBeVisible();
+    await expect.element(card.getByText("pnpm dev", { exact: true })).toBeVisible();
+    expect(card.getByRole("link", { name: "Relier un dépôt distant" }).query()).toBeNull();
   });
 
   it("reads Local as up as soon as its key is linked, never with what it read without it", async () => {

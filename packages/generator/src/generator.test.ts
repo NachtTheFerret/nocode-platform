@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1493,6 +1494,42 @@ describe("generateMonorepo", () => {
     );
     expect(readme).not.toContain("La CI de GitHub fait la même chose");
   });
+
+  // The editor writes the binding of a read step before the step that uses it: committed in
+  // between, the lint of each commit failed (first pass of the test of 2026-12-13).
+  it("lets a workflow keep a row read for a step still to add, with a warning", () => {
+    const config = join(import.meta.dirname, "..", "base", "oxlint-config.ts");
+    const oxlint = join(
+      dirname(createRequire(import.meta.url).resolve("oxlint/package.json")),
+      "bin",
+      "oxlint",
+    );
+    const folder = temporaryFolder("generated-lint-");
+    const code = [
+      "export class NotifyCarrier {",
+      "  async run() {",
+      "    const order = await this.order();",
+      "  }",
+      "",
+      "  async order() {",
+      "    return { id: 1 };",
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(join(folder, "notify-carrier.workflow.ts"), code);
+    writeFileSync(join(folder, "notify-carrier.service.ts"), code);
+    const lint = (file: string) =>
+      spawnSync(process.execPath, [oxlint, "-c", config, join(folder, file)], {
+        encoding: "utf8",
+      });
+
+    const workflow = lint("notify-carrier.workflow.ts");
+    expect(workflow.status).toBe(0);
+    expect(workflow.stdout).toMatch(/warning eslint\(no-unused-vars\): Variable 'order'/);
+    // Anywhere else, an unused variable still fails.
+    expect(lint("notify-carrier.service.ts").status).toBe(1);
+  }, 60_000);
 
   it("says in the README what the package of a module holds, by its folders", () => {
     const readme = contentOf(generateMonorepo(withShipping()).files, "README.md");

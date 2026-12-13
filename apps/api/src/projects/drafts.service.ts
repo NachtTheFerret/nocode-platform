@@ -183,38 +183,78 @@ export class DraftsService {
     return draftOf(await this.row(projectId, branch, path));
   }
 
-  /** Saves a draft as it is typed: the last save wins. */
+  /**
+   * Refuses a text typed over a draft that is no longer the one there (`previous`, the
+   * `updatedAt` the tool gave it; null, no draft): another tab, or someone else, saved it since,
+   * and the last save would win over a text the editor never showed. Locks the draft until the
+   * transaction ends, so that no save lands between the check and the write. A draft gone since
+   * is no conflict: the text typed makes it again.
+   */
+  private async refuseChanged(
+    tx: Tx,
+    projectId: string,
+    branch: string,
+    path: string,
+    previous: string | null | undefined,
+  ) {
+    if (previous === undefined) return;
+    const [current] = await tx
+      .select({ updatedAt: draftsTable.updatedAt })
+      .from(draftsTable)
+      .where(this.where(projectId, branch, path))
+      .for("update");
+    // Compared as the tool gave it, in milliseconds: the same value read the same way.
+    if (current && (previous === null || current.updatedAt.getTime() !== Date.parse(previous))) {
+      throw new ExecutorError(
+        409,
+        "draft_changed",
+        `The draft of ${path} on ${branch} was saved since it was read`,
+      );
+    }
+  }
+
+  /**
+   * Saves a draft as it is typed: the last save wins, unless it says the draft it was typed over
+   * (`previous`), which must still be the one there.
+   */
   async save(projectId: string, body: z.output<typeof saveDraftSchema>) {
     await this.repositories.existing(projectId);
     await this.refuseProtected(projectId, body.branch);
-    const [row] = await this.db
-      .insert(draftsTable)
-      .values({ projectId, ...body })
-      .onConflictDoUpdate({
-        target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
-        set: {
-          content: body.content,
-          encoding: body.encoding,
-          base: body.base,
-          baseSha: body.baseSha,
-          updatedAt: sql`now()`,
-        },
-      })
-      .returning();
-    return draftOf(row!);
+    const { previous, ...draft } = body;
+    return this.db.transaction(async (tx) => {
+      await this.refuseChanged(tx, projectId, draft.branch, draft.path, previous);
+      const [row] = await tx
+        .insert(draftsTable)
+        .values({ projectId, ...draft })
+        .onConflictDoUpdate({
+          target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
+          set: {
+            content: draft.content,
+            encoding: draft.encoding,
+            base: draft.base,
+            baseSha: draft.baseSha,
+            updatedAt: sql`now()`,
+          },
+        })
+        .returning();
+      return draftOf(row!);
+    });
   }
 
   /**
    * Saves drafts together, all or none: a new element and the files that list it. A draft that
    * creates its file is refused when the branch has the file at its head, or a draft has it: the
-   * last save would win, over a file someone else made.
+   * last save would win, over a file someone else made. One that says the draft it was written
+   * over (`previous`) writes that draft again, refused when it was saved since: a module that only
+   * a draft adds lists the new element too.
    */
   async saveMany(projectId: string, body: z.output<typeof saveDraftsSchema>) {
     await this.repositories.existing(projectId);
     await this.refuseProtected(projectId, body.branch);
-    const created = body.drafts
-      .filter((draft) => draft.baseSha === null)
-      .map((draft) => draft.path);
+    // A draft written over another one adds no file: its draft has it already.
+    const creates = (draft: (typeof body.drafts)[number]) =>
+      draft.baseSha === null && (draft.previous ?? null) === null;
+    const created = body.drafts.filter(creates).map((draft) => draft.path);
     if (created.length > 0) {
       const status = await this.executor.status(projectId, {
         branch: body.branch,
@@ -231,24 +271,24 @@ export class DraftsService {
     }
     return this.db.transaction(async (tx) => {
       const saved: Draft[] = [];
-      for (const draft of body.drafts) {
+      for (const { previous, ...draft } of body.drafts) {
+        await this.refuseChanged(tx, projectId, body.branch, draft.path, previous);
         const insert = tx.insert(draftsTable).values({ projectId, branch: body.branch, ...draft });
         // A file it creates: none of its drafts may be there, even one saved at the same time.
-        const [row] =
-          draft.baseSha === null
-            ? await insert.onConflictDoNothing().returning()
-            : await insert
-                .onConflictDoUpdate({
-                  target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
-                  set: {
-                    content: draft.content,
-                    encoding: "utf-8",
-                    base: draft.base,
-                    baseSha: draft.baseSha,
-                    updatedAt: sql`now()`,
-                  },
-                })
-                .returning();
+        const [row] = creates({ ...draft, previous })
+          ? await insert.onConflictDoNothing().returning()
+          : await insert
+              .onConflictDoUpdate({
+                target: [draftsTable.projectId, draftsTable.branch, draftsTable.path],
+                set: {
+                  content: draft.content,
+                  encoding: "utf-8",
+                  base: draft.base,
+                  baseSha: draft.baseSha,
+                  updatedAt: sql`now()`,
+                },
+              })
+              .returning();
         if (!row) {
           // Thrown in the transaction: the drafts saved before it go too.
           throw new ExecutorError(

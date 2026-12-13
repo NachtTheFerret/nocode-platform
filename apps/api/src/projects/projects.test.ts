@@ -4605,6 +4605,62 @@ describe("the drafts of a project", () => {
       .expect(404);
   });
 
+  // Two tabs on one file: the second wrote over the first, which never knew (test of 2026-12-13).
+  it("refuses a text typed over a draft saved since, and makes again a draft gone since", async () => {
+    const { id, head } = await started();
+    const file = await read(id, "README.md");
+    const typed = (content: string, previous: string | null) =>
+      save(id, { path: "README.md", content, base: head, baseSha: file.sha, previous });
+    const draftNow = async () => {
+      const { body } = await api()
+        .get(`/projects/${id}/repository/drafts/file`)
+        .query({ branch: "main", path: "README.md" })
+        .expect(200);
+      return body as { content: string; updatedAt: string };
+    };
+
+    // The first tab types over the file, then over its own draft.
+    const first = await typed("# Un\n", null).expect(200);
+    const again = await typed("# Un, deux\n", first.body.updatedAt).expect(200);
+
+    // The second tab read the file before: it typed over no draft, then over the first one.
+    const overNone = await typed("# Autre\n", null).expect(409);
+    expect(overNone.body).toMatchObject({ problem: "draft_changed" });
+    const overOld = await typed("# Autre\n", first.body.updatedAt).expect(409);
+    expect(overOld.body).toMatchObject({ problem: "draft_changed" });
+    expect(await draftNow()).toMatchObject({ content: "# Un, deux\n" });
+
+    // Said without `previous`, the last save wins, as « Garder ce texte » asks.
+    await typed("# Autre\n", again.body.updatedAt).expect(200);
+    await save(id, {
+      path: "README.md",
+      content: "# Gagne\n",
+      base: head,
+      baseSha: file.sha,
+    }).expect(200);
+    expect(await draftNow()).toMatchObject({ content: "# Gagne\n" });
+
+    // Committed or given up elsewhere: the text typed over it makes the draft again.
+    const gone = (await draftNow()).updatedAt;
+    await api()
+      .delete(`/projects/${id}/repository/drafts`)
+      .query({ branch: "main", path: "README.md" })
+      .expect(204);
+    await typed("# Repris\n", gone).expect(200);
+    expect(await draftNow()).toMatchObject({ content: "# Repris\n" });
+    await api()
+      .put(`/projects/${id}/repository/drafts`)
+      .send({
+        branch: "main",
+        path: "README.md",
+        content: "x",
+        base: head,
+        baseSha: null,
+        previous: "hier",
+      })
+      .expect(400);
+  });
+
   // Express parses 100 KB of JSON by default: a longer draft got a 413 before its schema read it.
   it("saves a draft as long as its schema allows, and refuses a longer one with its message", async () => {
     const { id, head } = await started();
@@ -4861,6 +4917,52 @@ describe("the drafts of a project", () => {
         .query({ branch: "main", path: "src/new.ts" })
         .expect(200);
       expect(kept.body.content).toBe("a\n");
+    });
+
+    // « En faire un module » then « Nouveau workflow » before any commit: the module only a draft
+    // adds was sent as a file to create, refused as there already (test of 2026-12-13).
+    it("writes again a draft that adds its file, said by the draft it was written over", async () => {
+      const { id, head } = await started();
+      const module = await save(id, {
+        path: "apps/api/src/orders/orders.module.ts",
+        content: "@Module({})\nexport class OrdersModule {}\n",
+        base: head,
+        baseSha: null,
+      }).expect(200);
+      const listing = (previous: string) => ({
+        path: "apps/api/src/orders/orders.module.ts",
+        content: "@Module({ providers: [Notify] })\nexport class OrdersModule {}\n",
+        base: head,
+        baseSha: null,
+        previous,
+      });
+      const workflow = {
+        path: "apps/api/src/orders/notify.workflow.ts",
+        content: "export {};\n",
+        base: head,
+        baseSha: null,
+      };
+
+      const { body } = await saveAll(id, [workflow, listing(module.body.updatedAt)]).expect(200);
+      expect(body.drafts).toMatchObject([
+        { path: workflow.path, baseSha: null },
+        { path: "apps/api/src/orders/orders.module.ts", baseSha: null },
+      ]);
+      expect(await listed(id)).toEqual([
+        ["apps/api/src/orders/notify.workflow.ts", "added"],
+        ["apps/api/src/orders/orders.module.ts", "added"],
+      ]);
+
+      // Written over a draft saved since: none of them, the new file neither.
+      const stale = await saveAll(id, [
+        { ...workflow, path: "apps/api/src/orders/ship.workflow.ts" },
+        listing(module.body.updatedAt),
+      ]).expect(409);
+      expect(stale.body).toMatchObject({ problem: "draft_changed" });
+      expect(await listed(id)).toEqual([
+        ["apps/api/src/orders/notify.workflow.ts", "added"],
+        ["apps/api/src/orders/orders.module.ts", "added"],
+      ]);
     });
 
     it("refuses no file, the same file twice, more than three files, or a deletion", async () => {

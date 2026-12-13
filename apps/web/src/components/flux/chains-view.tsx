@@ -16,11 +16,13 @@ import { createContext, type ReactNode, use, useMemo, useState } from "react";
 
 import { MethodPill } from "#src/components/routes";
 import { STATUS_TEXT } from "#src/components/status";
+import { Time } from "#src/components/time";
 import { Button } from "#src/components/ui/button";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
 import { countOf, formatCount, ofName, plural } from "#src/lib/format";
 import { setFluxFolded, usePreference } from "#src/lib/preferences";
+import { PROBLEM_SHORT } from "#src/lib/runs";
 import { cn } from "#src/lib/utils";
 
 import {
@@ -320,6 +322,13 @@ function GroupView({
           </span>
         </button>
       </h2>
+      {group.box.unread && group.box.described && (
+        <p className="pl-8 text-sm text-muted-foreground">
+          {PROBLEM_SHORT[group.box.unread.problem]} : le flux la montre telle qu'elle s'est décrite
+          à sa dernière lecture (<Time value={group.box.unread.readAt} />
+          ).
+        </p>
+      )}
       {!closed &&
         (total === 0 ? (
           <Elsewhere group={group} />
@@ -346,7 +355,9 @@ function Elsewhere({ group }: { group: ChainGroup }) {
   if (!box.described) {
     text = "Ses workflows ne se lisent pas : elle ne les décrit pas, ou ne répond pas.";
   } else if (box.rows.length === 0) {
-    text = "Elle ne décrit aucun workflow.";
+    text = box.unread
+      ? "Elle ne décrivait aucun workflow à sa dernière lecture."
+      : "Elle ne décrit aucun workflow.";
   } else {
     const slugs = listOf(
       box.rows.map((row) => (

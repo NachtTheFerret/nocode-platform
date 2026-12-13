@@ -1,3 +1,5 @@
+import type { EnvironmentProblem } from "@repo/schemas";
+
 import type {
   AdminWorkflows,
   Application,
@@ -47,6 +49,11 @@ export interface FluxBox {
   rows: FluxRow[];
   /** Its description was read (now or earlier): its rows are known. */
   described: boolean;
+  /**
+   * Why it did not describe itself now, when it did not: its rows are then those it described when
+   * last read (`readAt`), which the Flux says (first pass of the staging test of 2026-12-13).
+   */
+  unread?: { problem: EnvironmentProblem; readAt: string | null };
 }
 
 /** An event: what emits it, what it starts, what waits for it. */
@@ -154,6 +161,9 @@ export function fluxGraph({
       url,
       rows: own,
       described: described !== null,
+      ...(item && item.source !== "live" && item.problem
+        ? { unread: { problem: item.problem, readAt: item.readAt } }
+        : {}),
     });
   }
   if (deployed.some((application) => application.type === "api")) {

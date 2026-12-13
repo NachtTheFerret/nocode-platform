@@ -83,6 +83,13 @@ export type TreeEntry = {
 
 const ZERO = "0".repeat(40);
 
+/** The paths of changes, each checked: none twice. */
+function changedPaths(changes: Change[]) {
+  const paths = changes.map((change) => repoPath(change.path));
+  if (new Set(paths).size !== paths.length) throw new InvalidRequest("A path appears twice");
+  return paths;
+}
+
 /** The credentials of a remote operation: the token, which only the git command sees. */
 export type RemoteAuth = { askpass: string; token: string | undefined };
 
@@ -378,8 +385,7 @@ export class Repository {
     const branch = branchName(input.branch);
     const parent = input.parent === null ? null : objectId(input.parent);
     if (input.changes.length === 0) throw new InvalidRequest("Nothing to commit");
-    const paths = input.changes.map((change) => repoPath(change.path));
-    if (new Set(paths).size !== paths.length) throw new InvalidRequest("A path appears twice");
+    const paths = changedPaths(input.changes);
     const current = await this.head(branch);
     if (current !== parent) {
       throw new Conflict(
@@ -390,13 +396,44 @@ export class Repository {
       );
     }
 
+    const tree = await this.treeWith(parent, input.changes, paths);
+    const author = {
+      GIT_AUTHOR_NAME: input.author.name,
+      GIT_AUTHOR_EMAIL: input.author.email,
+      GIT_COMMITTER_NAME: input.author.name,
+      GIT_COMMITTER_EMAIL: input.author.email,
+    };
+    const commit = (
+      await this.git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"], {
+        env: author,
+        input: input.message,
+      })
+    ).stdout
+      .toString()
+      .trim();
+    try {
+      await this.git(["update-ref", `refs/heads/${branch}`, commit, parent ?? ZERO]);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        throw new Conflict(`The branch ${branch} moved`, "branch_moved");
+      }
+      throw error;
+    }
+    return { branch, commit, parent };
+  }
+
+  /**
+   * The tree of `parent` with `changes` in it, written in the repository and checked: what a
+   * commit of them would hold. Nothing points to it.
+   */
+  private async treeWith(parent: string | null, changes: Change[], paths: string[]) {
     const index = join(this.dir, `nocode-index-${randomUUID()}`);
     const env = { GIT_INDEX_FILE: index };
     try {
       await this.git(parent ? ["read-tree", parent] : ["read-tree", "--empty"], { env });
       const modes = parent ? await this.modes(parent, paths) : new Map<string, string>();
       const lines: string[] = [];
-      for (const change of input.changes) {
+      for (const change of changes) {
         if (change.content === null) {
           lines.push(`0 ${ZERO}\t${change.path}`);
           continue;
@@ -421,34 +458,8 @@ export class Repository {
         throw error;
       }
       const tree = (await this.git(["write-tree"], { env })).stdout.toString().trim();
-      await this.checkChanges(
-        parent ? `${parent}^{tree}` : await this.emptyTree(),
-        tree,
-        input.changes,
-      );
-      const author = {
-        GIT_AUTHOR_NAME: input.author.name,
-        GIT_AUTHOR_EMAIL: input.author.email,
-        GIT_COMMITTER_NAME: input.author.name,
-        GIT_COMMITTER_EMAIL: input.author.email,
-      };
-      const commit = (
-        await this.git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"], {
-          env: author,
-          input: input.message,
-        })
-      ).stdout
-        .toString()
-        .trim();
-      try {
-        await this.git(["update-ref", `refs/heads/${branch}`, commit, parent ?? ZERO]);
-      } catch (error) {
-        if (error instanceof CommandError) {
-          throw new Conflict(`The branch ${branch} moved`, "branch_moved");
-        }
-        throw error;
-      }
-      return { branch, commit, parent };
+      await this.checkChanges(parent ? `${parent}^{tree}` : await this.emptyTree(), tree, changes);
+      return tree;
     } finally {
       await rm(index, { force: true });
     }

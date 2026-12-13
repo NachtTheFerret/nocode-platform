@@ -54,12 +54,16 @@ export type FieldEdit =
   | ({ kind: "field-describe"; description: string } & FieldAt)
   | ({ kind: "field-remove" } & FieldAt);
 
-/** The constructor of each type, as zod 4 writes it. */
+/**
+ * The constructor of each type, as zod 4 writes it. A date is a day, `"2027-03-17"`, as JSON gives
+ * it: the input of a workflow and the payload of an event come as JSON, which has no Date, so that
+ * `z.date()` refused every request (test of 2026-12-13, J14).
+ */
 const CONSTRUCTORS: Record<FieldKind, string> = {
   text: "string",
   number: "number",
   boolean: "boolean",
-  date: "date",
+  date: "iso.date",
   enum: "enum",
   object: "object",
 };
@@ -360,7 +364,10 @@ function retype(writer: Writer, field: FieldAt, type: FieldKind, values?: string
   if (read.type === "object" && type !== "object" && read.fields?.length !== 0) {
     refuse("Ce champ est un objet : son type se change dans la vue Code.");
   }
-  if (read.type === type) return;
+  // A day is a text in that format to the reader, and a date to the table; `z.date()` is
+  // written again as one.
+  const day = read.type === "text" && read.format === "date";
+  if ((day ? "date" : read.type) === type && !(type === "date" && read.type === "date")) return;
   if (type === "enum") checkValues(values);
   const callee = value.chain.callee;
   const path = source.path(callee) ?? [];

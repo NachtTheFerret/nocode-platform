@@ -80,3 +80,30 @@ export function defaultEnvironmentOf(project: Pick<Project, "environments">) {
     project.environments[0]
   );
 }
+
+/**
+ * Why an API that answers has no runs of its own, on its card and its page: the runs of the
+ * environment do not read now, it claims workflows the database does not know, or it does not
+ * describe its workflows. Only the last asks to regenerate, and only before revision 2: a project
+ * just made answers before its runs read, and was asked to regenerate (first pass of the staging
+ * test of 2026-12-13).
+ */
+export function uncountedOf(
+  state: EnvironmentHealth["applications"][number],
+  health: EnvironmentHealth,
+) {
+  if (health.environment.state !== "up") {
+    return "Ses runs ne se lisent pas en ce moment.";
+  }
+  if (
+    health.notices.some(
+      (notice) => notice.kind === "notInDatabase" && notice.applicationId === state.applicationId,
+    )
+  ) {
+    return "Ses runs ne se comptent pas ici : elle déclare des workflows que la base de l'environnement ne connaît pas.";
+  }
+  if ((state.revision ?? 0) < 2) {
+    return "Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows. Régénérez le projet pour la révision 2 de l'API d'administration.";
+  }
+  return "Ses runs ne se comptent pas à part : sa description ne se lit pas en ce moment.";
+}

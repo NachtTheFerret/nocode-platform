@@ -164,7 +164,8 @@ function EnvironmentPage() {
                 detail={first?.message ?? unread}
                 actions={toSettings}
               >
-                {first ? PROBLEM[first.state as keyof typeof PROBLEM] : "Aucune API ne répond"}
+                {/* No API down: they answer, their runs do not read. */}
+                {first ? PROBLEM[first.state as keyof typeof PROBLEM] : "Les runs ne se lisent pas"}
               </LoadError>
             )}
             <HealthBand ids={ids} health={data} />

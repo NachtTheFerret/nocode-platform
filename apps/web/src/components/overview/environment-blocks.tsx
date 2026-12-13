@@ -16,6 +16,7 @@ import { lookOf, StateDisc } from "#src/components/sidebar-place";
 import { Time } from "#src/components/time";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { isOutboxLate } from "#src/lib/engine";
+import { uncountedOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import {
   applicationLink,
@@ -85,7 +86,11 @@ export function HealthBand({ ids, health }: { ids: EnvironmentPlace; health: Env
         </HealthCell>
         {environment.state !== "none" && (
           <>
-            <FailuresCell ids={ids} up={up} />
+            <FailuresCell
+              ids={ids}
+              up={up}
+              answering={health.applications.some((application) => application.state === "up")}
+            />
             <WatchCell ids={ids} up={up} />
           </>
         )}
@@ -94,14 +99,25 @@ export function HealthBand({ ids, health }: { ids: EnvironmentPlace; health: Env
   );
 }
 
-function FailuresCell({ ids, up }: { ids: EnvironmentPlace; up: UpState | undefined }) {
+function FailuresCell({
+  ids,
+  up,
+  answering,
+}: {
+  ids: EnvironmentPlace;
+  up: UpState | undefined;
+  /** Whether an API of the environment answers: its runs may still not read. */
+  answering: boolean;
+}) {
   const workflows = useListEnvironmentWorkflows(ids.projectId, ids.environmentId, {
     query: { ...environmentQuery, enabled: up !== undefined && (up.recent?.failed ?? 0) > 0 },
   });
   if (!up) {
     return (
       <HealthCell label="Échecs" value="—">
-        Aucune API ne répond : les runs ne se lisent pas.
+        {answering
+          ? "Les runs ne se lisent pas en ce moment."
+          : "Aucune API ne répond : les runs ne se lisent pas."}
       </HealthCell>
     );
   }
@@ -396,10 +412,7 @@ export function ApplicationCards({
                       </dd>
                     </dl>
                   ) : state?.state === "up" && state.figures === null ? (
-                    <p className="text-sm text-muted-foreground">
-                      Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows.
-                      Régénérez le projet pour la révision 2 de l'API d'administration.
-                    </p>
+                    <p className="text-sm text-muted-foreground">{uncountedOf(state, health)}</p>
                   ) : days.counted ? (
                     <ApplicationRuns
                       ids={ids}

@@ -37,6 +37,11 @@ export type DevProcessSpec = {
   /** All of its environment: nothing of the executor's. */
   env: Record<string, string>;
   account?: Account;
+  /**
+   * Told of each stop it did not ask for: how it stopped, and how long it waits, in milliseconds,
+   * before it starts again. Not of what it wrote, which is the project's.
+   */
+  onStop?: (how: string, delay: number) => void;
 };
 
 /** How long an application that stopped waits before it starts again, in milliseconds. */
@@ -121,6 +126,7 @@ export class DevProcess {
         this.state.restarts += 1;
         this.write(`\n[Stopped: ${how}. Starting again in ${this.delay / 1000} s]\n`);
         this.timer = setTimeout(() => this.start(), this.delay);
+        this.spec.onStop?.(how, this.delay);
       };
       child.once("error", (error) => end(error.message));
       child.once("exit", (code, signal) => end(signal ? `signal ${signal}` : `exit code ${code}`));

@@ -117,11 +117,17 @@ const withDev: Project = {
   ],
 };
 
-/** The environment of the console the next page opens on: the last one visited in Boutique. */
-function lastVisited(environment: string) {
+/**
+ * The environment of the console the next page opens on: the last one visited in Boutique; and
+ * the last one with a test mode, when one was.
+ */
+function lastVisited(environment: string, tested?: string) {
   localStorage.setItem(
     PREFERENCES_KEY,
-    JSON.stringify({ lastPlace: { project: "boutique", environment } }),
+    JSON.stringify({
+      lastPlace: { project: "boutique", environment },
+      ...(tested && { lastTested: { project: "boutique", environment: tested } }),
+    }),
   );
 }
 
@@ -247,26 +253,19 @@ beforeEach(() => {
 });
 
 describe("the test mode of the editor", () => {
-  it("has none on Production, which is tested as deployed: it says so, centred, and asks nothing", async () => {
+  // Production has none: a visit to it turned the test mode to it, which then said so (first pass
+  // of the staging test of 2026-12-13). The test mode keeps the environment tested last.
+  it("keeps the environment tested last while the console shows Production, which has none", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
-    lastVisited("production");
+    lastVisited("production", "local");
     const screen = await renderApp(page, { keepPreferences: true });
+    await expect.element(screen.getByText("Mode test · Local")).toBeVisible();
     await expect
-      .element(
-        screen
-          .getByRole("region", { name: "Mode test" })
-          .getByRole("heading", { name: "Mode test · Production" }),
-      )
-      .toBeVisible();
+      .element(screen.getByText(/Production n'a pas de mode test/))
+      .not.toBeInTheDocument();
     await expect
-      .element(
-        screen.getByText(
-          "Production n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.",
-        ),
-      )
-      .toBeVisible();
-    expect(screen.getByRole("button", { name: /Émettre/ }).query()).toBeNull();
-    expect(asked).toEqual([]);
+      .poll(() => asked.some((call) => call.path === "events" && call.method === "GET"))
+      .toBe(true);
   });
 
   it("sends to the dashboard of Local to link it, until this browser has its key", async () => {
@@ -660,19 +659,13 @@ describe("Local in the state of the project, in the header of the editor", () =>
       );
   });
 
-  it("keeps « Tester » off on Production, and says why: it is tested as deployed", async () => {
+  it("lets « Tester » open on Production's console, for the environment tested last", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
-    lastVisited("production");
+    lastVisited("production", "local");
     const screen = await renderApp(editor, { keepPreferences: true });
 
-    const test = screen.getByRole("button", { name: "Tester" });
-    await expect.element(test).toHaveAttribute("aria-disabled", "true");
-    await expect
-      .element(test)
-      .toHaveAccessibleDescription(
-        "Production n'a pas de mode test : on teste l'application déployée elle-même. Choisissez Local ou Dev.",
-      );
-    expect(screen.getByRole("link", { name: "Tester" }).query()).toBeNull();
+    await expect.element(screen.getByRole("link", { name: "Tester" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Tester" }).query()).toBeNull();
   });
 });
 
@@ -842,6 +835,12 @@ describe("the test mode of Dev, through the tool", () => {
       .element(screen.getByRole("link", { name: "Ouvrir le tableau de bord de Dev" }))
       .toHaveAttribute("href", "/projects/boutique/environments/dev");
     expect(screen.getByRole("button", { name: /Émettre/ }).query()).toBeNull();
+  });
+
+  it("drives Dev while the console shows Production, when no environment was tested before", async () => {
+    lastVisited("production");
+    const screen = await renderApp(page, { keepPreferences: true });
+    await expect.element(screen.getByText("Mode test · Dev")).toBeVisible();
   });
 
   it("follows the environment chosen in the sidebar, and stays in the editor", async () => {

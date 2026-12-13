@@ -83,6 +83,11 @@ export const preferencesSchema = z.object({
   /** The project and the environment visited last: the sidebar of a page with none shows them. */
   lastPlace: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
   /**
+   * The project and the environment with a test mode, Local or Dev, visited last: the test mode
+   * drives it while the console shows Staging or Production, which have none.
+   */
+  lastTested: z.object({ project: z.string(), environment: z.string() }).nullable().catch(null),
+  /**
    * When each project was last opened in this browser, by its id, which its card on the home page
    * says: a date that does not read is dropped alone.
    */

@@ -27,6 +27,7 @@ import { Button, buttonVariants } from "#src/components/ui/button";
 import { PageTabs } from "#src/components/ui/page-tabs";
 import { overviewLink, placeOf, runLink } from "#src/lib/links";
 import { POLL_MS } from "#src/lib/polling";
+import { usePreference } from "#src/lib/preferences";
 import { useRun } from "#src/lib/run-queries";
 import { isFinal, problemOf } from "#src/lib/runs";
 import {
@@ -35,6 +36,7 @@ import {
   type TestedEnvironment,
   testable,
   testedApis,
+  testedEnvironmentOf,
   testedOf,
   testFailure,
   testModeClosed,
@@ -62,11 +64,15 @@ const EAGER_MS = 10_000;
 /**
  * The environment the test mode drives: the one of the console, which the sidebar shows (the last
  * one visited in the project, else its Dev). The owner decided on 2026-12-09 that the test mode
- * follows it: Local or Dev.
+ * follows it: Local or Dev. While it shows Staging or Production, which have none, the test mode
+ * keeps the environment with one visited last.
  */
 export function useTestedEnvironment(project: Project | undefined) {
   const { project: shown, environment } = useSidebarPlace();
-  return project && shown?.id === project.id ? environment : undefined;
+  const lastTested = usePreference((preferences) => preferences.lastTested);
+  return project && shown?.id === project.id
+    ? testedEnvironmentOf(project, environment, lastTested)
+    : undefined;
 }
 
 /** Why the test mode is not there, centred where it would be, and the way to what it needs. */

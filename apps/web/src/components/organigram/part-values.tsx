@@ -66,8 +66,11 @@ import { cn } from "#src/lib/utils";
 
 /** What the drawer knows of the file around a part, for its values. */
 export interface ValuesContext {
-  /** The names the code has at an offset of the text the outline was read in. */
-  namesAt: (offset: number) => ScopeName[];
+  /**
+   * The names the code has at an offset of the text the outline was read in; with `call`, the
+   * start of the call of a step written as a method, those `run` has there too, to pass (J13).
+   */
+  namesAt: (offset: number, call?: number) => ScopeName[];
   /** The fields of what starts the workflow, when the index knows them: `input.order_id`. */
   inputFields: readonly string[];
   /** The fields of the event a part emits or waits for, when the index knows them. */
@@ -2567,10 +2570,13 @@ export function PartValues({
   queryCode?: ReactNode;
 }) {
   const offset = placeOfValues(node);
-  const names = useMemo(() => context.namesAt(offset), [context, offset]);
-  // The inputs of a step are given where it is called; an HTTP step's request reads the names of
-  // its method, its parameters among them.
+  // The inputs of a step are given where it is called; an HTTP step's request and a database
+  // step's query read the names of its method, its parameters among them, and what run has at
+  // its call, which the writer passes to it (test of 2026-12-13, J13). Not a step that undoes
+  // another: the engine calls it.
   const call = node.at.from;
+  const passedFrom = call === offset || part.undo ? undefined : call;
+  const names = useMemo(() => context.namesAt(offset, passedFrom), [context, offset, passedFrom]);
   const callNames = useMemo(
     () => (call === offset ? names : context.namesAt(call)),
     [context, names, call, offset],

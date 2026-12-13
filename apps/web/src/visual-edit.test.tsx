@@ -3726,6 +3726,31 @@ export class ChargeOrderWorkflow {
     expect(formats).toHaveLength(2);
   });
 
+  it("offers the input of run in a step's query, and passes it to the step once picked (J13)", async () => {
+    const screen = await open(CHARGE_ORDER);
+    await screen.getByRole("button", { name: /^mark Mettre à jour/ }).click();
+    const drawer = screen.getByRole("complementary", { name: "mark · Mettre à jour" });
+    const id = drawer
+      .getByRole("region", { name: "Où" })
+      .getByRole("group", { name: "id =", exact: true });
+    // The method of the step sees `orderId` alone; run has its input and the order read before.
+    const field = id.getByRole("combobox");
+    await field.fill("ord");
+    await expect.element(screen.getByRole("option", { name: "order", exact: true })).toBeVisible();
+    await field.fill("inp");
+    await expect.element(screen.getByRole("option", { name: /^input/ })).toBeVisible();
+    // Its fields come from the schema of its input, which this workflow has none of: typed.
+    await field.fill("input.order_id");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => formats.at(-1), SOON)
+      .toContain(".where(eq(ordersTable.id, input.order_id))");
+    expect(formats.at(-1)).toContain("    await this.mark(order.id, input);\n");
+    expect(formats.at(-1)).toContain(
+      "  async mark(orderId: string, input: { order_id: string }) {\n",
+    );
+  });
+
   it("changes the table of a step for another of the project, and refuses one without its columns", async () => {
     const table = (name: string, columns: string[]) => ({
       ...ORDERS,

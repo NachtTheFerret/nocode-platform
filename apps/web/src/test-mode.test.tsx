@@ -479,6 +479,81 @@ describe("the test mode of the editor", () => {
       .toBeDisabled();
   });
 
+  // « Ce n'est pas du JSON : Expected property name or '}' in JSON at position 2 (line 1 column
+  // 3) », half in English (test of 2026-12-13).
+  it("says where typed JSON stops being JSON, in French", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    const screen = await renderApp(page);
+    const field = screen.getByLabelText("Contenu de order.created");
+    await field.fill("{ order_id: ");
+    await expect
+      .element(
+        screen.getByText("Ce n'est pas du JSON valide : il ne se lit plus ligne 1, colonne 3."),
+      )
+      .toBeVisible();
+
+    await field.fill('{ "order_id": "o-1"');
+    await expect.element(screen.getByText(/il s'arrête avant la fin/)).toBeVisible();
+    expect(screen.getByText(/JSON at position|end of JSON/).elements()).toEqual([]);
+  });
+
+  // A workflow run in its request left no run, and nothing said so (test of 2026-12-13).
+  it("says a workflow that answers in its request leaves no run, and an answer with no body", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    worker.use(
+      http.get(`${ADMIN}/runs`, () => HttpResponse.json({ runs: [], next: null })),
+      http.post(`${ADMIN}/test/request`, () =>
+        HttpResponse.json({ status: 201, contentType: null, body: "", truncated: false, ms: 72 }),
+      ),
+    );
+    const screen = await renderApp(page);
+    await expect
+      .element(screen.getByText(/Un workflow qui répond dans la requête n'en laisse pas/))
+      .toBeVisible();
+    await screen.getByLabelText("Workflow").selectOptions("create-order");
+    await expect
+      .element(screen.getByText(/il ne laisse pas de run, seule sa réponse s'affiche ici/))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Envoyer la requête" }).click();
+
+    await expect.element(screen.getByText("HTTP 201")).toBeVisible();
+    await expect.element(screen.getByText("Réponse sans corps.")).toBeVisible();
+  });
+
+  // 499 reads of the runs and the emissions in a few minutes, the tab only open (test of
+  // 2026-12-13).
+  it("reads the runs at the pace of a run only while one moves", async () => {
+    localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
+    let reads = 0;
+    let moving = false;
+    worker.use(
+      http.get(`${ADMIN}/runs`, () => {
+        reads += 1;
+        return HttpResponse.json({ runs: [moving ? sleeping : run], next: null });
+      }),
+    );
+    const clock = pollingClock();
+    const screen = await renderApp(page);
+    const recent = screen.getByRole("navigation", { name: "Derniers runs" });
+    await expect.element(recent.getByRole("button", { name: /fulfill-order/ })).toBeVisible();
+
+    // Every run finished: 8 s go by without a read.
+    const idle = reads;
+    clock.advance(POLL_MS.environment - 2000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reads).toBe(idle);
+    clock.advance(2000);
+    await expect.poll(() => reads).toBe(idle + 1);
+
+    // A run moves: read again every 2 s.
+    moving = true;
+    clock.advance(POLL_MS.environment);
+    await expect.element(recent.getByRole("button", { name: /ship-order/ })).toBeVisible();
+    const before = reads;
+    clock.advance(POLL_MS.run);
+    await expect.poll(() => reads).toBe(before + 1);
+  });
+
   it("sends a request to the route of a workflow, with the example of its OpenAPI, and shows the answer", async () => {
     localStorage.setItem(`nocode.local-key.${PROJECT}.${LOCAL}`, KEY);
     const screen = await renderApp(page);
@@ -667,6 +742,49 @@ describe("the test mode of Dev, through the tool", () => {
       .toBeVisible();
     // Local, which this browser reads, is not asked.
     expect(asked).toEqual([]);
+  });
+
+  // « Aucun workflow à lancer » for a workflow still in drafts (test of 2026-12-13).
+  it("says Dev has none of the drafts of its branch, and how they get there", async () => {
+    worker.use(
+      http.get("*/projects/:projectId/repository/drafts", ({ request }) =>
+        HttpResponse.json({
+          head: "a".repeat(40),
+          drafts:
+            new URL(request.url).searchParams.get("branch") === "dev"
+              ? [
+                  {
+                    path: "apps/api/src/orders/pay.workflow.ts",
+                    kind: "added",
+                    baseSha: null,
+                    base: "a".repeat(40),
+                    encoding: "utf8",
+                    updatedAt: "2026-12-09T10:00:00.000Z",
+                    stale: false,
+                    conflicted: false,
+                  },
+                  {
+                    path: "apps/api/src/orders/orders.module.ts",
+                    kind: "modified",
+                    baseSha: "b".repeat(40),
+                    base: "a".repeat(40),
+                    encoding: "utf8",
+                    updatedAt: "2026-12-09T10:00:00.000Z",
+                    stale: false,
+                    conflicted: false,
+                  },
+                ]
+              : [],
+        }),
+      ),
+    );
+    const screen = await renderApp(page);
+    await expect.element(screen.getByText("Mode test · Dev")).toBeVisible();
+
+    await expect
+      .element(screen.getByText(/^2 fichiers sont encore en brouillon : Dev ne les a pas\./))
+      .toBeVisible();
+    await expect.element(screen.getByText(/Dev se redéploie à chaque commit/)).toBeVisible();
   });
 
   it("lets « Tester » open on Dev, whatever Local does", async () => {

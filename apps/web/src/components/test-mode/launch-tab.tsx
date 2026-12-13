@@ -14,6 +14,7 @@ import { Button } from "#src/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#src/components/ui/field";
 import { Input } from "#src/components/ui/input";
 import { Select } from "#src/components/ui/select";
+import { countOf } from "#src/lib/format";
 import { exampleOf, type JsonSchema } from "#src/lib/json-schema";
 import { rememberSent, type TestedApi, type TestedEnvironment } from "#src/lib/test-mode";
 import { cn } from "#src/lib/utils";
@@ -43,8 +44,35 @@ function parsed(text: string): { ok: true; value: unknown } | { ok: false; error
   try {
     return { ok: true, value: JSON.parse(text) as unknown };
   } catch (error) {
-    return { ok: false, error: `Ce n'est pas du JSON : ${(error as Error).message}` };
+    return { ok: false, error: notJson(text, error) };
   }
+}
+
+/**
+ * Why a text is not JSON, in French: where `JSON.parse` stopped, which its message says in English
+ * and in words of its browser (« Expected property name or '}' in JSON at position 2 », test of
+ * 2026-12-13). Only the place is taken from it.
+ */
+function notJson(text: string, error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  const position = /position (\d+)/.exec(message);
+  const at = /line (\d+) column (\d+)/.exec(message);
+  if (
+    /end of (?:JSON )?(?:input|data)/i.test(message) ||
+    (position && Number(position[1]) >= text.trimEnd().length)
+  ) {
+    return "Ce n'est pas du JSON valide : il s'arrête avant la fin, une accolade, un crochet ou un guillemet manque.";
+  }
+  if (at) {
+    return `Ce n'est pas du JSON valide : il ne se lit plus ligne ${at[1]}, colonne ${at[2]}.`;
+  }
+  if (position) {
+    const before = text.slice(0, Number(position[1]));
+    const line = before.split("\n").length;
+    const column = before.length - before.lastIndexOf("\n");
+    return `Ce n'est pas du JSON valide : il ne se lit plus ligne ${line}, colonne ${column}.`;
+  }
+  return "Ce n'est pas du JSON valide : les noms et les textes vont entre guillemets droits, sans virgule après le dernier.";
 }
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? "";
@@ -108,10 +136,12 @@ function RouteAnswer({ answer }: { answer: TestAnswer }) {
           · {answer.ms} ms{answer.truncated ? " · coupée à 1 Mo" : ""}
         </span>
       </p>
-      {body !== "" && (
+      {body !== "" ? (
         <pre className="max-h-60 overflow-auto rounded-lg border bg-muted/30 p-2.5 font-mono text-xs leading-relaxed">
           {body}
         </pre>
+      ) : (
+        <p className="text-muted-foreground">Réponse sans corps.</p>
       )}
     </section>
   );
@@ -235,8 +265,17 @@ function RequestLaunch({
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
-        Cette requête déclenche <code className="font-mono">{workflow.slug}</code>, qui répond dans
-        la requête.
+        {workflow.inRequest ? (
+          <>
+            Cette requête déclenche <code className="font-mono">{workflow.slug}</code>, qui répond
+            dans la requête : il ne laisse pas de run, seule sa réponse s'affiche ici.
+          </>
+        ) : (
+          <>
+            Cette requête déclenche <code className="font-mono">{workflow.slug}</code>, dont le run
+            s'affiche à gauche.
+          </>
+        )}
       </p>
       <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2">
         <Field>
@@ -299,9 +338,12 @@ export function LaunchTab({
   onChoose,
   lastPayloadOf,
   onLaunched,
+  pending = 0,
 }: {
   tested: TestedEnvironment;
   workflows: TestWorkflow[];
+  /** The drafts of the branch the environment runs: it has none of them until they are committed. */
+  pending?: number;
   /** The workflow chosen: kept by the test mode, while the tab of a step is shown. */
   chosen: string | undefined;
   onChoose: (workflow: string) => void;
@@ -311,18 +353,32 @@ export function LaunchTab({
 }) {
   const id = useId();
   const workflow = workflows.find((candidate) => candidate.slug === chosen) ?? workflows[0];
+  // A workflow made in the editor is not there until it is committed: said where it is looked for
+  // (test of 2026-12-13).
+  const uncommitted =
+    pending > 0 ? (
+      <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+        {countOf(pending, "fichier est encore en brouillon", "fichiers sont encore en brouillon")} :{" "}
+        {tested.name} ne les a pas. Committez-les depuis « Changements » : {tested.name} se
+        redéploie à chaque commit.
+      </p>
+    ) : null;
   if (!workflow) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Aucun workflow à lancer : les applications de {tested.name} n'en décrivent aucun, ou ne
-        répondent pas.
-      </p>
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-muted-foreground">
+          Aucun workflow à lancer : les applications de {tested.name} n'en décrivent aucun, ou ne
+          répondent pas.
+        </p>
+        {uncommitted}
+      </div>
     );
   }
   const event = workflow.trigger.type === "event" ? workflow.trigger.event : undefined;
   const lastPayload = event === undefined ? undefined : lastPayloadOf(event);
   return (
     <div className="flex flex-col gap-4">
+      {uncommitted}
       <Field>
         <FieldLabel htmlFor={id}>Workflow</FieldLabel>
         <Select

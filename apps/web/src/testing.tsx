@@ -73,6 +73,23 @@ export function renderApp(
 }
 
 /**
+ * « Abandonner le brouillon » of the pane, then the same button of the dialog that asks it once
+ * (test of 2026-12-13).
+ */
+export async function giveUpDraft(screen: Awaited<ReturnType<typeof renderApp>>) {
+  await screen.getByRole("button", { name: "Abandonner le brouillon" }).click();
+  await confirmGiveUp(screen);
+}
+
+/** The dialog of « Abandonner le brouillon », confirmed. */
+export async function confirmGiveUp(screen: Awaited<ReturnType<typeof renderApp>>) {
+  await screen
+    .getByRole("alertdialog", { name: /^Abandonner le brouillon de / })
+    .getByRole("button", { name: "Abandonner le brouillon" })
+    .click();
+}
+
+/**
  * The clock of the polling in the hands of the test, until it ends: React Query reads again on
  * `setInterval`, which this fakes (and nothing else: the page clock, the delays of MSW and the
  * animations keep the real time). Call it before `renderApp`. `until(ready, ms)` moves it on by

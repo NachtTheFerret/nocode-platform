@@ -64,6 +64,7 @@ import { EventForm, type LinkedWorkflow } from "#src/components/event-form";
 import type { Constrain } from "#src/components/field-constraints";
 import type { AddField, EditField } from "#src/components/field-table";
 import type { Cursor, FileEditorHandle } from "#src/components/file-editor";
+import { GiveUpDraftDialog } from "#src/components/give-up-draft-dialog";
 import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import { LoadError, Loading, StateBlock } from "#src/components/load-state";
 import { MarkdownPreview } from "#src/components/markdown-preview";
@@ -275,6 +276,8 @@ export function FilePane({
   const [mergeFailure, setMergeFailure] = useState<string>();
   const [merging, setMerging] = useState(false);
   const [merged, setMerged] = useState<string>();
+  // « Abandonner le brouillon » asked, waiting for its confirmation.
+  const [askGiveUp, setAskGiveUp] = useState(false);
   /** What is typed waits to be saved. */
   const [queued, setQueued] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ line: 1, column: 1 });
@@ -766,35 +769,49 @@ export function FilePane({
   /** The draft is gone from the server: the file shows as read, in the same editor. */
   const dropDraft = () => {
     setGivenUp(true);
+    queue.moveOn(null);
     queryClient.removeQueries({ queryKey: draftKey });
   };
 
   /**
-   * The write of a text, run by the queue: a save as a draft, or the draft given up when the text
-   * is the file as read. It reads what is known when it runs, not when it was typed.
+   * The draft this page's text was typed over, for a save to say it (test of 2026-12-13): the
+   * server refuses it when another tab, or someone else, saved the draft since. Left out when
+   * not known, or to keep this text over theirs (`over`).
    */
-  const persist = (text: string) => async () => {
-    const now = latest.current;
-    if (!now.base) return;
-    const unchanged =
-      now.original !== undefined && text === now.original && now.base.baseSha === now.fileSha;
-    if (unchanged) {
-      // Whether the list has the draft yet or not: a discard of no draft does no harm.
-      await discardDraft(project.id, { branch, path });
-      dropDraft();
-    } else {
-      const saved = await saveDraft(project.id, {
-        branch,
-        path,
-        content: text,
-        base: now.base.base,
-        baseSha: now.base.baseSha,
-      });
-      queryClient.setQueryData(draftKey, saved);
-      setGivenUp(false);
-    }
-    refreshList();
-  };
+  const previousOf = (over: boolean) =>
+    over || queue.basedOn() === undefined ? {} : { previous: queue.basedOn() };
+
+  /**
+   * The write of a text, run by the queue: a save as a draft, or the draft given up when the text
+   * is the file as read. It reads what is known when it runs, not when it was typed. `over` keeps
+   * the text over a draft saved elsewhere since (« Garder ce texte »).
+   */
+  const persist =
+    (text: string, over = false) =>
+    async () => {
+      const now = latest.current;
+      if (!now.base) return;
+      const unchanged =
+        now.original !== undefined && text === now.original && now.base.baseSha === now.fileSha;
+      if (unchanged) {
+        // Whether the list has the draft yet or not: a discard of no draft does no harm.
+        await discardDraft(project.id, { branch, path });
+        dropDraft();
+      } else {
+        const saved = await saveDraft(project.id, {
+          branch,
+          path,
+          content: text,
+          base: now.base.base,
+          baseSha: now.base.baseSha,
+          ...previousOf(over),
+        });
+        queue.moveOn(saved.updatedAt);
+        queryClient.setQueryData(draftKey, saved);
+        setGivenUp(false);
+      }
+      refreshList();
+    };
 
   // What a write reads when it runs: the latest of each, not the one of the render that set it.
   const latest = useRef({ base, original, fileSha: file.data?.sha ?? null, persist });
@@ -818,6 +835,41 @@ export function FilePane({
   // Closing the tab while a save waits, or an edit on its way, asks first.
   useHoldUnload(unsaved || visual.editing);
 
+  // What the pane shows of the server, nothing typed over it: the draft the next text is typed
+  // over. Once something is typed, it stays the draft it was typed over, until a save moves it on.
+  useEffect(() => {
+    if (typed === undefined && !unsaved && !mergeLocked) {
+      queue.moveOn(draftData?.updatedAt ?? null);
+    }
+  });
+  // The list says the draft was saved since the one the pane shows (another tab, someone else),
+  // nothing typed here: the pane reads it again, as nothing of this page is lost.
+  const behind =
+    typed === undefined &&
+    !unsaved &&
+    draftData !== undefined &&
+    summary !== undefined &&
+    Date.parse(summary.updatedAt) > Date.parse(draftData.updatedAt);
+  const refetchDraft = draft.refetch;
+  useEffect(() => {
+    if (behind) void refetchDraft();
+  }, [behind, refetchDraft]);
+  // Something is typed here over a draft saved elsewhere since: said, before a save is refused or
+  // a commit takes their text and not this one (test of 2026-12-13). The list may lag behind a
+  // save of this pane, never ahead of it: only a later draft is someone else's.
+  const basedOn = queue.basedOn();
+  const savedElsewhere =
+    typed !== undefined &&
+    !unsaved &&
+    !mergeShown &&
+    wantsDraft &&
+    basedOn !== undefined &&
+    (basedOn === null || Date.parse(summary.updatedAt) > Date.parse(basedOn));
+  // A save refused for it: the same notice, which says nothing was saved.
+  const refusedElsewhere =
+    save.state === "failed" &&
+    (save.error as { info?: { problem?: string } } | null)?.info?.problem === "draft_changed";
+
   // The draft given up in Changements: what is typed, and waits, goes with it, and what was said of
   // its saves and its merge.
   const seenDiscards = useRef(discarded);
@@ -833,8 +885,9 @@ export function FilePane({
     setFailure(undefined);
     setMergeFailure(undefined);
     setGivenUp(true);
+    queue.moveOn(null);
     queryClient.removeQueries({ queryKey: draftKey });
-  }, [discarded, queryClient, draftKey]);
+  }, [discarded, queryClient, draftKey, queue]);
 
   const onChange = (text: string) => {
     if (typed === undefined && text === shown) return;
@@ -890,7 +943,9 @@ export function FilePane({
         encoding: "base64",
         base: now.base.base,
         baseSha: now.base.baseSha,
+        ...previousOf(false),
       });
+      queue.moveOn(saved.updatedAt);
       queryClient.setQueryData(draftKey, saved);
       setGivenUp(false);
       refreshList();
@@ -909,6 +964,7 @@ export function FilePane({
         result = await mergeDraft(project.id, { branch, path });
       });
       if (!ran || result === undefined) return;
+      queue.moveOn(result.draft.updatedAt);
       queryClient.setQueryData(draftKey, result.draft);
       setGivenUp(false);
       refreshList();
@@ -942,6 +998,30 @@ export function FilePane({
     } catch (error) {
       setFailure(repositoryRefusal(error));
     }
+  };
+
+  /**
+   * The draft saved elsewhere takes the place of what is typed here, which is dropped: read again
+   * through the queue, after any write on its way.
+   */
+  const takeSaved = () => {
+    dropWaiting();
+    setFailure(undefined);
+    queue.save(async () => {
+      await queryClient.refetchQueries({ queryKey: draftKey, exact: true });
+      queue.moveOn(queryClient.getQueryData<{ updatedAt: string }>(draftKey)?.updatedAt ?? null);
+      setTyped(undefined);
+      refreshList();
+    });
+  };
+
+  /** What is typed here is saved over the draft saved elsewhere, which it replaces. */
+  const keepTyped = () => {
+    const text = pending.current ?? typed;
+    if (text === undefined) return;
+    dropWaiting();
+    setFailure(undefined);
+    queue.save(persist(text, true), text);
   };
 
   const merge = async () => {
@@ -979,6 +1059,7 @@ export function FilePane({
       // The code took no key while the server merged: whatever waits all the same was typed in
       // the text of before the merge.
       dropWaiting();
+      queue.moveOn(result.draft.updatedAt);
       queryClient.setQueryData(draftKey, result.draft);
       setGivenUp(false);
       setTyped(undefined);
@@ -1181,18 +1262,6 @@ export function FilePane({
           </Button>
         </>
       )}
-      {hasDraft && !readOnly && (
-        // Its icon alone in a narrow pane, its name kept for a screen reader and on hover: the
-        // names beside it get the room.
-        <Button
-          variant="ghost"
-          size="sm"
-          title="Abandonner le brouillon"
-          onClick={() => void giveUp()}
-        >
-          <Undo2 aria-hidden /> <span className="@max-3xl:sr-only">Abandonner le brouillon</span>
-        </Button>
-      )}
       {shown !== undefined && shown !== null && !codeHidden && !stepsHidden && (
         // The main commands of the code, their keys in their tooltips (F-raccourcis).
         <div className="flex shrink-0 items-center gap-1">
@@ -1218,6 +1287,26 @@ export function FilePane({
           )}
         </div>
       )}
+      {hasDraft && !readOnly && (
+        // Last in the row, away from the tabs of the views, and asked once: a click meant for
+        // « Code » fell on it as the row moved, and lost a draft (test of 2026-12-13). Its icon
+        // alone in a narrow pane, its name kept for a screen reader and on hover: the names beside
+        // it get the room.
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Abandonner le brouillon"
+          onClick={() => setAskGiveUp(true)}
+        >
+          <Undo2 aria-hidden /> <span className="@max-3xl:sr-only">Abandonner le brouillon</span>
+        </Button>
+      )}
+      <GiveUpDraftDialog
+        file={fileName(path)}
+        open={askGiveUp}
+        onOpenChange={setAskGiveUp}
+        onGiveUp={() => void giveUp()}
+      />
     </div>
   );
 
@@ -1300,7 +1389,8 @@ export function FilePane({
   }
 
   const text = shown ?? "";
-  const why = save.state === "failed" ? repositoryRefusal(save.error) : failure;
+  const why =
+    save.state === "failed" && !refusedElsewhere ? repositoryRefusal(save.error) : failure;
   // What the list says of a draft given up no longer holds: nothing to merge, no conflicts. A
   // merge saves what is typed before the server merges: it is offered unless a save failed, which
   // it would drop. While it merges, « Fusion… » says why nothing is written.
@@ -1500,6 +1590,21 @@ export function FilePane({
       {header}
       {readOnly !== undefined && <Notice info>{`Lecture seule : ${readOnly}.`}</Notice>}
       {why !== undefined && <Notice>{`Brouillon non enregistré : ${why}`}</Notice>}
+      {(savedElsewhere || refusedElsewhere) && readOnly === undefined && (
+        <Notice key="elsewhere">
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {refusedElsewhere ? "Brouillon non enregistré : " : ""}
+            ce brouillon a été enregistré ailleurs depuis (un autre onglet, ou une autre personne),
+            et ce panneau ne montre pas son texte.
+            <Button size="sm" variant="outline" onClick={takeSaved}>
+              <RefreshCw aria-hidden /> Reprendre le brouillon enregistré
+            </Button>
+            <Button size="sm" variant="ghost" onClick={keepTyped}>
+              Garder ce texte
+            </Button>
+          </span>
+        </Notice>
+      )}
       {offerMerge ? (
         <Notice key="stale">
           <span ref={handBack} className="flex flex-wrap items-center gap-x-3 gap-y-1">

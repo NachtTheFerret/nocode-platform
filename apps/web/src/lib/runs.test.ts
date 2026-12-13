@@ -96,6 +96,18 @@ describe("diagnosis", () => {
         table: "visits",
       }),
     ).toBe("Échoué à l'étape label après 3 essais : site_id ne renvoie à aucune ligne de sites.");
+    // A row deleted that others point to: pg gives as its table the one that points.
+    expect(
+      says({
+        code: "23503",
+        message:
+          'update or delete on table "sites" violates foreign key constraint "visits_site_id_fk" on table "visits"',
+        detail: 'Key (id)=(0190) is still referenced from table "visits".',
+        table: "visits",
+      }),
+    ).toBe(
+      "Échoué à l'étape label après 3 essais : Des lignes de visits renvoient encore à cette ligne de sites.",
+    );
     // Without its detail, from its message, as the tab Données says it.
     expect(
       says({

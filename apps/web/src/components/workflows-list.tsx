@@ -9,6 +9,7 @@ import { MiniBars } from "#src/components/charts/mini-bars";
 import { LoadError, Loading, StaleNotice } from "#src/components/load-state";
 import { STATS_REVISION } from "#src/components/overview/run-charts";
 import { PageHeading } from "#src/components/page-heading";
+import { usePlanFollowsDev } from "#src/components/plan-follows-dev";
 import { type BarLanguage, QueryBar } from "#src/components/query-bar";
 import { lookOf, StateDisc, useEnvironmentHealth } from "#src/components/sidebar-place";
 import { statusClass } from "#src/components/status";
@@ -98,6 +99,7 @@ export function WorkflowsList({
   const plan = useReadEnvironmentPlan(place.projectId, place.environmentId, {
     query: { retry: false, staleTime: 60_000 },
   });
+  usePlanFollowsDev(place, environment);
   const days = useWorkflowDays(place, health.data);
   const groups = workflowGroups({
     applications: project.applications,
@@ -122,7 +124,14 @@ export function WorkflowsList({
     }))
     .filter((group) => group.rows.length > 0);
   const count = shown.reduce((sum, group) => sum + group.rows.length, 0);
-  const described = groups.some((group) => group.application !== null);
+  // Described when an API of the project gave its description, workflows or none: an application
+  // with no workflow forms no group, and a project with none was told to regenerate (test of
+  // 2026-12-13).
+  const described = (plan.data?.applications ?? []).some(
+    (item) =>
+      item.plan !== null &&
+      project.applications.some((application) => application.id === item.applicationId),
+  );
   const applications = project.applications.filter((application) =>
     groups.some((group) => group.application?.id === application.id),
   );
@@ -269,7 +278,13 @@ export function WorkflowsList({
           {countOf(count, "workflow affiché", "workflows affichés")}
         </p>
         <DaysUnread days={days} />
-        {count === 0 ? (
+        {all.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Aucun workflow dans {environment.name}.
+            {environment.deployedByTool &&
+              " Un workflow créé dans l'éditeur y arrive une fois commité, au déploiement qui suit."}
+          </p>
+        ) : count === 0 ? (
           <p className="text-sm text-muted-foreground">Aucun workflow ne répond à ces filtres.</p>
         ) : (
           <WorkflowRows

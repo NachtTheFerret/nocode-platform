@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { page as browser, userEvent } from "vitest/browser";
 
+import { getReadDevQueryKey } from "#src/api/generated/api";
 import {
   getListEnvironmentWorkflowsMockHandler,
   getListProjectsMockHandler,
@@ -13,8 +14,10 @@ import {
 import type {
   AdminRunStats,
   AdminWorkflows,
+  DevState,
   EnvironmentHealth,
   EnvironmentPlan,
+  Project,
 } from "#src/api/generated/api.schemas";
 import { POLL_MS } from "#src/lib/polling";
 import { health, MAIN_API, project, workflows } from "#src/test-fixtures";
@@ -519,6 +522,87 @@ describe("the workflows of an environment", () => {
     const table = screen.getByRole("table", { name: "Workflows" });
     await expect.element(table.getByText("fulfill-order")).toBeVisible();
     expect(table.getByText("Hors des applications déclarées").elements()).toEqual([]);
+  });
+
+  // A project with no workflow was told to regenerate for revision 2 (test of 2026-12-13).
+  it("says an environment has no workflow, not that its APIs are too old to describe them", async () => {
+    worker.use(
+      getReadEnvironmentPlanMockHandler({
+        applications: [
+          {
+            ...plan.applications[0]!,
+            plan: { ...plan.applications[0]!.plan!, workflows: [], events: [] },
+          },
+        ],
+      }),
+      getListEnvironmentWorkflowsMockHandler({ workflows: [] }),
+    );
+    const screen = await renderApp(page);
+
+    await expect.element(screen.getByText("Aucun workflow dans Local.")).toBeVisible();
+    expect(screen.getByText(/ne décrivent pas leurs workflows/).elements()).toEqual([]);
+    expect(screen.getByText(/ne répond à ces filtres/).elements()).toEqual([]);
+  });
+
+  // A workflow committed and deployed stayed missing until the page was reloaded (test of
+  // 2026-12-13): the descriptions were kept a minute.
+  it("reads the workflows of Dev again as soon as Dev runs another commit", async () => {
+    const DEV = "0198f0b2-0000-7000-8000-0000000000d1";
+    const withDev: Project = {
+      ...project,
+      environments: [
+        ...project.environments,
+        {
+          ...project.environments[0]!,
+          id: DEV,
+          slug: "dev",
+          name: "Dev",
+          branch: "dev",
+          deployedByTool: true,
+        },
+      ],
+    };
+    const devState = (commit: string): DevState => ({
+      branch: "dev",
+      head: commit,
+      commit,
+      deployedAt: "2026-11-15T09:00:00.000Z",
+      job: null,
+      applications: [],
+    });
+    let deployed = false;
+    worker.use(
+      getListProjectsMockHandler({ projects: [withDev] }),
+      http.get("*/projects/:projectId/environments/:environmentId/dev", () =>
+        HttpResponse.json(devState((deployed ? "b" : "a").repeat(40))),
+      ),
+      http.get("*/projects/:projectId/environments/:environmentId/plan", () =>
+        HttpResponse.json(
+          deployed
+            ? plan
+            : {
+                applications: [
+                  {
+                    ...plan.applications[0]!,
+                    plan: { ...plan.applications[0]!.plan!, workflows: [] },
+                  },
+                ],
+              },
+        ),
+      ),
+      getListEnvironmentWorkflowsMockHandler({ workflows: [] }),
+    );
+    const screen = await renderApp("/projects/boutique/environments/dev/workflows");
+    await expect.element(screen.getByText(/^Aucun workflow dans Dev\./)).toBeVisible();
+    await expect
+      .element(screen.getByText(/y arrive une fois commité, au déploiement qui suit/))
+      .toBeVisible();
+
+    // Dev deploys another commit: its next read, as it comes every few seconds, finds it.
+    deployed = true;
+    await screen.queryClient.invalidateQueries({ queryKey: getReadDevQueryKey(withDev.id, DEV) });
+    const table = screen.getByRole("table", { name: "Workflows" });
+    await expect.element(table.getByText("Appel HTTP POST /orders")).toBeVisible();
   });
 
   it("keeps the caret where the words are typed", async () => {

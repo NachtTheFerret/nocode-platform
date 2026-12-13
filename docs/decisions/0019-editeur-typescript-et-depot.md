@@ -597,7 +597,9 @@ accepté de le dire ainsi.
   « Nouveau workflow », dans l'explorateur, écrit le fichier `<slug>.workflow.ts` dans le dossier
   choisi (le dernier dossier ou fichier choisi dans l'arbre, sinon celui du fichier ouvert), sa
   classe dans les providers du module le plus proche en remontant jusqu'à `apps/<application>/src`
-  (dans un dossier, le module qui porte son nom, sinon le premier), et, pour une requête, sa route
+  (dans un dossier, le module qui porte son nom, sinon le premier ; jamais celui du moteur,
+  `src/workflows/workflows.module.ts`, dont le contrôleur ferait un import circulaire : depuis son
+  dossier, c'est `app.module.ts`, dont les providers objets restent), et, pour une requête, sa route
   dans le contrôleur de ce module : celui qui porte le nom du module, sinon le premier listé, et
   s'il n'y en a aucun, un contrôleur créé et ajouté aux `controllers`. Le workflow naît sans
   entrée ni partie ; un paramètre de chemin s'ajoute ensuite dans la vue Code. Sur un événement,

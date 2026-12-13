@@ -24,6 +24,8 @@ const MODULE = "apps/api/src/orders/orders.module.ts";
 const CONTROLLER = "apps/api/src/orders/orders.controller.ts";
 const CHECKOUT = "apps/api/src/orders/workflows/checkout.workflow.ts";
 const ORDER_PAID = "apps/api/src/orders/events/order-paid.event.ts";
+const APP_MODULE = "apps/api/src/app.module.ts";
+const ENGINE_MODULE = "apps/api/src/workflows/workflows.module.ts";
 
 const files: Record<string, string> = {
   [MODULE]: `import { Module } from "@nestjs/common";
@@ -64,6 +66,28 @@ export class CheckoutWorkflow {
 }
 `,
   [ORDER_PAID]: `export const orderPaidEvent = defineEvent("order.paid", z.object({ order_id: z.uuid(), amount: z.int() }));\n`,
+  // As the generator writes it: its global pipe is an object among its providers.
+  [APP_MODULE]: `import { Module, StandardSchemaValidationPipe } from "@nestjs/common";
+import { APP_PIPE } from "@nestjs/core";
+
+import { OrdersModule } from "#src/orders/orders.module";
+import { WorkflowsModule } from "#src/workflows/workflows.module";
+
+@Module({
+  imports: [WorkflowsModule, OrdersModule],
+  providers: [{ provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() }],
+})
+export class AppModule {}
+`,
+  [ENGINE_MODULE]: `import { Global, Module } from "@nestjs/common";
+
+@Module({})
+class WorkflowEventsModule {}
+
+@Global()
+@Module({ providers: [] })
+export class WorkflowsModule {}
+`,
 };
 
 const folder = (path: string) => ({
@@ -82,7 +106,12 @@ const trees: Record<string, ReturnType<typeof folder | typeof file>[]> = {
   "": [folder("apps")],
   apps: [folder("apps/api")],
   "apps/api": [folder("apps/api/src")],
-  "apps/api/src": [folder("apps/api/src/orders"), file("apps/api/src/app.module.ts")],
+  "apps/api/src": [
+    folder("apps/api/src/orders"),
+    folder("apps/api/src/workflows"),
+    file(APP_MODULE),
+  ],
+  "apps/api/src/workflows": [file(ENGINE_MODULE)],
   "apps/api/src/orders": [
     folder("apps/api/src/orders/events"),
     folder("apps/api/src/orders/workflows"),
@@ -284,6 +313,40 @@ describe("a new workflow", () => {
     expect(controller).toContain('@Post("/prevenir-le-transporteur")');
     expect(controller).toContain(
       "return this.workflows.run(PrevenirLeTransporteurWorkflow, body);",
+    );
+  });
+
+  it("in the folder of the engine, is provided by the module of the application, never the engine's", async () => {
+    const screen = await renderApp(editor);
+    const tree = screen.getByRole("tree");
+    for (const name of ["api", "src", "workflows"]) {
+      await tree.getByRole("treeitem", { name, exact: true }).click();
+    }
+    await screen
+      .getByRole("navigation", { name: "Explorateur" })
+      .getByRole("button", { name: "Nouveau workflow" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    await expect.element(dialog.getByText("apps/api/src/workflows/")).toBeVisible();
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Créer une commande");
+    await expect
+      .element(dialog.getByRole("note"), SOON)
+      .toHaveTextContent(
+        "Crée creer-une-commande.workflow.ts et l'ajoute aux providers de app.module.ts. Crée aussi app.controller.ts, qui sert sa route, et l'ajoute aux controllers du module. En brouillon, jusqu'au commit.",
+      );
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+
+    await expect.element(dialog, SOON).not.toBeInTheDocument();
+    const [batch] = batches;
+    expect(batch!.map(({ path }) => path)).toEqual([
+      "apps/api/src/workflows/creer-une-commande.workflow.ts",
+      APP_MODULE,
+      "apps/api/src/app.controller.ts",
+    ]);
+    // The pipe kept, the workflow after it; the engine's module untouched.
+    expect(batch![1]!.content).toContain(
+      "providers: [{ provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() }, CreerUneCommandeWorkflow],",
     );
   });
 

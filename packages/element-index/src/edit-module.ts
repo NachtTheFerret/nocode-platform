@@ -11,6 +11,15 @@ import { children } from "./syntax";
 /** The source folder of an application: `apps/api/src`. */
 export const APP_SOURCE = /^(apps\/[^/]+)\/src(?:\/|$)/;
 
+/**
+ * The module of the workflow engine, as the generator writes it. It provides no element of the
+ * project: its own controller, which imports `Workflows` from it, would be imported back by it
+ * (a cycle that stops the app at its start), and its first `@Module` is only loaded through
+ * `forFeature`. The module of the application above it does.
+ */
+export const isEngineModule = (path: string) =>
+  /^apps\/[^/]+\/src\/workflows\/workflows\.module\.ts$/.test(path);
+
 const words = (slug: string) => slug.split("-").filter((word) => word !== "");
 
 /** `notify-carrier` gives `NotifyCarrier`. */
@@ -38,6 +47,11 @@ export function aliasOf(path: string) {
  * a refusal tells to add by hand: « le workflow ».
  */
 export function moduleIn(writer: Writer, what = "le workflow") {
+  if (isEngineModule(writer.path)) {
+    refuse(
+      `Le module du moteur ne fournit pas ${what} : choisissez un autre dossier de l'application.`,
+    );
+  }
   for (const declared of classes(writer.source)) {
     const decorator = decoratorSettings(declared.decorators, "Module", writer.source);
     if (!decorator) continue;
@@ -55,7 +69,11 @@ export function moduleIn(writer: Writer, what = "le workflow") {
   return refuse("Ce fichier n'a pas de classe @Module.");
 }
 
-/** The names of a list of a module (`providers: [A, B]`), refused when it is not one written. */
+/**
+ * The classes of a list of a module (`providers: [A, B]`), refused when it is not one written.
+ * Providers may also be objects (`{ provide: APP_PIPE, useValue: … }`, as the generator writes
+ * those of `app.module.ts`): a class goes after them all the same.
+ */
 export function listOf(
   writer: Writer,
   list: SyntaxNode | undefined,
@@ -64,12 +82,14 @@ export function listOf(
 ) {
   if (list === undefined) return [];
   const items = children(list);
-  if (list.name !== "ArrayExpression" || items.some((item) => item.name !== "VariableName")) {
+  const written = (item: SyntaxNode) =>
+    item.name === "VariableName" || (key === "providers" && item.name === "ObjectExpression");
+  if (list.name !== "ArrayExpression" || !items.every(written)) {
     refuse(
       `Les ${key} de ce module ne sont pas une liste de classes : ajoutez ${what} dans la vue Code.`,
     );
   }
-  return items.map((item) => writer.source.of(item));
+  return items.flatMap((item) => (item.name === "VariableName" ? [writer.source.of(item)] : []));
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { WrittenFile } from "@repo/element-index";
+import { isEngineModule, type WrittenFile } from "@repo/element-index";
 import { type QueryClient, useQueries, useQuery } from "@tanstack/react-query";
 
 import {
@@ -57,7 +57,7 @@ function foldersUpToSource(folder: string) {
 /**
  * The nearest module of `folder`, from it up to the source of its application, by the trees the
  * explorer reads too and the drafts it shows: in a folder, the module named after it, or else the
- * first. `nothing` ends what is said when there is none: « rien ne fournirait le workflow ».
+ * first; never the module of the engine. `nothing` ends what is said when there is none: « rien ne fournirait le workflow ».
  */
 export function useNearestModule({
   projectId,
@@ -110,7 +110,9 @@ export function useNearestModule({
       ...entries.flatMap((entry) => (entry.type === "file" ? [entry.path] : [])),
       ...added.flatMap((draft) => (folderOf(draft.path) === here ? [draft.path] : [])),
     ]
-      .filter((path) => path.endsWith(".module.ts") && !deleted.has(path))
+      // The engine's module provides nothing of the project: from its folder, the element goes
+      // to the module of the application above it.
+      .filter((path) => path.endsWith(".module.ts") && !deleted.has(path) && !isEngineModule(path))
       .toSorted((a, b) => fileName(a).localeCompare(fileName(b)));
     const own = `${here}/${fileName(here)}.module.ts`;
     const found = modules.find((path) => path === own) ?? modules[0];

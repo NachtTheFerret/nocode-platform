@@ -257,6 +257,90 @@ export class ShippingController {
     });
   });
 
+  it("goes in the root module of its application, whose providers also hold objects", () => {
+    // app.module.ts as the generator writes it: its global pipe and interceptor are objects.
+    const app = `import {
+  Module,
+  StandardSchemaSerializerInterceptor,
+  StandardSchemaValidationPipe,
+} from "@nestjs/common";
+import { APP_INTERCEPTOR, APP_PIPE } from "@nestjs/core";
+
+import { HealthModule } from "#src/health/health.module";
+import { WorkflowsModule } from "#src/workflows/workflows.module";
+
+@Module({
+  imports: [WorkflowsModule, HealthModule],
+  providers: [
+    { provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() },
+    { provide: APP_INTERCEPTOR, useClass: StandardSchemaSerializerInterceptor },
+  ],
+})
+export class AppModule {}
+`;
+    const path = "apps/api/src/app.module.ts";
+    const place = controllerOf({ path, text: app });
+    expect(place).toEqual({
+      path: "apps/api/src/app.controller.ts",
+      className: "AppController",
+      listed: false,
+    });
+    if ("refused" in place) return;
+    const [workflow, module, controller] = written(
+      { ...notify(POST), folder: "apps/api/src" },
+      { path, text: app },
+      { ...place, text: undefined },
+    );
+    expect(workflow!.path).toBe("apps/api/src/notify-carrier.workflow.ts");
+    expect(module!.text).toBe(`import {
+  Module,
+  StandardSchemaSerializerInterceptor,
+  StandardSchemaValidationPipe,
+} from "@nestjs/common";
+import { APP_INTERCEPTOR, APP_PIPE } from "@nestjs/core";
+
+import { AppController } from "#src/app.controller";
+import { HealthModule } from "#src/health/health.module";
+import { NotifyCarrierWorkflow } from "#src/notify-carrier.workflow";
+import { WorkflowsModule } from "#src/workflows/workflows.module";
+
+@Module({
+  imports: [WorkflowsModule, HealthModule],
+  controllers: [AppController],
+  providers: [
+    { provide: APP_PIPE, useValue: new StandardSchemaValidationPipe() },
+    { provide: APP_INTERCEPTOR, useClass: StandardSchemaSerializerInterceptor },
+    NotifyCarrierWorkflow,
+  ],
+})
+export class AppModule {}
+`);
+    expect(readFile(module!.path, module!.text).modules[0]?.providers).toEqual([
+      { local: "NotifyCarrierWorkflow", from: "#src/notify-carrier.workflow" },
+    ]);
+    // At the root of the application: no folder to file it under in the OpenAPI.
+    expect(controller).toEqual({
+      path: "apps/api/src/app.controller.ts",
+      added: true,
+      text: `import { Body, Controller, Inject, Post } from "@nestjs/common";
+import { z } from "zod";
+
+import { notifyCarrierInput, NotifyCarrierWorkflow } from "#src/notify-carrier.workflow";
+import { Workflows } from "#src/workflows/workflows.module";
+
+@Controller()
+export class AppController {
+  constructor(@Inject(Workflows) private readonly workflows: Workflows) {}
+
+  @Post("/notify-carrier")
+  async notifyCarrier(@Body({ schema: notifyCarrierInput }) body: z.output<typeof notifyCarrierInput>) {
+    return this.workflows.run(NotifyCarrierWorkflow, body);
+  }
+}
+`,
+    });
+  });
+
   it("gives Workflows to a controller that has no constructor, first in its class", () => {
     const bare = `import { Controller, Get } from "@nestjs/common";
 
@@ -446,6 +530,36 @@ describe("what a new workflow refuses", () => {
       }),
     ).toBe("L'événement order.shipped est d'une autre application.");
     expect(check({})).toBeUndefined();
+  });
+
+  it("is refused by the module of the engine, which would import its own controller back", () => {
+    // The engine's module: what a new project has in apps/api/src/workflows, the folder an element
+    // would be filed in by a click there. Its first @Module is only loaded by forFeature.
+    const engine = {
+      path: "apps/api/src/workflows/workflows.module.ts",
+      text: `import { Global, Module } from "@nestjs/common";
+
+export const WORKFLOW_DB = Symbol("WORKFLOW_DB");
+
+@Module({})
+class WorkflowEventsModule {}
+
+@Global()
+@Module({ providers: [] })
+export class WorkflowsModule {}
+`,
+    };
+    const said =
+      "Le module du moteur ne fournit pas le workflow : choisissez un autre dossier de l'application.";
+    expect(controllerOf(engine)).toEqual({ refused: said });
+    expect(
+      refusal({ ...notify(POST), folder: "apps/api/src/workflows" }, engine, {
+        path: "apps/api/src/workflows/workflows.controller.ts",
+        className: "WorkflowsController",
+        listed: false,
+        text: undefined,
+      }),
+    ).toBe(said);
   });
 
   it("refuses what it would write wrong in the module or the controller", () => {

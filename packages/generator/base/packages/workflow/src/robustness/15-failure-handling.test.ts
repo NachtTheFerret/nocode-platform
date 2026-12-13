@@ -877,3 +877,21 @@ describe("the error a failure records (test of 2026-12-13, J29)", () => {
     expect(depth).toBe(5);
   });
 });
+
+describe("a refusal without a message (test of 2026-12-13, J20)", () => {
+  it("says in French that the workflow refused, with its status", async () => {
+    const workflow = testWorkflow("lookup", async (ctx) => {
+      await ctx.step("find", async (): Promise<never> => {
+        throw new WorkflowError(404);
+      });
+    });
+    const engine = await t.engine({ workflows: [workflow] });
+
+    const run = await t.waitForRun(await engine.trigger(workflow.slug, {}), "failed");
+
+    expect(run.error).toMatchObject({
+      status: 404,
+      message: "Le workflow a refusé la demande (statut 404).",
+    });
+  });
+});

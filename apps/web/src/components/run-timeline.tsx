@@ -439,7 +439,20 @@ export function RunTimeline({
               {sortHeader("duration", "Durée")}
               {sortHeader("start", "Début", {
                 className: cn(AXIS_CELL, "flex items-center justify-between"),
-                children: <span className="font-mono">{formatMs(axis.end - axis.start)}</span>,
+                // The end of the axis: a sleep or a wait draws it to when it wakes. Before then it
+                // is no duration of the run, which « Durée totale » gives: said as the wake, not as
+                // a total longer than the run (test of 2026-12-13).
+                children:
+                  !run.finishedAt && axis.end > now ? (
+                    <span
+                      className="font-mono"
+                      title="Le réveil prévu, compté depuis le début du run"
+                    >
+                      réveil à {formatMs(axis.end - axis.start)}
+                    </span>
+                  ) : (
+                    <span className="font-mono">{formatMs(axis.end - axis.start)}</span>
+                  ),
               })}
             </div>
             {/* `isolate`: the layer of the gaps rises above the rows, not above the header. */}

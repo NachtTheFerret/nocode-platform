@@ -3,7 +3,7 @@ import { type ReactNode, useMemo } from "react";
 import type { AdminRun } from "#src/api/generated/api.schemas";
 import { LongValue } from "#src/components/copy-button";
 import { Time } from "#src/components/time";
-import { formatCount } from "#src/lib/format";
+import { countOf, formatCount } from "#src/lib/format";
 import { usePreference } from "#src/lib/preferences";
 import { roleOf } from "#src/lib/runs";
 import { absolute, describe, duration } from "#src/lib/time";
@@ -53,11 +53,15 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
   // The steps of the flow, as the chip « Étape » of the timeline counts them: an emission and a
   // compensation are rows of the journal, not steps. A run cut at 2,000 rows has at least these.
   // Counted once per read, not on each render.
-  const { steps, attempts } = useMemo(() => {
+  // Its sleeps and waits are not steps either, but a « 0 · 0 » beside a pause that ran read as
+  // nothing done (test of 2026-12-13): they are counted after.
+  const { steps, attempts, sleeps, waits } = useMemo(() => {
     const flow = run.steps.filter((step) => roleOf(step) === "step");
     return {
       steps: flow.length,
       attempts: flow.reduce((sum, step) => sum + step.attempts, 0),
+      sleeps: run.steps.filter((step) => roleOf(step) === "sleep").length,
+      waits: run.steps.filter((step) => roleOf(step) === "wait").length,
     };
   }, [run.steps]);
   const atLeast = (value: number) => `${run.truncated ? "au moins " : ""}${formatCount(value)}`;
@@ -78,6 +82,8 @@ export function RunFacts({ run, now }: { run: AdminRun; now: number }) {
         </Fact>
         <Fact label="Étapes · essais">
           {atLeast(steps)} · {atLeast(attempts)}
+          {sleeps > 0 && muted(` + ${countOf(sleeps, "pause")}`)}
+          {waits > 0 && muted(` + ${countOf(waits, "attente")}`)}
         </Fact>
         <Fact label="Prochain réveil">
           <Time value={run.wakeAt} className="whitespace-normal" />

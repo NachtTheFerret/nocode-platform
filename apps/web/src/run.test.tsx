@@ -377,6 +377,41 @@ describe("the page of a run", () => {
     await expect.poll(fact).toBe("au moins 2 · au moins 4");
   });
 
+  // Beside « Durée totale 4,6 s », the timeline said « 10,1 s » and the steps « 0 · 0 » while a
+  // sleep ran (test of 2026-12-13).
+  it("counts the pauses of a sleeping run, and says its wake as one, never as a longer total", async () => {
+    const asleep: AdminRun = {
+      ...run,
+      status: "sleeping",
+      finishedAt: null,
+      error: null,
+      wakeAt: "2026-11-10T10:00:10.100Z",
+      now: "2026-11-10T10:00:04.600Z",
+      steps: [
+        ...run.steps,
+        {
+          key: "nap",
+          kind: "sleep",
+          role: "sleep",
+          status: "sleeping",
+          attempts: 1,
+          wakeAt: "2026-11-10T10:00:10.100Z",
+          startedAt: "2026-11-10T10:00:01.200Z",
+          finishedAt: null,
+          error: null,
+        },
+      ],
+    };
+    worker.use(getReadEnvironmentRunMockHandler(asleep));
+    const screen = await renderApp(page);
+    const fact = () =>
+      screen.getByText("Étapes · essais").element().nextElementSibling?.textContent;
+
+    await expect.poll(fact).toBe("2 · 4 + 1 pause");
+    const header = screen.getByRole("columnheader", { name: /Début/ });
+    await expect.element(header).toMatchTextContent(/réveil à 10,1\s?s/);
+  });
+
   it("keeps the folds of the raw answer while a run that waits is read again", async () => {
     let reads = 0;
     worker.use(

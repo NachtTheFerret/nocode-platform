@@ -1022,6 +1022,13 @@ export class WorkspacesService implements OnModuleInit, OnApplicationShutdown {
         cwd: join(folder, "apps", app.id),
         env,
         account,
+        // A line in the logs of the tool at each stop, so that one is seen there too and not only
+        // in the console's « Journaux » (first pass of the staging test of 2026-12-13). Without
+        // what the application wrote: that is the project's data, kept out of these logs.
+        onStop: (how, delay) =>
+          this.logger.warn(
+            `The Dev application ${app.id} of ${projectId} stopped: ${how}. Starting again in ${delay / 1000} s`,
+          ),
       });
       apps.set(app.id, running);
       running.start();

@@ -197,6 +197,36 @@ describe("DevProcess", () => {
     expect(app.current.output).toContain("[Stopped: exit code 2. Starting again in 0.02 s]");
   });
 
+  // First pass of the staging test of 2026-12-13: an API of Dev that stopped left no trace in the
+  // logs of the tool, only in the console's « Journaux ».
+  it("says each stop it did not ask for, with how it stopped and its wait, not at its own stop", async () => {
+    const stops: [string, number][] = [];
+    const app = new DevProcess(
+      {
+        ...node('console.log("up"); process.exit(2)'),
+        onStop: (how, delay) => stops.push([how, delay]),
+      },
+      timing,
+    );
+    app.start();
+    await vi.waitFor(() => expect(stops.length).toBeGreaterThanOrEqual(2), { timeout: 5_000 });
+    await app.stop(1_000);
+    expect(stops.slice(0, 2)).toEqual([
+      ["exit code 2", 20],
+      ["exit code 2", 40],
+    ]);
+    expect(stops).toHaveLength(app.current.restarts);
+
+    const told: unknown[] = [];
+    const lasting = new DevProcess(
+      { ...node("setInterval(() => {}, 1000)"), onStop: (...stop) => told.push(stop) },
+      timing,
+    );
+    lasting.start();
+    await lasting.stop(2_000);
+    expect(told).toEqual([]);
+  });
+
   it("stops for good: no start after its stop", async () => {
     const app = new DevProcess(node("setInterval(() => {}, 1000)"), timing);
     app.start();
@@ -654,6 +684,7 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
   // restarted again and again.
   it("fails the deploy of an application that keeps stopping before it answers, without waiting for the end", async () => {
     const { id } = await project("crashes");
+    const warn = vi.spyOn(app.get(WorkspacesService)["logger"], "warn");
     try {
       const started = Date.now();
       const { body } = await deploy(id);
@@ -665,7 +696,18 @@ describe("the Dev of a project", { timeout: 60_000 }, () => {
       expect(job.steps[4].output).toContain("Le démarrage échoue");
       // Its stops say it before the wait of 20 s ends: 1 s, 2 s, then 4 s apart.
       expect(Date.now() - started).toBeLessThan(18_000);
+      // Each stop is a warning in the logs of the tool: which project and application, how it
+      // stopped, its wait; never what it wrote, which is the project's.
+      const stops = warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes(id));
+      expect(stops.slice(0, 2)).toEqual([
+        `The Dev application api of ${id} stopped: exit code 1. Starting again in 1 s`,
+        `The Dev application api of ${id} stopped: exit code 1. Starting again in 2 s`,
+      ]);
+      expect(stops.join("\n")).not.toContain("Le démarrage échoue");
     } finally {
+      warn.mockRestore();
       await call("delete", `/v1/projects/${id}/dev`).expect(204);
     }
   });

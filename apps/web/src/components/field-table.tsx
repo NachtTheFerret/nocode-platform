@@ -56,8 +56,15 @@ const FORMATS: Record<string, string> = {
   ip: "ip",
 };
 
+/**
+ * A day, `z.iso.date()`: a text in that format to the reader, a date to the table, which writes one
+ * so (J14 of the test of 2026-12-13).
+ */
+const isDay = (field: SchemaField) => field.type === "text" && field.format === "date";
+
 /** The type of a field in words: « texte », « liste · 3 valeurs »; none for a schema in code. */
 export function typeWords(field: SchemaField) {
+  if (isDay(field)) return TYPES.date;
   switch (field.type) {
     case "enum":
       return field.values
@@ -95,7 +102,10 @@ function range(min: number | undefined, max: number | undefined, one: string, ma
  */
 export function chipsOf(field: SchemaField): Chip[] {
   const chips: Chip[] = [];
-  if (field.format) chips.push({ label: FORMATS[field.format] ?? field.format });
+  // A day's format is its type.
+  if (field.format && !isDay(field)) {
+    chips.push({ label: FORMATS[field.format] ?? field.format });
+  }
   if (field.type === "text") {
     const length = range(field.min?.value, field.max?.value, "car.", "car.");
     if (length) chips.push({ label: length });
@@ -154,7 +164,7 @@ const KINDS: readonly FieldKind[] = ["text", "number", "boolean", "date", "enum"
 
 /** The type of a field its row changes: none for one in code, which keeps its zod. */
 const kindOf = (field: SchemaField): FieldKind | undefined =>
-  field.type === "code" ? undefined : field.type;
+  isDay(field) ? "date" : field.type === "code" ? undefined : field.type;
 
 /** The path the fields of an object have, as the reader writes it: `address`, `items[]`. */
 const pathIn = (field: SchemaField) =>

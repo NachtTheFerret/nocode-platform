@@ -14,6 +14,7 @@ import {
   type RepositorySearch,
   type saveDraftSchema,
   type saveDraftsSchema,
+  type startChecksSchema,
   type startMigrationsSchema,
 } from "@repo/schemas";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -151,6 +152,32 @@ export class DraftsService {
         conflicted: row.encoding === "utf-8" && (row.content?.includes(CONFLICT_MARKER) ?? false),
       })),
     };
+  }
+
+  /**
+   * Starts the checks of a branch: with `drafts`, of its drafts over its head, each as it is saved
+   * (a deleted file, a binary one); the commit alone otherwise, or when it has none.
+   */
+  async startChecks(projectId: string, body: z.output<typeof startChecksSchema>) {
+    await this.repositories.existing(projectId);
+    if (!body.drafts) return this.executor.startChecks(projectId, body.branch);
+    const rows = await this.db
+      .select({
+        path: draftsTable.path,
+        content: draftsTable.content,
+        encoding: draftsTable.encoding,
+        updatedAt: draftsTable.updatedAt,
+      })
+      .from(draftsTable)
+      .where(and(eq(draftsTable.projectId, projectId), eq(draftsTable.branch, body.branch)));
+    if (rows.length === 0) return this.executor.startChecks(projectId, body.branch);
+    // By code point, as git sorts paths, so the job lists them as the commit would.
+    const sorted = rows.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const savedAt = Math.max(...rows.map((row) => row.updatedAt.getTime()));
+    return this.executor.startChecks(projectId, body.branch, {
+      savedAt: new Date(savedAt).toISOString(),
+      changes: sorted.map(({ path, content, encoding }) => ({ path, content, encoding })),
+    });
   }
 
   /**

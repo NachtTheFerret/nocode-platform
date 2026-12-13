@@ -646,6 +646,11 @@ export const jobSchema = z.object({
   startedAt: datetime.nullable(),
   endedAt: datetime.nullable(),
   steps: z.array(jobStepSchema),
+  /**
+   * A checks job of the drafts of its branch over its commit: how many, and when the latest of them
+   * was saved. None: the commit alone.
+   */
+  drafts: z.object({ count: z.int(), savedAt: datetime }).optional(),
   /** A migrations job: the answers drizzle-kit was given, when it was given some. */
   hints: z.array(migrationHintSchema).optional(),
   /** A migrations job drizzle-kit stopped on a rename it could not tell: what it asked. */
@@ -681,7 +686,14 @@ export const devStateSchema = z.object({
 /** The latest jobs, the latest first: kept by the executor until it restarts. */
 export const jobsSchema = z.object({ jobs: z.array(jobSchema) });
 
-export const startChecksSchema = z.object({ branch: branchNameSchema });
+export const startChecksSchema = z.object({
+  branch: branchNameSchema,
+  /**
+   * The drafts of the branch over its head, as a commit of them would be: what « Vérifier » checks
+   * (the owner, 2026-12-13). Not asked, or with no draft: the commit alone, as after a commit.
+   */
+  drafts: z.boolean().default(false),
+});
 
 /**
  * The migration of a branch written again: with the answers to the questions drizzle-kit left,

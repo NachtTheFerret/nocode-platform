@@ -29,6 +29,7 @@ import {
 } from "@repo/schemas";
 import { z } from "zod";
 
+import { DraftsService } from "#src/projects/drafts.service";
 import { ExecutorClient, ExecutorErrorFilter } from "#src/projects/executor-client";
 import { RepositoryService } from "#src/projects/repository.service";
 
@@ -65,6 +66,7 @@ export class JobsController {
   constructor(
     @Inject(RepositoryService) private readonly repositories: RepositoryService,
     @Inject(ExecutorClient) private readonly executor: ExecutorClient,
+    @Inject(DraftsService) private readonly drafts: DraftsService,
   ) {}
 
   @Post("checks")
@@ -76,8 +78,7 @@ export class JobsController {
     @Param({ schema: projectParams }) { projectId }: z.output<typeof projectParams>,
     @Body({ schema: startChecksSchema }) body: z.output<typeof startChecksSchema>,
   ) {
-    await this.repositories.existing(projectId);
-    return this.executor.startChecks(projectId, body.branch);
+    return this.drafts.startChecks(projectId, body);
   }
 
   @Get("jobs")

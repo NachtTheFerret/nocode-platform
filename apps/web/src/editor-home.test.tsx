@@ -56,6 +56,8 @@ const trees: Record<string, ReturnType<typeof file | typeof folder>[]> = {
   "apps/api": [folder("apps/api/src")],
   "apps/api/src": [folder("apps/api/src/billing")],
   "apps/api/src/billing": [file(ORDER)],
+  "apps/api/src/orders": [file(SHIP)],
+  "packages/db/src/tables": [file(PRODUCTS)],
 };
 
 /** The drafts of each branch, by kind. */
@@ -259,6 +261,26 @@ describe("the home of the editor", () => {
     await expect
       .element(links.nth(1).getByText("apps/api/src/billing", { exact: true }))
       .toBeVisible();
+  });
+
+  // Two files deleted since were listed, and led to « Ce fichier n'existe pas » (test of
+  // 2026-12-13).
+  it("leaves out a file opened last that the branch no longer has, unless a draft writes it", async () => {
+    const added = "apps/api/src/billing/label-return.ts";
+    drafts = { main: [{ path: added, kind: "added" }] };
+    const screen = await homeAfter([
+      "apps/api/src/billing/old-label.ts",
+      added,
+      "apps/api/src/legacy/orders.controller.ts",
+      ORDER,
+      "README.md",
+    ]);
+    const recent = screen.getByRole("region", { name: "Récemment ouverts" });
+    const links = recent.getByRole("link");
+    await expect.element(links).toHaveLength(3);
+    await expect.element(links.nth(0).getByText("label-return.ts", { exact: true })).toBeVisible();
+    await expect.element(links.nth(1).getByText("label-order.ts", { exact: true })).toBeVisible();
+    await expect.element(links.nth(2).getByText("README.md", { exact: true })).toBeVisible();
   });
 
   it("names the kind of an element file opened last, and opens it", async () => {

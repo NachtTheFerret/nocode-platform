@@ -169,6 +169,15 @@ const refusal = defineWorkflow({
   },
 });
 
+const bareRefusal = defineWorkflow({
+  slug: "bare-refusal",
+  trigger: { type: "http" },
+  input: z.unknown(),
+  run: async (): Promise<never> => {
+    throw new WorkflowError(404);
+  },
+});
+
 @Controller("probe")
 class ProbeController {
   constructor(@Inject(ENGINE) private readonly engine: Engine) {}
@@ -181,6 +190,11 @@ class ProbeController {
   @Get("refusal")
   probeRefusal() {
     return this.engine.runSync(refusal, {});
+  }
+
+  @Get("bare-refusal")
+  probeBareRefusal() {
+    return this.engine.runSync(bareRefusal, {});
   }
 }
 
@@ -209,5 +223,16 @@ describe("the workflow engine of the API", () => {
     const { body } = await client.get("/probe/refusal").expect(409);
 
     expect(body).toMatchObject({ statusCode: 409, message: "Not enough stock" });
+  });
+
+  it("answers a refusal without a message with one in French (test of 2026-12-13, J20)", async () => {
+    const client = await apiClient(app);
+
+    const { body } = await client.get("/probe/bare-refusal").expect(404);
+
+    expect(body).toMatchObject({
+      statusCode: 404,
+      message: "Le workflow a refusé la demande (statut 404).",
+    });
   });
 });

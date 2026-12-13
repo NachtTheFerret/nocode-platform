@@ -22,10 +22,19 @@ const drafted = (results: UseQueryResult<Draft, unknown>[]) => results.map((resu
  * drafts (a table, an event, a function and its module), or a file changed and not committed, is
  * known as the branch will know it once committed. Only the drafts of element files and modules
  * are read: the others declare nothing. A draft not read yet leaves its file as the branch has it.
+ * Nothing is read while it is not `enabled`: a dialog that is closed.
  */
-export function useIndexWithDrafts(projectId: string, branch: string) {
-  const index = useReadElementIndex(projectId, { branch }, { query: { staleTime: 30_000 } });
-  const drafts = useListDrafts(projectId, { branch }, { query: { staleTime: 10_000 } });
+export function useIndexWithDrafts(
+  projectId: string,
+  branch: string,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  const index = useReadElementIndex(
+    projectId,
+    { branch },
+    { query: { enabled, staleTime: 30_000 } },
+  );
+  const drafts = useListDrafts(projectId, { branch }, { query: { enabled, staleTime: 10_000 } });
   const declaring = useMemo(
     () => (drafts.data?.drafts ?? []).filter((draft) => kindOfPath(draft.path) !== undefined),
     [drafts.data],
@@ -38,7 +47,7 @@ export function useIndexWithDrafts(projectId: string, branch: string) {
           projectId,
           { branch, path: draft.path },
           // As the pane of the file reads it: what it saves is set in the cache.
-          { query: { staleTime: Number.POSITIVE_INFINITY, retry: false } },
+          { query: { enabled, staleTime: Number.POSITIVE_INFINITY, retry: false } },
         ),
       ),
     combine: drafted,

@@ -12,10 +12,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Table } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
-import { useReadElementIndex } from "#src/api/generated/api";
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { type FieldRow, FieldRows, type FieldWords } from "#src/components/field-rows";
 import { FormError } from "#src/components/form";
+import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import { readShown, saveCreation, settledFile } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
@@ -74,11 +74,7 @@ export function NewTableDialog({
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string>();
 
-  const index = useReadElementIndex(
-    projectId,
-    { branch },
-    { query: { enabled: open, staleTime: 30_000 } },
-  );
+  const index = useIndexWithDrafts(projectId, branch, { enabled: open });
   // The key of the modules the other dialogs read: a creation reads them all again.
   const schema = useQuery({
     queryKey: ["new-workflow-module", projectId, branch, SCHEMA_PATH],

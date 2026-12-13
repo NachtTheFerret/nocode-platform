@@ -14,9 +14,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, FilePlus, Globe, Workflow, Zap } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
-import { useReadElementIndex } from "#src/api/generated/api";
 import type { Drafts } from "#src/api/generated/api.schemas";
 import { FormError } from "#src/components/form";
+import { useIndexWithDrafts } from "#src/components/index-with-drafts";
 import { saveCreation, settledFile, useNearestModule } from "#src/components/new-element";
 import { repositoryRefusal } from "#src/components/repository-settings";
 import { Button } from "#src/components/ui/button";
@@ -71,11 +71,7 @@ export function NewWorkflowDialog({
   const slug = typedSlug ?? slugOf(name);
   const routePath = typedPath ?? `/${slug}`;
 
-  const index = useReadElementIndex(
-    projectId,
-    { branch },
-    { query: { enabled: open, staleTime: 30_000 } },
-  );
+  const index = useIndexWithDrafts(projectId, branch, { enabled: open });
   const elements = index.data?.elements ?? [];
   const { app, entries, modulePath, module, placeProblem } = useNearestModule({
     projectId,

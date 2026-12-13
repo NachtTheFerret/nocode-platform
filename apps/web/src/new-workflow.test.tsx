@@ -173,6 +173,7 @@ let fileExists = false;
 const draftBody = (path: string, draft: Saved) => ({
   branch: "main",
   path,
+  encoding: "utf-8",
   ...draft,
   updatedAt: "2026-12-07T10:00:00.000Z",
 });
@@ -189,6 +190,7 @@ const worker = mockApi(
         kind: draft.content === null ? "deleted" : draft.baseSha === null ? "added" : "modified",
         base: draft.base,
         baseSha: draft.baseSha,
+        encoding: "utf-8",
         updatedAt: "2026-12-07T10:00:00.000Z",
         stale: false,
         conflicted: false,
@@ -398,6 +400,53 @@ describe("a new workflow", () => {
       'import { orderPaidEvent } from "#src/orders/events/order-paid.event";',
     );
     expect(workflow).toContain('trigger: { type: "event", event: orderPaidEvent.name },');
+  });
+
+  // « Nouvel événement », then « Nouveau workflow », nothing committed: its application had no
+  // event, while the add menu of the steps knew it (test of 2026-12-13).
+  it("starts on an event still in draft", async () => {
+    drafts.set("apps/api/src/orders/events/order-created.event.ts", {
+      content: [
+        'import { defineEvent } from "@repo/workflow";',
+        'import { z } from "zod";',
+        "",
+        'export const orderCreatedEvent = defineEvent("order.created", z.object({ order_id: z.uuid() }));',
+        "",
+      ].join("\n"),
+      base: HEAD,
+      baseSha: null,
+    });
+    const screen = await renderApp(editor);
+    const tree = screen.getByRole("tree");
+    for (const name of ["api", "src", "orders"]) {
+      await tree.getByRole("treeitem", { name, exact: true }).click();
+    }
+    await screen
+      .getByRole("navigation", { name: "Explorateur" })
+      .getByRole("button", { name: "Nouveau workflow" })
+      .click();
+    const dialog = screen.getByRole("dialog", { name: "Nouveau workflow" });
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Préparer la commande");
+    await dialog.getByRole("button", { name: "Événement" }).click();
+    const event = dialog.getByRole("combobox", { name: "Événement" });
+    await expect
+      .poll(
+        () => [...event.element().querySelectorAll("option")].map((option) => option.textContent),
+        SOON,
+      )
+      .toContain("order.created");
+    await event.selectOptions("order.created");
+
+    await dialog.getByRole("button", { name: "Créer" }).click();
+    await expect
+      .element(
+        screen.getByRole("heading", { level: 1, name: "preparer-la-commande.workflow.ts" }),
+        SOON,
+      )
+      .toBeVisible();
+    expect(batches[0]![0]!.content).toContain(
+      'import { orderCreatedEvent } from "#src/orders/events/order-created.event";',
+    );
   });
 
   it("creates nothing while a save of its module waits to be tried again: it would write over the new list once it lands", async () => {

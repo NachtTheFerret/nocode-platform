@@ -541,6 +541,56 @@ describe("the dashboard of an environment", () => {
     ).toEqual([]);
   });
 
+  // First pass of the staging test of 2026-12-13: the APIs of a new project answered, the runs did
+  // not read yet, and the page said both « Répond » and « Aucune API ne répond », and asked to
+  // regenerate an API of revision 10 for revision 2.
+  it("says the runs do not read when the APIs answer: not that none answers, nor to regenerate", async () => {
+    worker.use(
+      getListProjectsMockHandler({ projects: [project] }),
+      getReadEnvironmentHealthMockHandler({
+        ...health,
+        applications: [{ ...health.applications[0]!, revision: 10, figures: null }],
+        environment: { state: "unread", message: "connect ECONNREFUSED 127.0.0.1:3000" },
+      }),
+    );
+    const screen = await renderApp(page);
+    const band = screen.getByRole("region", { name: "Santé" });
+
+    await expect.element(band.getByText("Répond")).toBeVisible();
+    await expect
+      .element(screen.getByRole("alert").getByText("Les runs ne se lisent pas"))
+      .toBeVisible();
+    await expect.element(band.getByText("Les runs ne se lisent pas en ce moment.")).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Applications" })
+          .getByText("Ses runs ne se lisent pas en ce moment."),
+      )
+      .toBeVisible();
+    expect(screen.getByText(/Aucune API ne répond/).elements()).toEqual([]);
+    expect(screen.getByText(/Régénérez le projet/).elements()).toEqual([]);
+  });
+
+  it("asks to regenerate only an API that does not describe its workflows: before revision 2", async () => {
+    worker.use(
+      getListProjectsMockHandler({ projects: [project] }),
+      getReadEnvironmentHealthMockHandler({
+        ...health,
+        applications: [{ ...health.applications[0]!, revision: 1, figures: null }],
+      }),
+    );
+    const screen = await renderApp(page);
+
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Applications" })
+          .getByText(/Régénérez le projet pour la révision 2/),
+      )
+      .toBeVisible();
+  });
+
   it("says nothing of runs where no API is deployed", async () => {
     worker.use(
       getReadEnvironmentHealthMockHandler({

@@ -21,7 +21,7 @@ import { PageTabs } from "#src/components/ui/page-tabs";
 import { sentenceLink, textLink } from "#src/components/ui/text-link";
 import { DaysUnread, useWorkflowDays, WorkflowRows } from "#src/components/workflows-list";
 import { filedBy } from "#src/lib/application-groups";
-import { STALE_HEALTH, UNVERIFIED, upOf } from "#src/lib/environment";
+import { STALE_HEALTH, UNVERIFIED, uncountedOf, upOf } from "#src/lib/environment";
 import { countOf, formatCount, ofName } from "#src/lib/format";
 import { type EnvironmentPlace, environmentSettingsLink, runsLink } from "#src/lib/links";
 import { environmentQuery } from "#src/lib/polling";
@@ -299,8 +299,7 @@ export function ApplicationView({
         </dl>
       ) : (
         <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-          Ses runs ne se comptent pas à part : elle ne décrit pas ses workflows. Régénérez le projet
-          pour la révision 2 de l'API d'administration.
+          {mine ? uncountedOf(mine, health.data) : "Ses runs ne se comptent pas à part."}
         </p>
       )}
       {failing.length > 0 && (

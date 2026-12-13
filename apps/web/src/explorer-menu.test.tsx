@@ -83,7 +83,7 @@ const moves: {
 }[] = [];
 let moveTaken = false;
 /** The bodies of the deletions, and the executor not answering them. */
-const deletions: { branch: string; path: string; rewrites: Rewrite[] }[] = [];
+const deletions: { branch: string; path: string; rewrites: Rewrite[]; deletes?: string[] }[] = [];
 let deleteDown = false;
 /** What reached the drafts, in order: a save one by one, or a deletion. */
 const writes: ("save" | "delete")[] = [];
@@ -208,7 +208,8 @@ const worker = mockApi(
     });
   }),
   // The deletion as the API makes it: from the head, or its draft given up when only a draft adds
-  // it; the files that listed it saved, those back to the branch's text with no draft.
+  // it, and so for each file it empties; the files that listed it saved, those back to the
+  // branch's text with no draft.
   http.post("*/projects/:projectId/repository/drafts/delete", async ({ request }) => {
     const body = (await request.json()) as (typeof deletions)[number];
     deletions.push(body);
@@ -219,11 +220,17 @@ const worker = mockApi(
         { status: 503 },
       );
     }
-    let file: Saved | null = null;
-    if (onBranch(body.path)) {
-      file = { content: null, base: HEAD, baseSha: SHA };
-      drafts.set(body.path, file);
-    } else drafts.delete(body.path);
+    const remove = (path: string) => {
+      if (!onBranch(path)) {
+        drafts.delete(path);
+        return null;
+      }
+      const draft = { content: null, base: HEAD, baseSha: SHA };
+      drafts.set(path, draft);
+      return draftBody(path, draft);
+    };
+    const file = remove(body.path);
+    const deleted = (body.deletes ?? []).map((path) => ({ path, draft: remove(path) }));
     const rewritten = body.rewrites.map(({ path, ...rewrite }) => {
       if (onBranch(path) && rewrite.content === textOf(path)) {
         drafts.delete(path);
@@ -232,7 +239,7 @@ const worker = mockApi(
       drafts.set(path, rewrite);
       return { path, draft: draftBody(path, rewrite) };
     });
-    return HttpResponse.json({ file: file && draftBody(body.path, file), rewritten });
+    return HttpResponse.json({ file, rewritten, deleted });
   }),
   // The search as the API makes it, in the drafts in place of their files, line by line.
   http.post("*/projects/:projectId/repository/search", async ({ request }) => {
@@ -890,6 +897,82 @@ export class AppModule {}
       ]);
       await expect.element(row(screen, "app.module.ts, modifié"), SOON).toBeVisible();
       await expect.element(row(screen, "label-order.ts, supprimé"), SOON).toHaveFocus();
+    });
+
+    // A workflow created with its controller, then deleted, left the controller behind, empty
+    // (first pass of the staging test of 2026-12-13).
+    it("deletes with it the controller it empties, and takes that out of the module too", async () => {
+      const CONTROLLER = "apps/api/src/billing/billing.controller.ts";
+      texts.set(
+        ORDER,
+        'export const labelOrderInput = z.object({});\n\n@Workflow({ slug: "label-order", trigger: { type: "http" } })\nexport class LabelOrderWorkflow {}\n',
+      );
+      texts.set(
+        MODULE,
+        `import { Module } from "@nestjs/common";
+
+import { BillingController } from "./billing/billing.controller";
+import { LabelOrderWorkflow } from "./billing/label-order";
+import { LabelPrint } from "./billing/label-print";
+
+@Module({
+  controllers: [BillingController],
+  providers: [
+    LabelOrderWorkflow,
+    LabelPrint,
+  ],
+})
+export class AppModule {}
+`,
+      );
+      // Added by a draft, as creating the workflow adds it.
+      drafts.set(CONTROLLER, {
+        content: `import { Body, Controller, Inject, Post } from "@nestjs/common";
+import { z } from "zod";
+
+import { labelOrderInput, LabelOrderWorkflow } from "./label-order";
+import { Workflows } from "../workflows/workflows.module";
+
+@Controller()
+export class BillingController {
+  constructor(@Inject(Workflows) private readonly workflows: Workflows) {}
+
+  @Post("/label-order")
+  async labelOrder(@Body({ schema: labelOrderInput }) body: z.output<typeof labelOrderInput>) {
+    return this.workflows.run(LabelOrderWorkflow, body);
+  }
+}
+`,
+        base: HEAD,
+        baseSha: null,
+      });
+      const screen = await renderApp(editor);
+      const dialog = await deleteDialog(screen);
+      await expect
+        .element(
+          dialog.getByRole("region", { name: "Supprimé avec lui" }).getByRole("listitem"),
+          SOON,
+        )
+        .toHaveTextContent(`${CONTROLLER} : la route labelOrder`);
+      await expect
+        .element(dialog.getByRole("region", { name: "Retiré avec lui" }).getByRole("listitem"))
+        .toHaveTextContent(
+          `${MODULE} : LabelOrderWorkflow de ses providers, BillingController de ses controllers`,
+        );
+
+      await dialog.getByRole("button", { name: "Supprimer" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(deletions).toEqual([
+        {
+          branch: "main",
+          path: ORDER,
+          rewrites: [{ path: MODULE, content: appModuleAfter, base: HEAD, baseSha: SHA }],
+          deletes: [CONTROLLER],
+        },
+      ]);
+      // A draft only added it: given up, it leaves the tree.
+      expect(drafts.has(CONTROLLER)).toBe(false);
+      await expect.element(row(screen, "billing.controller.ts, ajouté")).not.toBeInTheDocument();
     });
 
     it("numbers the lines that still name it in a file it rewrites as that file is now, where they open", async () => {

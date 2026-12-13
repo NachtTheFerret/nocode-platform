@@ -181,6 +181,18 @@ function PlanSaid({
           </ul>
         </section>
       )}
+      {plan.deletes.length > 0 && (
+        <section aria-label="Supprimé avec lui" className="flex flex-col gap-1">
+          <p>Supprimé avec lui, vide sans lui :</p>
+          <ul className="flex flex-col gap-1">
+            {plan.deletes.map((deleted) => (
+              <li key={deleted.path} className="break-words">
+                <InlineCode>{deleted.path}</InlineCode> : {deleted.undone.join(", ")}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {plan.dropsTable && (
         <p>Au prochain commit, la migration de la base supprimera sa table, avec ses lignes.</p>
       )}

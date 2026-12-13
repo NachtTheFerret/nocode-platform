@@ -344,11 +344,38 @@ describe("giving a field another type", () => {
     for (const [type, code] of [
       ["text", "z.string()"],
       ["boolean", "z.boolean()"],
-      ["date", "z.date()"],
+      // A day as JSON gives it: an input or a payload comes as JSON, which has no Date (J14).
+      ["date", "z.iso.date()"],
     ] as const) {
       expect(
         edit("z.object({ n: z.int().positive() })", "n", { kind: "field-type", type }),
       ).toMatchObject({ schema: `z.object({ n: ${code} })` });
+    }
+  });
+
+  it("gives a day as « date », written z.iso.date(), and makes it a text again (test of 2026-12-13, J14)", () => {
+    // Already a day: nothing to write.
+    expect(
+      edit("z.object({ jour: z.iso.date() })", "jour", { kind: "field-type", type: "date" }),
+    ).toMatchObject({ schema: "z.object({ jour: z.iso.date() })" });
+    expect(
+      edit("z.object({ jour: z.iso.date().optional() })", "jour", {
+        kind: "field-type",
+        type: "text",
+      }),
+    ).toMatchObject({
+      schema: "z.object({ jour: z.string().optional() })",
+      fields: [{ name: "jour", type: "text" }],
+    });
+    // A text becomes a day, read as a text in that format; the Date of zod, which no JSON gives,
+    // a day too.
+    for (const code of ["z.string()", "z.date()"]) {
+      expect(
+        edit(`z.object({ jour: ${code} })`, "jour", { kind: "field-type", type: "date" }),
+      ).toMatchObject({
+        schema: "z.object({ jour: z.iso.date() })",
+        fields: [{ name: "jour", type: "text", format: "date" }],
+      });
     }
   });
 
@@ -379,7 +406,7 @@ describe("giving a field another type", () => {
         kind: "field-type",
         type: "date",
       }),
-    ).toMatchObject({ schema: 'z.object({ n: z.date().describe("Nom").array() })' });
+    ).toMatchObject({ schema: 'z.object({ n: z.iso.date().describe("Nom").array() })' });
   });
 
   it("keeps « Sans doublon » on a list of texts, numbers or values, and takes it off another", () => {
@@ -399,8 +426,8 @@ describe("giving a field another type", () => {
         type: "date",
       }),
     ).toMatchObject({
-      schema: "z.object({ n: z.date().array().max(3) })",
-      fields: [{ type: "date", items: { max: 3 } }],
+      schema: "z.object({ n: z.iso.date().array().max(3) })",
+      fields: [{ type: "text", format: "date", items: { max: 3 } }],
     });
   });
 
